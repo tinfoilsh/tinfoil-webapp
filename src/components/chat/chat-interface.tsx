@@ -7,6 +7,7 @@ import {
 } from '@/constants/chat'
 import { REQUEST_UPGRADE_EVENT } from '@/constants/chat-events'
 import { UI_EXPAND_PROJECT_DOCUMENTS } from '@/constants/storage-keys'
+import { useConnectors } from '@/hooks/use-connectors'
 import { useOnboarding } from '@/hooks/use-onboarding'
 import { useProjects } from '@/hooks/use-projects'
 import { useChatCredits, useRateLimit } from '@/hooks/use-rate-limit'
@@ -124,6 +125,7 @@ import { PageNotice } from './page-notice'
 import { openProjectChat } from './project-navigation'
 import { QuoteSelectionPopover } from './quote-selection-popover'
 import { initializeRenderers } from './renderers/client'
+import type { ConnectorApproving } from './renderers/components/ConnectorApprovalCard'
 import type { ProcessedDocument } from './renderers/types'
 import type { SettingsTab } from './settings-modal'
 import {
@@ -190,16 +192,11 @@ import {
   watchChatService,
 } from '@/services/harness/attestation'
 import {
-  CONNECTORS_FEATURE,
   ERROR_CODES,
   QUOTA_KINDS,
   WRITTEN_ANSWERS_FEATURE,
 } from '@/services/harness/protocol'
-import {
-  reportProfileError,
-  useHarness,
-  useSessionFeature,
-} from '@/services/harness/provider'
+import { reportProfileError, useHarness } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
 import { createStore, useStore } from '@/services/harness/store'
 import { isAttachmentsUnavailable } from '@/services/harness/transfer'
@@ -640,8 +637,7 @@ export function ChatInterface({
     (session?.features.research ?? false) &&
     (profile.webSearchAvailable ?? true)
   const researchEnabled = researchAvailable && thread.research
-  const connectorsOffered =
-    useSessionFeature(CONNECTORS_FEATURE) && !!isSignedIn
+  const { offered: connectorsOffered, list: connectorList } = useConnectors()
   // Connectors run in the chats the harness stores: not in one kept on this
   // device, or a temporary one.
   const connectorsAvailable = thread.cloud && !thread.local && !isTemporaryMode
@@ -979,6 +975,26 @@ export function ChatInterface({
       submit: () => void handleQuery(''),
     }
   })
+  // The calls of the reply running now that wait for the user's approval
+  // take answers while it runs.
+  const approvalActions = useRef(thread.approve)
+  useEffect(() => {
+    approvalActions.current = thread.approve
+  })
+  const connectorApprovals = useMemo<ConnectorApproving | undefined>(
+    () =>
+      isStreaming && !currentChatIsFlagged
+        ? {
+            approve: (approvalId, approved) =>
+              approvalActions.current(approvalId, approved),
+            allowTool: (connectorId, tool) =>
+              connectorList.update(connectorId, {
+                tools: { [tool]: 'allow' },
+              }),
+          }
+        : undefined,
+    [isStreaming, currentChatIsFlagged, connectorList],
+  )
   const canAnswer = canChangeMessages && !isStreaming && !currentChatIsFlagged
   const canSubmitAnswers = canChat && !isStreaming && !generationBlocked
   const canWriteAnswers = session?.features[WRITTEN_ANSWERS_FEATURE] === true
@@ -3315,6 +3331,7 @@ export function ChatInterface({
                       loadOriginalFile={messageActions.loadOriginalFile}
                       speak={messageActions.speak}
                       questions={questionAnswering}
+                      approvals={connectorApprovals}
                       artifactVersions={artifactVersions}
                       imagesUnsaved={storageScope === 'tab' && !isTemporaryMode}
                       earlierMessageCount={Math.max(
