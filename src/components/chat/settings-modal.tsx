@@ -40,6 +40,7 @@ import {
 import { deleteAllProjects } from '@/services/harness/projects'
 import {
   ALWAYS_NOTIFY_FEATURE,
+  CONNECTORS_FEATURE,
   ERROR_CODES,
   KEEP_PINNED_FEATURE,
 } from '@/services/harness/protocol'
@@ -118,6 +119,7 @@ import {
   TfEyeSlash,
   TfGlobe,
   TfKey,
+  TfLink,
   TfMoon,
   TfNumber1,
   TfNumber2,
@@ -157,6 +159,7 @@ import {
   CloudSyncStatusLine,
 } from './cloud-sync-health-card'
 import { ConfirmedDeleteButton } from './confirmed-delete-button'
+import { ConnectorsSettings } from './connectors-settings'
 import { CONSTANTS } from './constants'
 import { useAlwaysNotify } from './hooks/use-always-notify'
 import { normalizeChatFont, type ChatFont } from './hooks/use-chat-font'
@@ -976,6 +979,7 @@ export function SettingsModal({
   )
 
   const localChatsEnabled = useLocalChatsSetting()
+  const connectorsOffered = useSessionFeature(CONNECTORS_FEATURE)
 
   // Web Search PII check setting (defaults to on)
   const [piiCheckEnabled, setPiiCheckEnabled] = useProfileSetting(
@@ -1068,12 +1072,16 @@ export function SettingsModal({
   // tab that still exists so the modal is not left with blank content. This
   // runs after the initial-tab effect so a requested hidden tab cannot win.
   const signedInOnlyTab =
-    activeTab === 'cloud-sync' || activeTab === 'safeguards'
+    activeTab === 'cloud-sync' ||
+    activeTab === 'safeguards' ||
+    activeTab === 'connectors'
+  // The Connectors tab shows only while the session offers connectors.
+  const unofferedTab = activeTab === 'connectors' && !connectorsOffered
   useEffect(() => {
-    if (!isSignedIn && signedInOnlyTab) {
+    if ((!isSignedIn && signedInOnlyTab) || unofferedTab) {
       setActiveTab('account')
     }
-  }, [isSignedIn, signedInOnlyTab])
+  }, [isSignedIn, signedInOnlyTab, unofferedTab])
 
   // The plan can change outside this tab, as by an upgrade in the dashboard,
   // so showing it asks the control plane for the account's access again.
@@ -2141,6 +2149,15 @@ ${encryptionKey.replace('key_', '')}
             label: 'Cloud Sync',
             icon: TfCloudSync,
           },
+          ...(connectorsOffered
+            ? [
+                {
+                  id: 'connectors' as const,
+                  label: 'Connectors',
+                  icon: TfLink,
+                },
+              ]
+            : []),
           {
             id: 'safeguards' as const,
             label: 'Safeguards',
@@ -4357,6 +4374,12 @@ ${encryptionKey.replace('key_', '')}
                   )}
                 </>
               )}
+
+              {activeTab === 'connectors' &&
+                isSignedIn &&
+                connectorsOffered && (
+                  <ConnectorsSettings isDarkMode={isDarkMode} />
+                )}
 
               {activeTab === 'safeguards' && isSignedIn && (
                 <SafeguardsSettings
