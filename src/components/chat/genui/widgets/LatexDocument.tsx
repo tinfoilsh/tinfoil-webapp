@@ -48,10 +48,9 @@ function readLogo(): Uint8Array | null {
   return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
 }
 
-/** Count `/Type /Page` objects; pdfTeX writes one per page, uncompressed. */
-function countPages(pdf: Uint8Array): number {
-  const text = new TextDecoder('latin1').decode(pdf)
-  return text.match(/\/Type\s*\/Page[^s]/g)?.length ?? 0
+/** pdfTeX ends its log with "Output written on main.pdf (N pages, ...)". */
+function countPages(log: string): number {
+  return Number(log.match(/Output written on .*\((\d+) pages?/)?.[1] ?? 0)
 }
 
 function useLatexSource(args: Args): string | null {
@@ -118,7 +117,7 @@ function useCompile(source: string | null): CompileState {
         setState({
           status: 'ready',
           pdf: result.pdf,
-          pages: countPages(result.pdf),
+          pages: countPages(result.log),
         })
       } else {
         setState({ status: 'error', error: summarizeLatexLog(result.log) })

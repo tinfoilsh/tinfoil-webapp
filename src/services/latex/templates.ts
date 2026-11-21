@@ -67,10 +67,14 @@ function closingBrace(source: string, open: number): number {
   return -1
 }
 
+const BODY_START = '% ---- BODY ----\n'
+const BODY_END = '% ---- END BODY ----'
+
 /**
- * Replace personalization macro values and, when given, the document body.
- * Fields are matched as `\newcommand{\Key}{...}` or a line starting with
- * `\Key{...}` (beamer's `\title{...}`); unknown keys are ignored.
+ * Replace personalization macro values and, when given, the editable body
+ * region (falling back to the whole document environment when a template
+ * has no markers). Fields are matched as `\newcommand{\Key}{...}` or a line
+ * starting with `\Key{...}` (beamer's `\title{...}`); unknown keys are ignored.
  */
 export function fillTemplate(
   source: string,
@@ -91,9 +95,13 @@ export function fillTemplate(
     }
   }
   if (body !== undefined) {
+    const bodyStart = out.indexOf(BODY_START)
+    const bodyEnd = out.indexOf(BODY_END, bodyStart)
     const start = out.indexOf('\\begin{document}')
     const end = out.lastIndexOf('\\end{document}')
-    if (start >= 0 && end > start) {
+    if (bodyStart >= 0 && bodyEnd > bodyStart) {
+      out = `${out.slice(0, bodyStart + BODY_START.length)}${body.trim()}\n${out.slice(bodyEnd)}`
+    } else if (start >= 0 && end > start) {
       out = `${out.slice(0, start)}\\begin{document}\n${body.trim()}\n${out.slice(end)}`
     }
   }
