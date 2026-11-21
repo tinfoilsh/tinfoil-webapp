@@ -16,6 +16,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const { logErrorMock } = vi.hoisted(() => ({ logErrorMock: vi.fn() }))
 
 vi.mock('@/utils/error-handling', () => ({ logError: logErrorMock }))
+// The LaTeX card loads its template from the app's origin, which these tests
+// do not serve.
+vi.mock('@/services/latex/templates', async (importActual) => ({
+  ...(await importActual<typeof import('@/services/latex/templates')>()),
+  loadTemplateSources: () => new Promise(() => {}),
+}))
 
 const validMessageCompose = JSON.stringify({
   channel: 'message',
@@ -262,6 +268,7 @@ describe('GenUIToolCallRenderer', () => {
     render_image: { images: [{ url: 'https://example.com/a.png' }] },
     render_link_preview: { url: 'https://example.com', title: 'Example' },
     render_artifact_preview: { source: { type: 'markdown', markdown: '# Hi' } },
+    render_latex_document: { template: 'letter' },
     render_clock: {},
     render_recipe_card: { title: 'Soup' },
     render_message_compose: { variants: [{ label: 'Short', body: 'Hi' }] },
@@ -298,6 +305,7 @@ describe('GenUIToolCallRenderer', () => {
     render_stat_cards: 'Users',
     render_timeline: 'Launch',
     render_link_preview: 'Example',
+    render_latex_document: 'Letter',
     render_recipe_card: 'Soup',
     render_message_compose: 'Hi',
     render_questions: 'Ready?',
@@ -504,6 +512,41 @@ describe('GenUIToolCallRenderer', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry widget' }))
     expect(await screen.findByText('Reply draft')).toBeInTheDocument()
+  })
+
+  it("retries a widget's call with the reason the widget gives", async () => {
+    let context: GenUIRenderContext | undefined
+    vi.spyOn(
+      GENUI_WIDGETS_BY_NAME.render_message_compose,
+      'render',
+    ).mockImplementation((_args, rendered) => {
+      context = rendered
+      return <p>Drawn</p>
+    })
+    const retryWidget = vi
+      .fn<(toolCallId: string, reason?: string) => Promise<boolean>>()
+      .mockResolvedValue(true)
+    render(
+      <GenUIToolCallRenderer
+        isStreaming={false}
+        toolCalls={[
+          {
+            id: 'tool-call-1',
+            name: 'render_message_compose',
+            arguments: validMessageCompose,
+          },
+        ]}
+        onRetryToolCall={retryWidget}
+      />,
+    )
+
+    await expect(context?.retryToolCall?.('it did not compile')).resolves.toBe(
+      true,
+    )
+    expect(retryWidget).toHaveBeenCalledExactlyOnceWith(
+      'tool-call-1',
+      'it did not compile',
+    )
   })
 
   it('classifies a null widget render as a retryable render failure', () => {

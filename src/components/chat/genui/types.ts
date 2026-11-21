@@ -35,6 +35,12 @@ export interface GenUIRenderContext {
   // The reply the call is in, and the options the user picked in it.
   messageId?: string
   answers?: SavedAnswers
+  /**
+   * Re-request this tool call's arguments from the model, telling it why
+   * the current ones failed (e.g. a compile error). Resolves true when the
+   * block was patched; the widget then re-renders with the new arguments.
+   */
+  retryToolCall?: (reason: string) => Promise<boolean>
 }
 
 export interface GenUIWidget<Args = any> {

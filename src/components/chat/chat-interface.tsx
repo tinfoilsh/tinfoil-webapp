@@ -753,12 +753,17 @@ export function ChatInterface({
     if (generationBlocked || promptedForQuota()) return
     void thread.regenerate(index, { options }).catch(thread.report)
   }
-  const retryToolCall = async (index: number, toolCallId: string) => {
+  const retryToolCall = async (
+    index: number,
+    toolCallId: string,
+    reason?: string,
+  ) => {
     if (promptedForQuota()) throw new ArtifactRetryError('request_failed')
     return thread.retryToolCall({
       options,
       messageId: currentChat.messages[index]?.id,
       toolCallId,
+      retryReason: reason,
     })
   }
   const retryLastMessage = () => {

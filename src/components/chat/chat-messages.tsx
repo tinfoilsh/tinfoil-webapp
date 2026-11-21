@@ -89,6 +89,7 @@ type ChatMessagesProps = {
   onRetryToolCall?: (
     messageIndex: number,
     toolCallId: string,
+    reason?: string,
   ) => Promise<boolean>
   // Reads a full-size image for the gallery, which shows thumbnails without
   // it, the text of a document whose message does not carry it, and the
@@ -185,6 +186,7 @@ const ChatMessage = memo(
     onRetryToolCall?: (
       messageIndex: number,
       toolCallId: string,
+      reason?: string,
     ) => Promise<boolean>
   }) {
     return (
