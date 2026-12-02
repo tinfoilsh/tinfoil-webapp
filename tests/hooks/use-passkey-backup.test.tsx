@@ -70,6 +70,9 @@ vi.mock('@/services/passkey', () => {
       wrapKeyWithPRFResult: mocks.wrapKeyWithPRFResult,
     },
     storeEncryptedKeys: mocks.storeEncryptedKeys,
+    // A user without organization workspaces has a passkey created for a
+    // backup, as before workspaces.
+    wrapKeyWithTinfoilPasskey: mocks.createAndWrapTinfoilKey,
     wrapTinfoilKeyBundle: mocks.wrapTinfoilKeyBundle,
   }
 })
@@ -292,6 +295,7 @@ describe('usePasskeyBackup', () => {
         alternatives: ['key_alternative'],
         authorizationMode: 'validated',
       },
+      undefined,
     )
     expect(mocks.storeEncryptedKeys).not.toHaveBeenCalled()
   })
@@ -595,6 +599,7 @@ describe('usePasskeyBackup', () => {
       expect(mocks.wrapTinfoilKeyBundle).toHaveBeenCalledWith(
         primary,
         keyBundle,
+        undefined,
       )
       expect(mocks.addWrappedKeyForCurrentKey).toHaveBeenCalledWith({
         wrappedKeys,

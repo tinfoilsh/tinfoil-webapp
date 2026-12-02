@@ -243,6 +243,18 @@ export class HarnessClient {
     return (await this.attested()).verification
   }
 
+  // A client of the same chat service acting in another of the account's
+  // workspaces, as to read that workspace's key registry. The caller
+  // disposes of it.
+  forWorkspace(workspace: string | null): HarnessClient {
+    return new HarnessClient(
+      this.origin,
+      this.getToken,
+      this.connect,
+      workspace,
+    )
+  }
+
   // Tells the watcher the outcome of every later attempt to verify the chat
   // service's enclave, as when a request verifies it again and it fails.
   // Returns a function that stops telling it.

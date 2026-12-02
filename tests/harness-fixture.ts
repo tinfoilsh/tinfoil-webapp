@@ -149,6 +149,8 @@ export interface FakeClient {
   // control plane answers with through onRateLimit.
   renewCredential: Mock
   locate: Mock
+  // A client of another workspace, which a test scripts.
+  forWorkspace: Mock
   onRateLimit?: (rateLimit: RateLimit) => void
 }
 
@@ -239,6 +241,9 @@ export function signIn({
     multipart: vi.fn(async (path: string) => unexpected(path)),
     renewCredential: vi.fn(async () => {}),
     locate: vi.fn(),
+    forWorkspace: vi.fn((workspace: string | null) =>
+      unexpected(`client of workspace ${workspace}`),
+    ),
   }
   const api = new HarnessAPI(client as unknown as HarnessClient, userId)
   const unlocked = !!userId && !locked

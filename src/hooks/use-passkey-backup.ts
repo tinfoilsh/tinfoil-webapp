@@ -21,7 +21,6 @@ import {
 } from '@/services/keys/cloud-key-preflight'
 import {
   addWrappedKeyForCurrentKey,
-  createAndWrapTinfoilKey,
   deletePasskeyCredential,
   getPasskeyCredentialState,
   getPasskeyDeviceState,
@@ -33,6 +32,7 @@ import {
   PrfNotSupportedError,
   recoverPasskeyKeyBundle,
   storeEncryptedKeys,
+  wrapKeyWithTinfoilPasskey,
   wrapTinfoilKeyBundle,
 } from '@/services/passkey'
 import { isPrfSupported } from '@/services/passkey/prf-support'
@@ -366,7 +366,7 @@ export function usePasskeyBackup({
   ): Promise<StoredPasskeyBackup | null> => {
     const primaryBytes = encryptionService.getAlternativeKeyBytes(keys.primary)
     if (!primaryBytes) return null
-    const passkeyResult = await createAndWrapTinfoilKey({
+    const passkeyResult = await wrapKeyWithTinfoilPasskey({
       user: {
         id: new TextEncoder().encode(userInfo.userId),
         name: userInfo.userName,
@@ -378,6 +378,7 @@ export function usePasskeyBackup({
     const wrappedKeys = await wrapTinfoilKeyBundle(
       passkeyResult.wrappedKey,
       keys,
+      passkeyResult.prfResult,
     )
     if (!wrappedKeys) return null
 
@@ -1657,7 +1658,7 @@ export function usePasskeyBackup({
 
     passkeyFlowInProgressRef.current = true
     try {
-      const created = await createAndWrapTinfoilKey({
+      const created = await wrapKeyWithTinfoilPasskey({
         user: {
           id: new TextEncoder().encode(userInfo.userId),
           name: userInfo.userName,
@@ -1669,6 +1670,7 @@ export function usePasskeyBackup({
       const wrappedKeys = await wrapTinfoilKeyBundle(
         created.wrappedKey,
         keyBundle,
+        created.prfResult,
       )
       if (!wrappedKeys) return false
       await addWrappedKeyForCurrentKey({
