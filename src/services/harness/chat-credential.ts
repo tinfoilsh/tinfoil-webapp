@@ -85,6 +85,8 @@ export class ChatCredentialCache {
   // request.
   private refused?: { error: HarnessError; until: number }
   private readonly lifetime = new AbortController()
+  // The chat token an organization's workspace was last given in this page.
+  private latest?: string
 
   constructor(
     private readonly onRateLimit: (rateLimit: RateLimit) => void,
@@ -137,6 +139,23 @@ export class ChatCredentialCache {
     } finally {
       if (onAbort) signal?.removeEventListener('abort', onAbort)
     }
+  }
+
+  // The chat access an organization's workspace keeps sending while a new
+  // one is refused for anything but its seat or its account, as at the
+  // hourly cap: the harness takes the workspace's last token, even expired,
+  // for all but model work, which the refusal then fails.
+  heldAfter(cause: unknown): string | undefined {
+    if (!this.org || !this.latest) return undefined
+    if (cause instanceof DOMException && cause.name === 'AbortError')
+      return undefined
+    if (
+      cause instanceof HarnessError &&
+      (cause.status === SUBSCRIPTION_REQUIRED_STATUS ||
+        cause.status === FORBIDDEN_STATUS)
+    )
+      return undefined
+    return this.latest
   }
 
   private usableAfterFailure(cause: unknown): string | undefined {
@@ -259,6 +278,7 @@ export class ChatCredentialCache {
     )
     this.refused = undefined
     this.cached = { key: str(value.key), expiresAt, kind }
+    if (this.org) this.latest = this.cached.key
     return this.cached
   }
 

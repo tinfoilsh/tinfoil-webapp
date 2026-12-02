@@ -370,6 +370,7 @@ export class HarnessClient {
       } catch (cause) {
         if (signal?.aborted) throw cause
         refusal = cause
+        credential = this.chat.heldAfter(cause)
       }
     }
     if (!anonymous) await mint()

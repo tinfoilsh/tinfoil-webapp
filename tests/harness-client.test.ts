@@ -2542,4 +2542,108 @@ describe("an organization workspace's requests", () => {
     })
     expect(onSeatLost).toHaveBeenCalledOnce()
   })
+
+  it("keeps sending the workspace's last token while the hourly cap refuses a new one, and fails model work with the cap", async () => {
+    const resetsAt = new Date(Date.now() + 30 * 60_000).toISOString()
+    const controlplane = vi.fn<typeof fetch>(async () =>
+      Response.json(
+        {
+          error: 'You have reached your hourly usage limit.',
+          code: 'HOURLY_LIMIT_REACHED',
+          resets_at: resetsAt,
+        },
+        { status: 429 },
+      ),
+    )
+    // The first token is due for renewal at once.
+    controlplane.mockImplementationOnce(async () =>
+      Response.json({
+        key: 'org-token',
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    const secure = transport()
+    secure.fetch.mockImplementation(async (url: string) =>
+      url.endsWith('/v1/session')
+        ? Response.json(session(ORG))
+        : url.endsWith('/v1/threads/turn')
+          ? Response.json(
+              {
+                error: {
+                  code: 'CREDENTIAL_REQUIRED',
+                  message: 'Chat access expired',
+                  action: 'reauthenticate',
+                },
+              },
+              { status: 401, headers: SEALED },
+            )
+          : Response.json({ ok: true }),
+    )
+    const { client, onSeatLost } = connect(secure)
+    await client.post('/v1/session', {})
+
+    await expect(client.post('/v1/threads/list', {})).resolves.toEqual({
+      ok: true,
+    })
+    await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    expect(
+      sent(secure).every(([, org, key]) => org === ORG && key === 'org-token'),
+    ).toBe(true)
+    expect(sent(secure).map(([url]) => url)).toEqual([
+      'https://harness.example/v1/session',
+      'https://harness.example/v1/threads/list',
+      'https://harness.example/v1/threads/turn',
+      'https://harness.example/v1/threads/turn',
+    ])
+    expect(onSeatLost).not.toHaveBeenCalled()
+  })
+
+  it('sends nothing at the hourly cap before the workspace was given any token', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () =>
+        Response.json(
+          { error: 'Capped', code: 'HOURLY_LIMIT_REACHED' },
+          { status: 429 },
+        ),
+      ),
+    )
+    const secure = transport()
+    const { client } = connect(secure)
+    await expect(client.post('/v1/session', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    expect(secure.fetch).not.toHaveBeenCalled()
+  })
+
+  it("does not send the workspace's last token once its seat is gone", async () => {
+    const controlplane = vi.fn<typeof fetch>(async () =>
+      Response.json(
+        { error: 'No active seat', code: 'CHAT_SEAT_REQUIRED' },
+        { status: 402 },
+      ),
+    )
+    controlplane.mockImplementationOnce(async () =>
+      Response.json({
+        key: 'org-token',
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    const secure = transport()
+    secure.fetch.mockImplementation(async () => Response.json(session(ORG)))
+    const { client, onSeatLost } = connect(secure)
+    await client.post('/v1/session', {})
+
+    await expect(client.post('/v1/threads/list', {})).rejects.toMatchObject({
+      code: 'SEAT_REQUIRED',
+    })
+    expect(sent(secure).map(([url]) => url)).toEqual([
+      'https://harness.example/v1/session',
+    ])
+    expect(onSeatLost).toHaveBeenCalledOnce()
+  })
 })
