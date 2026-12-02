@@ -2646,6 +2646,7 @@ describe("an organization workspace's requests", () => {
     ])
     expect(onSeatLost).toHaveBeenCalledOnce()
   })
+
   it('stops waiting for the workspace to be confirmed once a request is aborted', async () => {
     stubChatAccess('org-token')
     const secure = transport()
@@ -2657,6 +2658,38 @@ describe("an organization workspace's requests", () => {
     request.abort()
 
     await expect(listed).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it("reads another workspace's registry over the same verified connection", async () => {
+    stubChatAccess('token')
+    const secure = transport()
+    secure.fetch.mockImplementation(async (url: string, init: RequestInit) =>
+      Response.json(
+        url.endsWith('/v1/session')
+          ? session(
+              new Headers(init.headers).get(WORKSPACE_HEADER) ?? undefined,
+            )
+          : { key_id: null, bundles: {} },
+      ),
+    )
+    const connection = vi.fn(async () => secure)
+    const client = new HarnessClient(
+      'https://harness.example',
+      async () => 'clerk',
+      connection,
+      ORG,
+    )
+    await client.post('/v1/session', {})
+
+    const personal = client.forWorkspace(null)
+    await personal.post('/v1/keys/current', {})
+    personal.dispose()
+
+    expect(connection).toHaveBeenCalledOnce()
+    expect(sent(secure).map(([url, org]) => [url, org])).toEqual([
+      ['https://harness.example/v1/session', ORG],
+      ['https://harness.example/v1/keys/current', null],
+    ])
   })
 })
 

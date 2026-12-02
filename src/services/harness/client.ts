@@ -245,13 +245,14 @@ export class HarnessClient {
   }
 
   // A client of the same chat service acting in another of the account's
-  // workspaces, as to read that workspace's key registry. The caller
-  // disposes of it.
+  // workspaces, as to read that workspace's key registry. It shares this
+  // client's verified connection, which is the enclave's, not a
+  // workspace's. The caller disposes of it.
   forWorkspace(workspace: string | null): HarnessClient {
     return new HarnessClient(
       this.origin,
       this.getToken,
-      this.connect,
+      () => this.connection(),
       workspace,
     )
   }
