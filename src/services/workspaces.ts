@@ -94,7 +94,7 @@ export function keepWorkspaceInTab(
 export function switchWorkspace(
   userId: string,
   workspace: OrgWorkspace | null,
-): boolean {
+) {
   const selection = JSON.stringify({ userId, workspace })
   try {
     sessionStorage.setItem(WORKSPACE_SELECTED, selection)
@@ -104,10 +104,9 @@ export function switchWorkspace(
       component: 'workspaces',
       action: 'switchWorkspace',
     })
-    return false
+    return
   }
   window.location.reload()
-  return true
 }
 
 // Leaves an organization's workspace whose seat is gone for the personal
