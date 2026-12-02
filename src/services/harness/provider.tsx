@@ -6,6 +6,12 @@ import {
   ENCRYPTION_KEY_CHANGED_EVENT,
   encryptionService,
 } from '@/services/encryption/encryption-service'
+import {
+  enterWorkspace,
+  leaveWorkspace,
+  selectedWorkspace,
+  takeSeatLossNotice,
+} from '@/services/workspaces'
 import { enableCloudSyncForExistingKey } from '@/utils/cloud-sync-settings'
 import { logError } from '@/utils/error-handling'
 import { useAuth } from '@clerk/react'
@@ -96,7 +102,18 @@ export function HarnessProvider({
   const isLoaded = anonymous || auth.isLoaded
   const userId = anonymous ? null : auth.userId
   const getToken = auth.getToken
-  const owner = anonymous ? VISITOR_ACCOUNT : (userId ?? SIGNED_OUT_ACCOUNT)
+  // The workspace this tab works in, which a page keeps while it is open.
+  const workspace = useMemo(
+    () => (userId ? selectedWorkspace(userId) : null),
+    [userId],
+  )
+  const owner = anonymous
+    ? VISITOR_ACCOUNT
+    : userId
+      ? workspace
+        ? `${userId}:${workspace.org}`
+        : userId
+      : SIGNED_OUT_ACCOUNT
   const identity = useRef(userId)
   identity.current = userId
   const token = useRef(getToken)
@@ -123,7 +140,28 @@ export function HarnessProvider({
       // A null getter records a confirmed signed-out session for account
       // APIs, which a visitor's page does not know.
       if (!anonymous) authTokenManager.initialize(userId ? getter : null)
-      const api = new HarnessAPI(new HarnessClient(url, getter), userId ?? null)
+      enterWorkspace(workspace)
+      const client = new HarnessClient(
+        url,
+        getter,
+        undefined,
+        workspace?.org ?? null,
+      )
+      if (userId && workspace) {
+        let left = false
+        client.onSeatLost = () => {
+          if (left) return
+          left = true
+          leaveWorkspace(userId, workspace)
+        }
+      }
+      const lostSeat = userId && !workspace ? takeSeatLossNotice() : null
+      if (lostSeat)
+        toast({
+          title: 'Seat no longer active',
+          description: `Your Tinfoil Chat seat in ${lostSeat} is no longer active, so your personal workspace is open. Chats in ${lostSeat} return when an admin gives you a seat again.`,
+        })
+      const api = new HarnessAPI(client, userId ?? null)
       release = activateAPI(api)
       setSessionAPI(api)
       // A load that starts while another still tries takes its place.
@@ -168,7 +206,7 @@ export function HarnessProvider({
       )
       release?.()
     }
-  }, [isLoaded, userId, anonymous, owner])
+  }, [isLoaded, userId, anonymous, owner, workspace])
   if (error)
     return (
       <main
