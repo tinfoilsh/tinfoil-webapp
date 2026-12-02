@@ -876,7 +876,7 @@ export const CodeBlock = memo(function CodeBlock({
           customStyle={{
             borderRadius: '0.5rem',
             margin: 0,
-            fontSize: '0.875rem',
+            fontSize: 'calc(0.875rem * var(--chat-text-scale, 1))',
             background: isDarkMode
               ? `hsl(var(--surface-chat-background))`
               : `hsl(var(--surface-card))`,
