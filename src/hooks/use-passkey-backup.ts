@@ -21,6 +21,7 @@ import {
 } from '@/services/keys/cloud-key-preflight'
 import {
   addWrappedKeyForCurrentKey,
+  choosePasskey,
   deletePasskeyCredential,
   getPasskeyCredentialState,
   getPasskeyDeviceState,
@@ -34,6 +35,7 @@ import {
   storeEncryptedKeys,
   wrapKeyWithTinfoilPasskey,
   wrapTinfoilKeyBundle,
+  type PasskeyChoice,
 } from '@/services/passkey'
 import { isPrfSupported } from '@/services/passkey/prf-support'
 import { workspaceStorageKey } from '@/services/workspaces'
@@ -124,6 +126,29 @@ export interface UsePasskeyBackupOptions {
 }
 
 const SYNC_CHECK_INTERVAL_MS = 30_000
+
+interface ChoiceRef {
+  current: Promise<PasskeyChoice> | null
+}
+
+// Chooses the passkey the next backup wraps its key with, unless it is
+// chosen already.
+function preparePasskeyChoice(ref: ChoiceRef): Promise<PasskeyChoice> {
+  if (!ref.current) {
+    const choice = choosePasskey()
+    // A choice that failed fails the backup that takes it.
+    choice.catch(() => {})
+    ref.current = choice
+  }
+  return ref.current
+}
+
+// A backup takes the choice made for it, and the next one chooses again.
+function takePasskeyChoice(ref: ChoiceRef): Promise<PasskeyChoice> {
+  const choice = preparePasskeyChoice(ref)
+  ref.current = null
+  return choice
+}
 
 /**
  * Read the locally remembered sync_version for a credential ID.
@@ -281,6 +306,10 @@ export function usePasskeyBackup({
   const initializedPasskeySnapshotRef =
     useRef<PasskeyInitializationSnapshot | null>(null)
   const previousUserIdRef = useRef<string | null | undefined>(undefined)
+  // The passkey the next backup wraps its key with, chosen while the user
+  // can start one: choosing reads the key registries, and the passkey prompt
+  // must follow the user's click without waiting on the network.
+  const passkeyChoiceRef = useRef<Promise<PasskeyChoice> | null>(null)
 
   // Cleanup on unmount
   useEffect(() => {
@@ -364,16 +393,20 @@ export function usePasskeyBackup({
       knownBundleVersion?: number | null
     },
   ): Promise<StoredPasskeyBackup | null> => {
+    const choice = await takePasskeyChoice(passkeyChoiceRef)
     const primaryBytes = encryptionService.getAlternativeKeyBytes(keys.primary)
     if (!primaryBytes) return null
-    const passkeyResult = await wrapKeyWithTinfoilPasskey({
-      user: {
-        id: new TextEncoder().encode(userInfo.userId),
-        name: userInfo.userName,
-        displayName: userInfo.displayName,
+    const passkeyResult = await wrapKeyWithTinfoilPasskey(
+      {
+        user: {
+          id: new TextEncoder().encode(userInfo.userId),
+          name: userInfo.userName,
+          displayName: userInfo.displayName,
+        },
+        key: primaryBytes,
       },
-      key: primaryBytes,
-    })
+      choice,
+    )
     if (!passkeyResult) return null
     const wrappedKeys = await wrapTinfoilKeyBundle(
       passkeyResult.wrappedKey,
@@ -1162,6 +1195,19 @@ export function usePasskeyBackup({
     }
   }, [encryptionKey])
 
+  // The passkey a backup would use is chosen once the user can start one.
+  const backupOffered =
+    !!isSignedIn &&
+    (state.passkeySetupAvailable ||
+      state.passkeyAddDeviceAvailable ||
+      state.passkeyFirstTimePromptAvailable ||
+      state.passkeySetupFailed ||
+      state.passkeyRecoveryNeeded ||
+      state.manualRecoveryNeeded)
+  useEffect(() => {
+    if (backupOffered) void preparePasskeyChoice(passkeyChoiceRef)
+  }, [backupOffered])
+
   // --- Periodic sync_version check ---
   useEffect(() => {
     if (!state.passkeyActive || !isSignedIn) return
@@ -1658,14 +1704,17 @@ export function usePasskeyBackup({
 
     passkeyFlowInProgressRef.current = true
     try {
-      const created = await wrapKeyWithTinfoilPasskey({
-        user: {
-          id: new TextEncoder().encode(userInfo.userId),
-          name: userInfo.userName,
-          displayName: userInfo.displayName,
+      const created = await wrapKeyWithTinfoilPasskey(
+        {
+          user: {
+            id: new TextEncoder().encode(userInfo.userId),
+            name: userInfo.userName,
+            displayName: userInfo.displayName,
+          },
+          key: cekBytes,
         },
-        key: cekBytes,
-      })
+        await takePasskeyChoice(passkeyChoiceRef),
+      )
       if (!created) return false
       const wrappedKeys = await wrapTinfoilKeyBundle(
         created.wrappedKey,

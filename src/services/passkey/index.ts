@@ -1,4 +1,8 @@
-export { wrapKeyWithTinfoilPasskey } from './existing-passkey'
+export {
+  choosePasskey,
+  wrapKeyWithTinfoilPasskey,
+  type PasskeyChoice,
+} from './existing-passkey'
 export {
   PasskeyTimeoutError,
   PrfNotSupportedError,

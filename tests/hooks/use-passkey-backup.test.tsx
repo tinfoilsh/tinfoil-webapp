@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   getCurrentCloudKeyAuthorizationMode: vi.fn(),
   isPrfSupported: vi.fn(),
   addWrappedKeyForCurrentKey: vi.fn(),
+  choosePasskey: vi.fn(),
   createAndWrapTinfoilKey: vi.fn(),
   deletePasskeyCredential: vi.fn(),
   getThisDevicePasskeyCredentialIds: vi.fn(),
@@ -55,6 +56,7 @@ vi.mock('@/services/passkey/prf-support', () => ({
 vi.mock('@/services/passkey', () => {
   return {
     addWrappedKeyForCurrentKey: mocks.addWrappedKeyForCurrentKey,
+    choosePasskey: mocks.choosePasskey,
     createAndWrapTinfoilKey: mocks.createAndWrapTinfoilKey,
     deletePasskeyCredential: mocks.deletePasskeyCredential,
     getThisDevicePasskeyCredentialIds: mocks.getThisDevicePasskeyCredentialIds,
@@ -112,6 +114,7 @@ describe('usePasskeyBackup', () => {
     mocks.validateCurrentPrimaryKey.mockResolvedValue({ canWrite: true })
     mocks.getCurrentCloudKeyAuthorizationMode.mockResolvedValue(null)
     mocks.isPrfSupported.mockResolvedValue(true)
+    mocks.choosePasskey.mockResolvedValue({ create: true })
     mocks.getPasskeyCredentialState.mockResolvedValue('empty')
     mocks.getPasskeyDeviceState.mockResolvedValue('empty')
     mocks.loadPasskeyCredentials.mockResolvedValue([])
