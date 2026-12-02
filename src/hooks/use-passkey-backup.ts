@@ -342,6 +342,7 @@ export function usePasskeyBackup({
       setupWarningDismissedFlag.clear()
       manualRecoveryDismissedFlag.clear()
       backupWarningDismissedFlag.clear()
+      passkeyChoiceRef.current = null
       if (isMountedRef.current) {
         setState({
           passkeyActive: false,

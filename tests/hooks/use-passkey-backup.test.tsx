@@ -269,6 +269,42 @@ describe('usePasskeyBackup', () => {
     })
   })
 
+  it("chooses a switched user's passkey again instead of using the previous user's choice", async () => {
+    const secondUsersChoice = {
+      create: false,
+      registered: ['BAUG'],
+      candidates: ['BAUG'],
+    }
+    mocks.choosePasskey
+      .mockResolvedValueOnce({ create: true })
+      .mockResolvedValueOnce(secondUsersChoice)
+    mocks.getCurrentCloudKeyAuthorizationMode.mockResolvedValue('validated')
+    mocks.getAllKeys.mockReturnValue({ primary: 'key_1', alternatives: [] })
+    mocks.getAlternativeKeyBytes.mockReturnValue(new Uint8Array(32))
+    const { result, rerender } = renderHook(
+      ({ userId }) =>
+        usePasskeyBackup({
+          ...baseOptions,
+          user: { id: userId } as any,
+          encryptionKey: 'key_1',
+        }),
+      { initialProps: { userId: 'user_1' } },
+    )
+    await waitFor(() => expect(result.current.passkeySetupAvailable).toBe(true))
+    expect(mocks.choosePasskey).toHaveBeenCalledOnce()
+
+    rerender({ userId: 'user_2' })
+    await act(async () => {
+      await result.current.setupPasskey()
+    })
+
+    expect(mocks.choosePasskey).toHaveBeenCalledTimes(2)
+    expect(mocks.createAndWrapTinfoilKey).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      secondUsersChoice,
+    )
+  })
+
   it('fails enrollment before remote storage when alternatives cannot be wrapped', async () => {
     mocks.getCurrentCloudKeyAuthorizationMode.mockResolvedValue('validated')
     mocks.getAllKeys.mockReturnValue({
