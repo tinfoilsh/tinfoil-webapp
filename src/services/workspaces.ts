@@ -81,7 +81,8 @@ export function workspacesStoring(name: string): string[] {
   )
 }
 
-const workspaceSchema = z.object({ org: z.string(), name: z.string() })
+const orgIdSchema = z.string().regex(ORG_ID_PATTERN)
+const workspaceSchema = z.object({ org: orgIdSchema, name: z.string() })
 const deviceWorkspaceSchema = workspaceSchema.extend({ userId: z.string() })
 const selectionSchema = z.object({
   userId: z.string(),
@@ -208,16 +209,13 @@ export interface ChatWorkspace extends OrgWorkspace {
   active: boolean
 }
 
-const listSchema = z.object({
-  workspaces: z.array(
-    z.object({
-      org_id: z.string(),
-      name: z.string(),
-      slug: z.string(),
-      active: z.boolean(),
-    }),
-  ),
+const listedSchema = z.object({
+  org_id: orgIdSchema,
+  name: z.string(),
+  slug: z.string(),
+  active: z.boolean(),
 })
+const listSchema = z.object({ workspaces: z.array(z.unknown()) })
 
 export interface WorkspaceList {
   workspaces: ChatWorkspace[]
@@ -239,14 +237,15 @@ async function fetchWorkspaces(): Promise<ChatWorkspace[]> {
   })
   if (!response.ok)
     throw new Error(`Failed to load workspaces: ${response.status}`)
+  // A workspace whose id the chat service would refuse is not offered.
   return listSchema
     .parse(await response.json())
-    .workspaces.map(({ org_id, name, slug, active }) => ({
-      org: org_id,
-      name,
-      slug,
-      active,
-    }))
+    .workspaces.flatMap((listed) => {
+      const parsed = listedSchema.safeParse(listed)
+      if (!parsed.success) return []
+      const { org_id, name, slug, active } = parsed.data
+      return [{ org: org_id, name, slug, active }]
+    })
 }
 
 // Loads the user's workspaces again. Concurrent calls share one request.

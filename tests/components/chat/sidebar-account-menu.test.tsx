@@ -530,6 +530,22 @@ describe('the workspace switcher', () => {
     )
   })
 
+  it('does not offer a workspace whose id the chat service would refuse', async () => {
+    workspacesAnswer = {
+      workspaces: [
+        { org_id: 'org_acme', name: 'Acme', slug: 'acme', active: true },
+        { org_id: 'org_bad id', name: 'Bad', slug: 'bad', active: true },
+      ],
+    }
+    renderMenu()
+    fireEvent.click(screen.getByRole('button', { name: /Ada/ }))
+
+    expect(await option('Acme')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitemradio', { name: /^Bad/ }),
+    ).not.toBeInTheDocument()
+  })
+
   it('loads the seats again when the window regains focus', async () => {
     workspacesAnswer = { workspaces: [] }
     renderMenu()
