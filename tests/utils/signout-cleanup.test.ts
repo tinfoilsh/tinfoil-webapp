@@ -20,7 +20,12 @@ import {
   IndexedDBStorage,
   indexedDBStorage,
 } from '@/services/storage/indexed-db'
-import { enterWorkspace, workspaceStorageKey } from '@/services/workspaces'
+import {
+  enterWorkspace,
+  workspaceDatabaseName,
+  workspacesOnDevice,
+  workspaceStorageKey,
+} from '@/services/workspaces'
 import {
   deleteEncryptionKey,
   encryptionKeysBackedUp,
@@ -367,10 +372,12 @@ describe('retryFailedStorageCleanup', () => {
 })
 
 describe('the organization workspaces on this device', () => {
-  const ACME = { org: 'org_acme', name: 'Acme' }
+  const ACME = { org: 'org_acme', name: 'Acme', userId: 'alice' }
   const ACME_KEY = `key_${'ac'.repeat(32)}`
-  const ACME_DATABASE = workspaceStorageKey(DB_NAME, ACME.org)
+  const ACME_DATABASE = workspaceDatabaseName(DB_NAME, ACME)
   const chatIdsIn = (name: string) => new IndexedDBStorage(name).getAllChatIds()
+  const databases = async () =>
+    (await indexedDB.databases()).map(({ name }) => name).sort()
 
   // The personal workspace and Acme's each hold a key and a local chat.
   async function seedWorkspaces() {
@@ -406,8 +413,8 @@ describe('the organization workspaces on this device', () => {
 
       await performSignoutCleanup()
 
+      expect(await databases()).toEqual([DB_NAME])
       expect(await chatIdsIn(DB_NAME)).toEqual([])
-      expect(await chatIdsIn(ACME_DATABASE)).toEqual([])
       expect(localStorage.length).toBe(0)
     },
   )
@@ -417,10 +424,45 @@ describe('the organization workspaces on this device', () => {
 
     await performUserSwitchCleanup('bob')
 
+    expect(await databases()).toEqual([DB_NAME])
     expect(await chatIdsIn(DB_NAME)).toEqual([])
-    expect(await chatIdsIn(ACME_DATABASE)).toEqual([])
     expect(getEncryptionKeys()).toEqual([])
     expect(localStorage.getItem(AUTH_ACTIVE_USER_ID)).toBe('bob')
+  })
+
+  it('include a database the browser lists that the device no longer records', async () => {
+    const stray = workspaceDatabaseName(DB_NAME, {
+      org: 'org_old',
+      name: 'Old',
+      userId: 'alice',
+    })
+    await new IndexedDBStorage(stray).saveChat({
+      id: 'old-local',
+      title: 'Old local chat',
+      messages: [],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      isLocalOnly: true,
+    })
+    expect(await databases()).toEqual([stray])
+
+    await performSignoutCleanup()
+
+    expect(await databases()).toEqual([DB_NAME])
+  })
+
+  it('stay recorded until their databases are cleared', async () => {
+    await seedWorkspaces()
+    const storage = holdStorageReset()
+    const failure = new Error('IndexedDB account reset was aborted')
+
+    const cleanup = performSignoutCleanup()
+    await vi.waitFor(() => expect(storage.reset).toHaveBeenCalledOnce())
+    storage.fail(failure)
+    await expect(cleanup).rejects.toBe(failure)
+
+    expect(workspacesOnDevice()).toEqual([ACME])
+    expect(await databases()).toContain(ACME_DATABASE)
   })
 
   it('keep every key for the user to save while one has no passkey backup, then forget them', async () => {
@@ -433,19 +475,35 @@ describe('the organization workspaces on this device', () => {
 
     expect(getEncryptionKeys()).toEqual([
       { workspace: null, key: ACCOUNT_KEY },
-      { workspace: ACME, key: ACME_KEY },
+      { workspace: { org: ACME.org, name: ACME.name }, key: ACME_KEY },
     ])
     expect(
       localStorage.getItem(
         workspaceStorageKey(SETTINGS_CLOUD_SYNC_ENABLED, ACME.org),
       ),
     ).toBeNull()
-    expect(await chatIdsIn(ACME_DATABASE)).toEqual([])
+    expect(await databases()).toEqual([DB_NAME])
 
     deleteEncryptionKey()
 
     expect(getEncryptionKeys()).toEqual([])
     expect(localStorage.length).toBe(0)
+  })
+
+  it('keep the key of a workspace the device stores without a record of it', async () => {
+    const LOST_KEY = `key_${'10'.repeat(32)}`
+    localStorage.setItem(AUTH_ACTIVE_USER_ID, 'alice')
+    localStorage.setItem(
+      workspaceStorageKey(USER_ENCRYPTION_KEY, 'org_lost'),
+      LOST_KEY,
+    )
+    expect(encryptionKeysBackedUp()).toBe(false)
+
+    await performSignoutCleanup({ preserveEncryptionKey: true })
+
+    expect(getEncryptionKeys()).toEqual([
+      { workspace: { org: 'org_lost', name: 'org_lost' }, key: LOST_KEY },
+    ])
   })
 
   it('count as backed up only when each key is', async () => {

@@ -157,7 +157,7 @@ describe('useSubscriptionStatus in an organization workspace', () => {
   })
 
   it('is Premium through the seat while the personal plan stays free', () => {
-    enterWorkspace({ org: 'org_acme', name: 'Acme' })
+    enterWorkspace({ org: 'org_acme', name: 'Acme', userId: 'user_123' })
     const { result } = renderHook(() => useSubscriptionStatus())
 
     expect(result.current).toMatchObject({

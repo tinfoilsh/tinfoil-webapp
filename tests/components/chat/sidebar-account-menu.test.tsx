@@ -513,7 +513,7 @@ describe('the workspace switcher', () => {
   })
 
   it('names the open organization workspace and goes back to the personal one', async () => {
-    enterWorkspace(ACME)
+    enterWorkspace({ ...ACME, userId: 'user_alice' })
     renderMenu()
     const trigger = screen.getByRole('button', { name: /Ada/ })
     expect(trigger).toHaveTextContent('Acme')

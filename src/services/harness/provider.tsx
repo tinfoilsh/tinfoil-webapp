@@ -12,6 +12,7 @@ import {
   leaveWorkspace,
   selectedWorkspace,
   takeSeatLossNotice,
+  type OrgWorkspace,
 } from '@/services/workspaces'
 import { enableCloudSyncForExistingKey } from '@/utils/cloud-sync-settings'
 import { logError } from '@/utils/error-handling'
@@ -141,23 +142,44 @@ export function HarnessProvider({
       // A null getter records a confirmed signed-out session for account
       // APIs, which a visitor's page does not know.
       if (!anonymous) authTokenManager.initialize(userId ? getter : null)
-      enterWorkspace(workspace)
-      if (userId) keepWorkspaceInTab(userId, workspace)
+      // An organization's workspace the device cannot record stays closed:
+      // signing out would not find its data.
+      let opened: OrgWorkspace | null = null
+      if (userId && workspace) {
+        try {
+          enterWorkspace({ ...workspace, userId })
+          opened = workspace
+        } catch (cause) {
+          logError('Failed to record a workspace on this device', cause, {
+            component: 'HarnessProvider',
+            action: 'enterWorkspace',
+          })
+          toast({
+            title: `${workspace.name} could not be opened`,
+            description:
+              'This browser could not keep its data apart, so your personal workspace is open.',
+            variant: 'destructive',
+          })
+        }
+      }
+      if (!opened) enterWorkspace(null)
+      if (userId) keepWorkspaceInTab(userId, opened)
       const client = new HarnessClient(
         url,
         getter,
         undefined,
-        workspace?.org ?? null,
+        opened?.org ?? null,
       )
-      if (userId && workspace) {
+      if (userId && opened) {
+        const seat = opened
         let left = false
         client.onSeatLost = () => {
           if (left) return
           left = true
-          leaveWorkspace(userId, workspace)
+          leaveWorkspace(userId, seat)
         }
       }
-      const lostSeat = userId && !workspace ? takeSeatLossNotice() : null
+      const lostSeat = userId && !opened ? takeSeatLossNotice() : null
       if (lostSeat)
         toast({
           title: 'Seat no longer active',

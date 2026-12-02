@@ -220,7 +220,7 @@ describe('settings opening', () => {
     'offers billing only for a plan the user pays for (workspace: %o)',
     (workspace, plan, billing) => {
       authState.isSignedIn = true
-      enterWorkspace(workspace)
+      enterWorkspace(workspace && { ...workspace, userId: 'settings-user' })
       signIn({ cloud: true })
       render(<Harness initialTab="account" isSignedIn isPremium />)
       expect(screen.getByText(plan)).toBeInTheDocument()

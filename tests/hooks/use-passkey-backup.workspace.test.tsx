@@ -64,7 +64,7 @@ beforeEach(async () => {
     key_id: 'kid-personal',
     bundles: { [PERSONAL_CREDENTIAL]: bundle(PERSONAL_CREDENTIAL) },
   })
-  enterWorkspace(ACME)
+  enterWorkspace({ ...ACME, userId: 'user_alice' })
   signIn({ userId: 'user_alice', cloud: true })
   client.forWorkspace.mockImplementation(() => ({
     post: vi.fn(async (path: string) => {

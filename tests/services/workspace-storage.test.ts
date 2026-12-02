@@ -24,7 +24,7 @@ import {
 import { IDBKeyRange as FakeIDBKeyRange, IDBFactory } from 'fake-indexeddb'
 import { beforeEach, describe, expect, it } from 'vitest'
 
-const ACME = { org: 'org_acme', name: 'Acme' }
+const ACME = { org: 'org_acme', name: 'Acme', userId: 'user_alice' }
 const PERSONAL_KEY = `key_${'a1'.repeat(32)}`
 const ACME_KEY = `key_${'b2'.repeat(32)}`
 
@@ -120,5 +120,27 @@ describe('a workspace keeps its data apart from the others on the device', () =>
 
     expect(await acme.getAllChatIds()).toEqual(['acme-chat'])
     expect(await personal.getAllChatIds()).toEqual(['personal-chat'])
+  })
+
+  it("keeps a store on the database it first opened once the page's workspace changes", async () => {
+    await new IndexedDBStorage().saveChat(chat('personal-chat'))
+    enterWorkspace(ACME)
+    const acme = new IndexedDBStorage()
+    await acme.saveChat(chat('acme-chat'))
+
+    enterWorkspace(null)
+    await acme.resetForAccountChange(false)
+
+    expect(await new IndexedDBStorage(DB_NAME).getAllChatIds()).toEqual([
+      'personal-chat',
+    ])
+  })
+
+  it("names an organization's database for its user, so another user's is never opened", async () => {
+    enterWorkspace(ACME)
+    await new IndexedDBStorage().saveChat(chat('alice-acme-chat'))
+
+    enterWorkspace({ ...ACME, userId: 'user_bob' })
+    expect(await new IndexedDBStorage().getAllChatIds()).toEqual([])
   })
 })

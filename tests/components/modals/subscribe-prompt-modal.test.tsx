@@ -16,7 +16,7 @@ it('never asks for a subscription in an organization workspace', () => {
   ).toBeInTheDocument()
   unmount()
 
-  enterWorkspace({ org: 'org_acme', name: 'Acme' })
+  enterWorkspace({ org: 'org_acme', name: 'Acme', userId: 'user_alice' })
   render(<SubscribePromptModal isOpen isSignedIn onClose={vi.fn()} />)
 
   expect(

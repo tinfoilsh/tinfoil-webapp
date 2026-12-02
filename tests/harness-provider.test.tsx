@@ -6,6 +6,7 @@ import {
   USER_ENCRYPTION_KEY,
   USER_PREFS_LOCAL_PROFILE,
   USER_PREFS_LOCAL_PROFILE_UPGRADED,
+  WORKSPACE_DEVICE_ORGS,
   WORKSPACE_LAST_USED,
   WORKSPACE_SELECTED,
 } from '@/constants/storage-keys'
@@ -642,6 +643,33 @@ describe('organization workspaces', () => {
     await waitFor(() =>
       expect(screen.getByText('Acme session for org_acme')).toBeInTheDocument(),
     )
+  })
+
+  it('opens the personal workspace instead of one the device cannot record', async () => {
+    sessionStorage.setItem(
+      WORKSPACE_SELECTED,
+      JSON.stringify({ userId: 'user_alice', workspace: ACME }),
+    )
+    const setItem = localStorage.setItem.bind(localStorage)
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === WORKSPACE_DEVICE_ORGS)
+        throw new DOMException('Storage is full', 'QuotaExceededError')
+      setItem(key, value)
+    })
+    render(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByText('Personal session for no organization'),
+      ).toBeInTheDocument(),
+    )
+    expect(screen.getByText(/^Acme could not be opened/)).toBeInTheDocument()
+    expect(sent()).toEqual([
+      ['https://harness.example/v1/session', null, 'personal-token'],
+    ])
   })
 
   it('keeps a tab in the workspace it opened after another tab switches', async () => {

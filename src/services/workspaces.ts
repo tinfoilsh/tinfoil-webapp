@@ -11,6 +11,10 @@ import { logError } from '@/utils/error-handling'
 import { useEffect } from 'react'
 import { z } from 'zod'
 
+// The form of an organization's id, which the chat service takes as a
+// workspace.
+const ORG_ID_PATTERN = /^org_[A-Za-z0-9]{1,60}$/
+
 // An organization's workspace, where the organization gave the user a
 // Tinfoil Chat seat. Each workspace is an account of its own: its chats,
 // settings, content key and passkey backup are its alone.
@@ -19,16 +23,24 @@ export interface OrgWorkspace {
   name: string
 }
 
+// An organization's workspace as a device keeps it, for one user.
+export interface DeviceWorkspace extends OrgWorkspace {
+  userId: string
+}
+
 // The workspace this page serves: an organization's, or null for the user's
 // personal one. A page serves one workspace for as long as it is open, and
 // another opens by reloading, so nothing a page started in one workspace
 // finishes in another.
-const current = createStore<OrgWorkspace | null>(null)
+const current = createStore<DeviceWorkspace | null>(null)
 
-export const currentWorkspace = () => current.get()
-export const useCurrentWorkspace = () => useStore(current)
+export const currentWorkspace = (): OrgWorkspace | null => current.get()
+export const useCurrentWorkspace = (): OrgWorkspace | null => useStore(current)
 
-export function enterWorkspace(workspace: OrgWorkspace | null) {
+// Opens a workspace for this page. An organization's opens only once the
+// device records that it keeps the workspace's data, so signing out finds
+// and clears it; this throws when it cannot.
+export function enterWorkspace(workspace: DeviceWorkspace | null) {
   if (workspace) rememberWorkspaceOnDevice(workspace)
   current.set(workspace)
 }
@@ -43,7 +55,31 @@ export function workspaceStorageKey(
   return org ? `${name}:${org}` : name
 }
 
+// The database of the chats a workspace keeps on this device, the current
+// one's unless another is named. An organization's is named for its user
+// too, so no other user who signs in on the device opens it.
+export function workspaceDatabaseName(
+  base: string,
+  workspace: DeviceWorkspace | null = current.get(),
+): string {
+  return workspace ? `${base}:${workspace.org}:${workspace.userId}` : base
+}
+
+// The organizations whose workspaces store a value under a name on this
+// device.
+export function workspacesStoring(name: string): string[] {
+  const prefix = `${name}:`
+  return Array.from({ length: localStorage.length }, (_, index) =>
+    localStorage.key(index),
+  ).flatMap((key) =>
+    key?.startsWith(prefix) && ORG_ID_PATTERN.test(key.slice(prefix.length))
+      ? [key.slice(prefix.length)]
+      : [],
+  )
+}
+
 const workspaceSchema = z.object({ org: z.string(), name: z.string() })
+const deviceWorkspaceSchema = workspaceSchema.extend({ userId: z.string() })
 const selectionSchema = z.object({
   userId: z.string(),
   workspace: workspaceSchema.nullable(),
@@ -134,10 +170,10 @@ export function takeSeatLossNotice(): string | null {
 
 // The organization workspaces this device keeps data of, by the name each
 // last had here.
-export function workspacesOnDevice(): OrgWorkspace[] {
+export function workspacesOnDevice(): DeviceWorkspace[] {
   try {
     const parsed = z
-      .array(workspaceSchema)
+      .array(deviceWorkspaceSchema)
       .safeParse(
         JSON.parse(localStorage.getItem(WORKSPACE_DEVICE_ORGS) ?? '[]'),
       )
@@ -147,21 +183,14 @@ export function workspacesOnDevice(): OrgWorkspace[] {
   }
 }
 
-function rememberWorkspaceOnDevice(workspace: OrgWorkspace) {
+function rememberWorkspaceOnDevice(workspace: DeviceWorkspace) {
   const others = workspacesOnDevice().filter(
-    (known) => known.org !== workspace.org,
+    (known) => known.org !== workspace.org || known.userId !== workspace.userId,
   )
-  try {
-    localStorage.setItem(
-      WORKSPACE_DEVICE_ORGS,
-      JSON.stringify([...others, workspace]),
-    )
-  } catch (error) {
-    logError('Failed to record a workspace on this device', error, {
-      component: 'workspaces',
-      action: 'rememberWorkspaceOnDevice',
-    })
-  }
+  localStorage.setItem(
+    WORKSPACE_DEVICE_ORGS,
+    JSON.stringify([...others, workspace]),
+  )
 }
 
 // --- The workspaces the user holds a seat in ---------------------------------

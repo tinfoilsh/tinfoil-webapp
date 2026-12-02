@@ -16,12 +16,16 @@ import { speechPlayer } from '@/services/speech/player'
 import { deletedChatsTracker } from '@/services/storage/deleted-chats-tracker'
 import {
   DB_NAME,
+  deleteDatabase,
   IndexedDBStorage,
   indexedDBStorage,
+  listedWorkspaceDatabases,
 } from '@/services/storage/indexed-db'
 import {
   forgetWorkspaces,
+  workspaceDatabaseName,
   workspacesOnDevice,
+  workspacesStoring,
   workspaceStorageKey,
   type OrgWorkspace,
 } from '@/services/workspaces'
@@ -46,18 +50,26 @@ interface ClearUserDataOptions {
   context: string
 }
 
-// The organization of every workspace this device keeps data of, and null
-// for the personal one.
-const workspaceOrgs = () => [
+// The workspace of every encryption key on this device: null for the
+// personal one, and each organization's the device records or stores a key
+// for.
+const keyOrgs = () => [
   null,
-  ...workspacesOnDevice().map(({ org }) => org),
+  ...new Set([
+    ...workspacesOnDevice().map(({ org }) => org),
+    ...workspacesStoring(USER_ENCRYPTION_KEY),
+  ]),
 ]
 
 async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
   speechPlayer.stop()
   dictation.reset()
-  // Read before local storage, which records them, is cleared.
-  const orgs = workspaceOrgs()
+  // Read before anything is cleared, and before the page can open another
+  // workspace, whose names these must not follow.
+  const orgs = keyOrgs()
+  const organizationDatabases = workspacesOnDevice().map((workspace) =>
+    workspaceDatabaseName(DB_NAME, workspace),
+  )
   const {
     context,
     preserveUserId,
@@ -101,12 +113,14 @@ async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
   // Clear localStorage, preserving only non-user-specific keys
   reportStep(SIGNOUT_STEPS.CLEAR_STORAGE)
   try {
+    // The workspaces the device records stay recorded until their databases
+    // are gone.
     const preservedKeys = new Set([
       AUTH_ACTIVE_USER_ID,
       SETTINGS_HAS_SEEN_ONBOARDING,
+      WORKSPACE_DEVICE_ORGS,
       ...(preserveEncryptionKey
         ? [
-            WORKSPACE_DEVICE_ORGS,
             ...orgs.flatMap((org) => [
               workspaceStorageKey(USER_ENCRYPTION_KEY, org),
               workspaceStorageKey(USER_ENCRYPTION_KEY_HISTORY, org),
@@ -139,13 +153,13 @@ async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
   reportStep(SIGNOUT_STEPS.CLEAR_BROWSING_DATA)
   try {
     await indexedDBStorage.resetForAccountChange()
-    const current = workspaceStorageKey(DB_NAME)
+    await new IndexedDBStorage(DB_NAME).resetForAccountChange(false)
+    const listed = await listedWorkspaceDatabases()
     await Promise.all(
-      orgs
-        .map((org) => workspaceStorageKey(DB_NAME, org))
-        .filter((name) => name !== current)
-        .map((name) => new IndexedDBStorage(name).resetForAccountChange(false)),
+      [...new Set([...organizationDatabases, ...listed])].map(deleteDatabase),
     )
+    // A user still to save their keys keeps the record that names them.
+    if (!preserveEncryptionKey) localStorage.removeItem(WORKSPACE_DEVICE_ORGS)
   } catch (error) {
     logError('Failed to clear IndexedDB', error, {
       component: context,
@@ -219,7 +233,7 @@ export async function performSignoutCleanup(opts?: {
  */
 export function deleteEncryptionKey(): void {
   encryptionService.clearKey({ persist: true })
-  for (const org of workspaceOrgs()) {
+  for (const org of keyOrgs()) {
     localStorage.removeItem(workspaceStorageKey(USER_ENCRYPTION_KEY, org))
     localStorage.removeItem(
       workspaceStorageKey(USER_ENCRYPTION_KEY_HISTORY, org),
@@ -264,11 +278,14 @@ export interface WorkspaceKey {
 // first.
 export function getEncryptionKeys(): WorkspaceKey[] {
   if (typeof window === 'undefined') return []
-  return [null, ...workspacesOnDevice()].flatMap((workspace) => {
+  const recorded = workspacesOnDevice()
+  return keyOrgs().flatMap((org) => {
     const key = localStorage.getItem(
-      workspaceStorageKey(USER_ENCRYPTION_KEY, workspace?.org ?? null),
+      workspaceStorageKey(USER_ENCRYPTION_KEY, org),
     )
-    return key ? [{ workspace, key }] : []
+    if (!key) return []
+    const name = recorded.find((workspace) => workspace.org === org)?.name
+    return [{ workspace: org ? { org, name: name ?? org } : null, key }]
   })
 }
 
