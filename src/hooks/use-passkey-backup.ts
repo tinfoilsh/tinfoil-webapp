@@ -419,7 +419,7 @@ export function usePasskeyBackup({
       knownBundleVersion: options?.knownBundleVersion,
     })
     if (!result) return null
-    localStorage.setItem(workspaceStorageKey(SECRET_PASSKEY_BACKED_UP), 'true')
+    passkeyBackedUpFlag.set()
     setLocalSyncVersion(passkeyResult.credentialId, result.syncVersion)
     setLocalBundleVersion(result.bundleVersion)
     return {
@@ -495,7 +495,7 @@ export function usePasskeyBackup({
     bundleVersion: number
   }): void => {
     setCloudSyncEnabled(true)
-    localStorage.setItem(workspaceStorageKey(SECRET_PASSKEY_BACKED_UP), 'true')
+    passkeyBackedUpFlag.set()
     if (recovery.syncVersion !== null) {
       setLocalSyncVersion(recovery.credentialId, recovery.syncVersion)
     }
@@ -518,7 +518,7 @@ export function usePasskeyBackup({
    */
   const applyNewPasskeyKey = (): void => {
     setCloudSyncEnabled(true)
-    localStorage.setItem(workspaceStorageKey(SECRET_PASSKEY_BACKED_UP), 'true')
+    passkeyBackedUpFlag.set()
 
     if (isMountedRef.current) {
       setState((prev) => ({
@@ -1033,10 +1033,7 @@ export function usePasskeyBackup({
         if (deviceState === 'this-device') {
           // This device already has its own bundle — show green badge,
           // hide every flavour of setup button.
-          localStorage.setItem(
-            workspaceStorageKey(SECRET_PASSKEY_BACKED_UP),
-            'true',
-          )
+          passkeyBackedUpFlag.set()
           if (isMountedRef.current) {
             setState((prev) => ({
               ...prev,
@@ -1633,10 +1630,7 @@ export function usePasskeyBackup({
     }
 
     if (deviceState === 'this-device') {
-      localStorage.setItem(
-        workspaceStorageKey(SECRET_PASSKEY_BACKED_UP),
-        'true',
-      )
+      passkeyBackedUpFlag.set()
       setState((prev) => ({
         ...prev,
         passkeyActive: true,
@@ -1728,10 +1722,7 @@ export function usePasskeyBackup({
         keyIdHex,
       })
 
-      localStorage.setItem(
-        workspaceStorageKey(SECRET_PASSKEY_BACKED_UP),
-        'true',
-      )
+      passkeyBackedUpFlag.set()
       if (isMountedRef.current) {
         setState((prev) => ({
           ...prev,
