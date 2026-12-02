@@ -2464,6 +2464,54 @@ describe("an organization workspace's requests", () => {
     ])
   })
 
+  it("sends every kind of request with the workspace and its organization's chat token", async () => {
+    stubChatAccess('org-token')
+    const secure = transport()
+    secure.fetch.mockImplementation(async (url: string) =>
+      url.endsWith('/v1/session')
+        ? Response.json(session(ORG))
+        : url.endsWith('/v1/threads/follow')
+          ? new Response('data: {"type":"RUN_FINISHED"}\n\n', {
+              headers: { 'Content-Type': 'text/event-stream' },
+            })
+          : Response.json({}),
+    )
+    const { client } = connect(secure)
+    await client.post('/v1/threads/list', {})
+    await client.upload(
+      '/v1/attachments/upload',
+      new File(['notes'], 'notes.txt'),
+      {},
+    )
+    await client.stream('/v1/speech', {})
+    await client.download('/v1/export', {})
+    await client.multipart('/v1/import', new FormData())
+    const followed: Frame[] = []
+    for await (const frame of client.events('/v1/threads/follow', {
+      threadId: 'chat',
+      runId: 'run',
+    }))
+      followed.push(frame)
+
+    expect(followed.map(({ event }) => event.type)).toEqual(['RUN_FINISHED'])
+    expect(
+      sent(secure).map(([url]) =>
+        String(url).replace('https://harness.example', ''),
+      ),
+    ).toEqual([
+      '/v1/session',
+      '/v1/threads/list',
+      '/v1/attachments/upload',
+      '/v1/speech',
+      '/v1/export',
+      '/v1/import',
+      '/v1/threads/follow',
+    ])
+    expect(
+      sent(secure).filter(([, org, key]) => org !== ORG || key !== 'org-token'),
+    ).toEqual([])
+  })
+
   it('leaves the workspace when its seat is gone, without falling back to the free key', async () => {
     const controlplane = vi.fn<typeof fetch>(async () =>
       Response.json(
