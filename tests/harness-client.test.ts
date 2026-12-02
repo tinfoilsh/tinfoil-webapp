@@ -2646,6 +2646,18 @@ describe("an organization workspace's requests", () => {
     ])
     expect(onSeatLost).toHaveBeenCalledOnce()
   })
+  it('stops waiting for the workspace to be confirmed once a request is aborted', async () => {
+    stubChatAccess('org-token')
+    const secure = transport()
+    secure.fetch.mockImplementation(() => new Promise<Response>(() => {}))
+    const { client } = connect(secure)
+    const request = new AbortController()
+
+    const listed = client.post('/v1/threads/list', {}, request.signal)
+    request.abort()
+
+    await expect(listed).rejects.toMatchObject({ name: 'AbortError' })
+  })
 })
 
 describe("a personal workspace's session", () => {

@@ -1,3 +1,4 @@
+import { settleWithAbortSignal } from '@/utils/abort-signal'
 import {
   EnclaveHTTPClient,
   type OnVerificationAttempt,
@@ -338,10 +339,8 @@ export class HarnessClient {
       })
     }
     signal?.throwIfAborted()
-    if (this.workspace && path !== ROUTES.session) {
-      await this.confirmWorkspace()
-      signal?.throwIfAborted()
-    }
+    if (this.workspace && path !== ROUTES.session)
+      await settleWithAbortSignal(this.confirmWorkspace(), signal)
     const { secure } = await this.attested()
     let token = await this.getToken()
     const anonymous = !token
