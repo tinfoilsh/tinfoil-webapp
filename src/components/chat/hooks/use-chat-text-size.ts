@@ -41,17 +41,34 @@ export function setChatTextSize(size: ChatTextSize): void {
   }
 }
 
-// Tells the listener when the size changes, in this tab or another.
+// Sets the data-chat-text-size attribute on <html> to the size saved on this
+// device. The default size has no attribute.
+function applyChatTextSize() {
+  const size = savedChatTextSize()
+  if (size === DEFAULT_CHAT_TEXT_SIZE) {
+    document.documentElement.removeAttribute(CHAT_TEXT_SIZE_ATTRIBUTE)
+  } else {
+    document.documentElement.setAttribute(CHAT_TEXT_SIZE_ATTRIBUTE, size)
+  }
+}
+
+// Tells the listener when the size changes, in this tab or another. The new
+// size is applied to the page first, so a listener that measures text sees
+// it whichever listener was added first.
 export function subscribeToChatTextSize(listener: () => void): () => void {
+  const changed = () => {
+    applyChatTextSize()
+    listener()
+  }
   const storage = (change: StorageEvent) => {
     if (change.key === SETTINGS_CHAT_TEXT_SIZE || change.key === null) {
-      listener()
+      changed()
     }
   }
-  window.addEventListener(CHAT_TEXT_SIZE_CHANGED_EVENT, listener)
+  window.addEventListener(CHAT_TEXT_SIZE_CHANGED_EVENT, changed)
   window.addEventListener('storage', storage)
   return () => {
-    window.removeEventListener(CHAT_TEXT_SIZE_CHANGED_EVENT, listener)
+    window.removeEventListener(CHAT_TEXT_SIZE_CHANGED_EVENT, changed)
     window.removeEventListener('storage', storage)
   }
 }
@@ -73,15 +90,7 @@ export function useChatTextSize(): ChatTextSize {
  */
 export const useChatTextSizeSync = () => {
   useEffect(() => {
-    const update = () => {
-      const size = savedChatTextSize()
-      if (size === DEFAULT_CHAT_TEXT_SIZE) {
-        document.documentElement.removeAttribute(CHAT_TEXT_SIZE_ATTRIBUTE)
-      } else {
-        document.documentElement.setAttribute(CHAT_TEXT_SIZE_ATTRIBUTE, size)
-      }
-    }
-    update()
-    return subscribeToChatTextSize(update)
+    applyChatTextSize()
+    return subscribeToChatTextSize(() => {})
   }, [])
 }

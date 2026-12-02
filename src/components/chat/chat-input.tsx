@@ -35,6 +35,7 @@ import {
 import { DictationNotice } from './components/dictation-notice'
 import { FilePreview, imageDataUrl } from './components/file-preview'
 import { UnsavedImagesNotice } from './components/unsaved-images-notice'
+import { subscribeToChatTextSize } from './hooks/use-chat-text-size'
 import { useEnterToNewline } from './hooks/use-enter-to-newline'
 import { useListEditing } from './hooks/use-list-editing'
 import type { PromptPreset } from './prompts/types'
@@ -133,6 +134,14 @@ export const ChatInput = memo(function ChatInput({
   const enterToNewline = useEnterToNewline()
   const handleListKeyDown = useListEditing(input, setInput)
   const composerRef = useRef<ComposerHandle>(null)
+
+  // Re-measure when the conversation's text size changes: the text box's
+  // height was measured for the previous size, and no element changes size
+  // to announce the new one.
+  useEffect(
+    () => subscribeToChatTextSize(() => composerRef.current?.resize()),
+    [],
+  )
 
   // --- Speech-to-text state ---
   const reportRecordingError = useCallback(
