@@ -4,6 +4,8 @@ import {
   AUTH_ACCOUNT_RESET_SIGNAL,
   AUTH_ACTIVE_USER_ID,
   CLOUD_PROFILE_CACHE_PREFIX,
+  SETTINGS_CHAT_FONT,
+  SETTINGS_CHAT_TEXT_SIZE,
   SETTINGS_HAS_SEEN_ONBOARDING,
   USER_ENCRYPTION_KEY,
 } from '@/constants/storage-keys'
@@ -280,6 +282,25 @@ describe('cloud settings kept on this device', () => {
     await cleanup()
 
     expect(keptProfiles()).toEqual([])
+  })
+})
+
+describe('the text size chosen for this device', () => {
+  it.each([
+    ['signout', () => performSignoutCleanup()],
+    [
+      'signout preserving the encryption key',
+      () => performSignoutCleanup({ preserveEncryptionKey: true }),
+    ],
+    ['account switch', () => performUserSwitchCleanup('bob')],
+  ])('is kept on %s, unlike the account’s settings', async (_name, cleanup) => {
+    localStorage.setItem(SETTINGS_CHAT_TEXT_SIZE, 'x-large')
+    localStorage.setItem(SETTINGS_CHAT_FONT, 'serif')
+
+    await cleanup()
+
+    expect(localStorage.getItem(SETTINGS_CHAT_TEXT_SIZE)).toBe('x-large')
+    expect(localStorage.getItem(SETTINGS_CHAT_FONT)).toBeNull()
   })
 })
 
