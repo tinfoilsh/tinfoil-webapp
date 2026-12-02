@@ -7,6 +7,7 @@ import type { HarnessClient } from '@/services/harness/client'
 import { REJOIN_DELAYS_MS } from '@/services/harness/run-controller'
 import { activateAPI, HarnessAPI, publish } from '@/services/harness/runtime'
 import type { RateLimit, Session } from '@/services/harness/types'
+import { workspaceStorageKey } from '@/services/workspaces'
 import { act } from '@testing-library/react'
 import type { VerificationReport, VerificationReportJSON } from 'tinfoil'
 import { onTestFinished, vi, type Mock } from 'vitest'
@@ -215,10 +216,13 @@ export function signIn({
 } = {}) {
   if (userId) {
     localStorage.setItem(AUTH_ACTIVE_USER_ID, userId)
-    localStorage.setItem(SETTINGS_CLOUD_SYNC_ENABLED, String(cloud))
+    localStorage.setItem(
+      workspaceStorageKey(SETTINGS_CLOUD_SYNC_ENABLED),
+      String(cloud),
+    )
   }
   ;(userId ? localStorage : sessionStorage).setItem(
-    `${PROMPT_CACHE_SECRET_PREFIX}:${encodeURIComponent(userId ?? 'anonymous')}`,
+    `${workspaceStorageKey(PROMPT_CACHE_SECRET_PREFIX)}:${encodeURIComponent(userId ?? 'anonymous')}`,
     CACHE_SECRET,
   )
   verificationWatchers.clear()
