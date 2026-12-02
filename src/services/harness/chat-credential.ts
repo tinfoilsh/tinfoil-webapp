@@ -19,6 +19,8 @@ const UNAVAILABLE_STATUS = 503
 const SERVER_ERROR_STATUS = 500
 const HOURLY_LIMIT_CODE = 'HOURLY_LIMIT_REACHED'
 const ACCOUNT_PROVISIONING_CODE = 'ACCOUNT_PROVISIONING'
+// The organization whose workspace's chat access is minted.
+const ORG_PARAM = 'org_id'
 const MS_PER_SECOND = 1000
 
 interface Credential {
@@ -72,7 +74,8 @@ function rateLimitOf(value: unknown, kind: 'hourly' | 'free_daily'): RateLimit {
 // The chat access a signed-in account's harness requests carry: a
 // subscriber's chat token, or the account's free key. The browser mints it
 // from the control plane, as each account's own client, and the harness
-// verifies it.
+// verifies it. An organization's workspace has only the chat token its seat
+// gives.
 export class ChatCredentialCache {
   private cached?: Credential
   private pending?: Promise<Credential>
@@ -83,7 +86,10 @@ export class ChatCredentialCache {
   private refused?: { error: HarnessError; until: number }
   private readonly lifetime = new AbortController()
 
-  constructor(private readonly onRateLimit: (rateLimit: RateLimit) => void) {}
+  constructor(
+    private readonly onRateLimit: (rateLimit: RateLimit) => void,
+    private readonly org: string | null = null,
+  ) {}
 
   async get(
     session: string,
@@ -204,9 +210,28 @@ export class ChatCredentialCache {
   }
 
   private async mint(session: string, generation: number): Promise<Credential> {
-    let response = await this.request('/api/chat/token', session)
+    let response = await this.request(
+      this.org
+        ? `/api/chat/token?${new URLSearchParams({ [ORG_PARAM]: this.org })}`
+        : '/api/chat/token',
+      session,
+    )
     this.checkGeneration(generation)
     let kind: 'hourly' | 'free_daily' = 'hourly'
+    // A workspace whose seat is gone has no chat access: the free key is the
+    // personal workspace's.
+    if (this.org && response.status === SUBSCRIPTION_REQUIRED_STATUS) {
+      this.cached = undefined
+      await response.body?.cancel()
+      throw new HarnessError(
+        {
+          code: ERROR_CODES.seatRequired,
+          action: ERROR_ACTIONS.stop,
+          message: 'Your seat in this organization is no longer active.',
+        },
+        response.status,
+      )
+    }
     // Only a missing subscription falls back to the free key: a capped or
     // suspended subscriber must not be downgraded around its limit.
     if (response.status === SUBSCRIPTION_REQUIRED_STATUS) {

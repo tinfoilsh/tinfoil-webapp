@@ -3,6 +3,7 @@ import { HarnessClient, REQUEST_TIMEOUT_MS } from '@/services/harness/client'
 import {
   CHAT_END,
   INFERENCE_KEY_HEADER,
+  WORKSPACE_HEADER,
   type HarnessRoute,
 } from '@/services/harness/protocol'
 import {
@@ -2410,4 +2411,135 @@ describe('chat access a signed-in client mints', () => {
       }
     },
   )
+})
+
+describe("an organization workspace's requests", () => {
+  const CONTROLPLANE = API_BASE_URL || 'https://api.tinfoil.sh'
+  const ORG = 'org_acme'
+  const expiresAt = () => new Date(Date.now() + 15 * 60_000).toISOString()
+  const session = (org?: string) => ({
+    user: { id: 'user_alice', anonymous: false, ...(org ? { org } : {}) },
+  })
+  // Each request the harness received: its route, workspace and chat access.
+  const sent = (secure: ReturnType<typeof transport>) =>
+    secure.fetch.mock.calls.map((call) => {
+      const headers = new Headers(call[1].headers)
+      return [
+        String(call[0]),
+        headers.get(WORKSPACE_HEADER),
+        headers.get(INFERENCE_KEY_HEADER),
+      ]
+    })
+  const connect = (secure: ReturnType<typeof transport>) => {
+    const client = new HarnessClient(
+      'https://harness.example',
+      async () => 'clerk',
+      async () => secure,
+      ORG,
+    )
+    const onSeatLost = vi.fn()
+    client.onSeatLost = onSeatLost
+    return { client, onSeatLost }
+  }
+
+  it("sends each request with the workspace and its organization's chat token, once the session names it", async () => {
+    const controlplane = vi.fn<typeof fetch>(async () =>
+      Response.json({ key: 'org-token', expires_at: expiresAt() }),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    const secure = transport()
+    secure.fetch.mockImplementation(async (url: string) =>
+      Response.json(url.endsWith('/v1/session') ? session(ORG) : { ok: true }),
+    )
+    const { client } = connect(secure)
+    await expect(client.post('/v1/threads/list', {})).resolves.toEqual({
+      ok: true,
+    })
+    expect(controlplane.mock.calls.map((call) => String(call[0]))).toEqual([
+      `${CONTROLPLANE}/api/chat/token?org_id=${ORG}`,
+    ])
+    expect(sent(secure)).toEqual([
+      ['https://harness.example/v1/session', ORG, 'org-token'],
+      ['https://harness.example/v1/threads/list', ORG, 'org-token'],
+    ])
+  })
+
+  it('leaves the workspace when its seat is gone, without falling back to the free key', async () => {
+    const controlplane = vi.fn<typeof fetch>(async () =>
+      Response.json(
+        { error: 'No active seat', code: 'CHAT_SEAT_REQUIRED' },
+        { status: 402 },
+      ),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    const secure = transport()
+    const { client, onSeatLost } = connect(secure)
+    await expect(client.post('/v1/session', {})).rejects.toMatchObject({
+      code: 'SEAT_REQUIRED',
+      detail: { action: 'stop' },
+    })
+    expect(controlplane.mock.calls.map((call) => String(call[0]))).toEqual([
+      `${CONTROLPLANE}/api/chat/token?org_id=${ORG}`,
+    ])
+    expect(secure.fetch).not.toHaveBeenCalled()
+    expect(onSeatLost).toHaveBeenCalledOnce()
+  })
+
+  it('sends nothing while the control plane refuses the chat access, which a personal request would go without', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => new Response('{}', { status: 503 })),
+    )
+    const secure = transport()
+    const { client, onSeatLost } = connect(secure)
+    await expect(client.post('/v1/session', {})).rejects.toMatchObject({
+      status: 503,
+    })
+    expect(secure.fetch).not.toHaveBeenCalled()
+    expect(onSeatLost).not.toHaveBeenCalled()
+  })
+
+  it('sends no request of the workspace when the session does not name it', async () => {
+    stubChatAccess('org-token')
+    const secure = transport()
+    secure.fetch.mockImplementation(async (url: string) =>
+      Response.json(url.endsWith('/v1/session') ? session() : { ok: true }),
+    )
+    const { client } = connect(secure)
+    await expect(client.post('/v1/session', {})).rejects.toMatchObject({
+      code: 'WORKSPACE_UNCONFIRMED',
+    })
+    await expect(client.post('/v1/threads/list', {})).rejects.toMatchObject({
+      code: 'WORKSPACE_UNCONFIRMED',
+    })
+    expect(sent(secure)).toEqual([
+      ['https://harness.example/v1/session', ORG, 'org-token'],
+    ])
+  })
+
+  it('leaves the workspace when the harness refuses its seat', async () => {
+    stubChatAccess('org-token')
+    const secure = transport()
+    secure.fetch.mockImplementation(async (url: string) =>
+      url.endsWith('/v1/session')
+        ? Response.json(session(ORG))
+        : Response.json(
+            {
+              error: {
+                code: 'SEAT_REQUIRED',
+                message: 'No active seat',
+                action: 'stop',
+              },
+            },
+            { status: 403, headers: SEALED },
+          ),
+    )
+    const { client, onSeatLost } = connect(secure)
+    await client.post('/v1/session', {})
+    expect(onSeatLost).not.toHaveBeenCalled()
+    await expect(client.post('/v1/threads/list', {})).rejects.toMatchObject({
+      code: 'SEAT_REQUIRED',
+    })
+    expect(onSeatLost).toHaveBeenCalledOnce()
+  })
 })
