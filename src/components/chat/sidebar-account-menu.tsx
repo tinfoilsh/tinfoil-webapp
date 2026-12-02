@@ -176,10 +176,18 @@ export function SidebarAccountMenu({
     }
   }, [])
 
+  // Opening the menu loads the seats again, which may have changed since
+  // the list last loaded.
+  const openMenu = () => {
+    if (!isOpen && isSignedIn)
+      void refreshWorkspaces().catch(reportWorkspacesError)
+    setIsOpen(true)
+  }
+
   const openMenuWithFocus = (edge: MenuEdge) => {
     cancelScheduledClose()
     if (!focusMenuEdge(panelRef.current, edge)) pendingMenuFocus.current = edge
-    setIsOpen(true)
+    openMenu()
   }
 
   const openHelpWithFocus = () => {
@@ -192,12 +200,6 @@ export function SidebarAccountMenu({
   useEffect(() => {
     if (!isSidebarOpen) close()
   }, [isSidebarOpen, close])
-
-  // The seats may have changed since the list last loaded.
-  useEffect(() => {
-    if (isMenuVisible && isSignedIn)
-      void refreshWorkspaces().catch(reportWorkspacesError)
-  }, [isMenuVisible, isSignedIn])
 
   const openWorkspace = (target: OrgWorkspace | null) => {
     closeAndRestoreFocus()
@@ -215,7 +217,7 @@ export function SidebarAccountMenu({
   const handlePointerEnter = (event: ReactPointerEvent) => {
     if (event.pointerType !== 'mouse' || !isHoverPointer()) return
     cancelScheduledClose()
-    setIsOpen(true)
+    openMenu()
   }
 
   const handleOtherRowEnter = (event: ReactPointerEvent) => {
@@ -439,7 +441,7 @@ export function SidebarAccountMenu({
           cancelScheduledClose()
           if (isOpen && !isHoverClick(event.detail)) close()
           else if (event.detail === 0) openMenuWithFocus('first')
-          else setIsOpen(true)
+          else openMenu()
         }}
         className={cn(
           'flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-sm',
