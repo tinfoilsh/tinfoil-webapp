@@ -457,7 +457,7 @@ export class HarnessClient {
           // Access the harness refused is minted again; a refusal the
           // control plane gave is kept until it says to retry.
           if (token) {
-            if (credential && needsCredential) this.chat.reset()
+            if (credential && needsCredential && !refusal) this.chat.reset()
             await mint()
           }
         }

@@ -2637,6 +2637,10 @@ describe("an organization workspace's requests", () => {
     await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
       code: 'QUOTA_EXHAUSTED',
     })
+    // A turn refused the last token, which still reads the workspace.
+    await expect(client.post('/v1/threads/list', {})).resolves.toEqual({
+      ok: true,
+    })
     expect(
       sent(secure).every(([, org, key]) => org === ORG && key === 'org-token'),
     ).toBe(true)
@@ -2645,8 +2649,49 @@ describe("an organization workspace's requests", () => {
       'https://harness.example/v1/threads/list',
       'https://harness.example/v1/threads/turn',
       'https://harness.example/v1/threads/turn',
+      'https://harness.example/v1/threads/list',
     ])
     expect(onSeatLost).not.toHaveBeenCalled()
+  })
+
+  it("forgets the workspace's last token once the account is suspended", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const controlplane = vi.fn<typeof fetch>(async () =>
+        Response.json({
+          key: 'org-token',
+          expires_at: new Date(Date.now() + 60_000).toISOString(),
+        }),
+      )
+      vi.stubGlobal('fetch', controlplane)
+      const secure = transport()
+      secure.fetch.mockImplementation(async (url: string) =>
+        Response.json(url.endsWith('/v1/session') ? session(ORG) : {}),
+      )
+      const { client } = connect(secure)
+      await client.post('/v1/session', {})
+
+      controlplane.mockImplementation(
+        async () => new Response('{}', { status: 403 }),
+      )
+      await expect(client.post('/v1/threads/list', {})).rejects.toMatchObject({
+        status: 403,
+      })
+      // Once the suspension's refusal lapses, the control plane cannot be
+      // reached.
+      vi.advanceTimersByTime(60_000)
+      controlplane.mockImplementation(
+        async () => new Response('{}', { status: 503 }),
+      )
+      await expect(client.post('/v1/threads/list', {})).rejects.toMatchObject({
+        status: 503,
+      })
+      expect(sent(secure).map(([url]) => url)).toEqual([
+        'https://harness.example/v1/session',
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('sends nothing at the hourly cap before the workspace was given any token', async () => {

@@ -186,6 +186,7 @@ export class ChatCredentialCache {
   // access or the account's subscription changed.
   reset() {
     this.cached = undefined
+    this.latest = undefined
     this.invalidatePending()
   }
 
@@ -240,7 +241,7 @@ export class ChatCredentialCache {
     // A workspace whose seat is gone has no chat access: the free key is the
     // personal workspace's.
     if (this.org && response.status === SUBSCRIPTION_REQUIRED_STATUS) {
-      this.cached = undefined
+      this.cached = this.latest = undefined
       await response.body?.cancel()
       throw new HarnessError(
         {
@@ -370,6 +371,7 @@ export class ChatCredentialCache {
       error.code === ERROR_CODES.quotaExhausted
     )
       this.cached = undefined
+    if (response.status === FORBIDDEN_STATUS) this.latest = undefined
     if (until > Date.now()) this.refused = { error, until }
     return error
   }
