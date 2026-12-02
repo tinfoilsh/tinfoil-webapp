@@ -857,6 +857,7 @@ export function ChatInterface({
     retryToolCall,
     loadImage: thread.loadImage,
     loadDocumentText: thread.documentText,
+    loadOriginalFile: thread.originalFile,
     speak: thread.speak,
   })
   // The harness ends the turns queued behind a reply it stops, so with a
@@ -953,7 +954,9 @@ export function ChatInterface({
       toast({
         title: 'Failed to move chat to local',
         description: isAttachmentsUnavailable(error)
-          ? 'Some attachments in this chat could not be downloaded. Check your connection and try again.'
+          ? error instanceof HarnessError && error.detail.action === 'stop'
+            ? error.message
+            : 'Some attachments in this chat could not be downloaded. Check your connection and try again.'
           : 'Please try again.',
         variant: 'destructive',
       })
@@ -2851,6 +2854,7 @@ export function ChatInterface({
                       onRetryToolCall={messageActions.retryToolCall}
                       loadImage={messageActions.loadImage}
                       loadDocumentText={messageActions.loadDocumentText}
+                      loadOriginalFile={messageActions.loadOriginalFile}
                       speak={messageActions.speak}
                       questions={questionAnswering}
                       imagesUnsaved={!isSignedIn && !isTemporaryMode}
