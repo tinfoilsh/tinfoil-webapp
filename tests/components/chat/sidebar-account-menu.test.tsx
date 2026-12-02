@@ -568,19 +568,26 @@ describe('the workspace switcher', () => {
   })
 
   it('loads the seats again when the window regains focus', async () => {
-    workspacesAnswer = { workspaces: [] }
-    renderMenu()
-    fireEvent.click(screen.getByRole('button', { name: /Ada/ }))
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalled())
-    expect(screen.queryByRole('menuitemradio')).not.toBeInTheDocument()
-
     workspacesAnswer = {
       workspaces: [
         { org_id: 'org_acme', name: 'Acme', slug: 'acme', active: true },
       ],
     }
+    renderMenu()
+    fireEvent.click(screen.getByRole('button', { name: /Ada/ }))
+    expect(await option('Acme')).toHaveAttribute('aria-checked', 'false')
+    expect(
+      screen.queryByRole('menuitemradio', { name: /^Beta/ }),
+    ).not.toBeInTheDocument()
+
+    workspacesAnswer = {
+      workspaces: [
+        { org_id: 'org_acme', name: 'Acme', slug: 'acme', active: true },
+        { org_id: 'org_beta', name: 'Beta', slug: 'beta', active: true },
+      ],
+    }
     fireEvent.focus(window)
 
-    expect(await option('Acme')).toHaveAttribute('aria-checked', 'false')
+    expect(await option('Beta')).toHaveAttribute('aria-checked', 'false')
   })
 })

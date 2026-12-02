@@ -723,9 +723,9 @@ describe('organization workspaces', () => {
     await waitFor(() =>
       expect(window.location.assign).toHaveBeenCalledExactlyOnceWith('/'),
     )
-    expect(controlplane.mock.calls.map(([url]) => String(url))).not.toContain(
-      expect.stringContaining('/api/keys/chat'),
-    )
+    expect(
+      controlplane.mock.calls.map(([url]) => String(url)),
+    ).not.toContainEqual(expect.stringContaining('/api/keys/chat'))
     expect(secure.fetch).not.toHaveBeenCalled()
     const personal = JSON.stringify({ userId: 'user_alice', workspace: null })
     expect(sessionStorage.getItem(WORKSPACE_SELECTED)).toBe(personal)

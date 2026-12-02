@@ -305,7 +305,9 @@ it('creates a passkey in the personal workspace of a user without seats, as befo
 
   expect(await backUp()).toBe(true)
 
-  expect(vi.mocked(fetch)).toHaveBeenCalled()
+  expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toEqual([
+    expect.stringMatching(/\/api\/chat\/workspaces$/),
+  ])
   expect(mocks.create).toHaveBeenCalledOnce()
   expect(mocks.evaluate).not.toHaveBeenCalled()
   expect(client.forWorkspace).not.toHaveBeenCalled()
