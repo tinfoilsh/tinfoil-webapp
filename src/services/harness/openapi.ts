@@ -1234,6 +1234,7 @@ export interface components {
           | 'RUN_LOG_FULL'
           | 'RUN_NOT_FOUND'
           | 'SEARCH_INDEX_FAILED'
+          | 'SEAT_REQUIRED'
           | 'SERVICE_BUSY'
           | 'SYNC_OUTCOME_UNKNOWN'
           | 'TEMP_SPACE_BUSY'
@@ -1257,6 +1258,8 @@ export interface components {
         /** @description Empty for a signed-out caller. */
         id: string
         anonymous: boolean
+        /** @description The organization whose workspace the session serves, as X-Tinfoil-Workspace named it. Absent in the personal workspace. */
+        org?: string
       }
       rateLimit: components['schemas']['RateLimit']
       models: components['schemas']['SessionModel'][]
