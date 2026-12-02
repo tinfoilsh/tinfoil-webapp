@@ -512,6 +512,27 @@ describe('the workspace switcher', () => {
     )
   })
 
+  it('stays in the open workspace, as does the tab on reload, when the device cannot record the switch', async () => {
+    sessionStorage.setItem(
+      WORKSPACE_SELECTED,
+      JSON.stringify({ userId: 'user_alice', workspace: null }),
+    )
+    const setItem = localStorage.setItem.bind(localStorage)
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === WORKSPACE_LAST_USED)
+        throw new DOMException('Storage is full', 'QuotaExceededError')
+      setItem(key, value)
+    })
+    renderMenu()
+    fireEvent.click(screen.getByRole('button', { name: /Ada/ }))
+    fireEvent.click(await option('Acme'))
+
+    expect(window.location.assign).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem(WORKSPACE_SELECTED)).toBe(
+      JSON.stringify({ userId: 'user_alice', workspace: null }),
+    )
+  })
+
   it('names the open organization workspace and goes back to the personal one', async () => {
     enterWorkspace({ ...ACME, userId: 'user_alice' })
     renderMenu()

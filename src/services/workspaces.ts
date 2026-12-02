@@ -138,8 +138,8 @@ export function switchWorkspace(
 ) {
   const selection = JSON.stringify({ userId, workspace })
   try {
-    sessionStorage.setItem(WORKSPACE_SELECTED, selection)
     localStorage.setItem(WORKSPACE_LAST_USED, selection)
+    sessionStorage.setItem(WORKSPACE_SELECTED, selection)
   } catch (error) {
     logError('Failed to switch workspaces', error, {
       component: 'workspaces',
