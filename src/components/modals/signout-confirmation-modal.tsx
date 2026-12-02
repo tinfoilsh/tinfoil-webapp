@@ -12,6 +12,10 @@ interface SignoutConfirmationModalProps {
   isDarkMode: boolean
 }
 
+const PERSONAL_WORKSPACE = 'personal'
+const workspaceOf = (workspace: WorkspaceKey['workspace']) =>
+  workspace?.org ?? PERSONAL_WORKSPACE
+
 export function SignoutConfirmationModal({
   isOpen,
   onDone,
@@ -25,7 +29,9 @@ export function SignoutConfirmationModal({
   )
   const hasDownloadedKey =
     encryptionKeys.length > 0 &&
-    encryptionKeys.every(({ key }) => downloadedKeys.has(key))
+    encryptionKeys.every(({ workspace }) =>
+      downloadedKeys.has(workspaceOf(workspace)),
+    )
   // Each key is named for its workspace when the device holds several.
   const named = encryptionKeys.length > 1
 
@@ -46,7 +52,9 @@ ${key.replace('key_', '')}
     document.body.removeChild(link)
     URL.revokeObjectURL(url)
 
-    setDownloadedKeys((previous) => new Set(previous).add(key))
+    setDownloadedKeys((previous) =>
+      new Set(previous).add(workspaceOf(workspace)),
+    )
   }, [])
 
   return (
@@ -70,10 +78,11 @@ ${key.replace('key_', '')}
 
         {/* Download Key */}
         {encryptionKeys.map((workspaceKey) => {
-          const downloaded = downloadedKeys.has(workspaceKey.key)
+          const id = workspaceOf(workspaceKey.workspace)
+          const downloaded = downloadedKeys.has(id)
           const name = workspaceKey.workspace?.name ?? 'Personal'
           return (
-            <div key={workspaceKey.key}>
+            <div key={id}>
               <button
                 onClick={() => downloadKeyAsPEM(workspaceKey)}
                 disabled={downloaded}
