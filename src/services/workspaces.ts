@@ -1,11 +1,14 @@
+import { API_BASE_URL } from '@/config'
 import {
   WORKSPACE_DEVICE_ORGS,
   WORKSPACE_LAST_USED,
   WORKSPACE_SEAT_LOST,
   WORKSPACE_SELECTED,
 } from '@/constants/storage-keys'
+import { authTokenManager, AuthTokenUnavailableError } from '@/services/auth'
 import { createStore, useStore } from '@/services/harness/store'
 import { logError } from '@/utils/error-handling'
+import { useEffect } from 'react'
 import { z } from 'zod'
 
 // An organization's workspace, where the organization gave the user a
@@ -144,4 +147,103 @@ function rememberWorkspaceOnDevice(workspace: OrgWorkspace) {
       action: 'rememberWorkspaceOnDevice',
     })
   }
+}
+
+// --- The workspaces the user holds a seat in ---------------------------------
+
+const WORKSPACES_PATH = '/api/chat/workspaces'
+
+// A workspace the control plane lists: one where the user was given a seat.
+// An inactive seat does not open the workspace.
+export interface ChatWorkspace extends OrgWorkspace {
+  slug: string
+  active: boolean
+}
+
+const listSchema = z.object({
+  workspaces: z.array(
+    z.object({
+      org_id: z.string(),
+      name: z.string(),
+      slug: z.string(),
+      active: z.boolean(),
+    }),
+  ),
+})
+
+export interface WorkspaceList {
+  workspaces: ChatWorkspace[]
+  loaded: boolean
+}
+
+const UNLOADED: WorkspaceList = { workspaces: [], loaded: false }
+const list = createStore<WorkspaceList>(UNLOADED)
+let pending: Promise<ChatWorkspace[]> | null = null
+// Ends the loads that started before the list was forgotten.
+let generation = 0
+
+async function fetchWorkspaces(): Promise<ChatWorkspace[]> {
+  const token = await authTokenManager.getValidToken()
+  const response = await fetch(new URL(WORKSPACES_PATH, API_BASE_URL), {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+    credentials: 'omit',
+  })
+  if (!response.ok)
+    throw new Error(`Failed to load workspaces: ${response.status}`)
+  return listSchema
+    .parse(await response.json())
+    .workspaces.map(({ org_id, name, slug, active }) => ({
+      org: org_id,
+      name,
+      slug,
+      active,
+    }))
+}
+
+// Loads the user's workspaces again. Concurrent calls share one request.
+export function refreshWorkspaces(): Promise<ChatWorkspace[]> {
+  if (pending) return pending
+  const started = generation
+  const request = fetchWorkspaces()
+    .then((workspaces) => {
+      if (started === generation) list.set({ workspaces, loaded: true })
+      return workspaces
+    })
+    .finally(() => {
+      if (pending === request) pending = null
+    })
+  pending = request
+  return request
+}
+
+// Forgets the workspaces of a user who signed out.
+export function forgetWorkspaces() {
+  generation++
+  pending = null
+  list.set(UNLOADED)
+}
+
+export function reportWorkspacesError(error: unknown) {
+  if (error instanceof AuthTokenUnavailableError) return
+  logError('Failed to load workspaces', error, {
+    component: 'workspaces',
+    action: 'refreshWorkspaces',
+  })
+}
+
+// The workspaces a signed-in user holds a seat in, loaded when the caller
+// mounts and again whenever the window regains focus.
+export function useWorkspaces(enabled: boolean): WorkspaceList {
+  const value = useStore(list)
+  useEffect(() => {
+    if (!enabled) return
+    const refresh = () => {
+      void refreshWorkspaces().catch(reportWorkspacesError)
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [enabled])
+  return value
 }

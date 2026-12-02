@@ -20,6 +20,7 @@ import {
   indexedDBStorage,
 } from '@/services/storage/indexed-db'
 import {
+  forgetWorkspaces,
   workspacesOnDevice,
   workspaceStorageKey,
   type OrgWorkspace,
@@ -89,6 +90,7 @@ async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
   reportStep(SIGNOUT_STEPS.RESET_CACHES)
   resetRendererRegistry()
   deletedChatsTracker.clear()
+  forgetWorkspaces()
 
   logInfo('Cleared in-memory caches', {
     component: context,
