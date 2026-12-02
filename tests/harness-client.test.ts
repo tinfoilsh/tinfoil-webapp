@@ -2647,3 +2647,23 @@ describe("an organization workspace's requests", () => {
     expect(onSeatLost).toHaveBeenCalledOnce()
   })
 })
+
+describe("a personal workspace's session", () => {
+  it('is refused when it names an organization', async () => {
+    stubChatAccess('token')
+    const secure = transport()
+    secure.fetch.mockImplementation(async () =>
+      Response.json({
+        user: { id: 'user_alice', anonymous: false, org: 'org_acme' },
+      }),
+    )
+    const client = new HarnessClient(
+      'https://harness.example',
+      async () => 'clerk',
+      async () => secure,
+    )
+    await expect(client.post('/v1/session', {})).rejects.toMatchObject({
+      code: 'WORKSPACE_UNCONFIRMED',
+    })
+  })
+})

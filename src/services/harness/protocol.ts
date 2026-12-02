@@ -164,8 +164,8 @@ export const ERROR_CODES = {
   // workspace a request named. Set by this client too, when the control plane
   // refuses the workspace's chat access for it.
   seatRequired: 'SEAT_REQUIRED',
-  // Set by this client, not the harness: the harness's session did not name
-  // the organization workspace the client acts in.
+  // Set by this client, not the harness: the harness's session named another
+  // workspace than the one the client acts in.
   workspaceUnconfirmed: 'WORKSPACE_UNCONFIRMED',
 } as const satisfies Record<string, ErrorCode | ClientErrorCode>
 

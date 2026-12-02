@@ -301,21 +301,26 @@ export class HarnessClient {
   }
 
   // Confirms the session the chat service answered serves this client's
-  // organization workspace. One that names another fails every later
+  // workspace: its organization's, or for the personal workspace none. In
+  // an organization's workspace, one that names another fails every later
   // request.
   private confirm(session: Session) {
-    if (!this.workspace) return
-    if (session?.user?.org === this.workspace) {
-      this.confirmation = Promise.resolve()
+    const org = session?.user?.org ?? null
+    if (org === this.workspace) {
+      if (this.workspace) this.confirmation = Promise.resolve()
       return
     }
     const refusal = new HarnessError({
       code: ERROR_CODES.workspaceUnconfirmed,
       action: ERROR_ACTIONS.stop,
-      message: "The chat service did not open your organization's workspace.",
+      message: this.workspace
+        ? "The chat service did not open your organization's workspace."
+        : 'The chat service did not open your personal workspace.',
     })
-    this.confirmation = Promise.reject(refusal)
-    this.confirmation.catch(() => {})
+    if (this.workspace) {
+      this.confirmation = Promise.reject(refusal)
+      this.confirmation.catch(() => {})
+    }
     throw refusal
   }
 
