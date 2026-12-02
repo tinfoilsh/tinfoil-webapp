@@ -9,6 +9,7 @@ import {
   AUTH_ACCOUNT_RESET_SIGNAL,
 } from '@/constants/storage-keys'
 import { createStore } from '@/services/harness/store'
+import { workspaceStorageKey } from '@/services/workspaces'
 import { logError, logWarning } from '@/utils/error-handling'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { deletedChatsTracker } from './deleted-chats-tracker'
@@ -419,7 +420,7 @@ export class IndexedDBStorage {
 
     const saveGeneration = this.saveGeneration
     const initializationPromise = new Promise<void>((resolve, reject) => {
-      const request = indexedDB.open(DB_NAME, DB_VERSION)
+      const request = indexedDB.open(workspaceStorageKey(DB_NAME), DB_VERSION)
 
       request.onerror = (event) => {
         const error = (event.target as IDBOpenDBRequest).error

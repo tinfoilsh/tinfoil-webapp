@@ -14,6 +14,7 @@ import { dictation } from '@/services/speech/dictation'
 import { speechPlayer } from '@/services/speech/player'
 import { deletedChatsTracker } from '@/services/storage/deleted-chats-tracker'
 import { indexedDBStorage } from '@/services/storage/indexed-db'
+import { workspaceStorageKey } from '@/services/workspaces'
 import { logError, logInfo } from '@/utils/error-handling'
 import {
   completeSignoutStep,
@@ -219,7 +220,10 @@ export function getEncryptionKey(): string | null {
 
 export function hasPasskeyBackup(): boolean {
   if (typeof window === 'undefined') return false
-  return localStorage.getItem(SECRET_PASSKEY_BACKED_UP) === 'true'
+  return (
+    localStorage.getItem(workspaceStorageKey(SECRET_PASSKEY_BACKED_UP)) ===
+    'true'
+  )
 }
 
 export async function retryFailedStorageCleanup(): Promise<void> {

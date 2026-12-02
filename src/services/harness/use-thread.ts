@@ -11,6 +11,7 @@ import {
   encryptionService,
 } from '@/services/encryption/encryption-service'
 import { useReloadHold } from '@/services/reload-when-updated'
+import { workspaceStorageKey } from '@/services/workspaces'
 import { uint8ArrayToBase64 } from '@/utils/binary-codec'
 import { logError } from '@/utils/error-handling'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -113,7 +114,7 @@ export function useThread(
       controller: new RunController(
         api,
         {},
-        `harness-run:${api.userId ?? 'anonymous'}`,
+        workspaceStorageKey(`harness-run:${api.userId ?? 'anonymous'}`),
       ),
       attachments: new OpenAttachments(),
       moving: new Map<string, Promise<unknown>>(),

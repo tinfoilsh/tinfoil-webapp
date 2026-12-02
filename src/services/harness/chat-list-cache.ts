@@ -2,6 +2,7 @@ import {
   AUTH_ACTIVE_USER_ID,
   CLOUD_CHAT_LIST_CACHE_PREFIX,
 } from '@/constants/storage-keys'
+import { workspaceStorageKey } from '@/services/workspaces'
 import { logError } from '@/utils/error-handling'
 import { z } from 'zod'
 import type { ThreadSummary } from './types'
@@ -36,7 +37,7 @@ export interface CachedChatList {
 }
 
 const accountPrefix = (userId: string) =>
-  `${CLOUD_CHAT_LIST_CACHE_PREFIX}:${encodeURIComponent(userId)}:`
+  `${workspaceStorageKey(CLOUD_CHAT_LIST_CACHE_PREFIX)}:${encodeURIComponent(userId)}:`
 const cacheKey = (userId: string, projectId?: string | null) =>
   accountPrefix(userId) + encodeURIComponent(JSON.stringify(projectId ?? null))
 

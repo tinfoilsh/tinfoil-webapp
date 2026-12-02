@@ -36,6 +36,7 @@ import {
   wrapTinfoilKeyBundle,
 } from '@/services/passkey'
 import { isPrfSupported } from '@/services/passkey/prf-support'
+import { workspaceStorageKey } from '@/services/workspaces'
 import { setCloudSyncEnabled } from '@/utils/cloud-sync-settings'
 import { logError, logInfo } from '@/utils/error-handling'
 import type { useUser } from '@clerk/react'
@@ -129,7 +130,7 @@ const SYNC_CHECK_INTERVAL_MS = 30_000
  */
 function getLocalSyncVersion(credentialId: string): number | null {
   try {
-    const raw = localStorage.getItem(PASSKEY_SYNC_VERSION)
+    const raw = localStorage.getItem(workspaceStorageKey(PASSKEY_SYNC_VERSION))
     if (!raw) return null
     const map = JSON.parse(raw) as Record<string, number>
     return map[credentialId] ?? null
@@ -144,12 +145,15 @@ function getLocalSyncVersion(credentialId: string): number | null {
 function setLocalSyncVersion(credentialId: string, version: number): void {
   try {
     let map: Record<string, number> = {}
-    const raw = localStorage.getItem(PASSKEY_SYNC_VERSION)
+    const raw = localStorage.getItem(workspaceStorageKey(PASSKEY_SYNC_VERSION))
     if (raw) {
       map = JSON.parse(raw) as Record<string, number>
     }
     map[credentialId] = version
-    localStorage.setItem(PASSKEY_SYNC_VERSION, JSON.stringify(map))
+    localStorage.setItem(
+      workspaceStorageKey(PASSKEY_SYNC_VERSION),
+      JSON.stringify(map),
+    )
   } catch {
     // best-effort
   }
@@ -157,7 +161,9 @@ function setLocalSyncVersion(credentialId: string, version: number): void {
 
 function getLocalBundleVersion(): number | null {
   try {
-    const raw = localStorage.getItem(PASSKEY_BUNDLE_VERSION)
+    const raw = localStorage.getItem(
+      workspaceStorageKey(PASSKEY_BUNDLE_VERSION),
+    )
     if (!raw) return null
     const parsed = Number.parseInt(raw, 10)
     return Number.isFinite(parsed) ? parsed : null
@@ -168,7 +174,10 @@ function getLocalBundleVersion(): number | null {
 
 function setLocalBundleVersion(version: number): void {
   try {
-    localStorage.setItem(PASSKEY_BUNDLE_VERSION, String(version))
+    localStorage.setItem(
+      workspaceStorageKey(PASSKEY_BUNDLE_VERSION),
+      String(version),
+    )
   } catch {
     // best-effort
   }
@@ -190,21 +199,21 @@ function createStorageFlag(
   return {
     isSet: () => {
       try {
-        return getStorage().getItem(key) === 'true'
+        return getStorage().getItem(workspaceStorageKey(key)) === 'true'
       } catch {
         return false
       }
     },
     set: () => {
       try {
-        getStorage().setItem(key, 'true')
+        getStorage().setItem(workspaceStorageKey(key), 'true')
       } catch {
         // best-effort
       }
     },
     clear: () => {
       try {
-        getStorage().removeItem(key)
+        getStorage().removeItem(workspaceStorageKey(key))
       } catch {
         // best-effort
       }
@@ -376,7 +385,7 @@ export function usePasskeyBackup({
       knownBundleVersion: options?.knownBundleVersion,
     })
     if (!result) return null
-    localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+    localStorage.setItem(workspaceStorageKey(SECRET_PASSKEY_BACKED_UP), 'true')
     setLocalSyncVersion(passkeyResult.credentialId, result.syncVersion)
     setLocalBundleVersion(result.bundleVersion)
     return {
@@ -452,7 +461,7 @@ export function usePasskeyBackup({
     bundleVersion: number
   }): void => {
     setCloudSyncEnabled(true)
-    localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+    localStorage.setItem(workspaceStorageKey(SECRET_PASSKEY_BACKED_UP), 'true')
     if (recovery.syncVersion !== null) {
       setLocalSyncVersion(recovery.credentialId, recovery.syncVersion)
     }
@@ -475,7 +484,7 @@ export function usePasskeyBackup({
    */
   const applyNewPasskeyKey = (): void => {
     setCloudSyncEnabled(true)
-    localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+    localStorage.setItem(workspaceStorageKey(SECRET_PASSKEY_BACKED_UP), 'true')
 
     if (isMountedRef.current) {
       setState((prev) => ({
@@ -990,7 +999,10 @@ export function usePasskeyBackup({
         if (deviceState === 'this-device') {
           // This device already has its own bundle — show green badge,
           // hide every flavour of setup button.
-          localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+          localStorage.setItem(
+            workspaceStorageKey(SECRET_PASSKEY_BACKED_UP),
+            'true',
+          )
           if (isMountedRef.current) {
             setState((prev) => ({
               ...prev,
@@ -1574,7 +1586,10 @@ export function usePasskeyBackup({
     }
 
     if (deviceState === 'this-device') {
-      localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+      localStorage.setItem(
+        workspaceStorageKey(SECRET_PASSKEY_BACKED_UP),
+        'true',
+      )
       setState((prev) => ({
         ...prev,
         passkeyActive: true,
@@ -1662,7 +1677,10 @@ export function usePasskeyBackup({
         keyIdHex,
       })
 
-      localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+      localStorage.setItem(
+        workspaceStorageKey(SECRET_PASSKEY_BACKED_UP),
+        'true',
+      )
       if (isMountedRef.current) {
         setState((prev) => ({
           ...prev,

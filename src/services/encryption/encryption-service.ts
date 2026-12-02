@@ -5,6 +5,7 @@ import {
   USER_ENCRYPTION_KEY,
   USER_ENCRYPTION_KEY_HISTORY,
 } from '@/constants/storage-keys'
+import { workspaceStorageKey } from '@/services/workspaces'
 import { logInfo } from '@/utils/error-handling'
 
 /**
@@ -108,7 +109,9 @@ export class EncryptionService {
   }
 
   private loadKeyHistoryFromStorage(): string[] {
-    const rawHistory = localStorage.getItem(USER_ENCRYPTION_KEY_HISTORY)
+    const rawHistory = localStorage.getItem(
+      workspaceStorageKey(USER_ENCRYPTION_KEY_HISTORY),
+    )
 
     if (!rawHistory) {
       return []
@@ -137,7 +140,10 @@ export class EncryptionService {
   }
 
   private saveKeyHistoryToStorage(history: string[]): void {
-    localStorage.setItem(USER_ENCRYPTION_KEY_HISTORY, JSON.stringify(history))
+    localStorage.setItem(
+      workspaceStorageKey(USER_ENCRYPTION_KEY_HISTORY),
+      JSON.stringify(history),
+    )
   }
 
   // Generate a new encryption key
@@ -160,7 +166,9 @@ export class EncryptionService {
 
   // Initialize with existing key - does NOT generate a new key automatically
   async initialize(): Promise<string | null> {
-    const storedKey = localStorage.getItem(USER_ENCRYPTION_KEY)
+    const storedKey = localStorage.getItem(
+      workspaceStorageKey(USER_ENCRYPTION_KEY),
+    )
     this.fallbackKeyStrings = this.loadKeyHistoryFromStorage()
 
     if (storedKey) {
@@ -178,7 +186,8 @@ export class EncryptionService {
   ): Promise<void> {
     const { persist = true } = options
     const previousKey =
-      this.currentKeyString ?? localStorage.getItem(USER_ENCRYPTION_KEY)
+      this.currentKeyString ??
+      localStorage.getItem(workspaceStorageKey(USER_ENCRYPTION_KEY))
 
     const previousHistory = this.loadKeyHistoryFromStorage()
 
@@ -234,7 +243,9 @@ export class EncryptionService {
    */
   persistCurrentKeyState(): void {
     if (!this.currentKeyString) return
-    const previousKey = localStorage.getItem(USER_ENCRYPTION_KEY)
+    const previousKey = localStorage.getItem(
+      workspaceStorageKey(USER_ENCRYPTION_KEY),
+    )
     const previousHistory = this.loadKeyHistoryFromStorage()
     this.persistKeyState(
       {
@@ -255,7 +266,7 @@ export class EncryptionService {
 
   // Get current encryption key as alphanumeric string
   getKey(): string | null {
-    return localStorage.getItem(USER_ENCRYPTION_KEY)
+    return localStorage.getItem(workspaceStorageKey(USER_ENCRYPTION_KEY))
   }
 
   // Get current encryption key as raw bytes, or null if no key is set.
@@ -331,10 +342,12 @@ export class EncryptionService {
     this.fallbackKeyStrings = []
     if (persist) {
       try {
-        localStorage.removeItem(USER_ENCRYPTION_KEY)
-        localStorage.removeItem(USER_ENCRYPTION_KEY_HISTORY)
+        localStorage.removeItem(workspaceStorageKey(USER_ENCRYPTION_KEY))
+        localStorage.removeItem(
+          workspaceStorageKey(USER_ENCRYPTION_KEY_HISTORY),
+        )
         // Earlier clients also kept a copy of the key under its old name.
-        localStorage.removeItem(LEGACY_ENCRYPTION_KEY)
+        localStorage.removeItem(workspaceStorageKey(LEGACY_ENCRYPTION_KEY))
       } catch (error) {
         logInfo('Failed to remove encryption keys from storage', {
           component: 'EncryptionService',
@@ -398,7 +411,8 @@ export class EncryptionService {
 
     this.getKeyBytes(primary)
     const previousKey =
-      this.currentKeyString ?? localStorage.getItem(USER_ENCRYPTION_KEY)
+      this.currentKeyString ??
+      localStorage.getItem(workspaceStorageKey(USER_ENCRYPTION_KEY))
     const previousHistory = this.loadKeyHistoryFromStorage()
 
     const validAlternatives = Array.from(
@@ -450,14 +464,20 @@ export class EncryptionService {
     },
   ): void {
     try {
-      localStorage.setItem(USER_ENCRYPTION_KEY, nextState.primaryKey)
+      localStorage.setItem(
+        workspaceStorageKey(USER_ENCRYPTION_KEY),
+        nextState.primaryKey,
+      )
       this.saveKeyHistoryToStorage(nextState.history)
     } catch (persistError) {
       try {
         if (previousState.previousKey) {
-          localStorage.setItem(USER_ENCRYPTION_KEY, previousState.previousKey)
+          localStorage.setItem(
+            workspaceStorageKey(USER_ENCRYPTION_KEY),
+            previousState.previousKey,
+          )
         } else {
-          localStorage.removeItem(USER_ENCRYPTION_KEY)
+          localStorage.removeItem(workspaceStorageKey(USER_ENCRYPTION_KEY))
         }
         this.saveKeyHistoryToStorage(previousState.previousHistory)
       } catch (rollbackError) {
