@@ -47,6 +47,7 @@ import {
 } from '@/services/passkey'
 import { useReloadHold } from '@/services/reload-when-updated'
 import { READ_ALOUD_SPEEDS, useReadAloudSpeed } from '@/services/speech/speed'
+import { useCurrentWorkspace } from '@/services/workspaces'
 import { TINFOIL_COLORS } from '@/theme/colors'
 import {
   clearExplicitSignoutIntent,
@@ -826,6 +827,7 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const { getToken, signOut } = useAuth()
   const { user } = useUser()
+  const workspace = useCurrentWorkspace()
   // The prompt new chats start with replaces the custom default prompt, as
   // on main.
   const { builtInPresets, userPresets, defaultPreset, setDefaultPreset } =
@@ -4355,9 +4357,11 @@ ${encryptionKey.replace('key_', '')}
                                 {isPremium ? 'Premium' : 'Free Tier'}
                               </div>
                               <div className="mt-1 font-aeonik-fono text-xs text-content-muted">
-                                {isPremium
-                                  ? 'You have access to all premium features'
-                                  : 'Upgrade to unlock premium features'}
+                                {workspace
+                                  ? `Plan provided by ${workspace.name}. Seats are managed by its admins.`
+                                  : isPremium
+                                    ? 'You have access to all premium features'
+                                    : 'Upgrade to unlock premium features'}
                               </div>
                             </div>
                             <div
@@ -4391,7 +4395,7 @@ ${encryptionKey.replace('key_', '')}
                           )}
                         </div>
 
-                        {isPremium && (
+                        {isPremium && !workspace && (
                           <button
                             onClick={() => {
                               void handleManageBilling()

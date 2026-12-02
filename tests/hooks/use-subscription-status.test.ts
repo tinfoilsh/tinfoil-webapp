@@ -8,6 +8,7 @@ import {
   readCachedSubscriptionStatus,
   useSubscriptionStatus,
 } from '@/hooks/use-subscription-status'
+import { enterWorkspace } from '@/services/workspaces'
 import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -146,5 +147,25 @@ describe('useSubscriptionStatus cache synchronization', () => {
     const { result } = renderHook(() => useSubscriptionStatus())
 
     expect(result.current.chat_subscription_active).toBe(false)
+  })
+})
+
+describe('useSubscriptionStatus in an organization workspace', () => {
+  beforeEach(() => {
+    clerkState.isLoaded = true
+    clerkState.user = { id: 'user_123', publicMetadata: {} }
+  })
+
+  it('is Premium through the seat while the personal plan stays free', () => {
+    enterWorkspace({ org: 'org_acme', name: 'Acme' })
+    const { result } = renderHook(() => useSubscriptionStatus())
+
+    expect(result.current).toMatchObject({
+      isLoading: false,
+      chat_subscription_active: true,
+    })
+    expect(
+      JSON.parse(localStorage.getItem(SETTINGS_CACHED_SUBSCRIPTION_STATUS)!),
+    ).toMatchObject({ userId: 'user_123', chat_subscription_active: false })
   })
 })

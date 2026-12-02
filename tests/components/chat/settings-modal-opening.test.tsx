@@ -7,6 +7,7 @@ import {
 } from '@/constants/storage-keys'
 import { getView, harnessAPI, publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
+import { enterWorkspace } from '@/services/workspaces'
 import {
   act,
   fireEvent,
@@ -205,6 +206,30 @@ describe('settings opening', () => {
       expect(
         within(dialog).getByText('Your local chats will be deleted forever.'),
       ).toBeInTheDocument()
+    },
+  )
+
+  it.each([
+    [null, 'You have access to all premium features', true],
+    [
+      { org: 'org_acme', name: 'Acme' },
+      'Plan provided by Acme. Seats are managed by its admins.',
+      false,
+    ],
+  ])(
+    'offers billing only for a plan the user pays for (workspace: %o)',
+    (workspace, plan, billing) => {
+      authState.isSignedIn = true
+      enterWorkspace(workspace)
+      signIn({ cloud: true })
+      render(<Harness initialTab="account" isSignedIn isPremium />)
+      expect(screen.getByText(plan)).toBeInTheDocument()
+      expect(
+        screen.queryAllByRole('button', { name: /Manage Billing/ }),
+      ).toHaveLength(billing ? 1 : 0)
+      expect(
+        screen.queryByRole('button', { name: 'Subscribe to Premium' }),
+      ).not.toBeInTheDocument()
     },
   )
 

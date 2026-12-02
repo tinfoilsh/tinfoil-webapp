@@ -3,6 +3,7 @@ import {
   AUTH_ACTIVE_USER_ID,
   SETTINGS_CACHED_SUBSCRIPTION_STATUS,
 } from '@/constants/storage-keys'
+import { useCurrentWorkspace } from '@/services/workspaces'
 import { useUser } from '@clerk/react'
 import { useEffect, useState } from 'react'
 
@@ -103,6 +104,7 @@ export const hasActiveSubscription = (
  */
 export function useSubscriptionStatus() {
   const { user, isLoaded } = useUser()
+  const workspace = useCurrentWorkspace()
   const [, setExpirationTick] = useState(0)
   const [cachedSubscriptionActive, setCachedSubscriptionActive] =
     useState(false)
@@ -196,6 +198,11 @@ export function useSubscriptionStatus() {
       // best-effort
     }
   }, [isLoaded, user, chatSubscriptionActive])
+
+  // An organization's workspace stays open only while the seat the
+  // organization gave is active, which is Premium.
+  if (workspace)
+    return { isLoading: false, error: null, chat_subscription_active: true }
 
   return {
     isLoading: !isLoaded,
