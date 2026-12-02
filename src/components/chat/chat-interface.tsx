@@ -569,6 +569,12 @@ export function ChatInterface({
   const canFork =
     !!currentChat.id && !currentChat.isTemporary && !currentChat.isBlankChat
   const canShare = !currentChat.isTemporary && currentChat.messages.length > 0
+  // The header renames the chats the sidebar does, once their store holds
+  // them. A temporary chat is titled as one, whatever it is named.
+  const canRename =
+    !currentChat.isBlankChat &&
+    !currentChat.isTemporary &&
+    !currentChat.pendingSave
   const canChat = thread.canSend && !historyProblem
   const reloadChats = () => thread.refresh()
   const loadEarlierMessages = () =>
@@ -2711,6 +2717,11 @@ export function ChatInterface({
                 isLoading={showChatLoading}
                 isUnavailable={!!historyProblem}
                 isSynced={thread.synced}
+                onRename={
+                  canRename
+                    ? (title) => updateChatTitle(currentChat.id, title)
+                    : undefined
+                }
                 actions={topControls}
                 leadingAction={sidebarToggle}
                 notice={
