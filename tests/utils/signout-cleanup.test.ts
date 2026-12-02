@@ -4,6 +4,8 @@ import {
   AUTH_ACCOUNT_RESET_SIGNAL,
   AUTH_ACTIVE_USER_ID,
   CLOUD_PROFILE_CACHE_PREFIX,
+  SECRET_PASSKEY_BACKED_UP,
+  SETTINGS_CLOUD_SYNC_ENABLED,
   SETTINGS_HAS_SEEN_ONBOARDING,
   USER_ENCRYPTION_KEY,
 } from '@/constants/storage-keys'
@@ -14,11 +16,15 @@ import { SPEECH } from '@/services/speech/constants'
 import { speechPlayer } from '@/services/speech/player'
 import { deletedChatsTracker } from '@/services/storage/deleted-chats-tracker'
 import {
+  DB_NAME,
   IndexedDBStorage,
   indexedDBStorage,
 } from '@/services/storage/indexed-db'
+import { enterWorkspace, workspaceStorageKey } from '@/services/workspaces'
 import {
   deleteEncryptionKey,
+  encryptionKeysBackedUp,
+  getEncryptionKeys,
   performSignoutCleanup,
   performUserSwitchCleanup,
   retryFailedStorageCleanup,
@@ -357,5 +363,100 @@ describe('retryFailedStorageCleanup', () => {
 
     await expect(retry).rejects.toBe(failure)
     expect(sessionStorage.getItem(AUTH_ACCOUNT_RESET_FAILED)).toBe('true')
+  })
+})
+
+describe('the organization workspaces on this device', () => {
+  const ACME = { org: 'org_acme', name: 'Acme' }
+  const ACME_KEY = `key_${'ac'.repeat(32)}`
+  const ACME_DATABASE = workspaceStorageKey(DB_NAME, ACME.org)
+  const chatIdsIn = (name: string) => new IndexedDBStorage(name).getAllChatIds()
+
+  // The personal workspace and Acme's each hold a key and a local chat.
+  async function seedWorkspaces() {
+    localStorage.setItem(AUTH_ACTIVE_USER_ID, 'alice')
+    localStorage.setItem(USER_ENCRYPTION_KEY, ACCOUNT_KEY)
+    await seedLocalChat('personal-local')
+    enterWorkspace(ACME)
+    localStorage.setItem(workspaceStorageKey(USER_ENCRYPTION_KEY), ACME_KEY)
+    localStorage.setItem(
+      workspaceStorageKey(SETTINGS_CLOUD_SYNC_ENABLED),
+      'true',
+    )
+    await new IndexedDBStorage().saveChat({
+      id: 'acme-local',
+      title: 'Acme local chat',
+      messages: [],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      isLocalOnly: true,
+    })
+    expect(await chatIdsIn(DB_NAME)).toEqual(['personal-local'])
+    expect(await chatIdsIn(ACME_DATABASE)).toEqual(['acme-local'])
+  }
+
+  it.each([
+    ['the personal workspace', null],
+    ['an organization workspace', ACME],
+  ])(
+    'are all cleared when the user signs out from %s',
+    async (_name, workspace) => {
+      await seedWorkspaces()
+      enterWorkspace(workspace)
+
+      await performSignoutCleanup()
+
+      expect(await chatIdsIn(DB_NAME)).toEqual([])
+      expect(await chatIdsIn(ACME_DATABASE)).toEqual([])
+      expect(localStorage.length).toBe(0)
+    },
+  )
+
+  it('are all cleared when another user signs in', async () => {
+    await seedWorkspaces()
+
+    await performUserSwitchCleanup('bob')
+
+    expect(await chatIdsIn(DB_NAME)).toEqual([])
+    expect(await chatIdsIn(ACME_DATABASE)).toEqual([])
+    expect(getEncryptionKeys()).toEqual([])
+    expect(localStorage.getItem(AUTH_ACTIVE_USER_ID)).toBe('bob')
+  })
+
+  it('keep every key for the user to save while one has no passkey backup, then forget them', async () => {
+    await seedWorkspaces()
+    enterWorkspace(null)
+    localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+    expect(encryptionKeysBackedUp()).toBe(false)
+
+    await performSignoutCleanup({ preserveEncryptionKey: true })
+
+    expect(getEncryptionKeys()).toEqual([
+      { workspace: null, key: ACCOUNT_KEY },
+      { workspace: ACME, key: ACME_KEY },
+    ])
+    expect(
+      localStorage.getItem(
+        workspaceStorageKey(SETTINGS_CLOUD_SYNC_ENABLED, ACME.org),
+      ),
+    ).toBeNull()
+    expect(await chatIdsIn(ACME_DATABASE)).toEqual([])
+
+    deleteEncryptionKey()
+
+    expect(getEncryptionKeys()).toEqual([])
+    expect(localStorage.length).toBe(0)
+  })
+
+  it('count as backed up only when each key is', async () => {
+    await seedWorkspaces()
+    localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+    expect(encryptionKeysBackedUp()).toBe(false)
+
+    localStorage.setItem(
+      workspaceStorageKey(SECRET_PASSKEY_BACKED_UP, ACME.org),
+      'true',
+    )
+    expect(encryptionKeysBackedUp()).toBe(true)
   })
 })

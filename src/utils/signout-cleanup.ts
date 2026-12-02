@@ -6,6 +6,7 @@ import {
   SETTINGS_HAS_SEEN_ONBOARDING,
   USER_ENCRYPTION_KEY,
   USER_ENCRYPTION_KEY_HISTORY,
+  WORKSPACE_DEVICE_ORGS,
 } from '@/constants/storage-keys'
 import { authTokenManager } from '@/services/auth'
 import { encryptionService } from '@/services/encryption/encryption-service'
@@ -13,8 +14,16 @@ import { resetHarnessAPI } from '@/services/harness/runtime'
 import { dictation } from '@/services/speech/dictation'
 import { speechPlayer } from '@/services/speech/player'
 import { deletedChatsTracker } from '@/services/storage/deleted-chats-tracker'
-import { indexedDBStorage } from '@/services/storage/indexed-db'
-import { workspaceStorageKey } from '@/services/workspaces'
+import {
+  DB_NAME,
+  IndexedDBStorage,
+  indexedDBStorage,
+} from '@/services/storage/indexed-db'
+import {
+  workspacesOnDevice,
+  workspaceStorageKey,
+  type OrgWorkspace,
+} from '@/services/workspaces'
 import { logError, logInfo } from '@/utils/error-handling'
 import {
   completeSignoutStep,
@@ -36,9 +45,18 @@ interface ClearUserDataOptions {
   context: string
 }
 
+// The organization of every workspace this device keeps data of, and null
+// for the personal one.
+const workspaceOrgs = () => [
+  null,
+  ...workspacesOnDevice().map(({ org }) => org),
+]
+
 async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
   speechPlayer.stop()
   dictation.reset()
+  // Read before local storage, which records them, is cleared.
+  const orgs = workspaceOrgs()
   const {
     context,
     preserveUserId,
@@ -85,7 +103,13 @@ async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
       AUTH_ACTIVE_USER_ID,
       SETTINGS_HAS_SEEN_ONBOARDING,
       ...(preserveEncryptionKey
-        ? [USER_ENCRYPTION_KEY, USER_ENCRYPTION_KEY_HISTORY]
+        ? [
+            WORKSPACE_DEVICE_ORGS,
+            ...orgs.flatMap((org) => [
+              workspaceStorageKey(USER_ENCRYPTION_KEY, org),
+              workspaceStorageKey(USER_ENCRYPTION_KEY_HISTORY, org),
+            ]),
+          ]
         : []),
     ])
     const keys = Array.from({ length: localStorage.length }, (_, index) =>
@@ -113,6 +137,13 @@ async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
   reportStep(SIGNOUT_STEPS.CLEAR_BROWSING_DATA)
   try {
     await indexedDBStorage.resetForAccountChange()
+    const current = workspaceStorageKey(DB_NAME)
+    await Promise.all(
+      orgs
+        .map((org) => workspaceStorageKey(DB_NAME, org))
+        .filter((name) => name !== current)
+        .map((name) => new IndexedDBStorage(name).resetForAccountChange(false)),
+    )
   } catch (error) {
     logError('Failed to clear IndexedDB', error, {
       component: context,
@@ -186,6 +217,13 @@ export async function performSignoutCleanup(opts?: {
  */
 export function deleteEncryptionKey(): void {
   encryptionService.clearKey({ persist: true })
+  for (const org of workspaceOrgs()) {
+    localStorage.removeItem(workspaceStorageKey(USER_ENCRYPTION_KEY, org))
+    localStorage.removeItem(
+      workspaceStorageKey(USER_ENCRYPTION_KEY_HISTORY, org),
+    )
+  }
+  localStorage.removeItem(WORKSPACE_DEVICE_ORGS)
   localStorage.removeItem(AUTH_ACTIVE_USER_ID)
 }
 
@@ -213,9 +251,34 @@ export async function performUserSwitchCleanup(
   }
 }
 
-export function getEncryptionKey(): string | null {
-  if (typeof window === 'undefined') return null
-  return localStorage.getItem(USER_ENCRYPTION_KEY)
+// A workspace's encryption key on this device: the personal workspace's, or
+// an organization's.
+export interface WorkspaceKey {
+  workspace: OrgWorkspace | null
+  key: string
+}
+
+// The encryption key of every workspace on this device, the personal one
+// first.
+export function getEncryptionKeys(): WorkspaceKey[] {
+  if (typeof window === 'undefined') return []
+  return [null, ...workspacesOnDevice()].flatMap((workspace) => {
+    const key = localStorage.getItem(
+      workspaceStorageKey(USER_ENCRYPTION_KEY, workspace?.org ?? null),
+    )
+    return key ? [{ workspace, key }] : []
+  })
+}
+
+// Whether a passkey backs up the encryption key of every workspace on this
+// device.
+export function encryptionKeysBackedUp(): boolean {
+  return getEncryptionKeys().every(
+    ({ workspace }) =>
+      localStorage.getItem(
+        workspaceStorageKey(SECRET_PASSKEY_BACKED_UP, workspace?.org ?? null),
+      ) === 'true',
+  )
 }
 
 export function hasPasskeyBackup(): boolean {

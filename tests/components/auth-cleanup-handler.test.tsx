@@ -15,8 +15,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockPerformSignoutCleanup = vi.fn()
 const mockPerformUserSwitchCleanup = vi.fn()
-const mockGetEncryptionKey = vi.fn()
-const mockHasPasskeyBackup = vi.fn()
+const mockGetEncryptionKeys = vi.fn()
+const mockEncryptionKeysBackedUp = vi.fn()
 const mockRetryFailedStorageCleanup = vi.fn()
 
 let authState: { isSignedIn: boolean; isLoaded: boolean } = {
@@ -43,8 +43,9 @@ vi.mock('@/utils/error-handling', () => ({
 
 vi.mock('@/utils/signout-cleanup', () => ({
   deleteEncryptionKey: vi.fn(),
-  getEncryptionKey: (...args: any[]) => mockGetEncryptionKey(...args),
-  hasPasskeyBackup: (...args: any[]) => mockHasPasskeyBackup(...args),
+  encryptionKeysBackedUp: (...args: any[]) =>
+    mockEncryptionKeysBackedUp(...args),
+  getEncryptionKeys: (...args: any[]) => mockGetEncryptionKeys(...args),
   performSignoutCleanup: (...args: any[]) => mockPerformSignoutCleanup(...args),
   performUserSwitchCleanup: (...args: any[]) =>
     mockPerformUserSwitchCleanup(...args),
@@ -68,8 +69,8 @@ describe('AuthCleanupHandler', () => {
     mockPerformSignoutCleanup.mockResolvedValue(undefined)
     mockPerformUserSwitchCleanup.mockResolvedValue(undefined)
     mockRetryFailedStorageCleanup.mockResolvedValue(undefined)
-    mockGetEncryptionKey.mockReturnValue(null)
-    mockHasPasskeyBackup.mockReturnValue(true)
+    mockGetEncryptionKeys.mockReturnValue([])
+    mockEncryptionKeysBackedUp.mockReturnValue(true)
     vi.spyOn(window.location, 'reload').mockImplementation(() => {})
   })
 

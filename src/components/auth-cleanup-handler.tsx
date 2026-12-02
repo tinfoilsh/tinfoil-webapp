@@ -14,8 +14,8 @@ import { hasRecentExplicitSignoutIntent } from '@/utils/auth-signout-intent'
 import { logError, logInfo } from '@/utils/error-handling'
 import {
   deleteEncryptionKey,
-  getEncryptionKey,
-  hasPasskeyBackup,
+  encryptionKeysBackedUp,
+  getEncryptionKeys,
   performSignoutCleanup,
   performUserSwitchCleanup,
   retryFailedStorageCleanup,
@@ -119,10 +119,11 @@ export function AuthCleanupHandler() {
 
   const runSignoutCleanup = useCallback(() => {
     completeSignoutStep(SIGNOUT_STEPS.SIGN_OUT)
-    const encryptionKey = getEncryptionKey()
+    const encryptionKeys = getEncryptionKeys()
+    const backedUp = encryptionKeysBackedUp()
 
-    if (hasPasskeyBackup() || !encryptionKey) {
-      const action = hasPasskeyBackup()
+    if (backedUp || encryptionKeys.length === 0) {
+      const action = encryptionKeys.length
         ? 'signoutWithPasskey'
         : 'signoutWithoutKey'
       logInfo('Auto-clearing all data on signout', {
@@ -328,7 +329,7 @@ export function AuthCleanupHandler() {
     <SignoutConfirmationModal
       isOpen={showModal}
       onDone={handleDone}
-      encryptionKey={getEncryptionKey()}
+      encryptionKeys={getEncryptionKeys()}
       isDarkMode={isDarkMode}
     />
   )

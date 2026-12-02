@@ -399,7 +399,8 @@ export class IndexedDBStorage {
   private readonly accountResetSignal: Promise<never>
   private rejectAccountReads!: (reason: Error) => void
 
-  constructor() {
+  // A store of the named database, or of the current workspace's.
+  constructor(private readonly name?: string) {
     this.accountResetSignal = new Promise((_, reject) => {
       this.rejectAccountReads = reject
     })
@@ -420,7 +421,10 @@ export class IndexedDBStorage {
 
     const saveGeneration = this.saveGeneration
     const initializationPromise = new Promise<void>((resolve, reject) => {
-      const request = indexedDB.open(workspaceStorageKey(DB_NAME), DB_VERSION)
+      const request = indexedDB.open(
+        this.name ?? workspaceStorageKey(DB_NAME),
+        DB_VERSION,
+      )
 
       request.onerror = (event) => {
         const error = (event.target as IDBOpenDBRequest).error
