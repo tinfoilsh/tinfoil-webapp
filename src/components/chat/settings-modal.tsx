@@ -125,6 +125,11 @@ import {
 } from './cloud-sync-health-card'
 import { CONSTANTS } from './constants'
 import { normalizeChatFont, type ChatFont } from './hooks/use-chat-font'
+import {
+  CHAT_TEXT_SIZES,
+  setChatTextSize,
+  useChatTextSize,
+} from './hooks/use-chat-text-size'
 import { usePromptLibrary } from './hooks/use-prompt-library'
 import { ImportFileList } from './import-file-list'
 import { MfaSettingsCard } from './mfa-settings-card'
@@ -929,6 +934,10 @@ export function SettingsModal({
     'system',
   )
   const chatFont = normalizeChatFont(chatFontSetting)
+
+  // The conversation's text size is kept on this device, not in the profile.
+  const chatTextSize = useChatTextSize()
+  const chatTextSizeLabelId = useId()
 
   const [readAloudSpeed, setReadAloudSpeed] = useReadAloudSpeed()
   const readAloudSpeedLabelId = useId()
@@ -2375,6 +2384,54 @@ ${encryptionKey.replace('key_', '')}
                               {font.label}
                             </span>
                           </button>
+                        ))}
+                      </div>
+                    </div>
+                    {/* Text size */}
+                    <div
+                      className={cn(
+                        'rounded-lg border border-border-subtle p-4',
+                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                      )}
+                    >
+                      <div className="mb-3">
+                        <div
+                          id={chatTextSizeLabelId}
+                          className="font-aeonik text-sm font-medium text-content-primary"
+                        >
+                          Text size
+                        </div>
+                        <div className="font-aeonik-fono text-xs text-content-muted">
+                          Choose the text size for chat messages on this device
+                        </div>
+                      </div>
+                      <div
+                        role="radiogroup"
+                        aria-labelledby={chatTextSizeLabelId}
+                        className="grid grid-cols-5 gap-2"
+                      >
+                        {CHAT_TEXT_SIZES.map((size) => (
+                          <label
+                            key={size.id}
+                            className={cn(
+                              'flex h-12 cursor-pointer items-center justify-center rounded-lg border text-content-primary transition-all has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+                              size.sampleClass,
+                              chatTextSize === size.id
+                                ? 'border-yellow-700 bg-primary/20 dark:border-primary'
+                                : 'border-border-subtle hover:border-border-strong',
+                            )}
+                          >
+                            <input
+                              type="radio"
+                              name={chatTextSizeLabelId}
+                              value={size.id}
+                              aria-label={size.label}
+                              checked={chatTextSize === size.id}
+                              onChange={() => setChatTextSize(size.id)}
+                              className="sr-only"
+                            />
+                            <span aria-hidden="true">A</span>
+                          </label>
                         ))}
                       </div>
                     </div>
