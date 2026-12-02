@@ -73,6 +73,22 @@ export function selectedWorkspace(userId: string): OrgWorkspace | null {
   )
 }
 
+// Keeps this tab in the workspace it opened, whichever another tab opens
+// next.
+export function keepWorkspaceInTab(
+  userId: string,
+  workspace: OrgWorkspace | null,
+) {
+  try {
+    sessionStorage.setItem(
+      WORKSPACE_SELECTED,
+      JSON.stringify({ userId, workspace }),
+    )
+  } catch {
+    // The tab opens in the workspace last chosen on the device.
+  }
+}
+
 // Opens a workspace in this tab, and in the tabs the user opens next, by
 // reloading the page into it. Every workspace keeps its data on the device.
 export function switchWorkspace(

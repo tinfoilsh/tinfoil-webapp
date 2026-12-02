@@ -8,6 +8,7 @@ import {
 } from '@/services/encryption/encryption-service'
 import {
   enterWorkspace,
+  keepWorkspaceInTab,
   leaveWorkspace,
   selectedWorkspace,
   takeSeatLossNotice,
@@ -141,6 +142,7 @@ export function HarnessProvider({
       // APIs, which a visitor's page does not know.
       if (!anonymous) authTokenManager.initialize(userId ? getter : null)
       enterWorkspace(workspace)
+      if (userId) keepWorkspaceInTab(userId, workspace)
       const client = new HarnessClient(
         url,
         getter,

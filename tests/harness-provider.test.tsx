@@ -628,9 +628,40 @@ describe('organization workspaces', () => {
     ])
     unmount()
 
+    // A new tab, whose user last chose Acme.
+    sessionStorage.clear()
     localStorage.setItem(
       WORKSPACE_LAST_USED,
       JSON.stringify({ userId: 'user_alice', workspace: ACME }),
+    )
+    render(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await waitFor(() =>
+      expect(screen.getByText('Acme session for org_acme')).toBeInTheDocument(),
+    )
+  })
+
+  it('keeps a tab in the workspace it opened after another tab switches', async () => {
+    localStorage.setItem(
+      WORKSPACE_LAST_USED,
+      JSON.stringify({ userId: 'user_alice', workspace: ACME }),
+    )
+    const { unmount } = render(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await waitFor(() =>
+      expect(screen.getByText('Acme session for org_acme')).toBeInTheDocument(),
+    )
+    unmount()
+
+    localStorage.setItem(
+      WORKSPACE_LAST_USED,
+      JSON.stringify({ userId: 'user_alice', workspace: null }),
     )
     render(
       <HarnessProvider>
