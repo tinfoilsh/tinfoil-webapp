@@ -14,6 +14,9 @@ import { z } from 'zod'
 // The form of an organization's id, which the chat service takes as a
 // workspace.
 const ORG_ID_PATTERN = /^org_[A-Za-z0-9]{1,60}$/
+// Where a tab opens another workspace: the chat or project it shows belongs
+// to the workspace it leaves.
+const WORKSPACE_HOME_PATH = '/'
 
 // An organization's workspace, where the organization gave the user a
 // Tinfoil Chat seat. Each workspace is an account of its own: its chats,
@@ -126,7 +129,8 @@ export function keepWorkspaceInTab(
 }
 
 // Opens a workspace in this tab, and in the tabs the user opens next, by
-// reloading the page into it. Every workspace keeps its data on the device.
+// loading the home page into it. Every workspace keeps its data on the
+// device.
 export function switchWorkspace(
   userId: string,
   workspace: OrgWorkspace | null,
@@ -142,7 +146,7 @@ export function switchWorkspace(
     })
     return
   }
-  window.location.reload()
+  window.location.assign(WORKSPACE_HOME_PATH)
 }
 
 // Leaves an organization's workspace whose seat is gone for the personal

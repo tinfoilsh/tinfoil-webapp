@@ -702,7 +702,7 @@ describe('organization workspaces', () => {
   })
 
   it('leaves a workspace whose seat is gone for the personal one, keeping the data of both', async () => {
-    vi.spyOn(window.location, 'reload').mockImplementation(() => {})
+    vi.spyOn(window.location, 'assign').mockImplementation(() => {})
     sessionStorage.setItem(
       WORKSPACE_SELECTED,
       JSON.stringify({ userId: 'user_alice', workspace: ACME }),
@@ -720,7 +720,9 @@ describe('organization workspaces', () => {
         <WorkspaceStatus />
       </HarnessProvider>,
     )
-    await waitFor(() => expect(window.location.reload).toHaveBeenCalledOnce())
+    await waitFor(() =>
+      expect(window.location.assign).toHaveBeenCalledExactlyOnceWith('/'),
+    )
     expect(controlplane.mock.calls.map(([url]) => String(url))).not.toContain(
       expect.stringContaining('/api/keys/chat'),
     )

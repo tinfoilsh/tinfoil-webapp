@@ -471,7 +471,7 @@ describe('the workspace switcher', () => {
       'fetch',
       vi.fn<typeof fetch>(async () => Response.json(workspacesAnswer)),
     )
-    vi.spyOn(window.location, 'reload').mockImplementation(() => {})
+    vi.spyOn(window.location, 'assign').mockImplementation(() => {})
     localStorage.setItem(AUTH_ACTIVE_USER_ID, 'user_alice')
     localStorage.setItem(USER_ENCRYPTION_KEY, PERSONAL_KEY)
     localStorage.setItem(`${USER_ENCRYPTION_KEY}:${ACME.org}`, ACME_KEY)
@@ -493,7 +493,7 @@ describe('the workspace switcher', () => {
     expect(await option('Lapsed')).toHaveTextContent('Seat inactive')
     fireEvent.click(await option('Acme'))
 
-    expect(window.location.reload).toHaveBeenCalledOnce()
+    expect(window.location.assign).toHaveBeenCalledExactlyOnceWith('/')
     const selection = JSON.stringify({ userId: 'user_alice', workspace: ACME })
     expect(sessionStorage.getItem(WORKSPACE_SELECTED)).toBe(selection)
     expect(localStorage.getItem(WORKSPACE_LAST_USED)).toBe(selection)
