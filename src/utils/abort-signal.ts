@@ -5,7 +5,10 @@ export function settleWithAbortSignal<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   if (!signal) return operation
-  signal.throwIfAborted()
+  if (signal.aborted) {
+    operation.catch(() => {})
+    return Promise.reject(signal.reason)
+  }
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(signal.reason)
     signal.addEventListener('abort', onAbort, { once: true })
