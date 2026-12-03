@@ -61,17 +61,29 @@ export function readLock(text) {
     })
 }
 
-// The lock of the bundle the source serves now.
-export async function pin(source) {
+function store(cacheDir, file, data) {
+  const target = path.join(cacheDir, file)
+  fs.mkdirSync(path.dirname(target), { recursive: true })
+  fs.writeFileSync(target, data)
+}
+
+// The lock of the bundle the source serves now, whose files it leaves in
+// the cache.
+export async function pin(source, cacheDir) {
   const index = await download(source, INDEX)
   const listed = Object.values(JSON.parse(gunzipSync(index).toString()).files)
   const files = [...new Set([FORMAT, ...listed.map((f) => bundlePath(f.path))])]
   const limit = pLimit(CONCURRENCY)
   const lines = await Promise.all(
     files.map((file) =>
-      limit(async () => `${sha256(await download(source, file))}  ${file}`),
+      limit(async () => {
+        const data = await download(source, file)
+        store(cacheDir, file, data)
+        return `${sha256(data)}  ${file}`
+      }),
     ),
   )
+  store(cacheDir, INDEX, index)
   lines.push(`${sha256(index)}  ${INDEX}`)
   return (
     lines.sort((a, b) => (a.slice(66) < b.slice(66) ? -1 : 1)).join('\n') + '\n'
@@ -93,8 +105,7 @@ export async function mirror(source, lock, cacheDir) {
           throw new Error(
             `${source}${file} differs from its SHA-256 in ${LOCK_FILE}; run \`node scripts/fetch-texmf.mjs --update\` to pin the bundle the source serves now`,
           )
-        fs.mkdirSync(path.dirname(target), { recursive: true })
-        fs.writeFileSync(target, data)
+        store(cacheDir, file, data)
       }),
     ),
   )
@@ -124,7 +135,7 @@ function tarEntry(name, data) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv.includes('--update'))
-    fs.writeFileSync(LOCK_FILE, await pin(SOURCE))
+    fs.writeFileSync(LOCK_FILE, await pin(SOURCE, CACHE_DIR))
   const lock = readLock(fs.readFileSync(LOCK_FILE, 'utf8'))
   await mirror(SOURCE, lock, CACHE_DIR)
 
