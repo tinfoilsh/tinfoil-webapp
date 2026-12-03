@@ -6,7 +6,7 @@ import type {
 } from '@tinfoil/chat-client/types'
 import { z } from 'zod'
 import { MAX_PROMPT_CHARS, MAX_RECORDING_CHARS } from './config'
-import type { TaskPhase } from './storage'
+import type { QueuedMessage, TaskPhase } from './storage'
 
 export const commandSchema = z.discriminatedUnion('kind', [
   z.object({
@@ -26,6 +26,9 @@ export const commandSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('select'), id: z.string() }),
   z.object({ kind: z.literal('new') }),
   z.object({ kind: z.literal('delete'), id: z.string() }),
+  // A message waiting for the reply goes now, stopping the reply.
+  z.object({ kind: z.literal('sendQueued'), id: z.string() }),
+  z.object({ kind: z.literal('removeQueued'), id: z.string() }),
 ])
 export type Command = z.infer<typeof commandSchema>
 
@@ -45,6 +48,7 @@ export interface View {
     // The browser actions whose picture of the page this device keeps, by
     // the id of the tool call each answered.
     captures: string[]
+    queue: QueuedMessage[]
   }
   pending?: BrowserToolRequest & { preview: string }
   error?: string

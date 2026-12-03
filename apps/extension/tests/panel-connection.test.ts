@@ -174,6 +174,7 @@ test('a connection the worker closed is made again, and what waited on the old o
       model: 'gpt-oss-120b',
       effort: 'low',
       captures: [],
+      queue: [],
     },
   }
   answer({ type: 'state', view })

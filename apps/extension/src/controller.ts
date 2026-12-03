@@ -29,7 +29,12 @@ import {
   TASK_TIMEOUT_MS,
 } from './config'
 import type { Command, View } from './messages'
-import { TaskStore, type Task, type TaskPhase } from './storage'
+import {
+  TaskStore,
+  type QueuedMessage,
+  type Task,
+  type TaskPhase,
+} from './storage'
 
 const TITLE_CHARS = 80
 const CANCEL_TIMEOUT_MS = 15_000
@@ -44,6 +49,9 @@ const SETTLED_PHASES: ReadonlySet<string> = new Set<TaskPhase>([
 const RESUME_PROMPT =
   'Continue my previous task. First observe the current browser state. Reconcile any action that may already have completed before taking another action.'
 
+const NO_LONGER_QUEUED = 'That message is no longer waiting to be sent.'
+
+type Send = Extract<Command, { kind: 'send' }>
 type BrowserExecutor = Pick<BrowserDriver, 'execute' | 'describe' | 'dispose'>
 type CreateBrowser = (
   signal: AbortSignal,
@@ -142,6 +150,7 @@ export class TaskController {
         effort: task.effort,
         autoIntelligence: task.autoIntelligence,
         captures: task.captures ?? [],
+        queue: task.queue ?? [],
         error:
           task.error ||
           (this.reconnecting
@@ -187,9 +196,27 @@ export class TaskController {
     this.checkGeneration(generation)
     switch (command.kind) {
       case 'send':
+        if (this.active && this.task && this.replying(this.task)) {
+          await this.enqueue(this.task, command)
+          return
+        }
         await this.stopActive()
         await this.begin(command, generation, command.content)
         return
+      case 'sendQueued': {
+        const queued = this.queued(command.id)
+        await this.stopActive()
+        this.checkGeneration(generation)
+        await this.begin(sendOf(queued), generation, queued.content, queued.id)
+        return
+      }
+      case 'removeQueued': {
+        this.queued(command.id)
+        const task = this.task!
+        task.queue = task.queue?.filter(({ id }) => id !== command.id)
+        await this.save(task)
+        return
+      }
       case 'resume':
         if (this.active) {
           if (
@@ -243,10 +270,83 @@ export class TaskController {
     }
   }
 
+  // Whether the chat's reply is under way, which a message sent meanwhile
+  // waits for.
+  private replying(task: Task) {
+    return task.phase === 'running' || task.phase === 'review'
+  }
+
+  // A message sent while the chat's reply runs waits for the reply to
+  // complete.
+  private async enqueue(task: Task, input: Send) {
+    this.autoLevel(input)
+    const { kind: _kind, ...message } = input
+    task.queue = [
+      ...(task.queue ?? []),
+      { ...message, id: crypto.randomUUID() },
+    ]
+    await this.save(task)
+  }
+
+  private queued(id: string): QueuedMessage {
+    const queued = this.task?.queue?.find((message) => message.id === id)
+    if (!queued) throw new Error(NO_LONGER_QUEUED)
+    return queued
+  }
+
+  // A reply that completed hands its chat to the first message that waited
+  // for it. One stopped or failed leaves the messages waiting, for the user
+  // to send or remove.
+  private sendNext(task: Task) {
+    if (!task.queue?.length || task.phase !== 'completed') return
+    const generation = this.generation
+    const pending = this.transitions.then(async () => {
+      const [next] = task.queue ?? []
+      if (
+        !next ||
+        this.task !== task ||
+        this.active ||
+        task.phase !== 'completed'
+      )
+        return
+      await this.begin(sendOf(next), generation, next.content, next.id)
+    })
+    this.transitions = pending.catch(() => undefined)
+    void pending.catch((cause) => {
+      if (cause instanceof DOMException && cause.name === 'AbortError') return
+      this.error = errorText(cause)
+      void this.emit()
+    })
+  }
+
+  // The level of Auto a turn works at, when its model is Auto.
+  private autoLevel(input: Send): string | undefined {
+    const session = this.session
+    if (!session) throw new Error('Sign in again to continue.')
+    const model = session.models.find(
+      (entry) => entry.id === input.model && !entry.deprecated,
+    )
+    if (!model) throw new Error('Select an available model.')
+    // Auto always works at a level the session offers, its default when the
+    // turn names none.
+    const autoIntelligence = model.auto
+      ? (input.autoIntelligence ?? session.auto.default)
+      : undefined
+    if (
+      autoIntelligence !== undefined &&
+      !session.auto.levels.some((level) => level.id === autoIntelligence)
+    )
+      throw new Error('Select an available intelligence level.')
+    return autoIntelligence
+  }
+
+  // Sends a message as the chat's next turn. One that waited for the reply
+  // before it, under its id in the queue, leaves the queue as it is sent.
   private async begin(
-    input: Extract<Command, { kind: 'send' }>,
+    input: Send,
     generation: number,
     lastPrompt: string,
+    queued?: string,
   ) {
     this.checkGeneration(generation)
     if (!this.session || !this.verified) {
@@ -262,20 +362,7 @@ export class TaskController {
       throw new Error(
         'This harness does not support browser tools yet. Configure a harness release with browserTools.',
       )
-    const model = this.session.models.find(
-      (entry) => entry.id === input.model && !entry.deprecated,
-    )
-    if (!model) throw new Error('Select an available model.')
-    // Auto always works at a level the session offers, its default when the
-    // turn names none.
-    const autoIntelligence = model.auto
-      ? (input.autoIntelligence ?? this.session.auto.default)
-      : undefined
-    if (
-      autoIntelligence !== undefined &&
-      !this.session.auto.levels.some((level) => level.id === autoIntelligence)
-    )
-      throw new Error('Select an available intelligence level.')
+    const autoIntelligence = this.autoLevel(input)
     const task =
       this.task ??
       ({
@@ -330,6 +417,7 @@ export class TaskController {
         },
       ],
     }
+    if (queued) task.queue = task.queue?.filter(({ id }) => id !== queued)
     this.task = task
     this.launch(task, turn)
   }
@@ -350,10 +438,13 @@ export class TaskController {
       if (this.active === active) this.active = undefined
       await this.save(task)
     })
-    void active.done.catch((cause) => {
-      this.error = errorText(cause)
-      void this.emit()
-    })
+    void active.done.then(
+      () => this.sendNext(task),
+      (cause) => {
+        this.error = errorText(cause)
+        void this.emit()
+      },
+    )
   }
 
   private async run(task: Task, signal: AbortSignal, turn?: Turn) {
@@ -667,6 +758,12 @@ export class TaskController {
     this.client.dispose()
   }
 }
+
+// A message that waited for the reply, as it is sent.
+const sendOf = ({ id: _id, ...message }: QueuedMessage): Send => ({
+  kind: 'send',
+  ...message,
+})
 
 export function errorText(cause: unknown): string {
   return cause instanceof Error

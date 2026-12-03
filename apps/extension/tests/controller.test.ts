@@ -175,6 +175,42 @@ const send = {
   model: MODEL,
   effort: 'low' as const,
 }
+// Scripts runs that each hold their reply until the test finishes it, as a
+// stream does until its run ends, or until the controller stops it. A stopped
+// run is followed to its cancelled end.
+function heldRuns() {
+  const turns: Turn[] = []
+  const finishes: (() => void)[] = []
+  client.events.mockImplementation(async function* (
+    path: string,
+    input: Turn,
+    signal: AbortSignal,
+  ) {
+    if (path === '/v1/threads/follow') {
+      yield ended(turns.at(-1)!, true)
+      return
+    }
+    turns.push(input)
+    yield started(input)
+    const finished = Promise.withResolvers<void>()
+    finishes.push(finished.resolve)
+    signal.throwIfAborted()
+    signal.addEventListener('abort', () => finished.reject(signal.reason), {
+      once: true,
+    })
+    await finished.promise
+    yield ended(input)
+  })
+  answerPosts({
+    '/v1/threads/cancel': () => ({}),
+  })
+  return {
+    turns,
+    finish: (index: number) => finishes[index](),
+    cancels: () =>
+      client.post.mock.calls.filter(([path]) => path === '/v1/threads/cancel'),
+  }
+}
 
 test('local chats return the saved harness record intact on the next turn', async () => {
   const { controller, until, store } = setup()
@@ -730,4 +766,108 @@ test('an uncertain mutation stops the run instead of becoming a retryable tool r
       ([path]) => path === '/v1/threads/browser/result',
     ),
   ).toEqual([])
+})
+
+test('a message sent while the reply runs waits for it, and goes on from the chat the reply returns', async () => {
+  const { controller, until, store } = setup()
+  const runs = heldRuns()
+  await controller.initialize()
+  await controller.command(send)
+  await until((view) => view.task?.phase === 'running')
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(1))
+
+  await controller.command({ ...send, content: 'Now explain it' })
+  await expect(
+    controller.command({ ...send, content: 'Unsendable', model: 'missing' }),
+  ).rejects.toThrow('Select an available model.')
+  const waiting = await until((view) => !!view.task?.queue.length)
+  expect(waiting.task?.phase).toBe('running')
+  expect(waiting.task?.queue).toEqual([
+    {
+      id: expect.any(String),
+      content: 'Now explain it',
+      model: MODEL,
+      effort: 'low',
+    },
+  ])
+  expect((await store.get('alice', waiting.task!.id))?.queue).toEqual(
+    waiting.task?.queue,
+  )
+  expect(runs.turns).toHaveLength(1)
+  expect(runs.cancels()).toEqual([])
+
+  runs.finish(0)
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(2))
+  const [first, second] = runs.turns
+  expect(second).toMatchObject({
+    threadId: first.threadId,
+    content: 'Now explain it',
+    thread: {
+      messages: [expect.objectContaining({ content: 'Save the form' })],
+    },
+  })
+  const sending = await until((view) => view.task?.phase === 'running')
+  expect(sending.task?.queue).toEqual([])
+  runs.finish(1)
+  await until((view) => view.task?.phase === 'completed')
+  expect(runs.turns).toHaveLength(2)
+})
+
+test('a waiting message sent now stops the reply, and the others wait for the reply it starts', async () => {
+  const { controller, until } = setup()
+  const runs = heldRuns()
+  await controller.initialize()
+  await controller.command(send)
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(1))
+  await controller.command({ ...send, content: 'First after' })
+  await controller.command({ ...send, content: 'Second after' })
+  const waiting = await until((view) => view.task?.queue.length === 2)
+  const [later, now] = waiting.task!.queue
+
+  await controller.command({ kind: 'sendQueued', id: now.id })
+  expect(runs.cancels().map(([, input]) => input)).toEqual([
+    { threadId: runs.turns[0].threadId, runId: 'run' },
+  ])
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(2))
+  expect(runs.turns[1].content).toBe('Second after')
+  const sent = await until((view) => view.task?.phase === 'running')
+  expect(sent.task?.queue).toEqual([later])
+
+  runs.finish(1)
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(3))
+  expect(runs.turns[2].content).toBe('First after')
+  await until((view) => view.task?.queue.length === 0)
+})
+
+test('a reply that is stopped leaves the messages waiting for it, for the user to send or remove', async () => {
+  const { controller, until, store } = setup()
+  const runs = heldRuns()
+  await controller.initialize()
+  await controller.command(send)
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(1))
+  await controller.command({ ...send, content: 'Then this' })
+  await controller.command({ ...send, content: 'And this' })
+  await until((view) => view.task?.queue.length === 2)
+
+  await controller.command({ kind: 'stop' })
+  const stopped = await until((view) => view.task?.phase === 'interrupted')
+  expect(stopped.task?.queue.map(({ content }) => content)).toEqual([
+    'Then this',
+    'And this',
+  ])
+  expect(runs.turns).toHaveLength(1)
+
+  const [removed, kept] = stopped.task!.queue
+  await controller.command({ kind: 'removeQueued', id: removed.id })
+  const after = await until((view) => view.task?.queue.length === 1)
+  expect(after.task?.queue).toEqual([kept])
+  expect((await store.get('alice', after.task!.id))?.queue).toEqual([kept])
+  await expect(
+    controller.command({ kind: 'sendQueued', id: removed.id }),
+  ).rejects.toThrow('no longer waiting')
+  expect(runs.turns).toHaveLength(1)
+
+  await controller.command({ kind: 'sendQueued', id: kept.id })
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(2))
+  expect(runs.turns[1].content).toBe('And this')
 })

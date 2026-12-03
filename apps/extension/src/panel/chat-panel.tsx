@@ -8,6 +8,7 @@ import { Composer, type ComposerHandle } from '@tinfoil/chat-ui/composer'
 import { DictationButton } from '@tinfoil/chat-ui/dictation-button'
 import { DictationNotice } from '@tinfoil/chat-ui/dictation-notice'
 import { timeOfDayGreeting } from '@tinfoil/chat-ui/greeting'
+import { MessageQueue } from '@tinfoil/chat-ui/message-queue'
 import { RecordingWaveform } from '@tinfoil/chat-ui/recording-waveform'
 import { useDictation } from '@tinfoil/chat-ui/use-dictation'
 import { StepDetails, StepHeader } from '@tinfoil/chat-ui/WorkStep'
@@ -442,6 +443,14 @@ export function ChatPanel({
               }
             />
           )}
+          <MessageQueue
+            queue={(task?.queue ?? []).map(({ id, content }) => ({
+              id,
+              text: content,
+            }))}
+            onSend={(id) => void command({ kind: 'sendQueued', id })}
+            onRemove={(id) => void command({ kind: 'removeQueued', id })}
+          />
           {offered && (
             <div className="mb-2 flex justify-end px-3">
               <ModelPicker

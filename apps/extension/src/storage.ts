@@ -12,6 +12,15 @@ const DATABASE_VERSION = 4
 
 export type TaskPhase =
   'idle' | 'running' | 'review' | 'interrupted' | 'completed'
+// A message sent while its chat's reply runs, which waits for the reply to
+// complete, with the model it was sent to.
+export interface QueuedMessage {
+  id: string
+  content: string
+  model: string
+  effort: 'low' | 'medium' | 'high'
+  autoIntelligence?: string
+}
 export interface Task {
   id: string
   owner: string
@@ -29,6 +38,8 @@ export interface Task {
   // The browser actions of the task whose picture of the page was kept, by
   // the id of the tool call each answered.
   captures?: string[]
+  // The messages waiting for the reply, in the order they were sent.
+  queue?: QueuedMessage[]
   receipt?: {
     runId: string
     instance: string
