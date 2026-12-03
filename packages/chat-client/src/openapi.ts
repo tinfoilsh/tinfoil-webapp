@@ -3567,14 +3567,24 @@ export interface operations {
       }
     }
     responses: {
-      /** @description A page of the account's projects. */
+      /** @description A page of the account's projects, newest first by their latest activity, when each project or one of its chats was last active. */
       200: {
         headers: {
           [name: string]: unknown
         }
         content: {
           'application/json': {
-            projects: components['schemas']['Project'][]
+            projects: {
+              id: string
+              name: string
+              description: string
+              systemInstructions: string
+              color: string | null
+              createdAt?: components['schemas']['Timestamp']
+              updatedAt?: components['schemas']['Timestamp']
+              /** @description When the project or one of its chats was last active, by which the list is ordered, newest first. */
+              activityAt: components['schemas']['Timestamp']
+            }[]
             /** @description Empty on the last page. */
             nextCursor: string
           }
