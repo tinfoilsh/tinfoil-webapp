@@ -2654,6 +2654,46 @@ describe("an organization workspace's requests", () => {
     expect(onSeatLost).not.toHaveBeenCalled()
   })
 
+  it('sends a request whose token mint a renewal replaced with the renewed token', async () => {
+    const controlplane = vi.fn<typeof fetch>(async () =>
+      Response.json({
+        key: 'org-token',
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    const secure = transport()
+    secure.fetch.mockImplementation(async (url: string) =>
+      Response.json(url.endsWith('/v1/session') ? session(ORG) : { ok: true }),
+    )
+    const { client } = connect(secure)
+    await client.post('/v1/session', {})
+
+    // The first token is due for renewal, so the request mints another.
+    let answerMint: ((response: Response) => void) | undefined
+    controlplane.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          answerMint = resolve
+        }),
+    )
+    const list = client.post('/v1/threads/list', {})
+    await vi.waitFor(() => expect(answerMint).toBeDefined())
+    controlplane.mockImplementationOnce(async () =>
+      Response.json({ key: 'renewed-token', expires_at: expiresAt() }),
+    )
+    await client.renewCredential()
+    answerMint!(
+      Response.json({ key: 'replaced-token', expires_at: expiresAt() }),
+    )
+
+    await expect(list).resolves.toEqual({ ok: true })
+    expect(sent(secure)).toEqual([
+      ['https://harness.example/v1/session', ORG, 'org-token'],
+      ['https://harness.example/v1/threads/list', ORG, 'renewed-token'],
+    ])
+  })
+
   it("forgets the workspace's last token once the account is suspended", async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {

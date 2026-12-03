@@ -147,8 +147,6 @@ export class ChatCredentialCache {
   // for all but model work, which the refusal then fails.
   heldAfter(cause: unknown): string | undefined {
     if (!this.org || !this.latest) return undefined
-    if (cause instanceof DOMException && cause.name === 'AbortError')
-      return undefined
     if (
       cause instanceof HarnessError &&
       (cause.status === SUBSCRIPTION_REQUIRED_STATUS ||
