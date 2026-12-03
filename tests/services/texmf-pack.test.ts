@@ -34,44 +34,50 @@ describe('texmf pack', () => {
     expect(new TextDecoder().decode(files.get('fmt/latex.fmt'))).toBe('FMT')
   })
 
-  it('stores every packed file in the worker cache keyed by bundle URL', async () => {
-    const index = gzipSync(JSON.stringify({ version: 'v1', files: {} }))
+  it('stores the shipped bundle under its version, the format last, beside an older one', async () => {
+    const base = 'https://chat.example/vendor/texmf/'
+    const index = gzipSync(JSON.stringify({ version: 'v2', files: {} }))
     // Stock tar pads to 10 KiB records, so build this one entry by entry.
     const pack = gzipSync(
       Buffer.concat([
         tarEntry('fmt/latex.fmt', Buffer.from('FMT')),
         tarEntry('index.json.gz', index),
+        tarEntry('tex/latex/base/article.cls', Buffer.from('CLS')),
         Buffer.alloc(1024),
       ]),
     )
-    const stored = new Map<string, Response>()
-    const store = {
-      match: async (key: string) => stored.get(key) ?? null,
-      put: async (key: string, response: Response) =>
-        void stored.set(key, response),
-    }
+    // A complete cache of the bundle an earlier release shipped.
+    const caches = new Map([
+      ['tstex-v1', new Map([[base + 'fmt/latex.fmt', 'OLD']])],
+    ])
+    const order: string[] = []
     vi.stubGlobal('caches', {
-      keys: async () => [],
+      keys: async () => [...caches.keys()],
       open: async (name: string) => {
-        expect(name).toBe('tstex-v1')
-        return store
+        const entries = caches.get(name) ?? new Map<string, string>()
+        caches.set(name, entries)
+        return {
+          match: async (key: string) =>
+            entries.has(key) ? new Response(entries.get(key)) : undefined,
+          put: async (key: string, response: Response) => {
+            order.push(key)
+            entries.set(key, await response.text())
+          },
+        }
       },
     })
     vi.stubGlobal('location', { href: 'https://chat.example/' })
     vi.stubGlobal('fetch', async (url: string) => {
-      expect(url).toBe('https://chat.example/vendor/texmf/pack.tar.gz')
+      if (url === base + 'index.json.gz') return new Response(index)
+      expect(url).toBe(base + 'pack.tar.gz')
       return new Response(pack)
     })
     await primeTexmfCache('/vendor/texmf/')
-    expect([...stored.keys()].sort()).toEqual([
-      'https://chat.example/vendor/texmf/fmt/latex.fmt',
-      'https://chat.example/vendor/texmf/index.json.gz',
-    ])
+    expect(caches.get('tstex-v2')?.get(base + 'fmt/latex.fmt')).toBe('FMT')
     expect(
-      await stored
-        .get('https://chat.example/vendor/texmf/fmt/latex.fmt')!
-        .text(),
-    ).toBe('FMT')
+      caches.get('tstex-v2')?.get(base + 'tex/latex/base/article.cls'),
+    ).toBe('CLS')
+    expect(order.at(-1)).toBe(base + 'fmt/latex.fmt')
   })
 })
 

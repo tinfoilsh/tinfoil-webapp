@@ -42,19 +42,29 @@ async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
+const INDEX_FILE = 'index.json.gz'
+// The format is stored last, so a cache holding it holds the whole pack.
+const FORMAT_FILE = 'fmt/latex.fmt'
+
+async function bundleVersion(index: Uint8Array): Promise<string> {
+  return JSON.parse(new TextDecoder().decode(await gunzip(index))).version
+}
+
 /**
- * Fill the worker's cache from `<texmf>/pack.tar.gz` unless a bundle is
- * already stored. Failures are swallowed: without the pack the worker still
- * works, fetching files one at a time.
+ * Fill the worker's cache from `<texmf>/pack.tar.gz` unless the bundle this
+ * app ships is already stored. Failures are swallowed: without the pack the
+ * worker still works, fetching files one at a time.
  */
 export async function primeTexmfCache(texmfUrl: string): Promise<void> {
   if (typeof caches === 'undefined') return
   const base = new URL(texmfUrl, location.href).href
-  for (const name of await caches.keys()) {
-    if (!name.startsWith('tstex-')) continue
-    const store = await caches.open(name)
-    if (await store.match(base + 'fmt/latex.fmt')) return
-  }
+  const shipped = await fetch(base + INDEX_FILE)
+  if (!shipped.ok) return
+  const version = await bundleVersion(
+    new Uint8Array(await shipped.arrayBuffer()),
+  )
+  const store = await caches.open(`tstex-${version}`)
+  if (await store.match(base + FORMAT_FILE)) return
   const response = await fetch(base + 'pack.tar.gz')
   if (!response.ok || !response.body) return
   const tar = new Uint8Array(
@@ -63,13 +73,15 @@ export async function primeTexmfCache(texmfUrl: string): Promise<void> {
     ).arrayBuffer(),
   )
   const files = parseTar(tar)
-  const index = files.get('index.json.gz')
-  if (!index) return
-  const { version } = JSON.parse(new TextDecoder().decode(await gunzip(index)))
-  const store = await caches.open(`tstex-${version}`)
+  const index = files.get(INDEX_FILE)
+  const format = files.get(FORMAT_FILE)
+  if (!index || !format || (await bundleVersion(index)) !== version) return
+  const put = (path: string, bytes: Uint8Array) =>
+    store.put(base + path, new Response(bytes as BlobPart))
   await Promise.all(
-    [...files].map(([path, bytes]) =>
-      store.put(base + path, new Response(bytes as BlobPart)),
-    ),
+    [...files]
+      .filter(([path]) => path !== FORMAT_FILE)
+      .map(([path, bytes]) => put(path, bytes)),
   )
+  await put(FORMAT_FILE, format)
 }
