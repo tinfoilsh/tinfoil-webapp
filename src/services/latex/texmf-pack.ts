@@ -42,6 +42,8 @@ async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
+// tstex keeps each bundle version's files in a cache of its own.
+const CACHE_PREFIX = 'tstex-'
 const INDEX_FILE = 'index.json.gz'
 // The format is stored last, so a cache holding it holds the whole pack.
 const FORMAT_FILE = 'fmt/latex.fmt'
@@ -63,7 +65,8 @@ export async function primeTexmfCache(texmfUrl: string): Promise<void> {
   const version = await bundleVersion(
     new Uint8Array(await shipped.arrayBuffer()),
   )
-  const store = await caches.open(`tstex-${version}`)
+  const cacheName = CACHE_PREFIX + version
+  const store = await caches.open(cacheName)
   if (await store.match(base + FORMAT_FILE)) return
   const response = await fetch(base + 'pack.tar.gz')
   if (!response.ok || !response.body) return
@@ -84,4 +87,9 @@ export async function primeTexmfCache(texmfUrl: string): Promise<void> {
       .map(([path, bytes]) => put(path, bytes)),
   )
   await put(FORMAT_FILE, format)
+  // The worker reads only the shipped version's cache.
+  for (const name of await caches.keys()) {
+    if (name.startsWith(CACHE_PREFIX) && name !== cacheName)
+      await caches.delete(name)
+  }
 }

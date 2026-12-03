@@ -34,7 +34,7 @@ describe('texmf pack', () => {
     expect(new TextDecoder().decode(files.get('fmt/latex.fmt'))).toBe('FMT')
   })
 
-  it('stores the shipped bundle under its version, the format last, beside an older one', async () => {
+  it('stores the shipped bundle under its version, the format last, in place of an older one', async () => {
     const base = 'https://chat.example/vendor/texmf/'
     const index = gzipSync(JSON.stringify({ version: 'v2', files: {} }))
     // Stock tar pads to 10 KiB records, so build this one entry by entry.
@@ -46,13 +46,16 @@ describe('texmf pack', () => {
         Buffer.alloc(1024),
       ]),
     )
-    // A complete cache of the bundle an earlier release shipped.
+    // A complete cache of the bundle an earlier release shipped, and one the
+    // app keeps for something else.
     const caches = new Map([
       ['tstex-v1', new Map([[base + 'fmt/latex.fmt', 'OLD']])],
+      ['other', new Map([[base + 'other', 'KEPT']])],
     ])
     const order: string[] = []
     vi.stubGlobal('caches', {
       keys: async () => [...caches.keys()],
+      delete: async (name: string) => caches.delete(name),
       open: async (name: string) => {
         const entries = caches.get(name) ?? new Map<string, string>()
         caches.set(name, entries)
@@ -78,6 +81,7 @@ describe('texmf pack', () => {
       caches.get('tstex-v2')?.get(base + 'tex/latex/base/article.cls'),
     ).toBe('CLS')
     expect(order.at(-1)).toBe(base + 'fmt/latex.fmt')
+    expect([...caches.keys()].sort()).toEqual(['other', 'tstex-v2'])
   })
 })
 
