@@ -16,12 +16,18 @@ const RENDER_SCALE = 1.5
 
 let pdfjs: Promise<PdfJs> | null = null
 function getPdfJs(): Promise<PdfJs> {
-  pdfjs ??= import(
+  if (pdfjs) return pdfjs
+  const loading = import(
     /* webpackIgnore: true */ /* turbopackIgnore: true */ PDFJS_URL
   ).then((module: PdfJs) => {
     module.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL
     return module
   })
+  // A failed load is not kept, so the next preview tries again.
+  loading.catch(() => {
+    if (pdfjs === loading) pdfjs = null
+  })
+  pdfjs = loading
   return pdfjs
 }
 
@@ -43,6 +49,7 @@ export function PdfPreview({
     setError(null)
     ;(async () => {
       const lib = await getPdfJs()
+      if (cancelled) return
       // pdf.js transfers the buffer to its worker, so hand it a copy.
       task = lib.getDocument({ data: data.slice() })
       const doc = await task.promise
