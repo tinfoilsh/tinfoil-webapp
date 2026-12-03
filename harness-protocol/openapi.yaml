@@ -892,22 +892,7 @@ paths:
                 type: object
                 required: [projects, nextCursor]
                 properties:
-                  projects:
-                    type: array
-                    items:
-                      type: object
-                      required: [id, name, description, systemInstructions, color, activityAt]
-                      properties:
-                        id: {type: string}
-                        name: {type: string}
-                        description: {type: string}
-                        systemInstructions: {type: string}
-                        color: {type: [string, "null"]}
-                        createdAt: {$ref: "#/components/schemas/Timestamp"}
-                        updatedAt: {$ref: "#/components/schemas/Timestamp"}
-                        activityAt:
-                          description: When the project or one of its chats was last active, by which the list is ordered, newest first.
-                          $ref: "#/components/schemas/Timestamp"
+                  projects: {type: array, items: {$ref: "#/components/schemas/ListedProject"}}
                   nextCursor: {type: string, description: "Empty on the last page."}
         default: {$ref: "#/components/responses/Error"}
 
@@ -3162,6 +3147,22 @@ components:
         color: {type: [string, "null"]}
         createdAt: {$ref: "#/components/schemas/Timestamp"}
         updatedAt: {$ref: "#/components/schemas/Timestamp"}
+
+    ListedProject:
+      description: A project as a list shows it.
+      type: object
+      required: [id, name, description, systemInstructions, color, activityAt]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        description: {type: string}
+        systemInstructions: {type: string}
+        color: {type: [string, "null"]}
+        createdAt: {$ref: "#/components/schemas/Timestamp"}
+        updatedAt: {$ref: "#/components/schemas/Timestamp"}
+        activityAt:
+          description: When the project or one of its chats was last active, by which the list is ordered, newest first.
+          $ref: "#/components/schemas/Timestamp"
 
     ProjectDocument:
       description: A document's extracted text, which every chat of its project reads.

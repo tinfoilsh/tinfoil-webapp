@@ -2462,6 +2462,18 @@ export interface components {
       createdAt?: components['schemas']['Timestamp']
       updatedAt?: components['schemas']['Timestamp']
     }
+    /** @description A project as a list shows it. */
+    ListedProject: {
+      id: string
+      name: string
+      description: string
+      systemInstructions: string
+      color: string | null
+      createdAt?: components['schemas']['Timestamp']
+      updatedAt?: components['schemas']['Timestamp']
+      /** @description When the project or one of its chats was last active, by which the list is ordered, newest first. */
+      activityAt: components['schemas']['Timestamp']
+    }
     /** @description A document's extracted text, which every chat of its project reads. */
     ProjectDocument: {
       id: string
@@ -3574,17 +3586,7 @@ export interface operations {
         }
         content: {
           'application/json': {
-            projects: {
-              id: string
-              name: string
-              description: string
-              systemInstructions: string
-              color: string | null
-              createdAt?: components['schemas']['Timestamp']
-              updatedAt?: components['schemas']['Timestamp']
-              /** @description When the project or one of its chats was last active, by which the list is ordered, newest first. */
-              activityAt: components['schemas']['Timestamp']
-            }[]
+            projects: components['schemas']['ListedProject'][]
             /** @description Empty on the last page. */
             nextCursor: string
           }
