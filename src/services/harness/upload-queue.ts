@@ -7,9 +7,10 @@ const UPLOADS_AT_ONCE = 2
 // The attempts an upload gets, the first included, while each refusal names
 // a wait before it is sent again.
 const UPLOAD_ATTEMPTS = 3
-// The longest wait taken before sending a refused upload again, whatever
-// the harness names.
-const UPLOAD_RETRY_MAX_MS = 30_000
+// The longest wait the queue takes before sending a refused upload again.
+// An upload the harness names a longer wait for fails at once, rather than
+// being sent again while the harness would still refuse it.
+const LONGEST_RETRY_WAIT_MS = 30_000
 const MS_PER_SECOND = 1000
 
 // The wait before sending an upload again, when the harness refused it as
@@ -23,9 +24,9 @@ function retryDelay(cause: unknown): number | undefined {
   )
     return undefined
   const { retryAfter } = cause.detail
-  return typeof retryAfter === 'number' && retryAfter > 0
-    ? Math.min(retryAfter * MS_PER_SECOND, UPLOAD_RETRY_MAX_MS)
-    : undefined
+  if (typeof retryAfter !== 'number' || retryAfter <= 0) return undefined
+  const delay = retryAfter * MS_PER_SECOND
+  return delay <= LONGEST_RETRY_WAIT_MS ? delay : undefined
 }
 
 // Resolves after ms, or rejects with the signal's reason as soon as it
@@ -91,10 +92,11 @@ export class UploadQueue {
   }
 
   // Sends an upload once its turn comes. One the harness refused as busy is
-  // sent again after the wait it names, up to UPLOAD_ATTEMPTS in all; any
-  // other failure fails it at once. It gives up its place while it waits, so
-  // the uploads behind it go on, and then takes the next one free ahead of
-  // the uploads queued after it.
+  // sent again after the wait it names, when that is no longer than
+  // LONGEST_RETRY_WAIT_MS, up to UPLOAD_ATTEMPTS in all; any other failure
+  // fails it at once. It gives up its place while it waits, so the uploads
+  // behind it go on, and then takes the next one free ahead of the uploads
+  // queued after it.
   async send<T>(upload: () => Promise<T>, signal: AbortSignal): Promise<T> {
     const turn = this.turns++
     for (let attempt = 1; ; attempt++) {

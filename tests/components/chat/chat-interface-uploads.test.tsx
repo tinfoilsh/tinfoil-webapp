@@ -94,6 +94,18 @@ function holdUploads(...names: string[]) {
 const uploaded = () =>
   client.upload.mock.calls.map(([path, file]) => [path, (file as File).name])
 
+// The harness's refusal while its upload slots are full.
+const busy = (retryAfter: number) =>
+  new HarnessError(
+    {
+      code: 'UPSTREAM_REFUSED',
+      action: 'retry',
+      message: 'The service is at capacity; retry shortly',
+      retryAfter,
+    },
+    503,
+  )
+
 async function showPage() {
   render(
     <>
@@ -146,17 +158,7 @@ it('uploads files added together two at a time, in the order given', async () =>
 
 it('sends an upload the harness refused as busy again after the wait it asks for, without a toast', async () => {
   client.upload
-    .mockRejectedValueOnce(
-      new HarnessError(
-        {
-          code: 'UPSTREAM_REFUSED',
-          action: 'retry',
-          message: 'The service is at capacity; retry shortly',
-          retryAfter: 5,
-        },
-        503,
-      ),
-    )
+    .mockRejectedValueOnce(busy(5))
     .mockResolvedValueOnce({ attachment: attachment('a.txt') })
   await showPage()
   fakeTimeouts()
@@ -217,6 +219,13 @@ it.each([
       502,
     ),
     'The document service could not convert this file.',
+  ],
+  // Just over the longest wait the queue takes, which sent again sooner
+  // would only be refused again.
+  [
+    'asks to wait longer than the queue does',
+    busy(31),
+    'The service is at capacity; retry shortly',
   ],
 ])(
   'shows a refusal that %s at once, without sending it again',
