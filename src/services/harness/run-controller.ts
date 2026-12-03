@@ -1,5 +1,6 @@
+import type { ImagesById } from '@tinfoil/chat-client/held-images'
 import type { FollowRequest } from './client'
-import type { ImagesById, LocalThreadStore, Originals } from './local-threads'
+import type { LocalThreadStore, Originals } from './local-threads'
 import { scopedTurn } from './prompt-cache-secret'
 import { ERROR_ACTIONS, ERROR_CODES, ROUTES, type RunRoute } from './protocol'
 import {

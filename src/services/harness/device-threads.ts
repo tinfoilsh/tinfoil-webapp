@@ -2,17 +2,19 @@ import type { Attachment as UIAttachment } from '@/components/chat/types'
 import { speechSpeed } from '@/services/speech/speed'
 import { logError } from '@/utils/error-handling'
 import {
-  afterEarlier,
-  fromLatestCompaction,
   heldImages,
   holdImages,
+  withHeldImages,
+} from '@tinfoil/chat-client/held-images'
+import {
+  afterEarlier,
+  fromLatestCompaction,
   isThread,
   localDocumentText,
   localSummary,
   localThreadView,
   newThread,
   shareThread,
-  withHeldImages,
   type LocalThreadStore,
 } from './local-threads'
 import { imageBlob, uploaded, type OpenAttachments } from './open-attachments'

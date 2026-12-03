@@ -1,4 +1,4 @@
-import { settleWithAbortSignal } from '@/utils/abort-signal'
+import { settleWithAbortSignal } from '@tinfoil/chat-client/abort-signal'
 import { expect, it } from 'vitest'
 
 it('rejects with the reason of a signal aborted before it was called, and leaves the operation handled', async () => {

@@ -3,6 +3,8 @@ import {
   AUTH_ACCOUNT_RESET_FAILED,
   AUTH_ACTIVE_USER_ID,
   SECRET_PASSKEY_BACKED_UP,
+  SETTINGS_CHAT_LIST_ORDER,
+  SETTINGS_CHAT_TEXT_SIZE,
   SETTINGS_HAS_SEEN_ONBOARDING,
   USER_ENCRYPTION_KEY,
   USER_ENCRYPTION_KEY_HISTORY,
@@ -118,6 +120,8 @@ async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
     const preservedKeys = new Set([
       AUTH_ACTIVE_USER_ID,
       SETTINGS_HAS_SEEN_ONBOARDING,
+      SETTINGS_CHAT_LIST_ORDER,
+      SETTINGS_CHAT_TEXT_SIZE,
       WORKSPACE_DEVICE_ORGS,
       ...(preserveEncryptionKey
         ? [

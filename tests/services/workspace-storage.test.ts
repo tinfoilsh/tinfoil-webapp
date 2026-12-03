@@ -10,6 +10,7 @@ import {
   readChatListCache,
   writeChatListCache,
 } from '@/services/harness/chat-list-cache'
+import { DEFAULT_CHAT_ORDER } from '@/services/harness/chat-order'
 import {
   loadLocalProfile,
   saveLocalProfile,
@@ -67,7 +68,10 @@ describe('a workspace keeps its data apart from the others on the device', () =>
     await new EncryptionService().setKey(PERSONAL_KEY)
     setCloudSyncEnabled(true)
     saveLocalProfile({ nickname: 'Al' })
-    writeChatListCache('user_alice', null, { threads: [], pinned: [] })
+    writeChatListCache('user_alice', null, DEFAULT_CHAT_ORDER, {
+      threads: [],
+      pinned: [],
+    })
     const personalSecret = promptCacheSecret('user_alice')
 
     enterWorkspace(ACME)
@@ -76,7 +80,9 @@ describe('a workspace keeps its data apart from the others on the device', () =>
     expect(acmeKeys.getKey()).toBeNull()
     expect(isCloudSyncEnabled()).toBe(false)
     expect(loadLocalProfile()).toEqual({})
-    expect(readChatListCache('user_alice', null)).toBeUndefined()
+    expect(
+      readChatListCache('user_alice', null, DEFAULT_CHAT_ORDER),
+    ).toBeUndefined()
     const acmeSecret = promptCacheSecret('user_alice')
     expect(acmeSecret).toMatch(/^[0-9a-f]{64}$/)
     expect(acmeSecret).not.toBe(personalSecret)
@@ -88,7 +94,7 @@ describe('a workspace keeps its data apart from the others on the device', () =>
     const personalKeys = new EncryptionService()
     expect(await personalKeys.initialize()).toBe(PERSONAL_KEY)
     expect(loadLocalProfile()).toEqual({ nickname: 'Al' })
-    expect(readChatListCache('user_alice', null)).toEqual({
+    expect(readChatListCache('user_alice', null, DEFAULT_CHAT_ORDER)).toEqual({
       threads: [],
       pinned: [],
     })

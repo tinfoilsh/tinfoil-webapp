@@ -41,6 +41,7 @@ import type {
   Session,
   TokenBudget,
 } from './types'
+import { UploadQueue } from './upload-queue'
 
 export type Profile = Record<string, any>
 
@@ -163,9 +164,17 @@ export interface RequestOptions {
   keyless?: boolean
 }
 
+// The uploads that take one of the harness's upload slots, which wait their
+// turn in this tab's queue. Transcriptions go at once.
+const QUEUED_UPLOADS: ReadonlySet<HarnessRoute> = new Set([
+  ROUTES.attachmentUpload,
+  ROUTES.projectDocumentUpload,
+])
+
 export class HarnessAPI {
   readonly lifetime = new AbortController()
   private contentLifetime = new AbortController()
+  private readonly uploads = new UploadQueue()
   private profileVersion = 0
   private profileWrites: Promise<unknown> = Promise.resolve()
   private profileSource: 'cloud' | 'local' | null = null
@@ -359,13 +368,17 @@ export class HarnessAPI {
         ? picked
         : undefined
     requestSignal.throwIfAborted()
-    const result = await this.client.upload<T>(
-      path,
-      file,
-      { ...key, ...fields },
-      requestSignal,
-      ...(original ? [original] : []),
-    )
+    const send = () =>
+      this.client.upload<T>(
+        path,
+        file,
+        { ...key, ...fields },
+        requestSignal,
+        ...(original ? [original] : []),
+      )
+    const result = await (QUEUED_UPLOADS.has(path)
+      ? this.uploads.send(send, requestSignal)
+      : send())
     requestSignal.throwIfAborted()
     return result
   }

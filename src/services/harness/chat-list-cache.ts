@@ -5,7 +5,8 @@ import {
 import { workspaceStorageKey } from '@/services/workspaces'
 import { logError } from '@/utils/error-handling'
 import { z } from 'zod'
-import type { ThreadSummary } from './types'
+import { DEFAULT_CHAT_ORDER } from './chat-order'
+import type { ThreadSort, ThreadSummary } from './types'
 
 // A list an earlier version cached in another shape is not read, and the
 // list is fetched again.
@@ -38,8 +39,16 @@ export interface CachedChatList {
 
 const accountPrefix = (userId: string) =>
   `${workspaceStorageKey(CLOUD_CHAT_LIST_CACHE_PREFIX)}:${encodeURIComponent(userId)}:`
-const cacheKey = (userId: string, projectId?: string | null) =>
-  accountPrefix(userId) + encodeURIComponent(JSON.stringify(projectId ?? null))
+// The default order's lists keep the key they had before chats could be
+// listed in another order.
+const cacheKey = (
+  userId: string,
+  projectId: string | null | undefined,
+  order: ThreadSort,
+) =>
+  accountPrefix(userId) +
+  encodeURIComponent(JSON.stringify(projectId ?? null)) +
+  (order === DEFAULT_CHAT_ORDER ? '' : `:${order}`)
 
 function cachedKeys(userId: string): string[] {
   const prefix = accountPrefix(userId)
@@ -60,12 +69,13 @@ function parse(stored: string | null): CachedChatList | undefined {
 
 export function readChatListCache(
   userId: string | null,
-  projectId?: string | null,
+  projectId: string | null | undefined,
+  order: ThreadSort,
 ): CachedChatList | undefined {
   if (!userId || typeof window === 'undefined') return
   try {
     if (localStorage.getItem(AUTH_ACTIVE_USER_ID) !== userId) return
-    return parse(localStorage.getItem(cacheKey(userId, projectId)))
+    return parse(localStorage.getItem(cacheKey(userId, projectId, order)))
   } catch (error) {
     logError('Failed to read the cached chat list', error, {
       component: 'chatListCache',
@@ -93,12 +103,13 @@ function write(key: string, list: CachedChatList) {
 export function writeChatListCache(
   userId: string | null,
   projectId: string | null,
+  order: ThreadSort,
   list: CachedChatList,
 ) {
   if (!userId || typeof window === 'undefined') return
   try {
     if (localStorage.getItem(AUTH_ACTIVE_USER_ID) !== userId) return
-    write(cacheKey(userId, projectId), list)
+    write(cacheKey(userId, projectId, order), list)
   } catch (error) {
     logError('Failed to cache the chat list', error, {
       component: 'chatListCache',

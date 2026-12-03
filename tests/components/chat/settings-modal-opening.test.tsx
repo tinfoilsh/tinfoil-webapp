@@ -1,5 +1,7 @@
+import { useChatTextSizeSync } from '@/components/chat/hooks/use-chat-text-size'
 import { SettingsModal } from '@/components/chat/settings-modal'
 import {
+  SETTINGS_CHAT_TEXT_SIZE,
   SETTINGS_CLOUD_SYNC_ENABLED,
   SETTINGS_CLOUD_SYNC_EXPLICITLY_DISABLED,
   SETTINGS_LOCAL_ONLY_MODE_ENABLED,
@@ -17,7 +19,7 @@ import {
   within,
 } from '@testing-library/react'
 import { useState } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { client, KEY, signIn, testSession } from '../../harness-fixture'
 
 const authState = vi.hoisted(() => ({ isSignedIn: false }))
@@ -141,6 +143,43 @@ describe('settings opening', () => {
       expect.any(AbortSignal),
     )
     expect(getView().profile.readAloudSpeed).toBe(1.5)
+  })
+
+  it('keeps the text size chosen in settings on this device, out of the profile', async () => {
+    signIn({ cloud: true })
+    onTestFinished(() =>
+      document.documentElement.removeAttribute('data-chat-text-size'),
+    )
+    // The app applies the saved size to the page around every route.
+    function Page() {
+      useChatTextSizeSync()
+      return <Harness initialTab="chat" />
+    }
+    render(<Page />)
+    const sizes = screen.getByRole('radiogroup', { name: 'Text size' })
+    expect(within(sizes).getByRole('radio', { name: 'Default' })).toBeChecked()
+    expect(document.documentElement).not.toHaveAttribute('data-chat-text-size')
+
+    fireEvent.click(within(sizes).getByRole('radio', { name: 'Largest' }))
+
+    expect(within(sizes).getByRole('radio', { name: 'Largest' })).toBeChecked()
+    expect(
+      within(sizes).getByRole('radio', { name: 'Default' }),
+    ).not.toBeChecked()
+    expect(document.documentElement).toHaveAttribute(
+      'data-chat-text-size',
+      'xx-large',
+    )
+    expect(localStorage.getItem(SETTINGS_CHAT_TEXT_SIZE)).toBe('xx-large')
+
+    fireEvent.click(within(sizes).getByRole('radio', { name: 'Default' }))
+
+    expect(within(sizes).getByRole('radio', { name: 'Default' })).toBeChecked()
+    expect(document.documentElement).not.toHaveAttribute('data-chat-text-size')
+    expect(localStorage.getItem(SETTINGS_CHAT_TEXT_SIZE)).toBe('default')
+    expect(getView().profile).toEqual({})
+    await act(async () => {})
+    expect(client.post).not.toHaveBeenCalled()
   })
 
   it('requires confirmation before signing out with device chats', async () => {

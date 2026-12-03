@@ -17,6 +17,7 @@ import { logError } from '@/utils/error-handling'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { chatActions } from './chat-actions'
 import { useChatList } from './chat-list'
+import { useChatOrder } from './chat-order'
 import { chatTurns } from './chat-turns'
 import { uploadsAsImage } from './composer'
 import { deviceThreads, storeCutOff, storeRun } from './device-threads'
@@ -61,6 +62,7 @@ import {
   compactedView,
   compactionViews,
   lastActive,
+  listedTime,
   messageView,
   queuedAttachmentViews,
   shownMessages,
@@ -190,11 +192,13 @@ export function useThread(
     () => localThreadStore(api.userId ? 'device' : 'tab'),
     [api.userId],
   )
+  const { order } = useChatOrder()
   const list = useChatList({
     api,
     cloud,
     keyReady,
     projectId,
+    order,
     device,
     revision: chatRevision,
   })
@@ -641,7 +645,10 @@ export function useThread(
   // itself is kept apart, to show and download. The harness keeps the file a
   // stored chat attaches as it was uploaded, which the unlocked content key
   // lets it, and the descriptor names where.
-  async function upload(file: File): Promise<AttachmentDescriptor> {
+  async function upload(
+    file: File,
+    signal?: AbortSignal,
+  ): Promise<AttachmentDescriptor> {
     if (
       cloud &&
       !onDevice(open.get()) &&
@@ -662,7 +669,7 @@ export function useThread(
         !uploadsAsImage(file, session?.composer.attachments))
     const { attachment } = await api.upload<{
       attachment: AttachmentDescriptor
-    }>(ROUTES.attachmentUpload, file, {}, { keyless: !keepsOriginal })
+    }>(ROUTES.attachmentUpload, file, {}, { keyless: !keepsOriginal, signal })
     if (attachment.kind === 'image')
       attachments.originals.set(attachment.id, {
         base64: uint8ArrayToBase64(new Uint8Array(await file.arrayBuffer())),
@@ -861,10 +868,12 @@ export function useThread(
         pendingSave: unsaved === id,
         projectId: isLocalChat ? undefined : (projectId ?? undefined),
       })
+    const listedAt = listedTime(order)
     return listed
       .map((chat) => recent(liveRun(chat)))
-      .sort((a, b) => lastActive(b) - lastActive(a))
+      .sort((a, b) => listedAt(b) - listedAt(a))
   }, [
+    order,
     listsCloud,
     cloudListed,
     pinnedListed,

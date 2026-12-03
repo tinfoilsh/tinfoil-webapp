@@ -43,6 +43,20 @@ try {
 
 try {
   ;(function () {
+    var size = localStorage.getItem('tinfoil-settings-chat-text-size')
+    if (
+      size === 'small' ||
+      size === 'large' ||
+      size === 'x-large' ||
+      size === 'xx-large'
+    ) {
+      document.documentElement.setAttribute('data-chat-text-size', size)
+    }
+  })()
+} catch (_) {}
+
+try {
+  ;(function () {
     var h =
       (window.visualViewport && window.visualViewport.height) ||
       window.innerHeight ||

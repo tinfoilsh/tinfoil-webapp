@@ -83,6 +83,10 @@ export const SETTINGS_GENUI_ENABLED = 'tinfoil-settings-genui-enabled'
 export const SETTINGS_THEME_MODE = 'tinfoil-settings-theme-mode'
 export const SETTINGS_THEME = 'tinfoil-settings-theme'
 export const SETTINGS_CHAT_FONT = 'tinfoil-settings-chat-font'
+// The conversation's text size on this device. Unlike the chat font it is
+// not part of the profile: the size that suits a phone does not suit a
+// monitor.
+export const SETTINGS_CHAT_TEXT_SIZE = 'tinfoil-settings-chat-text-size'
 export const SETTINGS_CACHED_SUBSCRIPTION_STATUS =
   'tinfoil-settings-cached-subscription-status'
 // Set once the first-open onboarding (founders letter + privacy switch) has
@@ -94,6 +98,10 @@ export const SETTINGS_HAS_SEEN_WEB_SEARCH_INTRO =
   'tinfoil-settings-has-seen-web-search-intro'
 export const SETTINGS_LOCAL_ONLY_MODE_ENABLED =
   'tinfoil-settings-local-only-mode-enabled'
+// The order of every chat list on this device: by latest activity or by
+// creation, newest first. It is not part of the profile, so signing out
+// keeps it.
+export const SETTINGS_CHAT_LIST_ORDER = 'tinfoil-settings-chat-list-order'
 // Persists across sessions: set when the user explicitly dismisses the
 // recovery / setup-failed warning after a cancelled passkey recovery attempt.
 // While set, the recovery modal is not auto-opened on page load so the user
@@ -169,7 +177,7 @@ export const USER_PREFS_NATIVE_APP_DISMISSED =
   'tinfoil-user-prefs-native-app-dismissed'
 
 // --- localStorage: Development ---------------------------------------------
-export const DEV_ENABLE_DEBUG_LOGS = 'tinfoil-dev-enable-debug-logs'
+export { DEV_ENABLE_DEBUG_LOGS } from '@tinfoil/chat-client/config'
 
 // --- sessionStorage: UI state ----------------------------------------------
 export const UI_SIDEBAR_OPEN = 'tinfoil-ui-sidebar-open'

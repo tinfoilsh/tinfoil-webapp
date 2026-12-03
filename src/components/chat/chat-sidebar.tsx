@@ -10,6 +10,7 @@ import {
 } from '@/constants/storage-keys'
 import { useProjects } from '@/hooks/use-projects'
 import { useUpgradeToPro } from '@/hooks/use-upgrade-to-pro'
+import { useChatOrder } from '@/services/harness/chat-order'
 import { useLocalChatsSetting } from '@/services/harness/storage-mode'
 import {
   hasUserSetLocalOnlyPreference,
@@ -47,6 +48,7 @@ import { PiSpinner } from 'react-icons/pi'
 import { ArtifactsModal } from './artifacts-modal'
 import { ChatList, type ChatItemData } from './chat-list'
 import { updatedLabel } from './chat-list-utils'
+import { ChatOrderMenu } from './chat-order-menu'
 import { CONSTANTS } from './constants'
 import { useDrag } from './drag-context'
 import { consumeFavoriteDrop } from './favorite-drag'
@@ -285,6 +287,7 @@ export const ChatSidebar = memo(function ChatSidebar({
   const artifactsAvailable =
     session?.features.artifacts === true && cloudSyncEnabled && keyReady
   const [isArtifactsOpen, setIsArtifactsOpen] = useState(false)
+  const { order: chatOrder, offered: chatOrderOffered } = useChatOrder()
   const settingsAttentionId = useId()
   const { isLoaded: isAuthLoaded, isSignedIn } = useAuth()
   const localOnlyModeEnabled = useLocalChatsSetting()
@@ -1728,23 +1731,28 @@ export const ChatSidebar = memo(function ChatSidebar({
                     />
                   )}
                 </button>
-                {onSearchClick && (
-                  <div className="group absolute right-10 top-1/2 z-10 flex -translate-y-1/2 items-center">
-                    <button
-                      type="button"
-                      onClick={onSearchClick}
-                      aria-label="Search chats"
-                      className="rounded-md p-1.5 text-content-muted transition-colors hover:bg-surface-chat hover:text-content-primary"
-                    >
-                      <TfMagnifyingGlass
-                        className="h-4 w-4"
-                        aria-hidden="true"
-                      />
-                    </button>
-                    <span className="pointer-events-none absolute right-0 top-full z-50 mt-1 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
-                      Search{' '}
-                      <span className="text-content-muted">{modKey}K</span>
-                    </span>
+                {(chatOrderOffered || onSearchClick) && (
+                  <div className="absolute right-10 top-1/2 z-10 flex -translate-y-1/2 items-center">
+                    {chatOrderOffered && <ChatOrderMenu order={chatOrder} />}
+                    {onSearchClick && (
+                      <div className="group relative flex items-center">
+                        <button
+                          type="button"
+                          onClick={onSearchClick}
+                          aria-label="Search chats"
+                          className="rounded-md p-1.5 text-content-muted transition-colors hover:bg-surface-chat hover:text-content-primary"
+                        >
+                          <TfMagnifyingGlass
+                            className="h-4 w-4"
+                            aria-hidden="true"
+                          />
+                        </button>
+                        <span className="pointer-events-none absolute right-0 top-full z-50 mt-1 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
+                          Search{' '}
+                          <span className="text-content-muted">{modKey}K</span>
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

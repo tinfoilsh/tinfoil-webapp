@@ -11,6 +11,7 @@ import { DEFAULT_CHAT_TITLE, PLACEHOLDER_CHAT_TITLE } from '@/constants/chat'
 import { CHAT_END, COMPACTION_ROLE, WIDGET_PREFIX } from './protocol'
 import type {
   QueueItem,
+  ThreadSort,
   ThreadSummary,
   MessageAttachment as WireAttachment,
   TimelineBlock as WireBlock,
@@ -365,6 +366,13 @@ export const lastActive = (
   chat.activityAt
     ? Date.parse(chat.activityAt)
     : (chat.createdAt?.getTime() ?? 0)
+// When a chat was created, by which lists in the created order place it. A
+// chat stored without its creation time is placed by its latest activity.
+const createdTime = (chat: Pick<Chat, 'activityAt' | 'createdAt'>): number =>
+  chat.createdAt?.getTime() ?? lastActive(chat)
+// The time by which a list in an order places each chat, the newest first.
+export const listedTime = (order: ThreadSort) =>
+  order === 'created' ? createdTime : lastActive
 
 export function threadView(
   thread: ThreadSummary,

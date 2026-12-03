@@ -1,4 +1,4 @@
-import { settleWithAbortSignal } from '@/utils/abort-signal'
+import { settleWithAbortSignal } from '@tinfoil/chat-client/abort-signal'
 
 type TokenGetter = () => Promise<string | null>
 

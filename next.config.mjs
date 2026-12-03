@@ -13,6 +13,7 @@ const isDev = process.env.NODE_ENV === 'development'
 const nextConfig = {
   ...(isDev ? {} : { output: 'export' }),
   outputFileTracingRoot: projectRoot,
+  transpilePackages: ['@tinfoil/chat-client', '@tinfoil/chat-ui'],
   env: {
     NEXT_PUBLIC_APP_VERSION: appVersion,
     // The Vercel deployment being built, which scripts/write-deployment.mjs
@@ -35,6 +36,9 @@ const nextConfig = {
   // Tree-shake large icon and utility packages.
   experimental: {
     optimizePackageImports: ['react-icons', 'lucide-react', '@heroicons/react'],
+    // The shared runtime inlines each page's bootstrap as a <script>, which
+    // script-src 'self' blocks, leaving the page on its loading screen.
+    turbopackSharedRuntime: false,
   },
 
   // The in-origin preview runners (Python, CSS, Mermaid) run in opaque-origin
