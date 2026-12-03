@@ -10,7 +10,7 @@ import {
   within,
 } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { client, KEY, signIn } from '../../harness-fixture'
+import { client, KEY, signIn, testSession } from '../../harness-fixture'
 import {
   rawRows,
   resetChatStoresAroundEachTest,
@@ -601,6 +601,37 @@ describe('deleting all projects from the Data tab', () => {
 })
 
 describe('deleting all chats from the Data tab', () => {
+  const keepingFavorites = {
+    ...testSession,
+    features: { ...testSession.features, keepPinned: true },
+  }
+  const deleteAll = async () => {
+    const button = await screen.findByRole('button', {
+      name: 'Delete all saved chats',
+    })
+    fireEvent.click(button)
+    fireEvent.click(button)
+  }
+
+  it('keeps the favorites unless the user unchecks them', async () => {
+    signIn({ userId: 'alice', cloud: true, session: keepingFavorites })
+    const onDeleteAllChats = vi.fn(async () => ({
+      cloudDeletionCompleted: true,
+    }))
+    renderData({ onDeleteAllChats })
+
+    await deleteAll()
+    await waitFor(() => expect(onDeleteAllChats).toHaveBeenCalledOnce())
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Keep favorites' }))
+    await deleteAll()
+
+    await waitFor(() => expect(onDeleteAllChats).toHaveBeenCalledTimes(2))
+    expect(onDeleteAllChats.mock.calls).toEqual([
+      [{ keepFavorites: true }],
+      [{ keepFavorites: false }],
+    ])
+  })
+
   it('confirms nothing with the second click of a double-click', async () => {
     connect()
     const onDeleteAllChats = vi.fn(async () => ({
@@ -617,7 +648,11 @@ describe('deleting all chats from the Data tab', () => {
     expect(button).toHaveAccessibleName('Click again to delete')
     fireEvent.click(button, { detail: 1 })
 
-    await waitFor(() => expect(onDeleteAllChats).toHaveBeenCalledOnce())
+    await waitFor(() =>
+      expect(onDeleteAllChats).toHaveBeenCalledExactlyOnceWith({
+        keepFavorites: false,
+      }),
+    )
   })
 })
 
@@ -1185,7 +1220,9 @@ describe('a chat list that fails to reload after an action', () => {
     )
 
     await waitFor(() => expect(page.toast).toHaveBeenCalled())
-    expect(onDeleteAllChats).toHaveBeenCalledOnce()
+    expect(onDeleteAllChats).toHaveBeenCalledExactlyOnceWith({
+      keepFavorites: false,
+    })
     expect(onChatsUpdated).toHaveBeenCalledOnce()
     expect(page.toast).toHaveBeenCalledExactlyOnceWith({
       title: 'All chats deleted',

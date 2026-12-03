@@ -27,11 +27,12 @@ import {
   describeImportFailure,
 } from '@/services/harness/import-failure-copy'
 import { deleteAllProjects } from '@/services/harness/projects'
-import { ERROR_CODES } from '@/services/harness/protocol'
+import { ERROR_CODES, KEEP_PINNED_FEATURE } from '@/services/harness/protocol'
 import {
   reportProfileError,
   useHarness,
   useProfileSetting,
+  useSessionFeature,
 } from '@/services/harness/provider'
 import { reportHarnessError } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
@@ -473,22 +474,25 @@ export function importResultTitle(result: ImportResult): string {
 export function getDeleteAllChatsSuccessTitle(
   isSignedIn: boolean,
   cloudDeletionCompleted: boolean,
+  keptFavorites = false,
 ): string {
-  return isSignedIn && !cloudDeletionCompleted
-    ? 'Chats deleted from this device'
-    : 'All chats deleted'
+  if (isSignedIn && !cloudDeletionCompleted)
+    return 'Chats deleted from this device'
+  return keptFavorites ? 'Chats deleted' : 'All chats deleted'
 }
 
 export function getDeleteAllChatsSuccessDescription(
   isSignedIn: boolean,
   cloudDeletionCompleted: boolean,
+  keptFavorites = false,
 ): string {
+  const chats = keptFavorites ? 'every chat but your favorites' : 'all chats'
   if (cloudDeletionCompleted) {
-    return 'Removed all chats from this device and encrypted cloud storage.'
+    return `Removed ${chats} from this device and encrypted cloud storage.`
   }
   return isSignedIn
-    ? 'Removed all chats from this device. Encrypted cloud storage was not cleared.'
-    : 'Removed all chats from this browser session.'
+    ? `Removed ${chats} from this device. Encrypted cloud storage was not cleared.`
+    : `Removed ${chats} from this browser session.`
 }
 
 const ScrambleText = ({
@@ -773,7 +777,9 @@ type SettingsModalProps = {
   onCloudSyncSetupClick?: () => void
   onChatsUpdated?: () => void | Promise<void>
   // Deletes the chats on this device, and with cloud sync the harness's.
-  onDeleteAllChats: () => Promise<{ cloudDeletionCompleted: boolean }>
+  onDeleteAllChats: (options: {
+    keepFavorites: boolean
+  }) => Promise<{ cloudDeletionCompleted: boolean }>
   onAllChatsDeleted?: () => void
   onAllProjectsDeleted?: () => void
   isSignedIn?: boolean
@@ -1029,7 +1035,13 @@ export function SettingsModal({
 
   // Danger zone state
   const [isDeletingAllChats, setIsDeletingAllChats] = useState(false)
+  const [keepFavoritesOnDelete, setKeepFavoritesOnDelete] = useState(true)
   const [isDeletingAllProjects, setIsDeletingAllProjects] = useState(false)
+  // Favorites are a signed-in account's, and deleting every chat keeps
+  // them only where the harness offers it.
+  const keepPinnedOffered = useSessionFeature(KEEP_PINNED_FEATURE)
+  const canKeepFavorites = Boolean(isSignedIn) && keepPinnedOffered
+  const keepFavorites = canKeepFavorites && keepFavoritesOnDelete
 
   // Available personality traits
   const availableTraits = [
@@ -1807,7 +1819,9 @@ export function SettingsModal({
   const handleDeleteAllChats = async () => {
     setIsDeletingAllChats(true)
     try {
-      const { cloudDeletionCompleted } = await onDeleteAllChats()
+      const { cloudDeletionCompleted } = await onDeleteAllChats({
+        keepFavorites,
+      })
       onAllChatsDeleted?.()
       await refreshChatsAfter('handleDeleteAllChats')
       toast(
@@ -1816,16 +1830,24 @@ export function SettingsModal({
               title: getDeleteAllChatsSuccessTitle(
                 Boolean(isSignedIn),
                 cloudDeletionCompleted,
+                keepFavorites,
               ),
               description: getDeleteAllChatsSuccessDescription(
                 Boolean(isSignedIn),
                 cloudDeletionCompleted,
+                keepFavorites,
               ),
             }
-          : {
-              title: 'All chats deleted',
-              description: 'Removed all chats from this device.',
-            },
+          : keepFavorites
+            ? {
+                title: 'Chats deleted',
+                description:
+                  'Removed every chat but your favorites from this device.',
+              }
+            : {
+                title: 'All chats deleted',
+                description: 'Removed all chats from this device.',
+              },
       )
     } catch (cause) {
       toast({
@@ -1922,6 +1944,7 @@ export function SettingsModal({
     if (!isOpen) {
       setIsQRCodeExpanded(false)
       setShowSignOutConfirm(false)
+      setKeepFavoritesOnDelete(true)
       setProjectExportResult(null)
     }
   }, [isOpen])
@@ -3570,8 +3593,12 @@ ${encryptionKey.replace('key_', '')}
                                 {!isSignedIn
                                   ? 'Permanently delete every chat from this browser. This cannot be undone.'
                                   : cloudSyncEnabled
-                                    ? 'Permanently delete every chat from this device and your encrypted cloud backup. This cannot be undone.'
-                                    : 'Permanently delete every chat from this device. This cannot be undone.'}
+                                    ? keepFavorites
+                                      ? 'Permanently delete every chat except your favorites from this device and your encrypted cloud backup. This cannot be undone.'
+                                      : 'Permanently delete every chat from this device and your encrypted cloud backup. This cannot be undone.'
+                                    : keepFavorites
+                                      ? 'Permanently delete every chat except your favorites from this device. This cannot be undone.'
+                                      : 'Permanently delete every chat from this device. This cannot be undone.'}
                               </div>
                             </div>
                             <ConfirmInPlaceButton
@@ -3583,6 +3610,28 @@ ${encryptionKey.replace('key_', '')}
                               onConfirm={() => void handleDeleteAllChats()}
                             />
                           </div>
+                          {canKeepFavorites && (
+                            <label className="flex w-fit cursor-pointer items-center gap-2">
+                              <span className="relative flex items-center">
+                                <input
+                                  type="checkbox"
+                                  checked={keepFavoritesOnDelete}
+                                  disabled={isDeletingAllChats}
+                                  onChange={(e) =>
+                                    setKeepFavoritesOnDelete(e.target.checked)
+                                  }
+                                  className="peer h-4 w-4 cursor-pointer appearance-none rounded border border-border-subtle bg-surface-chat transition-all checked:border-primary checked:bg-primary disabled:cursor-not-allowed disabled:opacity-60"
+                                />
+                                <TfBoxCheckmark
+                                  className="pointer-events-none absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 text-primary-foreground opacity-0 peer-checked:opacity-100"
+                                  aria-hidden="true"
+                                />
+                              </span>
+                              <span className="font-aeonik-fono text-xs text-content-secondary">
+                                Keep favorites
+                              </span>
+                            </label>
+                          )}
                         </div>
                       </div>
 

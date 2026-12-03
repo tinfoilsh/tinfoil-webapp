@@ -58,6 +58,9 @@ export interface LocalThreadStore {
   originals(id: string, attachmentIds: readonly string[]): Promise<Originals>
   delete(id: string): Promise<void>
   deleteAll(): Promise<number>
+  // Deletes every chat but the favorites, and returns the ids of the
+  // favorites it kept.
+  deleteAllButFavorites(): Promise<string[]>
 }
 
 // Rows the browser writes hold a thread under this marker, which tells them
@@ -872,6 +875,35 @@ function createStore(
       unreadable.clear()
       emit({ reason: 'delete-all' })
       return ids.length
+    },
+    async deleteAllButFavorites() {
+      const favorites = new Set(
+        (await backend.summaries())
+          .filter(
+            ({ row }) => isThreadRow(row) && obj(row.thread).pinned === true,
+          )
+          .map(({ row }) => str(row.id)),
+      )
+      const deleted: string[] = []
+      try {
+        for (const id of await backend.ids()) {
+          if (favorites.has(id)) continue
+          await serialize(id, async () => {
+            markDeleted([id], true)
+            try {
+              await backend.remove(id)
+            } catch (error) {
+              markDeleted([id], false)
+              throw error
+            }
+            unreadable.delete(id)
+            deleted.push(id)
+          })
+        }
+      } finally {
+        if (deleted.length) emit({ reason: 'delete', ids: deleted })
+      }
+      return [...favorites]
     },
   }
 }

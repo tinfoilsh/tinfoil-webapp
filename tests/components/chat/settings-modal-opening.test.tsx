@@ -495,7 +495,9 @@ describe('settings opening', () => {
       )
 
       await waitFor(() => expect(onAllChatsDeleted).toHaveBeenCalledOnce())
-      expect(onDeleteAllChats).toHaveBeenCalledOnce()
+      expect(onDeleteAllChats).toHaveBeenCalledExactlyOnceWith({
+        keepFavorites: false,
+      })
       expect(toasts).toHaveBeenCalledExactlyOnceWith({
         title: 'All chats deleted',
         description: 'Removed all chats from this device.',
