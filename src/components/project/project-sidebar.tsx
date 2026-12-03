@@ -22,6 +22,7 @@ import { TypingAnimation } from '@/components/chat/typing-animation'
 import { uploadErrorMessage } from '@/components/chat/upload-error'
 import { useFavoriteDropTarget } from '@/components/chat/use-favorite-drop-target'
 import { Link } from '@/components/link'
+import { projectsByActivity } from '@/components/project/project-activity'
 import { cn } from '@/components/ui/utils'
 import {
   getProjectColor,
@@ -636,6 +637,10 @@ export const ProjectSidebar = memo(function ProjectSidebar({
       flagged: c.flagged,
     }))
 
+  const projectLastActiveAt = project
+    ? projectsByActivity([project], chatsProp ?? [])[0].activityAt
+    : undefined
+
   const resolvedFavoriteChats = favoriteChats.filter(isResolvedFavoriteChat)
 
   const favoriteDropChats = [...projectChats, ...resolvedFavoriteChats]
@@ -829,9 +834,9 @@ export const ProjectSidebar = memo(function ProjectSidebar({
                     />
                   </button>
                 </h2>
-                {updatedLabel(project.updatedAt) && (
+                {updatedLabel(projectLastActiveAt) && (
                   <p className="truncate font-aeonik-fono text-xs leading-4 text-content-muted">
-                    {updatedLabel(project.updatedAt)}
+                    {updatedLabel(projectLastActiveAt)}
                   </p>
                 )}
               </>

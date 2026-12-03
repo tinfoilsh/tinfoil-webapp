@@ -1,3 +1,4 @@
+import { projectsByActivity } from '@/components/project/project-activity'
 import { PAGINATION } from '@/config'
 import {
   UI_EXPAND_PROJECTS_ON_MOUNT,
@@ -357,6 +358,11 @@ export const ChatSidebar = memo(function ChatSidebar({
   } = useProjects({
     autoLoad: cloudSyncEnabled && isPremium && !keyLocked,
   })
+
+  const listedProjects = useMemo(
+    () => projectsByActivity(projects, chats),
+    [projects, chats],
+  )
 
   const { activeProject } = useProject()
 
@@ -1445,7 +1451,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                             </div>
                           ) : (
                             <>
-                              {projects.map((project) => {
+                              {listedProjects.map((project) => {
                                 const projectContent = (
                                   <>
                                     <TfFolderAnimated
@@ -1468,9 +1474,9 @@ export const ChatSidebar = memo(function ChatSidebar({
                                       <span className="truncate font-aeonik-fono text-sm font-medium leading-5 text-content-primary">
                                         {project.name}
                                       </span>
-                                      {updatedLabel(project.updatedAt) && (
+                                      {updatedLabel(project.activityAt) && (
                                         <span className="text-xs text-content-muted">
-                                          {updatedLabel(project.updatedAt)}
+                                          {updatedLabel(project.activityAt)}
                                         </span>
                                       )}
                                     </div>
