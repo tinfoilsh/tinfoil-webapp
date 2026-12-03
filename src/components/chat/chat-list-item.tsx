@@ -4,6 +4,16 @@ import { canRequestChatPin } from '@/components/chat/favorite-view'
 import { DEFAULT_CHAT_TITLE } from '@/constants/chat'
 import { isPlainPrimaryClick } from '@/utils/navigation'
 import {
+  autoUpdate,
+  flip,
+  offset,
+  shift,
+  size,
+  useFloating,
+  type Placement,
+  type ReferenceType,
+} from '@floating-ui/react-dom'
+import {
   CHAT_ROW_ACTIONS_CLASS_NAME,
   CHAT_ROW_SELECT_CLASS_NAME,
   CHAT_ROW_TITLE_CLASS_NAME,
@@ -34,6 +44,11 @@ import { RedactedText } from '../ui/redacted-text'
 import { cn } from '../ui/utils'
 import { getBlankQueueId } from './message-queue-identity'
 import { TypingAnimation } from './typing-animation'
+
+const MENU_GAP_PX = 4
+// The least room the actions menu leaves between itself and the screen's
+// edges.
+const MENU_VIEWPORT_MARGIN_PX = 8
 
 export interface ChatItemData {
   activeRun?: { runId: string } | null
@@ -205,14 +220,41 @@ export function ChatListItem({
   const [animationFromTitle, setAnimationFromTitle] = useState('')
   const [animationToTitle, setAnimationToTitle] = useState('')
   const [isDragging, setIsDragging] = useState(false)
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
-  const [mobileMenuView, setMobileMenuView] = useState<'main' | 'projects'>(
-    'main',
-  )
-  const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0 })
-  const mobileMenuId = useId()
-  const mobileMenuButtonRef = useRef<HTMLButtonElement>(null)
-  const mobileMenuPortalRef = useRef<HTMLDivElement>(null)
+  const [isMenuOpen, setIsMenuOpen] = useState(false)
+  const [menuView, setMenuView] = useState<'main' | 'projects'>('main')
+  const [menuPlacement, setMenuPlacement] = useState<Placement>('bottom-end')
+  const menuId = useId()
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
+  const lastPointerTypeRef = useRef('')
+  // The menu opens below its button or the point right-clicked, or above it
+  // when there is more room there, and scrolls when neither side has room
+  // for all of it.
+  const { refs: menuRefs, floatingStyles: menuStyles } = useFloating({
+    placement: menuPlacement,
+    strategy: 'fixed',
+    middleware: [
+      offset(MENU_GAP_PX),
+      flip({ padding: MENU_VIEWPORT_MARGIN_PX }),
+      shift({ padding: MENU_VIEWPORT_MARGIN_PX }),
+      size({
+        padding: MENU_VIEWPORT_MARGIN_PX,
+        apply({ availableHeight, elements }) {
+          elements.floating.style.maxHeight = `${availableHeight}px`
+        },
+      }),
+    ],
+    whileElementsMounted: autoUpdate,
+  })
+  const openMenu = (anchor: ReferenceType, placement: Placement) => {
+    menuRefs.setReference(anchor)
+    setMenuPlacement(placement)
+    setMenuView('main')
+    setIsMenuOpen(true)
+  }
+  const closeMenu = () => {
+    setIsMenuOpen(false)
+    setMenuView('main')
+  }
   const prevTitleRef = useRef(chat.title)
 
   // Metadata-only summaries carry an empty messages array as a
@@ -254,40 +296,40 @@ export function ChatListItem({
     prevTitleRef.current = chat.title
   }
 
-  // Close mobile menu when clicking outside
+  // Close the menu when clicking outside
   useEffect(() => {
-    if (!isMobileMenuOpen) return
+    if (!isMenuOpen) return
 
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as Node
-      const isInsideButton = mobileMenuButtonRef.current?.contains(target)
-      const isInsideMenu = mobileMenuPortalRef.current?.contains(target)
+      const isInsideButton = menuButtonRef.current?.contains(target)
+      const isInsideMenu = menuRefs.floating.current?.contains(target)
 
       if (!isInsideButton && !isInsideMenu) {
-        setIsMobileMenuOpen(false)
-        setMobileMenuView('main')
+        setIsMenuOpen(false)
+        setMenuView('main')
       }
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
-      setIsMobileMenuOpen(false)
-      setMobileMenuView('main')
-      mobileMenuButtonRef.current?.focus()
+      setIsMenuOpen(false)
+      setMenuView('main')
+      menuButtonRef.current?.focus()
     }
 
     document.addEventListener('mousedown', handleClickOutside)
     document.addEventListener('keydown', handleKeyDown)
     const frame = requestAnimationFrame(() => {
-      mobileMenuPortalRef.current?.querySelector('button')?.focus()
+      menuRefs.floating.current?.querySelector('button')?.focus()
     })
     return () => {
       document.removeEventListener('mousedown', handleClickOutside)
       document.removeEventListener('keydown', handleKeyDown)
       cancelAnimationFrame(frame)
     }
-  }, [isMobileMenuOpen, mobileMenuView])
+  }, [isMenuOpen, menuRefs, menuView])
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -342,11 +384,47 @@ export function ChatListItem({
     onDragEnd?.()
   }
 
+  // A right-click opens the row's actions where it was made. A long press on
+  // a touch screen keeps the browser's own menu, since the row's menu button
+  // is always shown there.
+  const handleContextMenu = (e: React.MouseEvent) => {
+    if (isEditing || chat.isBlankChat || lastPointerTypeRef.current === 'touch')
+      return
+    if (menuRefs.floating.current?.contains(e.target as Node)) return
+    e.preventDefault()
+    // A menu asked for from the keyboard has no point to open at, so it
+    // opens below the row.
+    if (!e.clientX && !e.clientY) {
+      openMenu(e.currentTarget, 'bottom-start')
+      return
+    }
+    const { clientX: x, clientY: y } = e
+    openMenu(
+      {
+        getBoundingClientRect: () => ({
+          x,
+          y,
+          top: y,
+          left: x,
+          right: x,
+          bottom: y,
+          width: 0,
+          height: 0,
+        }),
+      },
+      'bottom-start',
+    )
+  }
+
   return (
     <div
       draggable={isDraggable}
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
+      onPointerDown={(e) => {
+        lastPointerTypeRef.current = e.pointerType
+      }}
+      onContextMenu={handleContextMenu}
       className={cn(
         chatRowClassName(isSelected, isDarkMode),
         isDraggable && 'cursor-grab',
@@ -508,11 +586,18 @@ export function ChatListItem({
               </button>
             )}
           </div>
-          {/* Mobile: three-dot menu */}
+          {/* Three-dot menu: always shown on mobile, and on hover or while
+              open on desktop */}
           {!chat.isBlankChat && (
-            <div className="flex items-center md:hidden">
+            <div
+              className={cn(
+                'flex items-center',
+                !isMenuOpen &&
+                  'md:hidden md:group-focus-within:flex md:group-hover:flex',
+              )}
+            >
               <button
-                ref={mobileMenuButtonRef}
+                ref={menuButtonRef}
                 type="button"
                 className={cn(
                   'rounded p-1 transition-colors',
@@ -522,48 +607,41 @@ export function ChatListItem({
                 )}
                 onClick={(e) => {
                   e.stopPropagation()
-                  if (isMobileMenuOpen) {
-                    setIsMobileMenuOpen(false)
-                    setMobileMenuView('main')
+                  if (isMenuOpen) {
+                    closeMenu()
                   } else {
-                    const rect = e.currentTarget.getBoundingClientRect()
-                    setMenuPosition({
-                      top: rect.bottom + 4,
-                      left: rect.right,
-                    })
-                    setIsMobileMenuOpen(true)
+                    openMenu(e.currentTarget, 'bottom-end')
                   }
                 }}
                 title="More options"
                 aria-label="More chat options"
                 aria-haspopup="menu"
-                aria-expanded={isMobileMenuOpen}
-                aria-controls={isMobileMenuOpen ? mobileMenuId : undefined}
+                aria-expanded={isMenuOpen}
+                aria-controls={isMenuOpen ? menuId : undefined}
               >
-                <TfVerticalEllipsis className="h-5 w-5" aria-hidden="true" />
+                <TfVerticalEllipsis
+                  className="h-5 w-5 md:h-4 md:w-4"
+                  aria-hidden="true"
+                />
               </button>
 
-              {/* Mobile dropdown menu - rendered via portal to escape overflow constraints */}
-              {isMobileMenuOpen &&
+              {/* Dropdown menu - rendered via portal to escape overflow constraints */}
+              {isMenuOpen &&
                 createPortal(
                   <div
-                    id={mobileMenuId}
-                    ref={mobileMenuPortalRef}
+                    id={menuId}
+                    ref={menuRefs.setFloating}
                     role="menu"
                     aria-label={`Actions for ${displayTitle}`}
                     className={cn(
-                      'fixed z-[9999] min-w-[200px] rounded-lg border py-1 shadow-lg',
+                      'z-[9999] min-w-[200px] overflow-y-auto rounded-lg border py-1 shadow-lg',
                       isDarkMode
                         ? 'border-border-subtle bg-surface-chat'
                         : 'border-border-subtle bg-white',
                     )}
-                    style={{
-                      top: menuPosition.top,
-                      left: menuPosition.left,
-                      transform: 'translateX(-100%)',
-                    }}
+                    style={menuStyles}
                   >
-                    {mobileMenuView === 'main' ? (
+                    {menuView === 'main' ? (
                       <>
                         {/* Rename */}
                         <button
@@ -577,8 +655,7 @@ export function ChatListItem({
                           )}
                           onClick={(e) => {
                             e.stopPropagation()
-                            setIsMobileMenuOpen(false)
-                            setMobileMenuView('main')
+                            closeMenu()
                             onStartEdit()
                           }}
                         >
@@ -601,8 +678,7 @@ export function ChatListItem({
                             )}
                             onClick={(event) => {
                               event.stopPropagation()
-                              setIsMobileMenuOpen(false)
-                              setMobileMenuView('main')
+                              closeMenu()
                               void onTogglePin()
                             }}
                           >
@@ -632,7 +708,7 @@ export function ChatListItem({
                               )}
                               onClick={(e) => {
                                 e.stopPropagation()
-                                setMobileMenuView('projects')
+                                setMenuView('projects')
                               }}
                             >
                               <span className="flex items-center gap-3">
@@ -662,8 +738,7 @@ export function ChatListItem({
                             )}
                             onClick={(e) => {
                               e.stopPropagation()
-                              setIsMobileMenuOpen(false)
-                              setMobileMenuView('main')
+                              closeMenu()
                               onRemoveFromProject()
                             }}
                           >
@@ -688,8 +763,7 @@ export function ChatListItem({
                             )}
                             onClick={(e) => {
                               e.stopPropagation()
-                              setIsMobileMenuOpen(false)
-                              setMobileMenuView('main')
+                              closeMenu()
                               onConvertToCloud()
                             }}
                           >
@@ -714,8 +788,7 @@ export function ChatListItem({
                             )}
                             onClick={(e) => {
                               e.stopPropagation()
-                              setIsMobileMenuOpen(false)
-                              setMobileMenuView('main')
+                              closeMenu()
                               onConvertToLocal()
                             }}
                           >
@@ -737,8 +810,7 @@ export function ChatListItem({
                           )}
                           onClick={(e) => {
                             e.stopPropagation()
-                            setIsMobileMenuOpen(false)
-                            setMobileMenuView('main')
+                            closeMenu()
                             onRequestDelete()
                           }}
                         >
@@ -761,7 +833,7 @@ export function ChatListItem({
                           )}
                           onClick={(e) => {
                             e.stopPropagation()
-                            setMobileMenuView('main')
+                            setMenuView('main')
                           }}
                         >
                           <TfChevronLeftAnimated
@@ -786,8 +858,7 @@ export function ChatListItem({
                               )}
                               onClick={(e) => {
                                 e.stopPropagation()
-                                setIsMobileMenuOpen(false)
-                                setMobileMenuView('main')
+                                closeMenu()
                                 onMoveToProject?.(project.id)
                               }}
                             >
