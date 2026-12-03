@@ -2,8 +2,14 @@ import {
   ChatListItem,
   type ChatItemData,
 } from '@/components/chat/chat-list-item'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 const savedChat: ChatItemData = {
   id: 'chat-123',
@@ -97,6 +103,90 @@ describe('ChatListItem navigation semantics', () => {
     fireEvent(link, event)
     expect(event.defaultPrevented).toBe(false)
     expect(onSelect).not.toHaveBeenCalled()
+  })
+})
+
+describe('ChatListItem actions menu', () => {
+  const SCREEN_WIDTH = 400
+  const MENU_WIDTH = 200
+  const MENU_HEIGHT = 250
+  const BUTTON_SIZE = 24
+  const BUTTON_RIGHT = 384
+
+  // happy-dom lays nothing out, so the screen, the row's menu button and the
+  // menu get the sizes a browser would give them. The menu is as tall as its
+  // items unless a maximum height holds it shorter, as a browser draws it.
+  function layOutScreen(screenHeight: number) {
+    const html = document.documentElement
+    Object.defineProperty(html, 'clientWidth', {
+      configurable: true,
+      value: SCREEN_WIDTH,
+    })
+    Object.defineProperty(html, 'clientHeight', {
+      configurable: true,
+      value: screenHeight,
+    })
+    onTestFinished(() => {
+      Reflect.deleteProperty(html, 'clientWidth')
+      Reflect.deleteProperty(html, 'clientHeight')
+    })
+    const isMenu = (element: HTMLElement) =>
+      element.getAttribute('role') === 'menu'
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(
+      function (this: HTMLElement) {
+        return isMenu(this) ? MENU_WIDTH : 0
+      },
+    )
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(
+      function (this: HTMLElement) {
+        if (!isMenu(this)) return 0
+        const maxHeight = parseFloat(this.style.maxHeight)
+        return Number.isNaN(maxHeight)
+          ? MENU_HEIGHT
+          : Math.min(MENU_HEIGHT, maxHeight)
+      },
+    )
+  }
+
+  async function openMenuOfRowAt(buttonTop: number) {
+    renderChatListItem()
+    const button = screen.getByRole('button', { name: 'More chat options' })
+    vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(
+      DOMRect.fromRect({
+        x: BUTTON_RIGHT - BUTTON_SIZE,
+        y: buttonTop,
+        width: BUTTON_SIZE,
+        height: BUTTON_SIZE,
+      }),
+    )
+    fireEvent.click(button)
+    return screen.findByRole('menu')
+  }
+
+  it('opens above a chat with no room for it below', async () => {
+    layOutScreen(800)
+    const menu = await openMenuOfRowAt(760)
+
+    // Ends with the button's right edge, 4px above the button's top.
+    await waitFor(() =>
+      expect(menu.style.transform).toBe(
+        `translate(${BUTTON_RIGHT - MENU_WIDTH}px, ${760 - 4 - MENU_HEIGHT}px)`,
+      ),
+    )
+    expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeVisible()
+  })
+
+  it('scrolls within the screen when neither side has room for it', async () => {
+    layOutScreen(300)
+    const menu = await openMenuOfRowAt(140)
+
+    // Above the button, which has the more room, and held 8px from the top.
+    await waitFor(() =>
+      expect(menu.style.transform).toBe(
+        `translate(${BUTTON_RIGHT - MENU_WIDTH}px, 8px)`,
+      ),
+    )
+    expect(menu.style.maxHeight).toBe(`${140 - 4 - 8}px`)
   })
 })
 

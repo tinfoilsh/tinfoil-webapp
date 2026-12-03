@@ -4,6 +4,14 @@ import { canRequestChatPin } from '@/components/chat/favorite-view'
 import { DEFAULT_CHAT_TITLE } from '@/constants/chat'
 import { isPlainPrimaryClick } from '@/utils/navigation'
 import {
+  autoUpdate,
+  flip,
+  offset,
+  shift,
+  size,
+  useFloating,
+} from '@floating-ui/react-dom'
+import {
   CHAT_ROW_ACTIONS_CLASS_NAME,
   CHAT_ROW_SELECT_CLASS_NAME,
   CHAT_ROW_TITLE_CLASS_NAME,
@@ -34,6 +42,11 @@ import { RedactedText } from '../ui/redacted-text'
 import { cn } from '../ui/utils'
 import { getBlankQueueId } from './message-queue-identity'
 import { TypingAnimation } from './typing-animation'
+
+const MENU_GAP_PX = 4
+// The least room the actions menu leaves between itself and the screen's
+// edges.
+const MENU_VIEWPORT_MARGIN_PX = 8
 
 export interface ChatItemData {
   activeRun?: { runId: string } | null
@@ -209,10 +222,27 @@ export function ChatListItem({
   const [mobileMenuView, setMobileMenuView] = useState<'main' | 'projects'>(
     'main',
   )
-  const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0 })
   const mobileMenuId = useId()
   const mobileMenuButtonRef = useRef<HTMLButtonElement>(null)
-  const mobileMenuPortalRef = useRef<HTMLDivElement>(null)
+  // The menu opens below its button, or above it when there is more room
+  // there, and scrolls when neither side has room for all of it.
+  const { refs: mobileMenuRefs, floatingStyles: mobileMenuStyles } =
+    useFloating({
+      placement: 'bottom-end',
+      strategy: 'fixed',
+      middleware: [
+        offset(MENU_GAP_PX),
+        flip({ padding: MENU_VIEWPORT_MARGIN_PX }),
+        shift({ padding: MENU_VIEWPORT_MARGIN_PX }),
+        size({
+          padding: MENU_VIEWPORT_MARGIN_PX,
+          apply({ availableHeight, elements }) {
+            elements.floating.style.maxHeight = `${availableHeight}px`
+          },
+        }),
+      ],
+      whileElementsMounted: autoUpdate,
+    })
   const prevTitleRef = useRef(chat.title)
 
   // Metadata-only summaries carry an empty messages array as a
@@ -261,7 +291,7 @@ export function ChatListItem({
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as Node
       const isInsideButton = mobileMenuButtonRef.current?.contains(target)
-      const isInsideMenu = mobileMenuPortalRef.current?.contains(target)
+      const isInsideMenu = mobileMenuRefs.floating.current?.contains(target)
 
       if (!isInsideButton && !isInsideMenu) {
         setIsMobileMenuOpen(false)
@@ -280,14 +310,14 @@ export function ChatListItem({
     document.addEventListener('mousedown', handleClickOutside)
     document.addEventListener('keydown', handleKeyDown)
     const frame = requestAnimationFrame(() => {
-      mobileMenuPortalRef.current?.querySelector('button')?.focus()
+      mobileMenuRefs.floating.current?.querySelector('button')?.focus()
     })
     return () => {
       document.removeEventListener('mousedown', handleClickOutside)
       document.removeEventListener('keydown', handleKeyDown)
       cancelAnimationFrame(frame)
     }
-  }, [isMobileMenuOpen, mobileMenuView])
+  }, [isMobileMenuOpen, mobileMenuRefs, mobileMenuView])
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -526,11 +556,7 @@ export function ChatListItem({
                     setIsMobileMenuOpen(false)
                     setMobileMenuView('main')
                   } else {
-                    const rect = e.currentTarget.getBoundingClientRect()
-                    setMenuPosition({
-                      top: rect.bottom + 4,
-                      left: rect.right,
-                    })
+                    mobileMenuRefs.setReference(e.currentTarget)
                     setIsMobileMenuOpen(true)
                   }
                 }}
@@ -548,20 +574,16 @@ export function ChatListItem({
                 createPortal(
                   <div
                     id={mobileMenuId}
-                    ref={mobileMenuPortalRef}
+                    ref={mobileMenuRefs.setFloating}
                     role="menu"
                     aria-label={`Actions for ${displayTitle}`}
                     className={cn(
-                      'fixed z-[9999] min-w-[200px] rounded-lg border py-1 shadow-lg',
+                      'z-[9999] min-w-[200px] overflow-y-auto rounded-lg border py-1 shadow-lg',
                       isDarkMode
                         ? 'border-border-subtle bg-surface-chat'
                         : 'border-border-subtle bg-white',
                     )}
-                    style={{
-                      top: menuPosition.top,
-                      left: menuPosition.left,
-                      transform: 'translateX(-100%)',
-                    }}
+                    style={mobileMenuStyles}
                   >
                     {mobileMenuView === 'main' ? (
                       <>
