@@ -1278,7 +1278,7 @@ export interface components {
       profileDefaults: components['schemas']['Profile']
       composer: components['schemas']['Composer']
       presets: components['schemas']['Preset'][]
-      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. threadSort is true while /v1/threads/list lists the chats in the order its sort names. */
+      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. */
       features: {
         [key: string]: boolean
       }
@@ -3197,8 +3197,12 @@ export interface operations {
           /** @description The account's content key, base64. Absent for device chats and signed-out callers. */
           key?: string
           projectId?: string | null
-          /** @description The client deleted every device chat. Their running replies stop and the harness drops the replies it keeps of them; nothing stored changes. The count is of the chats it held anything of. */
+          /** @description The client deleted every device chat, but those keep names. Their running replies stop and the harness drops the replies it keeps of them; nothing stored changes. The count is of the chats it held anything of. */
           local?: boolean
+          /** @description The chats the account's favorites name are kept, and stay favorites; the count leaves them out. Favorites that cannot be read refuse the request, and no chat is deleted. Refused with local, since a device keeps which of its chats are favorites. A client sends it only while the session's features.keepPinned is true; a harness without that feature deletes the favorites too. */
+          keepPinned?: boolean
+          /** @description With local, the device chats the client kept, as its favorites: their replies go on. Refused without local. A client sends it only while the session's features.keepPinned is true. */
+          keep?: components['schemas']['Identifier'][]
         }
       }
     }
