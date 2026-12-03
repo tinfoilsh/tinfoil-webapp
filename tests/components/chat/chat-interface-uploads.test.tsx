@@ -2,6 +2,7 @@ import { ChatInterface } from '@/components/chat/chat-interface'
 import { Toaster } from '@/components/ui/toaster'
 import { useToast } from '@/hooks/use-toast'
 import { HarnessError } from '@/services/harness/sse'
+import type { Frame, Turn } from '@/services/harness/types'
 import {
   act,
   fireEvent,
@@ -13,6 +14,7 @@ import {
 } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { client, fakeTimeouts, signIn } from '../../harness-fixture'
+import { resetChatStoresAroundEachTest } from '../../services/harness/thread-fixture'
 import { refuseFetch } from './chat-interface-fixture'
 import { chatPage, errorHandling } from './chat-page-mocks'
 
@@ -51,6 +53,7 @@ vi.mock(
 
 const UPLOAD = '/v1/attachments/upload'
 
+resetChatStoresAroundEachTest()
 beforeEach(() => {
   chatPage.premium = false
   errorHandling.logError.mockClear()
@@ -81,13 +84,26 @@ const attachment = (fileName: string) => ({
   size: 4,
 })
 
-// Each file's upload is answered once the test releases it.
+// Each file's upload is answered once the test releases it, or ends when its
+// signal aborts, as the client's request does.
 function holdUploads(...names: string[]) {
   const held = new Map(names.map((name) => [name, gate()]))
-  client.upload.mockImplementation(async (_path: string, file: File) => {
-    await held.get(file.name)?.promise
-    return { attachment: attachment(file.name) }
-  })
+  client.upload.mockImplementation(
+    async (
+      _path: string,
+      file: File,
+      _fields: Record<string, string>,
+      signal: AbortSignal,
+    ) => {
+      await Promise.race([
+        held.get(file.name)?.promise,
+        new Promise((_, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason)),
+        ),
+      ])
+      return { attachment: attachment(file.name) }
+    },
+  )
   return (name: string) => held.get(name)!.resolve()
 }
 
@@ -105,6 +121,36 @@ const busy = (retryAfter: number) =>
     },
     503,
   )
+
+// Each turn's run answers and finishes at once.
+function answerTurns() {
+  client.events.mockImplementation(async function* (
+    _path: string,
+    input: Turn,
+  ): AsyncGenerator<Frame> {
+    yield {
+      id: 0,
+      event: {
+        type: 'RUN_STARTED',
+        runId: 'reply',
+        threadId: input.threadId!,
+        instance: 'instance-1',
+      },
+    }
+    yield {
+      id: 1,
+      event: {
+        type: 'RUN_FINISHED',
+        runId: 'reply',
+        threadId: input.threadId!,
+        metadata: {},
+      },
+    }
+  })
+}
+
+const sentTurns = () =>
+  client.events.mock.calls.map(([, input]) => input as Turn)
 
 async function showPage() {
   render(
@@ -177,6 +223,30 @@ it('sends an upload the harness refused as busy again after the wait it asks for
     [UPLOAD, 'a.txt'],
   ])
   expect(screen.queryByText('Processing failed')).not.toBeInTheDocument()
+})
+
+it('gives up on an upload the harness refuses as busy at every attempt, explaining why after the last', async () => {
+  client.upload.mockRejectedValue(busy(5))
+  await showPage()
+  fakeTimeouts()
+
+  attach('a.txt')
+
+  for (const sent of [1, 2]) {
+    await act(() => vi.advanceTimersByTimeAsync(4_999))
+    expect(uploaded()).toEqual(Array(sent).fill([UPLOAD, 'a.txt']))
+    expect(screen.queryByText('Processing failed')).not.toBeInTheDocument()
+    await act(() => vi.advanceTimersByTimeAsync(1))
+  }
+  vi.useRealTimers()
+  expect(await screen.findByText('Processing failed')).toBeInTheDocument()
+  expect(
+    screen.getByText('The service is at capacity; retry shortly'),
+  ).toBeInTheDocument()
+  expect(uploaded()).toEqual(Array(3).fill([UPLOAD, 'a.txt']))
+  expect(
+    screen.queryByRole('button', { name: 'Remove a.txt' }),
+  ).not.toBeInTheDocument()
 })
 
 it.each([
@@ -267,5 +337,39 @@ it('never uploads a waiting file removed from the composer', async () => {
   expect(
     screen.queryByRole('button', { name: 'Remove c.txt' }),
   ).not.toBeInTheDocument()
+  expect(screen.queryByText('Processing failed')).not.toBeInTheDocument()
+})
+
+it('ends the upload of a file removed while it uploads, so the file waiting next goes at once', async () => {
+  answerTurns()
+  // The upload of a.txt is never answered; that of c.txt is at once.
+  const release = holdUploads('a.txt', 'b.txt')
+  await showPage()
+  attach('a.txt', 'b.txt', 'c.txt')
+  await waitFor(() => expect(client.upload).toHaveBeenCalledTimes(2))
+
+  fireEvent.click(screen.getByRole('button', { name: 'Remove a.txt' }))
+
+  await waitFor(() =>
+    expect(fileRow('c.txt').getByText('Document')).toBeInTheDocument(),
+  )
+  await act(async () => release('b.txt'))
+  await waitFor(() =>
+    expect(fileRow('b.txt').getByText('Document')).toBeInTheDocument(),
+  )
+  expect(
+    screen.queryByRole('button', { name: 'Remove a.txt' }),
+  ).not.toBeInTheDocument()
+
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+    target: { value: 'Read these' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+  await waitFor(() => expect(sentTurns()).toHaveLength(1))
+  expect(sentTurns()[0].attachments).toEqual([
+    attachment('b.txt'),
+    attachment('c.txt'),
+  ])
   expect(screen.queryByText('Processing failed')).not.toBeInTheDocument()
 })
