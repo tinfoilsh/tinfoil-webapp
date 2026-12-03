@@ -654,6 +654,26 @@ describe('deleting all chats from the Data tab', () => {
       }),
     )
   })
+
+  // Browsers that do not focus a clicked button do not blur it either.
+  it('asks again after a press elsewhere', () => {
+    connect()
+    const onDeleteAllChats = vi.fn(async () => ({
+      cloudDeletionCompleted: false,
+    }))
+    renderData({ onDeleteAllChats })
+    const button = screen.getByRole('button', {
+      name: 'Delete all saved chats',
+    })
+
+    fireEvent.click(button)
+    fireEvent.pointerDown(screen.getByRole('heading', { name: 'Delete' }))
+    expect(button).toHaveAccessibleName('Delete all saved chats')
+    fireEvent.click(button)
+
+    expect(onDeleteAllChats).not.toHaveBeenCalled()
+    expect(button).toHaveAccessibleName('Click again to delete')
+  })
 })
 
 // Picks files in a source's import panel, as its file picker would.

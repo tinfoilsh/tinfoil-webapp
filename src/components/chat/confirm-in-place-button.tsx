@@ -1,6 +1,6 @@
 import { cn } from '@/components/ui/utils'
 import { TfTrash } from '@tinfoilsh/tinfoil-icons'
-import { useState, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { PiSpinner } from 'react-icons/pi'
 
 interface ConfirmInPlaceButtonProps {
@@ -14,7 +14,8 @@ interface ConfirmInPlaceButtonProps {
 
 // A destructive action asked again on the same button, so the pointer does
 // not move between the two clicks. The quick clicks of a double-click
-// confirm nothing, and leaving the button or pressing Escape asks again.
+// confirm nothing, and pressing anywhere else, leaving the button or
+// pressing Escape asks again.
 export function ConfirmInPlaceButton({
   label,
   confirmLabel,
@@ -24,6 +25,18 @@ export function ConfirmInPlaceButton({
   onConfirm,
 }: ConfirmInPlaceButtonProps) {
   const [isArmed, setIsArmed] = useState(false)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  // Some browsers do not focus a button that is clicked or tapped, so a
+  // press elsewhere does not blur it.
+  useEffect(() => {
+    if (!isArmed) return
+    const disarmOutside = (event: PointerEvent) => {
+      if (!buttonRef.current?.contains(event.target as Node)) setIsArmed(false)
+    }
+    document.addEventListener('pointerdown', disarmOutside, true)
+    return () =>
+      document.removeEventListener('pointerdown', disarmOutside, true)
+  }, [isArmed])
   const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
     if (!isArmed) {
       setIsArmed(true)
@@ -37,6 +50,7 @@ export function ConfirmInPlaceButton({
   }
   return (
     <button
+      ref={buttonRef}
       type="button"
       onClick={handleClick}
       onBlur={() => setIsArmed(false)}
