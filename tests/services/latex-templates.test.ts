@@ -46,13 +46,17 @@ describe('LaTeX templates', () => {
     const source = read('letter.tex')
     const filled = fillTemplate(
       source,
-      { SenderName: 'Ada {Lovelace}', Unknown: 'x', Greeting: 'Hi,' },
+      {
+        SenderName: 'Ada {Lovelace}',
+        Unknown: 'unknown-field-value',
+        Greeting: 'Hi,',
+      },
       'Hello.',
     )
     expect(filled).toContain('\\newcommand{\\SenderName}{Ada {Lovelace}}')
     expect(filled).toContain('\\newcommand{\\Greeting}{Hi,}')
     expect(filled).not.toContain('Maya Okafor')
-    expect(filled).not.toContain('Unknown')
+    expect(filled).not.toContain('unknown-field-value')
     expect(filled).toMatch(/% ---- BODY ----\nHello\.\n% ---- END BODY ----/)
     expect(filled).not.toContain('I hope this finds you well')
     expect(filled).toContain('\\Greeting\n')
@@ -67,5 +71,8 @@ describe('LaTeX templates', () => {
     expect(filled).toContain('\n\\title{Talk}')
     expect(filled).toContain('\n\\date{1 Jan}')
     expect(filled).toContain('\\begin{frame}[plain]\\titlepage\\end{frame}')
+    expect(filled).toContain(
+      '\\begin{frame}{What this means for product teams}',
+    )
   })
 })
