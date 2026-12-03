@@ -147,6 +147,9 @@ export function switchWorkspace(
     })
     return
   }
+  // A page load, not a route change: what the page holds in memory belongs
+  // to the workspace it leaves.
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
   window.location.assign(WORKSPACE_HOME_PATH)
 }
 
