@@ -124,7 +124,7 @@ import {
   CloudSyncHealthCard,
   CloudSyncStatusLine,
 } from './cloud-sync-health-card'
-import { ConfirmInPlaceButton } from './confirm-in-place-button'
+import { ConfirmedDeleteButton } from './confirmed-delete-button'
 import { CONSTANTS } from './constants'
 import { normalizeChatFont, type ChatFont } from './hooks/use-chat-font'
 import {
@@ -151,6 +151,8 @@ type PersonalizationDetails = Omit<
 
 const CHARS = '0123456789ABCDEF!@#$%^&*()_+<>?/'
 
+const DELETE_ALL_PROJECTS_DESCRIPTION =
+  'Permanently delete every project and its documents. Chats inside projects will be detached but kept. This cannot be undone.'
 const ZIP_MIME_TYPE = 'application/zip'
 const MAX_LISTED_IMPORT_WARNINGS = 3
 // The part of a file's share of the progress bar that its cloud job fills
@@ -1042,6 +1044,15 @@ export function SettingsModal({
   const keepPinnedOffered = useSessionFeature(KEEP_PINNED_FEATURE)
   const canKeepFavorites = Boolean(isSignedIn) && keepPinnedOffered
   const keepFavorites = canKeepFavorites && keepFavoritesOnDelete
+  const deleteAllChatsDescription = !isSignedIn
+    ? 'Permanently delete every chat from this browser. This cannot be undone.'
+    : cloudSyncEnabled
+      ? keepFavorites
+        ? 'Permanently delete every chat except your favorites from this device and your encrypted cloud backup. This cannot be undone.'
+        : 'Permanently delete every chat from this device and your encrypted cloud backup. This cannot be undone.'
+      : keepFavorites
+        ? 'Permanently delete every chat except your favorites from this device. This cannot be undone.'
+        : 'Permanently delete every chat from this device. This cannot be undone.'
 
   // Available personality traits
   const availableTraits = [
@@ -3590,21 +3601,14 @@ ${encryptionKey.replace('key_', '')}
                                 Delete all saved chats
                               </div>
                               <div className="font-aeonik-fono text-xs text-content-muted">
-                                {!isSignedIn
-                                  ? 'Permanently delete every chat from this browser. This cannot be undone.'
-                                  : cloudSyncEnabled
-                                    ? keepFavorites
-                                      ? 'Permanently delete every chat except your favorites from this device and your encrypted cloud backup. This cannot be undone.'
-                                      : 'Permanently delete every chat from this device and your encrypted cloud backup. This cannot be undone.'
-                                    : keepFavorites
-                                      ? 'Permanently delete every chat except your favorites from this device. This cannot be undone.'
-                                      : 'Permanently delete every chat from this device. This cannot be undone.'}
+                                {deleteAllChatsDescription}
                               </div>
                             </div>
-                            <ConfirmInPlaceButton
+                            <ConfirmedDeleteButton
                               label="Delete all saved chats"
-                              confirmLabel="Click again to delete"
                               pendingLabel="Deleting…"
+                              title="Delete all saved chats?"
+                              message={deleteAllChatsDescription}
                               isPending={isDeletingAllChats}
                               isDarkMode={isDarkMode}
                               onConfirm={() => void handleDeleteAllChats()}
@@ -3649,15 +3653,14 @@ ${encryptionKey.replace('key_', '')}
                                 Delete all projects
                               </div>
                               <div className="font-aeonik-fono text-xs text-content-muted">
-                                Permanently delete every project and its
-                                documents. Chats inside projects will be
-                                detached but kept. This cannot be undone.
+                                {DELETE_ALL_PROJECTS_DESCRIPTION}
                               </div>
                             </div>
-                            <ConfirmInPlaceButton
+                            <ConfirmedDeleteButton
                               label="Delete all projects"
-                              confirmLabel="Click again to delete"
                               pendingLabel="Deleting…"
+                              title="Delete all projects?"
+                              message={DELETE_ALL_PROJECTS_DESCRIPTION}
                               isPending={isDeletingAllProjects}
                               isDarkMode={isDarkMode}
                               onConfirm={() => void handleDeleteAllProjects()}
