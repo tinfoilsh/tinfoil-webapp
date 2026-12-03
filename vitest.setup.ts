@@ -26,6 +26,13 @@ Object.defineProperty(globalThis, 'localStorage', {
   value: localStorageMock,
 })
 
+// Framer Motion hands opacity and transform to the Web Animations API where
+// elements have one. Happy DOM's rejects an animation's finished promise
+// unhandled when the animation is cancelled, as Framer Motion does on every
+// unmount, and leaves inline styles unchanged until an animation ends.
+// Without it, Framer Motion steps inline styles frame by frame.
+delete (Element.prototype as Partial<Element>).animate
+
 // Reset web storage before each test
 beforeEach(() => {
   localStorage.clear()

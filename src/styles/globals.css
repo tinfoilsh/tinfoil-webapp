@@ -450,7 +450,7 @@ html[data-chat-text-size='xx-large'] {
   overflow-y: visible !important;
 }
 
-.katex .base {
+.katex .katex-base {
   overflow-y: visible !important;
 }
 

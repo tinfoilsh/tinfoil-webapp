@@ -40,8 +40,8 @@ export const actionSchema = z
       .optional(),
     direction: z.enum(['up', 'down']).optional(),
     screenshotId: z.string().max(200).optional(),
-    x: z.number().finite().nonnegative().optional(),
-    y: z.number().finite().nonnegative().optional(),
+    x: z.number().nonnegative().optional(),
+    y: z.number().nonnegative().optional(),
   })
   .strict() satisfies z.ZodType<BrowserAction>
 
