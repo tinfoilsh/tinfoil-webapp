@@ -4,35 +4,99 @@
 // download, which the app unpacks into the worker's Cache Storage. Downloads
 // are kept in node_modules/.cache/texmf/ so repeated builds do not refetch.
 // Runs after copy-vendor.mjs (which empties public/vendor/).
+//
+// Every file is pinned by its SHA-256 in scripts/texmf-files.sha256, so a
+// build ships the bundle that was reviewed or fails. `--update` pins the
+// bundle the source serves now.
+// Usage: node scripts/fetch-texmf.mjs [--update]
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { gunzipSync, gzipSync } from 'node:zlib'
+import pLimit from 'p-limit'
 
 const SOURCE =
   process.env.TEXMF_SOURCE_URL ||
   'https://lsd-cat.github.io/tstex/bundles/minimal/'
-const cacheDir = 'node_modules/.cache/texmf'
-const outDir = 'public/vendor/texmf'
-const packList = fs
-  .readFileSync('scripts/texmf-pack-files.txt', 'utf8')
-  .split('\n')
-  .filter(Boolean)
+const CACHE_DIR = 'node_modules/.cache/texmf'
+const OUT_DIR = 'public/vendor/texmf'
+const LOCK_FILE = 'scripts/texmf-files.sha256'
+const PACK_LIST = 'scripts/texmf-pack-files.txt'
+const INDEX = 'index.json.gz'
+const FORMAT = 'fmt/latex.fmt'
+const CONCURRENCY = 16
 
-async function fetchFile(file) {
-  const target = path.join(cacheDir, file)
-  if (fs.existsSync(target)) return
-  const res = await fetch(SOURCE + file)
-  if (!res.ok) throw new Error(`${SOURCE}${file}: HTTP ${res.status}`)
-  fs.mkdirSync(path.dirname(target), { recursive: true })
-  fs.writeFileSync(target, Buffer.from(await res.arrayBuffer()))
+const sha256 = (data) => createHash('sha256').update(data).digest('hex')
+
+// A bundle path names a file inside the bundle. The source's index lists
+// them, and each becomes a path on this disk.
+export function bundlePath(file) {
+  if (
+    typeof file !== 'string' ||
+    !file ||
+    path.posix.isAbsolute(file) ||
+    path.posix.normalize(file) !== file ||
+    file.split('/').includes('..')
+  )
+    throw new Error(`refusing bundle path ${JSON.stringify(file)}`)
+  return file
 }
 
-async function fetchAll(files, concurrency = 16) {
-  const queue = [...files]
+async function download(source, file) {
+  const res = await fetch(source + bundlePath(file))
+  if (!res.ok) throw new Error(`${source}${file}: HTTP ${res.status}`)
+  return Buffer.from(await res.arrayBuffer())
+}
+
+// The lock holds one "<sha256>  <path>" line per file, as sha256sum writes.
+export function readLock(text) {
+  return text
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [, hash, file] = line.match(/^([0-9a-f]{64}) {2}(.+)$/) ?? []
+      if (!hash) throw new Error(`bad line in ${LOCK_FILE}: ${line}`)
+      return { hash, file: bundlePath(file) }
+    })
+}
+
+// The lock of the bundle the source serves now.
+export async function pin(source) {
+  const index = await download(source, INDEX)
+  const listed = Object.values(JSON.parse(gunzipSync(index).toString()).files)
+  const files = [...new Set([FORMAT, ...listed.map((f) => bundlePath(f.path))])]
+  const limit = pLimit(CONCURRENCY)
+  const lines = await Promise.all(
+    files.map((file) =>
+      limit(async () => `${sha256(await download(source, file))}  ${file}`),
+    ),
+  )
+  lines.push(`${sha256(index)}  ${INDEX}`)
+  return (
+    lines.sort((a, b) => (a.slice(66) < b.slice(66) ? -1 : 1)).join('\n') + '\n'
+  )
+}
+
+// Fills the cache with the pinned files, fetching any it lacks or holds
+// other bytes of, and refuses a file the source serves differently.
+export async function mirror(source, lock, cacheDir) {
+  const limit = pLimit(CONCURRENCY)
   await Promise.all(
-    Array.from({ length: concurrency }, async () => {
-      for (let f = queue.shift(); f; f = queue.shift()) await fetchFile(f)
-    }),
+    lock.map(({ hash, file }) =>
+      limit(async () => {
+        const target = path.join(cacheDir, file)
+        if (fs.existsSync(target) && sha256(fs.readFileSync(target)) === hash)
+          return
+        const data = await download(source, file)
+        if (sha256(data) !== hash)
+          throw new Error(
+            `${source}${file} differs from its SHA-256 in ${LOCK_FILE}; run \`node scripts/fetch-texmf.mjs --update\` to pin the bundle the source serves now`,
+          )
+        fs.mkdirSync(path.dirname(target), { recursive: true })
+        fs.writeFileSync(target, data)
+      }),
+    ),
   )
 }
 
@@ -58,27 +122,38 @@ function tarEntry(name, data) {
   return Buffer.concat([header, data, padding])
 }
 
-await fetchFile('index.json.gz')
-const index = JSON.parse(
-  gunzipSync(fs.readFileSync(path.join(cacheDir, 'index.json.gz'))).toString(),
-)
-const files = [
-  'fmt/latex.fmt',
-  ...Object.values(index.files).map((f) => f.path),
-]
-await fetchAll(files)
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (process.argv.includes('--update'))
+    fs.writeFileSync(LOCK_FILE, await pin(SOURCE))
+  const lock = readLock(fs.readFileSync(LOCK_FILE, 'utf8'))
+  await mirror(SOURCE, lock, CACHE_DIR)
 
-fs.rmSync(outDir, { recursive: true, force: true })
-fs.cpSync(cacheDir, outDir, { recursive: true })
+  fs.rmSync(OUT_DIR, { recursive: true, force: true })
+  for (const { file } of lock) {
+    fs.mkdirSync(path.dirname(path.join(OUT_DIR, file)), { recursive: true })
+    fs.copyFileSync(path.join(CACHE_DIR, file), path.join(OUT_DIR, file))
+  }
 
-const missing = packList.filter((f) => !fs.existsSync(path.join(cacheDir, f)))
-if (missing.length)
-  throw new Error(`pack list not in bundle: ${missing.join(', ')}`)
-const entries = ['index.json.gz', 'fmt/latex.fmt', ...packList].map((f) =>
-  tarEntry(f, fs.readFileSync(path.join(cacheDir, f))),
-)
-const tar = Buffer.concat([...entries, Buffer.alloc(1024)])
-fs.writeFileSync(path.join(outDir, 'pack.tar.gz'), gzipSync(tar, { level: 9 }))
-console.log(
-  `public/vendor/texmf: ${files.length} files from ${SOURCE} (version ${index.version}), pack.tar.gz ${entries.length} entries`,
-)
+  const pinned = new Set(lock.map(({ file }) => file))
+  const packList = fs
+    .readFileSync(PACK_LIST, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+  const missing = packList.filter((f) => !pinned.has(f))
+  if (missing.length)
+    throw new Error(`pack list not in bundle: ${missing.join(', ')}`)
+  const entries = [INDEX, FORMAT, ...packList].map((f) =>
+    tarEntry(f, fs.readFileSync(path.join(CACHE_DIR, f))),
+  )
+  const tar = Buffer.concat([...entries, Buffer.alloc(1024)])
+  fs.writeFileSync(
+    path.join(OUT_DIR, 'pack.tar.gz'),
+    gzipSync(tar, { level: 9 }),
+  )
+  const { version } = JSON.parse(
+    gunzipSync(fs.readFileSync(path.join(CACHE_DIR, INDEX))).toString(),
+  )
+  console.log(
+    `public/vendor/texmf: ${lock.length} pinned files from ${SOURCE} (version ${version}), pack.tar.gz ${entries.length} entries`,
+  )
+}
