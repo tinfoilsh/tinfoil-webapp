@@ -24,6 +24,7 @@ import type {
   StoredThread,
   Thread,
   ThreadMessage,
+  ThreadSort,
   ThreadSummary,
 } from './types'
 
@@ -37,7 +38,9 @@ import type {
 export type Originals = ReadonlyMap<string, AttachmentOriginal>
 
 export interface LocalThreadStore {
-  list(): Promise<ThreadSummary[]>
+  // The chats newest first, by their latest activity unless `sort` names
+  // their creation.
+  list(sort?: ThreadSort): Promise<ThreadSummary[]>
   get(id: string): Promise<StoredThread | null>
   // Reads, changes, and writes one thread at a time, so concurrent runs of
   // the same chat cannot lose each other's messages. Returning null skips
@@ -775,7 +778,7 @@ function createStore(
     return row && isThreadRow(row) ? threadOf(row) : null
   }
   return {
-    async list() {
+    async list(sort) {
       const rows = (await backend.summaries()).filter(
         ({ row }) => !isDeleted(str(row.id)),
       )
@@ -794,6 +797,10 @@ function createStore(
             action: 'upgradeOldRows',
           }),
         )
+      // A chat stored without its creation time is placed by its latest
+      // activity.
+      const listedAt = ({ createdAt, activityAt }: ThreadSummary) =>
+        Date.parse(sort === 'created' ? createdAt || activityAt : activityAt)
       return rows
         .map(({ row, messageCount }) =>
           isThreadRow(row)
@@ -807,7 +814,7 @@ function createStore(
               )
             : legacySummary(row, messageCount),
         )
-        .sort((a, b) => Date.parse(b.activityAt!) - Date.parse(a.activityAt!))
+        .sort((a, b) => listedAt(b) - listedAt(a))
     },
     async get(id) {
       if (isDeleted(id)) return null

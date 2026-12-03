@@ -1090,6 +1090,66 @@ it('shows a project chat still replying as generating its response', async () =>
   expect(within(row).getByText('Generating response')).toBeInTheDocument()
 })
 
+it("orders a project's chats by when each was created from its Sort chats menu", async () => {
+  signIn({
+    cloud: true,
+    session: {
+      ...testSession,
+      features: { ...testSession.features, threadSort: true },
+    },
+  })
+  answerRoutes()
+  // The chat created first is the one last active.
+  const early = {
+    ...projectChat,
+    id: 'early-chat',
+    createdAt: '2026-10-18T12:00:00Z',
+    activityAt: '2026-10-22T12:00:00Z',
+  }
+  const late = {
+    ...projectChat,
+    id: 'late-chat',
+    createdAt: '2026-10-20T12:00:00Z',
+    activityAt: '2026-10-20T12:00:00Z',
+  }
+  routes['/v1/threads/list'] = (input) =>
+    listPage(input.sort === 'created' ? [late, early] : [early, late])
+  const listedOrder = () =>
+    screen
+      .getAllByRole('link')
+      .map((link) => link.getAttribute('href'))
+      .filter((href) => href?.includes('/chat/'))
+  render(projectView())
+  await waitFor(() =>
+    expect(listedOrder()).toEqual([
+      `/project/${project.id}/chat/early-chat`,
+      `/project/${project.id}/chat/late-chat`,
+    ]),
+  )
+
+  fireEvent.click(screen.getByRole('button', { name: 'Sort chats' }))
+  fireEvent.click(
+    within(await screen.findByRole('menu', { name: 'Sort chats' })).getByRole(
+      'menuitemradio',
+      { name: 'Date created' },
+    ),
+  )
+  await waitFor(() =>
+    expect(listedOrder()).toEqual([
+      `/project/${project.id}/chat/late-chat`,
+      `/project/${project.id}/chat/early-chat`,
+    ]),
+  )
+  expect(
+    requested('/v1/threads/list').map((input) =>
+      JSON.parse(JSON.stringify(input)),
+    ),
+  ).toEqual([
+    { key: KEY, projectId: project.id, limit: 100 },
+    { key: KEY, projectId: project.id, limit: 100, sort: 'created' },
+  ])
+})
+
 it('leaves the address of a linked project that fails to open, listing every chat again', async () => {
   routes['/v1/projects/get'] = () => {
     throw new HarnessError(

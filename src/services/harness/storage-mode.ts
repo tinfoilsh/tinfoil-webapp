@@ -5,7 +5,7 @@ import {
 } from '@/utils/cloud-sync-settings'
 import { useSyncExternalStore } from 'react'
 
-function subscribeTo(key: string, event: string) {
+export function subscribeTo(key: string, event: string) {
   return (listener: () => void) => {
     const storage = (change: StorageEvent) => {
       if (change.key === key || change.key === null) listener()
