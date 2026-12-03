@@ -62,7 +62,12 @@ export function ConfirmedDeleteButton({
             >
               {title}
             </Dialog.Title>
-            <p className="mt-3 text-sm text-content-secondary">{message}</p>
+            <Dialog.Description
+              as="p"
+              className="mt-3 text-sm text-content-secondary"
+            >
+              {message}
+            </Dialog.Description>
             <div className="mt-5 flex gap-3">
               <button
                 type="button"
