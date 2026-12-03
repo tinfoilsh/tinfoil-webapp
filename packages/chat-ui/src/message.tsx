@@ -25,7 +25,7 @@ export const MessageMetadata = ({
         <span aria-hidden="true">·</span>
       </>
     )}
-    <span className="flex items-center gap-1 text-[10px]">
+    <span className="flex items-center gap-1 text-3xs">
       <TfLockLockedAnimated className="h-3 w-3" aria-hidden="true" />
       Encrypted
     </span>

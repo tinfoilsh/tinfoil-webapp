@@ -57,21 +57,28 @@ module.exports = {
       // Tailwind's own sizes times the conversation's text size, so that
       // every text utility inside the conversation follows the setting
       // without the components that use them knowing about it.
-      fontSize: Object.fromEntries(
-        Object.entries(defaultTheme.fontSize).map(
-          ([name, [size, { lineHeight }]]) => [
-            name,
-            [
-              scaleWithChatText(size),
-              {
-                lineHeight: isUnitless(lineHeight)
-                  ? lineHeight
-                  : scaleWithChatText(lineHeight),
-              },
+      fontSize: {
+        ...Object.fromEntries(
+          Object.entries(defaultTheme.fontSize).map(
+            ([name, [size, { lineHeight }]]) => [
+              name,
+              [
+                scaleWithChatText(size),
+                {
+                  lineHeight: isUnitless(lineHeight)
+                    ? lineHeight
+                    : scaleWithChatText(lineHeight),
+                },
+              ],
             ],
-          ],
+          ),
         ),
-      ),
+        // Tailwind's scale continued below xs (11px and 10px), for the small
+        // labels inside the conversation. They set no line height, so a
+        // label keeps the one of the text around it.
+        '2xs': scaleWithChatText('0.6875rem'),
+        '3xs': scaleWithChatText('0.625rem'),
+      },
       // prose-sm sets a size of its own instead of a text utility's; the
       // sizes inside prose are relative to it.
       typography: ({ theme }) => ({

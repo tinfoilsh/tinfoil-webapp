@@ -15,12 +15,12 @@ const STEP_COMPONENTS: Components = {
   // A block's code shows as its block does; code within a line shows as a
   // chip.
   pre: ({ children }: { children?: React.ReactNode }) => (
-    <pre className="my-1.5 overflow-x-auto rounded-md border border-border-subtle bg-surface-chat p-2.5 font-mono text-[11px] text-content-primary [&>code]:block [&>code]:break-all [&>code]:rounded-none [&>code]:border-0 [&>code]:bg-transparent [&>code]:p-0">
+    <pre className="my-1.5 overflow-x-auto rounded-md border border-border-subtle bg-surface-chat p-2.5 font-mono text-2xs text-content-primary [&>code]:block [&>code]:break-all [&>code]:rounded-none [&>code]:border-0 [&>code]:bg-transparent [&>code]:p-0">
       {children}
     </pre>
   ),
   code: ({ children }: { children?: React.ReactNode }) => (
-    <code className="inline break-words rounded border border-border-subtle bg-surface-chat px-1 py-0.5 align-baseline font-mono text-[11px] text-content-primary">
+    <code className="inline break-words rounded border border-border-subtle bg-surface-chat px-1 py-0.5 align-baseline font-mono text-2xs text-content-primary">
       {children}
     </code>
   ),
@@ -44,7 +44,7 @@ const STEP_COMPONENTS: Components = {
               href={sanitizedHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="mx-0.5 inline-flex h-[1.5em] items-center gap-1 whitespace-nowrap rounded-full bg-blue-500/10 px-1.5 !align-baseline text-[10px] font-medium text-blue-500 transition-colors hover:bg-blue-500/20"
+              className="mx-0.5 inline-flex h-[1.5em] items-center gap-1 whitespace-nowrap rounded-full bg-blue-500/10 px-1.5 !align-baseline text-3xs font-medium text-blue-500 transition-colors hover:bg-blue-500/20"
               title={title || url}
             >
               {children}
@@ -57,7 +57,7 @@ const STEP_COMPONENTS: Components = {
             href={sanitizedHref}
             target="_blank"
             rel="noopener noreferrer"
-            className="mx-0.5 inline-flex h-[1.5em] items-center gap-1 whitespace-nowrap rounded-full bg-blue-500/10 px-1.5 !align-baseline text-[10px] font-medium text-blue-500 transition-colors hover:bg-blue-500/20"
+            className="mx-0.5 inline-flex h-[1.5em] items-center gap-1 whitespace-nowrap rounded-full bg-blue-500/10 px-1.5 !align-baseline text-3xs font-medium text-blue-500 transition-colors hover:bg-blue-500/20"
           >
             {children}
           </a>

@@ -7,7 +7,7 @@ import {
 import { initializeRenderers } from '@/components/chat/renderers/client'
 import type { Message } from '@/components/chat/types'
 import type { BaseModel } from '@/config/models'
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import postcss from 'postcss'
@@ -40,7 +40,10 @@ const model: BaseModel = {
   deprecated: false,
 }
 
-const REPLY = 'Run `npm test` before you push.'
+const REPLY =
+  'Run `npm test` before you push. [1](#cite-1~https://vitest.dev/guide~Guide)'
+const THOUGHTS =
+  'Use `vitest` here. [2](#cite-2~https://example.com/runner~Runner) [3](#cite-3~https://example.com/untitled)\n\n```\nnpm run lint\n```'
 const messages: Message[] = [
   {
     role: 'user',
@@ -51,7 +54,16 @@ const messages: Message[] = [
     role: 'assistant',
     content: REPLY,
     timestamp: new Date('2026-11-02T10:00:01.000Z'),
-    timeline: [{ type: 'content', id: 'answer', content: REPLY }],
+    timeline: [
+      {
+        type: 'thinking',
+        id: 'thoughts',
+        content: THOUGHTS,
+        isThinking: false,
+        duration: 2,
+      },
+      { type: 'content', id: 'answer', content: REPLY },
+    ],
   },
 ]
 
@@ -116,10 +128,18 @@ function ChatPage() {
 // scale factor and leaves the product unevaluated.
 function fontSizes() {
   const fontSize = (element: Element) => getComputedStyle(element).fontSize
+  const codeBlock = screen.getByText('npm run lint')
   return {
     question: fontSize(screen.getByText('How do I check my change?')),
     reply: fontSize(screen.getByText('before you push', { exact: false })),
     inlineCode: fontSize(screen.getByText('npm test')),
+    citation: fontSize(screen.getByRole('link', { name: 'vitest' })),
+    encryptedLabel: fontSize(screen.getByText('Encrypted')),
+    thoughtCode: fontSize(screen.getByText('vitest', { selector: 'code' })),
+    thoughtCodeBlock: fontSize(codeBlock.closest('pre')!),
+    thoughtCodeBlockText: fontSize(codeBlock),
+    thoughtCitation: fontSize(screen.getByRole('link', { name: '2' })),
+    thoughtUntitledCitation: fontSize(screen.getByRole('link', { name: '3' })),
     composer: fontSize(screen.getByRole('textbox', { name: 'Message' })),
     composerNote: fontSize(
       screen.getByText('AI can make mistakes. Verify important information.'),
@@ -136,10 +156,18 @@ it.each([
   'scales the text of the conversation and the composer, and nothing around them (%s)',
   (size, factor) => {
     render(<ChatPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Thought for 2s' }))
     expect(fontSizes()).toEqual({
       question: 'calc(16px * 1)',
       reply: 'calc(16px * 1)',
       inlineCode: 'calc(14px * 1)',
+      citation: 'calc(10px * 1)',
+      encryptedLabel: 'calc(10px * 1)',
+      thoughtCode: 'calc(11px * 1)',
+      thoughtCodeBlock: 'calc(11px * 1)',
+      thoughtCodeBlockText: 'calc(11px * 1)',
+      thoughtCitation: 'calc(10px * 1)',
+      thoughtUntitledCitation: 'calc(10px * 1)',
       composer: 'calc(18px * 1)',
       composerNote: 'calc(12px * 1)',
     })
@@ -150,6 +178,13 @@ it.each([
       question: `calc(16px * ${factor})`,
       reply: `calc(16px * ${factor})`,
       inlineCode: `calc(14px * ${factor})`,
+      citation: `calc(10px * ${factor})`,
+      encryptedLabel: `calc(10px * ${factor})`,
+      thoughtCode: `calc(11px * ${factor})`,
+      thoughtCodeBlock: `calc(11px * ${factor})`,
+      thoughtCodeBlockText: `calc(11px * ${factor})`,
+      thoughtCitation: `calc(10px * ${factor})`,
+      thoughtUntitledCitation: `calc(10px * ${factor})`,
       composer: `calc(18px * ${factor})`,
       composerNote: 'calc(12px * 1)',
     })
