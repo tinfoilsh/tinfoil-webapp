@@ -10,8 +10,17 @@
 html[data-chat-font='serif'] {
   --font-chat: var(--font-lora), serif;
 }
+html[data-chat-font='book'] {
+  --font-chat: var(--font-literata), serif;
+}
 html[data-chat-font='mono'] {
   --font-chat: var(--font-aeonik-fono), sans-serif;
+}
+html[data-chat-font='code'] {
+  --font-chat: var(--font-openmono), monospace;
+}
+html[data-chat-font='hyperlegible'] {
+  --font-chat: var(--font-atkinson-hyperlegible-next), sans-serif;
 }
 html[data-chat-font='dyslexic'] {
   --font-chat: var(--font-opendyslexic), sans-serif;
@@ -593,6 +602,10 @@ html[data-chat-text-size='xx-large'] {
   --font-aeonik: aeonik, 'aeonik Fallback';
   --font-opendyslexic: openDyslexic, 'openDyslexic Fallback';
   --font-lora: lora, 'lora Fallback';
+  --font-atkinson-hyperlegible-next:
+    atkinsonHyperlegibleNext, 'atkinsonHyperlegibleNext Fallback';
+  --font-literata: literata, 'literata Fallback';
+  --font-openmono: openMono;
 }
 
 /* Full-viewport app shell; --app-height is set before first paint by

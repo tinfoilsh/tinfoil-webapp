@@ -87,10 +87,24 @@ describe('the theme', () => {
 })
 
 describe('the chat font', () => {
-  it('is applied from this device before the first paint', () => {
-    const attributes = bootAttributes({ [SETTINGS_CHAT_FONT]: 'dyslexic' })
+  it.each(['serif', 'book', 'mono', 'code', 'hyperlegible', 'dyslexic'])(
+    'is applied from this device before the first paint (%s)',
+    (font) => {
+      const attributes = bootAttributes({
+        [SETTINGS_CHAT_FONT]: font,
+      })
 
-    expect(attributes.get('data-chat-font')).toBe('dyslexic')
+      expect(attributes.get('data-chat-font')).toBe(font)
+    },
+  )
+
+  it('is left to the system font before the first paint for a font this client does not know', () => {
+    const attributes = bootAttributes({
+      [SETTINGS_CHAT_FONT]: 'comic',
+    })
+
+    expect(attributes.get('data-theme')).toBe('light')
+    expect(attributes.has('data-chat-font')).toBe(false)
   })
 
   it('stays the one this device saved until the settings load, then is saved', () => {

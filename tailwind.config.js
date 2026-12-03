@@ -49,6 +49,12 @@ module.exports = {
         ],
         opendyslexic: ['var(--font-opendyslexic)', 'sans-serif'],
         lora: ['var(--font-lora)', 'serif'],
+        'atkinson-hyperlegible-next': [
+          'var(--font-atkinson-hyperlegible-next)',
+          'sans-serif',
+        ],
+        literata: ['var(--font-literata)', 'serif'],
+        openmono: ['var(--font-openmono)', 'monospace'],
         // User-selected chat font, resolved via the data-chat-font attribute
         // on <html> (see globals.css)
         chat: ['var(--font-chat)'],
