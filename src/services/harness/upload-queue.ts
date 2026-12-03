@@ -4,19 +4,29 @@ import { HarnessError } from './sse'
 // The harness keeps a few upload slots for all of its callers, so a tab
 // sends this many uploads at once and the rest wait their turn.
 const UPLOADS_AT_ONCE = 2
-// The attempts an upload gets, the first included, while each failure asks
-// for it to be sent again.
+// The attempts an upload gets, the first included, while each refusal names
+// a wait before it is sent again.
 const UPLOAD_ATTEMPTS = 3
-// The wait before sending a failed upload again when the harness names
-// none, and the longest wait taken whatever it names.
-const UPLOAD_RETRY_MS = 2_000
+// The longest wait taken before sending a refused upload again, whatever
+// the harness names.
 const UPLOAD_RETRY_MAX_MS = 30_000
 const MS_PER_SECOND = 1000
 
-const retryDelay = ({ detail: { retryAfter } }: HarnessError) =>
-  retryAfter && retryAfter > 0
+// The wait before sending an upload again, when the harness refused it as
+// busy: it asks for a retry and names how long to wait. A failure that names
+// no wait, as when the file's conversion failed or ran out of time or the
+// connection dropped, is unlikely to succeed sent again, and is not.
+function retryDelay(cause: unknown): number | undefined {
+  if (
+    !(cause instanceof HarnessError) ||
+    cause.detail.action !== ERROR_ACTIONS.retry
+  )
+    return undefined
+  const { retryAfter } = cause.detail
+  return typeof retryAfter === 'number' && retryAfter > 0
     ? Math.min(retryAfter * MS_PER_SECOND, UPLOAD_RETRY_MAX_MS)
-    : UPLOAD_RETRY_MS
+    : undefined
+}
 
 // Resolves after ms, or rejects with the signal's reason as soon as it
 // aborts.
@@ -80,26 +90,21 @@ export class UploadQueue {
     this.waiting.shift()?.start()
   }
 
-  // Sends an upload once its turn comes. One the harness refused and asks
-  // to send again is sent again after the wait it names, up to
-  // UPLOAD_ATTEMPTS in all. It gives up its place while it waits, so the
-  // uploads behind it go on, and then takes the next one free ahead of the
-  // uploads queued after it.
+  // Sends an upload once its turn comes. One the harness refused as busy is
+  // sent again after the wait it names, up to UPLOAD_ATTEMPTS in all; any
+  // other failure fails it at once. It gives up its place while it waits, so
+  // the uploads behind it go on, and then takes the next one free ahead of
+  // the uploads queued after it.
   async send<T>(upload: () => Promise<T>, signal: AbortSignal): Promise<T> {
     const turn = this.turns++
     for (let attempt = 1; ; attempt++) {
       await this.take(turn, signal)
-      let delay: number
+      let delay: number | undefined
       try {
         return await upload()
       } catch (cause) {
-        if (
-          attempt === UPLOAD_ATTEMPTS ||
-          !(cause instanceof HarnessError) ||
-          cause.detail.action !== ERROR_ACTIONS.retry
-        )
-          throw cause
         delay = retryDelay(cause)
+        if (attempt === UPLOAD_ATTEMPTS || delay === undefined) throw cause
       } finally {
         this.release()
       }

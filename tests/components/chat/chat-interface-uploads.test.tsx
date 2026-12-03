@@ -177,8 +177,9 @@ it('sends an upload the harness refused as busy again after the wait it asks for
   expect(screen.queryByText('Processing failed')).not.toBeInTheDocument()
 })
 
-it('shows a refusal that asks for anything but a retry at once, without sending it again', async () => {
-  client.upload.mockRejectedValue(
+it.each([
+  [
+    'stops the upload',
     new HarnessError(
       {
         code: 'UPSTREAM_REFUSED',
@@ -187,20 +188,52 @@ it('shows a refusal that asks for anything but a retry at once, without sending 
       },
       503,
     ),
-  )
-  await showPage()
+    'The document service refused this file.',
+  ],
+  // A wait that is not a retry is not one to send the upload again after.
+  [
+    'waits for a quota to reset',
+    new HarnessError(
+      {
+        code: 'QUOTA_EXHAUSTED',
+        action: 'wait',
+        kind: 'hourly',
+        message: 'Hourly limit reached.',
+        retryAfter: 5,
+      },
+      429,
+    ),
+    "You've reached your hourly usage limit.",
+  ],
+  // A conversion that failed downstream would only fail again.
+  [
+    'asks for a retry without naming a wait',
+    new HarnessError(
+      {
+        code: 'UPSTREAM_REFUSED',
+        action: 'retry',
+        message: 'The document service could not convert this file.',
+      },
+      502,
+    ),
+    'The document service could not convert this file.',
+  ],
+])(
+  'shows a refusal that %s at once, without sending it again',
+  async (_, refusal, explanation) => {
+    client.upload.mockRejectedValue(refusal)
+    await showPage()
 
-  attach('a.txt')
+    attach('a.txt')
 
-  expect(await screen.findByText('Processing failed')).toBeInTheDocument()
-  expect(
-    screen.getByText('The document service refused this file.'),
-  ).toBeInTheDocument()
-  expect(uploaded()).toEqual([[UPLOAD, 'a.txt']])
-  expect(
-    screen.queryByRole('button', { name: 'Remove a.txt' }),
-  ).not.toBeInTheDocument()
-})
+    expect(await screen.findByText('Processing failed')).toBeInTheDocument()
+    expect(screen.getByText(explanation)).toBeInTheDocument()
+    expect(uploaded()).toEqual([[UPLOAD, 'a.txt']])
+    expect(
+      screen.queryByRole('button', { name: 'Remove a.txt' }),
+    ).not.toBeInTheDocument()
+  },
+)
 
 it('never uploads a waiting file removed from the composer', async () => {
   const release = holdUploads('a.txt', 'b.txt', 'c.txt')
