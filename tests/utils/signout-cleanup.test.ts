@@ -83,6 +83,17 @@ function holdStorageReset() {
   return { reset, finish, fail }
 }
 
+// Every way this device is cleared of an account: signing out, signing out
+// while the account's encryption key is kept, and another account signing in.
+const ACCOUNT_CLEANUPS = [
+  ['signout', () => performSignoutCleanup()],
+  [
+    'signout preserving the encryption key',
+    () => performSignoutCleanup({ preserveEncryptionKey: true }),
+  ],
+  ['account switch', () => performUserSwitchCleanup('bob')],
+] as const
+
 beforeEach(() => {
   vi.mocked(resetRendererRegistry).mockReset()
   vi.stubGlobal('indexedDB', new IDBFactory())
@@ -220,14 +231,7 @@ describe('performSignoutCleanup', () => {
 })
 
 describe('speech during cleanup', () => {
-  it.each([
-    ['signout', () => performSignoutCleanup()],
-    [
-      'signout preserving the encryption key',
-      () => performSignoutCleanup({ preserveEncryptionKey: true }),
-    ],
-    ['account switch', () => performUserSwitchCleanup('user_new')],
-  ])(
+  it.each(ACCOUNT_CLEANUPS)(
     'stops immediately during %s, before asynchronous storage cleanup',
     async (_name, cleanup) => {
       const audio = new FakeAudioContext()
@@ -263,14 +267,7 @@ describe('cloud settings kept on this device', () => {
       localStorage.key(index),
     ).filter((key) => key?.startsWith(CLOUD_PROFILE_CACHE_PREFIX))
 
-  it.each([
-    ['signout', () => performSignoutCleanup()],
-    [
-      'signout preserving the encryption key',
-      () => performSignoutCleanup({ preserveEncryptionKey: true }),
-    ],
-    ['account switch', () => performUserSwitchCleanup('bob')],
-  ])('are forgotten on %s', async (_name, cleanup) => {
+  it.each(ACCOUNT_CLEANUPS)('are forgotten on %s', async (_name, cleanup) => {
     const api = signIn({ cloud: true })
     client.post.mockImplementation(async (path: string) => {
       if (path === '/v1/profile/get') return { nickname: 'Private' }
@@ -286,22 +283,18 @@ describe('cloud settings kept on this device', () => {
 })
 
 describe('the text size chosen for this device', () => {
-  it.each([
-    ['signout', () => performSignoutCleanup()],
-    [
-      'signout preserving the encryption key',
-      () => performSignoutCleanup({ preserveEncryptionKey: true }),
-    ],
-    ['account switch', () => performUserSwitchCleanup('bob')],
-  ])('is kept on %s, unlike the account’s settings', async (_name, cleanup) => {
-    localStorage.setItem(SETTINGS_CHAT_TEXT_SIZE, 'x-large')
-    localStorage.setItem(SETTINGS_CHAT_FONT, 'serif')
+  it.each(ACCOUNT_CLEANUPS)(
+    'is kept on %s, unlike the account’s settings',
+    async (_name, cleanup) => {
+      localStorage.setItem(SETTINGS_CHAT_TEXT_SIZE, 'x-large')
+      localStorage.setItem(SETTINGS_CHAT_FONT, 'serif')
 
-    await cleanup()
+      await cleanup()
 
-    expect(localStorage.getItem(SETTINGS_CHAT_TEXT_SIZE)).toBe('x-large')
-    expect(localStorage.getItem(SETTINGS_CHAT_FONT)).toBeNull()
-  })
+      expect(localStorage.getItem(SETTINGS_CHAT_TEXT_SIZE)).toBe('x-large')
+      expect(localStorage.getItem(SETTINGS_CHAT_FONT)).toBeNull()
+    },
+  )
 })
 
 describe('performUserSwitchCleanup', () => {
