@@ -7,6 +7,7 @@ import type { HarnessClient } from '@/services/harness/client'
 import { REJOIN_DELAYS_MS } from '@/services/harness/run-controller'
 import { activateAPI, HarnessAPI, publish } from '@/services/harness/runtime'
 import type { RateLimit, Session } from '@/services/harness/types'
+import { workspaceStorageKey } from '@/services/workspaces'
 import { act } from '@testing-library/react'
 import type { VerificationReport, VerificationReportJSON } from 'tinfoil'
 import { onTestFinished, vi, type Mock } from 'vitest'
@@ -149,6 +150,8 @@ export interface FakeClient {
   // control plane answers with through onRateLimit.
   renewCredential: Mock
   locate: Mock
+  // A client of another workspace, which a test scripts.
+  forWorkspace: Mock
   onRateLimit?: (rateLimit: RateLimit) => void
 }
 
@@ -213,10 +216,13 @@ export function signIn({
 } = {}) {
   if (userId) {
     localStorage.setItem(AUTH_ACTIVE_USER_ID, userId)
-    localStorage.setItem(SETTINGS_CLOUD_SYNC_ENABLED, String(cloud))
+    localStorage.setItem(
+      workspaceStorageKey(SETTINGS_CLOUD_SYNC_ENABLED),
+      String(cloud),
+    )
   }
   ;(userId ? localStorage : sessionStorage).setItem(
-    `${PROMPT_CACHE_SECRET_PREFIX}:${encodeURIComponent(userId ?? 'anonymous')}`,
+    `${workspaceStorageKey(PROMPT_CACHE_SECRET_PREFIX)}:${encodeURIComponent(userId ?? 'anonymous')}`,
     CACHE_SECRET,
   )
   verificationWatchers.clear()
@@ -239,6 +245,9 @@ export function signIn({
     multipart: vi.fn(async (path: string) => unexpected(path)),
     renewCredential: vi.fn(async () => {}),
     locate: vi.fn(),
+    forWorkspace: vi.fn((workspace: string | null) =>
+      unexpected(`client of workspace ${workspace}`),
+    ),
   }
   const api = new HarnessAPI(client as unknown as HarnessClient, userId)
   const unlocked = !!userId && !locked

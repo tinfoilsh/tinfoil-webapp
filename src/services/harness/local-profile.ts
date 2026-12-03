@@ -28,6 +28,7 @@ import {
   USER_PREFS_PROFESSION,
   USER_PREFS_TRAITS,
 } from '@/constants/storage-keys'
+import { currentWorkspace, workspaceStorageKey } from '@/services/workspaces'
 import { logError } from '@/utils/error-handling'
 import { isPersonalizationEnabled } from '@/utils/personalization-settings'
 import type { RecordValue } from './types'
@@ -106,7 +107,10 @@ function previousClientSettings(): LocalProfile {
 
 function write(profile: LocalProfile): void {
   try {
-    localStorage.setItem(USER_PREFS_LOCAL_PROFILE, JSON.stringify(profile))
+    localStorage.setItem(
+      workspaceStorageKey(USER_PREFS_LOCAL_PROFILE),
+      JSON.stringify(profile),
+    )
   } catch (error) {
     logError('Failed to save local settings', error, {
       component: 'localProfile',
@@ -119,12 +123,15 @@ function write(profile: LocalProfile): void {
 // only the local profile key is read.
 export function loadLocalProfile(): LocalProfile {
   try {
-    const stored = localStorage.getItem(USER_PREFS_LOCAL_PROFILE)
+    const stored = localStorage.getItem(
+      workspaceStorageKey(USER_PREFS_LOCAL_PROFILE),
+    )
     if (stored !== null) {
       const profile = parseJSON(stored)
       return isRecord(profile) ? profile : {}
     }
-    const imported = previousClientSettings()
+    // The previous client's settings are the personal workspace's.
+    const imported = currentWorkspace() ? {} : previousClientSettings()
     if (Object.keys(imported).length > 0) write(imported)
     return imported
   } catch (error) {
@@ -148,7 +155,7 @@ export function saveLocalProfile(
   if (!replace) {
     try {
       localStorage.setItem(
-        USER_PREFS_LOCAL_PROFILE_CHANGES,
+        workspaceStorageKey(USER_PREFS_LOCAL_PROFILE_CHANGES),
         JSON.stringify([
           ...new Set([...localProfileChanges(), ...Object.keys(patch)]),
         ]),
@@ -165,7 +172,7 @@ export function saveLocalProfile(
 
 export function localProfileChanges(): string[] {
   const fields = parseJSON(
-    localStorage.getItem(USER_PREFS_LOCAL_PROFILE_CHANGES),
+    localStorage.getItem(workspaceStorageKey(USER_PREFS_LOCAL_PROFILE_CHANGES)),
   )
   return Array.isArray(fields)
     ? fields.filter((field): field is string => typeof field === 'string')
@@ -173,5 +180,5 @@ export function localProfileChanges(): string[] {
 }
 
 export function clearLocalProfileChanges() {
-  localStorage.removeItem(USER_PREFS_LOCAL_PROFILE_CHANGES)
+  localStorage.removeItem(workspaceStorageKey(USER_PREFS_LOCAL_PROFILE_CHANGES))
 }

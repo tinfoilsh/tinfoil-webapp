@@ -2,6 +2,7 @@ import {
   AUTH_ACTIVE_USER_ID,
   CLOUD_CHAT_LIST_CACHE_PREFIX,
 } from '@/constants/storage-keys'
+import { workspaceStorageKey } from '@/services/workspaces'
 import { logError } from '@/utils/error-handling'
 import { z } from 'zod'
 import { DEFAULT_CHAT_ORDER } from './chat-order'
@@ -37,7 +38,7 @@ export interface CachedChatList {
 }
 
 const accountPrefix = (userId: string) =>
-  `${CLOUD_CHAT_LIST_CACHE_PREFIX}:${encodeURIComponent(userId)}:`
+  `${workspaceStorageKey(CLOUD_CHAT_LIST_CACHE_PREFIX)}:${encodeURIComponent(userId)}:`
 // The default order's lists keep the key they had before chats could be
 // listed in another order.
 const cacheKey = (

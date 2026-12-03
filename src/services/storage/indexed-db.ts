@@ -9,6 +9,7 @@ import {
   AUTH_ACCOUNT_RESET_SIGNAL,
 } from '@/constants/storage-keys'
 import { createStore } from '@/services/harness/store'
+import { workspaceDatabaseName } from '@/services/workspaces'
 import { logError, logWarning } from '@/utils/error-handling'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import type { StoredDictationSegment } from '@tinfoil/chat-client/dictation'
@@ -387,7 +388,10 @@ export class IndexedDBStorage {
   private readonly accountResetSignal: Promise<never>
   private rejectAccountReads!: (reason: Error) => void
 
-  constructor() {
+  // The database this store opens: the one named, else the one of the
+  // workspace the page served when the store first opened, which it keeps
+  // so it never moves to another workspace's.
+  constructor(private name?: string) {
     this.accountResetSignal = new Promise((_, reject) => {
       this.rejectAccountReads = reject
     })
@@ -407,8 +411,10 @@ export class IndexedDBStorage {
     }
 
     const saveGeneration = this.saveGeneration
+    this.name ??= workspaceDatabaseName(DB_NAME)
+    const name = this.name
     const initializationPromise = new Promise<void>((resolve, reject) => {
-      const request = indexedDB.open(DB_NAME, DB_VERSION)
+      const request = indexedDB.open(name, DB_VERSION)
 
       request.onerror = (event) => {
         const error = (event.target as IDBOpenDBRequest).error
@@ -1171,6 +1177,37 @@ export class IndexedDBStorage {
 }
 
 export const indexedDBStorage = new IndexedDBStorage()
+
+// The databases organizations' workspaces keep on this device, where the
+// browser lists its databases.
+export async function listedWorkspaceDatabases(): Promise<string[]> {
+  if (typeof indexedDB.databases !== 'function') return []
+  const databases = await indexedDB.databases()
+  return databases.flatMap(({ name }) =>
+    name?.startsWith(`${DB_NAME}:`) ? [name] : [],
+  )
+}
+
+// Deletes a database. A page holding it open closes it once told it is
+// deleted; one that does not keeps the deletion waiting, which then fails so
+// the cleanup can be tried again.
+export function deleteDatabase(name: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(name)
+    const timeout = window.setTimeout(
+      () => reject(new Error('Timed out deleting a workspace database')),
+      ACCOUNT_CHANGE_RESET_TIMEOUT_MS,
+    )
+    request.onsuccess = () => {
+      clearTimeout(timeout)
+      resolve()
+    }
+    request.onerror = () => {
+      clearTimeout(timeout)
+      reject(new Error('Failed to delete a workspace database'))
+    }
+  })
+}
 
 export function handleIndexedDBAccountResetStorageEvent(
   storage: IndexedDBStorage,

@@ -3,10 +3,21 @@
 import { UserAvatar } from '@/components/user-avatar'
 import { PRIVACY_POLICY_URL, TERMS_URL } from '@/constants/external-links'
 import { useRateLimit } from '@/hooks/use-rate-limit'
+import {
+  refreshWorkspaces,
+  reportWorkspacesError,
+  switchWorkspace,
+  useCurrentWorkspace,
+  useWorkspaces,
+  type OrgWorkspace,
+} from '@/services/workspaces'
 import { postAuthRedirectTarget } from '@/utils/redirect-url'
 import { useUser } from '@clerk/react'
 import {
+  TfBoxCheckmark,
+  TfBuilding,
   TfDocument,
+  TfPerson,
   TfQuestionMarkCircle,
   TfSetting,
 } from '@tinfoilsh/tinfoil-icons'
@@ -45,7 +56,9 @@ type MenuEdge = 'first' | 'last'
 
 function enabledMenuItems(menu: HTMLElement | null): HTMLElement[] {
   return Array.from(
-    menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [],
+    menu?.querySelectorAll<HTMLElement>(
+      '[role="menuitem"], [role="menuitemradio"]',
+    ) ?? [],
   ).filter(
     (item) =>
       item.closest('[role="menu"]') === menu &&
@@ -100,6 +113,7 @@ export function SidebarAccountMenu({
   const menuId = useId()
   const triggerId = useId()
   const helpMenuId = useId()
+  const workspacesLabelId = useId()
   const attentionId = useId()
   // What the attention dots show, for assistive technology.
   const attentionDescription = syncNeedsAttention ? attentionId : undefined
@@ -107,6 +121,18 @@ export function SidebarAccountMenu({
 
   const rateLimit = useRateLimit()
   const showUsage = isSignedIn && isPremium && hasTokenUsage(rateLimit)
+
+  const workspace = useCurrentWorkspace()
+  const { workspaces } = useWorkspaces(isSignedIn)
+  // The workspaces the user can switch between: their personal one, and each
+  // organization that gave them a seat. The open one stays listed while its
+  // seat is checked.
+  const orgWorkspaces = workspaces.some(({ org }) => org === workspace?.org)
+    ? workspaces
+    : workspace
+      ? [...workspaces, { ...workspace, slug: '', active: true }]
+      : workspaces
+  const showWorkspaces = isSignedIn && orgWorkspaces.length > 0
 
   const displayName = isSignedIn
     ? user?.firstName ||
@@ -150,10 +176,18 @@ export function SidebarAccountMenu({
     }
   }, [])
 
+  // Opening the menu loads the seats again, which may have changed since
+  // the list last loaded.
+  const openMenu = () => {
+    if (!isOpen && isSignedIn)
+      void refreshWorkspaces().catch(reportWorkspacesError)
+    setIsOpen(true)
+  }
+
   const openMenuWithFocus = (edge: MenuEdge) => {
     cancelScheduledClose()
     if (!focusMenuEdge(panelRef.current, edge)) pendingMenuFocus.current = edge
-    setIsOpen(true)
+    openMenu()
   }
 
   const openHelpWithFocus = () => {
@@ -167,6 +201,15 @@ export function SidebarAccountMenu({
     if (!isSidebarOpen) close()
   }, [isSidebarOpen, close])
 
+  const openWorkspace = (target: OrgWorkspace | null) => {
+    closeAndRestoreFocus()
+    if (!user || (target?.org ?? null) === (workspace?.org ?? null)) return
+    switchWorkspace(
+      user.id,
+      target ? { org: target.org, name: target.name } : null,
+    )
+  }
+
   // Hover-open only applies to real pointers; touch devices toggle on tap.
   const isHoverPointer = () =>
     window.matchMedia('(hover: hover) and (pointer: fine)').matches
@@ -174,7 +217,7 @@ export function SidebarAccountMenu({
   const handlePointerEnter = (event: ReactPointerEvent) => {
     if (event.pointerType !== 'mouse' || !isHoverPointer()) return
     cancelScheduledClose()
-    setIsOpen(true)
+    openMenu()
   }
 
   const handleOtherRowEnter = (event: ReactPointerEvent) => {
@@ -398,7 +441,7 @@ export function SidebarAccountMenu({
           cancelScheduledClose()
           if (isOpen && !isHoverClick(event.detail)) close()
           else if (event.detail === 0) openMenuWithFocus('first')
-          else setIsOpen(true)
+          else openMenu()
         }}
         className={cn(
           'flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-sm',
@@ -421,8 +464,15 @@ export function SidebarAccountMenu({
             />
           )}
         </span>
-        <span className="min-w-0 flex-1 truncate font-aeonik font-medium">
-          {displayName}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-aeonik font-medium">
+            {displayName}
+          </span>
+          {isSignedIn && workspace && (
+            <span className="block truncate text-xs text-content-muted">
+              {workspace.name}
+            </span>
+          )}
         </span>
         <TfChevronRightAnimated
           className={cn(
@@ -452,6 +502,54 @@ export function SidebarAccountMenu({
             {showUsage && (
               <>
                 <RateLimitUsage isPremium={isPremium} />
+                <div className="my-1.5 border-t border-border-subtle" />
+              </>
+            )}
+            {showWorkspaces && (
+              <>
+                <div role="group" aria-labelledby={workspacesLabelId}>
+                  <div
+                    id={workspacesLabelId}
+                    className="px-3 pb-1 pt-1.5 text-xs font-medium text-content-muted"
+                  >
+                    Workspaces
+                  </div>
+                  {[null, ...orgWorkspaces].map((option) => {
+                    const checked =
+                      (option?.org ?? null) === (workspace?.org ?? null)
+                    const inactive = !!option && !option.active && !checked
+                    const Icon = option ? TfBuilding : TfPerson
+                    return (
+                      <button
+                        key={option?.org ?? 'personal'}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={checked}
+                        disabled={inactive}
+                        tabIndex={-1}
+                        className={MENU_ITEM_CLASS_NAME}
+                        onPointerEnter={handleOtherRowEnter}
+                        onClick={() => openWorkspace(option)}
+                      >
+                        <Icon className="h-4 w-4" aria-hidden="true" />
+                        <span className="min-w-0 flex-1 truncate">
+                          {option?.name ?? 'Personal'}
+                        </span>
+                        {inactive && (
+                          <span className="text-xs text-content-muted">
+                            Seat inactive
+                          </span>
+                        )}
+                        {checked && (
+                          <TfBoxCheckmark
+                            className="h-4 w-4 text-content-muted"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
                 <div className="my-1.5 border-t border-border-subtle" />
               </>
             )}

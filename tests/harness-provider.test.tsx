@@ -1,18 +1,28 @@
 import { AUTH_ACTIVE_USER_CHANGED_EVENT } from '@/constants/auth-events'
 import {
+  AUTH_ACTIVE_USER_ID,
   SETTINGS_CLOUD_SYNC_ENABLED,
   SETTINGS_CLOUD_SYNC_EXPLICITLY_DISABLED,
   USER_ENCRYPTION_KEY,
   USER_PREFS_LOCAL_PROFILE,
   USER_PREFS_LOCAL_PROFILE_UPGRADED,
+  WORKSPACE_DEVICE_ORGS,
+  WORKSPACE_LAST_USED,
+  WORKSPACE_SELECTED,
 } from '@/constants/storage-keys'
+import { useToast } from '@/hooks/use-toast'
 import { authTokenManager } from '@/services/auth'
 import { encryptionService } from '@/services/encryption/encryption-service'
+import {
+  INFERENCE_KEY_HEADER,
+  WORKSPACE_HEADER,
+} from '@/services/harness/protocol'
 import {
   HarnessProvider,
   SESSION_RETRY_DELAYS_MS,
   useHarness,
 } from '@/services/harness/provider'
+import { useCurrentWorkspace } from '@/services/workspaces'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeTimeouts, SEALED, testSession } from './harness-fixture'
@@ -51,6 +61,7 @@ vi.mock('@/services/harness/client', async (importOriginal) => {
                 NonNullable<ConstructorParameters<typeof HarnessClient>[2]>
               >
             >,
+          args[3],
         )
       }
     },
@@ -513,4 +524,244 @@ describe('signed-in storage modes', () => {
       expect(localStorage.getItem(SETTINGS_CLOUD_SYNC_ENABLED)).toBe(enabled)
     },
   )
+})
+
+describe('organization workspaces', () => {
+  const ACME = { org: 'org_acme', name: 'Acme' }
+  const PERSONAL_KEY = `key_${'a1'.repeat(32)}`
+  const ACME_KEY = `key_${'b2'.repeat(32)}`
+  const tokenFor = (url: string) =>
+    new URL(url).searchParams.get('org_id') ?? 'personal'
+
+  function WorkspaceStatus() {
+    const { session, error } = useHarness()
+    const workspace = useCurrentWorkspace()
+    const { toasts } = useToast()
+    return (
+      <>
+        {error && <p role="alert">{error}</p>}
+        <p>
+          {session
+            ? `${workspace?.name ?? 'Personal'} session for ${session.user.org ?? 'no organization'}`
+            : 'Connecting'}
+        </p>
+        {toasts.map((shown) => (
+          <p key={shown.id}>
+            {shown.title}: {shown.description}
+          </p>
+        ))}
+      </>
+    )
+  }
+
+  beforeEach(() => {
+    auth.userId = 'user_alice'
+    auth.getToken.mockReset().mockResolvedValue('clerk')
+    localStorage.setItem(AUTH_ACTIVE_USER_ID, 'user_alice')
+    controlplane.mockReset().mockImplementation(async (url) =>
+      Response.json({
+        key: `${tokenFor(String(url))}-token`,
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      }),
+    )
+    secure.fetch.mockReset().mockImplementation(async (url, init) => {
+      const org = new Headers(init.headers).get(WORKSPACE_HEADER)
+      return String(url).endsWith('/v1/session')
+        ? Response.json({
+            ...testSession,
+            user: {
+              id: 'user_alice',
+              anonymous: false,
+              ...(org ? { org } : {}),
+            },
+          })
+        : Response.json({}, { status: 400, headers: SEALED })
+    })
+  })
+
+  // What each request to the harness named as its workspace and chat access.
+  const sent = () =>
+    secure.fetch.mock.calls.map(([url, init]) => {
+      const headers = new Headers(init.headers)
+      return [
+        url,
+        headers.get(WORKSPACE_HEADER),
+        headers.get(INFERENCE_KEY_HEADER),
+      ]
+    })
+
+  it('opens the workspace the tab chose with its seat’s chat access', async () => {
+    sessionStorage.setItem(
+      WORKSPACE_SELECTED,
+      JSON.stringify({ userId: 'user_alice', workspace: ACME }),
+    )
+    render(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await waitFor(() =>
+      expect(screen.getByText('Acme session for org_acme')).toBeInTheDocument(),
+    )
+    expect(sent()).toEqual([
+      ['https://harness.example/v1/session', 'org_acme', 'org_acme-token'],
+    ])
+    expect(localStorage.getItem(AUTH_ACTIVE_USER_ID)).toBe('user_alice')
+  })
+
+  it('opens a new tab in the workspace its user last chose, and another user’s choice in none', async () => {
+    localStorage.setItem(
+      WORKSPACE_LAST_USED,
+      JSON.stringify({ userId: 'user_bob', workspace: ACME }),
+    )
+    const { unmount } = render(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByText('Personal session for no organization'),
+      ).toBeInTheDocument(),
+    )
+    expect(sent()).toEqual([
+      ['https://harness.example/v1/session', null, 'personal-token'],
+    ])
+    unmount()
+
+    // A new tab, whose user last chose Acme.
+    sessionStorage.clear()
+    localStorage.setItem(
+      WORKSPACE_LAST_USED,
+      JSON.stringify({ userId: 'user_alice', workspace: ACME }),
+    )
+    render(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await waitFor(() =>
+      expect(screen.getByText('Acme session for org_acme')).toBeInTheDocument(),
+    )
+  })
+
+  it('opens the personal workspace instead of one the device cannot record', async () => {
+    sessionStorage.setItem(
+      WORKSPACE_SELECTED,
+      JSON.stringify({ userId: 'user_alice', workspace: ACME }),
+    )
+    const setItem = localStorage.setItem.bind(localStorage)
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === WORKSPACE_DEVICE_ORGS)
+        throw new DOMException('Storage is full', 'QuotaExceededError')
+      setItem(key, value)
+    })
+    render(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByText('Personal session for no organization'),
+      ).toBeInTheDocument(),
+    )
+    expect(screen.getByText(/^Acme could not be opened/)).toBeInTheDocument()
+    expect(sent()).toEqual([
+      ['https://harness.example/v1/session', null, 'personal-token'],
+    ])
+  })
+
+  it('keeps a tab in the workspace it opened after another tab switches', async () => {
+    localStorage.setItem(
+      WORKSPACE_LAST_USED,
+      JSON.stringify({ userId: 'user_alice', workspace: ACME }),
+    )
+    const { unmount } = render(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await waitFor(() =>
+      expect(screen.getByText('Acme session for org_acme')).toBeInTheDocument(),
+    )
+    unmount()
+
+    localStorage.setItem(
+      WORKSPACE_LAST_USED,
+      JSON.stringify({ userId: 'user_alice', workspace: null }),
+    )
+    render(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await waitFor(() =>
+      expect(screen.getByText('Acme session for org_acme')).toBeInTheDocument(),
+    )
+  })
+
+  it('leaves a workspace whose seat is gone for the personal one, keeping the data of both', async () => {
+    vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+    sessionStorage.setItem(
+      WORKSPACE_SELECTED,
+      JSON.stringify({ userId: 'user_alice', workspace: ACME }),
+    )
+    localStorage.setItem(USER_ENCRYPTION_KEY, PERSONAL_KEY)
+    localStorage.setItem(`${USER_ENCRYPTION_KEY}:org_acme`, ACME_KEY)
+    controlplane.mockImplementation(async () =>
+      Response.json(
+        { error: 'No active seat', code: 'CHAT_SEAT_REQUIRED' },
+        { status: 402 },
+      ),
+    )
+    const { unmount } = render(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await waitFor(() =>
+      expect(window.location.assign).toHaveBeenCalledExactlyOnceWith('/'),
+    )
+    expect(
+      controlplane.mock.calls.map(([url]) => String(url)),
+    ).not.toContainEqual(expect.stringContaining('/api/keys/chat'))
+    expect(secure.fetch).not.toHaveBeenCalled()
+    const personal = JSON.stringify({ userId: 'user_alice', workspace: null })
+    expect(sessionStorage.getItem(WORKSPACE_SELECTED)).toBe(personal)
+    expect(localStorage.getItem(WORKSPACE_LAST_USED)).toBe(personal)
+    expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBe(PERSONAL_KEY)
+    expect(localStorage.getItem(`${USER_ENCRYPTION_KEY}:org_acme`)).toBe(
+      ACME_KEY,
+    )
+    expect(localStorage.getItem(AUTH_ACTIVE_USER_ID)).toBe('user_alice')
+    unmount()
+
+    // The page reopens in the personal workspace and says why.
+    controlplane.mockImplementation(async () =>
+      Response.json({
+        key: 'personal-token',
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      }),
+    )
+    render(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByText('Personal session for no organization'),
+      ).toBeInTheDocument(),
+    )
+    expect(
+      screen.getByText(/^Seat no longer active: .* seat in Acme/),
+    ).toBeInTheDocument()
+    expect(sent()).toContainEqual([
+      'https://harness.example/v1/session',
+      null,
+      'personal-token',
+    ])
+    expect(sent().filter(([, org]) => org !== null)).toEqual([])
+  })
 })

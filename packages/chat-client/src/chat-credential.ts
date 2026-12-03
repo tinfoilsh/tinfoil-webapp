@@ -19,6 +19,8 @@ const UNAVAILABLE_STATUS = 503
 const SERVER_ERROR_STATUS = 500
 const HOURLY_LIMIT_CODE = 'HOURLY_LIMIT_REACHED'
 const ACCOUNT_PROVISIONING_CODE = 'ACCOUNT_PROVISIONING'
+// The organization whose workspace's chat access is minted.
+const ORG_PARAM = 'org_id'
 const MS_PER_SECOND = 1000
 
 interface Credential {
@@ -72,7 +74,8 @@ function rateLimitOf(value: unknown, kind: 'hourly' | 'free_daily'): RateLimit {
 // The chat access a signed-in account's harness requests carry: a
 // subscriber's chat token, or the account's free key. The browser mints it
 // from the control plane, as each account's own client, and the harness
-// verifies it.
+// verifies it. An organization's workspace has only the chat token its seat
+// gives.
 export class ChatCredentialCache {
   private cached?: Credential
   private pending?: Promise<Credential>
@@ -82,10 +85,15 @@ export class ChatCredentialCache {
   // request.
   private refused?: { error: HarnessError; until: number }
   private readonly lifetime = new AbortController()
+  // The chat token an organization's workspace was last given in this page.
+  private latest?: string
 
   constructor(
     private readonly onRateLimit: (rateLimit: RateLimit) => void,
     private readonly controlplaneURL = DEFAULT_CONTROLPLANE_URL,
+    // The organization whose workspace the access is for, or null for the
+    // account's personal workspace.
+    private readonly org: string | null = null,
   ) {}
 
   async get(
@@ -136,6 +144,21 @@ export class ChatCredentialCache {
     }
   }
 
+  // The chat access an organization's workspace keeps sending while a new
+  // one is refused for anything but its seat or its account, as at the
+  // hourly cap: the harness takes the workspace's last token, even expired,
+  // for all but model work, which the refusal then fails.
+  heldAfter(cause: unknown): string | undefined {
+    if (!this.org || !this.latest) return undefined
+    if (
+      cause instanceof HarnessError &&
+      (cause.status === SUBSCRIPTION_REQUIRED_STATUS ||
+        cause.status === FORBIDDEN_STATUS)
+    )
+      return undefined
+    return this.latest
+  }
+
   private usableAfterFailure(cause: unknown): string | undefined {
     const transient =
       cause instanceof TypeError ||
@@ -164,6 +187,7 @@ export class ChatCredentialCache {
   // access or the account's subscription changed.
   reset() {
     this.cached = undefined
+    this.latest = undefined
     this.invalidatePending()
   }
 
@@ -207,9 +231,28 @@ export class ChatCredentialCache {
   }
 
   private async mint(session: string, generation: number): Promise<Credential> {
-    let response = await this.request('/api/chat/token', session)
+    let response = await this.request(
+      this.org
+        ? `/api/chat/token?${new URLSearchParams({ [ORG_PARAM]: this.org })}`
+        : '/api/chat/token',
+      session,
+    )
     this.checkGeneration(generation)
     let kind: 'hourly' | 'free_daily' = 'hourly'
+    // A workspace whose seat is gone has no chat access: the free key is the
+    // personal workspace's.
+    if (this.org && response.status === SUBSCRIPTION_REQUIRED_STATUS) {
+      this.cached = this.latest = undefined
+      await response.body?.cancel()
+      throw new HarnessError(
+        {
+          code: ERROR_CODES.seatRequired,
+          action: ERROR_ACTIONS.stop,
+          message: 'Your seat in this organization is no longer active.',
+        },
+        response.status,
+      )
+    }
     // Only a missing subscription falls back to the free key: a capped or
     // suspended subscriber must not be downgraded around its limit.
     if (response.status === SUBSCRIPTION_REQUIRED_STATUS) {
@@ -237,6 +280,7 @@ export class ChatCredentialCache {
     )
     this.refused = undefined
     this.cached = { key: str(value.key), expiresAt, kind }
+    if (this.org) this.latest = this.cached.key
     return this.cached
   }
 
@@ -328,6 +372,7 @@ export class ChatCredentialCache {
       error.code === ERROR_CODES.quotaExhausted
     )
       this.cached = undefined
+    if (response.status === FORBIDDEN_STATUS) this.latest = undefined
     if (until > Date.now()) this.refused = { error, until }
     return error
   }

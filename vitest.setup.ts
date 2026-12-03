@@ -44,6 +44,9 @@ beforeEach(() => {
 let releaseHarness: (() => void) | undefined
 beforeEach(async () => {
   const { signIn } = await import('./tests/harness-fixture')
+  const workspaces = await import('@/services/workspaces')
+  workspaces.enterWorkspace(null)
+  workspaces.forgetWorkspaces()
   signIn({ userId: null })
   releaseHarness = (await import('@/services/harness/runtime')).resetHarnessAPI
 })

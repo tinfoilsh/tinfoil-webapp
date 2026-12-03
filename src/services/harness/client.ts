@@ -8,7 +8,12 @@ import {
 export * from '@tinfoil/chat-client/client'
 
 export class HarnessClient extends SharedHarnessClient {
-  constructor(url: string, getToken: GetToken, connect?: Connect) {
-    super(url, getToken, connect, API_BASE_URL)
+  constructor(
+    url: string,
+    getToken: GetToken,
+    connect?: Connect,
+    workspace: string | null = null,
+  ) {
+    super(url, getToken, connect, API_BASE_URL, workspace)
   }
 }

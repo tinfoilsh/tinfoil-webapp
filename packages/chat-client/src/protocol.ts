@@ -161,6 +161,13 @@ export const ERROR_CODES = {
   // Set by this client, not the harness: the harness refused a sign-in or
   // chat access the account had just renewed.
   signInUnconfirmed: 'SIGN_IN_UNCONFIRMED',
+  // The organization no longer gives the caller an active seat in the
+  // workspace a request named. Set by this client too, when the control plane
+  // refuses the workspace's chat access for it.
+  seatRequired: 'SEAT_REQUIRED',
+  // Set by this client, not the harness: the harness's session named another
+  // workspace than the one the client acts in.
+  workspaceUnconfirmed: 'WORKSPACE_UNCONFIRMED',
 } as const satisfies Record<string, ErrorCode | ClientErrorCode>
 
 // What this client does about an error it has no handling of its own for.
@@ -245,3 +252,7 @@ export const HARNESS_INSTANCE_HEADER = 'X-Tinfoil-Harness-Instance'
 // Names the last event of a run a client applied, which following the run
 // resumes after.
 export const LAST_EVENT_ID_HEADER = 'Last-Event-ID'
+
+// Names the organization workspace a signed-in caller acts in. Without it
+// the harness serves the caller's personal workspace.
+export const WORKSPACE_HEADER = 'X-Tinfoil-Workspace'

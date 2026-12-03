@@ -1,4 +1,5 @@
 import { PROMPT_CACHE_SECRET_PREFIX } from '@/constants/storage-keys'
+import { workspaceStorageKey } from '@/services/workspaces'
 import type { Turn } from './types'
 
 // The secret that scopes this browser's prompt cache at the model enclaves.
@@ -10,7 +11,7 @@ const SECRET_BYTES = 32
 const secretPattern = /^[0-9a-f]{64}$/
 
 function storageKey(userId: string | null) {
-  return `${PROMPT_CACHE_SECRET_PREFIX}:${encodeURIComponent(userId ?? 'anonymous')}`
+  return `${workspaceStorageKey(PROMPT_CACHE_SECRET_PREFIX)}:${encodeURIComponent(userId ?? 'anonymous')}`
 }
 
 export function promptCacheSecret(userId: string | null): string | undefined {

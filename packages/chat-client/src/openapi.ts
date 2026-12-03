@@ -713,7 +713,7 @@ export interface paths {
     put?: never
     /**
      * Add a document to a project, or replace one
-     * @description Reads a file's text into a document of the project, and keeps the file itself, which /v1/projects/documents/download returns. With documentId, the upload is a new version of that document: it keeps the document's id and createdAt, and takes the new file's name, type, size and text. The key, projectId and documentId come before the file.
+     * @description Reads a file's text into a document of the project, and keeps the file itself, which /v1/projects/documents/download returns. A HEIC or HEIF photo is kept as the JPEG it converts to, named with the extension .jpg. With documentId, the upload is a new version of that document: it keeps the document's id and createdAt, and takes the new file's name, type, size and text. The key, projectId and documentId come before the file.
      */
     post: operations['projectDocumentUpload']
     delete?: never
@@ -904,7 +904,7 @@ export interface paths {
     put?: never
     /**
      * Convert a file into an attachment
-     * @description Converts a file into the attachment a turn sends. For a stored chat, the client sends the content key, and the harness keeps the file as it was uploaded, which the attachment's original names. The turn that attaches it sends the original back, and its chat keeps the file while it names the attachment. Staged files become eligible for cleanup after one hour; if the original is no longer available, attach the file again. Without the key, as for a device chat or a signed-out caller, the harness keeps nothing of the file.
+     * @description Converts a file into the attachment a turn sends. For a stored chat, the client sends the content key, and the harness keeps the file as it was uploaded, which the attachment's original names. A HEIC or HEIF photo is kept as the JPEG it converts to, which the attachment names with the extension .jpg. The turn that attaches it sends the original back, and its chat keeps the file while it names the attachment. Staged files become eligible for cleanup after one hour; if the original is no longer available, attach the file again. Without the key, as for a device chat or a signed-out caller, the harness keeps nothing of the file.
      */
     post: operations['attachmentUpload']
     delete?: never
@@ -3708,7 +3708,7 @@ export interface operations {
       content: {
         'multipart/form-data': {
           file: string
-          /** @description When imageOriginals is offered and file is a converted image, the picked photo with its original filename, after file. Limited to the image group's maxBytes. */
+          /** @description When imageOriginals is offered and file is a converted image, the picked photo with its original filename, after file. Limited to the image group's maxBytes. One in HEIC or HEIF format is dropped, and file is kept in its place. */
           original?: string
           projectId: string
           /** @description The document the upload replaces. Absent for a new document. */
@@ -4003,7 +4003,7 @@ export interface operations {
       content: {
         'multipart/form-data': {
           file: string
-          /** @description When imageOriginals is offered and a signed-in, keyed upload sends a converted image, the picked photo with its original filename, after file. Limited to the image group's maxBytes. */
+          /** @description When imageOriginals is offered and a signed-in, keyed upload sends a converted image, the picked photo with its original filename, after file. Limited to the image group's maxBytes. One in HEIC or HEIF format is dropped, and file is kept in its place. */
           original?: string
           /** @description The account's content key, base64. Only for a stored chat. */
           key?: string

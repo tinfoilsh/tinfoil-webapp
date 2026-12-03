@@ -29,6 +29,20 @@ export const AUTH_ACTIVE_USER_ID = 'tinfoil-auth-active-user-id'
 export const AUTH_ACCOUNT_RESET_SIGNAL = 'tinfoil-auth-account-reset-signal'
 export const AUTH_SIGNOUT_REQUESTED_AT = 'tinfoil-auth-signout-requested-at'
 
+// --- Workspaces --------------------------------------------------------------
+// The workspace a tab works in (sessionStorage), and the one a user last
+// chose on this device, which a new tab opens in (localStorage). Each holds
+// the user and the organization, or no organization for the personal
+// workspace.
+export const WORKSPACE_SELECTED = 'tinfoil-workspace-selected'
+export const WORKSPACE_LAST_USED = 'tinfoil-workspace-last-used'
+// localStorage: the organization workspaces this device keeps data of, which
+// signing out clears.
+export const WORKSPACE_DEVICE_ORGS = 'tinfoil-workspace-device-orgs'
+// sessionStorage: the organization whose seat a tab lost, told once the tab
+// reopens in the personal workspace.
+export const WORKSPACE_SEAT_LOST = 'tinfoil-workspace-seat-lost'
+
 // --- localStorage: Sidebar cache --------------------------------------------
 export const CLOUD_CHAT_LIST_CACHE_PREFIX = 'tinfoil-cloud-chat-list-v1'
 

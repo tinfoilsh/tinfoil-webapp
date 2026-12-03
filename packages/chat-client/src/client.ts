@@ -4,6 +4,7 @@ import {
   type VerificationAttempt,
   type VerificationReport,
 } from 'tinfoil'
+import { settleWithAbortSignal } from './abort-signal'
 import { AnonymousCredentialCache } from './anonymous-credential'
 import { ChatCredentialCache } from './chat-credential'
 import { DEFAULT_CONTROLPLANE_URL } from './config'
@@ -21,6 +22,7 @@ import {
   unconfirmed,
   unsealedRefusal,
   unverified,
+  WORKSPACE_HEADER,
   type HarnessRoute,
   type RunRoute,
 } from './protocol'
@@ -30,6 +32,7 @@ import type {
   Frame,
   HarnessErrorBody,
   RateLimit,
+  Session,
   Turn,
 } from './types'
 
@@ -147,6 +150,13 @@ export class HarnessClient {
   // Told the quota the control plane reports as this account's chat access
   // is minted or refused.
   onRateLimit?: (rateLimit: RateLimit) => void
+  // Told when the organization no longer gives the user a seat in the
+  // workspace this client acts in.
+  onSeatLost?: () => void
+  // Settles once the chat service's session names the organization workspace
+  // this client acts in, which its other requests wait for: a service that
+  // did not know the workspace would serve the personal one.
+  private confirmation?: Promise<void>
   // The instance holding each chat's latest run, by chat, which requests
   // about the chat's runs are routed to.
   private readonly instances = new Map<string, string>()
@@ -177,12 +187,16 @@ export class HarnessClient {
         signal,
         onVerificationAttempt,
       }),
-    controlplaneURL = DEFAULT_CONTROLPLANE_URL,
+    private readonly controlplaneURL = DEFAULT_CONTROLPLANE_URL,
+    // The organization whose workspace the requests act in, or null for the
+    // account's personal workspace.
+    readonly workspace: string | null = null,
   ) {
     this.anonymous = new AnonymousCredentialCache(controlplaneURL)
     this.chat = new ChatCredentialCache(
       (limit) => this.onRateLimit?.(limit),
       controlplaneURL,
+      workspace,
     )
     const parsed = new URL(url)
     if (
@@ -239,6 +253,20 @@ export class HarnessClient {
     return (await this.attested()).verification
   }
 
+  // A client of the same chat service acting in another of the account's
+  // workspaces, as to read that workspace's key registry. It shares this
+  // client's verified connection, which is the enclave's, not a
+  // workspace's. The caller disposes of it.
+  forWorkspace(workspace: string | null): HarnessClient {
+    return new HarnessClient(
+      this.origin,
+      this.getToken,
+      () => this.connection(),
+      this.controlplaneURL,
+      workspace,
+    )
+  }
+
   // Tells the watcher the outcome of every later attempt to verify the chat
   // service's enclave, as when a request verifies it again and it fails.
   // Returns a function that stops telling it.
@@ -254,7 +282,58 @@ export class HarnessClient {
   async renewCredential(signal?: AbortSignal) {
     const token = await this.getToken()
     if (!token) return
-    await this.chat.renew(token, signal)
+    await this.chat.renew(token, signal).catch((cause) => {
+      this.noticeSeatLoss(cause)
+      throw cause
+    })
+  }
+
+  private noticeSeatLoss(cause: unknown) {
+    if (
+      this.workspace &&
+      cause instanceof HarnessError &&
+      cause.code === ERROR_CODES.seatRequired
+    )
+      this.onSeatLost?.()
+  }
+
+  private confirmWorkspace(): Promise<void> {
+    if (!this.confirmation) {
+      const confirmation = this.post(
+        ROUTES.session,
+        {},
+        this.lifetime.signal,
+      ).then(() => {})
+      this.confirmation = confirmation
+      confirmation.catch(() => {
+        if (this.confirmation === confirmation) this.confirmation = undefined
+      })
+    }
+    return this.confirmation
+  }
+
+  // Confirms the session the chat service answered serves this client's
+  // workspace: its organization's, or for the personal workspace none. In
+  // an organization's workspace, one that names another fails every later
+  // request.
+  private confirm(session: Session) {
+    const org = session?.user?.org ?? null
+    if (org === this.workspace) {
+      if (this.workspace) this.confirmation = Promise.resolve()
+      return
+    }
+    const refusal = new HarnessError({
+      code: ERROR_CODES.workspaceUnconfirmed,
+      action: ERROR_ACTIONS.stop,
+      message: this.workspace
+        ? "The chat service did not open your organization's workspace."
+        : 'The chat service did not open your personal workspace.',
+    })
+    if (this.workspace) {
+      this.confirmation = Promise.reject(refusal)
+      this.confirmation.catch(() => {})
+    }
+    throw refusal
   }
 
   private async request(
@@ -274,10 +353,22 @@ export class HarnessClient {
       })
     }
     signal?.throwIfAborted()
+    if (this.workspace && path !== ROUTES.session)
+      await settleWithAbortSignal(this.confirmWorkspace(), signal)
     const { secure } = await this.attested()
     signal.throwIfAborted()
     let token = await this.getToken()
     const anonymous = !token
+    // An organization's workspace serves only its signed-in member.
+    if (anonymous && this.workspace)
+      throw new HarnessError(
+        {
+          code: ERROR_CODES.unauthenticated,
+          action: ERROR_ACTIONS.reauthenticate,
+          message: 'Sign in again to continue.',
+        },
+        401,
+      )
     if (anonymous) {
       token =
         (threadId && RUN_ROUTES.has(path) && this.runKeys.get(threadId)) ||
@@ -298,11 +389,18 @@ export class HarnessClient {
       } catch (cause) {
         if (signal?.aborted) throw cause
         refusal = cause
+        credential = this.chat.heldAfter(cause)
       }
     }
     if (!anonymous) await mint()
     for (let attempt = 0; attempt < 2; attempt++) {
       signal?.throwIfAborted()
+      // A request in an organization's workspace is not sent without the
+      // workspace's chat access.
+      if (this.workspace && !credential) {
+        this.noticeSeatLoss(refusal)
+        throw refusal
+      }
       const headers = new Headers()
       if (typeof navigator !== 'undefined') {
         const locales = navigator.languages?.length
@@ -314,6 +412,7 @@ export class HarnessClient {
         headers.set('Content-Type', 'application/json')
       if (token) headers.set('Authorization', `Bearer ${token}`)
       if (credential) headers.set(INFERENCE_KEY_HEADER, credential)
+      if (this.workspace) headers.set(WORKSPACE_HEADER, this.workspace)
       if (instance) headers.set(HARNESS_INSTANCE_HEADER, instance)
       if (lastEventId !== undefined)
         headers.set(LAST_EVENT_ID_HEADER, String(lastEventId))
@@ -354,6 +453,8 @@ export class HarnessClient {
           ...(value.error as HarnessErrorBody),
           action: actionOf(value.error.action),
         }
+      if (detail.code === ERROR_CODES.seatRequired && this.workspace)
+        this.onSeatLost?.()
       const needsCredential = detail.code === ERROR_CODES.credentialRequired
       if (
         detail.action === ERROR_ACTIONS.reauthenticate &&
@@ -370,7 +471,7 @@ export class HarnessClient {
           // Access the harness refused is minted again; a refusal the
           // control plane gave is kept until it says to retry.
           if (token) {
-            if (credential && needsCredential) this.chat.reset()
+            if (credential && needsCredential && !refusal) this.chat.reset()
             await mint()
           }
         }
@@ -413,7 +514,9 @@ export class HarnessClient {
         threadId: threadOf(input),
       })
       try {
-        return (await response.json()) as T
+        const result = (await response.json()) as T
+        if (path === ROUTES.session) this.confirm(result as Session)
+        return result
       } catch (cause) {
         // An answer that is not JSON is not one the protocol allows. One that
         // stopped arriving is a lost connection, and fails as it is.
@@ -516,6 +619,12 @@ export class HarnessClient {
     for await (const frame of readEvents(response.body)) {
       if (frame.event.type === 'RUN_STARTED')
         this.instances.set(frame.event.threadId, frame.event.instance)
+      if (
+        frame.event.type === 'RUN_ERROR' &&
+        frame.event.code === ERROR_CODES.seatRequired &&
+        this.workspace
+      )
+        this.onSeatLost?.()
       yield frame
     }
   }
