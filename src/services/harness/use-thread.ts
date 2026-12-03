@@ -640,7 +640,10 @@ export function useThread(
   // itself is kept apart, to show and download. The harness keeps the file a
   // stored chat attaches as it was uploaded, which the unlocked content key
   // lets it, and the descriptor names where.
-  async function upload(file: File): Promise<AttachmentDescriptor> {
+  async function upload(
+    file: File,
+    signal?: AbortSignal,
+  ): Promise<AttachmentDescriptor> {
     if (
       cloud &&
       !onDevice(open.get()) &&
@@ -661,7 +664,7 @@ export function useThread(
         !uploadsAsImage(file, session?.composer.attachments))
     const { attachment } = await api.upload<{
       attachment: AttachmentDescriptor
-    }>(ROUTES.attachmentUpload, file, {}, { keyless: !keepsOriginal })
+    }>(ROUTES.attachmentUpload, file, {}, { keyless: !keepsOriginal, signal })
     if (attachment.kind === 'image')
       attachments.originals.set(attachment.id, {
         base64: uint8ArrayToBase64(new Uint8Array(await file.arrayBuffer())),
