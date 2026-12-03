@@ -687,6 +687,18 @@ function createStore(
       if (deleted) deletedChatsTracker.markAsDeleted(id)
       else deletedChatsTracker.removeDeletion(id)
   }
+  // Deletes one chat, marked deleted first so a run that ends after it
+  // cannot write it back. Callers serialize it with the chat's other writes.
+  const remove = async (id: string) => {
+    markDeleted([id], true)
+    try {
+      await backend.remove(id)
+    } catch (error) {
+      markDeleted([id], false)
+      throw error
+    }
+    unreadable.delete(id)
+  }
   // Rows the previous client wrote are listed as they are and rewritten as
   // threads one at a time in the background; a chat opened first is
   // rewritten at once. A row the harness refuses, or this device cannot
@@ -852,14 +864,7 @@ function createStore(
     },
     delete(id) {
       return serialize(id, async () => {
-        markDeleted([id], true)
-        try {
-          await backend.remove(id)
-        } catch (error) {
-          markDeleted([id], false)
-          throw error
-        }
-        unreadable.delete(id)
+        await remove(id)
         emit({ reason: 'delete', ids: [id] })
       })
     },
@@ -889,14 +894,7 @@ function createStore(
         for (const id of await backend.ids()) {
           if (favorites.has(id)) continue
           await serialize(id, async () => {
-            markDeleted([id], true)
-            try {
-              await backend.remove(id)
-            } catch (error) {
-              markDeleted([id], false)
-              throw error
-            }
-            unreadable.delete(id)
+            await remove(id)
             deleted.push(id)
           })
         }
