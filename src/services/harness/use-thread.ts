@@ -16,6 +16,7 @@ import { logError } from '@/utils/error-handling'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { chatActions } from './chat-actions'
 import { useChatList } from './chat-list'
+import { useChatOrder } from './chat-order'
 import { chatTurns } from './chat-turns'
 import { uploadsAsImage } from './composer'
 import { deviceThreads, storeCutOff, storeRun } from './device-threads'
@@ -60,6 +61,7 @@ import {
   compactedView,
   compactionViews,
   lastActive,
+  listedTime,
   messageView,
   queuedAttachmentViews,
   shownMessages,
@@ -189,11 +191,13 @@ export function useThread(
     () => localThreadStore(api.userId ? 'device' : 'tab'),
     [api.userId],
   )
+  const { order } = useChatOrder()
   const list = useChatList({
     api,
     cloud,
     keyReady,
     projectId,
+    order,
     device,
     revision: chatRevision,
   })
@@ -863,10 +867,12 @@ export function useThread(
         pendingSave: unsaved === id,
         projectId: isLocalChat ? undefined : (projectId ?? undefined),
       })
+    const listedAt = listedTime(order)
     return listed
       .map((chat) => recent(liveRun(chat)))
-      .sort((a, b) => lastActive(b) - lastActive(a))
+      .sort((a, b) => listedAt(b) - listedAt(a))
   }, [
+    order,
     listsCloud,
     cloudListed,
     pinnedListed,

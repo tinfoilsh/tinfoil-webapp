@@ -137,6 +137,41 @@ describe('device store', () => {
     expect(await store.get('cloud-copy')).toBeNull()
   })
 
+  it('lists chats newest created first when asked, placing one stored without its creation time by its activity', async () => {
+    const message = (createdAt: string) => ({
+      id: `message-${createdAt}`,
+      role: 'user' as const,
+      createdAt,
+      content: 'hi',
+    })
+    await store.update(CHAT_ID, () =>
+      thread({
+        createdAt: '2026-05-01T10:00:00Z',
+        messages: [message('2026-05-05T10:00:00Z')],
+      }),
+    )
+    await store.update(OTHER_ID, () =>
+      storedThread(OTHER_ID, { createdAt: '2026-05-03T10:00:00Z' }),
+    )
+    await store.update('undated', () =>
+      storedThread('undated', {
+        createdAt: undefined,
+        messages: [message('2026-05-02T10:00:00Z')],
+      }),
+    )
+
+    expect((await store.list()).map(({ id }) => id)).toEqual([
+      CHAT_ID,
+      OTHER_ID,
+      'undated',
+    ])
+    expect((await store.list('created')).map(({ id }) => id)).toEqual([
+      OTHER_ID,
+      'undated',
+      CHAT_ID,
+    ])
+  })
+
   describe('with chats the previous client stored', () => {
     const legacyRow = (id: string, title: string) => ({
       id,

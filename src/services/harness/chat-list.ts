@@ -7,12 +7,13 @@ import {
   removeCachedChat,
   writeChatListCache,
 } from './chat-list-cache'
+import { DEFAULT_CHAT_ORDER } from './chat-order'
 import type { LocalThreadStore } from './local-threads'
 import { ROUTES } from './protocol'
 import type { HarnessAPI } from './runtime'
 import { createStore, useStore, type Store } from './store'
 import type { ListEdits, ThreadPatch } from './thread-store'
-import type { ThreadSummary } from './types'
+import type { ThreadSort, ThreadSummary } from './types'
 
 // Chats listed per request; more load with the cursor the last page ends at.
 const PAGE_SIZE = 100
@@ -110,6 +111,7 @@ export function useChatList({
   cloud,
   keyReady,
   projectId,
+  order,
   device,
   revision,
 }: {
@@ -117,12 +119,22 @@ export function useChatList({
   cloud: boolean
   keyReady: boolean
   projectId?: string | null
+  order: ThreadSort
   device: LocalThreadStore
   revision?: string
 }) {
   const [lists] = useState(() => {
-    const cached = cloud ? readChatListCache(api.userId, projectId) : undefined
-    const scope = { projectId: projectId ?? null, restored: cloud }
+    // Only the default order's lists are cached, so a list cached in one
+    // order never shows in the other.
+    const readCache = (
+      projectId: string | null | undefined,
+      order: ThreadSort,
+    ) =>
+      order === DEFAULT_CHAT_ORDER
+        ? readChatListCache(api.userId, projectId)
+        : undefined
+    const cached = cloud ? readCache(projectId, order) : undefined
+    const scope = { projectId: projectId ?? null, order, restored: cloud }
     // The changes the user made that their stores have not answered, in
     // the order they were made. Every list shows them over what it read.
     const pending = new Set<PendingChange>()
@@ -168,7 +180,13 @@ export function useChatList({
     // Counts listings of the chats this device keeps; the latest applies.
     const deviceListing = { version: 0 }
     const persist = () => {
-      if (!api.cloud || api.lifetime.signal.aborted || !scope.restored) return
+      if (
+        !api.cloud ||
+        api.lifetime.signal.aborted ||
+        !scope.restored ||
+        scope.order !== DEFAULT_CHAT_ORDER
+      )
+        return
       writeChatListCache(api.userId, scope.projectId, {
         threads: cloudThreads.get(),
         pinned: pinnedThreads.get(),
@@ -217,14 +235,16 @@ export function useChatList({
       listing,
       deviceListing,
       persist,
-      restore(projectId: string | null | undefined) {
+      restore(projectId: string | null | undefined, order: ThreadSort) {
         const next = projectId ?? null
-        if (scope.restored && scope.projectId === next) return
+        if (scope.restored && scope.projectId === next && scope.order === order)
+          return
         listing.version++
         scope.projectId = next
+        scope.order = order
         scope.restored = true
         loadState.set({ projectId: next, loaded: false, error: null })
-        const cached = readChatListCache(api.userId, next)
+        const cached = readCache(next, order)
         cloudThreads.set(cached?.threads ?? [])
         pinnedThreads.set(cached?.pinned ?? [])
         cursor.set(null)
@@ -315,8 +335,11 @@ export function useChatList({
   const refresh = useCallback(
     async (next?: string) => {
       if (!cloud) return
-      lists.restore(projectId)
+      lists.restore(projectId, order)
       if (!keyReady) return
+      // A cursor continues only the listing it ended, in the order and
+      // scope it was listed in.
+      if (next && next !== lists.cursor.get()) return
       const version = next ? lists.listing.version : ++lists.listing.version
       if (lists.loadState.get().error) {
         lists.loadState.set({
@@ -335,6 +358,7 @@ export function useChatList({
             cursor: result.nextCursor ?? undefined,
             projectId,
             limit: PAGE_SIZE,
+            ...(order === DEFAULT_CHAT_ORDER ? {} : { sort: order }),
           })
           if (page.pinned) result.pinned = page.pinned
           result.threads.push(
@@ -388,7 +412,7 @@ export function useChatList({
         throw cause
       }
     },
-    [api, cloud, keyReady, projectId, lists],
+    [api, cloud, keyReady, projectId, order, lists],
   )
   // Reads the list again. A failure shows in the list, which offers a retry.
   const reload = useCallback(
@@ -411,7 +435,7 @@ export function useChatList({
   const loadDevice = useCallback(() => {
     const request = ++lists.deviceListing.version
     void device
-      .list()
+      .list(order)
       .then((list) => {
         if (request !== lists.deviceListing.version) return
         lists.deviceThreads.set(list)
@@ -425,7 +449,7 @@ export function useChatList({
         if (request === lists.deviceListing.version)
           lists.deviceFailure.set(DEVICE_LIST_FAILED)
       })
-  }, [device, lists])
+  }, [device, lists, order])
   useEffect(() => {
     loadDevice()
     return chatEvents.on(loadDevice)

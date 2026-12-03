@@ -33,9 +33,10 @@ import {
   UI_SIDEBAR_FAVORITES_EXPANDED,
 } from '@/constants/storage-keys'
 import { toast } from '@/hooks/use-toast'
+import { useChatOrder } from '@/services/harness/chat-order'
 import { acceptOf } from '@/services/harness/composer'
 import { useHarness } from '@/services/harness/provider'
-import { lastActive } from '@/services/harness/view-model'
+import { listedTime } from '@/services/harness/view-model'
 import type { Project, ProjectDocument } from '@/types/project'
 import { logError } from '@/utils/error-handling'
 import { formatFileSize } from '@/utils/format-file-size'
@@ -254,6 +255,7 @@ export const ProjectSidebar = memo(function ProjectSidebar({
 }: ProjectSidebarProps) {
   const { isSignedIn } = useAuth()
   const { cloud: cloudSyncEnabled, keyLocked, keyReady, session } = useHarness()
+  const { order: chatOrder } = useChatOrder()
   const {
     draggingChatId,
     draggingChatSource,
@@ -618,9 +620,11 @@ export const ProjectSidebar = memo(function ProjectSidebar({
     : false
 
   // Convert chatsProp to ChatItemData format and sort by latest activity.
+  // In the created order, each chat is placed by when it was created.
+  const listedAt = listedTime(chatOrder)
   const projectChats: ChatItemData[] = (chatsProp || [])
     .filter((c) => !c.isBlankChat)
-    .sort((a, b) => lastActive(b) - lastActive(a))
+    .sort((a, b) => listedAt(b) - listedAt(a))
     .map((c) => ({
       id: c.id,
       title: c.title,

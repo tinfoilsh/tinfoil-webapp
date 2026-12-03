@@ -72,6 +72,12 @@ export type Message = Omit<Schemas['MessageView'], 'attachments'> & {
 
 export type ThreadSummary = Schemas['ThreadSummary']
 
+// The orders the harness lists the stored chats in, newest first: by each
+// chat's latest activity, or by when each was created.
+export type ThreadSort = NonNullable<
+  operations['list']['requestBody']['content']['application/json']['sort']
+>
+
 // A chat as this client shows it. One kept on this device has no revision.
 export type Thread = Omit<Schemas['ThreadWindow'], 'messages' | 'revision'> & {
   messages: Message[]
