@@ -2,15 +2,7 @@ import { LOCK_FRAMES } from '@/components/onboarding/lock-frames'
 import { LogoLoading } from '@/components/ui/logo-loading'
 import { act, cleanup, render } from '@testing-library/react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 const OPEN = LOCK_FRAMES[0]
 const CLOSED = LOCK_FRAMES[LOCK_FRAMES.length - 1]
@@ -23,22 +15,6 @@ const matchMedia = window.matchMedia.bind(window)
 let reducedMotion = false
 
 Object.defineProperty(media, 'matches', { get: () => reducedMotion })
-
-// Framer Motion hands opacity and transform to the Web Animations API where
-// elements have one, which leaves inline styles unchanged until an animation
-// ends. Without it, Framer Motion steps them frame by frame, which these tests
-// read as the animation goes.
-const elementAnimate = Object.getOwnPropertyDescriptor(
-  Element.prototype,
-  'animate',
-)
-beforeAll(() => {
-  delete (Element.prototype as Partial<Element>).animate
-})
-afterAll(() => {
-  if (elementAnimate)
-    Object.defineProperty(Element.prototype, 'animate', elementAnimate)
-})
 
 beforeEach(() => {
   reducedMotion = false
