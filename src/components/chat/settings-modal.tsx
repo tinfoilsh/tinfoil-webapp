@@ -93,7 +93,6 @@ import {
   TfPersonKey,
   TfSignIn,
   TfSunLightMode,
-  TfTrash,
 } from '@tinfoilsh/tinfoil-icons'
 import {
   TfAdjustmentToggleAnimated,
@@ -124,6 +123,7 @@ import {
   CloudSyncHealthCard,
   CloudSyncStatusLine,
 } from './cloud-sync-health-card'
+import { ConfirmInPlaceButton } from './confirm-in-place-button'
 import { CONSTANTS } from './constants'
 import { normalizeChatFont, type ChatFont } from './hooks/use-chat-font'
 import {
@@ -150,8 +150,6 @@ type PersonalizationDetails = Omit<
 
 const CHARS = '0123456789ABCDEF!@#$%^&*()_+<>?/'
 
-const DELETE_ALL_CHATS_CONFIRM_PHRASE = 'delete all chats'
-const DELETE_ALL_PROJECTS_CONFIRM_PHRASE = 'delete all projects'
 const ZIP_MIME_TYPE = 'application/zip'
 const MAX_LISTED_IMPORT_WARNINGS = 3
 // The part of a file's share of the progress bar that its cloud job fills
@@ -1030,15 +1028,8 @@ export function SettingsModal({
   } | null>(null)
 
   // Danger zone state
-  const [showDeleteAllChatsConfirm, setShowDeleteAllChatsConfirm] =
-    useState(false)
   const [isDeletingAllChats, setIsDeletingAllChats] = useState(false)
-  const [deleteAllChatsConfirmText, setDeleteAllChatsConfirmText] = useState('')
-  const [showDeleteAllProjectsConfirm, setShowDeleteAllProjectsConfirm] =
-    useState(false)
   const [isDeletingAllProjects, setIsDeletingAllProjects] = useState(false)
-  const [deleteAllProjectsConfirmText, setDeleteAllProjectsConfirmText] =
-    useState('')
 
   // Available personality traits
   const availableTraits = [
@@ -1814,18 +1805,11 @@ export function SettingsModal({
   }
 
   const handleDeleteAllChats = async () => {
-    if (
-      deleteAllChatsConfirmText.trim().toLowerCase() !==
-      DELETE_ALL_CHATS_CONFIRM_PHRASE
-    )
-      return
     setIsDeletingAllChats(true)
     try {
       const { cloudDeletionCompleted } = await onDeleteAllChats()
       onAllChatsDeleted?.()
       await refreshChatsAfter('handleDeleteAllChats')
-      setShowDeleteAllChatsConfirm(false)
-      setDeleteAllChatsConfirmText('')
       toast(
         cloudSyncEnabled || !isSignedIn
           ? {
@@ -1856,19 +1840,12 @@ export function SettingsModal({
   }
 
   const handleDeleteAllProjects = async () => {
-    if (
-      deleteAllProjectsConfirmText.trim().toLowerCase() !==
-      DELETE_ALL_PROJECTS_CONFIRM_PHRASE
-    )
-      return
     setIsDeletingAllProjects(true)
     try {
       const { deleted } = await deleteAllProjects(api)
       onAllProjectsDeleted?.()
       await refreshProjects()
       await refreshChatsAfter('handleDeleteAllProjects')
-      setShowDeleteAllProjectsConfirm(false)
-      setDeleteAllProjectsConfirmText('')
       toast({
         title: 'All projects deleted',
         description: `Deleted ${deleted} ${deleted === 1 ? 'project' : 'projects'}.`,
@@ -1945,10 +1922,6 @@ export function SettingsModal({
     if (!isOpen) {
       setIsQRCodeExpanded(false)
       setShowSignOutConfirm(false)
-      setShowDeleteAllChatsConfirm(false)
-      setDeleteAllChatsConfirmText('')
-      setShowDeleteAllProjectsConfirm(false)
-      setDeleteAllProjectsConfirmText('')
       setProjectExportResult(null)
     }
   }, [isOpen])
@@ -3601,103 +3574,15 @@ ${encryptionKey.replace('key_', '')}
                                     : 'Permanently delete every chat from this device. This cannot be undone.'}
                               </div>
                             </div>
-                            {!showDeleteAllChatsConfirm && (
-                              <button
-                                onClick={() =>
-                                  setShowDeleteAllChatsConfirm(true)
-                                }
-                                className={cn(
-                                  'flex w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border px-3 py-2 text-sm font-medium transition-colors sm:w-52',
-                                  isDarkMode
-                                    ? 'border-red-500/40 bg-red-950/30 text-red-400 hover:bg-red-950/50'
-                                    : 'border-red-300 bg-white text-red-600 hover:bg-red-100',
-                                )}
-                              >
-                                <TfTrash
-                                  className="h-4 w-4 shrink-0"
-                                  aria-hidden="true"
-                                />
-                                Delete all saved chats
-                              </button>
-                            )}
+                            <ConfirmInPlaceButton
+                              label="Delete all saved chats"
+                              confirmLabel="Click again to delete"
+                              pendingLabel="Deleting…"
+                              isPending={isDeletingAllChats}
+                              isDarkMode={isDarkMode}
+                              onConfirm={() => void handleDeleteAllChats()}
+                            />
                           </div>
-                          {showDeleteAllChatsConfirm && (
-                            <div className="space-y-2">
-                              <label className="block">
-                                <span className="font-aeonik-fono text-xs text-content-muted">
-                                  Type{' '}
-                                  <code className="font-mono text-content-primary">
-                                    {DELETE_ALL_CHATS_CONFIRM_PHRASE}
-                                  </code>{' '}
-                                  to confirm.
-                                </span>
-                                <input
-                                  type="text"
-                                  autoComplete="off"
-                                  autoCorrect="off"
-                                  autoCapitalize="off"
-                                  spellCheck={false}
-                                  value={deleteAllChatsConfirmText}
-                                  onChange={(e) =>
-                                    setDeleteAllChatsConfirmText(e.target.value)
-                                  }
-                                  disabled={isDeletingAllChats}
-                                  placeholder={DELETE_ALL_CHATS_CONFIRM_PHRASE}
-                                  className={cn(
-                                    'mt-1 w-full rounded-md border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500 disabled:opacity-60',
-                                    isDarkMode
-                                      ? 'border-border-strong bg-surface-chat text-content-secondary placeholder:text-content-muted'
-                                      : 'border-border-subtle bg-white text-content-primary placeholder:text-content-muted',
-                                  )}
-                                />
-                              </label>
-                              <div className="flex flex-col gap-2 sm:flex-row">
-                                <button
-                                  onClick={handleDeleteAllChats}
-                                  disabled={
-                                    isDeletingAllChats ||
-                                    deleteAllChatsConfirmText
-                                      .trim()
-                                      .toLowerCase() !==
-                                      DELETE_ALL_CHATS_CONFIRM_PHRASE
-                                  }
-                                  className={cn(
-                                    'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors',
-                                    isDarkMode
-                                      ? 'bg-red-600 text-white hover:bg-red-500 disabled:bg-red-900 disabled:text-red-300'
-                                      : 'bg-red-600 text-white hover:bg-red-700 disabled:bg-red-300 disabled:text-white/70',
-                                  )}
-                                >
-                                  {isDeletingAllChats && (
-                                    <PiSpinner
-                                      className="h-4 w-4 animate-spin"
-                                      aria-hidden="true"
-                                    />
-                                  )}
-                                  <span>
-                                    {isDeletingAllChats
-                                      ? 'Requesting…'
-                                      : 'Yes, delete all my chats'}
-                                  </span>
-                                </button>
-                                <button
-                                  onClick={() => {
-                                    setShowDeleteAllChatsConfirm(false)
-                                    setDeleteAllChatsConfirmText('')
-                                  }}
-                                  disabled={isDeletingAllChats}
-                                  className={cn(
-                                    'flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors',
-                                    isDarkMode
-                                      ? 'border-border-strong bg-surface-chat text-content-secondary hover:bg-surface-chat/80'
-                                      : 'border-border-subtle bg-white text-content-primary hover:bg-surface-chat',
-                                  )}
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            </div>
-                          )}
                         </div>
                       </div>
 
@@ -3709,119 +3594,25 @@ ${encryptionKey.replace('key_', '')}
                             isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
                           )}
                         >
-                          <div className="space-y-3">
-                            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-                              <div>
-                                <div className="font-aeonik text-sm font-medium text-content-primary">
-                                  Delete all projects
-                                </div>
-                                <div className="font-aeonik-fono text-xs text-content-muted">
-                                  Permanently delete every project and its
-                                  documents. Chats inside projects will be
-                                  detached but kept. This cannot be undone.
-                                </div>
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+                            <div>
+                              <div className="font-aeonik text-sm font-medium text-content-primary">
+                                Delete all projects
                               </div>
-                              {!showDeleteAllProjectsConfirm && (
-                                <button
-                                  onClick={() =>
-                                    setShowDeleteAllProjectsConfirm(true)
-                                  }
-                                  className={cn(
-                                    'flex w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border px-3 py-2 text-sm font-medium transition-colors sm:w-52',
-                                    isDarkMode
-                                      ? 'border-red-500/40 bg-red-950/30 text-red-400 hover:bg-red-950/50'
-                                      : 'border-red-300 bg-white text-red-600 hover:bg-red-100',
-                                  )}
-                                >
-                                  <TfTrash
-                                    className="h-4 w-4 shrink-0"
-                                    aria-hidden="true"
-                                  />
-                                  Delete all projects
-                                </button>
-                              )}
+                              <div className="font-aeonik-fono text-xs text-content-muted">
+                                Permanently delete every project and its
+                                documents. Chats inside projects will be
+                                detached but kept. This cannot be undone.
+                              </div>
                             </div>
-                            {showDeleteAllProjectsConfirm && (
-                              <div className="space-y-2">
-                                <label className="block">
-                                  <span className="font-aeonik-fono text-xs text-content-muted">
-                                    Type{' '}
-                                    <code className="font-mono text-content-primary">
-                                      {DELETE_ALL_PROJECTS_CONFIRM_PHRASE}
-                                    </code>{' '}
-                                    to confirm.
-                                  </span>
-                                  <input
-                                    type="text"
-                                    autoComplete="off"
-                                    autoCorrect="off"
-                                    autoCapitalize="off"
-                                    spellCheck={false}
-                                    value={deleteAllProjectsConfirmText}
-                                    onChange={(e) =>
-                                      setDeleteAllProjectsConfirmText(
-                                        e.target.value,
-                                      )
-                                    }
-                                    disabled={isDeletingAllProjects}
-                                    placeholder={
-                                      DELETE_ALL_PROJECTS_CONFIRM_PHRASE
-                                    }
-                                    className={cn(
-                                      'mt-1 w-full rounded-md border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500 disabled:opacity-60',
-                                      isDarkMode
-                                        ? 'border-border-strong bg-surface-chat text-content-secondary placeholder:text-content-muted'
-                                        : 'border-border-subtle bg-white text-content-primary placeholder:text-content-muted',
-                                    )}
-                                  />
-                                </label>
-                                <div className="flex flex-col gap-2 sm:flex-row">
-                                  <button
-                                    onClick={handleDeleteAllProjects}
-                                    disabled={
-                                      isDeletingAllProjects ||
-                                      deleteAllProjectsConfirmText
-                                        .trim()
-                                        .toLowerCase() !==
-                                        DELETE_ALL_PROJECTS_CONFIRM_PHRASE
-                                    }
-                                    className={cn(
-                                      'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors',
-                                      isDarkMode
-                                        ? 'bg-red-600 text-white hover:bg-red-500 disabled:bg-red-900 disabled:text-red-300'
-                                        : 'bg-red-600 text-white hover:bg-red-700 disabled:bg-red-300 disabled:text-white/70',
-                                    )}
-                                  >
-                                    {isDeletingAllProjects && (
-                                      <PiSpinner
-                                        className="h-4 w-4 animate-spin"
-                                        aria-hidden="true"
-                                      />
-                                    )}
-                                    <span>
-                                      {isDeletingAllProjects
-                                        ? 'Requesting…'
-                                        : 'Yes, delete all my projects'}
-                                    </span>
-                                  </button>
-                                  <button
-                                    onClick={() => {
-                                      setShowDeleteAllProjectsConfirm(false)
-                                      setDeleteAllProjectsConfirmText('')
-                                    }}
-                                    disabled={isDeletingAllProjects}
-                                    className={cn(
-                                      'flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors',
-                                      isDarkMode
-                                        ? 'border-border-strong bg-surface-chat text-content-secondary hover:bg-surface-chat/80'
-                                        : 'border-border-subtle bg-white text-content-primary hover:bg-surface-chat',
-                                    )}
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
-                              </div>
-                            )}
+                            <ConfirmInPlaceButton
+                              label="Delete all projects"
+                              confirmLabel="Click again to delete"
+                              pendingLabel="Deleting…"
+                              isPending={isDeletingAllProjects}
+                              isDarkMode={isDarkMode}
+                              onConfirm={() => void handleDeleteAllProjects()}
+                            />
                           </div>
                         </div>
                       )}

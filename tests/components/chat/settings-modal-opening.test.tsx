@@ -490,11 +490,8 @@ describe('settings opening', () => {
       fireEvent.click(
         screen.getByRole('button', { name: 'Delete all saved chats' }),
       )
-      fireEvent.change(screen.getByPlaceholderText('delete all chats'), {
-        target: { value: 'delete all chats' },
-      })
       fireEvent.click(
-        screen.getByRole('button', { name: 'Yes, delete all my chats' }),
+        screen.getByRole('button', { name: 'Click again to delete' }),
       )
 
       await waitFor(() => expect(onAllChatsDeleted).toHaveBeenCalledOnce())

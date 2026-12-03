@@ -581,11 +581,8 @@ describe('deleting all projects from the Data tab', () => {
       fireEvent.click(
         screen.getByRole('button', { name: 'Delete all projects' }),
       )
-      fireEvent.change(screen.getByPlaceholderText('delete all projects'), {
-        target: { value: 'delete all projects' },
-      })
       fireEvent.click(
-        screen.getByRole('button', { name: 'Yes, delete all my projects' }),
+        screen.getByRole('button', { name: 'Click again to delete' }),
       )
 
       await waitFor(() =>
@@ -601,6 +598,27 @@ describe('deleting all projects from the Data tab', () => {
       ).toEqual([{ key: KEY }])
     },
   )
+})
+
+describe('deleting all chats from the Data tab', () => {
+  it('confirms nothing with the second click of a double-click', async () => {
+    connect()
+    const onDeleteAllChats = vi.fn(async () => ({
+      cloudDeletionCompleted: false,
+    }))
+    renderData({ onDeleteAllChats })
+    const button = screen.getByRole('button', {
+      name: 'Delete all saved chats',
+    })
+
+    fireEvent.click(button, { detail: 1 })
+    fireEvent.click(button, { detail: 2 })
+    expect(onDeleteAllChats).not.toHaveBeenCalled()
+    expect(button).toHaveAccessibleName('Click again to delete')
+    fireEvent.click(button, { detail: 1 })
+
+    await waitFor(() => expect(onDeleteAllChats).toHaveBeenCalledOnce())
+  })
 })
 
 // Picks files in a source's import panel, as its file picker would.
@@ -1162,11 +1180,8 @@ describe('a chat list that fails to reload after an action', () => {
     fireEvent.click(
       screen.getByRole('button', { name: 'Delete all saved chats' }),
     )
-    fireEvent.change(screen.getByPlaceholderText('delete all chats'), {
-      target: { value: 'delete all chats' },
-    })
     fireEvent.click(
-      screen.getByRole('button', { name: 'Yes, delete all my chats' }),
+      screen.getByRole('button', { name: 'Click again to delete' }),
     )
 
     await waitFor(() => expect(page.toast).toHaveBeenCalled())
@@ -1190,11 +1205,8 @@ describe('a chat list that fails to reload after an action', () => {
     renderData({ isPremium: true, onChatsUpdated })
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete all projects' }))
-    fireEvent.change(screen.getByPlaceholderText('delete all projects'), {
-      target: { value: 'delete all projects' },
-    })
     fireEvent.click(
-      screen.getByRole('button', { name: 'Yes, delete all my projects' }),
+      screen.getByRole('button', { name: 'Click again to delete' }),
     )
 
     await waitFor(() => expect(page.toast).toHaveBeenCalled())
