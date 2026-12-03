@@ -69,6 +69,10 @@ export const SETTINGS_GENUI_ENABLED = 'tinfoil-settings-genui-enabled'
 export const SETTINGS_THEME_MODE = 'tinfoil-settings-theme-mode'
 export const SETTINGS_THEME = 'tinfoil-settings-theme'
 export const SETTINGS_CHAT_FONT = 'tinfoil-settings-chat-font'
+// The conversation's text size on this device. Unlike the chat font it is
+// not part of the profile: the size that suits a phone does not suit a
+// monitor.
+export const SETTINGS_CHAT_TEXT_SIZE = 'tinfoil-settings-chat-text-size'
 export const SETTINGS_CACHED_SUBSCRIPTION_STATUS =
   'tinfoil-settings-cached-subscription-status'
 // Set once the first-open onboarding (founders letter + privacy switch) has

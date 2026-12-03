@@ -1,7 +1,12 @@
 import { useChatFontSync } from '@/components/chat/hooks/use-chat-font'
+import {
+  CHAT_TEXT_SIZES,
+  useChatTextSizeSync,
+} from '@/components/chat/hooks/use-chat-text-size'
 import { useUIState } from '@/components/chat/hooks/use-ui-state'
 import {
   SETTINGS_CHAT_FONT,
+  SETTINGS_CHAT_TEXT_SIZE,
   SETTINGS_THEME_MODE,
 } from '@/constants/storage-keys'
 import { getView, publish } from '@/services/harness/runtime'
@@ -11,8 +16,31 @@ import { resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+// Runs public/js/boot.js as a page load with these saved settings does, and
+// answers the attributes it sets on <html>.
+function bootAttributes(saved: Record<string, string>) {
+  const attributes = new Map<string, string>()
+  runInNewContext(
+    readFileSync(resolve(process.cwd(), 'public/js/boot.js'), 'utf8'),
+    {
+      localStorage: { getItem: (key: string) => saved[key] ?? null },
+      document: {
+        documentElement: {
+          setAttribute: (name: string, value: string) =>
+            attributes.set(name, value),
+          classList: { add: () => {}, remove: () => {} },
+          style: { setProperty: () => {} },
+        },
+      },
+      window: { matchMedia: () => ({ matches: false }), innerHeight: 800 },
+    },
+  )
+  return attributes
+}
+
 beforeEach(() => {
   document.documentElement.removeAttribute('data-chat-font')
+  document.documentElement.removeAttribute('data-chat-text-size')
   document.documentElement.removeAttribute('data-theme')
   document.documentElement.classList.remove('dark')
 })
@@ -60,25 +88,7 @@ describe('the theme', () => {
 
 describe('the chat font', () => {
   it('is applied from this device before the first paint', () => {
-    const attributes = new Map<string, string>()
-    const saved: Record<string, string> = {
-      [SETTINGS_CHAT_FONT]: 'dyslexic',
-    }
-    runInNewContext(
-      readFileSync(resolve(process.cwd(), 'public/js/boot.js'), 'utf8'),
-      {
-        localStorage: { getItem: (key: string) => saved[key] ?? null },
-        document: {
-          documentElement: {
-            setAttribute: (name: string, value: string) =>
-              attributes.set(name, value),
-            classList: { add: () => {}, remove: () => {} },
-            style: { setProperty: () => {} },
-          },
-        },
-        window: { matchMedia: () => ({ matches: false }), innerHeight: 800 },
-      },
-    )
+    const attributes = bootAttributes({ [SETTINGS_CHAT_FONT]: 'dyslexic' })
 
     expect(attributes.get('data-chat-font')).toBe('dyslexic')
   })
@@ -109,5 +119,62 @@ describe('the chat font', () => {
     expect(document.documentElement).toHaveAttribute('data-chat-font', 'system')
     expect(localStorage.getItem(SETTINGS_CHAT_FONT)).toBe('system')
     expect(getView().profile).toEqual({ chatFont: 'comic' })
+  })
+})
+
+describe('the conversation text size', () => {
+  it.each(CHAT_TEXT_SIZES.map(({ id }) => id).filter((id) => id !== 'default'))(
+    'is applied from this device before the first paint (%s)',
+    (size) => {
+      const attributes = bootAttributes({ [SETTINGS_CHAT_TEXT_SIZE]: size })
+
+      expect(attributes.get('data-chat-text-size')).toBe(size)
+    },
+  )
+
+  it.each(['default', 'huge'])(
+    'leaves the page at the default size before the first paint for a saved "%s"',
+    (size) => {
+      const attributes = bootAttributes({
+        [SETTINGS_CHAT_FONT]: 'serif',
+        [SETTINGS_CHAT_TEXT_SIZE]: size,
+      })
+
+      expect([...attributes.keys()].sort()).toEqual([
+        'data-chat-font',
+        'data-theme',
+      ])
+    },
+  )
+
+  it('is applied when the app loads, and again when another tab changes it', () => {
+    localStorage.setItem(SETTINGS_CHAT_TEXT_SIZE, 'large')
+
+    renderHook(() => useChatTextSizeSync())
+    expect(document.documentElement).toHaveAttribute(
+      'data-chat-text-size',
+      'large',
+    )
+
+    localStorage.setItem(SETTINGS_CHAT_TEXT_SIZE, 'xx-large')
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', { key: SETTINGS_CHAT_TEXT_SIZE }),
+      )
+    })
+
+    expect(document.documentElement).toHaveAttribute(
+      'data-chat-text-size',
+      'xx-large',
+    )
+  })
+
+  it('is the default size for a saved size this client does not know', () => {
+    document.documentElement.setAttribute('data-chat-text-size', 'large')
+    localStorage.setItem(SETTINGS_CHAT_TEXT_SIZE, 'huge')
+
+    renderHook(() => useChatTextSizeSync())
+
+    expect(document.documentElement).not.toHaveAttribute('data-chat-text-size')
   })
 })

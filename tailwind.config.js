@@ -1,6 +1,14 @@
+const defaultTheme = require('tailwindcss/defaultTheme')
 const { radius } = require('./src/lib/radius')
 const TINFOIL_OAK_RGB = '230 204 168'
 const TINFOIL_TWILIGHT_RGB = '107 91 149'
+// The factor of the conversation's text size setting (see globals.css). It is
+// only set inside the conversation and the composer, so a length multiplied
+// by it keeps its size everywhere else.
+const CHAT_TEXT_SCALE = 'var(--chat-text-scale, 1)'
+const scaleWithChatText = (length) => `calc(${length} * ${CHAT_TEXT_SCALE})`
+// A unitless line height already follows its font size.
+const isUnitless = (value) => !Number.isNaN(Number(value))
 
 /** @type {import('tailwindcss').Config} */
 module.exports = {
@@ -46,6 +54,36 @@ module.exports = {
         chat: ['var(--font-chat)'],
         mono: ['ui-monospace', 'SFMono-Regular', 'Consolas', 'monospace'],
       },
+      // Tailwind's own sizes times the conversation's text size, so that
+      // every text utility inside the conversation follows the setting
+      // without the components that use them knowing about it.
+      fontSize: {
+        ...Object.fromEntries(
+          Object.entries(defaultTheme.fontSize).map(
+            ([name, [size, { lineHeight }]]) => [
+              name,
+              [
+                scaleWithChatText(size),
+                {
+                  lineHeight: isUnitless(lineHeight)
+                    ? lineHeight
+                    : scaleWithChatText(lineHeight),
+                },
+              ],
+            ],
+          ),
+        ),
+        // Tailwind's scale continued below xs (11px and 10px), for the small
+        // labels inside the conversation. They set no line height, so a
+        // label keeps the one of the text around it.
+        '2xs': scaleWithChatText('0.6875rem'),
+        '3xs': scaleWithChatText('0.625rem'),
+      },
+      // prose-sm sets a size of its own instead of a text utility's; the
+      // sizes inside prose are relative to it.
+      typography: ({ theme }) => ({
+        sm: { css: { fontSize: theme('fontSize.sm')[0] } },
+      }),
       borderRadius: {
         '3xl': '1.125rem',
         '4xl': '0.75rem',
