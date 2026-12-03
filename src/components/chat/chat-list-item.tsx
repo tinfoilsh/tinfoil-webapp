@@ -392,6 +392,12 @@ export function ChatListItem({
       return
     if (menuRefs.floating.current?.contains(e.target as Node)) return
     e.preventDefault()
+    // A menu asked for from the keyboard has no point to open at, so it
+    // opens below the row.
+    if (!e.clientX && !e.clientY) {
+      openMenu(e.currentTarget, 'bottom-start')
+      return
+    }
     const { clientX: x, clientY: y } = e
     openMenu(
       {

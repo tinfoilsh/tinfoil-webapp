@@ -226,6 +226,22 @@ describe('ChatListItem actions menu', () => {
     expect(screen.queryByRole('menu', { hidden: true })).toBeNull()
   })
 
+  it('opens below the row when asked for from the keyboard', async () => {
+    layOutScreen(800)
+    renderChatListItem({ href: '/chat/chat-123' })
+    const link = screen.getByRole('link', { name: /Trip planning/ })
+    const row = link.parentElement!
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(
+      DOMRect.fromRect({ x: 16, y: 200, width: 280, height: 36 }),
+    )
+
+    expect(fireEvent.contextMenu(link)).toBe(false)
+    const menu = await screen.findByRole('menu')
+    await waitFor(() =>
+      expect(menu.style.transform).toBe(`translate(16px, ${200 + 36 + 4}px)`),
+    )
+  })
+
   it('leaves a long press on a touch screen to the browser', () => {
     renderChatListItem({ href: '/chat/chat-123' })
     const link = screen.getByRole('link', { name: /Trip planning/ })
