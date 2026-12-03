@@ -1,4 +1,9 @@
-import { EnclaveHTTPClient } from 'tinfoil'
+import {
+  EnclaveHTTPClient,
+  type OnVerificationAttempt,
+  type VerificationAttempt,
+  type VerificationReport,
+} from 'tinfoil'
 import { AnonymousCredentialCache } from './anonymous-credential'
 import { ChatCredentialCache } from './chat-credential'
 import { DEFAULT_CONTROLPLANE_URL } from './config'
@@ -28,7 +33,10 @@ import type {
   Turn,
 } from './types'
 
-const harnessRepo = 'tinfoilsh/confidential-tinfoil-harness'
+const harnessTrust = {
+  kind: 'repoPin',
+  repo: 'tinfoilsh/confidential-tinfoil-harness',
+} as const
 // An attestation that has not finished by then is abandoned: the request
 // fails, and the next one verifies the enclave again.
 const ATTESTATION_TIMEOUT_MS = 20_000
@@ -42,10 +50,15 @@ export type GetToken = (options?: {
   skipCache?: boolean
 }) => Promise<string | null>
 type Transport = Pick<EnclaveHTTPClient, 'fetch' | 'ensureVerified'>
-// Verifies the chat service's enclave and connects to it. The signal ends a
-// verification that was abandoned.
-export type Connect = (signal: AbortSignal) => Promise<Transport>
-export type Verification = Awaited<ReturnType<Transport['ensureVerified']>>
+// Verifies the chat service's enclave and connects to it, telling
+// onVerificationAttempt the outcome of every attempt to verify it, this one
+// and the ones the connection makes later. The signal ends a verification
+// that was abandoned.
+export type Connect = (
+  signal: AbortSignal,
+  onVerificationAttempt: OnVerificationAttempt,
+) => Promise<Transport>
+export type Verification = VerificationReport
 
 // A follow as this client makes it: the body the protocol names, and the
 // last event of the run it applied, which it sends as Last-Event-ID.
@@ -137,6 +150,13 @@ export class HarnessClient {
   // The instance holding each chat's latest run, by chat, which requests
   // about the chat's runs are routed to.
   private readonly instances = new Map<string, string>()
+  // Who is told the outcome of each attempt to verify the chat service's
+  // enclave. The SDK tells the connection's callback, the only way to hear
+  // of a first attempt that failed: that connection is never made.
+  private readonly watchers = new Set<(attempt: VerificationAttempt) => void>()
+  private readonly attempted: OnVerificationAttempt = (_host, attempt) => {
+    for (const watcher of this.watchers) watcher(attempt)
+  }
   // The free key each signed-out chat's latest turn was sent with, by chat.
   // The harness keeps a signed-out caller's runs under the key, so requests
   // about the chat's runs present it even once another key replaced it, as
@@ -152,8 +172,11 @@ export class HarnessClient {
   constructor(
     url: string,
     private readonly getToken: GetToken,
-    private readonly connect: Connect = (signal) =>
-      EnclaveHTTPClient.create(new URL(url).host, harnessRepo, { signal }),
+    private readonly connect: Connect = (signal, onVerificationAttempt) =>
+      EnclaveHTTPClient.create(new URL(url).host, harnessTrust, {
+        signal,
+        onVerificationAttempt,
+      }),
     controlplaneURL = DEFAULT_CONTROLPLANE_URL,
   ) {
     this.anonymous = new AnonymousCredentialCache(controlplaneURL)
@@ -189,7 +212,7 @@ export class HarnessClient {
     const secure = withDeadline(
       ATTESTATION_TIMEOUT_MS,
       this.lifetime.signal,
-      this.connect,
+      (signal) => this.connect(signal, this.attempted),
       unverified,
     )
     this.secure = secure
@@ -214,6 +237,16 @@ export class HarnessClient {
 
   async verify(): Promise<Verification> {
     return (await this.attested()).verification
+  }
+
+  // Tells the watcher the outcome of every later attempt to verify the chat
+  // service's enclave, as when a request verifies it again and it fails.
+  // Returns a function that stops telling it.
+  watchVerification(watcher: (attempt: VerificationAttempt) => void) {
+    this.watchers.add(watcher)
+    return () => {
+      this.watchers.delete(watcher)
+    }
   }
 
   // Mints the account's chat access again, as when its subscription changed
@@ -419,10 +452,12 @@ export class HarnessClient {
     file: File,
     fields: Record<string, string>,
     signal?: AbortSignal,
+    original?: File,
   ): Promise<T> {
     const form = new FormData()
     for (const [name, value] of Object.entries(fields)) form.set(name, value)
     form.set('file', file)
+    if (original) form.set('original', original)
     return (await this.request(path, form, signal)).json() as Promise<T>
   }
   async download(

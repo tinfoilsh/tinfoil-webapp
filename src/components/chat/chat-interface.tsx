@@ -76,6 +76,7 @@ import { ChatMessages } from './chat-messages'
 import {
   getChatContentBottomScrollTop,
   getChatSpacerHeight,
+  resizeChatViewport,
 } from './chat-scroll'
 import { ChatSidebar } from './chat-sidebar'
 import { CompactedNotice, CompactionStatus } from './compaction-status'
@@ -109,7 +110,11 @@ import { QuoteSelectionPopover } from './quote-selection-popover'
 import { initializeRenderers } from './renderers/client'
 import type { ProcessedDocument } from './renderers/types'
 import type { SettingsTab } from './settings-modal'
-import { SIDEBAR_PANEL_ID } from './sidebar-layout'
+import {
+  SIDEBAR_COLLAPSED_OFFSET_PX,
+  SIDEBAR_OPEN_OFFSET_PX,
+  SIDEBAR_PANEL_ID,
+} from './sidebar-layout'
 import type { Chat } from './types'
 import { uploadErrorMessage } from './upload-error'
 import {
@@ -163,7 +168,10 @@ const OnboardingView = dynamic(
   { ssr: false },
 )
 
-import { verifyChatService } from '@/services/harness/attestation'
+import {
+  verifyChatService,
+  watchChatService,
+} from '@/services/harness/attestation'
 import { ERROR_CODES } from '@/services/harness/protocol'
 import { reportProfileError, useHarness } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
@@ -336,7 +344,9 @@ export function ChatInterface({
             thread.errorDetail?.code === ERROR_CODES.keyMismatch
           ? 'wrong-key'
           : thread.notFound
-            ? 'not-found'
+            ? isAuthLoaded && !isSignedIn
+              ? 'not-kept'
+              : 'not-found'
             : thread.loadFailed &&
                 thread.errorDetail?.code === ERROR_CODES.localChatUnreadable
               ? 'unreadable'
@@ -847,6 +857,7 @@ export function ChatInterface({
     retryToolCall,
     loadImage: thread.loadImage,
     loadDocumentText: thread.documentText,
+    loadOriginalFile: thread.originalFile,
     speak: thread.speak,
   })
   // The harness ends the turns queued behind a reply it stops, so with a
@@ -943,7 +954,9 @@ export function ChatInterface({
       toast({
         title: 'Failed to move chat to local',
         description: isAttachmentsUnavailable(error)
-          ? 'Some attachments in this chat could not be downloaded. Check your connection and try again.'
+          ? error instanceof HarnessError && error.detail.action === 'stop'
+            ? error.message
+            : 'Some attachments in this chat could not be downloaded. Check your connection and try again.'
           : 'Please try again.',
         variant: 'destructive',
       })
@@ -1424,6 +1437,9 @@ export function ChatInterface({
     void verifyChatService()
       .then(() => setVerificationStatus('verified'))
       .catch(() => setVerificationStatus('failed'))
+    return watchChatService((verified) =>
+      setVerificationStatus(verified ? 'verified' : 'failed'),
+    )
   }, [api])
   const {
     passkeyActive,
@@ -1620,9 +1636,24 @@ export function ChatInterface({
     const root = document.documentElement
     const vv = window.visualViewport
 
+    let zoomed = false
+
     const update = () => {
       const height = vv?.height ?? window.innerHeight
-      root.style.setProperty('--app-height', `${Math.round(height)}px`)
+      // Pinch-zooming changes the visual viewport's height as well, and the
+      // conversation should stay under the fingers instead of following it.
+      const wasZoomed = zoomed
+      zoomed = !!vv && vv.scale !== 1
+      // iOS slides the visual viewport down the page to show the focused
+      // field above the on-screen keyboard, and the shell moves with it to
+      // stay in view. A zoomed page is panned the same way and stays put.
+      const top = zoomed ? 0 : Math.max(0, vv?.offsetTop ?? 0)
+      const setAppViewport = () => {
+        root.style.setProperty('--app-height', `${Math.round(height)}px`)
+        root.style.setProperty('--app-top', `${Math.round(top)}px`)
+      }
+      if (zoomed || wasZoomed) setAppViewport()
+      else resizeChatViewport(scrollContainerRef.current, setAppViewport)
     }
 
     update()
@@ -1635,6 +1666,9 @@ export function ChatInterface({
         window.removeEventListener('orientationchange', update)
         vv.removeEventListener('resize', update)
         vv.removeEventListener('scroll', update)
+        // Nothing follows the visual viewport from here on, so the next app
+        // shell (the loading screen) must not inherit a keyboard's offset.
+        root.style.removeProperty('--app-top')
       }
     }
 
@@ -2025,7 +2059,8 @@ export function ChatInterface({
           type="button"
           className={cn(
             'flex items-center justify-center gap-2 rounded-lg border border-transparent bg-surface-chat-background p-2.5 text-content-secondary transition-all duration-200 hover:border-border-subtle hover:bg-surface-chat hover:text-content-primary',
-            !hasVisibleChatHeader && 'fixed left-4 top-4 z-50',
+            !hasVisibleChatHeader &&
+              'fixed left-4 top-[calc(var(--app-top,0px)_+_1rem)] z-50',
           )}
           onClick={() => {
             setIsSidebarOpen(true)
@@ -2047,7 +2082,7 @@ export function ChatInterface({
             'pointer-events-none z-50 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover:opacity-100',
             hasVisibleChatHeader
               ? 'absolute left-0 top-full mt-1'
-              : 'fixed left-4 top-16',
+              : 'fixed left-4 top-[calc(var(--app-top,0px)_+_4rem)]',
           )}
         >
           Open sidebar{' '}
@@ -2234,7 +2269,7 @@ export function ChatInterface({
       {(isTemporaryMode || currentChat.isTemporary) && !showChatHeader && (
         <div
           inert={isSidebarCoveringChat}
-          className="pointer-events-none fixed top-0 z-40 flex items-center gap-1.5 rounded-br-lg bg-[hsl(18,90%,92%)] py-7 pl-16 pr-3 text-xs font-medium text-orange-600 transition-all duration-300 dark:bg-[hsl(20,40%,15%)] dark:text-orange-500 md:py-2 md:pl-3"
+          className="pointer-events-none fixed top-[var(--app-top,0px)] z-40 flex items-center gap-1.5 rounded-br-lg bg-[hsl(18,90%,92%)] py-7 pl-16 pr-3 text-xs font-medium text-orange-600 transition-all duration-300 dark:bg-[hsl(20,40%,15%)] dark:text-orange-500 md:py-2 md:pl-3"
           style={{
             left: (() => {
               const isMobile = windowWidth < CONSTANTS.MOBILE_BREAKPOINT
@@ -2242,9 +2277,9 @@ export function ChatInterface({
                 return isSidebarOpen ? '-9999px' : '0px'
               }
               if (isSidebarOpen) {
-                return `${CONSTANTS.CHAT_SIDEBAR_WIDTH_PX}px`
+                return `${SIDEBAR_OPEN_OFFSET_PX}px`
               }
-              return `${CONSTANTS.CHAT_SIDEBAR_COLLAPSED_WIDTH_PX}px`
+              return `${SIDEBAR_COLLAPSED_OFFSET_PX}px`
             })(),
           }}
         >
@@ -2260,7 +2295,7 @@ export function ChatInterface({
           chat has messages they move into the chat header. */}
       {!showChatHeader && !hideTopControlsOnMobile && (
         <div
-          className="fixed top-4 z-50 flex gap-2 transition-all duration-300"
+          className="fixed top-[calc(var(--app-top,0px)_+_1rem)] z-50 flex gap-2 transition-all duration-300"
           style={{
             right:
               windowWidth >= CONSTANTS.MOBILE_BREAKPOINT
@@ -2627,9 +2662,9 @@ export function ChatInterface({
           left:
             windowWidth >= CONSTANTS.MOBILE_BREAKPOINT
               ? isSidebarOpen
-                ? `${CONSTANTS.CHAT_SIDEBAR_WIDTH_PX}px`
+                ? `${SIDEBAR_OPEN_OFFSET_PX}px`
                 : windowWidth >= CONSTANTS.SINGLE_SIDEBAR_BREAKPOINT
-                  ? `${CONSTANTS.CHAT_SIDEBAR_COLLAPSED_WIDTH_PX}px`
+                  ? `${SIDEBAR_COLLAPSED_OFFSET_PX}px`
                   : '0'
               : '0',
           top: 0,
@@ -2819,6 +2854,7 @@ export function ChatInterface({
                       onRetryToolCall={messageActions.retryToolCall}
                       loadImage={messageActions.loadImage}
                       loadDocumentText={messageActions.loadDocumentText}
+                      loadOriginalFile={messageActions.loadOriginalFile}
                       speak={messageActions.speak}
                       questions={questionAnswering}
                       imagesUnsaved={!isSignedIn && !isTemporaryMode}

@@ -457,6 +457,130 @@ it('leaves no room for the composer on the desktop welcome screen after a chat',
   expect(welcome.style.getPropertyValue('--input-area-height')).toBe('0px')
 })
 
+const CONVERSATION_CONTENT_HEIGHT_PX = 3000
+const KEYBOARD_CLOSED_HEIGHT_PX = 800
+const KEYBOARD_OPEN_HEIGHT_PX = 500
+
+// Opens the trip chat in a visual viewport the test resizes, with the
+// conversation laid out as the browser would: as tall as the app shell,
+// scrolled to its end, and never scrolling past it.
+async function openTripChatScrolledToEnd() {
+  const viewport = Object.assign(new EventTarget(), {
+    height: KEYBOARD_CLOSED_HEIGHT_PX,
+    scale: 1,
+    offsetTop: 0,
+  })
+  vi.stubGlobal('visualViewport', viewport)
+  signIn()
+  await localThreadStore('device').add(TRIP)
+  const { unmount } = render(
+    view({ initialChatId: TRIP.id, isLocalChatUrl: true }),
+  )
+  await screen.findByText('Where should we go?')
+  const conversation = screen.getByRole('main', { name: 'Conversation' })
+  const appHeight = () =>
+    Number.parseInt(
+      document.documentElement.style.getPropertyValue('--app-height'),
+      10,
+    )
+  const end = () => CONVERSATION_CONTENT_HEIGHT_PX - appHeight()
+  let scrolled = end()
+  Object.defineProperties(conversation, {
+    clientHeight: { configurable: true, get: appHeight },
+    scrollHeight: { configurable: true, value: CONVERSATION_CONTENT_HEIGHT_PX },
+    scrollTop: {
+      configurable: true,
+      get: () => Math.min(scrolled, end()),
+      set: (top: number) => {
+        scrolled = top
+      },
+    },
+  })
+  return {
+    conversation,
+    end,
+    unmount,
+    resizeViewport(next: {
+      height: number
+      scale?: number
+      offsetTop?: number
+    }) {
+      Object.assign(viewport, { scale: 1, offsetTop: 0, ...next })
+      viewport.dispatchEvent(new Event('resize'))
+    },
+    // iOS slides the visual viewport down the page instead of resizing it.
+    slideViewport(offsetTop: number) {
+      viewport.offsetTop = offsetTop
+      viewport.dispatchEvent(new Event('scroll'))
+    },
+  }
+}
+
+const appShellTop = () =>
+  document.documentElement.style.getPropertyValue('--app-top')
+
+it('keeps the latest message above the composer as the on-screen keyboard opens and closes', async () => {
+  const { conversation, end, resizeViewport } =
+    await openTripChatScrolledToEnd()
+  const closed = end()
+
+  resizeViewport({ height: KEYBOARD_OPEN_HEIGHT_PX })
+  expect(conversation.scrollTop).toBe(
+    closed + KEYBOARD_CLOSED_HEIGHT_PX - KEYBOARD_OPEN_HEIGHT_PX,
+  )
+
+  resizeViewport({ height: KEYBOARD_CLOSED_HEIGHT_PX })
+  expect(conversation.scrollTop).toBe(closed)
+})
+
+it('leaves the conversation where it is while the page is pinch-zoomed', async () => {
+  const { conversation, end, resizeViewport } =
+    await openTripChatScrolledToEnd()
+  const unzoomed = end()
+
+  resizeViewport({ height: KEYBOARD_CLOSED_HEIGHT_PX / 2, scale: 2 })
+  expect(document.documentElement.style.getPropertyValue('--app-height')).toBe(
+    `${KEYBOARD_CLOSED_HEIGHT_PX / 2}px`,
+  )
+  expect(conversation.scrollTop).toBe(unzoomed)
+
+  resizeViewport({ height: KEYBOARD_CLOSED_HEIGHT_PX })
+  expect(conversation.scrollTop).toBe(unzoomed)
+})
+
+it('moves the app shell with the part of the page iOS shows above its keyboard', async () => {
+  const { resizeViewport, slideViewport } = await openTripChatScrolledToEnd()
+  const slid = KEYBOARD_CLOSED_HEIGHT_PX - KEYBOARD_OPEN_HEIGHT_PX
+
+  slideViewport(slid)
+  expect(appShellTop()).toBe(`${slid}px`)
+
+  // A zoomed page is panned the same way, and the shell stays where it is.
+  resizeViewport({
+    height: KEYBOARD_CLOSED_HEIGHT_PX / 2,
+    scale: 2,
+    offsetTop: slid,
+  })
+  expect(appShellTop()).toBe('0px')
+
+  resizeViewport({ height: KEYBOARD_OPEN_HEIGHT_PX, offsetTop: slid })
+  expect(appShellTop()).toBe(`${slid}px`)
+
+  slideViewport(0)
+  expect(appShellTop()).toBe('0px')
+})
+
+it('leaves no keyboard offset behind for the next app shell when the chat goes away', async () => {
+  const { slideViewport, unmount } = await openTripChatScrolledToEnd()
+  const slid = KEYBOARD_CLOSED_HEIGHT_PX - KEYBOARD_OPEN_HEIGHT_PX
+  slideViewport(slid)
+  expect(appShellTop()).toBe(`${slid}px`)
+
+  unmount()
+
+  expect(appShellTop()).toBe('')
+})
+
 it('keeps the base tab title when chat titles are turned off', async () => {
   signIn({ profile: { browserTabChatTitleEnabled: false } })
   await localThreadStore('device').add(TRIP)
@@ -584,6 +708,42 @@ it.each([
     expect(chatPage.router.push).not.toHaveBeenCalled()
   },
 )
+
+it('tells a signed-out visitor whose browser restarted that the tab no longer keeps the chat', async () => {
+  chatPage.auth = { isLoaded: true, isSignedIn: false, userId: null }
+  signIn({ userId: null })
+  await localThreadStore('tab').add(TRIP)
+  const route = { initialChatId: TRIP.id, isLocalChatUrl: true }
+  const { unmount } = render(view(route))
+  await screen.findByText('Where should we go?')
+
+  // A restarted browser reopens the tab at its address with an empty
+  // session storage.
+  unmount()
+  sessionStorage.clear()
+  signIn({ userId: null })
+  render(view(route))
+
+  await screen.findByRole('heading', { name: 'Chat no longer available' })
+  const status = within(
+    screen.getByRole('region', { name: 'Chat history unavailable' }),
+  )
+  expect(status.getByRole('alert')).toHaveTextContent(
+    'Sign in to keep your chats.',
+  )
+  expect(status.getByRole('link', { name: 'Sign in' })).toHaveAttribute(
+    'href',
+    '/signin',
+  )
+
+  fireEvent.click(status.getByRole('button', { name: 'Start new chat' }))
+
+  expect(chatPage.router.replace).toHaveBeenCalledExactlyOnceWith(
+    '/',
+    undefined,
+    { shallow: true },
+  )
+})
 
 it('explains an old chat on this device that could not be opened, and keeps it listed', async () => {
   signIn()

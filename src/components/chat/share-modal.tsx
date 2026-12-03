@@ -23,6 +23,7 @@ import { PiSpinner } from 'react-icons/pi'
 import { Card, CardContent } from '../ui/card'
 import { CONSTANTS } from './constants'
 import type { LoadDocumentText } from './document-text-context'
+import { SIDEBAR_OPEN_OFFSET_PX } from './sidebar-layout'
 import type { Message } from './types'
 
 type ShareModalProps = {
@@ -406,7 +407,7 @@ function ShareModalContent({
             : ''
 
   // Calculate the positioning to center within the chat area
-  const leftOffset = isSidebarOpen ? CONSTANTS.CHAT_SIDEBAR_WIDTH_PX : 0
+  const leftOffset = isSidebarOpen ? SIDEBAR_OPEN_OFFSET_PX : 0
   const rightOffset = isRightSidebarOpen
     ? CONSTANTS.SETTINGS_SIDEBAR_WIDTH_PX
     : 0
@@ -508,10 +509,10 @@ function ShareModalContent({
                                 void handleShareEnabledChange(e.target.checked)
                               }
                               aria-label="Make this conversation shareable with anyone who has the link"
-                              className="peer h-5 w-5 cursor-pointer appearance-none rounded border border-border-subtle bg-surface-chat transition-all checked:border-brand-accent-dark checked:bg-brand-accent-dark"
+                              className="peer h-5 w-5 cursor-pointer appearance-none rounded border border-border-subtle bg-surface-chat transition-all checked:border-primary checked:bg-primary"
                             />
                             <TfBoxCheckmark
-                              className="pointer-events-none absolute left-1/2 top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 text-white opacity-0 peer-checked:opacity-100"
+                              className="pointer-events-none absolute left-1/2 top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 text-primary-foreground opacity-0 peer-checked:opacity-100"
                               aria-hidden="true"
                             />
                           </div>
@@ -524,7 +525,7 @@ function ShareModalContent({
                         <p className="text-sm text-content-secondary">
                           {isRevoking
                             ? 'Revoking share link...'
-                            : 'Disabling sharing deactivates existing links.'}
+                            : 'If you share this chat, anyone with the link can download originals kept with these messages, including photo or document metadata. Disabling sharing deactivates the link.'}
                         </p>
 
                         {hasShare && !shareUrl && (

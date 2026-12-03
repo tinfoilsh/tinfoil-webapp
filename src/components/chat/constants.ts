@@ -8,6 +8,9 @@ export const CONSTANTS = {
   CHAT_INPUT_BOTTOM_GAP_PX: 32,
   CHAT_MESSAGE_TOP_GAP_PX: 16,
   CHAT_SCROLL_BUTTON_THRESHOLD_PX: 200,
+  // Scroll offsets are fractional while scroll and client heights are whole
+  // pixels, so the same position can measure up to a pixel apart.
+  CHAT_SCROLL_ROUNDING_PX: 1,
   CHAT_INPUT_FADE_HEIGHT_PX: 80,
   CHAT_INPUT_FADE_SOLID_AT_PX: 72,
   SINGLE_SIDEBAR_BREAKPOINT: 1024, // Below this width, only one sidebar can be open at a time
@@ -23,10 +26,12 @@ export const CONSTANTS = {
   // Sidebar widths
   CHAT_SIDEBAR_WIDTH_PX: 300,
   CHAT_SIDEBAR_COLLAPSED_WIDTH_PX: 48,
+  // The chat sidebar floats this far from the window edges and from the chat.
+  CHAT_SIDEBAR_INSET_PX: 8,
   MOBILE_SIDEBAR_WIDTH: '85vw',
   // Sidebar geometry and the adjacent chat area share one transition.
   SIDEBAR_LAYOUT_TRANSITION_CLASS_NAME:
-    'transition-[transform,left,right] duration-200 ease-in-out motion-reduce:transition-none',
+    'transition-[transform,left,right,box-shadow] duration-200 ease-in-out motion-reduce:transition-none',
   // How long the dimmed "forking" overlay stays up after the fork lands
   // so a fast fork still reads as an action instead of a flicker.
   FORK_OVERLAY_MIN_VISIBLE_MS: 600,
