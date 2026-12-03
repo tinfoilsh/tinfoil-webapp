@@ -158,8 +158,8 @@ it.each([
     render(<ChatPage />)
     fireEvent.click(screen.getByRole('button', { name: 'Thought for 2s' }))
     expect(fontSizes()).toEqual({
-      question: 'calc(16px * 1)',
-      reply: 'calc(16px * 1)',
+      question: 'calc(1rem * 1)',
+      reply: 'calc(1rem * 1)',
       inlineCode: 'calc(14px * 1)',
       citation: 'calc(10px * 1)',
       encryptedLabel: 'calc(10px * 1)',
@@ -175,8 +175,8 @@ it.each([
     act(() => setChatTextSize(size))
 
     expect(fontSizes()).toEqual({
-      question: `calc(16px * ${factor})`,
-      reply: `calc(16px * ${factor})`,
+      question: `calc(1rem * ${factor})`,
+      reply: `calc(1rem * ${factor})`,
       inlineCode: `calc(14px * ${factor})`,
       citation: `calc(10px * ${factor})`,
       encryptedLabel: `calc(10px * ${factor})`,
