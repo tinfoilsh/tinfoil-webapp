@@ -1,4 +1,5 @@
 import { useUser } from '@clerk/chrome-extension'
+import { acceptOf } from '@tinfoil/chat-client/composer'
 import { Dictation } from '@tinfoil/chat-client/dictation'
 import { logError } from '@tinfoil/chat-client/logging'
 import { DEFAULT_EFFORT } from '@tinfoil/chat-client/models'
@@ -12,7 +13,7 @@ import { MessageQueue } from '@tinfoil/chat-ui/message-queue'
 import { RecordingWaveform } from '@tinfoil/chat-ui/recording-waveform'
 import { useDictation } from '@tinfoil/chat-ui/use-dictation'
 import { StepDetails, StepHeader } from '@tinfoil/chat-ui/WorkStep'
-import { TfSetting } from '@tinfoilsh/tinfoil-icons'
+import { TfAttachment, TfSetting } from '@tinfoilsh/tinfoil-icons'
 import {
   TfChat2Animated,
   TfPlusAnimated,
@@ -46,6 +47,13 @@ import { Logo } from '../ui/logo'
 import { MICROPHONE_SETTINGS_URL, microphonePermission } from '../ui/microphone'
 import { ModelPicker } from '../ui/model-picker'
 import { ChatsModal } from './chats-modal'
+import {
+  DraftImages,
+  DropOverlay,
+  imageGroupsOf,
+  useDraftImages,
+  useFileDrop,
+} from './draft-images'
 
 const SUGGESTIONS = [
   'Summarize the current page',
@@ -56,6 +64,7 @@ const SUGGESTIONS = [
 const NEW_CHAT_ID = 'new'
 const MICROPHONE_NEEDED =
   'Allow microphone access in settings, then start recording again.'
+const IMAGE_TYPE_PREFIX = 'image/'
 const INPUT_MIN_HEIGHT = '28px'
 const WELCOME_INPUT_MIN_HEIGHT = '36px'
 // How close to its end the conversation is scrolled for it to follow a reply
@@ -244,6 +253,17 @@ export function ChatPanel({
     if (permission === 'granted') await speech.start()
     else needMicrophone()
   }
+  const imageGroups = useMemo(
+    () => imageGroupsOf(view.session?.composer.attachments),
+    [view.session],
+  )
+  const drafted = useDraftImages(
+    (file) => connection.upload(file),
+    imageGroups,
+    setError,
+  )
+  const drop = useFileDrop(drafted.add)
+  const picker = useRef<HTMLInputElement>(null)
   const recordingStream = speech.isRecording ? speech.state.stream : null
   const abandonedRecordings = speech.state.failed
   useEffect(() => {
@@ -265,7 +285,8 @@ export function ChatPanel({
   }
   const submit = async (draft = input) => {
     const content = draft.trim()
-    if (!content || sending) return
+    const attached = drafted.images.filter(({ image }) => image)
+    if ((!content && !attached.length) || sending) return
     if (content.length > MAX_PROMPT_CHARS) {
       setError(
         `Shorten the message to ${MAX_PROMPT_CHARS.toLocaleString()} characters to send it.`,
@@ -278,10 +299,14 @@ export function ChatPanel({
       await connection.command({
         kind: 'send',
         content,
+        ...(attached.length
+          ? { attachments: attached.flatMap(({ image }) => image ?? []) }
+          : {}),
         effort: effort ?? DEFAULT_EFFORT,
         ...turn,
       })
       setInput('')
+      drafted.take(attached)
       following.current = true
     } catch (cause) {
       setError(
@@ -293,7 +318,11 @@ export function ChatPanel({
   }
 
   return (
-    <div className="flex h-dvh flex-col bg-surface-chat-background text-content-primary">
+    <div
+      className="flex h-dvh flex-col bg-surface-chat-background text-content-primary"
+      {...drop.handlers}
+    >
+      {drop.dragging && imageGroups.length > 0 && <DropOverlay />}
       <header className="flex flex-none items-center justify-between gap-2 border-b border-border-subtle bg-surface-chat-background px-4 py-2.5">
         <Logo className="h-6 w-auto" dark={isDarkMode} />
         <div className="flex flex-none items-center gap-2">
@@ -444,9 +473,17 @@ export function ChatPanel({
             />
           )}
           <MessageQueue
-            queue={(task?.queue ?? []).map(({ id, content }) => ({
+            queue={(task?.queue ?? []).map(({ id, content, attachments }) => ({
               id,
               text: content,
+              // The chat service draws an image's thumbnail as a JPEG, which
+              // the queue shows when no type is named.
+              attachments: attachments?.map((attachment) => ({
+                id: attachment.id,
+                type: attachment.kind,
+                fileName: attachment.fileName,
+                thumbnailBase64: attachment.thumbnail,
+              })),
             }))}
             onSend={(id) => void command({ kind: 'sendQueued', id })}
             onRemove={(id) => void command({ kind: 'removeQueued', id })}
@@ -480,6 +517,15 @@ export function ChatPanel({
               hasMessages ? INPUT_MIN_HEIGHT : WELCOME_INPUT_MIN_HEIGHT
             }
             hasMessages={hasMessages}
+            onPaste={(event) => {
+              const images = [...event.clipboardData.files].filter(({ type }) =>
+                type.startsWith(IMAGE_TYPE_PREFIX),
+              )
+              if (!images.length) return
+              event.preventDefault()
+              drafted.add(images)
+            }}
+            hasAttachedContent={drafted.images.some(({ image }) => image)}
             locked={sending || speech.isRecording || speech.isTranscribing}
             // While recording an empty draft, the textarea is hidden behind
             // the live waveform. Nonempty drafts stay visible above it.
@@ -498,21 +544,54 @@ export function ChatPanel({
               )
             }
             attachments={
-              <DictationNotice
-                retrying={speech.state.retrying}
-                failed={speech.state.failed}
-                onRetry={() => {
-                  setError('')
-                  dictation.retry()
-                }}
-                onDiscard={() => {
-                  setError('')
-                  dictation.discard()
-                }}
-                className="mb-3"
-              />
+              <>
+                <DraftImages
+                  images={drafted.images}
+                  onRemove={drafted.remove}
+                />
+                <DictationNotice
+                  retrying={speech.state.retrying}
+                  failed={speech.state.failed}
+                  onRetry={() => {
+                    setError('')
+                    dictation.retry()
+                  }}
+                  onDiscard={() => {
+                    setError('')
+                    dictation.discard()
+                  }}
+                  className="mb-3"
+                />
+              </>
             }
             status={speech.announcement}
+            leadingControls={
+              imageGroups.length > 0 && (
+                <>
+                  <input
+                    ref={picker}
+                    type="file"
+                    accept={acceptOf(imageGroups)}
+                    multiple
+                    hidden
+                    onChange={(event) => {
+                      const files = [...(event.target.files ?? [])]
+                      event.target.value = ''
+                      drafted.add(files)
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => picker.current?.click()}
+                    aria-label="Add images"
+                    title="Add images"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-content-secondary transition-colors hover:bg-surface-chat-background hover:text-content-primary"
+                  >
+                    <TfAttachment className="h-5 w-5" aria-hidden="true" />
+                  </button>
+                </>
+              )
+            }
             trailingControls={
               view.session?.features.transcription && (
                 <DictationButton

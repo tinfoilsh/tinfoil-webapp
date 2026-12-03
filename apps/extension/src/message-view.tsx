@@ -19,6 +19,7 @@ import {
   type WorkBlock,
 } from './browser-steps'
 import { webURL } from './browser/schema'
+import { JPEG_SOURCE_PREFIX } from './captures'
 
 const REMARK_PLUGINS = [remarkGfm]
 const REHYPE_PLUGINS: [] = []
@@ -124,22 +125,41 @@ export function MessageView({
   streaming: boolean
   isDarkMode: boolean
 }) {
-  if (message.role === 'user')
+  if (message.role === 'user') {
+    // The chat service draws an image's thumbnail as a JPEG.
+    const images = (message.attachments ?? []).filter(
+      ({ kind, thumbnail }) => kind === 'image' && thumbnail,
+    )
     return (
       <div className="group relative mx-auto mb-6 flex w-full max-w-3xl flex-col items-end">
-        <div className="flex w-full justify-end px-4 pt-2">
-          <div className="flex max-w-[95%] flex-col">
-            <div className={USER_MESSAGE_BUBBLE_CLASS_NAME}>
-              <div className={MESSAGE_PROSE_CLASS_NAME}>
-                <div className="whitespace-pre-wrap break-words">
-                  {message.content}
+        {images.length > 0 && (
+          <div className="flex w-full flex-wrap justify-end gap-2 px-4 pt-2">
+            {images.map(({ id, fileName, thumbnail }) => (
+              <img
+                key={id}
+                src={JPEG_SOURCE_PREFIX + thumbnail}
+                alt={fileName}
+                className="h-24 w-24 rounded-lg border border-border-subtle object-cover shadow-sm"
+              />
+            ))}
+          </div>
+        )}
+        {message.content && (
+          <div className="flex w-full justify-end px-4 pt-2">
+            <div className="flex max-w-[95%] flex-col">
+              <div className={USER_MESSAGE_BUBBLE_CLASS_NAME}>
+                <div className={MESSAGE_PROSE_CLASS_NAME}>
+                  <div className="whitespace-pre-wrap break-words">
+                    {message.content}
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
+        )}
       </div>
     )
+  }
 
   const timeline = message.timeline ?? []
   const shown = segments(timeline, streaming)

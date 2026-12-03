@@ -6,7 +6,7 @@ import type { TaskStore } from './storage'
 // it, as image sources by the id of the tool call each answered.
 export type Captures = ReadonlyMap<string, string>
 
-const JPEG_SOURCE_PREFIX = 'data:image/jpeg;base64,'
+export const JPEG_SOURCE_PREFIX = 'data:image/jpeg;base64,'
 const NONE: Captures = new Map()
 const CapturesContext = createContext<Captures>(NONE)
 
