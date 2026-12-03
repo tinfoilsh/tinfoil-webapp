@@ -1211,14 +1211,8 @@ it('keeps a chat outside every project open when all projects are deleted', asyn
   fireEvent.click(
     within(settings).getByRole('button', { name: 'Delete all projects' }),
   )
-  fireEvent.change(
-    within(settings).getByPlaceholderText('delete all projects'),
-    { target: { value: 'delete all projects' } },
-  )
   fireEvent.click(
-    within(settings).getByRole('button', {
-      name: 'Yes, delete all my projects',
-    }),
+    within(settings).getByRole('button', { name: 'Click again to delete' }),
   )
 
   await waitFor(() =>

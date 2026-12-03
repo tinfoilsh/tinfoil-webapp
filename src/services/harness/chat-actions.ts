@@ -340,20 +340,32 @@ export function chatActions({
       }
     },
     // Deletes every chat the user can see here: the harness's stored chats
-    // with cloud sync, and the chats kept on this device.
-    async removeAll() {
+    // with cloud sync, and the chats kept on this device. Keeping favorites
+    // leaves the chats pinned in either, which the lists then read again.
+    async removeAll({
+      keepFavorites = false,
+    }: { keepFavorites?: boolean } = {}) {
       // A move that ended after the deletion would put its chat back.
       await Promise.allSettled(moving.values())
       let cloudDeletionCompleted = false
       if (api.cloud) {
-        await api.post(ROUTES.deleteAll)
+        await api.post(
+          ROUTES.deleteAll,
+          keepFavorites ? { keepPinned: true } : {},
+        )
         cloudDeletionCompleted = true
       }
-      await device.deleteAll()
+      let kept: string[] = []
+      if (keepFavorites) kept = await device.deleteAllButFavorites()
+      else await device.deleteAll()
       // The harness keeps chats' last replies for a while for this device to
       // collect. They are deleted here whether or not it hears.
       void api
-        .post(ROUTES.deleteAll, { local: true }, { keyless: true })
+        .post(
+          ROUTES.deleteAll,
+          { local: true, ...(kept.length ? { keep: kept } : {}) },
+          { keyless: true },
+        )
         .catch((error) =>
           logError(
             'Failed to tell the chat service chats were deleted',
@@ -365,8 +377,16 @@ export function chatActions({
           ),
         )
       reset()
-      list.clearCloud({ confirmedEmpty: cloudDeletionCompleted })
-      list.deviceThreads.set([])
+      if (keepFavorites) {
+        list.clearCloud()
+        list.deviceThreads.update((threads) =>
+          threads.filter((thread) => kept.includes(thread.id)),
+        )
+        list.reload()
+      } else {
+        list.clearCloud({ confirmedEmpty: cloudDeletionCompleted })
+        list.deviceThreads.set([])
+      }
       return { cloudDeletionCompleted }
     },
     // Forks the open chat from a message into a new chat holding the

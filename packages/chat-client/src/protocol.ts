@@ -83,6 +83,9 @@ export const CHAT_END = ''
 // The session feature under which the harness takes a chat kept on this
 // device from its latest compaction marker on.
 export const PARTIAL_THREAD_FEATURE = 'partialThread'
+// The session feature under which deleting every chat can keep the
+// favorites; a harness without it deletes them too.
+export const KEEP_PINNED_FEATURE = 'keepPinned'
 
 // A run's stream: a turn starts one, and following one replays it.
 export type RunRoute = typeof ROUTES.turn | typeof ROUTES.follow

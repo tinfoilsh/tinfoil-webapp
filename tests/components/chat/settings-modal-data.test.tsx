@@ -10,7 +10,7 @@ import {
   within,
 } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { client, KEY, signIn } from '../../harness-fixture'
+import { client, KEY, signIn, testSession } from '../../harness-fixture'
 import {
   rawRows,
   resetChatStoresAroundEachTest,
@@ -581,11 +581,8 @@ describe('deleting all projects from the Data tab', () => {
       fireEvent.click(
         screen.getByRole('button', { name: 'Delete all projects' }),
       )
-      fireEvent.change(screen.getByPlaceholderText('delete all projects'), {
-        target: { value: 'delete all projects' },
-      })
       fireEvent.click(
-        screen.getByRole('button', { name: 'Yes, delete all my projects' }),
+        screen.getByRole('button', { name: 'Click again to delete' }),
       )
 
       await waitFor(() =>
@@ -601,6 +598,82 @@ describe('deleting all projects from the Data tab', () => {
       ).toEqual([{ key: KEY }])
     },
   )
+})
+
+describe('deleting all chats from the Data tab', () => {
+  const keepingFavorites = {
+    ...testSession,
+    features: { ...testSession.features, keepPinned: true },
+  }
+  const deleteAll = async () => {
+    const button = await screen.findByRole('button', {
+      name: 'Delete all saved chats',
+    })
+    fireEvent.click(button)
+    fireEvent.click(button)
+  }
+
+  it('keeps the favorites unless the user unchecks them', async () => {
+    signIn({ userId: 'alice', cloud: true, session: keepingFavorites })
+    const onDeleteAllChats = vi.fn(async () => ({
+      cloudDeletionCompleted: true,
+    }))
+    renderData({ onDeleteAllChats })
+
+    await deleteAll()
+    await waitFor(() => expect(onDeleteAllChats).toHaveBeenCalledOnce())
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Keep favorites' }))
+    await deleteAll()
+
+    await waitFor(() => expect(onDeleteAllChats).toHaveBeenCalledTimes(2))
+    expect(onDeleteAllChats.mock.calls).toEqual([
+      [{ keepFavorites: true }],
+      [{ keepFavorites: false }],
+    ])
+  })
+
+  it('confirms nothing with the second click of a double-click', async () => {
+    connect()
+    const onDeleteAllChats = vi.fn(async () => ({
+      cloudDeletionCompleted: false,
+    }))
+    renderData({ onDeleteAllChats })
+    const button = screen.getByRole('button', {
+      name: 'Delete all saved chats',
+    })
+
+    fireEvent.click(button, { detail: 1 })
+    fireEvent.click(button, { detail: 2 })
+    expect(onDeleteAllChats).not.toHaveBeenCalled()
+    expect(button).toHaveAccessibleName('Click again to delete')
+    fireEvent.click(button, { detail: 1 })
+
+    await waitFor(() =>
+      expect(onDeleteAllChats).toHaveBeenCalledExactlyOnceWith({
+        keepFavorites: false,
+      }),
+    )
+  })
+
+  // Browsers that do not focus a clicked button do not blur it either.
+  it('asks again after a press elsewhere', () => {
+    connect()
+    const onDeleteAllChats = vi.fn(async () => ({
+      cloudDeletionCompleted: false,
+    }))
+    renderData({ onDeleteAllChats })
+    const button = screen.getByRole('button', {
+      name: 'Delete all saved chats',
+    })
+
+    fireEvent.click(button)
+    fireEvent.pointerDown(screen.getByRole('heading', { name: 'Delete' }))
+    expect(button).toHaveAccessibleName('Delete all saved chats')
+    fireEvent.click(button)
+
+    expect(onDeleteAllChats).not.toHaveBeenCalled()
+    expect(button).toHaveAccessibleName('Click again to delete')
+  })
 })
 
 // Picks files in a source's import panel, as its file picker would.
@@ -1162,15 +1235,14 @@ describe('a chat list that fails to reload after an action', () => {
     fireEvent.click(
       screen.getByRole('button', { name: 'Delete all saved chats' }),
     )
-    fireEvent.change(screen.getByPlaceholderText('delete all chats'), {
-      target: { value: 'delete all chats' },
-    })
     fireEvent.click(
-      screen.getByRole('button', { name: 'Yes, delete all my chats' }),
+      screen.getByRole('button', { name: 'Click again to delete' }),
     )
 
     await waitFor(() => expect(page.toast).toHaveBeenCalled())
-    expect(onDeleteAllChats).toHaveBeenCalledOnce()
+    expect(onDeleteAllChats).toHaveBeenCalledExactlyOnceWith({
+      keepFavorites: false,
+    })
     expect(onChatsUpdated).toHaveBeenCalledOnce()
     expect(page.toast).toHaveBeenCalledExactlyOnceWith({
       title: 'All chats deleted',
@@ -1190,11 +1262,8 @@ describe('a chat list that fails to reload after an action', () => {
     renderData({ isPremium: true, onChatsUpdated })
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete all projects' }))
-    fireEvent.change(screen.getByPlaceholderText('delete all projects'), {
-      target: { value: 'delete all projects' },
-    })
     fireEvent.click(
-      screen.getByRole('button', { name: 'Yes, delete all my projects' }),
+      screen.getByRole('button', { name: 'Click again to delete' }),
     )
 
     await waitFor(() => expect(page.toast).toHaveBeenCalled())
