@@ -3,6 +3,7 @@
 import { ArtifactList } from '@/components/chat/artifact-list'
 import { ChatList, type ChatItemData } from '@/components/chat/chat-list'
 import { updatedLabel } from '@/components/chat/chat-list-utils'
+import { ChatOrderMenu } from '@/components/chat/chat-order-menu'
 import {
   FilePreview,
   imageDataUrl,
@@ -255,7 +256,7 @@ export const ProjectSidebar = memo(function ProjectSidebar({
 }: ProjectSidebarProps) {
   const { isSignedIn } = useAuth()
   const { cloud: cloudSyncEnabled, keyLocked, keyReady, session } = useHarness()
-  const { order: chatOrder } = useChatOrder()
+  const { order: chatOrder, offered: chatOrderOffered } = useChatOrder()
   const {
     draggingChatId,
     draggingChatSource,
@@ -1568,6 +1569,12 @@ export const ProjectSidebar = memo(function ProjectSidebar({
                 <TfChat2Animated className="h-4 w-4" aria-hidden="true" />
                 <span>Project Chats</span>
               </h3>
+              {chatOrderOffered && (
+                <ChatOrderMenu
+                  order={chatOrder}
+                  className="absolute right-2 top-1/2 -translate-y-1/2"
+                />
+              )}
             </div>
             <div
               className={cn(

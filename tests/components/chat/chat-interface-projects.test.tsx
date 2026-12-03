@@ -4,7 +4,6 @@ import {
   UI_SIDEBAR_OPEN,
   UI_SIDEBAR_PROJECTS_EXPANDED,
 } from '@/constants/storage-keys'
-import { setChatOrder } from '@/services/harness/chat-order'
 import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import type { Thread, ThreadSummary } from '@/services/harness/types'
@@ -1091,7 +1090,7 @@ it('shows a project chat still replying as generating its response', async () =>
   expect(within(row).getByText('Generating response')).toBeInTheDocument()
 })
 
-it("lists a project's chats by when each was created in the created order", async () => {
+it("orders a project's chats by when each was created from its Sort chats menu", async () => {
   signIn({
     cloud: true,
     session: {
@@ -1128,7 +1127,13 @@ it("lists a project's chats by when each was created in the created order", asyn
     ]),
   )
 
-  act(() => setChatOrder('created'))
+  fireEvent.click(screen.getByRole('button', { name: 'Sort chats' }))
+  fireEvent.click(
+    within(await screen.findByRole('menu', { name: 'Sort chats' })).getByRole(
+      'menuitemradio',
+      { name: 'Date created' },
+    ),
+  )
   await waitFor(() =>
     expect(listedOrder()).toEqual([
       `/project/${project.id}/chat/late-chat`,

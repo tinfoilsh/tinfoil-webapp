@@ -471,6 +471,84 @@ it('lists a new chat first in the created order', async () => {
   runs.end()
 })
 
+// Two stored chats, listed in the order each listing names: the chat
+// created first is the one last active.
+function listInEitherOrder() {
+  const early = cloudChat('early-chat', 'Early chat', '2026-10-22T12:00:00Z', {
+    createdAt: '2026-10-18T12:00:00Z',
+  })
+  const late = cloudChat('late-chat', 'Late chat', '2026-10-20T12:00:00Z')
+  client.post.mockImplementation(async (path, input) => {
+    if (path === '/v1/threads/list')
+      return {
+        threads:
+          (input as { sort?: string }).sort === 'created'
+            ? [summaryOf(late), summaryOf(early)]
+            : [summaryOf(early), summaryOf(late)],
+        nextCursor: null,
+      }
+    throw new Error(`Unexpected request: ${path}`)
+  })
+}
+
+// The listings of the stored chats the harness received, as sent.
+const listings = () =>
+  client.post.mock.calls
+    .filter(([path]) => path === '/v1/threads/list')
+    .map(([, input]) => JSON.parse(JSON.stringify(input)))
+
+it('orders the chats by when each was created from the Sort chats menu, and back by activity from the keyboard', async () => {
+  signIn({ cloud: true, session: sortingSession })
+  listInEitherOrder()
+  render(<ChatInterface suppressIntroModals />)
+  await row('Early chat')
+  expect(listedOrder()).toEqual(['/chat/early-chat', '/chat/late-chat'])
+
+  const sort = screen.getByRole('button', { name: 'Sort chats' })
+  fireEvent.click(sort)
+  const menu = await screen.findByRole('menu', { name: 'Sort chats' })
+  expect(
+    within(menu).getByRole('menuitemradio', { name: 'Most recent' }),
+  ).toBeChecked()
+  fireEvent.click(
+    within(menu).getByRole('menuitemradio', { name: 'Date created' }),
+  )
+  await waitFor(() =>
+    expect(listedOrder()).toEqual(['/chat/late-chat', '/chat/early-chat']),
+  )
+  expect(listings()).toEqual([
+    { key: KEY, limit: 100 },
+    { key: KEY, limit: 100, sort: 'created' },
+  ])
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+
+  fireEvent.keyDown(sort, { key: 'Enter' })
+  const reopened = await screen.findByRole('menu', { name: 'Sort chats' })
+  expect(
+    within(reopened).getByRole('menuitemradio', { name: 'Date created' }),
+  ).toBeChecked()
+  fireEvent.keyDown(reopened, { key: 'Enter' })
+  await waitFor(() =>
+    expect(listedOrder()).toEqual(['/chat/early-chat', '/chat/late-chat']),
+  )
+  expect(listings().slice(2)).toEqual([{ key: KEY, limit: 100 }])
+})
+
+it('offers no Sort chats menu, and lists by activity, under a harness that lists in no other order', async () => {
+  signIn({ cloud: true })
+  setChatOrder('created')
+  listInEitherOrder()
+  render(<ChatInterface suppressIntroModals />)
+  await row('Early chat')
+
+  expect(listedOrder()).toEqual(['/chat/early-chat', '/chat/late-chat'])
+  expect(
+    screen.queryByRole('button', { name: 'Sort chats' }),
+  ).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Search chats' })).toBeVisible()
+  expect(listings()).toEqual([{ key: KEY, limit: 100 }])
+})
+
 it('lists the chats on this device by when each was created in the created order', async () => {
   signIn({ session: sortingSession })
   const device = localThreadStore('device')
