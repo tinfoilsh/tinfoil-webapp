@@ -1300,14 +1300,19 @@ export function ChatInterface({
     // Only a newly flagged chat is stopped.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentChatIsFlagged, currentChat.id])
+  // The uploads under way, by the file the composer shows for each, which
+  // removing the file ends.
+  const uploadsRef = useRef(new Map<string, AbortController>())
   async function processFileForChat(file: File) {
     const localId = crypto.randomUUID()
+    const upload = new AbortController()
+    uploadsRef.current.set(localId, upload)
     setProcessedDocuments((previous) => [
       ...previous,
       { id: localId, name: file.name, time: new Date(), isUploading: true },
     ])
     try {
-      const descriptor = await thread.upload(file)
+      const descriptor = await thread.upload(file, upload.signal)
       setProcessedDocuments((previous) =>
         previous.map((d) =>
           d.id === localId
@@ -1351,6 +1356,8 @@ export function ChatInterface({
         variant: 'destructive',
         position: 'top-right',
       })
+    } finally {
+      uploadsRef.current.delete(localId)
     }
   }
   // A file added in a project, or one still loading, is offered to it.
@@ -1436,8 +1443,10 @@ export function ChatInterface({
     setIsSidebarOpen(true)
     await Promise.all(pending.files.map(addFileToProject))
   }
-  const removeDocument = (id: string) =>
+  const removeDocument = (id: string) => {
+    uploadsRef.current.get(id)?.abort()
     setProcessedDocuments((previous) => previous.filter((d) => d.id !== id))
+  }
   useEffect(() => {
     initializeRenderers()
     void verifyChatService()
@@ -1543,6 +1552,7 @@ export function ChatInterface({
     if (cloudSyncEnabled || !initialChatId || isLocalChatUrl) return
     setInput('')
     setQuote(null)
+    for (const upload of uploadsRef.current.values()) upload.abort()
     setProcessedDocuments([])
     void router.replace('/', undefined, { shallow: true })
     // Only a change of the storage mode moves the view.
