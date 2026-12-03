@@ -9,6 +9,7 @@
  */
 import { LATEX_TEXMF_URL } from '@/config'
 import type { CompileResult, TeX } from '@lsd-cat/tstex'
+import { settleWithAbortSignal } from '@tinfoil/chat-client/abort-signal'
 import { primeTexmfCache } from './texmf-pack'
 
 const TSTEX_URL = '/vendor/tstex/index.js'
@@ -17,7 +18,8 @@ export const LATEX_COMPILE_TIMEOUT_MS = 120_000
 let engine: Promise<TeX> | null = null
 
 function getEngine(): Promise<TeX> {
-  engine ??= primeTexmfCache(LATEX_TEXMF_URL)
+  if (engine) return engine
+  const starting = primeTexmfCache(LATEX_TEXMF_URL)
     .catch(() => undefined)
     .then(
       () =>
@@ -28,6 +30,11 @@ function getEngine(): Promise<TeX> {
     .then((module) =>
       module.createTeX({ texmf: LATEX_TEXMF_URL, cache: 'persistent' }),
     )
+  // An engine that failed to start is not kept, so the next compile retries.
+  starting.catch(() => {
+    if (engine === starting) engine = null
+  })
+  engine = starting
   return engine
 }
 
@@ -44,17 +51,20 @@ export async function compileLatex(
 ): Promise<CompileResult> {
   const signals = [AbortSignal.timeout(LATEX_COMPILE_TIMEOUT_MS)]
   if (signal) signals.push(signal)
-  const tex = await getEngine()
+  const deadline = AbortSignal.any(signals)
+  // The deadline covers starting the engine, which downloads the TeX files.
+  const current = getEngine()
+  const tex = await settleWithAbortSignal(current, deadline)
   try {
     return await tex.compile({
       files,
       main: 'main.tex',
       runs: 'auto',
-      signal: AbortSignal.any(signals),
+      signal: deadline,
     })
   } catch (error) {
     // A dead worker poisons every later request; start fresh next time.
-    if (!signal?.aborted) {
+    if (!signal?.aborted && engine === current) {
       engine = null
       tex.dispose()
     }
