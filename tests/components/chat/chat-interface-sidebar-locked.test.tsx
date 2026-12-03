@@ -111,7 +111,7 @@ it('offers to unlock locked chats instead of loading them forever', async () => 
 
 it('offers to unlock instead of listing cached chats the refused key cannot open', async () => {
   signIn({ cloud: true, locked: true })
-  writeChatListCache('alice', null, {
+  writeChatListCache('alice', null, 'activity', {
     threads: [
       {
         ...storedThread('cached-chat', {
@@ -155,7 +155,10 @@ it('leaves cached favorites out of the sidebar and search while the key is refus
     contextUsage: null,
     messageCount: 2,
   }
-  writeChatListCache('alice', null, { threads: [cached], pinned: [cached] })
+  writeChatListCache('alice', null, 'activity', {
+    threads: [cached],
+    pinned: [cached],
+  })
   render(<ChatInterface suppressIntroModals />)
   await screen.findByRole('button', { name: 'Unlock' })
 

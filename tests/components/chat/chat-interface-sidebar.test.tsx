@@ -752,10 +752,12 @@ it('keeps the latest of two overlapping renames when their answers arrive out of
     screen.queryByRole('link', { name: /^First rename/ }),
   ).not.toBeInTheDocument()
   expect(
-    readChatListCache('alice', null)?.threads.map(({ id, title }) => ({
-      id,
-      title,
-    })),
+    readChatListCache('alice', null, 'activity')?.threads.map(
+      ({ id, title }) => ({
+        id,
+        title,
+      }),
+    ),
   ).toEqual([
     { id: alpha.id, title: 'Second rename' },
     { id: 'beta-chat', title: 'Beta chat' },
@@ -817,10 +819,12 @@ it('keeps a refused rename out of the saved list when another chat saves meanwhi
   await act(async () => changes[0].answer.reject(new Error('Refused')))
 
   expect(
-    readChatListCache('alice', null)?.threads.map(({ id, title }) => ({
-      id,
-      title,
-    })),
+    readChatListCache('alice', null, 'activity')?.threads.map(
+      ({ id, title }) => ({
+        id,
+        title,
+      }),
+    ),
   ).toEqual([
     { id: alpha.id, title: 'Alpha chat' },
     { id: beta.id, title: 'Saved rename' },

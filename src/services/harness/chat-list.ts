@@ -124,16 +124,9 @@ export function useChatList({
   revision?: string
 }) {
   const [lists] = useState(() => {
-    // Only the default order's lists are cached, so a list cached in one
-    // order never shows in the other.
-    const readCache = (
-      projectId: string | null | undefined,
-      order: ThreadSort,
-    ) =>
-      order === DEFAULT_CHAT_ORDER
-        ? readChatListCache(api.userId, projectId)
-        : undefined
-    const cached = cloud ? readCache(projectId, order) : undefined
+    const cached = cloud
+      ? readChatListCache(api.userId, projectId, order)
+      : undefined
     const scope = { projectId: projectId ?? null, order, restored: cloud }
     // The changes the user made that their stores have not answered, in
     // the order they were made. Every list shows them over what it read.
@@ -180,14 +173,8 @@ export function useChatList({
     // Counts listings of the chats this device keeps; the latest applies.
     const deviceListing = { version: 0 }
     const persist = () => {
-      if (
-        !api.cloud ||
-        api.lifetime.signal.aborted ||
-        !scope.restored ||
-        scope.order !== DEFAULT_CHAT_ORDER
-      )
-        return
-      writeChatListCache(api.userId, scope.projectId, {
+      if (!api.cloud || api.lifetime.signal.aborted || !scope.restored) return
+      writeChatListCache(api.userId, scope.projectId, scope.order, {
         threads: cloudThreads.get(),
         pinned: pinnedThreads.get(),
       })
@@ -244,7 +231,7 @@ export function useChatList({
         scope.order = order
         scope.restored = true
         loadState.set({ projectId: next, loaded: false, error: null })
-        const cached = readCache(next, order)
+        const cached = readChatListCache(api.userId, next, order)
         cloudThreads.set(cached?.threads ?? [])
         pinnedThreads.set(cached?.pinned ?? [])
         cursor.set(null)
