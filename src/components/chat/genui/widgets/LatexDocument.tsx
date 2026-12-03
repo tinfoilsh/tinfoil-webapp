@@ -5,8 +5,8 @@
  * macros and (optionally) the document body; the card compiles the result
  * in the browser with tstex and shows the PDF in the artifact sidebar via
  * the same `OPEN_ARTIFACT_PREVIEW_EVENT` the artifact preview widget uses.
- * A failed compile asks the model once to repair its arguments with the
- * TeX error excerpt, then leaves a manual retry.
+ * A compile that TeX fails, in a reply that just ran, asks the model once to
+ * repair its arguments with the TeX error excerpt, then leaves a manual retry.
  */
 import { CONSTANTS } from '@/components/chat/constants'
 import { cn } from '@/components/ui/utils'
@@ -35,10 +35,12 @@ const LOGO_MAX_BYTES = 1_000_000
 
 type Args = RenderLatexDocumentArgs
 
+// A repairable error is one TeX reported, which new arguments can fix; any
+// other failure happened in the browser.
 type CompileState =
   | { status: 'compiling' }
   | { status: 'ready'; pdf: Uint8Array; pages: number }
-  | { status: 'error'; error: string }
+  | { status: 'error'; error: string; repairable: boolean }
 
 function readLogo(): Uint8Array | null {
   if (typeof window === 'undefined') return null
@@ -53,7 +55,7 @@ function countPages(log: string): number {
   return Number(log.match(/Output written on .*\((\d+) pages?/)?.[1] ?? 0)
 }
 
-function useLatexSource(args: Args): string | null {
+function useLatexSource(args: Args, attempt: number): string | null {
   const [source, setSource] = useState<string | null>(null)
   const { template, fields, body, latex } = args
   const fieldsKey = JSON.stringify(fields ?? {})
@@ -75,7 +77,7 @@ function useLatexSource(args: Args): string | null {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [template, fieldsKey, body, latex])
+  }, [template, fieldsKey, body, latex, attempt])
   return source
 }
 
@@ -89,7 +91,7 @@ function useLogoVersion(): number {
   return version
 }
 
-function useCompile(source: string | null): CompileState {
+function useCompile(source: string | null, attempt: number): CompileState {
   const [state, setState] = useState<CompileState>({ status: 'compiling' })
   const logoVersion = useLogoVersion()
   useEffect(() => {
@@ -98,7 +100,11 @@ function useCompile(source: string | null): CompileState {
       return
     }
     if (source === '') {
-      setState({ status: 'error', error: 'The template could not be loaded.' })
+      setState({
+        status: 'error',
+        error: 'The template could not be loaded.',
+        repairable: false,
+      })
       return
     }
     const controller = new AbortController()
@@ -120,17 +126,22 @@ function useCompile(source: string | null): CompileState {
           pages: countPages(result.log),
         })
       } else {
-        setState({ status: 'error', error: summarizeLatexLog(result.log) })
+        setState({
+          status: 'error',
+          error: summarizeLatexLog(result.log),
+          repairable: true,
+        })
       }
     })().catch((cause: unknown) => {
       if (controller.signal.aborted) return
       setState({
         status: 'error',
         error: cause instanceof Error ? cause.message : String(cause),
+        repairable: false,
       })
     })
     return () => controller.abort()
-  }, [source, logoVersion])
+  }, [source, logoVersion, attempt])
   return state
 }
 
@@ -186,10 +197,14 @@ function LatexDocumentCard({
   toolCallId?: string
   retryToolCall?: (reason: string) => Promise<boolean>
 }) {
-  const source = useLatexSource(args)
-  const state = useCompile(source)
+  const [attempt, setAttempt] = useState(0)
+  const source = useLatexSource(args, attempt)
+  const state = useCompile(source, attempt)
   const [repairing, setRepairing] = useState(false)
-  const repairedForRef = useRef<string | null>(null)
+  // Only a card drawn while its reply ran repairs itself, so opening a chat
+  // never asks the model anything or changes a saved reply.
+  const drawnLiveRef = useRef(isStreaming)
+  const hasAutoRepairedRef = useRef(false)
   const hasAutoOpenedRef = useRef(false)
   const title = args.title ?? LATEX_TEMPLATES[args.template].label
 
@@ -207,23 +222,31 @@ function LatexDocumentCard({
     return { title, source: latexSource }
   }, [source, state, title])
 
-  // One automatic repair per set of arguments: a new attempt means the
-  // arguments changed, so the source changes and compilation reruns.
-  const argsKey = JSON.stringify(args)
+  const repair = (error: string) => {
+    if (!retryToolCall) return
+    setRepairing(true)
+    retryToolCall(`The LaTeX failed to compile:\n${error}`)
+      .catch(() => false)
+      .finally(() => setRepairing(false))
+  }
+
+  // One automatic repair per card, once the reply has finished: the chat
+  // service takes no retry while a reply runs.
   useEffect(() => {
     if (
       state.status !== 'error' ||
+      !state.repairable ||
       !retryToolCall ||
-      repairedForRef.current === argsKey
+      !drawnLiveRef.current ||
+      isStreaming ||
+      hasAutoRepairedRef.current
     ) {
       return
     }
-    repairedForRef.current = argsKey
-    setRepairing(true)
-    retryToolCall(`The LaTeX failed to compile:\n${state.error}`)
-      .catch(() => false)
-      .finally(() => setRepairing(false))
-  }, [state, retryToolCall, argsKey])
+    hasAutoRepairedRef.current = true
+    repair(state.error)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, retryToolCall, isStreaming])
 
   // Keep the sidebar in step with compilation while it shows this card.
   useEffect(() => {
@@ -296,21 +319,22 @@ function LatexDocumentCard({
             onChange={storeLogo}
           />
         </label>
-        {state.status === 'error' && retryToolCall && !repairing && (
-          <button
-            type="button"
-            onClick={() => {
-              setRepairing(true)
-              retryToolCall(`The LaTeX failed to compile:\n${state.error}`)
-                .catch(() => false)
-                .finally(() => setRepairing(false))
-            }}
-            className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface-chat-background px-3 py-1.5 text-xs font-medium text-content-primary transition-colors hover:bg-surface-card"
-          >
-            <TfRefreshTwoArrows className="h-3.5 w-3.5" aria-hidden />
-            Fix
-          </button>
-        )}
+        {state.status === 'error' &&
+          (state.repairable ? retryToolCall && !isStreaming : true) &&
+          !repairing && (
+            <button
+              type="button"
+              onClick={() =>
+                state.repairable
+                  ? repair(state.error)
+                  : setAttempt((n) => n + 1)
+              }
+              className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface-chat-background px-3 py-1.5 text-xs font-medium text-content-primary transition-colors hover:bg-surface-card"
+            >
+              <TfRefreshTwoArrows className="h-3.5 w-3.5" aria-hidden />
+              {state.repairable ? 'Fix' : 'Try again'}
+            </button>
+          )}
         {state.status === 'ready' && (
           <button
             type="button"
