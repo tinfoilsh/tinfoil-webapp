@@ -35,7 +35,14 @@ try {
 try {
   ;(function () {
     var font = localStorage.getItem('tinfoil-settings-chat-font')
-    if (font === 'serif' || font === 'mono' || font === 'dyslexic') {
+    if (
+      font === 'serif' ||
+      font === 'book' ||
+      font === 'mono' ||
+      font === 'code' ||
+      font === 'hyperlegible' ||
+      font === 'dyslexic'
+    ) {
       document.documentElement.setAttribute('data-chat-font', font)
     }
   })()

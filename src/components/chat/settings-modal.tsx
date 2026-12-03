@@ -2351,9 +2351,24 @@ ${encryptionKey.replace('key_', '')}
                               fontClass: 'font-lora',
                             },
                             {
+                              id: 'book',
+                              label: 'Book',
+                              fontClass: 'font-literata',
+                            },
+                            {
                               id: 'mono',
                               label: 'Mono',
                               fontClass: 'font-aeonik-fono',
+                            },
+                            {
+                              id: 'code',
+                              label: 'Code',
+                              fontClass: 'font-openmono',
+                            },
+                            {
+                              id: 'hyperlegible',
+                              label: 'High legibility',
+                              fontClass: 'font-atkinson-hyperlegible-next',
                             },
                             {
                               id: 'dyslexic',

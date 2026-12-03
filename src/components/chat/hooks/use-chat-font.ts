@@ -2,13 +2,26 @@ import { SETTINGS_CHAT_FONT } from '@/constants/storage-keys'
 import { getView, subscribe } from '@/services/harness/runtime'
 import { useEffect } from 'react'
 
-export type ChatFont = 'system' | 'serif' | 'mono' | 'dyslexic'
+// The profile's values for the chat font. public/js/boot.js keeps its own
+// copy of the ones it applies before the first paint.
+const CHAT_FONTS = [
+  'system',
+  'serif',
+  'book',
+  'mono',
+  'code',
+  'hyperlegible',
+  'dyslexic',
+] as const
+
+export type ChatFont = (typeof CHAT_FONTS)[number]
 
 export const normalizeChatFont = (
   value: string | null | undefined,
 ): ChatFont => {
-  if (value === 'serif' || value === 'mono' || value === 'dyslexic') {
-    return value
+  const font = CHAT_FONTS.find((known) => known === value)
+  if (font) {
+    return font
   }
 
   return 'system'

@@ -127,6 +127,90 @@ const openDyslexic = localFont({
   preload: true,
 })
 
+const atkinsonHyperlegibleNext = localFont({
+  src: [
+    {
+      path: '../fonts/atkinson-hyperlegible-next-variable.woff2',
+      weight: '200 800',
+      style: 'normal',
+    },
+    {
+      path: '../fonts/atkinson-hyperlegible-next-variable-italic.woff2',
+      weight: '200 800',
+      style: 'italic',
+    },
+  ],
+  variable: '--font-atkinson-hyperlegible-next',
+  // Not preloaded: downloaded only once text is shown in it, by a chat that
+  // uses it or by its preview in settings.
+  display: 'swap',
+  preload: false,
+})
+
+const literata = localFont({
+  src: [
+    {
+      path: '../fonts/literata-regular.woff2',
+      weight: '400',
+      style: 'normal',
+    },
+    {
+      path: '../fonts/literata-italic.woff2',
+      weight: '400',
+      style: 'italic',
+    },
+    {
+      path: '../fonts/literata-bold.woff2',
+      weight: '700',
+      style: 'normal',
+    },
+    {
+      path: '../fonts/literata-bolditalic.woff2',
+      weight: '700',
+      style: 'italic',
+    },
+  ],
+  variable: '--font-literata',
+  // Not preloaded: downloaded only once text is shown in it, by a chat that
+  // uses it or by its preview in settings.
+  display: 'swap',
+  preload: false,
+  adjustFontFallback: 'Times New Roman',
+})
+
+const openMono = localFont({
+  src: [
+    {
+      path: '../fonts/openmono-regular.woff2',
+      weight: '400',
+      style: 'normal',
+    },
+    {
+      path: '../fonts/openmono-italic.woff2',
+      weight: '400',
+      style: 'italic',
+    },
+    {
+      path: '../fonts/openmono-bold.woff2',
+      weight: '700',
+      style: 'normal',
+    },
+    {
+      path: '../fonts/openmono-bolditalic.woff2',
+      weight: '700',
+      style: 'italic',
+    },
+  ],
+  variable: '--font-openmono',
+  // Not preloaded: downloaded only once text is shown in it, by a chat that
+  // uses it or by its preview in settings.
+  display: 'swap',
+  preload: false,
+  // next/font can only size-adjust Arial or Times New Roman as the fallback,
+  // neither of them monospaced, so the stack's own monospace stands in.
+  adjustFontFallback: false,
+})
+
 migrateStorageKeys()
 
 // Client-only: the toast viewport carries an inline style attribute, which
@@ -201,7 +285,7 @@ export default function App({ Component, pageProps, router }: AppProps) {
         />
       )}
       <div
-        className={`${aeonikFono.variable} ${aeonik.variable} ${openDyslexic.variable} ${lora.variable}`}
+        className={`${aeonikFono.variable} ${aeonik.variable} ${openDyslexic.variable} ${lora.variable} ${atkinsonHyperlegibleNext.variable} ${literata.variable} ${openMono.variable}`}
       >
         {/* Bundled from npm (no-rhc): nothing fetched from clerk.tinfoil.sh at runtime. */}
         <ClerkProvider

@@ -1,6 +1,8 @@
+import { useChatFontSync } from '@/components/chat/hooks/use-chat-font'
 import { useChatTextSizeSync } from '@/components/chat/hooks/use-chat-text-size'
 import { SettingsModal } from '@/components/chat/settings-modal'
 import {
+  SETTINGS_CHAT_FONT,
   SETTINGS_CHAT_TEXT_SIZE,
   SETTINGS_CLOUD_SYNC_ENABLED,
   SETTINGS_CLOUD_SYNC_EXPLICITLY_DISABLED,
@@ -80,6 +82,7 @@ describe('settings opening', () => {
     authState.isSignedIn = false
     toasts.mockReset()
     signOut.mockReset().mockResolvedValue(undefined)
+    document.documentElement.removeAttribute('data-chat-font')
   })
 
   it("lets a signed-out visitor delete, import and export this browser's chats but not reach account data", () => {
@@ -119,6 +122,48 @@ describe('settings opening', () => {
     ])
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
   })
+
+  it.each([
+    { label: 'Book', font: 'book' },
+    { label: 'Code', font: 'code' },
+    { label: 'High legibility', font: 'hyperlegible' },
+  ])(
+    'keeps the $label chat font chosen in settings in the profile and shows chats in it',
+    async ({ label, font }) => {
+      signIn({ cloud: true })
+      client.post.mockImplementation(async (path: string, input) => {
+        if (path !== '/v1/profile/update')
+          throw new Error(`Unexpected harness request: ${path}`)
+        return { ...(input as { patch: object }).patch }
+      })
+      // The app applies the profile's font around every page.
+      function App() {
+        useChatFontSync()
+        return <Harness initialTab="chat" />
+      }
+      render(<App />)
+      expect(document.documentElement).toHaveAttribute(
+        'data-chat-font',
+        'system',
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: `Aa ${label}` }))
+
+      await waitFor(() =>
+        expect(document.documentElement).toHaveAttribute(
+          'data-chat-font',
+          font,
+        ),
+      )
+      expect(client.post).toHaveBeenCalledExactlyOnceWith(
+        '/v1/profile/update',
+        { key: KEY, patch: { chatFont: font } },
+        expect.any(AbortSignal),
+      )
+      expect(getView().profile.chatFont).toBe(font)
+      expect(localStorage.getItem(SETTINGS_CHAT_FONT)).toBe(font)
+    },
+  )
 
   it('keeps the read aloud speed chosen in settings in the profile', async () => {
     signIn({ cloud: true })
