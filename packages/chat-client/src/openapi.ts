@@ -1391,6 +1391,8 @@ export interface components {
       messageId?: string
       /** @description The widget call a retryToolCall regenerates. */
       toolCallId?: string
+      /** @description Why the client could not display the widget a retryToolCall regenerates, such as a compile error, which the model reads before it writes new arguments. At most 4 KiB of UTF-8; a longer one is refused with PAYLOAD_TOO_LARGE, and one on any other kind with BAD_REQUEST. It is not stored. */
+      retryReason?: string
       attachments?: components['schemas']['SentAttachment'][]
       /** @description The widgets this client renders. */
       widgets?: string[]

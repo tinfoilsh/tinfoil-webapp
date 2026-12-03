@@ -1135,7 +1135,11 @@ describe('DefaultMessageRenderer work traces', () => {
     await act(async () =>
       fireEvent.click(screen.getByRole('button', { name: 'Retry widget' })),
     )
-    expect(onRetryToolCall).toHaveBeenCalledExactlyOnceWith(1, 'call-1')
+    expect(onRetryToolCall).toHaveBeenCalledExactlyOnceWith(
+      1,
+      'call-1',
+      undefined,
+    )
   })
 
   it('drops a refused widget call once the reply draws that widget again', () => {

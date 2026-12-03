@@ -1990,6 +1990,7 @@ components:
         quote: {type: string}
         messageId: {type: string, description: "The message an edit, regenerate, continue or retry acts on."}
         toolCallId: {type: string, description: "The widget call a retryToolCall regenerates."}
+        retryReason: {type: string, maxLength: 4096, description: "Why the client could not display the widget a retryToolCall regenerates, such as a compile error, which the model reads before it writes new arguments. At most 4 KiB of UTF-8; a longer one is refused with PAYLOAD_TOO_LARGE, and one on any other kind with BAD_REQUEST. It is not stored."}
         attachments: {type: array, items: {$ref: "#/components/schemas/SentAttachment"}}
         widgets: {type: array, items: {type: string}, description: "The widgets this client renders."}
         browser: {$ref: "#/components/schemas/BrowserAccess"}

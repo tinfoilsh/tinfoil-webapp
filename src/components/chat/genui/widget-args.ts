@@ -129,6 +129,40 @@ export interface RenderArtifactPreviewArgs {
   footer?: string
 }
 
+export interface RenderLatexDocumentArgs {
+  /**
+   * Template to start from. letter: personal letter; fields SenderName, SenderAddress, SenderEmail, RecipientBlock, LetterDate, Greeting, Closing; body: the letter paragraphs only; greeting, closing and signature come from the fields. formal-letter: business letter with letterhead, reference line and legal footer; fields CompanyName, CompanyAddress, CompanyContact, CompanyLegal, SenderName, SenderTitle, RecipientBlock, LetterDate, Reference, Subject, Greeting, Closing; body: the letter paragraphs only; greeting, closing and signature come from the fields. cv: CV / resume (body uses \cventry{dates}{title}{organisation}{description}); fields Name, Headline, ContactLine; body: a one-paragraph summary, then \section{Experience} with \cventry{dates}{title}{organisation}{description} entries, \section{Education}, \section{Skills} as a tabular with \lab labels. report: report, memo or proposal; fields ReportTitle, ReportSubtitle, Author, Organisation, ReportDate; body: a keybox{Summary} panel, then numbered \section and \subsection text with itemize lists and booktabs tables. slides: beamer slides, 16:9; fields title, subtitle, author, institute, date; body: \section and \begin{frame}{Title}...\end{frame} slides, at most six bullets per frame; the title and closing frames are in the template. paper: academic paper or essay; fields PaperTitle, Authors, Affiliations, Keywords; body: a keybox{Abstract} with a Keywords line, \section text with equations, tables and \citep, then a thebibliography. invoice: invoice (body uses \invoiceline{description}{qty}{unit price}{amount} rows); fields CompanyName, CompanyAddress, CompanyContact, ClientBlock, InvoiceNumber, InvoiceDate, DueDate, Terms, Currency, Subtotal, TaxLabel, Tax, Total, PaymentDetails, Notes; body: \invoiceline{description}{qty}{unit price}{amount} rows only; subtotal, tax and total are fields. contract: contract or agreement with numbered clauses and signature blocks; fields ContractTitle, EffectiveDate, PartyAName, PartyADetails, PartyAShort, PartyBName, PartyBDetails, PartyBShort; body: a Recitals heading and paragraph, then \section{Clause title} with \subsection{clause text} items; parties and signature blocks are in the template. notes: notes with margin notes (\sidenote), key boxes and a checklist; fields NotesTitle, NotesSubtitle, NotesMeta; body: \section headings with text, \sidenote{} margin notes, keybox{Title} panels, tables and a checklist of \todo{} and \done{} items inside an itemize list.
+   */
+  template:
+    | 'letter'
+    | 'formal-letter'
+    | 'cv'
+    | 'report'
+    | 'slides'
+    | 'paper'
+    | 'invoice'
+    | 'contract'
+    | 'notes'
+  /**
+   * Short label for the card, also used as the PDF file name
+   */
+  title?: string
+  /**
+   * Values for the template's personalization macros keyed by macro name without backslash, e.g. {"SenderName":"Ada Lovelace"}. Values are LaTeX; use \\ for line breaks inside address blocks.
+   */
+  fields?: {
+    [k: string]: string
+  }
+  /**
+   * LaTeX for the editable region of the template; the template list says what belongs there, everything else (header, title, signature) is generated from the fields. Always write it: the sample body in each template only shows the layout. Available: booktabs tables, amsmath, \lab{label}, \twocol{left}{right}, keybox environment, \hairline, \accentbar. Not available: enumitem, titlesec, tcolorbox, multicol, tabularx, colortbl, \textbullet (use $\bullet$), fonts other than Computer Modern and Times.
+   */
+  body?: string
+  /**
+   * Full LaTeX source compiled verbatim instead of the template; keep \usepackage{tinfoil-base}. Use only when the user supplies their own document.
+   */
+  latex?: string
+}
+
 /**
  * Display either a live analog clock or an interactive countdown timer.
  */
@@ -353,6 +387,7 @@ export interface WidgetArgs {
   render_image: RenderImageArgs
   render_link_preview: RenderLinkPreviewArgs
   render_artifact_preview: RenderArtifactPreviewArgs
+  render_latex_document: RenderLatexDocumentArgs
   render_clock: RenderClockArgs
   render_recipe_card: RenderRecipeCardArgs
   render_message_compose: RenderMessageComposeArgs
