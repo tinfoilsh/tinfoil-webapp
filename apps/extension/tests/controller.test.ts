@@ -5,6 +5,7 @@ import type {
   BrowserToolRequest,
   Frame,
   Session,
+  ThreadMessage,
   Turn,
 } from '@tinfoil/chat-client/types'
 import 'fake-indexeddb/auto'
@@ -174,6 +175,62 @@ const send = {
   content: 'Save the form',
   model: MODEL,
   effort: 'low' as const,
+}
+// An image as the chat service converts it for a message, with the copy
+// models read.
+const image = (id: string) => ({
+  id,
+  kind: 'image' as const,
+  fileName: `${id}.png`,
+  mimeType: 'image/png',
+  thumbnail: `thumbnail of ${id}`,
+  base64: `bytes of ${id}`,
+})
+// A run that ends with the chat's earlier messages and the turn's message,
+// as the chat service returns them: their images without their bytes.
+function endedWithImages(turn: Turn, earlier: ThreadMessage[]): Frame {
+  const messages: ThreadMessage[] = [
+    ...earlier,
+    {
+      id: turn.clientRequestId,
+      role: 'user',
+      content: turn.content!,
+      createdAt: '2026-11-12T00:00:00Z',
+      ...(turn.attachments
+        ? {
+            attachments: turn.attachments.map((attachment) => ({
+              ...attachment,
+              kind: 'image',
+              fileName: attachment.fileName!,
+              mimeType: attachment.mimeType!,
+            })),
+          }
+        : {}),
+    },
+  ]
+  const thread = storedThread(turn.threadId, {
+    recordVersion: 2,
+    model: MODEL,
+    messages: messages.map(({ attachments, ...message }) =>
+      attachments
+        ? {
+            ...message,
+            attachments: attachments.map(
+              ({ base64: _base64, ...attachment }) => attachment,
+            ),
+          }
+        : message,
+    ),
+  })
+  return {
+    id: 3,
+    event: {
+      type: 'RUN_FINISHED',
+      threadId: turn.threadId,
+      runId: 'run',
+      metadata: { thread: { ...thread, recordVersion: 2 } },
+    },
+  }
 }
 // Scripts runs that each hold their reply until the test finishes it, as a
 // stream does until its run ends, or until the controller stops it. A stopped
@@ -870,4 +927,94 @@ test('a reply that is stopped leaves the messages waiting for it, for the user t
   await controller.command({ kind: 'sendQueued', id: kept.id })
   await vi.waitFor(() => expect(runs.turns).toHaveLength(2))
   expect(runs.turns[1].content).toBe('And this')
+})
+
+test("a message's images reach the model with it, and go with the chat in every turn after", async () => {
+  const { controller, until, store } = setup()
+  const sent: Turn[] = []
+  let chat: ThreadMessage[] = []
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    sent.push(turn)
+    yield started(turn)
+    const end = endedWithImages(turn, chat)
+    if (end.event.type === 'RUN_FINISHED')
+      chat = end.event.metadata?.thread?.messages ?? []
+    yield end
+  })
+  await controller.initialize()
+  await controller.command({
+    ...send,
+    content: '',
+    attachments: [image('form')],
+  })
+  const first = await until((view) => view.task?.phase === 'completed')
+  const id = first.task!.id
+  expect(first.task?.title).toBe('form.png')
+  expect(sent[0]).toMatchObject({ content: '', attachments: [image('form')] })
+
+  await controller.command({ ...send, content: 'And what does it say?' })
+  await until((view) => sent.length === 2 && view.task?.phase === 'completed')
+  expect(sent[1].attachments).toBeUndefined()
+  expect(sent[1].thread?.messages?.[0]?.attachments).toEqual([image('form')])
+  // The bytes are kept apart from the chat, which is written as it streams.
+  const kept = await store.get('alice', id)
+  expect(kept?.thread?.messages[0].attachments).toEqual([
+    {
+      id: 'form',
+      kind: 'image',
+      fileName: 'form.png',
+      mimeType: 'image/png',
+      thumbnail: 'thumbnail of form',
+    },
+  ])
+  expect(JSON.stringify(kept)).not.toContain('bytes of form')
+
+  await controller.command({ kind: 'delete', id })
+  expect(await store.images('alice', id)).toEqual(new Map())
+})
+
+test("a waiting message's images wait with it, and leave with it when it is removed", async () => {
+  const { controller, until, store } = setup()
+  const runs = heldRuns()
+  await controller.initialize()
+  await controller.command(send)
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(1))
+  const id = runs.turns[0].threadId
+  await controller.command({
+    ...send,
+    content: 'Compare these',
+    attachments: [image('left'), image('right')],
+  })
+  await controller.command({
+    ...send,
+    content: 'Never mind',
+    attachments: [image('unwanted')],
+  })
+  const waiting = await until((view) => view.task?.queue.length === 2)
+  expect(JSON.stringify(waiting)).not.toContain('bytes of')
+  expect(waiting.task?.queue[0].attachments).toEqual([
+    expect.objectContaining({ id: 'left', thumbnail: 'thumbnail of left' }),
+    expect.objectContaining({ id: 'right', thumbnail: 'thumbnail of right' }),
+  ])
+
+  await controller.command({
+    kind: 'removeQueued',
+    id: waiting.task!.queue[1].id,
+  })
+  expect([...(await store.images('alice', id)).keys()].sort()).toEqual([
+    'left',
+    'right',
+  ])
+
+  runs.finish(0)
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(2))
+  expect(runs.turns[1]).toMatchObject({
+    content: 'Compare these',
+    attachments: [image('left'), image('right')],
+  })
+  const shown = await until((view) => view.task?.phase === 'running')
+  expect(shown.task?.state.messages.at(-1)?.attachments).toEqual([
+    expect.not.objectContaining({ base64: expect.anything() }),
+    expect.not.objectContaining({ base64: expect.anything() }),
+  ])
 })

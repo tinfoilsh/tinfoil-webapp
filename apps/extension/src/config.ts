@@ -24,6 +24,12 @@ export const MAX_PROMPT_CHARS = 30_000
 // The longest recording the panel hands the worker to transcribe, in the
 // base64 it travels as: several times what a stretch of dictation comes to.
 export const MAX_RECORDING_CHARS = 12_000_000
+// The largest file the panel hands the worker to upload, in the base64 it
+// travels as: that of the largest file the chat service takes, 33 MiB, with
+// room to spare.
+export const MAX_UPLOAD_CHARS = 48_000_000
+export const MAX_FILE_NAME_CHARS = 255
+export const MAX_MESSAGE_IMAGES = 10
 
 export function randomSecret(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>

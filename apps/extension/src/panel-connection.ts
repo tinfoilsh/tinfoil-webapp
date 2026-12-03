@@ -1,11 +1,12 @@
 import { HarnessError } from '@tinfoil/chat-client/sse'
+import type { AttachmentDescriptor } from '@tinfoil/chat-client/types'
 import {
   PANEL_HEARTBEAT_MS,
   PANEL_PORT,
   PANEL_RECONNECT_DELAYS_MS,
   PANEL_SETTLED_MS,
 } from './config'
-import type { Command, ToPanel, View } from './messages'
+import type { Command, Failure, ToPanel, View } from './messages'
 
 const CONNECTION_CLOSED =
   'The extension connection closed. Reopen the panel to reconnect.'
@@ -15,15 +16,20 @@ const OPEN_ELSEWHERE =
 // answer: the panel connects again, and the request can be made again.
 const WORKER_STOPPED = 'The extension restarted before it answered. Try again.'
 
-// A recording as the text it crosses to the worker in.
-function base64(audio: Blob): Promise<string> {
+// A recording or a file as the text it crosses to the worker in.
+function base64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result).split(',', 2)[1] ?? '')
     reader.onerror = () => reject(reader.error)
-    reader.readAsDataURL(audio)
+    reader.readAsDataURL(blob)
   })
 }
+
+// What the chat service refused is refused here in its own terms, which say
+// whether trying again can help.
+const failureOf = ({ error, refusal }: Failure) =>
+  refusal ? new HarnessError(refusal.detail, refusal.status) : new Error(error)
 
 export class PanelConnection {
   private port?: chrome.runtime.Port
@@ -36,6 +42,13 @@ export class PanelConnection {
   private readonly transcripts = new Map<
     string,
     { resolve: (text: string) => void; reject: (cause: unknown) => void }
+  >()
+  private readonly uploads = new Map<
+    string,
+    {
+      resolve: (attachment: AttachmentDescriptor) => void
+      reject: (cause: unknown) => void
+    }
   >()
   constructor(
     private readonly owner: string,
@@ -102,13 +115,13 @@ export class PanelConnection {
           const pending = this.transcripts.get(message.id)
           this.transcripts.delete(message.id)
           if ('text' in message) pending?.resolve(message.text)
-          // What the chat service refused is refused here in its own terms,
-          // which say whether trying again can help.
-          else if (message.refusal)
-            pending?.reject(
-              new HarnessError(message.refusal.detail, message.refusal.status),
-            )
-          else pending?.reject(new Error(message.error))
+          else pending?.reject(failureOf(message))
+        }
+        if (message.type === 'uploaded') {
+          const pending = this.uploads.get(message.id)
+          this.uploads.delete(message.id)
+          if ('attachment' in message) pending?.resolve(message.attachment)
+          else pending?.reject(failureOf(message))
         }
         if (message.type === 'token') {
           // A sign-in that has ended answers with no token. One that could
@@ -184,10 +197,12 @@ export class PanelConnection {
     for (const pending of [
       ...this.pending.values(),
       ...this.transcripts.values(),
+      ...this.uploads.values(),
     ])
       pending.reject(cause)
     this.pending.clear()
     this.transcripts.clear()
+    this.uploads.clear()
   }
   // Has the worker turn a recording into its text.
   async transcribe(audio: File, signal?: AbortSignal): Promise<string> {
@@ -219,6 +234,23 @@ export class PanelConnection {
         id,
         audio: encoded,
         mimeType: audio.type,
+      })
+    })
+  }
+  // Has the worker convert a file into the attachment a message sends.
+  async upload(file: File): Promise<AttachmentDescriptor> {
+    const encoded = await base64(file)
+    const port = this.port
+    if (!port) throw new Error('Reopen the panel to reconnect.')
+    const id = crypto.randomUUID()
+    return new Promise((resolve, reject) => {
+      this.uploads.set(id, { resolve, reject })
+      port.postMessage({
+        type: 'upload',
+        id,
+        file: encoded,
+        fileName: file.name,
+        mimeType: file.type,
       })
     })
   }

@@ -14,6 +14,7 @@ import { TaskController, errorText } from '../controller'
 import {
   requestEnvelopeSchema,
   toWorkerSchema,
+  type Failure,
   type ToPanel,
   type View,
 } from '../messages'
@@ -33,6 +34,19 @@ const signedOut = () =>
   )
 
 const PANEL_PATH = 'sidepanel.html'
+
+// What the panel sent in base64, as its bytes.
+const bytesOf = (base64: string) =>
+  Uint8Array.from(atob(base64), (byte) => byte.charCodeAt(0))
+
+// Why a request of the panel's failed. What the chat service refused is
+// passed on in its own terms, which say whether trying again can help.
+const failureOf = (cause: unknown): Failure => ({
+  error: errorText(cause),
+  ...(cause instanceof HarnessError
+    ? { refusal: { detail: cause.detail, status: cause.status } }
+    : {}),
+})
 
 export default defineBackground(() => {
   const store = new TaskStore()
@@ -134,9 +148,9 @@ export default defineBackground(() => {
       ]).catch((cause) => logError('Unable to share the session', cause))
     }
     let controller: TaskController | undefined
-    // The recordings being transcribed for this panel, to give up when it
-    // does.
-    const transcribing = new Map<string, AbortController>()
+    // The recordings being transcribed and the files being uploaded for this
+    // panel, to give up when it does.
+    const working = new Map<string, AbortController>()
     const tokens = new Map<
       string,
       {
@@ -192,8 +206,8 @@ export default defineBackground(() => {
       disconnected = true
       for (const token of tokens.values()) token.resolve(lastToken)
       tokens.clear()
-      for (const given of transcribing.values()) given.abort()
-      transcribing.clear()
+      for (const given of working.values()) given.abort()
+      working.clear()
       if (controller) await close(controller)
       lastToken = null
     }
@@ -208,7 +222,9 @@ export default defineBackground(() => {
           send(
             type === 'command'
               ? { type: 'result', id, error }
-              : { type: 'transcript', id, error },
+              : type === 'upload'
+                ? { type: 'uploaded', id, error }
+                : { type: 'transcript', id, error },
           )
         }
         return
@@ -263,38 +279,47 @@ export default defineBackground(() => {
       } else if (message.type === 'transcribe') {
         const { id, audio, mimeType } = message
         const given = new AbortController()
-        transcribing.set(id, given)
+        working.set(id, given)
         // A recording that cannot be read is answered like any other
         // failure.
         void Promise.resolve()
           .then(() => {
             if (!controller) throw signedOut()
             return controller.transcribe(
-              new File(
-                [Uint8Array.from(atob(audio), (byte) => byte.charCodeAt(0))],
-                DICTATION.FILE_NAME,
-                { type: mimeType },
-              ),
+              new File([bytesOf(audio)], DICTATION.FILE_NAME, {
+                type: mimeType,
+              }),
               given.signal,
             )
           })
           .then(
             (text) => send({ type: 'transcript', id, text }),
-            (cause) =>
-              send({
-                type: 'transcript',
-                id,
-                error: errorText(cause),
-                ...(cause instanceof HarnessError
-                  ? { refusal: { detail: cause.detail, status: cause.status } }
-                  : {}),
-              }),
+            (cause) => send({ type: 'transcript', id, ...failureOf(cause) }),
           )
           .finally(() => {
-            if (transcribing.get(id) === given) transcribing.delete(id)
+            if (working.get(id) === given) working.delete(id)
+          })
+      } else if (message.type === 'upload') {
+        const { id, file, fileName, mimeType } = message
+        const given = new AbortController()
+        working.set(id, given)
+        void Promise.resolve()
+          .then(() => {
+            if (!controller) throw signedOut()
+            return controller.upload(
+              new File([bytesOf(file)], fileName, { type: mimeType }),
+              given.signal,
+            )
+          })
+          .then(
+            (attachment) => send({ type: 'uploaded', id, attachment }),
+            (cause) => send({ type: 'uploaded', id, ...failureOf(cause) }),
+          )
+          .finally(() => {
+            if (working.get(id) === given) working.delete(id)
           })
       } else if (message.type === 'cancel') {
-        transcribing.get(message.id)?.abort()
+        working.get(message.id)?.abort()
       }
     })
     port.onDisconnect.addListener(() => {

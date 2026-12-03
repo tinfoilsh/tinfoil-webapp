@@ -1,5 +1,7 @@
+import type { ImagesById } from '@tinfoil/chat-client/held-images'
 import type { ChatState } from '@tinfoil/chat-client/reducer'
 import type {
+  AttachmentDescriptor,
   BrowserAccess,
   BrowserResult,
   StoredThread,
@@ -8,15 +10,17 @@ import { openDB, unwrap, type DBSchema, type IDBPDatabase } from 'idb'
 import { BrowserError } from './browser/errors'
 
 const DATABASE_NAME = 'tinfoil-browser'
-const DATABASE_VERSION = 4
+const DATABASE_VERSION = 5
 
 export type TaskPhase =
   'idle' | 'running' | 'review' | 'interrupted' | 'completed'
 // A message sent while its chat's reply runs, which waits for the reply to
-// complete, with the model it was sent to.
+// complete, with the model it was sent to. Its images' bytes are kept with
+// the chat's other images.
 export interface QueuedMessage {
   id: string
   content: string
+  attachments?: AttachmentDescriptor[]
   model: string
   effort: 'low' | 'medium' | 'high'
   autoIntelligence?: string
@@ -67,6 +71,17 @@ interface CaptureRecord {
   image: string
 }
 
+// The bytes of an image a chat sent or holds for a message waiting to be
+// sent. The chat service leaves them out of the chat it returns, so the chat
+// keeps them to send again with each turn.
+interface ImageRecord {
+  owner: string
+  taskId: string
+  attachmentId: string
+  // In base64.
+  image: string
+}
+
 export type TaskSummary = Pick<
   Task,
   'owner' | 'id' | 'title' | 'updatedAt' | 'phase'
@@ -88,6 +103,11 @@ interface BrowserDatabase extends DBSchema {
   captures: {
     key: [string, string, string]
     value: CaptureRecord
+    indexes: { task: [string, string] }
+  }
+  images: {
+    key: [string, string, string]
+    value: ImageRecord
     indexes: { task: [string, string] }
   }
 }
@@ -125,6 +145,10 @@ export class TaskStore {
           db.createObjectStore('captures', {
             keyPath: ['owner', 'taskId', 'toolCallId'],
           }).createIndex('task', ['owner', 'taskId'])
+        if (oldVersion < 5)
+          db.createObjectStore('images', {
+            keyPath: ['owner', 'taskId', 'attachmentId'],
+          }).createIndex('task', ['owner', 'taskId'])
       },
     })
   }
@@ -158,10 +182,10 @@ export class TaskStore {
   }
   async delete(owner: string, taskId: string) {
     const tx = (await this.database).transaction(
-      ['tasks', 'actions', 'captures'],
+      ['tasks', 'actions', 'captures', 'images'],
       'readwrite',
     )
-    for (const kept of ['actions', 'captures'] as const) {
+    for (const kept of ['actions', 'captures', 'images'] as const) {
       const store = tx.objectStore(kept)
       const keys = await store.index('task').getAllKeys([owner, taskId])
       await Promise.all(keys.map((key) => store.delete(key)))
@@ -191,6 +215,38 @@ export class TaskStore {
       await this.database
     ).get('captures', [owner, taskId, toolCallId])
     return kept?.image
+  }
+  // Keeps the bytes of the images a chat sends.
+  async putImages(
+    owner: string,
+    taskId: string,
+    attachments: readonly { id: string; base64?: string }[],
+  ) {
+    const kept = attachments.flatMap(({ id, base64 }) =>
+      base64 ? [{ owner, taskId, attachmentId: id, image: base64 }] : [],
+    )
+    if (!kept.length) return
+    const tx = (await this.database).transaction('images', 'readwrite')
+    for (const record of kept) await tx.store.put(record)
+    await tx.done
+  }
+  // The bytes of a chat's images, by attachment id.
+  async images(owner: string, taskId: string): Promise<ImagesById> {
+    const kept = await (
+      await this.database
+    ).getAllFromIndex('images', 'task', [owner, taskId])
+    return new Map(
+      kept.map(({ attachmentId, image }) => [attachmentId, { base64: image }]),
+    )
+  }
+  async deleteImages(
+    owner: string,
+    taskId: string,
+    attachmentIds: readonly string[],
+  ) {
+    const tx = (await this.database).transaction('images', 'readwrite')
+    for (const id of attachmentIds) await tx.store.delete([owner, taskId, id])
+    await tx.done
   }
   async action(owner: string, runId: string, executionId: string) {
     return (await this.database).get('actions', [owner, runId, executionId])

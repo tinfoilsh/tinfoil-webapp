@@ -1,4 +1,5 @@
 import { HarnessClient } from '@tinfoil/chat-client/client'
+import { withHeldImages } from '@tinfoil/chat-client/held-images'
 import { logError } from '@tinfoil/chat-client/logging'
 import { ROUTES } from '@tinfoil/chat-client/protocol'
 import {
@@ -8,6 +9,7 @@ import {
 } from '@tinfoil/chat-client/reducer'
 import { HarnessError } from '@tinfoil/chat-client/sse'
 import type {
+  AttachmentDescriptor,
   BrowserResult,
   BrowserToolRequest,
   Frame,
@@ -51,7 +53,11 @@ const RESUME_PROMPT =
 
 const NO_LONGER_QUEUED = 'That message is no longer waiting to be sent.'
 
-type Send = Extract<Command, { kind: 'send' }>
+// A message as a turn sends it. The images of one the panel sent carry their
+// bytes, and those of one that waited have them kept with the chat.
+type Send = Omit<Extract<Command, { kind: 'send' }>, 'attachments'> & {
+  attachments?: AttachmentDescriptor[]
+}
 type BrowserExecutor = Pick<BrowserDriver, 'execute' | 'describe' | 'dispose'>
 type CreateBrowser = (
   signal: AbortSignal,
@@ -211,10 +217,15 @@ export class TaskController {
         return
       }
       case 'removeQueued': {
-        this.queued(command.id)
+        const { attachments = [] } = this.queued(command.id)
         const task = this.task!
         task.queue = task.queue?.filter(({ id }) => id !== command.id)
         await this.save(task)
+        await this.store.deleteImages(
+          this.owner,
+          task.id,
+          attachments.map(({ id }) => id),
+        )
         return
       }
       case 'resume':
@@ -280,10 +291,17 @@ export class TaskController {
   // complete.
   private async enqueue(task: Task, input: Send) {
     this.autoLevel(input)
-    const { kind: _kind, ...message } = input
+    const { kind: _kind, attachments, ...message } = input
+    await this.store.putImages(this.owner, task.id, attachments ?? [])
     task.queue = [
       ...(task.queue ?? []),
-      { ...message, id: crypto.randomUUID() },
+      {
+        ...message,
+        ...(attachments?.length
+          ? { attachments: attachments.map(withoutBytes) }
+          : {}),
+        id: crypto.randomUUID(),
+      },
     ]
     await this.save(task)
   }
@@ -363,12 +381,13 @@ export class TaskController {
         'This harness does not support browser tools yet. Configure a harness release with browserTools.',
       )
     const autoIntelligence = this.autoLevel(input)
+    const sent = input.attachments ?? []
     const task =
       this.task ??
       ({
         id: `${Date.now()}_${crypto.randomUUID()}`,
         owner: this.owner,
-        title: input.content.slice(0, TITLE_CHARS),
+        title: (input.content || sent[0]?.fileName || '').slice(0, TITLE_CHARS),
         updatedAt: Date.now(),
         state: initialChat(),
         phase: 'idle',
@@ -376,6 +395,8 @@ export class TaskController {
         model: DEFAULT_MODEL,
         effort: 'medium',
       } satisfies Task)
+    const held = await this.store.images(this.owner, task.id)
+    this.checkGeneration(generation)
     task.lastPrompt = lastPrompt
     task.model = input.model
     task.effort = input.effort
@@ -388,7 +409,22 @@ export class TaskController {
       local: true,
       kind: 'send',
       content: input.content,
-      ...(task.thread ? { thread: task.thread } : {}),
+      ...(sent.length
+        ? {
+            attachments: sent.map((attachment) => ({
+              ...attachment,
+              base64: attachment.base64 ?? held.get(attachment.id)?.base64,
+            })),
+          }
+        : {}),
+      ...(task.thread
+        ? {
+            thread: {
+              ...task.thread,
+              messages: withHeldImages(task.thread.messages, held),
+            },
+          }
+        : {}),
       profile: {},
       widgets: [],
       options: {
@@ -414,6 +450,7 @@ export class TaskController {
           role: 'user',
           content: input.content,
           createdAt: new Date().toISOString(),
+          ...(sent.length ? { attachments: sent.map(withoutBytes) } : {}),
         },
       ],
     }
@@ -454,6 +491,9 @@ export class TaskController {
       this.active?.abort.abort()
     })
     try {
+      // The chat keeps the images a turn sends, which the chat service
+      // leaves out of the chat it returns, to send them with each turn after.
+      await this.store.putImages(this.owner, task.id, turn?.attachments ?? [])
       await this.save(task)
       signal.throwIfAborted()
       const access = turn?.browser ?? task.receipt?.browser
@@ -736,6 +776,18 @@ export class TaskController {
     return text
   }
 
+  // Converts a file into the attachment a message sends, which belongs to
+  // no task until the message is sent.
+  async upload(
+    file: File,
+    signal?: AbortSignal,
+  ): Promise<AttachmentDescriptor> {
+    const { attachment } = await this.client.upload<{
+      attachment: AttachmentDescriptor
+    }>(ROUTES.attachmentUpload, file, {}, signal)
+    return attachment
+  }
+
   async stop() {
     this.generation++
     await this.stopActive()
@@ -758,6 +810,13 @@ export class TaskController {
     this.client.dispose()
   }
 }
+
+// An attachment as a chat shows it and a queue keeps it, without its image's
+// bytes.
+const withoutBytes = ({
+  base64: _base64,
+  ...attachment
+}: AttachmentDescriptor): AttachmentDescriptor => attachment
 
 // A message that waited for the reply, as it is sent.
 const sendOf = ({ id: _id, ...message }: QueuedMessage): Send => ({

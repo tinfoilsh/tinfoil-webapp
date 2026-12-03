@@ -18,7 +18,7 @@ test('an app-owned history connection closes when a newer version opens', async 
   const name = crypto.randomUUID()
   const store = open(name)
   await store.list('alice')
-  const upgraded = await openDB(name, 5)
+  const upgraded = await openDB(name, 6)
   try {
     await expect(store.get('alice', 'old-context')).rejects.toMatchObject({
       name: 'InvalidStateError',
@@ -208,6 +208,56 @@ test('upgrading local history from version 3 keeps its chats and makes room for 
   expect(await store.capture('alice', 'kept', 'look')).toBe('picture')
   await store.delete('alice', 'kept')
   expect(await store.capture('alice', 'kept', 'look')).toBeUndefined()
+})
+
+test("upgrading local history from version 4 keeps its chats and makes room for their images' bytes", async () => {
+  const name = crypto.randomUUID()
+  const legacy = await openDB(name, 4, {
+    upgrade(db) {
+      db.createObjectStore('tasks', {
+        keyPath: ['owner', 'id'],
+      }).createIndex('summary', ['owner', 'updatedAt', 'id', 'title', 'phase'])
+      for (const [store, key] of [
+        ['actions', ['owner', 'runId', 'executionId']],
+        ['captures', ['owner', 'taskId', 'toolCallId']],
+      ] as const)
+        db.createObjectStore(store, { keyPath: [...key] }).createIndex('task', [
+          'owner',
+          'taskId',
+        ])
+    },
+  })
+  const task = {
+    owner: 'alice',
+    id: 'kept',
+    title: 'Saved task',
+    updatedAt: 1,
+    phase: 'completed',
+    state: initialChat(),
+    lastPrompt: 'Look at this',
+  }
+  await legacy.put('tasks', task)
+  legacy.close()
+  const store = open(name)
+  expect(await store.get('alice', 'kept')).toEqual(task)
+  await store.putImages('alice', 'kept', [
+    { id: 'sent', base64: 'sent bytes' },
+    { id: 'shown only' },
+  ])
+  await store.putImages('alice', 'other', [{ id: 'sent', base64: 'other' }])
+  await store.putImages('bob', 'kept', [{ id: 'sent', base64: 'bob' }])
+  expect(await store.images('alice', 'kept')).toEqual(
+    new Map([['sent', { base64: 'sent bytes' }]]),
+  )
+
+  await store.delete('alice', 'kept')
+  expect(await store.images('alice', 'kept')).toEqual(new Map())
+  expect(await store.images('alice', 'other')).toEqual(
+    new Map([['sent', { base64: 'other' }]]),
+  )
+  expect(await store.images('bob', 'kept')).toEqual(
+    new Map([['sent', { base64: 'bob' }]]),
+  )
 })
 
 test.each([1, 2])(

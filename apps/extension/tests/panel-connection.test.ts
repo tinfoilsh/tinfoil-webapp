@@ -13,6 +13,8 @@ type Sent = {
   type: string
   id?: string
   audio?: string
+  file?: string
+  fileName?: string
   mimeType?: string
   token?: string | null
   failed?: boolean
@@ -146,6 +148,58 @@ test('a recording given up on or cut off by the worker is not left waiting', asy
   await expect(connection.transcribe(recording())).rejects.toThrow(
     'Reopen the panel to reconnect.',
   )
+})
+
+test('a file reaches the worker whole and is answered with its attachment, or why it has none', async () => {
+  const { connection, close } = connected()
+  const uploadRequested = () =>
+    vi.waitFor(() => {
+      const request = sent.find((message) => message.type === 'upload')
+      if (!request?.id) throw new Error('No file was sent')
+      return { ...request, id: request.id }
+    })
+  const picture = new File([RECORDING], 'page.png', { type: 'image/png' })
+  const uploaded = connection.upload(picture)
+  const first = await uploadRequested()
+  expect(first).toMatchObject({ fileName: 'page.png', mimeType: 'image/png' })
+  expect(
+    Uint8Array.from(atob(first.file!), (byte) => byte.charCodeAt(0)),
+  ).toEqual(RECORDING)
+  const attachment = {
+    id: 'picture',
+    kind: 'image',
+    fileName: 'page.png',
+    mimeType: 'image/png',
+    thumbnail: 'thumbnail',
+    base64: 'copy',
+  }
+  answer({ type: 'uploaded', id: first.id, attachment })
+  await expect(uploaded).resolves.toEqual(attachment)
+
+  sent = []
+  const refused = connection.upload(picture).catch((cause) => cause)
+  const second = await uploadRequested()
+  const detail = {
+    code: ERROR_CODES.attachmentUnsupported,
+    action: ERROR_ACTIONS.revise,
+    message: 'The image could not be decoded',
+  }
+  answer({
+    type: 'uploaded',
+    id: second.id,
+    error: detail.message,
+    refusal: { detail, status: 415 },
+  })
+  expect(await refused).toMatchObject({ detail, status: 415 })
+
+  sent = []
+  const cutOff = connection.upload(picture).catch((cause) => cause)
+  await uploadRequested()
+  disconnect()
+  expect(await cutOff).toEqual(
+    new Error('The extension restarted before it answered. Try again.'),
+  )
+  close()
 })
 
 test('a connection the worker closed is made again, and what waited on the old one is answered', async () => {
