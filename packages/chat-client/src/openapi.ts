@@ -1234,6 +1234,7 @@ export interface components {
           | 'RUN_LOG_FULL'
           | 'RUN_NOT_FOUND'
           | 'SEARCH_INDEX_FAILED'
+          | 'SEAT_REQUIRED'
           | 'SERVICE_BUSY'
           | 'SYNC_OUTCOME_UNKNOWN'
           | 'TEMP_SPACE_BUSY'
@@ -1257,6 +1258,8 @@ export interface components {
         /** @description Empty for a signed-out caller. */
         id: string
         anonymous: boolean
+        /** @description The organization whose workspace the session serves, as X-Tinfoil-Workspace named it. Absent in the personal workspace. */
+        org?: string
       }
       rateLimit: components['schemas']['RateLimit']
       models: components['schemas']['SessionModel'][]
@@ -1275,7 +1278,7 @@ export interface components {
       profileDefaults: components['schemas']['Profile']
       composer: components['schemas']['Composer']
       presets: components['schemas']['Preset'][]
-      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. */
+      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. threadSort is true while /v1/threads/list lists the chats in the order its sort names. */
       features: {
         [key: string]: boolean
       }
@@ -1401,7 +1404,10 @@ export interface components {
      *     without research. The client controls selected tabs and supplies a new
      *     executor identity and secret for each turn. The token is sent only in
      *     sealed bodies, never in prompts, events or persistent chat records.
-     *     Browser actions run sequentially, at most 40 per turn. Each waits at
+     *     Browser actions run sequentially, as many as the turn's task takes
+     *     within the run's time. Only the first browser action of each model
+     *     response runs: the harness drops the others, and sends no event for
+     *     them. Each waits at
      *     most five minutes for its executor; a timeout ends the run with
      *     BROWSER_TIMEOUT and leaves later actions unexecuted. Clients cancel a run when they
      *     relinquish browser control, and stop local dispatch immediately.
@@ -2335,7 +2341,17 @@ export interface components {
       /** @description A client applies its own default for a value it does not know, and keeps the value. */
       themeMode?: ('light' | 'dark' | 'system') | string
       /** @description A client applies its own default for a value it does not know, and keeps the value. */
-      chatFont?: ('system' | 'serif' | 'mono' | 'dyslexic') | string
+      chatFont?:
+        | (
+            | 'system'
+            | 'serif'
+            | 'mono'
+            | 'dyslexic'
+            | 'hyperlegible'
+            | 'book'
+            | 'code'
+          )
+        | string
       language?: string
       nickname?: string
       profession?: string
@@ -2370,7 +2386,17 @@ export interface components {
       /** @description A client applies its own default for a value it does not know, and keeps the value. */
       themeMode?: ('light' | 'dark' | 'system') | string
       /** @description A client applies its own default for a value it does not know, and keeps the value. */
-      chatFont?: ('system' | 'serif' | 'mono' | 'dyslexic') | string
+      chatFont?:
+        | (
+            | 'system'
+            | 'serif'
+            | 'mono'
+            | 'dyslexic'
+            | 'hyperlegible'
+            | 'book'
+            | 'code'
+          )
+        | string
       language?: string
       nickname?: string
       profession?: string
@@ -2902,11 +2928,16 @@ export interface operations {
           cursor?: string
           projectId?: string
           limit?: number
+          /**
+           * @description The order of the page, newest first: by each chat's latest activity, as without it, or by when each chat was created. A cursor continues only the order it was returned for. A client sends it only while the session's features.threadSort is true.
+           * @enum {string}
+           */
+          sort?: 'activity' | 'created'
         }
       }
     }
     responses: {
-      /** @description A page of the account's stored chats, newest first, and its pinned chats. */
+      /** @description A page of the account's stored chats, newest first by their latest activity or, when sort asks, by when they were created, and its pinned chats. */
       200: {
         headers: {
           [name: string]: unknown
@@ -2916,7 +2947,8 @@ export interface operations {
             threads: components['schemas']['ThreadSummary'][]
             /** @description Empty on the last page. */
             nextCursor: string
-            pinned: components['schemas']['ThreadSummary'][]
+            /** @description The account's pinned chats, with the first page. Null on a page a cursor continues. */
+            pinned: components['schemas']['ThreadSummary'][] | null
           }
         }
       }
@@ -3406,7 +3438,14 @@ export interface operations {
             /** @enum {string} */
             themeMode?: 'light' | 'dark' | 'system'
             /** @enum {string} */
-            chatFont?: 'system' | 'serif' | 'mono' | 'dyslexic'
+            chatFont?:
+              | 'system'
+              | 'serif'
+              | 'mono'
+              | 'dyslexic'
+              | 'hyperlegible'
+              | 'book'
+              | 'code'
             language?: string
             nickname?: string
             profession?: string
