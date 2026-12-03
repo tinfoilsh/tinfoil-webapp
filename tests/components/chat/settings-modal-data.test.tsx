@@ -582,7 +582,9 @@ describe('deleting all projects from the Data tab', () => {
         screen.getByRole('button', { name: 'Delete all projects' }),
       )
       fireEvent.click(
-        screen.getByRole('button', { name: 'Click again to delete' }),
+        within(
+          await screen.findByRole('dialog', { name: 'Delete all projects?' }),
+        ).getByRole('button', { name: 'Delete' }),
       )
 
       await waitFor(() =>
@@ -605,12 +607,15 @@ describe('deleting all chats from the Data tab', () => {
     ...testSession,
     features: { ...testSession.features, keepPinned: true },
   }
+  const confirmation = () =>
+    screen.findByRole('dialog', { name: 'Delete all saved chats?' })
   const deleteAll = async () => {
-    const button = await screen.findByRole('button', {
-      name: 'Delete all saved chats',
-    })
-    fireEvent.click(button)
-    fireEvent.click(button)
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Delete all saved chats' }),
+    )
+    fireEvent.click(
+      within(await confirmation()).getByRole('button', { name: 'Delete' }),
+    )
   }
 
   it('keeps the favorites unless the user unchecks them', async () => {
@@ -632,47 +637,32 @@ describe('deleting all chats from the Data tab', () => {
     ])
   })
 
-  it('confirms nothing with the second click of a double-click', async () => {
+  it('deletes nothing until the dialog confirms it', async () => {
     connect()
     const onDeleteAllChats = vi.fn(async () => ({
       cloudDeletionCompleted: false,
     }))
     renderData({ onDeleteAllChats })
-    const button = screen.getByRole('button', {
-      name: 'Delete all saved chats',
-    })
 
-    fireEvent.click(button, { detail: 1 })
-    fireEvent.click(button, { detail: 2 })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Delete all saved chats' }),
+    )
+    fireEvent.click(
+      within(await confirmation()).getByRole('button', { name: 'Cancel' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Delete all saved chats?' }),
+      ).not.toBeInTheDocument(),
+    )
     expect(onDeleteAllChats).not.toHaveBeenCalled()
-    expect(button).toHaveAccessibleName('Click again to delete')
-    fireEvent.click(button, { detail: 1 })
+    await deleteAll()
 
     await waitFor(() =>
       expect(onDeleteAllChats).toHaveBeenCalledExactlyOnceWith({
         keepFavorites: false,
       }),
     )
-  })
-
-  // Browsers that do not focus a clicked button do not blur it either.
-  it('asks again after a press elsewhere', () => {
-    connect()
-    const onDeleteAllChats = vi.fn(async () => ({
-      cloudDeletionCompleted: false,
-    }))
-    renderData({ onDeleteAllChats })
-    const button = screen.getByRole('button', {
-      name: 'Delete all saved chats',
-    })
-
-    fireEvent.click(button)
-    fireEvent.pointerDown(screen.getByRole('heading', { name: 'Delete' }))
-    expect(button).toHaveAccessibleName('Delete all saved chats')
-    fireEvent.click(button)
-
-    expect(onDeleteAllChats).not.toHaveBeenCalled()
-    expect(button).toHaveAccessibleName('Click again to delete')
   })
 })
 
@@ -1236,7 +1226,9 @@ describe('a chat list that fails to reload after an action', () => {
       screen.getByRole('button', { name: 'Delete all saved chats' }),
     )
     fireEvent.click(
-      screen.getByRole('button', { name: 'Click again to delete' }),
+      within(
+        await screen.findByRole('dialog', { name: 'Delete all saved chats?' }),
+      ).getByRole('button', { name: 'Delete' }),
     )
 
     await waitFor(() => expect(page.toast).toHaveBeenCalled())
@@ -1263,7 +1255,9 @@ describe('a chat list that fails to reload after an action', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete all projects' }))
     fireEvent.click(
-      screen.getByRole('button', { name: 'Click again to delete' }),
+      within(
+        await screen.findByRole('dialog', { name: 'Delete all projects?' }),
+      ).getByRole('button', { name: 'Delete' }),
     )
 
     await waitFor(() => expect(page.toast).toHaveBeenCalled())
