@@ -16,6 +16,7 @@
     "./LoadingDots": "./src/LoadingDots.tsx",
     "./markdown-blocks": "./src/markdown-blocks.ts",
     "./message": "./src/message.tsx",
+    "./message-queue": "./src/message-queue.tsx",
     "./modal": "./src/modal.tsx",
     "./model-lifecycle-badges": "./src/model-lifecycle-badges.tsx",
     "./model-selector": "./src/model-selector.tsx",
