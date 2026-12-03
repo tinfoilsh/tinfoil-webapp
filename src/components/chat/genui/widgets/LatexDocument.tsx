@@ -157,9 +157,8 @@ function storeLogo(event: ChangeEvent<HTMLInputElement>): void {
   reader.readAsDataURL(file)
 }
 
-function downloadPdf(pdf: Uint8Array, title: string | undefined): void {
-  const base =
-    (title ?? 'document').trim().replace(/[^\w.-]+/g, '-') || 'document'
+function downloadPdf(pdf: Uint8Array, title: string): void {
+  const base = title.trim().replace(/[^\w.-]+/g, '-') || 'document'
   const url = URL.createObjectURL(
     new Blob([pdf as BlobPart], { type: 'application/pdf' }),
   )
@@ -338,7 +337,7 @@ function LatexDocumentCard({
         {state.status === 'ready' && (
           <button
             type="button"
-            onClick={() => downloadPdf(state.pdf, args.title)}
+            onClick={() => downloadPdf(state.pdf, title)}
             className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface-chat-background px-3 py-1.5 text-xs font-medium text-content-primary transition-colors hover:bg-surface-card"
             aria-label="Download PDF"
           >
