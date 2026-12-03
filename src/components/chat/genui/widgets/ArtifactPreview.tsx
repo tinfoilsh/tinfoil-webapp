@@ -442,6 +442,14 @@ function initialView(source: ArtifactSidebarSource): ArtifactView {
   return { source, mode: 'preview' }
 }
 
+// The same artifact, even as a LaTeX document's compile status changes.
+function sameSource(
+  a: ArtifactSidebarSource,
+  b: ArtifactSidebarSource,
+): boolean {
+  return a.type === b.type && sourceToCopyString(a) === sourceToCopyString(b)
+}
+
 interface ArtifactPreviewPanelProps extends ArtifactPreviewSidebarDetail {
   isDarkMode?: boolean
   className?: string
@@ -464,7 +472,9 @@ export function ArtifactPreviewPanel({
   // The view is tied to the artifact it was chosen for and derived during
   // render, so a new artifact never renders a frame with the previous view.
   const [view, setView] = useState<ArtifactView>(() => initialView(source))
-  const currentView = view.source === source ? view : initialView(source)
+  const currentView = sameSource(view.source, source)
+    ? view
+    : initialView(source)
   const { mode } = currentView
   const isSidebarLayout = layout === 'sidebar'
   const copyText = sourceToCopyString(source)

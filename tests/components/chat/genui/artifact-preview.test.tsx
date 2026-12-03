@@ -1,5 +1,8 @@
-import { ArtifactPreviewPanel } from '@/components/chat/genui/widgets/ArtifactPreview'
-import { act, render, screen, within } from '@testing-library/react'
+import {
+  ArtifactPreviewPanel,
+  type LatexSidebarSource,
+} from '@/components/chat/genui/widgets/ArtifactPreview'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { PLAYBOOK_MARKDOWN, PLAYBOOK_TITLE } from './artifact-fixture'
 
@@ -133,5 +136,34 @@ describe('Markdown artifact preview', () => {
       /^Business expense reimbursement\. The Company reimburses/,
     )
     expect(within(panel).getAllByRole('separator')).toHaveLength(7)
+  })
+})
+
+describe('LaTeX artifact preview', () => {
+  const latex = '\\documentclass{article}\\begin{document}Hi\\end{document}'
+  const panel = (source: LatexSidebarSource) => (
+    <ArtifactPreviewPanel title="Note" source={source} layout="sidebar" />
+  )
+
+  it('keeps the chosen view while the document compiles, and not for another', () => {
+    const view = render(panel({ type: 'latex', latex, status: 'compiling' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Source' }))
+
+    view.rerender(
+      panel({ type: 'latex', latex, status: 'error', error: '! Missing' }),
+    )
+    expect(screen.getByRole('tab', { name: 'Source' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    expect(screen.getByRole('tabpanel')).toHaveTextContent(latex)
+
+    view.rerender(
+      panel({ type: 'latex', latex: `${latex}%`, status: 'compiling' }),
+    )
+    expect(screen.getByRole('tab', { name: 'Preview' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
   })
 })
