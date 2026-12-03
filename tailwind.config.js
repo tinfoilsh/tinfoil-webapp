@@ -5,7 +5,10 @@ const TINFOIL_TWILIGHT_RGB = '107 91 149'
 /** @type {import('tailwindcss').Config} */
 module.exports = {
   darkMode: ['class'],
-  content: ['./src/**/*.{js,ts,jsx,tsx,mdx}'],
+  content: [
+    './src/**/*.{js,ts,jsx,tsx,mdx}',
+    './packages/chat-ui/src/**/*.{ts,tsx}',
+  ],
   theme: {
     extend: {
       fontFamily: {
@@ -220,9 +223,10 @@ module.exports.plugins.push(
   plugin(function ({ addBase, addUtilities, e, theme }) {
     addBase({
       '*, ::before, ::after': { cornerShape: 'squircle' },
-      ':where(input[type="radio"], [class~="cl-avatarBox"], [class~="cl-avatarImage"], [class~="cl-spinner"])': {
-        cornerShape: 'round',
-      },
+      ':where(input[type="radio"], [class~="cl-avatarBox"], [class~="cl-avatarImage"], [class~="cl-spinner"])':
+        {
+          cornerShape: 'round',
+        },
     })
     addUtilities(
       Object.fromEntries(
