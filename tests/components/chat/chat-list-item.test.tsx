@@ -1,6 +1,7 @@
 import {
   ChatListItem,
   type ChatItemData,
+  type ProjectOption,
 } from '@/components/chat/chat-list-item'
 import {
   cleanup,
@@ -30,6 +31,8 @@ function renderChatListItem({
   showPinnedIndicator = true,
   showDesktopPinAction = true,
   onTogglePin,
+  projects,
+  onMoveToProject,
 }: {
   href?: string
   onSelect?: () => void
@@ -43,6 +46,8 @@ function renderChatListItem({
   showPinnedIndicator?: boolean
   showDesktopPinAction?: boolean
   onTogglePin?: () => void
+  projects?: ProjectOption[]
+  onMoveToProject?: (projectId: string) => void
 } = {}) {
   const renderItem = (item: ChatItemData, streaming: boolean) => (
     <ChatListItem
@@ -60,6 +65,9 @@ function renderChatListItem({
       showPinnedIndicator={showPinnedIndicator}
       showDesktopPinAction={showDesktopPinAction}
       onTogglePin={onTogglePin}
+      showMoveToProject={!!onMoveToProject}
+      projects={projects}
+      onMoveToProject={onMoveToProject}
       onSelect={onSelect}
       onStartEdit={vi.fn()}
       onTitleChange={vi.fn()}
@@ -187,6 +195,46 @@ describe('ChatListItem actions menu', () => {
       ),
     )
     expect(menu.style.maxHeight).toBe(`${140 - 4 - 8}px`)
+  })
+
+  it('opens where a chat is right-clicked and moves it to another project', async () => {
+    layOutScreen(800)
+    const onMoveToProject = vi.fn()
+    renderChatListItem({
+      href: '/chat/chat-123',
+      projects: [
+        { id: 'project-taxes', name: 'Taxes' },
+        { id: 'project-travel', name: 'Travel' },
+      ],
+      onMoveToProject,
+    })
+    const link = screen.getByRole('link', { name: /Trip planning/ })
+
+    fireEvent.pointerDown(link, { pointerType: 'mouse' })
+    expect(fireEvent.contextMenu(link, { clientX: 120, clientY: 300 })).toBe(
+      false,
+    )
+    const menu = await screen.findByRole('menu')
+    // Starts at the point clicked, 4px below it.
+    await waitFor(() =>
+      expect(menu.style.transform).toBe('translate(120px, 304px)'),
+    )
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move to project' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Travel' }))
+    expect(onMoveToProject).toHaveBeenCalledExactlyOnceWith('project-travel')
+    expect(screen.queryByRole('menu', { hidden: true })).toBeNull()
+  })
+
+  it('leaves a long press on a touch screen to the browser', () => {
+    renderChatListItem({ href: '/chat/chat-123' })
+    const link = screen.getByRole('link', { name: /Trip planning/ })
+
+    fireEvent.pointerDown(link, { pointerType: 'touch' })
+    expect(fireEvent.contextMenu(link, { clientX: 120, clientY: 300 })).toBe(
+      true,
+    )
+    expect(screen.queryByRole('menu', { hidden: true })).toBeNull()
   })
 })
 
