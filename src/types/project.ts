@@ -12,6 +12,9 @@ export interface Project {
   color?: string
   createdAt: string
   updatedAt: string
+  // When the project or one of its chats was last active, which a listing
+  // of the projects reports and orders them by.
+  activityAt?: string
 }
 
 export interface ProjectDocument {

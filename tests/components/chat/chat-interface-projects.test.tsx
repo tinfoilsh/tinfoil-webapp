@@ -637,6 +637,61 @@ it('opens the project list in the chat sidebar after leaving a project', async (
   ).toBeInTheDocument()
 })
 
+it('lists the projects by their latest activity, counting chats active since they were listed', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-25T13:00:00Z') })
+  // As the harness lists them, the last active first. Planning comes from
+  // a harness that does not say when a project was last active.
+  const taxes = {
+    ...project,
+    id: 'project-taxes',
+    name: 'Taxes',
+    updatedAt: '2026-01-01T13:00:00Z',
+    activityAt: '2026-10-24T13:00:00Z',
+  }
+  const planningListed = { ...planning, updatedAt: '2026-10-22T13:00:00Z' }
+  const research = { ...project, activityAt: '2026-10-01T13:00:00Z' }
+  routes['/v1/projects/list'] = () => ({
+    projects: [taxes, planningListed, research],
+    nextCursor: null,
+  })
+  // A chat of Research was active after the projects were listed.
+  routes['/v1/threads/list'] = () =>
+    listPage([mainChat, { ...projectChat, activityAt: '2026-10-25T12:00:00Z' }])
+  const listedProjects = () =>
+    screen
+      .getAllByRole('link')
+      .filter((link) =>
+        /^\/project\/[^/]+$/.test(link.getAttribute('href') ?? ''),
+      )
+      .map((link) => link.textContent)
+  render(routeView({}))
+
+  const projectsSection = await screen.findByRole('button', {
+    name: 'Projects',
+  })
+  if (projectsSection.getAttribute('aria-expanded') !== 'true')
+    fireEvent.click(projectsSection)
+  await waitFor(() =>
+    expect(listedProjects()).toEqual([
+      'ResearchUpdated 1h ago',
+      'TaxesUpdated 1d ago',
+      'PlanningUpdated 3d ago',
+    ]),
+  )
+})
+
+it("dates an open project by its chats' latest activity", async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-25T13:00:00Z') })
+  routes['/v1/threads/list'] = () =>
+    listPage([{ ...projectChat, activityAt: '2026-10-25T12:00:00Z' }])
+  render(projectView())
+
+  const heading = await screen.findByRole('heading', { name: project.name })
+  expect(
+    await within(heading.parentElement!).findByText('Updated 1h ago'),
+  ).toBeInTheDocument()
+})
+
 it("leaves a project mid-drag for the open chat's own address, which lists every chat", async () => {
   installHoverClock()
   routes['/v1/threads/get'] = () => structuredClone(openProjectChat)
