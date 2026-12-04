@@ -10,8 +10,8 @@ import type { Command, Failure, ToPanel, View } from './messages'
 
 const CONNECTION_CLOSED =
   'The extension connection closed. Reopen the panel to reconnect.'
-const OPEN_ELSEWHERE =
-  'Tinfoil is open in another tab or window. Reopen this panel to use it here.'
+const ANOTHER_ACCOUNT =
+  'Tinfoil is open under another account in this browser. Reopen this panel to use it here.'
 // What a request is answered with when the worker stopped before it could
 // answer: the panel connects again, and the request can be made again.
 const WORKER_STOPPED = 'The extension restarted before it answered. Try again.'
@@ -150,11 +150,11 @@ export class PanelConnection {
         void chrome.runtime.lastError
         if (this.port !== port) return
         this.port = undefined
-        // The panel that took this one's place keeps it, until this one is
-        // opened again.
+        // The account whose panel took this one's place keeps it, until this
+        // one is opened again.
         if (replaced) {
-          this.abandon(new Error(OPEN_ELSEWHERE))
-          if (!closed) lost(OPEN_ELSEWHERE)
+          this.abandon(new Error(ANOTHER_ACCOUNT))
+          if (!closed) lost(ANOTHER_ACCOUNT)
           return
         }
         this.abandon(new Error(WORKER_STOPPED))
