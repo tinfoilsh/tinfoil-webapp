@@ -43,8 +43,16 @@ describe('the chats reply notifications open', () => {
     vi.setSystemTime(RECORDED_AT + REPLY_TAG_RETENTION_MS)
     await rememberReplyTag('tag-third', '/chat/third')
     expect(await storedReplyTags()).toEqual([
-      expect.objectContaining({ tag: 'tag-second' }),
-      expect.objectContaining({ tag: 'tag-third' }),
+      {
+        tag: 'tag-second',
+        path: '/chat/second',
+        expiresAt: RECORDED_AT + 2 * REPLY_TAG_RETENTION_MS - 1,
+      },
+      {
+        tag: 'tag-third',
+        path: '/chat/third',
+        expiresAt: RECORDED_AT + 2 * REPLY_TAG_RETENTION_MS,
+      },
     ])
   })
 

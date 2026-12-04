@@ -4,7 +4,11 @@ export function storedReplyTags(): Promise<unknown[]> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open('tinfoil-reply-notifications')
     request.onupgradeneeded = () => request.transaction!.abort()
-    request.onerror = () => resolve([])
+    // Only the upgrade aborted above means the browser has no database.
+    request.onerror = () => {
+      if (request.error?.name === 'AbortError') resolve([])
+      else reject(request.error)
+    }
     request.onsuccess = () => {
       const db = request.result
       const read = db.transaction('tags').objectStore('tags').getAll()

@@ -10,7 +10,6 @@ export const FIREBASE_CONFIG = {
 }
 export const FIREBASE_VAPID_KEY = 'vapid-key'
 export const FCM_TOKEN = 'fcm-token-1'
-export const DEVICES_URL = 'https://api.tinfoil.sh/api/notifications/devices'
 
 // The Firebase messaging SDK, which a test file mocks with these. They act
 // on the browser the test installed.

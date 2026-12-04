@@ -1,6 +1,7 @@
 import { useChatFontSync } from '@/components/chat/hooks/use-chat-font'
 import { useChatTextSizeSync } from '@/components/chat/hooks/use-chat-text-size'
 import { SettingsModal } from '@/components/chat/settings-modal'
+import { API_BASE_URL } from '@/config'
 import {
   SETTINGS_CHAT_FONT,
   SETTINGS_CHAT_TEXT_SIZE,
@@ -25,7 +26,6 @@ import { useState } from 'react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { client, KEY, signIn, testSession } from '../../harness-fixture'
 import {
-  DEVICES_URL,
   FCM_TOKEN,
   held,
   installPushBrowser,
@@ -309,7 +309,7 @@ describe('settings opening', () => {
       (init.headers as Record<string, string>).Authorization,
       init.body,
     ]).toEqual([
-      DEVICES_URL,
+      `${API_BASE_URL}/api/notifications/devices`,
       'DELETE',
       'Bearer alice-token',
       JSON.stringify({ token: FCM_TOKEN }),

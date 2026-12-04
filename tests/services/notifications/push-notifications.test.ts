@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '@/config'
 import { authTokenManager } from '@/services/auth'
 import {
   notifyWhenReplyReady,
@@ -9,7 +10,6 @@ import { REPLY_TAG_RETENTION_MS } from '@/services/notifications/reply-tags'
 import { IDBKeyRange as FakeIDBKeyRange, IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  DEVICES_URL,
   fcm,
   FCM_TOKEN,
   FIREBASE_VAPID_KEY,
@@ -34,6 +34,7 @@ vi.mock('@/utils/error-handling', () => ({
   logWarning: vi.fn(),
 }))
 
+const DEVICES_URL = `${API_BASE_URL}/api/notifications/devices`
 const TAG_PATTERN = /^[A-Za-z0-9_-]{16,64}$/
 const CHAT_PATH = '/chat/chat-1'
 
