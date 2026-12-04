@@ -73,7 +73,7 @@ export function StreamNotifyBanner({
                     onClick={onNotify}
                     disabled={enabling}
                     aria-busy={enabling}
-                    aria-label="Notify"
+                    aria-label={enabling ? 'Enabling notifications' : 'Notify'}
                     className="relative rounded-lg bg-tinfoil-oak px-3 py-1 text-sm font-medium text-brand-dark transition-colors hover:bg-tinfoil-oak-hover disabled:cursor-not-allowed"
                   >
                     <span className={enabling ? 'invisible' : undefined}>
