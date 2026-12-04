@@ -24,6 +24,7 @@ import {
   TfPlusAnimated,
   TfToolsAnimated,
 } from '@tinfoilsh/tinfoil-icons/animated'
+import { AnimatePresence, motion } from 'framer-motion'
 import type { FormEvent, RefObject } from 'react'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import {
@@ -35,6 +36,7 @@ import {
 import { DictationNotice } from './components/dictation-notice'
 import { FilePreview, imageDataUrl } from './components/file-preview'
 import { UnsavedImagesNotice } from './components/unsaved-images-notice'
+import { CONSTANTS } from './constants'
 import { subscribeToChatTextSize } from './hooks/use-chat-text-size'
 import { useEnterToNewline } from './hooks/use-enter-to-newline'
 import { useListEditing } from './hooks/use-list-editing'
@@ -80,6 +82,10 @@ type ChatInputProps = {
   compacting?: boolean
   onCompact?: () => void
   mobileHeader?: React.ReactNode
+  // Juts out from the input's top edge.
+  banner?: React.ReactNode
+  // Hides the tabs on the input's top edge while the banner shows there.
+  hideTabs?: boolean
 }
 
 // Maximum number of characters displayed in the collapsed quote preview.
@@ -120,6 +126,8 @@ export const ChatInput = memo(function ChatInput({
   compacting = false,
   onCompact,
   mobileHeader,
+  banner,
+  hideTabs = false,
 }: ChatInputProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const documentsScrollRef = useRef<HTMLDivElement>(null)
@@ -402,76 +410,94 @@ export const ChatInput = memo(function ChatInput({
       }
       dashed={isTemporaryMode}
       modelSelectorButton={modelSelectorButton}
-      header={mobileHeader}
-      tabs={
+      header={
         <>
-          {/* Project tab - manila folder style, absolutely positioned */}
-          {isProjectMode &&
-            activeProject &&
-            (() => {
-              const projectColor = getProjectColor(activeProject.color)
-              const colorStyle = projectColor
-                ? {
-                    borderColor: projectColor.hex,
-                    backgroundColor: projectColor.hex,
-                  }
-                : undefined
-              return (
-                <div className="pointer-events-none absolute right-8 top-px z-10 hidden -translate-y-full md:block">
-                  <div
-                    className={cn(
-                      'pointer-events-auto inline-flex items-center gap-1.5 rounded-t-site-tab border border-b-0 px-2.5 py-1',
-                      projectColor
-                        ? 'text-gray-900'
-                        : 'border-border-subtle bg-surface-chat text-content-secondary',
-                    )}
-                    style={colorStyle}
-                  >
-                    <TfFolderAnimated className="h-3 w-3" aria-hidden="true" />
-                    <span className="text-xs font-medium">
-                      {activeProject.name}
-                    </span>
-                  </div>
-                </div>
-              )
-            })()}
-          {/* Prompt preset tab - shows the active prompt for this chat */}
-          {activePromptPreset &&
-            (() => {
-              const ActivePresetIcon = activePromptPreset.Icon
-              return (
-                <div className="pointer-events-none absolute left-8 top-px z-10 -translate-y-full">
-                  <div className="pointer-events-auto inline-flex items-center gap-1 rounded-t-3xl border border-b-0 border-border-subtle bg-surface-chat px-2.5 py-1 text-content-secondary">
-                    <button
-                      type="button"
-                      onClick={onOpenPromptLibrary}
-                      disabled={!onOpenPromptLibrary}
-                      className="flex items-center gap-1.5 transition-colors hover:text-content-primary"
-                      aria-label={`Change prompt (currently ${activePromptPreset.name})`}
-                    >
-                      <ActivePresetIcon
-                        className="h-3 w-3"
-                        aria-hidden="true"
-                      />
-                      <span className="text-xs font-medium">
-                        {activePromptPreset.name}
-                      </span>
-                    </button>
-                    {onClearPromptPreset && (
-                      <button
-                        type="button"
-                        onClick={onClearPromptPreset}
-                        aria-label="Stop using this prompt"
-                        className="ml-0.5 rounded-full p-0.5 transition-colors hover:text-content-primary"
-                      >
-                        <TfBoxX className="h-3 w-3" aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )
-            })()}
+          {mobileHeader}
+          {banner}
         </>
+      }
+      tabs={
+        <AnimatePresence initial={false}>
+          {!hideTabs && (
+            <motion.div
+              key="composer-tabs"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: CONSTANTS.NOTIFY_BANNER_ANIMATION_S }}
+            >
+              {/* Project tab - manila folder style, absolutely positioned */}
+              {isProjectMode &&
+                activeProject &&
+                (() => {
+                  const projectColor = getProjectColor(activeProject.color)
+                  const colorStyle = projectColor
+                    ? {
+                        borderColor: projectColor.hex,
+                        backgroundColor: projectColor.hex,
+                      }
+                    : undefined
+                  return (
+                    <div className="pointer-events-none absolute right-8 top-px z-10 hidden -translate-y-full md:block">
+                      <div
+                        className={cn(
+                          'pointer-events-auto inline-flex items-center gap-1.5 rounded-t-site-tab border border-b-0 px-2.5 py-1',
+                          projectColor
+                            ? 'text-gray-900'
+                            : 'border-border-subtle bg-surface-chat text-content-secondary',
+                        )}
+                        style={colorStyle}
+                      >
+                        <TfFolderAnimated
+                          className="h-3 w-3"
+                          aria-hidden="true"
+                        />
+                        <span className="text-xs font-medium">
+                          {activeProject.name}
+                        </span>
+                      </div>
+                    </div>
+                  )
+                })()}
+              {/* Prompt preset tab - shows the active prompt for this chat */}
+              {activePromptPreset &&
+                (() => {
+                  const ActivePresetIcon = activePromptPreset.Icon
+                  return (
+                    <div className="pointer-events-none absolute left-8 top-px z-10 -translate-y-full">
+                      <div className="pointer-events-auto inline-flex items-center gap-1 rounded-t-3xl border border-b-0 border-border-subtle bg-surface-chat px-2.5 py-1 text-content-secondary">
+                        <button
+                          type="button"
+                          onClick={onOpenPromptLibrary}
+                          disabled={!onOpenPromptLibrary}
+                          className="flex items-center gap-1.5 transition-colors hover:text-content-primary"
+                          aria-label={`Change prompt (currently ${activePromptPreset.name})`}
+                        >
+                          <ActivePresetIcon
+                            className="h-3 w-3"
+                            aria-hidden="true"
+                          />
+                          <span className="text-xs font-medium">
+                            {activePromptPreset.name}
+                          </span>
+                        </button>
+                        {onClearPromptPreset && (
+                          <button
+                            type="button"
+                            onClick={onClearPromptPreset}
+                            aria-label="Stop using this prompt"
+                            className="ml-0.5 rounded-full p-0.5 transition-colors hover:text-content-primary"
+                          >
+                            <TfBoxX className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })()}
+            </motion.div>
+          )}
+        </AnimatePresence>
       }
       attachments={
         <>
