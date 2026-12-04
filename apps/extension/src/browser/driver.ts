@@ -2,6 +2,7 @@ import { logError } from '@tinfoil/chat-client/logging'
 import type { BrowserAction, BrowserResult } from '@tinfoil/chat-client/types'
 import type { Protocol } from 'devtools-protocol'
 import type { ProtocolMapping } from 'devtools-protocol/types/protocol-mapping'
+import { PANEL_PATH } from '../config'
 import {
   chooseOption,
   glideIntoView,
@@ -686,10 +687,11 @@ export class BrowserDriver {
       if (id !== this.currentTabId) {
         const shown = await this.lastShown()
         if (
+          !tab.active &&
           shown.active &&
           (shown.windowId === undefined || shown.windowId === tab.windowId)
         )
-          await chrome.tabs.update(id, { active: true })
+          await this.bringForward(id)
       }
     } catch (cause) {
       this.check()
@@ -726,6 +728,26 @@ export class BrowserDriver {
         this.check()
       }
     return { ...this.shown, beside: undefined }
+  }
+
+  // Brings a tab forward in its window, and with it the panel showing beside
+  // the tab it takes the place of. Chrome keeps a panel open from one tab to
+  // the next only for an extension with a panel open to every tab, and shows
+  // the next tab's own in its place. So the tab is given a panel, and the
+  // extension has one open to every tab for as long as the tab takes to come
+  // forward.
+  private async bringForward(tabId: number) {
+    await chrome.sidePanel.setOptions({
+      tabId,
+      path: PANEL_PATH,
+      enabled: true,
+    })
+    await chrome.sidePanel.setOptions({ path: PANEL_PATH, enabled: true })
+    try {
+      await chrome.tabs.update(tabId, { active: true })
+    } finally {
+      await chrome.sidePanel.setOptions({ enabled: false })
+    }
   }
 
   // Marks a tab the task works in by gathering it in the task's tab group.
@@ -1472,9 +1494,10 @@ export class BrowserDriver {
       // that one was.
       const { active, beside } = await this.lastShown()
       const tab = await this.dispatched(() =>
-        chrome.tabs.create({ url, active, ...beside }),
+        chrome.tabs.create({ url, active: false, ...beside }),
       )
       this.created.add(tab.id!)
+      if (active) await this.dispatched(() => this.bringForward(tab.id!))
       return this.observed(tab.id!)
     }
     const [id, page] = await this.page(action.tabId)

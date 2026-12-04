@@ -281,7 +281,7 @@ test('a connection that lasted is made again at once, however often the worker i
   close()
 })
 
-test('a panel whose place another one took leaves it the worker, and says where Tinfoil is open', async () => {
+test('a panel whose place another account took leaves it the worker, and says so', async () => {
   vi.useFakeTimers()
   const { connection, close } = connected()
   answer({ type: 'state', view: STATE })
@@ -290,7 +290,7 @@ test('a panel whose place another one took leaves it the worker, and says where 
   disconnect()
   await vi.runAllTimersAsync()
   expect(connections).toBe(1)
-  expect(connection.snapshot().error).toContain('open in another tab or window')
+  expect(connection.snapshot().error).toContain('open under another account')
   // What it was waiting on is answered with the same reason.
   expect(await waiting).toEqual(new Error(connection.snapshot().error))
   close()

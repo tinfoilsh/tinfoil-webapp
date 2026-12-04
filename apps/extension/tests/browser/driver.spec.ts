@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type * as Driver from './driver-entry'
+import { clickToolbar } from './toolbar'
 
 declare global {
   var browserTest: typeof Driver
@@ -37,6 +38,7 @@ let server: Server
 let origin: string
 let context: BrowserContext
 let worker: Worker
+let extensionId: string
 let profile: string
 let fixturePage: Page | undefined
 // The next request for the held page, which the test releases. Held whole,
@@ -118,6 +120,7 @@ test.beforeAll(async () => {
     args: [
       `--disable-extensions-except=${extension}`,
       `--load-extension=${extension}`,
+      '--enable-unsafe-extension-debugging',
       // A screen as dense and a window as large as the ones the extension is
       // used on, where the viewport is larger than the picture a model reads.
       `--force-device-scale-factor=${DEVICE_SCALE_FACTOR}`,
@@ -126,6 +129,7 @@ test.beforeAll(async () => {
   })
   worker =
     context.serviceWorkers()[0] || (await context.waitForEvent('serviceworker'))
+  extensionId = new URL(worker.url()).host
   const bundle = await build({
     entryPoints: [path.join(root, 'tests/browser/driver-entry.ts')],
     bundle: true,
@@ -619,6 +623,47 @@ test('a task the user watches takes them along to the tab it moves to', async ()
   await execute({ action: 'close', tabId: openedId })
   const laterId = await open('/form')
   await execute({ action: 'close', tabId: laterId })
+})
+
+test('the panel beside a tab goes with the task to the tab it brings forward, and to no other', async () => {
+  const { page, tabId } = await startFixture('/?panel')
+  const width = (page: Page) => page.evaluate(() => innerWidth)
+  const fullWidth = await width(page)
+  await clickToolbar(context, extensionId, page)
+  await expect.poll(() => width(page)).toBeLessThan(fullWidth)
+  await execute({ action: 'read', tabId })
+
+  const forward = context.waitForEvent('page')
+  const opened = (await execute({ action: 'open', url: `${origin}/next` })).text
+  const openedId = Number(opened.match(/^Tab (\d+):/)?.[1])
+  const taken = await forward
+  let elsewhere: Page | undefined
+  try {
+    expect(
+      await worker.evaluate(
+        async (id) => (await chrome.tabs.get(id)).active,
+        openedId,
+      ),
+    ).toBe(true)
+    await expect.poll(() => width(taken)).toBeLessThan(fullWidth)
+    // The tab the panel was opened in keeps its own.
+    await execute({ action: 'switch', tabId })
+    await expect.poll(() => width(page)).toBeLessThan(fullWidth)
+    await taken.bringToFront()
+    await expect.poll(() => width(taken)).toBeLessThan(fullWidth)
+
+    // A tab the task has not worked in has none.
+    elsewhere = await context.newPage()
+    await elsewhere.goto(`${origin}/links`)
+    await expect.poll(() => width(elsewhere!)).toBe(fullWidth)
+    await page.bringToFront()
+    await expect.poll(() => width(page)).toBeLessThan(fullWidth)
+    await elsewhere.bringToFront()
+    await expect.poll(() => width(elsewhere!)).toBe(fullWidth)
+  } finally {
+    await elsewhere?.close()
+    await execute({ action: 'close', tabId: openedId })
+  }
 })
 
 test('tabs a task works in are gathered in a green Tinfoil group until it stops', async () => {
