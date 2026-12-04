@@ -38,6 +38,7 @@ import { reportHarnessError } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import { useLocalChatsSetting } from '@/services/harness/storage-mode'
 import { validateCurrentPrimaryKey } from '@/services/keys/cloud-key-preflight'
+import { unregisterPushDevice } from '@/services/notifications/push-notifications'
 import {
   deletePasskeyCredential,
   getLocalPasskeyCredentialId,
@@ -1336,6 +1337,9 @@ export function SettingsModal({
     setIsSigningOut(true)
     showSignoutProgress()
     requestExplicitSignout()
+    // Signing out ends the credentials that remove this browser from the
+    // account's devices.
+    await unregisterPushDevice(api.lifetime.signal)
     try {
       await signOut()
     } catch (error) {
@@ -1348,7 +1352,7 @@ export function SettingsModal({
     } finally {
       setIsSigningOut(false)
     }
-  }, [signOut])
+  }, [api, signOut])
 
   // Chats imported without cloud sync, or signed out, are kept on this
   // device (in this tab when signed out). Claude's project files always go to
