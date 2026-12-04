@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "wxt",
     "build": "wxt build",
+    "zip": "WEB_STORE_PACKAGE=true wxt zip",
     "typecheck": "wxt prepare && tsc --noEmit",
     "test": "vitest run",
     "test:browser": "playwright test"

@@ -9,6 +9,7 @@
     "dev": "next dev",
     "dev:extension": "npm run dev --workspace=@tinfoil/browser-extension",
     "build:extension": "npm run build --workspace=@tinfoil/browser-extension",
+    "zip:extension": "npm run zip --workspace=@tinfoil/browser-extension",
     "test:extension": "npm run test --workspace=@tinfoil/browser-extension",
     "typecheck:extension": "npm run typecheck --workspace=@tinfoil/browser-extension",
     "build": "next build",
