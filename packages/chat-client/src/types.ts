@@ -121,6 +121,7 @@ export type BrowserResult = Schemas['BrowserResult']
 export type BrowserResultInput = Schemas['BrowserResultInput']
 export type BrowserToolRequest = Schemas['BrowserToolRequestEvent']
 export type FollowInput = Schemas['FollowInput']
+export type NotifyInput = Schemas['NotifyInput']
 export type QueueItem = Schemas['QueueItem']
 
 // A run's state as a chat shows it: no chat or quota before the run's first

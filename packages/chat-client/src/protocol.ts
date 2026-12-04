@@ -22,6 +22,7 @@ export const ROUTES = {
   turn: '/v1/threads/turn',
   follow: '/v1/threads/follow',
   cancel: '/v1/threads/cancel',
+  notify: '/v1/threads/notify',
   browserResult: '/v1/threads/browser/result',
   queueSend: '/v1/threads/queue/send',
   queueRemove: '/v1/threads/queue/remove',
@@ -86,6 +87,9 @@ export const PARTIAL_THREAD_FEATURE = 'partialThread'
 // The session feature under which deleting every chat can keep the
 // favorites; a harness without it deletes them too.
 export const KEEP_PINNED_FEATURE = 'keepPinned'
+// The session feature under which a signed-in caller may ask to be notified
+// when a run ends.
+export const REPLY_NOTIFICATIONS_FEATURE = 'replyNotifications'
 
 // A run's stream: a turn starts one, and following one replays it.
 export type RunRoute = typeof ROUTES.turn | typeof ROUTES.follow

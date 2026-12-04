@@ -339,6 +339,18 @@ export function chatActions({
         settleListed(removed)
       }
     },
+    // Has the account notified, on the browsers it registered, once a run
+    // of a chat ends, and says whether it will be. The request carries what
+    // a stop of the run would: the content key for a chat the harness
+    // stores, and none for a chat on this device.
+    async notifyWhenDone(threadId: string, runId: string, tag: string) {
+      return controller.notify({
+        ...storeOf(threadId).runKey(),
+        threadId,
+        runId,
+        tag,
+      })
+    },
     // Deletes every chat the user can see here: the harness's stored chats
     // with cloud sync, and the chats kept on this device. Keeping favorites
     // leaves the chats pinned in either, which the lists then read again.

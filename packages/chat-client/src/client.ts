@@ -85,6 +85,7 @@ const threadOf = (input: unknown): string | undefined => {
 const RUN_ROUTES: ReadonlySet<HarnessRoute> = new Set([
   ROUTES.follow,
   ROUTES.cancel,
+  ROUTES.notify,
   ROUTES.queueSend,
   ROUTES.queueRemove,
   ROUTES.browserResult,
