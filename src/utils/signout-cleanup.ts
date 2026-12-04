@@ -13,6 +13,8 @@ import {
 import { authTokenManager } from '@/services/auth'
 import { encryptionService } from '@/services/encryption/encryption-service'
 import { resetHarnessAPI } from '@/services/harness/runtime'
+import { revokePushRegistration } from '@/services/notifications/push-notifications'
+import { clearReplyTags } from '@/services/notifications/reply-tags'
 import { dictation } from '@/services/speech/dictation'
 import { speechPlayer } from '@/services/speech/player'
 import { deletedChatsTracker } from '@/services/storage/deleted-chats-tracker'
@@ -152,6 +154,13 @@ async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
   }
   completeStep(SIGNOUT_STEPS.CLEAR_STORAGE)
 
+  // The browser stops receiving reply notifications before another account
+  // can use it, whichever account registered it for them: this account's
+  // credentials are gone by now, or another's are in their place. It starts
+  // here, so the storage below still resets without a wait, and the cleanup
+  // ends once it has.
+  const pushRevoked = revokePushRegistration()
+
   // Clear IndexedDB, which holds the chats kept on this device. Other tabs
   // reset too, and this tab's store refuses writes until it reloads.
   reportStep(SIGNOUT_STEPS.CLEAR_BROWSING_DATA)
@@ -162,6 +171,7 @@ async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
     await Promise.all(
       [...new Set([...organizationDatabases, ...listed])].map(deleteDatabase),
     )
+    await clearReplyTags()
     // A user still to save their keys keeps the record that names them.
     if (!preserveEncryptionKey) localStorage.removeItem(WORKSPACE_DEVICE_ORGS)
   } catch (error) {
@@ -170,6 +180,8 @@ async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
       action: 'clearAllUserData',
     })
     throw error
+  } finally {
+    await pushRevoked
   }
 
   // Clear service worker caches

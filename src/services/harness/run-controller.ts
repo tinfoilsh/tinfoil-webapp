@@ -21,6 +21,7 @@ import { createFrameStore, createStore } from './store'
 import type {
   HarnessErrorBody,
   HarnessEvent,
+  NotifyInput,
   TerminalEvent,
   ThreadSummary,
   Turn,
@@ -641,6 +642,24 @@ export class RunController {
   }): Promise<boolean> {
     try {
       await this.api.post(ROUTES.cancel, input, { keyless: true })
+      return true
+    } catch (cause) {
+      if (
+        cause instanceof HarnessError &&
+        (cause.code === ERROR_CODES.runNotFound ||
+          cause.code === ERROR_CODES.runInFlight)
+      )
+        return false
+      throw cause
+    }
+  }
+
+  // Asks the harness to have the account notified once a run ends, in a
+  // push that carries the tag, and says whether it will be. A run that
+  // ended, or is ending, as the request arrived needs no notification.
+  async notify(input: NotifyInput): Promise<boolean> {
+    try {
+      await this.api.post(ROUTES.notify, input, { keyless: true })
       return true
     } catch (cause) {
       if (

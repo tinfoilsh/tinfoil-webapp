@@ -27,12 +27,14 @@ import { AnimatePresence, motion } from 'framer-motion'
 import Link from 'next/link'
 import { PiSpinner } from 'react-icons/pi'
 
+import { useStreamNotifyBanner } from '@/components/chat/hooks/use-stream-notify-banner'
 import {
   RateLimitBanner,
   shouldShowRateLimitBanner,
 } from '@/components/chat/rate-limit-banner'
 import { SafeguardFlagBanner } from '@/components/chat/safeguard-flag-banner'
 import { StreamErrorBanner } from '@/components/chat/stream-error-banner'
+import { StreamNotifyBanner } from '@/components/chat/stream-notify-banner'
 import { classifyCloudKeySetupError } from '@/components/modals/cloud-sync-setup-mode'
 import {
   ProjectModeIndicator,
@@ -268,6 +270,15 @@ export function ChatInterface({
     model: chatModel,
     presetId: activePresetId,
   } = thread
+  const {
+    bannerState: notifyBannerState,
+    requestNotification,
+    dismissBanner: dismissNotifyBanner,
+  } = useStreamNotifyBanner({
+    chat: currentChat,
+    run: thread.replyRun,
+    notify: thread.notifyWhenDone,
+  })
   // A selected chat owns its URL change until the router finishes.
   const selectionNavigation = useRef<symbol | null>(null)
   useEffect(() => {
@@ -2997,6 +3008,11 @@ export function ChatInterface({
                           />
                         )
                       )}
+                      <StreamNotifyBanner
+                        bannerState={notifyBannerState}
+                        onNotify={requestNotification}
+                        onDismiss={dismissNotifyBanner}
+                      />
                       <MessageQueue
                         queue={queuedMessages}
                         onRemove={removeQueuedMessage}

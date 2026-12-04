@@ -289,6 +289,22 @@ paths:
         "200": {$ref: "#/components/responses/Empty"}
         default: {$ref: "#/components/responses/Error"}
 
+  /v1/threads/notify:
+    post:
+      operationId: notify
+      summary: Ask to be notified when a run ends
+      description: Has the control plane notify the caller once the run ends, with a push to each browser they registered with it. The harness tells the control plane only who the caller is, the tag, and whether the run completed or failed, which is whether it ended with RUN_FINISHED or RUN_ERROR; nothing else of the run or its chat leaves the enclave for the notification, and the client keeps which chat a tag stands for on its own device. Only a signed-in caller may ask. A run asked about again is notified under the latest tag alone. A turn still queued may be asked about by its queueId; it is notified once its run ends, and as failed when it cannot start. A run that is stopped, a turn removed from the queue, and a run whose chat is deleted before it ends notify nobody. A notification is sent at most once, so one the control plane could not be told of is lost. A run that is ending is refused with RUN_IN_FLIGHT, and one that has ended with RUN_NOT_FOUND, as cancel refuses them; its client needs no notification.
+      tags: [runs]
+      parameters: [{$ref: "#/components/parameters/HarnessInstance"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NotifyInput"}
+      responses:
+        "200": {$ref: "#/components/responses/Empty"}
+        default: {$ref: "#/components/responses/Error"}
+
   /v1/threads/queue/send:
     post:
       operationId: queueSend
@@ -2150,6 +2166,16 @@ components:
         threadId: {$ref: "#/components/schemas/Identifier"}
         runId: {type: string}
         queueId: {type: string}
+
+    NotifyInput:
+      description: A run, or a turn queued behind one, whose end its caller asks to be notified of.
+      type: object
+      required: [threadId, runId, tag]
+      properties:
+        key: {type: string, description: "The account's content key, base64. Absent for device chats."}
+        threadId: {$ref: "#/components/schemas/Identifier"}
+        runId: {type: string, description: "The run, or the queueId of a turn still queued."}
+        tag: {type: string, pattern: "^[A-Za-z0-9_-]{16,64}$", description: "An opaque value the client chose, which the notification carries. The client keeps which chat it stands for on its own device."}
 
     HarnessEvent:
       description: One event of a run.

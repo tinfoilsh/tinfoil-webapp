@@ -165,6 +165,26 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/v1/threads/notify': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Ask to be notified when a run ends
+     * @description Has the control plane notify the caller once the run ends, with a push to each browser they registered with it. The harness tells the control plane only who the caller is, the tag, and whether the run completed or failed, which is whether it ended with RUN_FINISHED or RUN_ERROR; nothing else of the run or its chat leaves the enclave for the notification, and the client keeps which chat a tag stands for on its own device. Only a signed-in caller may ask. A run asked about again is notified under the latest tag alone. A turn still queued may be asked about by its queueId; it is notified once its run ends, and as failed when it cannot start. A run that is stopped, a turn removed from the queue, and a run whose chat is deleted before it ends notify nobody. A notification is sent at most once, so one the control plane could not be told of is lost. A run that is ending is refused with RUN_IN_FLIGHT, and one that has ended with RUN_NOT_FOUND, as cancel refuses them; its client needs no notification.
+     */
+    post: operations['notify']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/v1/threads/queue/send': {
     parameters: {
       query?: never
@@ -1567,6 +1587,16 @@ export interface components {
       runId?: string
       queueId?: string
     }
+    /** @description A run, or a turn queued behind one, whose end its caller asks to be notified of. */
+    NotifyInput: {
+      /** @description The account's content key, base64. Absent for device chats. */
+      key?: string
+      threadId: components['schemas']['Identifier']
+      /** @description The run, or the queueId of a turn still queued. */
+      runId: string
+      /** @description An opaque value the client chose, which the notification carries. The client keeps which chat it stands for on its own device. */
+      tag: string
+    }
     /** @description One event of a run. */
     HarnessEvent:
       | components['schemas']['RunStartedEvent']
@@ -2878,6 +2908,26 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': components['schemas']['RunRequest']
+      }
+    }
+    responses: {
+      200: components['responses']['Empty']
+      default: components['responses']['Error']
+    }
+  }
+  notify: {
+    parameters: {
+      query?: never
+      header?: {
+        /** @description The instance a run's RUN_STARTED named. A deployment of several harnesses routes a request about the run to it by this header, which says nothing about the caller. */
+        'X-Tinfoil-Harness-Instance'?: components['parameters']['HarnessInstance']
+      }
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['NotifyInput']
       }
     }
     responses: {

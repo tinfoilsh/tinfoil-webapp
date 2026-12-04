@@ -22,6 +22,7 @@ export const ROUTES = {
   turn: '/v1/threads/turn',
   follow: '/v1/threads/follow',
   cancel: '/v1/threads/cancel',
+  notify: '/v1/threads/notify',
   browserResult: '/v1/threads/browser/result',
   queueSend: '/v1/threads/queue/send',
   queueRemove: '/v1/threads/queue/remove',

@@ -1,0 +1,493 @@
+import { CONSTANTS } from '@/components/chat/constants'
+import { useStreamNotifyBanner } from '@/components/chat/hooks/use-stream-notify-banner'
+import { API_BASE_URL } from '@/config'
+import { authTokenManager } from '@/services/auth'
+import { localSummary } from '@/services/harness/local-threads'
+import { HarnessError } from '@/services/harness/sse'
+import type { Frame, Turn } from '@/services/harness/types'
+import { useThread } from '@/services/harness/use-thread'
+import { revokePushRegistration } from '@/services/notifications/push-notifications'
+import { clearReplyTags } from '@/services/notifications/reply-tags'
+import { getChatPath } from '@/utils/navigation'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { client, fakeTimeouts, KEY, signIn } from '../harness-fixture'
+import {
+  resetChatStoresAroundEachTest,
+  storedThread,
+} from '../services/harness/thread-fixture'
+import {
+  FCM_TOKEN,
+  FIREBASE_CONFIG,
+  FIREBASE_VAPID_KEY,
+  held,
+  installPushBrowser,
+} from '../services/notifications/push-fixture'
+import { storedReplyTags } from '../services/notifications/reply-tags-fixture'
+
+// The deployment's Firebase configuration, which a test may leave a value
+// out of.
+const deployment = vi.hoisted(() => ({
+  firebase: {} as Record<string, string>,
+  vapidKey: '',
+}))
+vi.mock('@/config', async (original) => ({
+  ...(await original<typeof import('@/config')>()),
+  get FIREBASE_CONFIG() {
+    return deployment.firebase
+  },
+  get FIREBASE_VAPID_KEY() {
+    return deployment.vapidKey
+  },
+}))
+vi.mock('firebase/app', () => ({ initializeApp: () => ({ name: 'app' }) }))
+vi.mock(
+  'firebase/messaging',
+  async () => (await import('../services/notifications/push-fixture')).fcm,
+)
+vi.mock('@/utils/error-handling', () => ({
+  logError: vi.fn(),
+  logInfo: vi.fn(),
+  logWarning: vi.fn(),
+}))
+
+resetChatStoresAroundEachTest()
+
+const DEVICES_URL = `${API_BASE_URL}/api/notifications/devices`
+const TAG_PATTERN = /^[A-Za-z0-9_-]{16,64}$/
+const RECORD_VERSION = 1
+const DELAY = CONSTANTS.NOTIFY_BANNER_DELAY_MS
+
+interface ChatOptions {
+  local?: boolean
+  projectId?: string
+}
+
+function useChatWithBanner({ local = false, projectId }: ChatOptions) {
+  const thread = useThread(null, projectId ?? null, { newChatLocal: local })
+  const banner = useStreamNotifyBanner({
+    chat: thread.chat,
+    run: thread.replyRun,
+    notify: thread.notifyWhenDone,
+  })
+  return { thread, banner }
+}
+
+// Each turn starts a run of its own, run-1 then run-2, which ends when the
+// test finishes it.
+function scriptRuns() {
+  const runs: { runId: string; finish: () => void }[] = []
+  client.events.mockImplementation(async function* (
+    _path: string,
+    input: Turn,
+  ): AsyncGenerator<Frame> {
+    const threadId = input.threadId!
+    const runId = `run-${runs.length + 1}`
+    const finished = held()
+    runs.push({ runId, finish: finished.resolve })
+    yield {
+      id: 0,
+      event: { type: 'RUN_STARTED', threadId, runId, instance: 'instance-1' },
+    }
+    await finished.promise
+    const thread = storedThread(threadId)
+    yield {
+      id: 1,
+      event: {
+        type: 'STATE_SNAPSHOT',
+        snapshot: {
+          thread: localSummary(thread),
+          queue: [],
+          rateLimit: { kind: null },
+        },
+      },
+    }
+    yield {
+      id: 2,
+      event: {
+        type: 'RUN_FINISHED',
+        threadId,
+        runId,
+        metadata: input.local
+          ? { thread: { ...thread, recordVersion: RECORD_VERSION } }
+          : {},
+      },
+    }
+  })
+  return runs
+}
+
+// The chat service's answer to a request to notify, which a test replaces.
+let answerNotify: () => Promise<unknown>
+const notifyRequests = () =>
+  client.post.mock.calls
+    .filter(([path]) => path === '/v1/threads/notify')
+    .map(([, input]) => input as { tag: string })
+
+// The control plane's device registrations, as it received them.
+function controlplane(status = 204) {
+  const requests = vi.fn(async (_url: string, init: RequestInit) => {
+    init.signal?.throwIfAborted()
+    return new Response(null, { status })
+  })
+  vi.stubGlobal('fetch', requests)
+  return requests
+}
+
+type Rendered = { current: ReturnType<typeof useChatWithBanner> }
+
+// Lets the page's pending work run until a condition holds, without moving
+// the faked timeouts on.
+async function settled(condition: () => boolean) {
+  for (let turn = 0; turn < 500 && !condition(); turn++)
+    await act(() => new Promise<void>((resolve) => setImmediate(resolve)))
+  expect(condition()).toBe(true)
+}
+
+// Opens a new chat for an account and lets a test stream replies in it.
+// Timeouts are faked from here on, so the banner's waits pass when told.
+async function openChat({
+  userId = 'alice' as string | null,
+  ...chat
+}: ChatOptions & { userId?: string | null } = {}) {
+  signIn({ userId, cloud: !!userId })
+  if (userId) authTokenManager.initialize(async () => `${userId}-token`)
+  answerNotify = async () => ({})
+  client.post.mockImplementation(async (path: string) => {
+    if (path === '/v1/threads/notify') return answerNotify()
+    if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+    throw new Error(`Unexpected ${path}`)
+  })
+  const runs = scriptRuns()
+  const { result } = renderHook(() => useChatWithBanner(chat))
+  await waitFor(() => expect(result.current.thread.loadingChats).toBe(false))
+  fakeTimeouts()
+  const ask = async () => {
+    const before = runs.length
+    act(() => {
+      void result.current.thread.send({ content: 'Why?' })
+    })
+    await settled(
+      () => runs.length > before && !!result.current.thread.replyRun,
+    )
+    return runs[before]
+  }
+  const finish = async (run: { finish: () => void }) => {
+    run.finish()
+    await settled(() => !result.current.thread.running)
+  }
+  return { result, ask, finish }
+}
+
+const pass = (ms: number) => act(() => vi.advanceTimersByTime(ms))
+const stateOf = (result: Rendered) => result.current.banner.bannerState
+
+// Clicks Notify and waits for the banner to say how it went.
+async function clickNotify(result: Rendered) {
+  act(() => result.current.banner.requestNotification())
+  await settled(() => stateOf(result) !== 'enabling')
+}
+
+beforeEach(() => {
+  deployment.firebase = { ...FIREBASE_CONFIG }
+  deployment.vapidKey = FIREBASE_VAPID_KEY
+})
+
+afterEach(async () => {
+  vi.useRealTimers()
+  await revokePushRegistration()
+  await clearReplyTags()
+  authTokenManager.reset()
+})
+
+describe('the offer to be notified of a reply', () => {
+  it('shows once the reply has streamed for the delay', async () => {
+    installPushBrowser()
+    const { result, ask } = await openChat()
+    expect(stateOf(result)).toBe('hidden')
+
+    await ask()
+    pass(DELAY - 1)
+    expect(stateOf(result)).toBe('hidden')
+
+    pass(1)
+    expect(stateOf(result)).toBe('offer')
+  })
+
+  it('is never made to a visitor without an account', async () => {
+    installPushBrowser()
+    const { result, ask } = await openChat({ userId: null })
+
+    await ask()
+    pass(DELAY * 2)
+
+    expect(stateOf(result)).toBe('hidden')
+  })
+
+  it.each(Object.keys(FIREBASE_CONFIG))(
+    'is never made by a deployment configured without %s',
+    async (missing) => {
+      installPushBrowser()
+      deployment.firebase[missing] = ''
+      const { result, ask } = await openChat()
+
+      await ask()
+      pass(DELAY * 2)
+
+      expect(stateOf(result)).toBe('hidden')
+    },
+  )
+
+  it('is never made by a deployment configured without a Web Push key', async () => {
+    installPushBrowser()
+    deployment.vapidKey = ''
+    const { result, ask } = await openChat()
+
+    await ask()
+    pass(DELAY * 2)
+
+    expect(stateOf(result)).toBe('hidden')
+  })
+
+  it('is never made where notifications are blocked', async () => {
+    installPushBrowser({ permission: 'denied' })
+    const { result, ask } = await openChat()
+
+    await ask()
+    pass(DELAY * 2)
+
+    expect(stateOf(result)).toBe('hidden')
+  })
+
+  it('is never made in a browser without push', async () => {
+    const { result, ask } = await openChat()
+
+    await ask()
+    pass(DELAY * 2)
+
+    expect(stateOf(result)).toBe('hidden')
+  })
+
+  it('is never made in a temporary chat', async () => {
+    installPushBrowser()
+    const { result, ask } = await openChat()
+    act(() => result.current.thread.setTemporary(true))
+
+    await ask()
+    pass(DELAY * 2)
+
+    expect(stateOf(result)).toBe('hidden')
+  })
+
+  it('stays dismissed for its run, and is made again for the next', async () => {
+    installPushBrowser()
+    const { result, ask, finish } = await openChat()
+    const first = await ask()
+    pass(DELAY)
+    expect(stateOf(result)).toBe('offer')
+
+    act(() => result.current.banner.dismissBanner())
+    pass(DELAY * 2)
+    expect(stateOf(result)).toBe('hidden')
+
+    await finish(first)
+    await ask()
+    pass(DELAY - 1)
+    expect(stateOf(result)).toBe('hidden')
+    pass(1)
+    expect(stateOf(result)).toBe('offer')
+  })
+
+  it('goes when its run ends', async () => {
+    installPushBrowser()
+    const { result, ask, finish } = await openChat()
+    const run = await ask()
+    pass(DELAY)
+    expect(stateOf(result)).toBe('offer')
+
+    await finish(run)
+
+    expect(stateOf(result)).toBe('hidden')
+  })
+
+  it('goes when the view moves to another chat', async () => {
+    installPushBrowser()
+    const { result, ask } = await openChat()
+    await ask()
+    pass(DELAY)
+    expect(stateOf(result)).toBe('offer')
+
+    act(() => result.current.thread.newChat())
+
+    expect(stateOf(result)).toBe('hidden')
+  })
+})
+
+describe('accepting the offer', () => {
+  it.each([
+    ['a chat the chat service stores', {}, { key: KEY }],
+    ['a chat in a project', { projectId: 'project-1' }, { key: KEY }],
+    ['a chat kept on this device', { local: true }, {}],
+  ] as const)(
+    'asks about the run of %s and records the chat’s own address under the tag',
+    async (_name, chat, key) => {
+      const browser = installPushBrowser()
+      const requests = controlplane()
+      const { result, ask } = await openChat(chat)
+      const run = await ask()
+      const threadId = result.current.thread.chat.id
+      pass(DELAY)
+
+      act(() => result.current.banner.requestNotification())
+      // The prompt opens within the click, before anything else is done.
+      expect(browser.requestPermission).toHaveBeenCalledOnce()
+      expect(browser.serviceWorker.register).not.toHaveBeenCalled()
+      expect(stateOf(result)).toBe('enabling')
+      await settled(() => stateOf(result) !== 'enabling')
+
+      expect(stateOf(result)).toBe('confirmed')
+      expect(
+        requests.mock.calls.map(([url, init]) => [
+          url,
+          init.method,
+          (init.headers as Record<string, string>).Authorization,
+          init.body,
+        ]),
+      ).toEqual([
+        [
+          DEVICES_URL,
+          'POST',
+          'Bearer alice-token',
+          JSON.stringify({ token: FCM_TOKEN }),
+        ],
+      ])
+      const [{ tag }] = notifyRequests()
+      expect(tag).toMatch(TAG_PATTERN)
+      expect(notifyRequests()).toStrictEqual([
+        { ...key, threadId, runId: run.runId, tag },
+      ])
+      expect(await storedReplyTags()).toEqual([
+        {
+          tag,
+          path: getChatPath(threadId, {
+            isLocalOnly: 'local' in chat,
+            projectId: 'projectId' in chat ? chat.projectId : undefined,
+          }),
+          expiresAt: expect.any(Number),
+        },
+      ])
+    },
+  )
+
+  it('confirms for a while, then leaves the run without an offer', async () => {
+    installPushBrowser()
+    controlplane()
+    const { result, ask } = await openChat()
+    await ask()
+    pass(DELAY)
+    await clickNotify(result)
+    expect(stateOf(result)).toBe('confirmed')
+
+    pass(CONSTANTS.NOTIFY_BANNER_CONFIRMATION_MS - 1)
+    expect(stateOf(result)).toBe('confirmed')
+    pass(1)
+    expect(stateOf(result)).toBe('hidden')
+
+    pass(DELAY * 2)
+    expect(stateOf(result)).toBe('hidden')
+  })
+
+  it('stays dismissed when the user closes it before the setup ends', async () => {
+    installPushBrowser()
+    const answer = held<Response>()
+    const requests = vi.fn((_url: string, _init: RequestInit) => answer.promise)
+    vi.stubGlobal('fetch', requests)
+    const { result, ask } = await openChat()
+    await ask()
+    pass(DELAY)
+    act(() => result.current.banner.requestNotification())
+    await settled(() => requests.mock.calls.length === 1)
+    expect(stateOf(result)).toBe('enabling')
+
+    act(() => result.current.banner.dismissBanner())
+    expect(stateOf(result)).toBe('hidden')
+    answer.resolve(new Response(null, { status: 204 }))
+    // The chat service's answer ends the setup within the same turn.
+    await settled(() => notifyRequests().length === 1)
+    await act(() => new Promise<void>((resolve) => setImmediate(resolve)))
+
+    expect(stateOf(result)).toBe('hidden')
+  })
+
+  it('asks about a later run under a tag of its own, without registering the browser again', async () => {
+    installPushBrowser()
+    const requests = controlplane()
+    const { result, ask, finish } = await openChat()
+    const first = await ask()
+    pass(DELAY)
+    await clickNotify(result)
+    await finish(first)
+
+    const second = await ask()
+    pass(DELAY)
+    expect(stateOf(result)).toBe('offer')
+    await clickNotify(result)
+
+    expect(stateOf(result)).toBe('confirmed')
+    expect(requests).toHaveBeenCalledOnce()
+    const asked = notifyRequests()
+    expect(asked).toEqual([
+      expect.objectContaining({ runId: first.runId }),
+      expect.objectContaining({ runId: second.runId }),
+    ])
+    expect(asked[1].tag).not.toBe(asked[0].tag)
+  })
+
+  it('says so when the browser could not be registered, and asks the chat service nothing', async () => {
+    installPushBrowser()
+    controlplane(503)
+    const { result, ask } = await openChat()
+    await ask()
+    pass(DELAY)
+
+    await clickNotify(result)
+
+    expect(stateOf(result)).toBe('failed')
+    expect(notifyRequests()).toEqual([])
+    expect(await storedReplyTags()).toEqual([])
+  })
+
+  it('says so when permission is refused, though notifications are blocked from then on', async () => {
+    installPushBrowser({ answer: 'denied' })
+    const requests = controlplane()
+    const { result, ask } = await openChat()
+    await ask()
+    pass(DELAY)
+
+    await clickNotify(result)
+
+    expect(stateOf(result)).toBe('failed')
+    expect(requests).not.toHaveBeenCalled()
+  })
+
+  it('closes without a failure when the run is already ending', async () => {
+    installPushBrowser()
+    controlplane()
+    const { result, ask } = await openChat()
+    await ask()
+    pass(DELAY)
+    answerNotify = async () => {
+      throw new HarnessError(
+        { code: 'RUN_IN_FLIGHT', action: 'reload', message: 'Ending.' },
+        409,
+      )
+    }
+
+    act(() => result.current.banner.requestNotification())
+    await settled(() => stateOf(result) !== 'enabling')
+
+    expect(stateOf(result)).toBe('hidden')
+    expect(notifyRequests()).toHaveLength(1)
+    expect(await storedReplyTags()).toEqual([])
+  })
+})

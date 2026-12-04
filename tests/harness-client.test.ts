@@ -1536,6 +1536,11 @@ describe('attested harness transport', () => {
       ),
     ).toEqual(['RUN_STARTED', 'RUN_FINISHED'])
     await client.post('/v1/threads/cancel', { threadId: 't', runId: 'r' })
+    await client.post('/v1/threads/notify', {
+      threadId: 't',
+      runId: 'r',
+      tag: 'tag-0123456789abcdef',
+    })
     await client.post('/v1/threads/queue/send', { threadId: 't', queueId: 'q' })
     await client.post('/v1/threads/queue/remove', {
       threadId: 't',
@@ -1561,6 +1566,7 @@ describe('attested harness transport', () => {
     ).toEqual([
       ['/v1/threads/turn', null],
       ['/v1/threads/cancel', 'instance-1'],
+      ['/v1/threads/notify', 'instance-1'],
       ['/v1/threads/queue/send', 'instance-1'],
       ['/v1/threads/queue/remove', 'instance-1'],
       ['/v1/threads/cancel', null],

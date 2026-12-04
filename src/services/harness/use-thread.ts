@@ -995,6 +995,16 @@ export function useThread(
     running,
     // The user stopped the reply, which has not ended yet.
     stopping: isStopping(state),
+    // The run streaming the open chat's reply, once it started and until it
+    // ends or the user stops it. A compaction streams no reply.
+    replyRun:
+      id &&
+      state.runId &&
+      state.status === 'streaming' &&
+      !state.stopping &&
+      !compacting
+        ? { threadId: id, runId: state.runId }
+        : null,
     // The harness stores the open chat as it shows: it opened from the
     // harness, or its last run ended once the harness saved it.
     synced:

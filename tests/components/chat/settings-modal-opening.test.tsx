@@ -1,6 +1,7 @@
 import { useChatFontSync } from '@/components/chat/hooks/use-chat-font'
 import { useChatTextSizeSync } from '@/components/chat/hooks/use-chat-text-size'
 import { SettingsModal } from '@/components/chat/settings-modal'
+import { API_BASE_URL } from '@/config'
 import {
   SETTINGS_CHAT_FONT,
   SETTINGS_CHAT_TEXT_SIZE,
@@ -9,6 +10,7 @@ import {
   SETTINGS_LOCAL_ONLY_MODE_ENABLED,
   USER_PREFS_LOCAL_PROFILE,
 } from '@/constants/storage-keys'
+import { authTokenManager } from '@/services/auth'
 import { getView, harnessAPI, publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import { enterWorkspace } from '@/services/workspaces'
@@ -23,6 +25,11 @@ import {
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { client, KEY, signIn, testSession } from '../../harness-fixture'
+import {
+  FCM_TOKEN,
+  held,
+  installPushBrowser,
+} from '../../services/notifications/push-fixture'
 
 const authState = vi.hoisted(() => ({ isSignedIn: false }))
 const toasts = vi.hoisted(() => vi.fn())
@@ -44,6 +51,21 @@ vi.mock('@clerk/react', () => ({
     user: authState.isSignedIn ? { id: 'settings-user' } : null,
   }),
 }))
+
+vi.mock('@/config', async (original) => {
+  const { FIREBASE_CONFIG, FIREBASE_VAPID_KEY } =
+    await import('../../services/notifications/push-fixture')
+  return {
+    ...(await original<typeof import('@/config')>()),
+    FIREBASE_CONFIG,
+    FIREBASE_VAPID_KEY,
+  }
+})
+vi.mock('firebase/app', () => ({ initializeApp: () => ({ name: 'app' }) }))
+vi.mock(
+  'firebase/messaging',
+  async () => (await import('../../services/notifications/push-fixture')).fcm,
+)
 
 vi.mock('@/services/passkey', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/passkey')>()),
@@ -257,6 +279,45 @@ describe('settings opening', () => {
       ),
     )
     await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1))
+  })
+
+  it('removes this browser from the account’s notification devices before signing out ends its credentials', async () => {
+    authState.isSignedIn = true
+    signIn({ cloud: false })
+    authTokenManager.initialize(async () => 'alice-token')
+    onTestFinished(() => authTokenManager.reset())
+    installPushBrowser({ permission: 'granted', registered: true })
+    const answer = held<Response>()
+    const controlplane = vi.fn(
+      (_url: string, _init: RequestInit) => answer.promise,
+    )
+    vi.stubGlobal('fetch', controlplane)
+    render(<Harness initialTab="account" isSignedIn />)
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    fireEvent.click(
+      within(await screen.findByRole('dialog', { name: 'Sign Out' })).getByRole(
+        'button',
+        { name: 'Sign Out' },
+      ),
+    )
+
+    await waitFor(() => expect(controlplane).toHaveBeenCalledOnce())
+    const [url, init] = controlplane.mock.calls[0]
+    expect([
+      url,
+      init.method,
+      (init.headers as Record<string, string>).Authorization,
+      init.body,
+    ]).toEqual([
+      `${API_BASE_URL}/api/notifications/devices`,
+      'DELETE',
+      'Bearer alice-token',
+      JSON.stringify({ token: FCM_TOKEN }),
+    ])
+    expect(signOut).not.toHaveBeenCalled()
+
+    await act(async () => answer.resolve(new Response(null, { status: 204 })))
+    await waitFor(() => expect(signOut).toHaveBeenCalledOnce())
   })
 
   it.each([
