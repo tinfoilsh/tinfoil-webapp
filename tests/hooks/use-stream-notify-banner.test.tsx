@@ -1,5 +1,6 @@
 import { CONSTANTS } from '@/components/chat/constants'
 import { useStreamNotifyBanner } from '@/components/chat/hooks/use-stream-notify-banner'
+import { API_BASE_URL } from '@/config'
 import { authTokenManager } from '@/services/auth'
 import { localSummary } from '@/services/harness/local-threads'
 import { HarnessError } from '@/services/harness/sse'
@@ -22,7 +23,6 @@ import {
   storedThread,
 } from '../services/harness/thread-fixture'
 import {
-  DEVICES_URL,
   FCM_TOKEN,
   FIREBASE_CONFIG,
   FIREBASE_VAPID_KEY,
@@ -59,6 +59,7 @@ vi.mock('@/utils/error-handling', () => ({
 
 resetChatStoresAroundEachTest()
 
+const DEVICES_URL = `${API_BASE_URL}/api/notifications/devices`
 const TAG_PATTERN = /^[A-Za-z0-9_-]{16,64}$/
 const RECORD_VERSION = 1
 const DELAY = CONSTANTS.NOTIFY_BANNER_DELAY_MS
@@ -417,6 +418,28 @@ describe('accepting the offer', () => {
     expect(stateOf(result)).toBe('hidden')
 
     pass(DELAY * 2)
+    expect(stateOf(result)).toBe('hidden')
+  })
+
+  it('stays dismissed when the user closes it before the setup ends', async () => {
+    installPushBrowser()
+    const answer = held<Response>()
+    const requests = vi.fn((_url: string, _init: RequestInit) => answer.promise)
+    vi.stubGlobal('fetch', requests)
+    const { result, ask } = await openChat()
+    await ask()
+    pass(DELAY)
+    act(() => result.current.banner.requestNotification())
+    await settled(() => requests.mock.calls.length === 1)
+    expect(stateOf(result)).toBe('enabling')
+
+    act(() => result.current.banner.dismissBanner())
+    expect(stateOf(result)).toBe('hidden')
+    answer.resolve(new Response(null, { status: 204 }))
+    // The chat service's answer ends the setup within the same turn.
+    await settled(() => notifyRequests().length === 1)
+    await act(() => new Promise<void>((resolve) => setImmediate(resolve)))
+
     expect(stateOf(result)).toBe('hidden')
   })
 

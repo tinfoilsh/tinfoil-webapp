@@ -66,8 +66,12 @@ export function useStreamNotifyBanner({
     pushNotificationsAvailable() &&
     !pushPermissionDenied()
 
+  // A run's offer stays closed once it is, also when a setup the user
+  // dismissed ends afterwards.
   const answerRun = (key: string, next: Answer) =>
-    setAnswers((current) => new Map(current).set(key, next))
+    setAnswers((current) =>
+      current.get(key) === 'closed' ? current : new Map(current).set(key, next),
+    )
 
   useEffect(() => {
     if (!runKey || !offerable) return
