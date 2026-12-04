@@ -1893,7 +1893,19 @@ export function ChatInterface({
     setThinkingEnabled,
     setAutoIntelligence,
     compact: compactChat,
+    requestNotification,
+    dismissNotifyBanner,
   })
+  const notifyBanner = useMemo(
+    () => (
+      <StreamNotifyBanner
+        bannerState={notifyBannerState}
+        onNotify={composerActions.requestNotification}
+        onDismiss={composerActions.dismissNotifyBanner}
+      />
+    ),
+    [notifyBannerState, composerActions],
+  )
   const composerHeader = useMemo(
     () =>
       // With a preset active, the preset tab attached to the input card
@@ -3008,11 +3020,6 @@ export function ChatInterface({
                           />
                         )
                       )}
-                      <StreamNotifyBanner
-                        bannerState={notifyBannerState}
-                        onNotify={requestNotification}
-                        onDismiss={dismissNotifyBanner}
-                      />
                       <MessageQueue
                         queue={queuedMessages}
                         onRemove={removeQueuedMessage}
@@ -3047,6 +3054,8 @@ export function ChatInterface({
                         onOpenPromptLibrary={composerActions.openPromptLibrary}
                         onClearPromptPreset={composerActions.clearPromptPreset}
                         mobileHeader={composerHeader}
+                        banner={notifyBanner}
+                        hideTabs={notifyBannerState !== 'hidden'}
                         hasMessages={showChatHeader}
                         modelSelectorButton={modelSelectorButton}
                         webSearchEnabled={effectiveWebSearchEnabled}
