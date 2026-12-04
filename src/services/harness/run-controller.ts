@@ -657,9 +657,9 @@ export class RunController {
   // Asks the harness to have the account notified once a run ends, in a
   // push that carries the tag, and says whether it will be. A run that
   // ended, or is ending, as the request arrived needs no notification.
-  async notify(input: NotifyInput): Promise<boolean> {
+  async notify(input: Omit<NotifyInput, 'key'>): Promise<boolean> {
     try {
-      await this.api.post(ROUTES.notify, input, { keyless: true })
+      await this.api.post(ROUTES.notify, input)
       return true
     } catch (cause) {
       if (

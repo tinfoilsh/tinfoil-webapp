@@ -11,7 +11,6 @@ resetChatStoresAroundEachTest()
 
 const RUN_ID = 'run-1'
 const TAG = '0f8fad5b-d9cb-469f-a165-70867728950e'
-const RECORD_VERSION = 1
 
 function gate() {
   let resolve!: () => void
@@ -64,9 +63,7 @@ function scriptRun() {
         type: 'RUN_FINISHED',
         threadId,
         runId: RUN_ID,
-        metadata: input.local
-          ? { thread: { ...thread, recordVersion: RECORD_VERSION } }
-          : {},
+        metadata: {},
       },
     }
   })
@@ -89,18 +86,15 @@ const notifyRequests = () =>
     .map(([, input]) => input)
 
 // A signed-in account's new chat with a reply streaming, stored by the
-// harness or kept on this device.
+// harness.
 async function streamReply({
-  local = false,
   notify = async () => ({}),
-}: { local?: boolean; notify?: () => Promise<unknown> } = {}) {
+}: { notify?: () => Promise<unknown> } = {}) {
   signIn({ cloud: true })
   answerRequests(notify)
   const run = scriptRun()
   run.start.resolve()
-  const { result } = renderHook(() =>
-    useThread(null, null, { newChatLocal: local }),
-  )
+  const { result } = renderHook(() => useThread())
   await waitFor(() => expect(result.current.loadingChats).toBe(false))
   act(() => {
     void result.current.send({ content: 'Why?' })
@@ -158,19 +152,6 @@ describe('asking to be notified when a run ends', () => {
 
     expect(notifyRequests()).toStrictEqual([
       { key: KEY, threadId, runId: RUN_ID, tag: TAG },
-    ])
-  })
-
-  it('carries no key for a chat kept on this device', async () => {
-    const { result } = await streamReply({ local: true })
-    const { threadId, runId } = result.current.replyRun!
-
-    await expect(
-      result.current.notifyWhenDone(threadId, runId, TAG),
-    ).resolves.toBe(true)
-
-    expect(notifyRequests()).toStrictEqual([
-      { threadId, runId: RUN_ID, tag: TAG },
     ])
   })
 
