@@ -10,6 +10,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { clickToolbar } from './toolbar'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const WINDOW_SIZE = '1200,900'
@@ -52,22 +53,7 @@ test.afterAll(async () => {
   if (profile) await rm(profile, { recursive: true, force: true })
 })
 
-async function togglePanel(page: Page) {
-  const session = await context.browser()!.newBrowserCDPSession()
-  try {
-    const { targetInfos } = await session.send('Target.getTargets', {
-      filter: [{ type: 'tab' }],
-    })
-    const target = targetInfos.find((target) => target.url === page.url())
-    expect(target).toBeDefined()
-    await session.send('Extensions.triggerAction', {
-      id: extensionId,
-      targetId: target!.targetId,
-    })
-  } finally {
-    await session.detach()
-  }
-}
+const togglePanel = (page: Page) => clickToolbar(context, extensionId, page)
 
 const width = (page: Page) => page.evaluate(() => window.innerWidth)
 

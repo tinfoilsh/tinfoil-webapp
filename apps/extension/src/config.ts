@@ -10,6 +10,7 @@ export const WEB_SIGN_IN_URL = new URL(
   import.meta.env.WXT_WEBAPP_URL || 'https://chat.tinfoil.sh',
 ).href
 export const PANEL_PORT = 'tinfoil-panel'
+export const PANEL_PATH = 'sidepanel.html'
 export const TOKEN_TIMEOUT_MS = 30_000
 export const PANEL_HEARTBEAT_MS = 20_000
 // The waits before the panel connects again to a worker whose connections

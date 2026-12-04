@@ -1,13 +1,16 @@
 import { HarnessClient } from '@tinfoil/chat-client/client'
 import { logError } from '@tinfoil/chat-client/logging'
 import { defineBackground } from 'wxt/utils/define-background'
-import { CONTROLPLANE_URL, HARNESS_URL, PANEL_PORT } from '../config'
+import {
+  CONTROLPLANE_URL,
+  HARNESS_URL,
+  PANEL_PATH,
+  PANEL_PORT,
+} from '../config'
 import { TaskController } from '../controller'
 import { PanelHost } from '../panel-host'
 import { catalog, privacyVerified, reviewActions } from '../settings'
 import { TaskStore } from '../storage'
-
-const PANEL_PATH = 'sidepanel.html'
 
 export default defineBackground(() => {
   const store = new TaskStore()
