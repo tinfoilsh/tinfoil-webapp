@@ -71,6 +71,31 @@ async function togglePanel(page: Page) {
 
 const width = (page: Page) => page.evaluate(() => window.innerWidth)
 
+// Stops the extension's worker, as the browser has it until an event reaches
+// it. Returns a wait for the worker to be running again.
+async function stopWorker() {
+  const page = await context.newPage()
+  await page.goto(`chrome-extension://${extensionId}/icon/16.png`)
+  const session = await context.newCDPSession(page)
+  const statuses = new Map<string, string>()
+  session.on('ServiceWorker.workerVersionUpdated', ({ versions }) => {
+    for (const version of versions)
+      statuses.set(version.versionId, version.runningStatus)
+  })
+  const all = (status: string) => () =>
+    statuses.size > 0 &&
+    [...statuses.values()].every((running) => running === status)
+  await session.send('ServiceWorker.enable')
+  await expect.poll(all('running')).toBe(true)
+  for (const versionId of statuses.keys())
+    await session.send('ServiceWorker.stopWorker', { versionId })
+  await expect.poll(all('stopped')).toBe(true)
+  return async () => {
+    await expect.poll(all('running')).toBe(true)
+    await page.close()
+  }
+}
+
 test('the toolbar opens a panel only in its tab and restores it when that tab is selected again', async () => {
   const first = context.pages()[0]
   await first.goto('about:blank#first')
@@ -115,4 +140,29 @@ test('the toolbar opens a panel only in its tab and restores it when that tab is
   await expect.poll(() => width(first)).toBeLessThan(fullWidth)
   await third.bringToFront()
   await expect.poll(() => width(third)).toBe(fullWidth)
+})
+
+test('a click that has to start the worker opens the panel in its tab, where it stays', async () => {
+  const first = await context.newPage()
+  const second = await context.newPage()
+  try {
+    await first.goto('about:blank#started')
+    await second.goto('about:blank#beside-started')
+    // The browser starts with the worker stopped and without the options it
+    // last set: the panel open to every tab is whatever the manifest declares.
+    await worker.evaluate(() => chrome.sidePanel.setOptions({ enabled: true }))
+    const running = await stopWorker()
+    await first.bringToFront()
+    const fullWidth = await width(first)
+
+    await togglePanel(first)
+    await expect.poll(() => width(first)).toBeLessThan(fullWidth)
+    await running()
+    await second.bringToFront()
+    await expect.poll(() => width(second)).toBe(fullWidth)
+    await first.bringToFront()
+    await expect.poll(() => width(first)).toBeLessThan(fullWidth)
+  } finally {
+    await Promise.all([first.close(), second.close()])
+  }
 })

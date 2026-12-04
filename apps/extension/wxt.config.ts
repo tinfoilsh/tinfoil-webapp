@@ -31,6 +31,12 @@ export default defineConfig({
         })
       }
     },
+    // Each tab is given its panel as the panel is opened there. One declared
+    // in the manifest is open to every tab from when the browser starts
+    // until the worker first runs, and closes as the worker turns it off.
+    'build:manifestGenerated'(_wxt, manifest) {
+      delete manifest.side_panel
+    },
   },
   manifest: () => {
     const origins = new Set(['https://*.tinfoil.sh/*'])
