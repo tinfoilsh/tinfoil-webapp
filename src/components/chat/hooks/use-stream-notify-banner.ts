@@ -1,5 +1,4 @@
-import { REPLY_NOTIFICATIONS_FEATURE } from '@/services/harness/protocol'
-import { useHarness, useSessionFeature } from '@/services/harness/provider'
+import { useHarness } from '@/services/harness/provider'
 import {
   notifyWhenReplyReady,
   pushNotificationsAvailable,
@@ -51,7 +50,6 @@ export function useStreamNotifyBanner({
   notify,
 }: UseStreamNotifyBannerArgs): UseStreamNotifyBannerReturn {
   const { api } = useHarness()
-  const offered = useSessionFeature(REPLY_NOTIFICATIONS_FEATURE)
   const [answers, setAnswers] = useState<ReadonlyMap<string, Answer>>(new Map())
   // The run that has streamed for the delay.
   const [waited, setWaited] = useState<string | null>(null)
@@ -61,10 +59,7 @@ export function useStreamNotifyBanner({
     run && !chat.isTemporary ? `${run.threadId}:${run.runId}` : null
   const answer = runKey ? answers.get(runKey) : undefined
   const offerable =
-    !!userId &&
-    offered &&
-    pushNotificationsAvailable() &&
-    !pushPermissionDenied()
+    !!userId && pushNotificationsAvailable() && !pushPermissionDenied()
 
   // A run's offer stays closed once it is, also when a setup the user
   // dismissed ends afterwards.

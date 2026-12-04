@@ -87,9 +87,6 @@ export const PARTIAL_THREAD_FEATURE = 'partialThread'
 // The session feature under which deleting every chat can keep the
 // favorites; a harness without it deletes them too.
 export const KEEP_PINNED_FEATURE = 'keepPinned'
-// The session feature under which a signed-in caller may ask to be notified
-// when a run ends.
-export const REPLY_NOTIFICATIONS_FEATURE = 'replyNotifications'
 
 // A run's stream: a turn starts one, and following one replays it.
 export type RunRoute = typeof ROUTES.turn | typeof ROUTES.follow

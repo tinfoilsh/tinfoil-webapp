@@ -11,13 +11,7 @@ import { clearReplyTags } from '@/services/notifications/reply-tags'
 import { getChatPath } from '@/utils/navigation'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  client,
-  fakeTimeouts,
-  KEY,
-  signIn,
-  testSession,
-} from '../harness-fixture'
+import { client, fakeTimeouts, KEY, signIn } from '../harness-fixture'
 import {
   resetChatStoresAroundEachTest,
   storedThread,
@@ -63,10 +57,6 @@ const DEVICES_URL = `${API_BASE_URL}/api/notifications/devices`
 const TAG_PATTERN = /^[A-Za-z0-9_-]{16,64}$/
 const RECORD_VERSION = 1
 const DELAY = CONSTANTS.NOTIFY_BANNER_DELAY_MS
-const NOTIFYING = {
-  ...testSession,
-  features: { ...testSession.features, replyNotifications: true },
-}
 
 interface ChatOptions {
   local?: boolean
@@ -158,13 +148,9 @@ async function settled(condition: () => boolean) {
 // Timeouts are faked from here on, so the banner's waits pass when told.
 async function openChat({
   userId = 'alice' as string | null,
-  session = NOTIFYING,
   ...chat
-}: ChatOptions & {
-  userId?: string | null
-  session?: typeof testSession
-} = {}) {
-  signIn({ userId, cloud: !!userId, session })
+}: ChatOptions & { userId?: string | null } = {}) {
+  signIn({ userId, cloud: !!userId })
   if (userId) authTokenManager.initialize(async () => `${userId}-token`)
   answerNotify = async () => ({})
   client.post.mockImplementation(async (path: string) => {
@@ -275,16 +261,6 @@ describe('the offer to be notified of a reply', () => {
 
   it('is never made in a browser without push', async () => {
     const { result, ask } = await openChat()
-
-    await ask()
-    pass(DELAY * 2)
-
-    expect(stateOf(result)).toBe('hidden')
-  })
-
-  it('is never made while the chat service does not notify', async () => {
-    installPushBrowser()
-    const { result, ask } = await openChat({ session: testSession })
 
     await ask()
     pass(DELAY * 2)
