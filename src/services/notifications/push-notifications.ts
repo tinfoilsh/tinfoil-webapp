@@ -1,36 +1,37 @@
 import { API_BASE_URL, FIREBASE_CONFIG, FIREBASE_VAPID_KEY } from '@/config'
 import { authTokenManager } from '@/services/auth'
 import { logError } from '@/utils/error-handling'
-import { initializeApp, type FirebaseApp } from 'firebase/app'
-import { getMessaging, getToken, isSupported } from 'firebase/messaging'
+import { settleWithAbortSignal } from '@tinfoil/chat-client/abort-signal'
+import { forgetReplyTag, rememberReplyTag } from './reply-tags'
 
 const SERVICE_WORKER_URL = '/firebase-messaging-sw.js'
+const SERVICE_WORKER_SCOPE = '/push/'
+const DEVICES_URL = `${API_BASE_URL}/api/notifications/devices`
+// How long an account's sign-out waits for FCM and the control plane before
+// it goes on without them.
+export const PUSH_REVOKE_TIMEOUT_MS = 5_000
 
-let firebaseApp: FirebaseApp | null = null
-let cachedFcmToken: string | null = null
-let enablePromise: Promise<boolean> | null = null
-// Bumped by resetPushNotifications() so an in-flight enable started under a
-// previous account cannot write its results into the next account's state.
-let enableGeneration = 0
+// The device registration this page last made with the control plane, which
+// it does not make again.
+let registered: { userId: string; token: string } | null = null
 
-export function pushNotificationsConfigured(): boolean {
-  return Boolean(
-    FIREBASE_CONFIG.apiKey &&
-    FIREBASE_CONFIG.projectId &&
-    FIREBASE_CONFIG.messagingSenderId &&
-    FIREBASE_CONFIG.appId &&
-    FIREBASE_VAPID_KEY,
+function pushNotificationsConfigured(): boolean {
+  return (
+    Object.values(FIREBASE_CONFIG).every(Boolean) && Boolean(FIREBASE_VAPID_KEY)
   )
 }
 
-export function pushNotificationsAvailable(): boolean {
+function pushSupported(): boolean {
   return (
-    pushNotificationsConfigured() &&
     typeof window !== 'undefined' &&
     'serviceWorker' in navigator &&
     'Notification' in window &&
     'PushManager' in window
   )
+}
+
+export function pushNotificationsAvailable(): boolean {
+  return pushNotificationsConfigured() && pushSupported()
 }
 
 export function pushPermissionDenied(): boolean {
@@ -41,155 +42,241 @@ export function pushPermissionDenied(): boolean {
   )
 }
 
-async function apiFetch(
-  path: string,
-  init: { method: string; body?: unknown },
-): Promise<Response> {
-  const headers = await authTokenManager.getAuthHeaders()
-  return fetch(`${API_BASE_URL}${path}`, {
-    method: init.method,
-    headers,
-    body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+// The Firebase SDK, loaded when this browser registers or revokes rather
+// than with the page.
+async function firebaseMessaging() {
+  const [{ initializeApp }, sdk] = await Promise.all([
+    import('firebase/app'),
+    import('firebase/messaging'),
+  ])
+  if (!(await sdk.isSupported()))
+    throw new Error('This browser does not support Firebase messaging')
+  return { sdk, messaging: sdk.getMessaging(initializeApp(FIREBASE_CONFIG)) }
+}
+
+// Resolves once the registration has an active worker, which subscribing it
+// to push needs and registering it does not wait for.
+function activated(registration: ServiceWorkerRegistration): Promise<void> {
+  if (registration.active) return Promise.resolve()
+  const worker = registration.installing ?? registration.waiting
+  return new Promise((resolve, reject) => {
+    if (!worker) {
+      reject(new Error('The notification worker did not install'))
+      return
+    }
+    const changed = () => {
+      if (worker.state === 'activated') resolve()
+      else if (worker.state === 'redundant')
+        reject(new Error('The notification worker failed to install'))
+      else return
+      worker.removeEventListener('statechange', changed)
+    }
+    worker.addEventListener('statechange', changed)
   })
 }
 
+// Adds this browser to, or removes it from, the devices the control plane
+// notifies for the account whose session the signal ends with.
+async function devicesRequest(
+  method: 'POST' | 'DELETE',
+  token: string,
+  session: AbortSignal,
+): Promise<void> {
+  const headers = await authTokenManager.getAuthHeaders(session)
+  const response = await fetch(DEVICES_URL, {
+    method,
+    headers,
+    body: JSON.stringify({ token }),
+    // An account's session ends before the next account's credentials can
+    // be read, so a request that is sent carries those of the account that
+    // asked.
+    signal: session,
+  })
+  if (!response.ok)
+    throw new Error(`Notification devices request failed: ${response.status}`)
+}
+
+// Whether the browser will be notified of the reply, needs no notification
+// because the reply's run is ending or over, or could not be set up to be.
+type ReplyNotification = 'confirmed' | 'unneeded' | 'failed'
+
+interface ReplyNotificationRequest {
+  userId: string
+  // Ends with the account's session on this page, as when it signs out or
+  // another account signs in.
+  session: AbortSignal
+  // The in-app path of the reply's chat, which its notification opens.
+  path: string
+  // Asks the chat service to notify the account under a tag once the reply's
+  // run ends, and says whether it will.
+  notify(tag: string): Promise<boolean>
+}
+
 /**
- * Requests notification permission (if needed), mints an FCM registration
- * token bound to our push service worker, and registers it with the
- * controlplane under the signed-in user. Idempotent and safe to call on
- * every "Notify" click; concurrent calls share one attempt.
+ * Has this browser notified when a reply is ready: asks for notification
+ * permission, mints an FCM registration token bound to our push service
+ * worker, registers it with the controlplane under the signed-in user, and
+ * asks the chat service to notify under a tag that only this browser can
+ * tell the chat of. Must be called from the click itself.
  *
- * Returns true when pushes can be delivered to this browser.
+ * Nothing is registered or asked, and nothing is reported as set up, once
+ * the account's session has ended.
  */
-export async function enablePushNotifications(): Promise<boolean> {
-  if (!pushNotificationsAvailable()) return false
-  if (enablePromise) return enablePromise
+export async function notifyWhenReplyReady({
+  userId,
+  session,
+  path,
+  notify,
+}: ReplyNotificationRequest): Promise<ReplyNotification> {
+  let tag: string | undefined
+  try {
+    // Asked before anything is awaited: Safari shows the prompt only during
+    // the user's click.
+    const permission = await Notification.requestPermission()
+    session.throwIfAborted()
+    if (permission !== 'granted') return 'failed'
 
-  const generation = enableGeneration
-  const thisAttempt = (async () => {
-    try {
-      if (!(await isSupported())) return false
+    const { sdk, messaging } = await firebaseMessaging()
+    // Scope the worker away from '/' so it never intercepts page fetches
+    // or clashes with any future app-wide service worker.
+    const registration = await navigator.serviceWorker.register(
+      SERVICE_WORKER_URL,
+      { scope: SERVICE_WORKER_SCOPE },
+    )
+    await activated(registration)
+    const token = await sdk.getToken(messaging, {
+      vapidKey: FIREBASE_VAPID_KEY,
+      serviceWorkerRegistration: registration,
+    })
+    session.throwIfAborted()
 
-      const permission = await Notification.requestPermission()
-      if (permission !== 'granted') return false
-
-      // Scope the worker away from '/' so it never intercepts page fetches
-      // or clashes with any future app-wide service worker. getToken() waits
-      // for the registration to activate before subscribing it to push.
-      const registration = await navigator.serviceWorker.register(
-        SERVICE_WORKER_URL,
-        { scope: '/push/' },
-      )
-
-      firebaseApp ??= initializeApp(FIREBASE_CONFIG)
-      const messaging = getMessaging(firebaseApp)
-      const fcmToken = await getToken(messaging, {
-        vapidKey: FIREBASE_VAPID_KEY,
-        serviceWorkerRegistration: registration,
-      })
-      if (!fcmToken) return false
-      // The account changed mid-flight: this registration belonged to the
-      // previous user; do not record it (or report success) for the next.
-      if (generation !== enableGeneration) return false
-
-      // Re-registering after a token rotation: the old token is pruned
-      // server-side when FCM reports it unregistered, so only the fresh
-      // token needs to be stored.
-      if (cachedFcmToken !== fcmToken) {
-        const response = await apiFetch('/api/notifications/devices', {
-          method: 'POST',
-          body: { token: fcmToken },
-        })
-        if (!response.ok) return false
-        if (generation === enableGeneration) {
-          cachedFcmToken = fcmToken
-        }
-      }
-      return true
-    } catch (error) {
-      logError('Failed to enable push notifications', error, {
-        component: 'push-notifications',
-        action: 'enablePushNotifications',
-      })
-      return false
-    } finally {
-      // Only release the guard we own; a reset (account switch) bumps the
-      // generation and takes over the shared state for the next account.
-      if (generation === enableGeneration) {
-        enablePromise = null
-      }
+    if (registered?.userId !== userId || registered.token !== token) {
+      await devicesRequest('POST', token, session)
+      registered = { userId, token }
     }
-  })()
-  enablePromise = thisAttempt
-  return thisAttempt
-}
 
-/**
- * Asks the controlplane to push a notification when the stream identified
- * by the recovery session finishes. Returns false when the watch could not
- * be created (e.g. the stream already completed).
- */
-export async function watchStreamForPush(
-  sessionId: string,
-  chatId: string,
-): Promise<boolean> {
-  try {
-    const response = await apiFetch('/api/notifications/stream-watches', {
-      method: 'POST',
-      body: { session_id: sessionId, chat_id: chatId },
-    })
-    return response.ok
+    tag = crypto.randomUUID()
+    await rememberReplyTag(tag, path)
+    session.throwIfAborted()
+    const pending = await notify(tag)
+    session.throwIfAborted()
+    if (pending) return 'confirmed'
+    await forgetReplyTag(tag)
+    return 'unneeded'
   } catch (error) {
-    logError('Failed to create stream watch', error, {
-      component: 'push-notifications',
-      action: 'watchStreamForPush',
-    })
-    return false
-  }
-}
-
-/**
- * Revokes this browser's push bindings for the signing-out account and
- * forgets the in-memory registration state. Best-effort and fire-and-forget:
- * it must run while the account's auth token is still valid.
- *
- * The FCM token itself is device-scoped, but the controlplane registration
- * is per-user, so the next account must re-register instead of hitting the
- * previous account's already-registered cache — hence the generation bump,
- * which also disowns any enable attempt still in flight.
- */
-export function resetPushNotifications(): void {
-  const staleToken = cachedFcmToken
-  cachedFcmToken = null
-  enablePromise = null
-  enableGeneration += 1
-
-  if (staleToken) {
-    // Unregister the device server-side so stream watches created by the
-    // signing-out account (whose payloads FCM would still deliver to this
-    // browser) have no registered device to fan out to.
-    void apiFetch('/api/notifications/devices', {
-      method: 'DELETE',
-      body: { token: staleToken },
-    }).catch((error) => {
-      logError('Failed to unregister push device on signout', error, {
+    if (!session.aborted)
+      logError('Failed to set up a reply notification', error, {
         component: 'push-notifications',
-        action: 'resetPushNotifications',
+        action: 'notifyWhenReplyReady',
       })
+    // No push will carry the tag, so the browser keeps no record of it.
+    if (tag) await forgetReplyTag(tag).catch(() => {})
+    return 'failed'
+  }
+}
+
+// The push subscription of the notification worker, when this browser has
+// one.
+async function heldSubscription() {
+  if (!pushSupported()) return null
+  const registration =
+    await navigator.serviceWorker.getRegistration(SERVICE_WORKER_SCOPE)
+  const subscription = await registration?.pushManager.getSubscription()
+  return registration && subscription ? { registration, subscription } : null
+}
+
+// This browser's FCM token, read from the SDK's own store. The SDK acts on
+// the worker registration the last getToken on the page named, and registers
+// Firebase's default worker for a deleteToken without one
+// (github.com/firebase/firebase-js-sdk/issues/8621). getToken asks for
+// permission when none was given, so the token is read only where it was.
+async function heldToken(
+  registration: ServiceWorkerRegistration,
+  signal: AbortSignal,
+) {
+  if (!pushNotificationsConfigured() || Notification.permission !== 'granted')
+    return null
+  const { sdk, messaging } = await firebaseMessaging()
+  // getToken subscribes a worker that has no subscription, which a caller
+  // that stopped waiting may have ended since.
+  signal.throwIfAborted()
+  const token = await sdk.getToken(messaging, {
+    vapidKey: FIREBASE_VAPID_KEY,
+    serviceWorkerRegistration: registration,
+  })
+  return { token, revoke: () => sdk.deleteToken(messaging) }
+}
+
+// Runs work for as long as a sign-out waits for it: the signal the work is
+// given aborts at the deadline, and so does the wait for it.
+async function beforeDeadline<T>(
+  work: (deadline: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const deadline = new AbortController()
+  const timer = setTimeout(
+    () => deadline.abort(new DOMException('Timed out', 'TimeoutError')),
+    PUSH_REVOKE_TIMEOUT_MS,
+  )
+  try {
+    return await settleWithAbortSignal(work(deadline.signal), deadline.signal)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * Removes this browser from the signed-in account's devices with the control
+ * plane, before the account signs out and its credentials stop working. Best
+ * effort: revokePushRegistration ends delivery to this browser whatever the
+ * control plane still holds.
+ */
+export async function unregisterPushDevice(
+  session: AbortSignal,
+): Promise<void> {
+  try {
+    const held = await heldSubscription()
+    if (!held) return
+    await beforeDeadline(async (deadline) => {
+      const signal = AbortSignal.any([session, deadline])
+      const token = (await heldToken(held.registration, signal))?.token
+      if (token) await devicesRequest('DELETE', token, signal)
+    })
+    registered = null
+  } catch (error) {
+    logError('Failed to unregister this browser for notifications', error, {
+      component: 'push-notifications',
+      action: 'unregisterPushDevice',
     })
   }
 }
 
-/** Cancels a pending stream watch. Best-effort. */
-export async function unwatchStreamForPush(sessionId: string): Promise<void> {
+/**
+ * Ends this browser's registration with FCM, whichever account made it, so
+ * no device registration an account left with the control plane can deliver
+ * here. Runs as an account's data is cleared from the browser, when its
+ * credentials are gone or another account's are in their place, so it uses
+ * none. The push subscription ends even when FCM cannot be reached.
+ */
+export async function revokePushRegistration(): Promise<void> {
+  registered = null
   try {
-    await apiFetch(`/api/notifications/stream-watches/${sessionId}`, {
-      method: 'DELETE',
-    })
+    const held = await heldSubscription()
+    if (!held) return
+    try {
+      await beforeDeadline(async (deadline) =>
+        (await heldToken(held.registration, deadline))?.revoke(),
+      )
+    } catch (error) {
+      logError('Failed to delete the FCM registration token', error, {
+        component: 'push-notifications',
+        action: 'revokePushRegistration',
+      })
+    }
+    await held.subscription.unsubscribe()
   } catch (error) {
-    logError('Failed to delete stream watch', error, {
+    logError('Failed to end the push subscription', error, {
       component: 'push-notifications',
-      action: 'unwatchStreamForPush',
+      action: 'revokePushRegistration',
     })
   }
 }

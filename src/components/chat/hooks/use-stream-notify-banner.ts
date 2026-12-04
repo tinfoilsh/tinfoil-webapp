@@ -1,35 +1,31 @@
+import { REPLY_NOTIFICATIONS_FEATURE } from '@/services/harness/protocol'
+import { useHarness, useSessionFeature } from '@/services/harness/provider'
 import {
-  getActiveStreamSessionSnapshot,
-  subscribeActiveStreamSessions,
-} from '@/services/notifications/active-stream-sessions'
-import {
-  enablePushNotifications,
+  notifyWhenReplyReady,
   pushNotificationsAvailable,
   pushPermissionDenied,
-  watchStreamForPush,
 } from '@/services/notifications/push-notifications'
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react'
+import { getChatPath } from '@/utils/navigation'
+import { useEffect, useState } from 'react'
 import { CONSTANTS } from '../constants'
+import type { Chat } from '../types'
 
 export type NotifyBannerState =
   'hidden' | 'offer' | 'enabling' | 'confirmed' | 'failed'
 
+// What became of a run's offer once the user answered it. A run answered
+// is not offered again, whatever the answer came to.
+type Answer = Exclude<NotifyBannerState, 'hidden' | 'offer'> | 'closed'
+
 interface UseStreamNotifyBannerArgs {
-  chatId: string
+  chat: Pick<Chat, 'isLocalOnly' | 'isTemporary' | 'projectId'>
+  /** The run streaming the open chat's reply, while one is. */
+  run: { threadId: string; runId: string } | null
   /**
-   * Identifier embedded in the push payload to build the notification's
-   * click-through URL (`/chat/{watchChatId}`). Local-only chats pass
-   * `local/{chatId}` so the deep link lands on their `/chat/local/` route.
+   * Asks the chat service to notify the account once a run ends, and says
+   * whether it will.
    */
-  watchChatId: string
-  /** True while the current chat is waiting for or receiving a response. */
-  responsePending: boolean
+  notify: (threadId: string, runId: string, tag: string) => Promise<boolean>
 }
 
 interface UseStreamNotifyBannerReturn {
@@ -38,143 +34,92 @@ interface UseStreamNotifyBannerReturn {
   dismissBanner: () => void
 }
 
-const emptySessions: ReadonlyMap<string, string> = new Map()
-
-function useActiveStreamSession(chatId: string): string | null {
-  const sessions = useSyncExternalStore(
-    subscribeActiveStreamSessions,
-    getActiveStreamSessionSnapshot,
-    () => emptySessions,
-  )
-  return sessions.get(chatId) ?? null
-}
-
 /**
- * Drives the "Want to be notified when Claude responds?" banner above the
- * chat input. The offer appears once a recovery-enabled stream (signed-in,
- * non-temporary chats only) has been pending for NOTIFY_BANNER_DELAY_MS, and
- * clicking Notify registers this browser for a push and watches the live
- * stream's recovery session on the controlplane.
+ * Drives the "Want to be notified when the reply is ready?" banner above the
+ * chat input. The offer appears once a signed-in account's reply has
+ * streamed for NOTIFY_BANNER_DELAY_MS, and clicking Notify registers this
+ * browser for a push and asks the chat service to send one when the reply's
+ * run ends. A temporary chat has no address a notification could open, so
+ * it is not offered one.
+ *
+ * Everything the banner shows belongs to one run: it goes when the run ends
+ * or the view moves to another chat, and the next run is offered anew.
  */
 export function useStreamNotifyBanner({
-  chatId,
-  watchChatId,
-  responsePending,
+  chat,
+  run,
+  notify,
 }: UseStreamNotifyBannerArgs): UseStreamNotifyBannerReturn {
-  const sessionId = useActiveStreamSession(chatId)
-  const [bannerState, setBannerState] = useState<NotifyBannerState>('hidden')
-  // Sessions the user dismissed or already set a watch on; keyed by session
-  // so a retried stream (fresh session) can offer again.
-  const handledSessionsRef = useRef<Set<string>>(new Set())
-  // Mirrors chatId so async work started before a chat switch can detect
-  // that its result no longer belongs to the banner on screen.
-  const chatIdRef = useRef(chatId)
-  chatIdRef.current = chatId
+  const { api } = useHarness()
+  const offered = useSessionFeature(REPLY_NOTIFICATIONS_FEATURE)
+  const [answers, setAnswers] = useState<ReadonlyMap<string, Answer>>(new Map())
+  // The run that has streamed for the delay.
+  const [waited, setWaited] = useState<string | null>(null)
 
-  const eligible =
-    Boolean(sessionId) &&
-    responsePending &&
+  const userId = api.userId
+  const runKey =
+    run && !chat.isTemporary ? `${run.threadId}:${run.runId}` : null
+  const answer = runKey ? answers.get(runKey) : undefined
+  const offerable =
+    !!userId &&
+    offered &&
     pushNotificationsAvailable() &&
-    !pushPermissionDenied() &&
-    !handledSessionsRef.current.has(sessionId as string)
+    !pushPermissionDenied()
 
-  // Each chat gets its own banner lifecycle: switching chats resets the
-  // state machine so a confirmation can't linger into another chat.
-  useEffect(() => {
-    setBannerState('hidden')
-  }, [chatId])
-
-  // A replacement session (stream retry) also restarts the state machine,
-  // so a confirmation for the dead session can't swallow the fresh offer.
-  // Tracks the last non-null session: retries may clear the store before
-  // publishing the replacement (old -> null -> new), and the comparison must
-  // span that gap while confirmed/failed notices linger through it.
-  const lastSessionRef = useRef(sessionId)
-  useEffect(() => {
-    if (!sessionId) return
-    const previous = lastSessionRef.current
-    lastSessionRef.current = sessionId
-    if (previous && sessionId !== previous) {
-      setBannerState('hidden')
-    }
-  }, [sessionId])
+  const answerRun = (key: string, next: Answer) =>
+    setAnswers((current) => new Map(current).set(key, next))
 
   useEffect(() => {
-    if (!eligible) {
-      setBannerState((current) => {
-        // Let the confirmation and failure notices linger through their own
-        // timeout even if the stream finishes (or permission gets denied)
-        // meanwhile; everything else hides immediately.
-        if (current === 'confirmed' || current === 'failed') return current
-        return 'hidden'
-      })
-      return
-    }
-    const timer = window.setTimeout(() => {
-      setBannerState((current) => (current === 'hidden' ? 'offer' : current))
-    }, CONSTANTS.NOTIFY_BANNER_DELAY_MS)
+    if (!runKey || !offerable) return
+    const timer = window.setTimeout(
+      () => setWaited(runKey),
+      CONSTANTS.NOTIFY_BANNER_DELAY_MS,
+    )
     return () => window.clearTimeout(timer)
-  }, [eligible, sessionId])
+  }, [runKey, offerable])
 
   useEffect(() => {
-    if (bannerState !== 'confirmed' && bannerState !== 'failed') return
-    const timer = window.setTimeout(() => {
-      setBannerState('hidden')
-    }, CONSTANTS.NOTIFY_BANNER_CONFIRMATION_MS)
+    if (!runKey || (answer !== 'confirmed' && answer !== 'failed')) return
+    const timer = window.setTimeout(
+      () => answerRun(runKey, 'closed'),
+      CONSTANTS.NOTIFY_BANNER_CONFIRMATION_MS,
+    )
     return () => window.clearTimeout(timer)
-  }, [bannerState])
+  }, [runKey, answer])
 
-  const requestNotification = useCallback(() => {
-    if (!sessionId) return
-    const requestChatId = chatId
-    setBannerState('enabling')
-    void (async () => {
-      const enabled = await enablePushNotifications()
-      // The permission prompt and FCM registration can take arbitrarily
-      // long; the user may have switched chats, or the stream may have
-      // finished or retried onto a fresh session. Re-read the live session
-      // and watch that one, not the session captured at click time.
-      if (chatIdRef.current !== requestChatId) return
-      const liveSessionId =
-        getActiveStreamSessionSnapshot().get(requestChatId) ?? null
-      if (!enabled) {
-        setBannerState('failed')
-        return
-      }
-      if (!liveSessionId) {
-        // The stream already finished; its response is on screen.
-        setBannerState('hidden')
-        return
-      }
-      const watching = await watchStreamForPush(liveSessionId, watchChatId)
-      if (chatIdRef.current !== requestChatId) return
-      const sessionAfterWatch =
-        getActiveStreamSessionSnapshot().get(requestChatId) ?? null
-      // The watched session is no longer live: the stream finished (watch
-      // acceptance means the push will still arrive, but the response is on
-      // screen) or retried onto a fresh session (watch is dead; let the
-      // fresh session run its own offer cycle). Either way a lingering
-      // confirmation or failure notice would mislead, so hide quietly.
-      if (sessionAfterWatch !== liveSessionId) {
-        if (watching) handledSessionsRef.current.add(liveSessionId)
-        setBannerState('hidden')
-        return
-      }
-      if (watching) {
-        handledSessionsRef.current.add(liveSessionId)
-        setBannerState('confirmed')
-      } else {
-        setBannerState('failed')
-      }
-    })()
-  }, [sessionId, chatId, watchChatId])
+  const requestNotification = () => {
+    if (!run || !runKey || !userId) return
+    const { threadId, runId } = run
+    // Called within the click, which the permission prompt needs.
+    const outcome = notifyWhenReplyReady({
+      userId,
+      session: api.lifetime.signal,
+      path: getChatPath(threadId, {
+        isLocalOnly: chat.isLocalOnly,
+        projectId: chat.projectId,
+      }),
+      notify: (tag) => notify(threadId, runId, tag),
+    })
+    answerRun(runKey, 'enabling')
+    // A run that is ending needs no notification: its reply is about to show.
+    void outcome.then((result) =>
+      answerRun(runKey, result === 'unneeded' ? 'closed' : result),
+    )
+  }
 
-  const dismissBanner = useCallback(() => {
-    if (sessionId) {
-      handledSessionsRef.current.add(sessionId)
-    }
-    setBannerState('hidden')
-  }, [sessionId])
+  const dismissBanner = () => {
+    if (runKey) answerRun(runKey, 'closed')
+  }
+
+  const bannerState: NotifyBannerState = !runKey
+    ? 'hidden'
+    : answer
+      ? answer === 'closed'
+        ? 'hidden'
+        : answer
+      : offerable && waited === runKey
+        ? 'offer'
+        : 'hidden'
 
   return { bannerState, requestNotification, dismissBanner }
 }

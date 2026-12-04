@@ -72,7 +72,7 @@ export const CONSTANTS = {
   ARTIFACT_SIDEBAR_MIN_WIDTH_PX: 360,
   ARTIFACT_SIDEBAR_MAX_WIDTH_PX: 840,
   ARTIFACT_SIDEBAR_RESIZE_STEP_PX: 40,
-  // How long a response must be pending before the push-notification offer
+  // How long a reply must have streamed before the push-notification offer
   // appears above the input area
   NOTIFY_BANNER_DELAY_MS: 5000,
   // How long the "you'll be notified" confirmation stays before auto-hiding

@@ -1,298 +1,494 @@
 import { CONSTANTS } from '@/components/chat/constants'
 import { useStreamNotifyBanner } from '@/components/chat/hooks/use-stream-notify-banner'
-import {
-  clearActiveStreamSession,
-  getActiveStreamSessionSnapshot,
-  setActiveStreamSession,
-} from '@/services/notifications/active-stream-sessions'
-import { act, renderHook } from '@testing-library/react'
+import { authTokenManager } from '@/services/auth'
+import { localSummary } from '@/services/harness/local-threads'
+import { HarnessError } from '@/services/harness/sse'
+import type { Frame, Turn } from '@/services/harness/types'
+import { useThread } from '@/services/harness/use-thread'
+import { revokePushRegistration } from '@/services/notifications/push-notifications'
+import { clearReplyTags } from '@/services/notifications/reply-tags'
+import { getChatPath } from '@/utils/navigation'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  client,
+  fakeTimeouts,
+  KEY,
+  signIn,
+  testSession,
+} from '../harness-fixture'
+import {
+  resetChatStoresAroundEachTest,
+  storedThread,
+} from '../services/harness/thread-fixture'
+import {
+  DEVICES_URL,
+  FCM_TOKEN,
+  FIREBASE_CONFIG,
+  FIREBASE_VAPID_KEY,
+  held,
+  installPushBrowser,
+} from '../services/notifications/push-fixture'
+import { storedReplyTags } from '../services/notifications/reply-tags-fixture'
 
-const enablePushNotifications = vi.fn()
-const watchStreamForPush = vi.fn()
-const pushNotificationsAvailable = vi.fn()
-const pushPermissionDenied = vi.fn()
-
-vi.mock('@/services/notifications/push-notifications', () => ({
-  enablePushNotifications: (...args: unknown[]) =>
-    enablePushNotifications(...args),
-  watchStreamForPush: (...args: unknown[]) => watchStreamForPush(...args),
-  pushNotificationsAvailable: () => pushNotificationsAvailable(),
-  pushPermissionDenied: () => pushPermissionDenied(),
+// The deployment's Firebase configuration, which a test may leave a value
+// out of.
+const deployment = vi.hoisted(() => ({
+  firebase: {} as Record<string, string>,
+  vapidKey: '',
+}))
+vi.mock('@/config', async (original) => ({
+  ...(await original<typeof import('@/config')>()),
+  get FIREBASE_CONFIG() {
+    return deployment.firebase
+  },
+  get FIREBASE_VAPID_KEY() {
+    return deployment.vapidKey
+  },
+}))
+vi.mock('firebase/app', () => ({ initializeApp: () => ({ name: 'app' }) }))
+vi.mock(
+  'firebase/messaging',
+  async () => (await import('../services/notifications/push-fixture')).fcm,
+)
+vi.mock('@/utils/error-handling', () => ({
+  logError: vi.fn(),
+  logInfo: vi.fn(),
+  logWarning: vi.fn(),
 }))
 
-const CHAT_ID = 'chat-1'
-const SESSION_ID = 'a'.repeat(32)
+resetChatStoresAroundEachTest()
 
-function renderBanner(responsePending = true) {
-  return renderHook(
-    ({ pending }: { pending: boolean }) =>
-      useStreamNotifyBanner({
-        chatId: CHAT_ID,
-        watchChatId: CHAT_ID,
-        responsePending: pending,
-      }),
-    { initialProps: { pending: responsePending } },
-  )
+const TAG_PATTERN = /^[A-Za-z0-9_-]{16,64}$/
+const RECORD_VERSION = 1
+const DELAY = CONSTANTS.NOTIFY_BANNER_DELAY_MS
+const NOTIFYING = {
+  ...testSession,
+  features: { ...testSession.features, replyNotifications: true },
+}
+
+interface ChatOptions {
+  local?: boolean
+  projectId?: string
+}
+
+function useChatWithBanner({ local = false, projectId }: ChatOptions) {
+  const thread = useThread(null, projectId ?? null, { newChatLocal: local })
+  const banner = useStreamNotifyBanner({
+    chat: thread.chat,
+    run: thread.replyRun,
+    notify: thread.notifyWhenDone,
+  })
+  return { thread, banner }
+}
+
+// Each turn starts a run of its own, run-1 then run-2, which ends when the
+// test finishes it.
+function scriptRuns() {
+  const runs: { runId: string; finish: () => void }[] = []
+  client.events.mockImplementation(async function* (
+    _path: string,
+    input: Turn,
+  ): AsyncGenerator<Frame> {
+    const threadId = input.threadId!
+    const runId = `run-${runs.length + 1}`
+    const finished = held()
+    runs.push({ runId, finish: finished.resolve })
+    yield {
+      id: 0,
+      event: { type: 'RUN_STARTED', threadId, runId, instance: 'instance-1' },
+    }
+    await finished.promise
+    const thread = storedThread(threadId)
+    yield {
+      id: 1,
+      event: {
+        type: 'STATE_SNAPSHOT',
+        snapshot: {
+          thread: localSummary(thread),
+          queue: [],
+          rateLimit: { kind: null },
+        },
+      },
+    }
+    yield {
+      id: 2,
+      event: {
+        type: 'RUN_FINISHED',
+        threadId,
+        runId,
+        metadata: input.local
+          ? { thread: { ...thread, recordVersion: RECORD_VERSION } }
+          : {},
+      },
+    }
+  })
+  return runs
+}
+
+// The chat service's answer to a request to notify, which a test replaces.
+let answerNotify: () => Promise<unknown>
+const notifyRequests = () =>
+  client.post.mock.calls
+    .filter(([path]) => path === '/v1/threads/notify')
+    .map(([, input]) => input as { tag: string })
+
+// The control plane's device registrations, as it received them.
+function controlplane(status = 204) {
+  const requests = vi.fn(async (_url: string, init: RequestInit) => {
+    init.signal?.throwIfAborted()
+    return new Response(null, { status })
+  })
+  vi.stubGlobal('fetch', requests)
+  return requests
+}
+
+type Rendered = { current: ReturnType<typeof useChatWithBanner> }
+
+// Lets the page's pending work run until a condition holds, without moving
+// the faked timeouts on.
+async function settled(condition: () => boolean) {
+  for (let turn = 0; turn < 500 && !condition(); turn++)
+    await act(() => new Promise<void>((resolve) => setImmediate(resolve)))
+  expect(condition()).toBe(true)
+}
+
+// Opens a new chat for an account and lets a test stream replies in it.
+// Timeouts are faked from here on, so the banner's waits pass when told.
+async function openChat({
+  userId = 'alice' as string | null,
+  session = NOTIFYING,
+  ...chat
+}: ChatOptions & {
+  userId?: string | null
+  session?: typeof testSession
+} = {}) {
+  signIn({ userId, cloud: !!userId, session })
+  if (userId) authTokenManager.initialize(async () => `${userId}-token`)
+  answerNotify = async () => ({})
+  client.post.mockImplementation(async (path: string) => {
+    if (path === '/v1/threads/notify') return answerNotify()
+    if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+    throw new Error(`Unexpected ${path}`)
+  })
+  const runs = scriptRuns()
+  const { result } = renderHook(() => useChatWithBanner(chat))
+  await waitFor(() => expect(result.current.thread.loadingChats).toBe(false))
+  fakeTimeouts()
+  const ask = async () => {
+    const before = runs.length
+    act(() => {
+      void result.current.thread.send({ content: 'Why?' })
+    })
+    await settled(
+      () => runs.length > before && !!result.current.thread.replyRun,
+    )
+    return runs[before]
+  }
+  const finish = async (run: { finish: () => void }) => {
+    run.finish()
+    await settled(() => !result.current.thread.running)
+  }
+  return { result, ask, finish }
+}
+
+const pass = (ms: number) => act(() => vi.advanceTimersByTime(ms))
+const stateOf = (result: Rendered) => result.current.banner.bannerState
+
+// Clicks Notify and waits for the banner to say how it went.
+async function clickNotify(result: Rendered) {
+  act(() => result.current.banner.requestNotification())
+  await settled(() => stateOf(result) !== 'enabling')
 }
 
 beforeEach(() => {
-  vi.useFakeTimers()
-  pushNotificationsAvailable.mockReturnValue(true)
-  pushPermissionDenied.mockReturnValue(false)
-  enablePushNotifications.mockResolvedValue(true)
-  watchStreamForPush.mockResolvedValue(true)
+  deployment.firebase = { ...FIREBASE_CONFIG }
+  deployment.vapidKey = FIREBASE_VAPID_KEY
 })
 
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers()
-  vi.clearAllMocks()
-  for (const chatId of getActiveStreamSessionSnapshot().keys()) {
-    clearActiveStreamSession(chatId)
-  }
+  await revokePushRegistration()
+  await clearReplyTags()
+  authTokenManager.reset()
 })
 
-describe('useStreamNotifyBanner', () => {
-  it('offers after the delay while a stream session is pending', () => {
-    const { result } = renderBanner()
-    expect(result.current.bannerState).toBe('hidden')
+describe('the offer to be notified of a reply', () => {
+  it('shows once the reply has streamed for the delay', async () => {
+    installPushBrowser()
+    const { result, ask } = await openChat()
+    expect(stateOf(result)).toBe('hidden')
 
-    act(() => setActiveStreamSession(CHAT_ID, SESSION_ID))
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_DELAY_MS - 1)
-    })
-    expect(result.current.bannerState).toBe('hidden')
+    await ask()
+    pass(DELAY - 1)
+    expect(stateOf(result)).toBe('hidden')
 
-    act(() => {
-      vi.advanceTimersByTime(1)
-    })
-    expect(result.current.bannerState).toBe('offer')
+    pass(1)
+    expect(stateOf(result)).toBe('offer')
   })
 
-  it('never offers without an active recovery session', () => {
-    const { result } = renderBanner()
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_DELAY_MS * 2)
-    })
-    expect(result.current.bannerState).toBe('hidden')
+  it('is never made to a visitor without an account', async () => {
+    installPushBrowser()
+    const { result, ask } = await openChat({ userId: null })
+
+    await ask()
+    pass(DELAY * 2)
+
+    expect(stateOf(result)).toBe('hidden')
   })
 
-  it('never offers when push is unavailable in this browser', () => {
-    pushNotificationsAvailable.mockReturnValue(false)
-    const { result } = renderBanner()
-    act(() => setActiveStreamSession(CHAT_ID, SESSION_ID))
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_DELAY_MS)
-    })
-    expect(result.current.bannerState).toBe('hidden')
+  it.each(Object.keys(FIREBASE_CONFIG))(
+    'is never made by a deployment configured without %s',
+    async (missing) => {
+      installPushBrowser()
+      deployment.firebase[missing] = ''
+      const { result, ask } = await openChat()
+
+      await ask()
+      pass(DELAY * 2)
+
+      expect(stateOf(result)).toBe('hidden')
+    },
+  )
+
+  it('is never made by a deployment configured without a Web Push key', async () => {
+    installPushBrowser()
+    deployment.vapidKey = ''
+    const { result, ask } = await openChat()
+
+    await ask()
+    pass(DELAY * 2)
+
+    expect(stateOf(result)).toBe('hidden')
   })
 
-  it('hides when the stream finishes before the delay elapses', () => {
-    const { result, rerender } = renderBanner()
-    act(() => setActiveStreamSession(CHAT_ID, SESSION_ID))
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_DELAY_MS - 1000)
-    })
-    act(() => clearActiveStreamSession(CHAT_ID))
-    rerender({ pending: false })
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_DELAY_MS)
-    })
-    expect(result.current.bannerState).toBe('hidden')
+  it('is never made where notifications are blocked', async () => {
+    installPushBrowser({ permission: 'denied' })
+    const { result, ask } = await openChat()
+
+    await ask()
+    pass(DELAY * 2)
+
+    expect(stateOf(result)).toBe('hidden')
   })
 
-  it('registers the device, watches the stream, and confirms', async () => {
-    const { result } = renderBanner()
-    act(() => setActiveStreamSession(CHAT_ID, SESSION_ID))
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_DELAY_MS)
-    })
+  it('is never made in a browser without push', async () => {
+    const { result, ask } = await openChat()
 
-    act(() => result.current.requestNotification())
-    expect(result.current.bannerState).toBe('enabling')
+    await ask()
+    pass(DELAY * 2)
 
-    await act(async () => {
-      await vi.runOnlyPendingTimersAsync()
-    })
-    expect(enablePushNotifications).toHaveBeenCalledTimes(1)
-    expect(watchStreamForPush).toHaveBeenCalledWith(SESSION_ID, CHAT_ID)
-    expect(result.current.bannerState).toBe('confirmed')
-
-    // The confirmation auto-hides and the session never re-offers.
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_CONFIRMATION_MS)
-    })
-    expect(result.current.bannerState).toBe('hidden')
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_DELAY_MS * 2)
-    })
-    expect(result.current.bannerState).toBe('hidden')
+    expect(stateOf(result)).toBe('hidden')
   })
 
-  it('shows a failure state when the watch cannot be created', async () => {
-    watchStreamForPush.mockResolvedValue(false)
-    const { result } = renderBanner()
-    act(() => setActiveStreamSession(CHAT_ID, SESSION_ID))
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_DELAY_MS)
-    })
-    act(() => result.current.requestNotification())
-    await act(async () => {
-      await vi.runOnlyPendingTimersAsync()
-    })
-    expect(result.current.bannerState).toBe('failed')
+  it('is never made while the chat service does not notify', async () => {
+    installPushBrowser()
+    const { result, ask } = await openChat({ session: testSession })
+
+    await ask()
+    pass(DELAY * 2)
+
+    expect(stateOf(result)).toBe('hidden')
   })
 
-  it('keeps the failure notice visible after the user denies permission', async () => {
-    enablePushNotifications.mockImplementation(async () => {
-      // Denying the prompt flips the browser permission to denied, which
-      // makes the banner ineligible at the same moment enabling fails.
-      pushPermissionDenied.mockReturnValue(true)
-      return false
-    })
-    const { result } = renderBanner()
-    act(() => setActiveStreamSession(CHAT_ID, SESSION_ID))
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_DELAY_MS)
-    })
-    act(() => result.current.requestNotification())
-    await act(async () => {
-      await vi.runOnlyPendingTimersAsync()
-    })
-    expect(result.current.bannerState).toBe('failed')
+  it('is never made in a temporary chat', async () => {
+    installPushBrowser()
+    const { result, ask } = await openChat()
+    act(() => result.current.thread.setTemporary(true))
 
-    // The failure notice hides via its own timeout, not immediately.
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_CONFIRMATION_MS)
-    })
-    expect(result.current.bannerState).toBe('hidden')
+    await ask()
+    pass(DELAY * 2)
+
+    expect(stateOf(result)).toBe('hidden')
   })
 
-  it('watches the live session when the stream was retried mid-enable', async () => {
-    const freshSession = 'b'.repeat(32)
-    enablePushNotifications.mockImplementation(async () => {
-      setActiveStreamSession(CHAT_ID, freshSession)
-      return true
-    })
-    const { result } = renderBanner()
-    act(() => setActiveStreamSession(CHAT_ID, SESSION_ID))
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_DELAY_MS)
-    })
-    act(() => result.current.requestNotification())
-    await act(async () => {
-      await vi.runOnlyPendingTimersAsync()
-    })
-    expect(watchStreamForPush).toHaveBeenCalledWith(freshSession, CHAT_ID)
-    expect(result.current.bannerState).toBe('confirmed')
+  it('stays dismissed for its run, and is made again for the next', async () => {
+    installPushBrowser()
+    const { result, ask, finish } = await openChat()
+    const first = await ask()
+    pass(DELAY)
+    expect(stateOf(result)).toBe('offer')
+
+    act(() => result.current.banner.dismissBanner())
+    pass(DELAY * 2)
+    expect(stateOf(result)).toBe('hidden')
+
+    await finish(first)
+    await ask()
+    pass(DELAY - 1)
+    expect(stateOf(result)).toBe('hidden')
+    pass(1)
+    expect(stateOf(result)).toBe('offer')
   })
 
-  it('hides quietly when the stream finishes while enabling', async () => {
-    enablePushNotifications.mockImplementation(async () => {
-      clearActiveStreamSession(CHAT_ID)
-      return true
-    })
-    const { result } = renderBanner()
-    act(() => setActiveStreamSession(CHAT_ID, SESSION_ID))
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_DELAY_MS)
-    })
-    act(() => result.current.requestNotification())
-    await act(async () => {
-      await vi.runOnlyPendingTimersAsync()
-    })
-    expect(watchStreamForPush).not.toHaveBeenCalled()
-    expect(result.current.bannerState).toBe('hidden')
+  it('goes when its run ends', async () => {
+    installPushBrowser()
+    const { result, ask, finish } = await openChat()
+    const run = await ask()
+    pass(DELAY)
+    expect(stateOf(result)).toBe('offer')
+
+    await finish(run)
+
+    expect(stateOf(result)).toBe('hidden')
   })
 
-  it('re-offers a retried session even when the store clears before republishing', async () => {
-    const { result } = renderBanner()
-    act(() => setActiveStreamSession(CHAT_ID, SESSION_ID))
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_DELAY_MS)
-    })
-    act(() => result.current.requestNotification())
-    await act(async () => {
-      await vi.runOnlyPendingTimersAsync()
-    })
-    expect(result.current.bannerState).toBe('confirmed')
+  it('goes when the view moves to another chat', async () => {
+    installPushBrowser()
+    const { result, ask } = await openChat()
+    await ask()
+    pass(DELAY)
+    expect(stateOf(result)).toBe('offer')
 
-    // Retry lifecycle: old session clears first, fresh one publishes later.
-    act(() => clearActiveStreamSession(CHAT_ID))
-    act(() => setActiveStreamSession(CHAT_ID, 'b'.repeat(32)))
-    expect(result.current.bannerState).toBe('hidden')
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_DELAY_MS)
-    })
-    expect(result.current.bannerState).toBe('offer')
+    act(() => result.current.thread.newChat())
+
+    expect(stateOf(result)).toBe('hidden')
+  })
+})
+
+describe('accepting the offer', () => {
+  it.each([
+    ['a chat the chat service stores', {}, { key: KEY }],
+    ['a chat in a project', { projectId: 'project-1' }, { key: KEY }],
+    ['a chat kept on this device', { local: true }, {}],
+  ] as const)(
+    'asks about the run of %s and records the chat’s own address under the tag',
+    async (_name, chat, key) => {
+      const browser = installPushBrowser()
+      const requests = controlplane()
+      const { result, ask } = await openChat(chat)
+      const run = await ask()
+      const threadId = result.current.thread.chat.id
+      pass(DELAY)
+
+      act(() => result.current.banner.requestNotification())
+      // The prompt opens within the click, before anything else is done.
+      expect(browser.requestPermission).toHaveBeenCalledOnce()
+      expect(browser.serviceWorker.register).not.toHaveBeenCalled()
+      expect(stateOf(result)).toBe('enabling')
+      await settled(() => stateOf(result) !== 'enabling')
+
+      expect(stateOf(result)).toBe('confirmed')
+      expect(
+        requests.mock.calls.map(([url, init]) => [
+          url,
+          init.method,
+          (init.headers as Record<string, string>).Authorization,
+          init.body,
+        ]),
+      ).toEqual([
+        [
+          DEVICES_URL,
+          'POST',
+          'Bearer alice-token',
+          JSON.stringify({ token: FCM_TOKEN }),
+        ],
+      ])
+      const [{ tag }] = notifyRequests()
+      expect(tag).toMatch(TAG_PATTERN)
+      expect(notifyRequests()).toStrictEqual([
+        { ...key, threadId, runId: run.runId, tag },
+      ])
+      expect(await storedReplyTags()).toEqual([
+        {
+          tag,
+          path: getChatPath(threadId, {
+            isLocalOnly: 'local' in chat,
+            projectId: 'projectId' in chat ? chat.projectId : undefined,
+          }),
+          expiresAt: expect.any(Number),
+        },
+      ])
+    },
+  )
+
+  it('confirms for a while, then leaves the run without an offer', async () => {
+    installPushBrowser()
+    controlplane()
+    const { result, ask } = await openChat()
+    await ask()
+    pass(DELAY)
+    await clickNotify(result)
+    expect(stateOf(result)).toBe('confirmed')
+
+    pass(CONSTANTS.NOTIFY_BANNER_CONFIRMATION_MS - 1)
+    expect(stateOf(result)).toBe('confirmed')
+    pass(1)
+    expect(stateOf(result)).toBe('hidden')
+
+    pass(DELAY * 2)
+    expect(stateOf(result)).toBe('hidden')
   })
 
-  it('hides quietly when the stream retries while the watch call is in flight', async () => {
-    watchStreamForPush.mockImplementation(async () => {
-      // Fresh session replaces the watched one mid-request.
-      setActiveStreamSession(CHAT_ID, 'b'.repeat(32))
-      return true
-    })
-    const { result } = renderBanner()
-    act(() => setActiveStreamSession(CHAT_ID, SESSION_ID))
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_DELAY_MS)
-    })
-    act(() => result.current.requestNotification())
-    await act(async () => {
-      // Settles the watch promise and the fresh session's offer delay.
-      await vi.runOnlyPendingTimersAsync()
-    })
-    // No misleading confirmation for the dead session; the fresh session
-    // runs its own offer cycle instead.
-    expect(result.current.bannerState).toBe('offer')
+  it('asks about a later run under a tag of its own, without registering the browser again', async () => {
+    installPushBrowser()
+    const requests = controlplane()
+    const { result, ask, finish } = await openChat()
+    const first = await ask()
+    pass(DELAY)
+    await clickNotify(result)
+    await finish(first)
+
+    const second = await ask()
+    pass(DELAY)
+    expect(stateOf(result)).toBe('offer')
+    await clickNotify(result)
+
+    expect(stateOf(result)).toBe('confirmed')
+    expect(requests).toHaveBeenCalledOnce()
+    const asked = notifyRequests()
+    expect(asked).toEqual([
+      expect.objectContaining({ runId: first.runId }),
+      expect.objectContaining({ runId: second.runId }),
+    ])
+    expect(asked[1].tag).not.toBe(asked[0].tag)
   })
 
-  it('resets the banner when switching chats', async () => {
-    const { result, rerender } = renderHook(
-      ({ chatId }: { chatId: string }) =>
-        useStreamNotifyBanner({
-          chatId,
-          watchChatId: chatId,
-          responsePending: true,
-        }),
-      { initialProps: { chatId: CHAT_ID } },
-    )
-    act(() => setActiveStreamSession(CHAT_ID, SESSION_ID))
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_DELAY_MS)
-    })
-    act(() => result.current.requestNotification())
-    await act(async () => {
-      await vi.runOnlyPendingTimersAsync()
-    })
-    expect(result.current.bannerState).toBe('confirmed')
+  it('says so when the browser could not be registered, and asks the chat service nothing', async () => {
+    installPushBrowser()
+    controlplane(503)
+    const { result, ask } = await openChat()
+    await ask()
+    pass(DELAY)
 
-    // The confirmation must not follow the user into another chat.
-    rerender({ chatId: 'chat-2' })
-    expect(result.current.bannerState).toBe('hidden')
+    await clickNotify(result)
+
+    expect(stateOf(result)).toBe('failed')
+    expect(notifyRequests()).toEqual([])
+    expect(await storedReplyTags()).toEqual([])
   })
 
-  it('stays hidden for the same session after dismissal, but re-offers for a new session', () => {
-    const { result } = renderBanner()
-    act(() => setActiveStreamSession(CHAT_ID, SESSION_ID))
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_DELAY_MS)
-    })
-    expect(result.current.bannerState).toBe('offer')
+  it('says so when permission is refused, though notifications are blocked from then on', async () => {
+    installPushBrowser({ answer: 'denied' })
+    const requests = controlplane()
+    const { result, ask } = await openChat()
+    await ask()
+    pass(DELAY)
 
-    act(() => result.current.dismissBanner())
-    expect(result.current.bannerState).toBe('hidden')
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_DELAY_MS * 2)
-    })
-    expect(result.current.bannerState).toBe('hidden')
+    await clickNotify(result)
 
-    // A retried stream gets a fresh session and may offer again.
-    act(() => setActiveStreamSession(CHAT_ID, 'b'.repeat(32)))
-    act(() => {
-      vi.advanceTimersByTime(CONSTANTS.NOTIFY_BANNER_DELAY_MS)
-    })
-    expect(result.current.bannerState).toBe('offer')
+    expect(stateOf(result)).toBe('failed')
+    expect(requests).not.toHaveBeenCalled()
+  })
+
+  it('closes without a failure when the run is already ending', async () => {
+    installPushBrowser()
+    controlplane()
+    const { result, ask } = await openChat()
+    await ask()
+    pass(DELAY)
+    answerNotify = async () => {
+      throw new HarnessError(
+        { code: 'RUN_IN_FLIGHT', action: 'reload', message: 'Ending.' },
+        409,
+      )
+    }
+
+    act(() => result.current.banner.requestNotification())
+    await settled(() => stateOf(result) !== 'enabling')
+
+    expect(stateOf(result)).toBe('hidden')
+    expect(notifyRequests()).toHaveLength(1)
+    expect(await storedReplyTags()).toEqual([])
   })
 })
