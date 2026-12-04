@@ -77,6 +77,8 @@ export const CONSTANTS = {
   NOTIFY_BANNER_DELAY_MS: 5000,
   // How long the "you'll be notified" confirmation stays before auto-hiding
   NOTIFY_BANNER_CONFIRMATION_MS: 4000,
+  // Duration of the notification offer's appear/disappear animation (seconds)
+  NOTIFY_BANNER_ANIMATION_S: 0.2,
   // Base document title used when no chat title is meaningful
   BASE_DOCUMENT_TITLE: 'Tinfoil Chat',
   // Row bounds for the in-place message edit textarea
