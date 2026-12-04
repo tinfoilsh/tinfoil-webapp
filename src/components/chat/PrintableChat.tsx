@@ -5,13 +5,9 @@ import {
 } from '@/utils/latex-processing'
 import { preprocessMarkdown } from '@/utils/markdown-preprocessing'
 import { sanitizeUrl } from '@braintree/sanitize-url'
+import { TfLockLocked } from '@tinfoilsh/tinfoil-icons'
 import { memo } from 'react'
 import ReactMarkdown from 'react-markdown'
-import {
-  getMessageAttachments,
-  hasMessageAttachments,
-} from './attachment-helpers'
-import { ensureTimeline } from './ensure-timeline'
 import { useMathPlugins } from './renderers/components/use-math-plugins'
 import type { Message } from './types'
 
@@ -36,7 +32,7 @@ const PrintableMessage = memo(function PrintableMessage({
 }: {
   message: Message
 }) {
-  const message = ensureTimeline(rawMessage)
+  const message = rawMessage
   const { remarkPlugins, rehypePlugins } = useMathPlugins()
 
   const renderContent = (content: string, isUser: boolean) => {
@@ -136,7 +132,7 @@ const PrintableMessage = memo(function PrintableMessage({
             return (
               <th
                 {...props}
-                className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-700"
+                className="px-4 py-3 text-left text-sm font-medium text-gray-700"
                 style={{
                   maxWidth: '300px',
                   wordWrap: 'break-word',
@@ -212,6 +208,7 @@ const PrintableMessage = memo(function PrintableMessage({
   }
 
   const isUser = message.role === 'user'
+  const modelDisplayName = message.modelDisplayName?.trim()
 
   return (
     <div className="printable-message">
@@ -222,11 +219,11 @@ const PrintableMessage = memo(function PrintableMessage({
         </span>
       </div>
 
-      {hasMessageAttachments(message) && (
+      {!!message.attachments?.length && (
         <div className="printable-documents">
           <span className="printable-documents-label">Attachments:</span>
           <ul>
-            {getMessageAttachments(message).map((a) => (
+            {message.attachments.map((a) => (
               <li key={a.id}>{a.fileName}</li>
             ))}
           </ul>
@@ -249,6 +246,11 @@ const PrintableMessage = memo(function PrintableMessage({
           {renderContent(message.content, isUser)}
         </div>
       )}
+      <div className="flex items-center gap-1 text-xs text-gray-500">
+        {!isUser && modelDisplayName ? `${modelDisplayName} · ` : ''}
+        <TfLockLocked className="h-3 w-3" aria-hidden="true" />
+        Encrypted
+      </div>
     </div>
   )
 })

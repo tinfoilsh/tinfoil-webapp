@@ -2,8 +2,7 @@
  * Project types for the Projects feature
  * Projects are containers with custom system instructions, documents, and project-specific chats
  */
-
-import type { Fact } from './memory'
+import type { StoredProjectDocument } from '@/services/harness/types'
 
 export interface Project {
   id: string
@@ -11,11 +10,11 @@ export interface Project {
   description: string
   systemInstructions: string
   color?: string
-  memory: Fact[]
   createdAt: string
   updatedAt: string
-  syncVersion: number
-  decryptionFailed?: boolean
+  // When the project or one of its chats was last active, which a listing
+  // of the projects reports and orders them by.
+  activityAt?: string
 }
 
 export interface ProjectDocument {
@@ -24,41 +23,15 @@ export interface ProjectDocument {
   filename: string
   contentType: string
   sizeBytes: number
-  syncVersion: number
   createdAt: string
   updatedAt: string
   content?: string
-}
-
-export interface ProjectChat {
-  id: string
-  projectId: string
-  messageCount: number
-  syncVersion: number
-  size: number
-  formatVersion: number
-  createdAt: string
-  updatedAt: string
-  content?: string
-}
-
-export interface ProjectChatListResponse {
-  chats: ProjectChat[]
-  hasMore?: boolean
-  nextContinuationToken?: string
-}
-
-export interface ProjectChatSyncStatus {
-  count: number
-  lastUpdated: string | null
-}
-
-export interface ProjectData {
-  name: string
-  description: string
-  systemInstructions: string
-  color?: string
-  memory: Fact[]
+  // Small JPEG preview stored alongside image documents so the sidebar can
+  // show a real thumbnail; the full image is never persisted.
+  thumbnailBase64?: string
+  // Whether the uploaded file is kept, to download as it was uploaded. A
+  // document stored before files were kept has only its text.
+  hasFile?: StoredProjectDocument['hasFile']
 }
 
 export interface CreateProjectData {
@@ -73,55 +46,4 @@ export interface UpdateProjectData {
   description?: string
   systemInstructions?: string
   color?: string
-  memory?: Fact[]
-}
-
-export interface ProjectListResponse {
-  projects: Array<{
-    id: string
-    key: string
-    createdAt: string
-    updatedAt: string
-    syncVersion: number
-    size: number
-    content?: string
-  }>
-  nextContinuationToken?: string
-  hasMore: boolean
-}
-
-export interface ProjectSyncStatus {
-  count: number
-  lastUpdated: string | null
-}
-
-export interface ProjectDocumentListItem {
-  id: string
-  projectId: string
-  sizeBytes: number
-  syncVersion: number
-  createdAt: string
-  updatedAt: string
-  content?: string
-}
-
-export interface ProjectDocumentListResponse {
-  documents: ProjectDocumentListItem[]
-}
-
-export interface ProjectDocumentSyncStatus {
-  count: number
-  lastUpdated: string | null
-}
-
-export interface ProjectContextUsage {
-  systemInstructions: number
-  documents: Array<{
-    filename: string
-    tokens: number
-  }>
-  memory: number
-  totalUsed: number
-  modelLimit: number
-  availableForChat: number
 }

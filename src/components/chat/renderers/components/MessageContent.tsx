@@ -5,9 +5,13 @@ import {
 } from '@/utils/latex-processing'
 import { preprocessMarkdown } from '@/utils/markdown-preprocessing'
 import { memo, useMemo } from 'react'
-import ReactMarkdown from 'react-markdown'
+import type { Components } from 'react-markdown'
 import { GeneratingTable } from './GeneratingTable'
-import { createMarkdownComponents } from './markdown-components'
+import {
+  markdownComponents,
+  MarkdownRenderingProvider,
+} from './markdown-components'
+import { StreamingMarkdown } from './StreamingMarkdown'
 import { useMathPlugins } from './use-math-plugins'
 
 interface MessageContentProps {
@@ -19,6 +23,8 @@ interface MessageContentProps {
   // the current message. Used to render markdown links as citation pills so
   // they match the visual style of legacy #cite- anchor links.
   citationUrlTitles?: Map<string, string>
+  // How each markdown element renders; a chat reply's elements by default.
+  components?: Components
 }
 
 function hasStreamingMarkdownTableCodeBlock(content: string): boolean {
@@ -49,6 +55,7 @@ export const MessageContent = memo(function MessageContent({
   isUser = false,
   isStreaming = false,
   citationUrlTitles,
+  components = markdownComponents,
 }: MessageContentProps) {
   const { remarkPlugins, rehypePlugins } = useMathPlugins()
   const sanitizedContent = useMemo(() => {
@@ -62,14 +69,13 @@ export const MessageContent = memo(function MessageContent({
     return hasStreamingMarkdownTableCodeBlock(content)
   }, [isStreaming, content])
 
-  const components = useMemo(
-    () =>
-      createMarkdownComponents({
-        isDarkMode,
-        isStreaming,
-        showMarkdownTablePlaceholder,
-        citationUrlTitles,
-      }),
+  const renderingOptions = useMemo(
+    () => ({
+      isDarkMode,
+      isStreaming,
+      showMarkdownTablePlaceholder,
+      citationUrlTitles,
+    }),
     [isDarkMode, isStreaming, showMarkdownTablePlaceholder, citationUrlTitles],
   )
 
@@ -80,13 +86,15 @@ export const MessageContent = memo(function MessageContent({
   return (
     <TooltipProvider>
       <div translate="no">
-        <ReactMarkdown
-          remarkPlugins={remarkPlugins}
-          rehypePlugins={rehypePlugins}
-          components={components}
-        >
-          {sanitizedContent}
-        </ReactMarkdown>
+        <MarkdownRenderingProvider value={renderingOptions}>
+          <StreamingMarkdown
+            text={sanitizedContent}
+            streaming={isStreaming}
+            remarkPlugins={remarkPlugins}
+            rehypePlugins={rehypePlugins}
+            components={components}
+          />
+        </MarkdownRenderingProvider>
         {showMarkdownTablePlaceholder && <GeneratingTable />}
       </div>
     </TooltipProvider>

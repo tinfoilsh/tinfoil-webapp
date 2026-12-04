@@ -1,37 +1,22 @@
-import { XMarkIcon } from '@heroicons/react/24/outline'
-import { memo, useEffect, useState } from 'react'
-import { createPortal } from 'react-dom'
-import {
-  BsFile,
-  BsFiletypeCss,
-  BsFiletypeCsv,
-  BsFiletypeDoc,
-  BsFiletypeDocx,
-  BsFiletypeGif,
-  BsFiletypeHtml,
-  BsFiletypeJpg,
-  BsFiletypeJs,
-  BsFiletypeJson,
-  BsFiletypeJsx,
-  BsFiletypeMd,
-  BsFiletypeMov,
-  BsFiletypeMp3,
-  BsFiletypeMp4,
-  BsFiletypePdf,
-  BsFiletypePng,
-  BsFiletypePpt,
-  BsFiletypePptx,
-  BsFiletypeTsx,
-  BsFiletypeTxt,
-  BsFiletypeWav,
-  BsFiletypeXls,
-  BsFiletypeXlsx,
-  BsFiletypeXml,
-} from 'react-icons/bs'
-
 import { cn } from '@/components/ui/utils'
+import { logError } from '@/utils/error-handling'
+import { saveDownload } from '@/utils/save-download'
+import { TfBoxX, TfDownload, TfImageSlash } from '@tinfoilsh/tinfoil-icons'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { PiSpinner } from 'react-icons/pi'
 
-import { getMessageAttachments } from '../../attachment-helpers'
+import { FilePreview } from '../../components/file-preview'
+import {
+  UnsavedImagesNotice,
+  useUnsavedImages,
+} from '../../components/unsaved-images-notice'
+
+import {
+  useDocumentText,
+  useOriginalFile,
+  type LoadDocumentText,
+} from '../../document-text-context'
 import {
   attachmentToImageSrc,
   ImageLightbox,
@@ -49,118 +34,31 @@ interface DocumentListProps {
   // Index of the owning message within the conversation, used to key images
   // into the shared gallery so the lightbox can span the whole conversation.
   messageIndex?: number
-  // Legacy props — used when attachments is not present
-  documents?: Array<{ name: string }>
-  documentContent?: string
-  imageData?: Array<{ base64: string; mimeType: string }>
-}
-
-function getFileIcon(filename: string, size: number = 20) {
-  const extension = filename.toLowerCase().split('.').pop() || ''
-  const iconClass = 'text-content-secondary'
-
-  switch (extension) {
-    case 'pdf':
-      return <BsFiletypePdf size={size} className={iconClass} />
-    case 'doc':
-      return <BsFiletypeDoc size={size} className={iconClass} />
-    case 'docx':
-      return <BsFiletypeDocx size={size} className={iconClass} />
-    case 'xls':
-      return <BsFiletypeXls size={size} className={iconClass} />
-    case 'xlsx':
-      return <BsFiletypeXlsx size={size} className={iconClass} />
-    case 'csv':
-      return <BsFiletypeCsv size={size} className={iconClass} />
-    case 'ppt':
-      return <BsFiletypePpt size={size} className={iconClass} />
-    case 'pptx':
-      return <BsFiletypePptx size={size} className={iconClass} />
-    case 'html':
-    case 'htm':
-      return <BsFiletypeHtml size={size} className={iconClass} />
-    case 'css':
-      return <BsFiletypeCss size={size} className={iconClass} />
-    case 'js':
-      return <BsFiletypeJs size={size} className={iconClass} />
-    case 'jsx':
-      return <BsFiletypeJsx size={size} className={iconClass} />
-    case 'ts':
-    case 'tsx':
-      return <BsFiletypeTsx size={size} className={iconClass} />
-    case 'json':
-      return <BsFiletypeJson size={size} className={iconClass} />
-    case 'md':
-      return <BsFiletypeMd size={size} className={iconClass} />
-    case 'xml':
-      return <BsFiletypeXml size={size} className={iconClass} />
-    case 'txt':
-      return <BsFiletypeTxt size={size} className={iconClass} />
-    case 'png':
-      return <BsFiletypePng size={size} className={iconClass} />
-    case 'jpg':
-    case 'jpeg':
-      return <BsFiletypeJpg size={size} className={iconClass} />
-    case 'gif':
-      return <BsFiletypeGif size={size} className={iconClass} />
-    case 'mp3':
-      return <BsFiletypeMp3 size={size} className={iconClass} />
-    case 'wav':
-      return <BsFiletypeWav size={size} className={iconClass} />
-    case 'mp4':
-      return <BsFiletypeMp4 size={size} className={iconClass} />
-    case 'mov':
-      return <BsFiletypeMov size={size} className={iconClass} />
-    default:
-      return <BsFile size={size} className={iconClass} />
-  }
-}
-
-function getPreviewForDocument(
-  documentContent: string | undefined,
-  docName: string,
-): string | null {
-  if (!documentContent) return null
-
-  const docHeader = `Document title: ${docName}`
-  const headerIndex = documentContent.indexOf(docHeader)
-
-  if (headerIndex === -1) return null
-
-  const contentsMarker = 'Document contents:\n'
-  const contentsStart = documentContent.indexOf(contentsMarker, headerIndex)
-  if (contentsStart === -1) return null
-
-  const startIndex = contentsStart + contentsMarker.length
-  const nextDocIndex = documentContent.indexOf('\nDocument title: ', startIndex)
-  const docSection =
-    nextDocIndex === -1
-      ? documentContent.slice(startIndex)
-      : documentContent.slice(startIndex, nextDocIndex)
-
-  const lines = docSection.split('\n').filter((line) => {
-    const trimmed = line.trim()
-    if (!trimmed) return false
-    if (trimmed.startsWith('# ')) return false
-    return true
-  })
-
-  return lines.slice(0, 2).join('\n') || null
 }
 
 export const DocumentList = memo(function DocumentList({
   attachments,
   messageIndex,
-  documents,
-  documentContent,
-  imageData,
 }: DocumentListProps) {
   const gallery = useImageGallery()
+  const loadText = useDocumentText()
+  const loadOriginal = useOriginalFile()
+  const imagesUnsaved = useUnsavedImages()
   const [modalOpen, setModalOpen] = useState(false)
+  // The open document's uploaded file, as it downloads.
+  const [originalDownload, setOriginalDownload] = useState<
+    'idle' | 'loading' | 'failed'
+  >('idle')
   const [modalContent, setModalContent] = useState<{
-    name: string
+    attachment: Attachment
     content: string
+    status: 'ready' | 'loading' | 'failed'
   } | null>(null)
+  // Text read for documents whose message does not carry it, each read once
+  // unless it fails.
+  const [loadedTexts, setLoadedTexts] = useState<Record<string, string>>({})
+  const textReads = useRef(new Map<string, Promise<string>>())
+  const textRequest = useRef(0)
   // Local fallback lightbox for render contexts without a gallery provider
   // (e.g. shared/printable views); scoped to this message's images.
   const [localLightboxOpen, setLocalLightboxOpen] = useState(false)
@@ -171,6 +69,7 @@ export const DocumentList = memo(function DocumentList({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault()
         setModalOpen(false)
       }
     }
@@ -179,47 +78,132 @@ export const DocumentList = memo(function DocumentList({
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [modalOpen])
 
-  // Resolve attachments from new format or legacy fields
-  const resolvedAttachments: Attachment[] = (() => {
-    if (attachments && attachments.length > 0) return attachments
-    // Build a synthetic Message to use the helpers
-    const syntheticMsg = {
-      role: 'user' as const,
-      content: '',
-      timestamp: new Date(),
-      documents,
-      documentContent,
-      imageData,
-    }
-    return getMessageAttachments(syntheticMsg)
-  })()
+  const readText = useCallback(
+    (attachment: Attachment, load: LoadDocumentText) => {
+      const known = textReads.current.get(attachment.id)
+      if (known) return known
+      const reading = load(attachment)
+      textReads.current.set(attachment.id, reading)
+      reading.then(
+        (text) =>
+          setLoadedTexts((previous) => ({
+            ...previous,
+            [attachment.id]: text,
+          })),
+        () => {
+          if (textReads.current.get(attachment.id) === reading)
+            textReads.current.delete(attachment.id)
+        },
+      )
+      return reading
+    },
+    [],
+  )
 
-  if (resolvedAttachments.length === 0) {
+  // A document's chip previews its text, which is read once as the chip
+  // shows; opening the document tries a failed read again.
+  const previewed = useRef(new Set<string>())
+  useEffect(() => {
+    if (!loadText) return
+    for (const attachment of attachments ?? []) {
+      if (
+        attachment.type !== 'document' ||
+        attachment.textContent !== undefined ||
+        previewed.current.has(attachment.id)
+      )
+        continue
+      previewed.current.add(attachment.id)
+      readText(attachment, loadText).catch((error) =>
+        logError('Failed to load document text', error, {
+          component: 'DocumentList',
+          action: 'previewDocument',
+        }),
+      )
+    }
+  }, [attachments, loadText, readText])
+
+  // An image shown without a thumbnail loads its full copy instead.
+  useEffect(() => {
+    if (!gallery || messageIndex === undefined) return
+    attachments
+      ?.filter((attachment) => attachment.type === 'image')
+      .slice(0, MAX_PILE_THUMBNAILS)
+      .forEach((attachment, imageIndex) => {
+        if (!attachment.thumbnailBase64 && !attachment.base64)
+          gallery.show(`${messageIndex}:${imageIndex}`)
+      })
+  }, [attachments, gallery, messageIndex])
+
+  if (!attachments?.length) {
     return null
   }
 
-  const imageAttachments = resolvedAttachments.filter((a) => a.type === 'image')
-  const docAttachments = resolvedAttachments.filter(
-    (a) => a.type === 'document',
-  )
+  const imageAttachments = attachments.filter((a) => a.type === 'image')
+  const docAttachments = attachments.filter((a) => a.type === 'document')
 
-  const openModal = (attachment: Attachment) => {
-    if (!attachment.textContent) return
-    setModalContent({
-      name: attachment.fileName,
-      content: attachment.textContent.trim(),
-    })
-    setModalOpen(true)
+  const textOf = (attachment: Attachment) =>
+    attachment.textContent ?? loadedTexts[attachment.id]
+
+  // Saves the file a document was uploaded as, under the document's name
+  // and type.
+  const downloadOriginal = async (attachment: Attachment) => {
+    if (!loadOriginal || originalDownload === 'loading') return
+    const request = textRequest.current
+    setOriginalDownload('loading')
+    try {
+      const file = await loadOriginal(attachment)
+      saveDownload(
+        new Blob([file], {
+          type: attachment.originalMimeType ?? attachment.mimeType,
+        }),
+        attachment.originalFileName ?? attachment.fileName,
+      )
+      if (request === textRequest.current) setOriginalDownload('idle')
+    } catch (error) {
+      logError('Failed to download an uploaded file', error, {
+        component: 'DocumentList',
+        action: 'downloadOriginal',
+      })
+      if (request === textRequest.current) setOriginalDownload('failed')
+    }
   }
 
-  const localImages: GalleryImage[] = imageAttachments
-    .map((attachment, i) => {
-      const src = attachmentToImageSrc(attachment)
-      return src
-        ? { key: String(i), src, alt: attachment.fileName || 'Image' }
-        : null
-    })
-    .filter((image): image is GalleryImage => image !== null)
+  const openModal = (attachment: Attachment) => {
+    setOriginalDownload('idle')
+    const request = ++textRequest.current
+    const known = textOf(attachment)
+    if (known !== undefined) {
+      setModalContent({ attachment, content: known.trim(), status: 'ready' })
+      setModalOpen(true)
+      return
+    }
+    if (!loadText) return
+    setModalContent({ attachment, content: '', status: 'loading' })
+    setModalOpen(true)
+    readText(attachment, loadText)
+      .then((text) => {
+        if (request === textRequest.current)
+          setModalContent({ attachment, content: text.trim(), status: 'ready' })
+      })
+      .catch((error) => {
+        logError('Failed to load document text', error, {
+          component: 'DocumentList',
+          action: 'openModal',
+        })
+        if (request === textRequest.current)
+          setModalContent({ attachment, content: '', status: 'failed' })
+      })
+  }
+
+  const localImages: GalleryImage[] = imageAttachments.map((attachment, i) => {
+    const src = attachmentToImageSrc(attachment) ?? undefined
+    return {
+      key: String(i),
+      src,
+      alt: attachment.fileName || 'Image',
+      failed: !src,
+    }
+  })
 
   const openImage = (imageIndex: number) => {
     if (gallery && messageIndex !== undefined) {
@@ -240,6 +224,14 @@ export const DocumentList = memo(function DocumentList({
           <div className="flex items-center">
             {visibleImages.map((attachment, i) => {
               const thumb = attachment.thumbnailBase64 || attachment.base64
+              const full =
+                thumb || !gallery || messageIndex === undefined
+                  ? undefined
+                  : gallery.imageByKey(`${messageIndex}:${i}`)
+              const src = thumb
+                ? `data:${attachment.mimeType || 'image/jpeg'};base64,${thumb}`
+                : full?.src
+              const failed = !src && (!full || !!full.failed)
               const isLastVisible = i === visibleImages.length - 1
               const overflowBadge =
                 isLastVisible && hiddenImageCount > 0 ? hiddenImageCount : 0
@@ -248,23 +240,35 @@ export const DocumentList = memo(function DocumentList({
                   key={attachment.id}
                   type="button"
                   onClick={() => openImage(i)}
-                  aria-label={`View image ${attachment.fileName}`}
+                  aria-label={
+                    failed
+                      ? `Image ${attachment.fileName} could not be loaded`
+                      : `View image ${attachment.fileName}`
+                  }
+                  aria-busy={(!src && !failed) || undefined}
                   style={{ zIndex: visibleImages.length - i }}
                   className={cn(
                     'bg-surface-secondary relative h-24 w-24 flex-none overflow-hidden rounded-lg border-2 border-surface-chat shadow-md transition-all duration-200 ease-out hover:z-10 hover:-translate-y-1',
                     i > 0 && '-ml-14 group-hover/pile:ml-1',
                   )}
                 >
-                  {thumb ? (
+                  {src ? (
                     <img
-                      src={`data:${attachment.mimeType || 'image/jpeg'};base64,${thumb}`}
+                      src={src}
                       alt={attachment.fileName}
                       className="h-full w-full object-cover"
                       loading="lazy"
                     />
+                  ) : failed ? (
+                    <div className="flex h-full w-full items-center justify-center text-content-muted">
+                      <TfImageSlash className="h-5 w-5" aria-hidden="true" />
+                    </div>
                   ) : (
                     <div className="flex h-full w-full items-center justify-center">
-                      <div className="border-content-tertiary h-5 w-5 animate-spin rounded-full border-2 border-t-transparent" />
+                      <PiSpinner
+                        className="text-content-tertiary h-5 w-5 animate-spin"
+                        aria-hidden="true"
+                      />
                     </div>
                   )}
                   {overflowBadge > 0 && (
@@ -278,16 +282,22 @@ export const DocumentList = memo(function DocumentList({
           </div>
         </div>
       )}
+      {imageAttachments.length > 0 && imagesUnsaved && (
+        <div className="mb-2 flex justify-end px-4">
+          <UnsavedImagesNotice />
+        </div>
+      )}
       {docAttachments.length > 0 && (
         <div className="mb-2 flex flex-wrap justify-end gap-2 px-4">
           {docAttachments.map((attachment) => {
-            const preview = attachment.textContent
-              ? attachment.textContent
+            const text = textOf(attachment)
+            const preview = text
+              ? text
                   .split('\n')
                   .filter((l) => l.trim() && !l.trim().startsWith('# '))
                   .slice(0, 2)
                   .join('\n') || null
-              : getPreviewForDocument(documentContent, attachment.fileName)
+              : null
 
             return (
               <button
@@ -297,9 +307,10 @@ export const DocumentList = memo(function DocumentList({
                 className="flex min-w-[200px] max-w-[300px] cursor-pointer flex-col rounded-lg bg-surface-message-user/90 p-3 text-left shadow-sm backdrop-blur-sm transition-colors hover:bg-surface-message-user"
               >
                 <span className="flex items-center gap-2">
-                  <span className="flex items-center justify-center p-1">
-                    {getFileIcon(attachment.fileName, 20)}
-                  </span>
+                  <FilePreview
+                    filename={attachment.fileName}
+                    textContent={text}
+                  />
                   <span className="truncate text-sm font-medium text-content-primary">
                     {attachment.fileName}
                   </span>
@@ -344,12 +355,15 @@ export const DocumentList = memo(function DocumentList({
             >
               <div className="flex items-center justify-between border-b border-border-subtle px-6 py-4">
                 <div className="flex items-center gap-3">
-                  {getFileIcon(modalContent.name, 24)}
+                  <FilePreview
+                    filename={modalContent.attachment.fileName}
+                    textContent={modalContent.content}
+                  />
                   <h2
                     id="document-modal-title"
                     className="text-lg font-semibold text-content-primary"
                   >
-                    {modalContent.name}
+                    {modalContent.attachment.fileName}
                   </h2>
                 </div>
                 <button
@@ -357,17 +371,69 @@ export const DocumentList = memo(function DocumentList({
                   aria-label="Close"
                   className="rounded-lg p-1.5 text-content-secondary transition-colors hover:bg-surface-chat"
                 >
-                  <XMarkIcon className="h-5 w-5" />
+                  <TfBoxX className="h-5 w-5" aria-hidden="true" />
                 </button>
               </div>
 
               <div className="flex-1 overflow-auto p-6">
-                <pre className="whitespace-pre-wrap font-mono text-sm text-content-primary">
-                  {modalContent.content}
-                </pre>
+                {modalContent.status === 'loading' ? (
+                  <div
+                    role="status"
+                    className="flex h-full items-center justify-center gap-2 text-sm text-content-secondary"
+                  >
+                    <PiSpinner
+                      className="h-4 w-4 animate-spin"
+                      aria-hidden="true"
+                    />
+                    Loading document…
+                  </div>
+                ) : modalContent.status === 'failed' ? (
+                  <div
+                    role="alert"
+                    className="flex h-full flex-col items-center justify-center gap-3 text-sm text-content-secondary"
+                  >
+                    This document could not be loaded.
+                    <button
+                      onClick={() => openModal(modalContent.attachment)}
+                      className="rounded-lg border border-border-subtle bg-surface-chat px-4 py-2 text-sm font-medium text-content-primary transition-colors hover:bg-surface-chat/80"
+                    >
+                      Try again
+                    </button>
+                  </div>
+                ) : modalContent.content ? (
+                  <pre className="whitespace-pre-wrap font-mono text-sm text-content-primary">
+                    {modalContent.content}
+                  </pre>
+                ) : (
+                  <p className="text-sm text-content-secondary">
+                    No text was extracted from this document.
+                  </p>
+                )}
               </div>
 
-              <div className="flex items-center justify-end border-t border-border-subtle px-6 py-4">
+              <div className="flex items-center justify-end gap-3 border-t border-border-subtle px-6 py-4">
+                {modalContent.attachment.hasOriginal && loadOriginal && (
+                  <>
+                    {originalDownload === 'failed' && (
+                      <p
+                        role="alert"
+                        className="text-sm text-content-secondary"
+                      >
+                        The original file could not be downloaded.
+                      </p>
+                    )}
+                    <button
+                      onClick={() =>
+                        void downloadOriginal(modalContent.attachment)
+                      }
+                      disabled={originalDownload === 'loading'}
+                      className="flex items-center gap-2 rounded-lg border border-border-subtle bg-surface-chat px-4 py-2 text-sm font-medium text-content-primary transition-colors hover:bg-surface-chat/80 disabled:cursor-default disabled:opacity-60"
+                    >
+                      <TfDownload className="h-4 w-4" aria-hidden="true" />
+                      Download original
+                    </button>
+                  </>
+                )}
                 <button
                   onClick={() => setModalOpen(false)}
                   className="rounded-lg border border-border-subtle bg-surface-chat px-4 py-2 text-sm font-medium text-content-primary transition-colors hover:bg-surface-chat/80"

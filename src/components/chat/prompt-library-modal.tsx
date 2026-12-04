@@ -1,23 +1,30 @@
 import { cn } from '@/components/ui/utils'
-import {
-  ArrowLeftIcon,
-  CheckIcon,
-  PencilSquareIcon,
-  PlusIcon,
-  SparklesIcon,
-  Squares2X2Icon,
-  StarIcon,
-  TrashIcon,
-  XMarkIcon,
-} from '@heroicons/react/24/outline'
+import type { BaseModel } from '@/config/models'
+import { acquireInteractionLock } from '@/utils/interaction-lock'
+import { StarIcon } from '@heroicons/react/24/outline'
 import { StarIcon as StarIconSolid } from '@heroicons/react/24/solid'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
+import {
+  TfBookmark,
+  TfBookmarkFilled,
+  TfBoxCheckmark,
+  TfBoxX,
+  TfStars,
+  TfTrash,
+} from '@tinfoilsh/tinfoil-icons'
+import {
+  TfArrowLeftAnimated,
+  TfPlusAnimated,
+  TfToolsAnimated,
+  TfWritingAnimated,
+} from '@tinfoilsh/tinfoil-icons/animated'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ConfirmDialog } from './components/confirm-dialog'
 import { CONSTANTS } from './constants'
 import {
   MAX_FAVORITE_PRESETS,
   usePromptLibrary,
+  type PresetChanges,
 } from './hooks/use-prompt-library'
 import {
   EMPTY_PRESET_EDITOR_STATE,
@@ -26,13 +33,19 @@ import {
   stripSystemTags,
   type PresetEditorState,
 } from './prompts/preset-editor'
+import {
+  describePresetSettings,
+  type PresetSettingsSummary,
+} from './prompts/preset-settings'
 import type { PromptPreset } from './prompts/types'
+import { SIDEBAR_OPEN_OFFSET_PX } from './sidebar-layout'
 
 type PromptLibraryModalProps = {
   isOpen: boolean
   onClose: () => void
   activePresetId: string | null
   onSelectPreset: (presetId: string | null) => void
+  models: BaseModel[]
   isSidebarOpen?: boolean
   isRightSidebarOpen?: boolean
 }
@@ -42,6 +55,7 @@ export function PromptLibraryModal({
   onClose,
   activePresetId,
   onSelectPreset,
+  models,
   isSidebarOpen = false,
   isRightSidebarOpen = false,
 }: PromptLibraryModalProps) {
@@ -56,12 +70,16 @@ export function PromptLibraryModal({
     isFavorite,
     canAddFavorite,
     toggleFavorite,
+    defaultPresetId,
+    setDefaultPreset,
   } = usePromptLibrary()
 
   const [selectedId, setSelectedId] = useState<string | null>(
     activePresetId ?? builtInPresets[0]?.id ?? null,
   )
   const [editor, setEditor] = useState<PresetEditorState | null>(null)
+  // The prompt as the editor opened it, so saving sends only what changed.
+  const editorOpened = useRef<PresetEditorState | null>(null)
   const [mobileView, setMobileView] = useState<'list' | 'detail'>('list')
   const [presetPendingDelete, setPresetPendingDelete] =
     useState<PromptPreset | null>(null)
@@ -85,12 +103,7 @@ export function PromptLibraryModal({
     if (!isOpen) return
     const appRoot = document.getElementById('__next')
     if (!appRoot) return
-    appRoot.setAttribute('inert', '')
-    appRoot.setAttribute('aria-hidden', 'true')
-    return () => {
-      appRoot.removeAttribute('inert')
-      appRoot.removeAttribute('aria-hidden')
-    }
+    return acquireInteractionLock([appRoot], { ariaHidden: true })
   }, [isOpen])
 
   const selectedPreset = useMemo<PromptPreset | null>(() => {
@@ -100,7 +113,7 @@ export function PromptLibraryModal({
 
   if (!isOpen) return null
 
-  const leftOffset = isSidebarOpen ? CONSTANTS.CHAT_SIDEBAR_WIDTH_PX : 0
+  const leftOffset = isSidebarOpen ? SIDEBAR_OPEN_OFFSET_PX : 0
   const rightOffset = isRightSidebarOpen
     ? CONSTANTS.SETTINGS_SIDEBAR_WIDTH_PX
     : 0
@@ -121,29 +134,32 @@ export function PromptLibraryModal({
     setMobileView('detail')
   }
 
-  const startEdit = (preset: PromptPreset) => {
-    setEditor({
-      mode: 'edit',
-      presetId: preset.id,
-      name: preset.name,
-      description: preset.description,
-      systemPrompt: stripSystemTags(preset.systemPrompt),
-    })
+  const toEditorState = (preset: PromptPreset): PresetEditorState => ({
+    mode: 'edit',
+    presetId: preset.id,
+    name: preset.name,
+    description: preset.description,
+    systemPrompt: stripSystemTags(preset.systemPrompt),
+    ...(preset.model !== undefined && { model: preset.model }),
+    ...(preset.webSearchEnabled !== undefined && {
+      webSearchEnabled: preset.webSearchEnabled,
+    }),
+  })
+
+  const openEditor = (preset: PromptPreset) => {
+    const opened = toEditorState(preset)
+    editorOpened.current = opened
+    setEditor(opened)
     setMobileView('detail')
   }
+
+  const startEdit = (preset: PromptPreset) => openEditor(preset)
 
   const handleDuplicate = (preset: PromptPreset) => {
     const copy = duplicatePreset(preset.id)
     if (copy) {
       setSelectedId(copy.id)
-      setEditor({
-        mode: 'edit',
-        presetId: copy.id,
-        name: copy.name,
-        description: copy.description,
-        systemPrompt: stripSystemTags(copy.systemPrompt),
-      })
-      setMobileView('detail')
+      openEditor(copy)
     }
   }
 
@@ -169,11 +185,7 @@ export function PromptLibraryModal({
     if (preset.isBuiltIn) return
     const trimmed = nextName.trim()
     if (!trimmed || trimmed === preset.name) return
-    updateUserPreset(preset.id, {
-      name: trimmed,
-      description: preset.description,
-      systemPrompt: preset.systemPrompt,
-    })
+    updateUserPreset(preset.id, { name: trimmed })
   }
 
   const handleEditorSave = () => {
@@ -183,19 +195,29 @@ export function PromptLibraryModal({
     const promptWithTags = ensureSystemTags(editor.systemPrompt)
     if (!promptWithTags) return
 
+    const input = {
+      name,
+      description: editor.description.trim(),
+      systemPrompt: promptWithTags,
+      model: editor.model,
+      webSearchEnabled: editor.webSearchEnabled,
+    }
     if (editor.mode === 'create') {
-      const created = createUserPreset({
-        name,
-        description: editor.description.trim(),
-        systemPrompt: promptWithTags,
-      })
+      const created = createUserPreset(input)
       setSelectedId(created.id)
     } else if (editor.presetId) {
-      updateUserPreset(editor.presetId, {
-        name,
-        description: editor.description.trim(),
-        systemPrompt: promptWithTags,
-      })
+      const opened = editorOpened.current
+      const changes: PresetChanges = {}
+      if (name !== opened?.name.trim()) changes.name = name
+      if (input.description !== opened?.description.trim())
+        changes.description = input.description
+      if (editor.systemPrompt !== opened?.systemPrompt)
+        changes.systemPrompt = promptWithTags
+      if (editor.model !== opened?.model) changes.model = editor.model
+      if (editor.webSearchEnabled !== opened?.webSearchEnabled)
+        changes.webSearchEnabled = editor.webSearchEnabled
+      if (Object.keys(changes).length)
+        updateUserPreset(editor.presetId, changes)
       setSelectedId(editor.presetId)
     }
     setEditor(null)
@@ -205,6 +227,7 @@ export function PromptLibraryModal({
     const isSelected = selectedId === preset.id
     const isActive = activePresetId === preset.id
     const isPinned = isFavorite(preset.id)
+    const isDefault = defaultPresetId === preset.id
     const Icon = preset.Icon
     return (
       <button
@@ -217,7 +240,7 @@ export function PromptLibraryModal({
         className={cn(
           'group relative flex w-full items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors',
           isSelected
-            ? 'border-brand-accent-dark/40 bg-brand-accent-dark/5 dark:border-brand-accent-light/40 dark:bg-brand-accent-light/5'
+            ? 'border-yellow-700 bg-primary/20 dark:border-primary'
             : 'border-border-subtle bg-surface-chat-background hover:bg-surface-chat',
         )}
         aria-pressed={isActive}
@@ -236,19 +259,34 @@ export function PromptLibraryModal({
             </span>
           )}
         </span>
-        {(isPinned || isActive) && (
+        {(isPinned || isActive || isDefault) && (
           <span className="absolute right-2 top-2 flex items-center gap-1">
+            {isDefault && (
+              <>
+                <TfBookmarkFilled
+                  className="h-3.5 w-3.5 text-yellow-700 dark:text-primary"
+                  aria-hidden="true"
+                />
+                <span className="sr-only">Default for new chats</span>
+              </>
+            )}
             {isPinned && (
-              <StarIconSolid
-                className="h-3.5 w-3.5 text-yellow-500"
-                aria-label="Favorite"
-              />
+              <>
+                <StarIconSolid
+                  className="h-3.5 w-3.5 text-yellow-500"
+                  aria-hidden="true"
+                />
+                <span className="sr-only">Favorite</span>
+              </>
             )}
             {isActive && (
-              <CheckIcon
-                className="h-3.5 w-3.5 text-brand-accent-dark dark:text-brand-accent-light"
-                aria-label="Active"
-              />
+              <>
+                <TfBoxCheckmark
+                  className="h-3.5 w-3.5 text-yellow-700 dark:text-primary"
+                  aria-hidden="true"
+                />
+                <span className="sr-only">Active</span>
+              </>
             )}
           </span>
         )}
@@ -298,10 +336,13 @@ export function PromptLibraryModal({
                       className="-ml-1 flex h-8 w-8 items-center justify-center rounded-lg text-content-secondary transition-colors hover:bg-surface-chat md:hidden"
                       aria-label="Back to library"
                     >
-                      <ArrowLeftIcon className="h-5 w-5" aria-hidden="true" />
+                      <TfArrowLeftAnimated
+                        className="h-5 w-5"
+                        aria-hidden="true"
+                      />
                     </button>
                   )}
-                  <Squares2X2Icon
+                  <TfToolsAnimated
                     className="hidden h-5 w-5 text-content-secondary md:block"
                     aria-hidden="true"
                   />
@@ -314,7 +355,7 @@ export function PromptLibraryModal({
                   className="rounded-lg p-1.5 text-content-secondary transition-colors hover:bg-surface-chat"
                   aria-label="Close prompt library"
                 >
-                  <XMarkIcon className="h-5 w-5" aria-hidden="true" />
+                  <TfBoxX className="h-5 w-5" aria-hidden="true" />
                 </button>
               </div>
 
@@ -327,7 +368,7 @@ export function PromptLibraryModal({
                 >
                   <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-8">
                     <div className="flex items-center justify-between px-4 pt-4">
-                      <span className="text-xs font-medium uppercase tracking-wide text-content-muted">
+                      <span className="text-xs font-semibold text-brand-accent-dark dark:text-brand-accent-light">
                         Built-in
                       </span>
                     </div>
@@ -336,7 +377,7 @@ export function PromptLibraryModal({
                     </div>
 
                     <div className="mt-2 flex items-center justify-between px-4 pt-2">
-                      <span className="text-xs font-medium uppercase tracking-wide text-content-muted">
+                      <span className="text-xs font-semibold text-brand-accent-dark dark:text-brand-accent-light">
                         Your prompts
                       </span>
                       <button
@@ -344,7 +385,10 @@ export function PromptLibraryModal({
                         onClick={startCreate}
                         className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-content-secondary transition-colors hover:bg-surface-chat hover:text-content-primary"
                       >
-                        <PlusIcon className="h-3.5 w-3.5" />
+                        <TfPlusAnimated
+                          className="h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
                         New
                       </button>
                     </div>
@@ -370,6 +414,7 @@ export function PromptLibraryModal({
                   {editor ? (
                     <PresetEditor
                       editor={editor}
+                      models={models}
                       onChange={setEditor}
                       onCancel={() => {
                         setEditor(null)
@@ -384,10 +429,23 @@ export function PromptLibraryModal({
                     <PresetDetail
                       key={selectedPreset.id}
                       preset={selectedPreset}
+                      settingsSummary={
+                        selectedPreset.isBuiltIn
+                          ? null
+                          : describePresetSettings(selectedPreset, models)
+                      }
                       isActive={activePresetId === selectedPreset.id}
                       isFavorite={isFavorite(selectedPreset.id)}
                       canAddFavorite={canAddFavorite}
                       onToggleFavorite={() => toggleFavorite(selectedPreset.id)}
+                      isDefault={defaultPresetId === selectedPreset.id}
+                      onToggleDefault={() =>
+                        setDefaultPreset(
+                          defaultPresetId === selectedPreset.id
+                            ? null
+                            : selectedPreset.id,
+                        )
+                      }
                       onUseThis={handleUseThis}
                       onClearActive={handleClearActive}
                       onEdit={() => startEdit(selectedPreset)}
@@ -428,10 +486,13 @@ export function PromptLibraryModal({
 
 type PresetDetailProps = {
   preset: PromptPreset
+  settingsSummary: PresetSettingsSummary | null
   isActive: boolean
   isFavorite: boolean
   canAddFavorite: boolean
   onToggleFavorite: () => void
+  isDefault: boolean
+  onToggleDefault: () => void
   onUseThis: () => void
   onClearActive: () => void
   onEdit: () => void
@@ -442,10 +503,13 @@ type PresetDetailProps = {
 
 function PresetDetail({
   preset,
+  settingsSummary,
   isActive,
   isFavorite,
   canAddFavorite,
   onToggleFavorite,
+  isDefault,
+  onToggleDefault,
   onUseThis,
   onClearActive,
   onEdit,
@@ -494,7 +558,7 @@ function PresetDetail({
                     setIsEditingName(false)
                   }
                 }}
-                className="w-full rounded-md border border-border-subtle bg-surface-chat-background px-2 py-0.5 text-base font-semibold text-content-primary outline-none focus:border-brand-accent-dark/40 dark:focus:border-brand-accent-light/40"
+                className="w-full rounded-md border border-border-subtle bg-surface-chat-background px-2 py-0.5 text-base font-semibold text-content-primary outline-none focus:border-ring"
               />
             ) : (
               <h3 className="line-clamp-2 rounded-md px-1.5 py-0.5 text-base font-semibold text-content-primary md:truncate">
@@ -534,9 +598,9 @@ function PresetDetail({
                 <button
                   type="button"
                   onClick={onUseThis}
-                  className="flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-brand-accent-dark px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-brand-accent-dark/90"
+                  className="flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-tinfoil-oak px-3 py-2 text-sm font-semibold text-brand-dark transition-colors hover:bg-tinfoil-oak-hover"
                 >
-                  <SparklesIcon className="h-4 w-4" />
+                  <TfStars className="h-4 w-4" aria-hidden="true" />
                   Use for this chat
                 </button>
               )}
@@ -559,16 +623,16 @@ function PresetDetail({
             <button
               type="button"
               onClick={onUseThis}
-              className="flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-brand-accent-dark px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-brand-accent-dark/90 md:w-auto"
+              className="flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-tinfoil-oak px-3 py-2 text-sm font-semibold text-brand-dark transition-colors hover:bg-tinfoil-oak-hover md:w-auto"
             >
-              <SparklesIcon className="h-4 w-4" />
+              <TfStars className="h-4 w-4" aria-hidden="true" />
               Use for this chat
             </button>
           )}
         </div>
       </div>
 
-      <div className="flex flex-none items-center gap-2 border-b border-border-subtle px-6 py-2">
+      <div className="flex flex-none flex-wrap items-center gap-2 border-b border-border-subtle px-6 py-2">
         <button
           type="button"
           onClick={onToggleFavorite}
@@ -589,11 +653,34 @@ function PresetDetail({
           )}
         >
           {isFavorite ? (
-            <StarIconSolid className="h-3.5 w-3.5" />
+            <StarIconSolid className="h-3.5 w-3.5" aria-hidden="true" />
           ) : (
-            <StarIcon className="h-3.5 w-3.5" />
+            <StarIcon className="h-3.5 w-3.5" aria-hidden="true" />
           )}
           {isFavorite ? 'Favorited' : 'Favorite'}
+        </button>
+        <button
+          type="button"
+          onClick={onToggleDefault}
+          aria-pressed={isDefault}
+          title={
+            isDefault
+              ? 'New chats start with this prompt'
+              : 'Use this prompt for every new chat'
+          }
+          className={cn(
+            'flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors',
+            isDefault
+              ? 'bg-primary text-primary-foreground hover:bg-primary/90'
+              : 'text-content-secondary hover:bg-surface-chat hover:text-content-primary',
+          )}
+        >
+          {isDefault ? (
+            <TfBookmarkFilled className="h-3.5 w-3.5" aria-hidden="true" />
+          ) : (
+            <TfBookmark className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
+          {isDefault ? 'Default for new chats' : 'Set as default'}
         </button>
         {!preset.isBuiltIn && (
           <button
@@ -601,7 +688,7 @@ function PresetDetail({
             onClick={onEdit}
             className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-content-secondary transition-colors hover:bg-surface-chat hover:text-content-primary"
           >
-            <PencilSquareIcon className="h-3.5 w-3.5" />
+            <TfWritingAnimated className="h-3.5 w-3.5" aria-hidden="true" />
             Edit
           </button>
         )}
@@ -610,7 +697,7 @@ function PresetDetail({
           onClick={onDuplicate}
           className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-content-secondary transition-colors hover:bg-surface-chat hover:text-content-primary"
         >
-          <PlusIcon className="h-3.5 w-3.5" />
+          <TfPlusAnimated className="h-3.5 w-3.5" aria-hidden="true" />
           Duplicate
         </button>
         {!preset.isBuiltIn && (
@@ -619,26 +706,45 @@ function PresetDetail({
             onClick={onDelete}
             className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-red-500 transition-colors hover:bg-red-500/10"
           >
-            <TrashIcon className="h-3.5 w-3.5" />
+            <TfTrash className="h-3.5 w-3.5" aria-hidden="true" />
             Delete
           </button>
         )}
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col px-6 py-4">
-        <span
-          id={systemPromptLabelId}
-          className="mb-2 text-xs font-medium uppercase tracking-wide text-content-muted"
-        >
-          System prompt
-        </span>
-        <pre
-          tabIndex={0}
-          aria-labelledby={systemPromptLabelId}
-          className="flex-1 overflow-auto whitespace-pre-wrap rounded-lg border border-border-subtle bg-surface-chat-background p-4 font-mono text-[13px] text-content-primary"
-        >
-          {preset.systemPrompt}
-        </pre>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-4">
+        <div className="flex min-h-0 flex-1 flex-col">
+          <span
+            id={systemPromptLabelId}
+            className="mb-2 text-xs font-semibold text-brand-accent-dark dark:text-brand-accent-light"
+          >
+            System prompt
+          </span>
+          <pre
+            tabIndex={0}
+            aria-labelledby={systemPromptLabelId}
+            className="min-h-[160px] flex-1 overflow-auto whitespace-pre-wrap rounded-lg border border-border-subtle bg-surface-chat-background p-4 font-mono text-[13px] text-content-primary"
+          >
+            {preset.systemPrompt}
+          </pre>
+        </div>
+        {settingsSummary && (
+          <div className="flex flex-none flex-col">
+            <span className="mb-2 text-xs font-semibold text-brand-accent-dark dark:text-brand-accent-light">
+              Chat settings
+            </span>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 rounded-lg border border-border-subtle bg-surface-chat-background px-4 py-3 text-sm">
+              <dt className="font-semibold text-content-primary">Model</dt>
+              <dd className="text-content-secondary">
+                {settingsSummary.model}
+              </dd>
+              <dt className="font-semibold text-content-primary">Web search</dt>
+              <dd className="text-content-secondary">
+                {settingsSummary.webSearch}
+              </dd>
+            </dl>
+          </div>
+        )}
       </div>
     </div>
   )

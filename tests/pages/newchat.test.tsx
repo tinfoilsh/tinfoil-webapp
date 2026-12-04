@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   chatInterface: vi.fn(),
   router: {
+    pathname: '/newchat',
     isReady: true,
     query: {} as Record<string, string | string[] | undefined>,
   },
@@ -13,6 +14,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('next/router', () => ({
   useRouter: () => mocks.router,
+}))
+vi.mock('@/hooks/use-subscription-status', () => ({
+  useSubscriptionStatus: () => ({
+    isLoading: false,
+    chat_subscription_active: false,
+  }),
 }))
 
 vi.mock('@/components/chat', () => ({
@@ -33,21 +40,19 @@ describe('NewChatPage', () => {
     mocks.router.query = {}
   })
 
-  it('starts a routed local new chat in local-only mode', () => {
-    mocks.router.query = { storage: 'local' }
+  it.each([
+    [{ storage: 'local' }, true],
+    [{}, false],
+  ])(
+    'starts a routed new chat for %j with local-only mode %s',
+    (query, localOnly) => {
+      mocks.router.query = query
 
-    render(<NewChatPage />)
+      render(<NewChatPage />)
 
-    expect(mocks.chatInterface).toHaveBeenCalledWith(
-      expect.objectContaining({ initialNewChatIsLocalOnly: true }),
-    )
-  })
-
-  it('uses cloud mode for the default new-chat destination', () => {
-    render(<NewChatPage />)
-
-    expect(mocks.chatInterface).toHaveBeenCalledWith(
-      expect.objectContaining({ initialNewChatIsLocalOnly: false }),
-    )
-  })
+      expect(mocks.chatInterface).toHaveBeenCalledWith(
+        expect.objectContaining({ initialNewChatIsLocalOnly: localOnly }),
+      )
+    },
+  )
 })

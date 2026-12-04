@@ -1,43 +1,9 @@
 import { Card } from '@/components/ui/card'
-import { z } from 'zod'
+import { PrivateImage } from '@/components/ui/private-image'
 import { defineGenUIWidget } from '../types'
+import type { RenderSportsDataArgs as Props } from '../widget-args'
 
-const teamSchema = z.object({
-  name: z.string(),
-  score: z.union([z.string(), z.number()]).optional(),
-  logo: z.string().optional(),
-  rank: z.string().optional(),
-})
-
-const standingSchema = z.object({
-  team: z.string(),
-  wins: z.number().optional(),
-  losses: z.number().optional(),
-  ties: z.number().optional(),
-  points: z.union([z.string(), z.number()]).optional(),
-  gamesBack: z.string().optional(),
-})
-
-const schema = z.object({
-  sport: z.string().optional().describe('e.g. "NBA", "Premier League"'),
-  kind: z
-    .enum(['fixture', 'standings'])
-    .describe(
-      '`fixture` for a single game (scoreline), `standings` for a league table',
-    ),
-  title: z.string().optional(),
-  status: z
-    .string()
-    .optional()
-    .describe('e.g. "Final", "Live — 3rd quarter", "Scheduled"'),
-  venue: z.string().optional(),
-  startTime: z.string().optional(),
-  home: teamSchema.optional(),
-  away: teamSchema.optional(),
-  standings: z.array(standingSchema).optional(),
-})
-
-type Props = z.infer<typeof schema>
+type Standing = NonNullable<Props['standings']>[number]
 
 function isLiveStatus(status?: string): boolean {
   if (!status) return false
@@ -106,7 +72,7 @@ function TeamBlock({
         className={`flex items-center gap-2 ${align === 'right' ? 'flex-row-reverse' : ''}`}
       >
         {team.logo && (
-          <img
+          <PrivateImage
             src={team.logo}
             alt=""
             className="h-7 w-7 rounded-full object-cover"
@@ -139,7 +105,7 @@ function TeamBlock({
   )
 }
 
-function recordLabel(row: z.infer<typeof standingSchema>): string {
+function recordLabel(row: Standing): string {
   const parts: string[] = []
   if (row.wins !== undefined) parts.push(String(row.wins))
   if (row.losses !== undefined) parts.push(String(row.losses))
@@ -147,11 +113,7 @@ function recordLabel(row: z.infer<typeof standingSchema>): string {
   return parts.join('–')
 }
 
-function StandingsList({
-  standings,
-}: {
-  standings: z.infer<typeof standingSchema>[]
-}) {
+function StandingsList({ standings }: { standings: Standing[] }) {
   const showGamesBack = standings.some(
     (row) => row.gamesBack && row.gamesBack.length > 0,
   )
@@ -274,10 +236,6 @@ function FixtureView({
 
 export const widget = defineGenUIWidget({
   name: 'render_sports_data',
-  description:
-    'Display a sports fixture (game scoreline) or a league standings table. Use when the user asks about a game score, match result, or league table.',
-  schema,
-  promptHint: 'a sports fixture scoreline or a league standings table',
   render: ({
     sport,
     kind,

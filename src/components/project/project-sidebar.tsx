@@ -1,13 +1,28 @@
 'use client'
 
+import { ArtifactList } from '@/components/chat/artifact-list'
 import { ChatList, type ChatItemData } from '@/components/chat/chat-list'
-import { formatRelativeTime } from '@/components/chat/chat-list-utils'
-import { useDocumentUploader } from '@/components/chat/document-uploader'
+import { updatedLabel } from '@/components/chat/chat-list-utils'
+import { ChatOrderMenu } from '@/components/chat/chat-order-menu'
+import {
+  FilePreview,
+  imageDataUrl,
+} from '@/components/chat/components/file-preview'
 import { useDrag } from '@/components/chat/drag-context'
+import { consumeFavoriteDrop } from '@/components/chat/favorite-drag'
+import { isResolvedFavoriteChat } from '@/components/chat/favorite-view'
+import type { SettingsTab } from '@/components/chat/settings-modal'
+import { SidebarAccountMenu } from '@/components/chat/sidebar-account-menu'
+import {
+  SIDEBAR_PANEL_ID,
+  SidebarPanel,
+  SidebarRail,
+} from '@/components/chat/sidebar-layout'
 import { TypingAnimation } from '@/components/chat/typing-animation'
-import { PiSpinnerThin } from '@/components/icons/lazy-icons'
+import { uploadErrorMessage } from '@/components/chat/upload-error'
+import { useFavoriteDropTarget } from '@/components/chat/use-favorite-drop-target'
 import { Link } from '@/components/link'
-import { Logo } from '@/components/logo'
+import { projectsByActivity } from '@/components/project/project-activity'
 import { cn } from '@/components/ui/utils'
 import {
   getProjectColor,
@@ -15,72 +30,72 @@ import {
   PROJECT_COLORS,
   projectColorTintLayer,
 } from '@/constants/project-colors'
-import { UI_EXPAND_PROJECT_DOCUMENTS } from '@/constants/storage-keys'
+import {
+  UI_EXPAND_PROJECT_DOCUMENTS,
+  UI_SIDEBAR_FAVORITES_EXPANDED,
+} from '@/constants/storage-keys'
 import { toast } from '@/hooks/use-toast'
-import type { Fact } from '@/types/memory'
-import type { Project } from '@/types/project'
+import { useChatOrder } from '@/services/harness/chat-order'
+import { acceptOf } from '@/services/harness/composer'
+import { useHarness } from '@/services/harness/provider'
+import { listedTime } from '@/services/harness/view-model'
+import type { Project, ProjectDocument } from '@/types/project'
+import { logError } from '@/utils/error-handling'
+import { formatFileSize } from '@/utils/format-file-size'
 import {
   getChatPath,
   getNewChatPath,
   isPlainPrimaryClick,
 } from '@/utils/navigation'
-import { useAuth } from '@clerk/nextjs'
+import { saveDownload } from '@/utils/save-download'
+import { useAuth } from '@clerk/react'
+import { NoSymbolIcon } from '@heroicons/react/24/outline'
 import {
-  ArrowLeftIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  ChevronUpIcon,
-  Cog6ToothIcon,
-  DocumentIcon,
-  DocumentPlusIcon,
-  FolderIcon,
-  NoSymbolIcon,
-  PencilSquareIcon,
-  TrashIcon,
-} from '@heroicons/react/24/outline'
+  TfBoxCheckmark,
+  TfDocument,
+  TfDocumentPlus,
+  TfDocumentWithCode,
+  TfDownload,
+  TfRefreshTwoArrows,
+  TfSetting,
+  TfTrash,
+} from '@tinfoilsh/tinfoil-icons'
+import {
+  TfArrowLeftAnimated,
+  TfChat2Animated,
+  TfChevronDownAnimated,
+  TfChevronRightAnimated,
+  TfChevronUpAnimated,
+  TfFolderAnimated,
+  TfSidebarCloseAnimated,
+  TfSidebarOpenAnimated,
+  TfThumbtackAnimated,
+  TfWriting2Animated,
+  TfWritingAnimated,
+} from '@tinfoilsh/tinfoil-icons/animated'
 import { AnimatePresence, motion } from 'framer-motion'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  BsFile,
-  BsFiletypeCss,
-  BsFiletypeCsv,
-  BsFiletypeDoc,
-  BsFiletypeDocx,
-  BsFiletypeGif,
-  BsFiletypeHtml,
-  BsFiletypeJpg,
-  BsFiletypeJs,
-  BsFiletypeJson,
-  BsFiletypeJsx,
-  BsFiletypeMd,
-  BsFiletypeMov,
-  BsFiletypeMp3,
-  BsFiletypeMp4,
-  BsFiletypePdf,
-  BsFiletypePng,
-  BsFiletypePpt,
-  BsFiletypePptx,
-  BsFiletypeTsx,
-  BsFiletypeTxt,
-  BsFiletypeWav,
-  BsFiletypeXls,
-  BsFiletypeXlsx,
-  BsFiletypeXml,
-} from 'react-icons/bs'
-import { GoSidebarCollapse, GoSidebarExpand } from 'react-icons/go'
-import { PiNotePencilLight } from 'react-icons/pi'
-import { CONSTANTS } from '../chat/constants'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useProject } from './project-context'
 
 const MOBILE_BREAKPOINT = 1024
+const FAVORITES_PANEL_ID = 'project-sidebar-favorites-panel'
+const SECTION_HEADER_CLASS_NAME =
+  'relative z-10 mx-2 flex w-[calc(100%-1rem)] items-center justify-between rounded-lg border bg-surface-sidebar px-4 py-3 text-sm text-content-secondary transition-colors hover:border-border-subtle hover:text-content-primary'
+const DOCUMENT_ACTION_CLASS_NAME =
+  'rounded p-0.5 text-content-muted transition-colors hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50'
 
 interface ProjectChat {
   id: string
   title: string
   messageCount: number
-  createdAt: Date
+  createdAt?: Date
+  updatedAt?: string
+  activityAt?: string
   projectId?: string
   isBlankChat?: boolean
+  isTemporary?: boolean
+  activeRun?: { runId: string } | null
+  flagged?: boolean
 }
 
 interface ProjectOption {
@@ -95,6 +110,9 @@ interface ProjectSidebarProps {
   loadingProjectId?: string
   projectName?: string
   isLoading?: boolean
+  isLoadingChats?: boolean
+  chatListError?: string | null
+  onRetryChats?: () => void
   isDarkMode: boolean
   pixelateSidebarChatTitles: boolean
   onExitProject: () => void
@@ -106,20 +124,22 @@ interface ProjectSidebarProps {
   chats?: ProjectChat[]
   deleteChat?: (chatId: string) => void
   updateChatTitle?: (chatId: string, newTitle: string) => void
-  onEncryptionKeyClick?: () => void
   onRemoveChatFromProject?: (chatId: string) => Promise<void>
   onDeleteProjectChats?: (projectId: string) => Promise<void>
   onAddChatToProject?: (chatId: string) => Promise<void>
   onMoveChatToProject?: (chatId: string, projectId: string) => Promise<void>
   projects?: ProjectOption[]
-  onSettingsClick?: () => void
+  onSettingsClick?: (tab?: SettingsTab) => void
+  onReportBugClick?: () => void
+  favoriteChats?: ChatItemData[]
+  pinnedChatIds?: readonly string[]
+  onToggleFavorite?: (chat: ChatItemData) => void | Promise<void>
+  onRemoveFavorite?: (chatId: string) => void
+  onOpenFavorite?: (chat: ChatItemData) => void | Promise<void>
   windowWidth: number
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  isPremium?: boolean
+  hasMore?: boolean
+  onLoadMore?: () => Promise<void>
 }
 
 function Shimmer({ className }: { className?: string }) {
@@ -128,67 +148,6 @@ function Shimmer({ className }: { className?: string }) {
       className={cn('animate-pulse rounded bg-content-muted/20', className)}
     />
   )
-}
-
-function getFileIcon(filename: string, className: string) {
-  const extension = filename.toLowerCase().split('.').pop() || ''
-
-  switch (extension) {
-    case 'pdf':
-      return <BsFiletypePdf className={className} />
-    case 'doc':
-      return <BsFiletypeDoc className={className} />
-    case 'docx':
-      return <BsFiletypeDocx className={className} />
-    case 'xls':
-      return <BsFiletypeXls className={className} />
-    case 'xlsx':
-      return <BsFiletypeXlsx className={className} />
-    case 'csv':
-      return <BsFiletypeCsv className={className} />
-    case 'ppt':
-      return <BsFiletypePpt className={className} />
-    case 'pptx':
-      return <BsFiletypePptx className={className} />
-    case 'html':
-    case 'htm':
-    case 'xhtml':
-      return <BsFiletypeHtml className={className} />
-    case 'css':
-      return <BsFiletypeCss className={className} />
-    case 'js':
-      return <BsFiletypeJs className={className} />
-    case 'jsx':
-      return <BsFiletypeJsx className={className} />
-    case 'ts':
-    case 'tsx':
-      return <BsFiletypeTsx className={className} />
-    case 'json':
-      return <BsFiletypeJson className={className} />
-    case 'md':
-      return <BsFiletypeMd className={className} />
-    case 'xml':
-      return <BsFiletypeXml className={className} />
-    case 'txt':
-      return <BsFiletypeTxt className={className} />
-    case 'png':
-      return <BsFiletypePng className={className} />
-    case 'jpg':
-    case 'jpeg':
-      return <BsFiletypeJpg className={className} />
-    case 'gif':
-      return <BsFiletypeGif className={className} />
-    case 'mp3':
-      return <BsFiletypeMp3 className={className} />
-    case 'wav':
-      return <BsFiletypeWav className={className} />
-    case 'mp4':
-      return <BsFiletypeMp4 className={className} />
-    case 'mov':
-      return <BsFiletypeMov className={className} />
-    default:
-      return <BsFile className={className} />
-  }
 }
 
 function DangerZoneAction({
@@ -252,19 +211,22 @@ function DangerZoneAction({
           : 'border-red-300 bg-red-50 text-red-700 hover:bg-red-100',
       )}
     >
-      <TrashIcon className="h-3.5 w-3.5" aria-hidden="true" />
+      <TfTrash className="h-3.5 w-3.5" aria-hidden="true" />
       {triggerLabel}
     </button>
   )
 }
 
-export function ProjectSidebar({
+export const ProjectSidebar = memo(function ProjectSidebar({
   isOpen,
   setIsOpen,
   project,
   loadingProjectId,
   projectName,
   isLoading,
+  isLoadingChats = false,
+  chatListError,
+  onRetryChats,
   isDarkMode,
   pixelateSidebarChatTitles,
   onExitProject,
@@ -276,37 +238,50 @@ export function ProjectSidebar({
   chats: chatsProp,
   deleteChat,
   updateChatTitle,
-  onEncryptionKeyClick,
   onRemoveChatFromProject,
   onDeleteProjectChats,
   onAddChatToProject,
   onMoveChatToProject,
   projects = [],
   onSettingsClick,
+  onReportBugClick,
+  favoriteChats = [],
+  pinnedChatIds = [],
+  onToggleFavorite,
+  onRemoveFavorite,
+  onOpenFavorite,
   windowWidth,
+  isPremium = false,
+  hasMore,
+  onLoadMore,
 }: ProjectSidebarProps) {
   const { isSignedIn } = useAuth()
-  const { setDraggingChat, clearDragState } = useDrag()
+  const { cloud: cloudSyncEnabled, keyLocked, keyReady, session } = useHarness()
+  const { order: chatOrder, offered: chatOrderOffered } = useChatOrder()
+  const {
+    draggingChatId,
+    draggingChatSource,
+    setDraggingChat,
+    clearDragState,
+  } = useDrag()
   const {
     projectDocuments,
     uploadDocument,
+    replaceDocument,
+    downloadDocument,
     removeDocument,
     updateProject,
-    updateProjectMemory,
     deleteProject,
-    refreshDocuments,
     loading: contextLoading,
     uploadingFiles: contextUploadingFiles,
     addUploadingFile,
     removeUploadingFile,
   } = useProject()
-  const { handleDocumentUpload: processDocument, isDocumentUploading } =
-    useDocumentUploader()
   const [settingsExpanded, setSettingsExpanded] = useState(false)
+  const [isFavoritesExpanded, setIsFavoritesExpanded] = useState(false)
+  const hasLoadedFavoritesExpandedRef = useRef(false)
   const [documentsExpanded, setDocumentsExpanded] = useState(false)
-  const [memoryExpanded, setMemoryExpanded] = useState(false)
-  const [memoryText, setMemoryText] = useState('')
-  const [memoryEdited, setMemoryEdited] = useState(false)
+  const [artifactsExpanded, setArtifactsExpanded] = useState(false)
 
   const [editedName, setEditedName] = useState(project?.name ?? '')
   const [editedDescription, setEditedDescription] = useState(
@@ -339,8 +314,13 @@ export function ProjectSidebar({
   const skipNextAnimationRef = useRef(false)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const replacementInputRef = useRef<HTMLInputElement>(null)
+  // The document the next file picked replaces.
+  const replacedDocumentIdRef = useRef<string | null>(null)
+  const favoritesSectionRef = useRef<HTMLElement>(null)
   const exitHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [isExitButtonDragHover, setIsExitButtonDragHover] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [isDropTargetChatList, setIsDropTargetChatList] = useState(false)
 
   const [isMac, setIsMac] = useState(false)
@@ -374,11 +354,20 @@ export function ProjectSidebar({
     }
   }, [project])
 
-  useEffect(() => {
-    refreshDocuments()
-  }, [refreshDocuments])
-
   // Expand documents section when signal is set (from file upload to project context)
+  useEffect(() => {
+    if (!hasLoadedFavoritesExpandedRef.current) {
+      hasLoadedFavoritesExpandedRef.current = true
+      const stored = sessionStorage.getItem(UI_SIDEBAR_FAVORITES_EXPANDED)
+      if (stored !== null) setIsFavoritesExpanded(stored === 'true')
+      return
+    }
+    sessionStorage.setItem(
+      UI_SIDEBAR_FAVORITES_EXPANDED,
+      isFavoritesExpanded ? 'true' : 'false',
+    )
+  }, [isFavoritesExpanded])
+
   useEffect(() => {
     if (isOpen) {
       const shouldExpandDocs = sessionStorage.getItem(
@@ -389,53 +378,8 @@ export function ProjectSidebar({
         sessionStorage.removeItem(UI_EXPAND_PROJECT_DOCUMENTS)
       }
     }
-  }, [isOpen])
-
-  // Sync memory text with project memory
-  const projectId = project?.id
-  const projectMemory = project?.memory
-  useEffect(() => {
-    if (projectId && !memoryEdited) {
-      setMemoryText((projectMemory || []).map((f) => f.fact).join('\n\n'))
-    }
-  }, [projectId, projectMemory, memoryEdited])
-
-  const handleMemoryChange = useCallback(
-    (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-      setMemoryText(e.target.value)
-      setMemoryEdited(true)
-    },
-    [],
-  )
-
-  const handleMemorySave = useCallback(async () => {
-    if (!memoryEdited || !project) return
-
-    const newLines = memoryText
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0)
-
-    const existingFacts = project.memory || []
-    const existingByFact = new Map(existingFacts.map((f) => [f.fact, f]))
-
-    const updatedFacts: Fact[] = newLines.map((line) => {
-      const existing = existingByFact.get(line)
-      if (existing) {
-        return existing
-      }
-      return {
-        id: crypto.randomUUID(),
-        fact: line,
-        date: new Date().toISOString(),
-        category: 'other',
-        confidence: 1,
-      }
-    })
-
-    await updateProjectMemory(updatedFacts)
-    setMemoryEdited(false)
-  }, [memoryEdited, memoryText, project, updateProjectMemory])
+    // An upload started while the sidebar is open asks for its documents too.
+  }, [isOpen, contextUploadingFiles.length])
 
   const handleSaveSettings = useCallback(async () => {
     if (!project) return
@@ -540,12 +484,10 @@ export function ProjectSidebar({
     }
   }, [project, onDeleteProjectChats, onNewChat])
 
-  const handleFileUpload = useCallback(
-    async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const files = e.target.files
-      if (!files || files.length === 0) return
-
-      const fileArray = Array.from(files)
+  // Uploads files as the project's documents, or as the new version of the
+  // document one replaces.
+  const uploadFiles = useCallback(
+    async (fileArray: File[], replacedDocumentId?: string) => {
       const uploadIds = fileArray.map(() => crypto.randomUUID())
 
       fileArray.forEach((file, i) => {
@@ -557,42 +499,58 @@ export function ProjectSidebar({
       })
 
       await Promise.all(
-        fileArray.map(async (file, i) => {
-          return new Promise<void>((resolve) => {
-            processDocument(
-              file,
-              async (content) => {
-                try {
-                  await uploadDocument(file, content)
-                } catch {
-                  toast({
-                    title: 'Upload failed',
-                    description:
-                      'Failed to upload the document. Please try again.',
-                    variant: 'destructive',
-                  })
-                } finally {
-                  removeUploadingFile(uploadIds[i])
-                  resolve()
-                }
-              },
-              (error) => {
-                toast({
-                  title: 'Upload failed',
-                  description: error.message,
-                  variant: 'destructive',
-                })
-                removeUploadingFile(uploadIds[i])
-                resolve()
-              },
-            )
-          })
+        fileArray.map(async (file, index) => {
+          try {
+            if (replacedDocumentId)
+              await replaceDocument(replacedDocumentId, file)
+            else await uploadDocument(file, '')
+          } catch (cause) {
+            toast({
+              title: 'Upload failed',
+              description: uploadErrorMessage(
+                cause,
+                'Unable to upload document.',
+              ),
+              variant: 'destructive',
+            })
+          } finally {
+            removeUploadingFile(uploadIds[index])
+          }
         }),
       )
+    },
+    [uploadDocument, replaceDocument, addUploadingFile, removeUploadingFile],
+  )
+
+  const handleFileUpload = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = e.target.files
+      if (!files || files.length === 0) return
+
+      await uploadFiles(Array.from(files))
 
       e.target.value = ''
     },
-    [uploadDocument, processDocument, addUploadingFile, removeUploadingFile],
+    [uploadFiles],
+  )
+
+  const handleReplaceDocument = useCallback((docId: string) => {
+    replacedDocumentIdRef.current = docId
+    replacementInputRef.current?.click()
+  }, [])
+
+  const handleReplacementPicked = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0]
+      const replacedDocumentId = replacedDocumentIdRef.current
+      replacedDocumentIdRef.current = null
+      if (!file || !replacedDocumentId) return
+
+      await uploadFiles([file], replacedDocumentId)
+
+      e.target.value = ''
+    },
+    [uploadFiles],
   )
 
   const handleChatSelect = useCallback(
@@ -630,6 +588,23 @@ export function ProjectSidebar({
     [removeDocument],
   )
 
+  const handleDownloadDocument = useCallback(
+    async (doc: ProjectDocument) => {
+      try {
+        const file = await downloadDocument(doc)
+        saveDownload(file, file.name)
+      } catch {
+        toast({
+          title: 'Failed to download document',
+          description:
+            'The document could not be downloaded. Please try again.',
+          variant: 'destructive',
+        })
+      }
+    },
+    [downloadDocument],
+  )
+
   const handleDeleteChat = useCallback(
     (chatId: string) => {
       if (deleteChat) {
@@ -646,32 +621,38 @@ export function ProjectSidebar({
       (editedColor ?? '') !== (project.color ?? '')
     : false
 
-  const blankChat: ChatItemData = {
-    id: '',
-    title: 'New Chat',
-    messageCount: 0,
-    updatedAt: new Date().toISOString(),
-    isBlankChat: true,
-  }
-
-  // Convert chatsProp to ChatItemData format and sort by createdAt descending
+  // Convert chatsProp to ChatItemData format and sort by latest activity.
+  // In the created order, each chat is placed by when it was created.
+  const listedAt = listedTime(chatOrder)
   const projectChats: ChatItemData[] = (chatsProp || [])
     .filter((c) => !c.isBlankChat)
+    .sort((a, b) => listedAt(b) - listedAt(a))
     .map((c) => ({
       id: c.id,
       title: c.title,
       messageCount: c.messageCount,
-      updatedAt:
-        c.createdAt instanceof Date
-          ? c.createdAt.toISOString()
-          : new Date(c.createdAt).toISOString(),
+      projectId: c.projectId,
+      isTemporary: c.isTemporary,
+      activeRun: c.activeRun,
+      flagged: c.flagged,
     }))
-    .sort(
-      (a, b) =>
-        new Date(b.updatedAt!).getTime() - new Date(a.updatedAt!).getTime(),
-    )
 
-  const chatsWithBlank: ChatItemData[] = [blankChat, ...projectChats]
+  const projectLastActiveAt = project
+    ? projectsByActivity([project], chatsProp ?? [])[0].activityAt
+    : undefined
+
+  const resolvedFavoriteChats = favoriteChats.filter(isResolvedFavoriteChat)
+
+  const favoriteDropChats = [...projectChats, ...resolvedFavoriteChats]
+  const { isFavoriteDropTarget, favoriteDropTargetProps } =
+    useFavoriteDropTarget({
+      chats: favoriteDropChats,
+      pinnedChatIds,
+      draggingChatId,
+      onToggleFavorite,
+      onActivate: () => setIsFavoritesExpanded(true),
+      clearDragState,
+    })
 
   const isMobile = windowWidth < MOBILE_BREAKPOINT
 
@@ -687,34 +668,37 @@ export function ProjectSidebar({
 
   // Subtle background applied to expanded section panels so they read as
   // distinct drawers against the sidebar surface.
-  const expandedPanelClass = isDarkMode ? 'bg-white/5' : 'bg-black/5'
+  const expandedPanelClass = 'bg-surface-sidebar-panel'
 
   return (
     <>
       {/* Collapsed sidebar rail - always visible on desktop when sidebar is closed */}
-      {!isMobile && !isOpen && (
-        <div
-          className={cn(
-            'fixed left-0 top-0 z-40 flex h-dvh flex-col border-r',
-            'border-border-subtle bg-surface-sidebar text-content-primary',
-          )}
-          style={{
-            width: `${CONSTANTS.CHAT_SIDEBAR_COLLAPSED_WIDTH_PX}px`,
-            ...sidebarTintStyle,
-          }}
+      {!isMobile && (
+        <SidebarRail
+          isOpen={isOpen}
+          style={sidebarTintStyle}
+          aria-label="Project navigation"
         >
           {/* Folder icon - shows expand icon on hover */}
           <div className="flex h-16 flex-none items-center justify-center">
             <button
               onClick={() => setIsOpen(true)}
-              className="group/logo relative rounded p-2"
+              className="group/logo relative rounded-lg p-2"
               aria-label="Expand sidebar"
+              aria-expanded={isOpen}
+              aria-controls={SIDEBAR_PANEL_ID}
+              data-sidebar-toggle
             >
-              <FolderIcon className="h-6 w-6 text-content-secondary transition-opacity group-hover/logo:opacity-0" />
-              <GoSidebarCollapse className="absolute inset-0 m-auto h-5 w-5 text-content-secondary opacity-0 transition-opacity group-hover/logo:opacity-100" />
+              <TfFolderAnimated
+                className="h-6 w-6 !text-content-secondary group-hover/logo:opacity-0"
+                aria-hidden="true"
+              />
+              <TfSidebarOpenAnimated
+                className="absolute inset-0 m-auto h-5 w-5 -scale-x-100 text-content-secondary opacity-0 group-hover/logo:opacity-100"
+                aria-hidden="true"
+              />
             </button>
           </div>
-
           {/* Action buttons */}
           <div className="flex flex-col items-center gap-1 px-2">
             {/* New chat button */}
@@ -732,7 +716,7 @@ export function ProjectSidebar({
                 )}
                 aria-label="New chat"
               >
-                <PiNotePencilLight className="h-5 w-5" />
+                <TfWriting2Animated className="h-5 w-5" aria-hidden="true" />
               </Link>
               <span className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
                 New chat{' '}
@@ -742,53 +726,135 @@ export function ProjectSidebar({
                 </span>
               </span>
             </div>
+
+            {isSignedIn && cloudSyncEnabled && (
+              <div className="group relative" {...favoriteDropTargetProps}>
+                <button
+                  onClick={() => {
+                    setIsFavoritesExpanded(true)
+                    setIsOpen(true)
+                    requestAnimationFrame(() =>
+                      favoritesSectionRef.current?.scrollIntoView({
+                        block: 'start',
+                      }),
+                    )
+                  }}
+                  className={cn(
+                    'flex h-10 w-10 items-center justify-center rounded-lg transition-colors',
+                    'text-content-secondary hover:bg-surface-chat hover:text-content-primary',
+                    isFavoriteDropTarget &&
+                      (isDarkMode
+                        ? 'border border-white/30 bg-white/10'
+                        : 'border border-gray-400 bg-gray-200/30'),
+                  )}
+                  aria-label="Favorites"
+                >
+                  <TfThumbtackAnimated className="h-5 w-5" aria-hidden="true" />
+                </button>
+                <span className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
+                  Favorites
+                </span>
+              </div>
+            )}
           </div>
-        </div>
+        </SidebarRail>
       )}
 
-      <div
-        inert={!isOpen}
-        className={cn(
-          'fixed z-40 flex h-dvh w-[85vw] flex-col overflow-hidden border-r',
-          isOpen ? 'translate-x-0' : '-translate-x-full',
-          'border-border-subtle bg-surface-sidebar text-content-primary',
-          'transition-all duration-200 ease-in-out',
-        )}
-        style={{
-          maxWidth: `${CONSTANTS.CHAT_SIDEBAR_WIDTH_PX}px`,
-          ...sidebarTintStyle,
-        }}
+      <SidebarPanel
+        as="div"
+        isOpen={isOpen}
+        isMobile={isMobile}
+        style={sidebarTintStyle}
+        onDismiss={() => setIsOpen(false)}
       >
-        {/* Header */}
-        <div className="flex h-16 flex-none items-center justify-between border-b border-border-subtle p-4">
-          <div className="flex items-center gap-3">
-            <Link href="/" title="Home" className="flex items-center">
-              <Logo className="h-6 w-auto" dark={isDarkMode} />
-            </Link>
-            {/* Settings button */}
-            <div className="group relative flex items-center">
-              <button
-                type="button"
-                onClick={onSettingsClick}
-                aria-label="Settings"
-                className="rounded p-1.5 text-content-muted transition-all duration-200 hover:text-content-secondary"
+        {/* Header: the editable project title takes the logo's slot */}
+        <div className="flex h-16 flex-none items-center justify-between gap-2 border-b border-border-subtle px-4 py-3">
+          <div className="flex min-w-0 flex-1 flex-col">
+            {isLoading ? (
+              <div className="space-y-1">
+                <h2 className="truncate font-aeonik text-base font-semibold leading-5 text-content-primary">
+                  {projectName || 'Loading...'}
+                </h2>
+                <Shimmer className="h-3 w-32" />
+              </div>
+            ) : isEditingProjectName && project ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  handleSaveProjectName()
+                }}
+                className="flex items-center gap-2"
               >
-                <Cog6ToothIcon className="h-5 w-5" />
-              </button>
-              <span className="pointer-events-none absolute left-1/2 top-full z-50 mt-1 -translate-x-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
-                Settings
-              </span>
-            </div>
+                <input
+                  type="text"
+                  value={editingProjectName}
+                  onChange={(e) => setEditingProjectName(e.target.value)}
+                  onBlur={handleSaveProjectName}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault()
+                      setEditingProjectName(project.name)
+                      setIsEditingProjectName(false)
+                    }
+                  }}
+                  autoFocus
+                  aria-label="Project name"
+                  className={cn(
+                    'w-full rounded-md border px-2 py-1 font-aeonik text-base font-semibold leading-5',
+                    isDarkMode
+                      ? 'border-border-strong bg-surface-chat text-content-primary'
+                      : 'border-border-subtle bg-white text-content-primary',
+                    'focus:outline-none focus:ring-1 focus:ring-border-strong',
+                  )}
+                />
+              </form>
+            ) : project ? (
+              <>
+                <h2 className="font-aeonik text-base font-semibold leading-5 text-content-primary">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingProjectName(true)}
+                    className="group flex max-w-full items-center gap-2 text-left"
+                    title="Rename project"
+                  >
+                    <span className="truncate">
+                      {isAnimatingName ? (
+                        <TypingAnimation
+                          fromText={animationFromName}
+                          toText={animationToName}
+                          onComplete={handleNameAnimationComplete}
+                        />
+                      ) : (
+                        displayProjectName
+                      )}
+                    </span>
+                    <TfWritingAnimated
+                      className="h-4 w-4 shrink-0 !text-content-muted opacity-0 transition-opacity group-hover:opacity-100"
+                      aria-hidden="true"
+                    />
+                  </button>
+                </h2>
+                {updatedLabel(projectLastActiveAt) && (
+                  <p className="truncate font-aeonik-fono text-xs leading-4 text-content-muted">
+                    {updatedLabel(projectLastActiveAt)}
+                  </p>
+                )}
+              </>
+            ) : null}
           </div>
           {/* Close sidebar button */}
           <div className="group relative flex items-center">
             <button
               type="button"
               onClick={() => setIsOpen(false)}
-              className="rounded p-1.5 text-content-muted transition-all duration-200 hover:bg-surface-chat hover:text-content-secondary"
+              className="rounded-lg p-1.5 text-content-muted transition-colors hover:bg-surface-chat hover:text-content-secondary"
               aria-label="Close sidebar"
+              data-sidebar-close
             >
-              <GoSidebarExpand className="h-5 w-5" />
+              <TfSidebarCloseAnimated
+                className="h-5 w-5 -scale-x-100"
+                aria-hidden="true"
+              />
             </button>
             <span className="pointer-events-none absolute right-full top-1/2 z-50 mr-2 -translate-y-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
               Close sidebar{' '}
@@ -797,11 +863,15 @@ export function ProjectSidebar({
           </div>
         </div>
 
-        {/* Main sidebar content */}
-        <div className="relative flex h-full flex-col overflow-hidden">
-          {/* Project header with exit button and editable title */}
-          <div className="relative z-10 flex-none p-3">
+        {/* Main sidebar content - a single scroll area so tall sections
+            (like the expanded Project Settings panel) can never clip
+            content such as the Save button out of reach. */}
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto">
+          {/* Exit project sits above New chat so leaving the project is the
+              first action in the sidebar. */}
+          <div className="relative z-20 flex flex-none items-center gap-2 px-2 pt-2">
             <button
+              type="button"
               onClick={onExitProject}
               onDragEnter={(e) => {
                 if (e.dataTransfer.types.includes('application/x-chat-id')) {
@@ -810,9 +880,11 @@ export function ProjectSidebar({
                   if (exitHoverTimerRef.current) {
                     clearTimeout(exitHoverTimerRef.current)
                   }
-                  exitHoverTimerRef.current = setTimeout(() => {
-                    onExitProjectWhileDragging?.()
-                  }, 400)
+                  if (draggingChatSource !== 'favorites') {
+                    exitHoverTimerRef.current = setTimeout(() => {
+                      onExitProjectWhileDragging?.()
+                    }, 400)
+                  }
                 }
               }}
               onDragOver={(e) => {
@@ -835,90 +907,29 @@ export function ProjectSidebar({
                   clearTimeout(exitHoverTimerRef.current)
                   exitHoverTimerRef.current = null
                 }
+                const chatId = e.dataTransfer.getData('application/x-chat-id')
+                if (chatId) {
+                  consumeFavoriteDrop({
+                    source: draggingChatSource,
+                    chatId,
+                    pinnedChatIds,
+                    onRemoveFavorite,
+                  })
+                }
+                clearDragState()
               }}
               className={cn(
-                'flex w-full items-center gap-2 rounded-lg p-2 text-sm transition-colors',
-                isExitButtonDragHover
-                  ? isDarkMode
-                    ? 'border border-white/30 bg-white/10'
-                    : 'border border-gray-400 bg-gray-200/30'
-                  : isDarkMode
-                    ? 'text-content-secondary hover:bg-surface-chat'
-                    : 'text-content-secondary hover:bg-surface-sidebar',
+                'inline-flex items-center gap-2 rounded-lg bg-tinfoil-oak px-3 py-1.5 text-sm text-brand-dark transition-colors hover:bg-tinfoil-oak-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong focus-visible:ring-offset-2 focus-visible:ring-offset-surface-sidebar',
+                isExitButtonDragHover &&
+                  'bg-tinfoil-oak-darker ring-2 ring-tinfoil-oak-soft',
               )}
             >
-              <ArrowLeftIcon className="h-4 w-4" />
+              <TfArrowLeftAnimated className="h-4 w-4" aria-hidden="true" />
               <span className="font-aeonik font-medium">Exit Project</span>
             </button>
-            <div className="mt-2 px-2">
-              {isLoading ? (
-                <div className="space-y-2">
-                  <h2 className="truncate font-aeonik text-lg font-semibold text-content-primary">
-                    {projectName || 'Loading...'}
-                  </h2>
-                  <Shimmer className="h-3 w-32" />
-                </div>
-              ) : isEditingProjectName && project ? (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    handleSaveProjectName()
-                  }}
-                  className="flex items-center gap-2"
-                >
-                  <input
-                    type="text"
-                    value={editingProjectName}
-                    onChange={(e) => setEditingProjectName(e.target.value)}
-                    onBlur={handleSaveProjectName}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
-                        setEditingProjectName(project.name)
-                        setIsEditingProjectName(false)
-                      }
-                    }}
-                    autoFocus
-                    className={cn(
-                      'w-full rounded-md border px-2 py-1 font-aeonik text-lg font-semibold',
-                      isDarkMode
-                        ? 'border-border-strong bg-surface-chat text-content-primary'
-                        : 'border-border-subtle bg-white text-content-primary',
-                      'focus:outline-none focus:ring-1 focus:ring-border-strong',
-                    )}
-                  />
-                </form>
-              ) : project ? (
-                <>
-                  <h2 className="font-aeonik text-lg font-semibold text-content-primary">
-                    <button
-                      type="button"
-                      onClick={() => setIsEditingProjectName(true)}
-                      className="group flex max-w-full items-center gap-2 text-left"
-                    >
-                      <span className="truncate">
-                        {isAnimatingName ? (
-                          <TypingAnimation
-                            fromText={animationFromName}
-                            toText={animationToName}
-                            onComplete={handleNameAnimationComplete}
-                          />
-                        ) : (
-                          displayProjectName
-                        )}
-                      </span>
-                      <PencilSquareIcon className="h-4 w-4 shrink-0 text-content-muted opacity-0 transition-opacity group-hover:opacity-100" />
-                    </button>
-                  </h2>
-                  <p className="mt-0.5 font-aeonik-fono text-xs text-content-muted">
-                    Updated {formatRelativeTime(new Date(project.updatedAt))}
-                  </p>
-                </>
-              ) : null}
-            </div>
           </div>
 
-          {/* New Chat button */}
-          <div className="relative z-10 mt-3 flex-none px-2 py-2">
+          <div className="relative z-20 flex flex-none items-center gap-2 px-2 py-2">
             <Link
               href={newChatHref}
               aria-current={!currentChatId ? 'page' : undefined}
@@ -929,49 +940,159 @@ export function ProjectSidebar({
                 handleNewChat()
               }}
               className={cn(
-                'flex w-full items-center justify-between rounded-lg border px-2 py-2 text-sm transition-colors',
+                'flex min-w-0 flex-1 items-center justify-between rounded-lg border px-2 py-2 text-sm transition-all duration-200',
                 !currentChatId
-                  ? 'cursor-default border-transparent bg-transparent text-content-muted'
-                  : isDarkMode
-                    ? 'border-border-strong bg-surface-chat text-content-primary hover:bg-surface-chat/80'
-                    : 'border-border-subtle bg-white text-content-primary hover:bg-gray-50',
+                  ? 'cursor-default border-border-subtle bg-surface-chat text-content-muted'
+                  : 'border-transparent text-content-secondary hover:border-border-subtle hover:bg-surface-chat hover:text-content-primary',
               )}
             >
               <span className="flex items-center gap-2">
-                <PiNotePencilLight className="h-4 w-4" />
+                <TfWriting2Animated className="h-4 w-4" aria-hidden="true" />
                 <span className="font-aeonik font-medium">New chat</span>
               </span>
-              <span className="text-xs text-content-muted">
+              <span className="hidden text-xs text-content-muted pointer-fine:inline">
                 {modKey}
                 {isMac ? '⇧' : 'Shift+'}O
               </span>
             </Link>
           </div>
 
+          {isSignedIn && cloudSyncEnabled && (
+            <section
+              ref={favoritesSectionRef}
+              {...favoriteDropTargetProps}
+              className={cn(
+                'relative z-10 mt-2 flex-none transition-colors',
+                isFavoriteDropTarget &&
+                  (isDarkMode ? 'bg-white/10' : 'bg-gray-200/50'),
+              )}
+            >
+              <button
+                type="button"
+                aria-expanded={isFavoritesExpanded}
+                aria-controls={FAVORITES_PANEL_ID}
+                onClick={() => setIsFavoritesExpanded((expanded) => !expanded)}
+                className={cn(
+                  SECTION_HEADER_CLASS_NAME,
+                  isFavoritesExpanded
+                    ? 'border-border-subtle'
+                    : 'border-transparent',
+                  isFavoriteDropTarget &&
+                    (isDarkMode
+                      ? 'border-white/30 bg-white/10'
+                      : 'border-gray-400 bg-gray-200/50'),
+                )}
+              >
+                <span className="flex items-center gap-2">
+                  <TfThumbtackAnimated className="h-4 w-4" aria-hidden="true" />
+                  <span
+                    role="heading"
+                    aria-level={2}
+                    className="font-aeonik font-medium"
+                  >
+                    Favorites
+                  </span>
+                </span>
+                {isFavoritesExpanded ? (
+                  <TfChevronDownAnimated
+                    className="h-4 w-4"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <TfChevronRightAnimated
+                    className="h-4 w-4"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+              <AnimatePresence initial={false}>
+                {isFavoritesExpanded && (
+                  <motion.div
+                    id={FAVORITES_PANEL_ID}
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.2, ease: 'easeInOut' }}
+                    className={cn(
+                      '-mt-3 overflow-hidden rounded-t-lg pt-3',
+                      expandedPanelClass,
+                    )}
+                  >
+                    {resolvedFavoriteChats.length > 0 ? (
+                      <ChatList
+                        chats={resolvedFavoriteChats}
+                        currentChatId={currentChatId}
+                        isDarkMode={isDarkMode}
+                        pixelateSidebarChatTitles={pixelateSidebarChatTitles}
+                        getChatHref={(chat) =>
+                          getChatPath(chat.id, {
+                            isLocalOnly: chat.isLocalOnly,
+                            projectId: chat.projectId,
+                          })
+                        }
+                        onSelectChat={(chatId) => {
+                          const favorite = resolvedFavoriteChats.find(
+                            (chat) => chat.id === chatId,
+                          )
+                          if (favorite) {
+                            void onOpenFavorite?.(favorite)
+                            if (isMobile) setIsOpen(false)
+                          }
+                        }}
+                        onUpdateTitle={updateChatTitle}
+                        onDeleteChat={handleDeleteChat}
+                        isDraggable={Boolean(onRemoveFavorite)}
+                        onDragStart={(chatId) =>
+                          setDraggingChat(chatId, null, 'favorites')
+                        }
+                        onDragEnd={clearDragState}
+                        pinnedChatIds={pinnedChatIds}
+                        showPinnedIndicators={false}
+                        onTogglePin={onToggleFavorite}
+                      />
+                    ) : (
+                      <p className="px-4 pb-3 font-aeonik-fono text-xs text-content-muted">
+                        Pin chats for quick access.
+                      </p>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </section>
+          )}
+
           {/* Project Settings Dropdown */}
-          <div className="relative z-10 flex-none border-y border-border-subtle">
+          <div className="relative z-10 mt-2 flex-none">
             <button
+              type="button"
+              aria-expanded={settingsExpanded && !isLoading}
               onClick={() =>
                 !isLoading && setSettingsExpanded(!settingsExpanded)
               }
               disabled={isLoading}
               className={cn(
-                'flex w-full items-center justify-between px-4 py-3 text-sm transition-colors',
+                SECTION_HEADER_CLASS_NAME,
+                settingsExpanded && !isLoading
+                  ? 'border-border-subtle'
+                  : 'border-transparent',
                 isLoading
                   ? 'cursor-default opacity-50'
                   : 'text-content-secondary hover:text-content-primary',
               )}
             >
               <span className="flex items-center gap-2">
-                <Cog6ToothIcon className="h-4 w-4" />
+                <TfSetting className="h-4 w-4" aria-hidden="true" />
                 <span className="font-aeonik font-medium">
                   Project Settings
                 </span>
               </span>
               {settingsExpanded && !isLoading ? (
-                <ChevronUpIcon className="h-4 w-4" />
+                <TfChevronDownAnimated className="h-4 w-4" aria-hidden="true" />
               ) : (
-                <ChevronDownIcon className="h-4 w-4" />
+                <TfChevronRightAnimated
+                  className="h-4 w-4"
+                  aria-hidden="true"
+                />
               )}
             </button>
 
@@ -982,9 +1103,12 @@ export function ProjectSidebar({
                   animate={{ height: 'auto', opacity: 1 }}
                   exit={{ height: 0, opacity: 0 }}
                   transition={{ duration: 0.2, ease: 'easeInOut' }}
-                  className="overflow-hidden"
+                  className={cn(
+                    '-mt-3 overflow-hidden rounded-t-lg pt-3',
+                    expandedPanelClass,
+                  )}
                 >
-                  <div className={cn('px-4 py-4', expandedPanelClass)}>
+                  <div className="px-4 py-4">
                     <div className="space-y-3">
                       {/* Description */}
                       <div className="space-y-2">
@@ -1056,7 +1180,10 @@ export function ProjectSidebar({
                                 style={{ backgroundColor: projectColor.hex }}
                               >
                                 {isSelected && (
-                                  <CheckIcon className="h-4 w-4 text-black/70" />
+                                  <TfBoxCheckmark
+                                    className="h-4 w-4 text-black/70"
+                                    aria-hidden="true"
+                                  />
                                 )}
                               </button>
                             )
@@ -1073,7 +1200,10 @@ export function ProjectSidebar({
                                 'ring-2 ring-content-primary ring-offset-2 ring-offset-surface-sidebar',
                             )}
                           >
-                            <NoSymbolIcon className="h-4 w-4" />
+                            <NoSymbolIcon
+                              className="h-4 w-4"
+                              aria-hidden="true"
+                            />
                           </button>
                         </div>
                       </div>
@@ -1085,7 +1215,7 @@ export function ProjectSidebar({
                           disabled={isSaving}
                           className={cn(
                             'w-full rounded-lg px-3 py-2 font-aeonik text-sm font-medium transition-colors',
-                            'bg-emerald-600 text-white hover:bg-emerald-700',
+                            'bg-tinfoil-oak text-brand-dark hover:bg-tinfoil-oak-hover',
                             isSaving && 'cursor-not-allowed opacity-50',
                           )}
                         >
@@ -1103,12 +1233,12 @@ export function ProjectSidebar({
                         >
                           <span>Danger Zone</span>
                           {dangerZoneExpanded ? (
-                            <ChevronUpIcon
+                            <TfChevronUpAnimated
                               className="h-4 w-4"
                               aria-hidden="true"
                             />
                           ) : (
-                            <ChevronDownIcon
+                            <TfChevronDownAnimated
                               className="h-4 w-4"
                               aria-hidden="true"
                             />
@@ -1152,29 +1282,37 @@ export function ProjectSidebar({
           </div>
 
           {/* Documents Section */}
-          <div className="relative z-10 flex-none border-b border-border-subtle">
+          <div className="relative z-10 mt-2 flex-none">
             <button
+              type="button"
+              aria-expanded={documentsExpanded && !isLoading}
               onClick={() =>
                 !isLoading && setDocumentsExpanded(!documentsExpanded)
               }
               disabled={isLoading}
               className={cn(
-                'flex w-full items-center justify-between px-4 py-3 text-sm transition-colors',
+                SECTION_HEADER_CLASS_NAME,
+                documentsExpanded && !isLoading
+                  ? 'border-border-subtle'
+                  : 'border-transparent',
                 isLoading
                   ? 'cursor-default opacity-50'
                   : 'text-content-secondary hover:text-content-primary',
               )}
             >
               <span className="flex items-center gap-2">
-                <DocumentIcon className="h-4 w-4" />
+                <TfDocument className="h-4 w-4" aria-hidden="true" />
                 <span className="font-aeonik font-medium">
                   Documents {isLoading ? '' : `(${projectDocuments.length})`}
                 </span>
               </span>
               {documentsExpanded && !isLoading ? (
-                <ChevronUpIcon className="h-4 w-4" />
+                <TfChevronDownAnimated className="h-4 w-4" aria-hidden="true" />
               ) : (
-                <ChevronDownIcon className="h-4 w-4" />
+                <TfChevronRightAnimated
+                  className="h-4 w-4"
+                  aria-hidden="true"
+                />
               )}
             </button>
             <input
@@ -1184,7 +1322,15 @@ export function ProjectSidebar({
               className="hidden"
               onChange={handleFileUpload}
               disabled={contextLoading}
-              accept=".pdf,.docx,.xlsx,.pptx,.md,.html,.xhtml,.csv,.png,.jpg,.jpeg,.tiff,.bmp,.webp,.txt"
+              accept={acceptOf(session?.composer.projectDocuments)}
+            />
+            <input
+              ref={replacementInputRef}
+              type="file"
+              className="hidden"
+              onChange={handleReplacementPicked}
+              disabled={contextLoading}
+              accept={acceptOf(session?.composer.projectDocuments)}
             />
 
             <AnimatePresence initial={false}>
@@ -1194,17 +1340,16 @@ export function ProjectSidebar({
                   animate={{ height: 'auto', opacity: 1 }}
                   exit={{ height: 0, opacity: 0 }}
                   transition={{ duration: 0.2, ease: 'easeInOut' }}
-                  className="overflow-hidden"
+                  className={cn(
+                    '-mt-3 overflow-hidden rounded-t-lg pt-3',
+                    expandedPanelClass,
+                  )}
                 >
-                  <div
-                    className={cn(
-                      'max-h-64 overflow-y-auto px-2 py-2',
-                      expandedPanelClass,
-                    )}
-                  >
+                  <div className="px-2 py-3">
                     {/* Drag and drop zone - at top */}
                     <button
                       type="button"
+                      aria-label="Upload documents"
                       onClick={() =>
                         !contextLoading && fileInputRef.current?.click()
                       }
@@ -1219,11 +1364,11 @@ export function ProjectSidebar({
                           ? 'mb-2 py-3'
                           : 'py-6',
                         isDarkMode
-                          ? 'border-border-strong hover:border-emerald-500/50 hover:bg-surface-chat'
-                          : 'border-border-subtle hover:border-emerald-500/50 hover:bg-surface-sidebar',
+                          ? 'border-border-strong hover:border-brand-accent-light/50 hover:bg-surface-chat'
+                          : 'border-border-subtle hover:border-brand-accent-dark/50 hover:bg-surface-sidebar',
                       )}
                     >
-                      <DocumentPlusIcon
+                      <TfDocumentPlus
                         className={cn(
                           'h-5 w-5',
                           projectDocuments.length === 0 &&
@@ -1233,6 +1378,7 @@ export function ProjectSidebar({
                             ? 'text-content-muted'
                             : 'text-content-muted',
                         )}
+                        aria-hidden="true"
                       />
                       {projectDocuments.length === 0 &&
                         contextUploadingFiles.length === 0 && (
@@ -1262,13 +1408,10 @@ export function ProjectSidebar({
                                 : 'bg-surface-sidebar',
                             )}
                           >
-                            <PiSpinnerThin
-                              className={cn(
-                                'h-4 w-4 flex-shrink-0 animate-spin',
-                                isDarkMode
-                                  ? 'text-emerald-400'
-                                  : 'text-emerald-600',
-                              )}
+                            <FilePreview
+                              filename={file.name}
+                              size="sm"
+                              isBusy
                             />
                             <div className="min-w-0 flex-1">
                               <div className="truncate font-aeonik-fono text-xs text-content-primary">
@@ -1291,28 +1434,56 @@ export function ProjectSidebar({
                                 : 'bg-surface-sidebar',
                             )}
                           >
-                            {getFileIcon(
-                              doc.filename,
-                              cn(
-                                'h-4 w-4 flex-shrink-0',
-                                isDarkMode
-                                  ? 'text-emerald-400'
-                                  : 'text-emerald-600',
-                              ),
-                            )}
+                            <FilePreview
+                              filename={doc.filename}
+                              imageSrc={imageDataUrl(
+                                doc.thumbnailBase64,
+                                'image/jpeg',
+                              )}
+                              textContent={doc.content}
+                              size="sm"
+                            />
                             <div className="min-w-0 flex-1">
                               <div className="truncate font-aeonik-fono text-xs text-content-primary">
                                 {doc.filename}
                               </div>
                               <div className="font-aeonik-fono text-[10px] text-content-muted">
-                                {formatFileSize(doc.sizeBytes)}
+                                {!doc.content?.trim()
+                                  ? 'No readable content'
+                                  : formatFileSize(doc.sizeBytes)}
                               </div>
                             </div>
                             <button
                               type="button"
+                              onClick={() => handleDownloadDocument(doc)}
+                              disabled={!doc.hasFile && !doc.content}
+                              aria-label={`Download ${doc.filename || 'unavailable document'}`}
+                              className={DOCUMENT_ACTION_CLASS_NAME}
+                            >
+                              <TfDownload
+                                className="h-3 w-3"
+                                aria-hidden="true"
+                              />
+                            </button>
+                            {session?.features.documentVersions && (
+                              <button
+                                type="button"
+                                onClick={() => handleReplaceDocument(doc.id)}
+                                disabled={contextLoading}
+                                aria-label={`Replace ${doc.filename || 'unavailable document'}`}
+                                className={DOCUMENT_ACTION_CLASS_NAME}
+                              >
+                                <TfRefreshTwoArrows
+                                  className="h-3 w-3"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            )}
+                            <button
+                              type="button"
                               onClick={() => handleRemoveDocument(doc.id)}
                               disabled={contextLoading}
-                              aria-label={`Remove ${doc.filename}`}
+                              aria-label={`Remove ${doc.filename || 'unavailable document'}`}
                               className={cn(
                                 'rounded p-0.5 transition-colors',
                                 isDarkMode
@@ -1322,7 +1493,7 @@ export function ProjectSidebar({
                                   'cursor-not-allowed opacity-50',
                               )}
                             >
-                              <TrashIcon className="h-3 w-3" />
+                              <TfTrash className="h-3 w-3" aria-hidden="true" />
                             </button>
                           </div>
                         ))}
@@ -1334,119 +1505,220 @@ export function ProjectSidebar({
             </AnimatePresence>
           </div>
 
+          {/* Artifacts Section */}
+          {session?.features.artifacts && cloudSyncEnabled && keyReady && (
+            <div className="relative z-10 mt-2 flex-none">
+              <button
+                type="button"
+                aria-expanded={artifactsExpanded && !isLoading}
+                onClick={() =>
+                  !isLoading && setArtifactsExpanded(!artifactsExpanded)
+                }
+                disabled={isLoading}
+                className={cn(
+                  SECTION_HEADER_CLASS_NAME,
+                  artifactsExpanded && !isLoading
+                    ? 'border-border-subtle'
+                    : 'border-transparent',
+                  isLoading
+                    ? 'cursor-default opacity-50'
+                    : 'text-content-secondary hover:text-content-primary',
+                )}
+              >
+                <span className="flex items-center gap-2">
+                  <TfDocumentWithCode className="h-4 w-4" aria-hidden="true" />
+                  <span className="font-aeonik font-medium">Artifacts</span>
+                </span>
+                {artifactsExpanded && !isLoading ? (
+                  <TfChevronDownAnimated
+                    className="h-4 w-4"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <TfChevronRightAnimated
+                    className="h-4 w-4"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+
+              <AnimatePresence initial={false}>
+                {artifactsExpanded && !isLoading && project && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.2, ease: 'easeInOut' }}
+                    className={cn(
+                      '-mt-3 overflow-hidden rounded-t-lg pt-3',
+                      expandedPanelClass,
+                    )}
+                  >
+                    <div className="px-2 py-3">
+                      <ArtifactList
+                        key={project.id}
+                        projectId={project.id}
+                        onOpenChat={handleChatSelect}
+                      />
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          )}
+
           {/* Chat History Header */}
-          <div className="relative z-10 flex-none border-b border-border-subtle px-3 py-2 sm:px-4 sm:py-3">
-            <h3 className="truncate font-aeonik-fono text-sm font-medium text-content-primary">
-              Project Chats
-            </h3>
-            <p className="font-aeonik-fono text-xs text-content-muted">
-              Chats in this project share context and documents.
-            </p>
-          </div>
+          <section className="relative z-10 mt-2 flex min-h-48 flex-1 flex-col">
+            <div className="relative z-10 mx-2 flex-none rounded-lg border border-border-subtle bg-surface-sidebar px-4 py-3">
+              <h3 className="flex items-center gap-2 font-aeonik text-sm font-medium text-content-primary">
+                <TfChat2Animated className="h-4 w-4" aria-hidden="true" />
+                <span>Project Chats</span>
+              </h3>
+              {chatOrderOffered && (
+                <ChatOrderMenu
+                  order={chatOrder}
+                  className="absolute right-2 top-1/2 -translate-y-1/2"
+                />
+              )}
+            </div>
+            <div
+              className={cn(
+                'relative z-0 -mt-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-t-lg pt-3',
+                expandedPanelClass,
+              )}
+            >
+              <p className="flex-none border-b border-border-subtle px-4 py-3 font-aeonik-fono text-xs text-content-muted">
+                Chats in this project share context and documents.
+              </p>
 
-          {/* Scrollable Chat List */}
-          <div
-            onDragOver={(e) => {
-              if (e.dataTransfer.types.includes('application/x-chat-id')) {
-                e.preventDefault()
-                e.dataTransfer.dropEffect = 'move'
-                setIsDropTargetChatList(true)
-              }
-            }}
-            onDragEnter={(e) => {
-              if (e.dataTransfer.types.includes('application/x-chat-id')) {
-                e.preventDefault()
-                setIsDropTargetChatList(true)
-              }
-            }}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                setIsDropTargetChatList(false)
-              }
-            }}
-            onDrop={async (e) => {
-              e.preventDefault()
-              setIsDropTargetChatList(false)
-              const chatId = e.dataTransfer.getData('application/x-chat-id')
-              if (chatId && onAddChatToProject) {
-                await onAddChatToProject(chatId)
-              }
-              clearDragState()
-            }}
-            className={cn(
-              'relative z-10 flex-1 overflow-y-auto',
-              isDropTargetChatList &&
-                (isDarkMode
-                  ? 'border border-white/30 bg-white/10'
-                  : 'border border-gray-400 bg-gray-200/30'),
-            )}
-          >
-            <ChatList
-              chats={chatsWithBlank}
-              currentChatId={currentChatId}
-              currentChatIsBlank={!currentChatId}
-              isDarkMode={isDarkMode}
-              pixelateSidebarChatTitles={pixelateSidebarChatTitles}
-              isLoading={isLoading}
-              enableTitleAnimation={true}
-              animatedDeleteConfirmation={false}
-              isDraggable={!!onRemoveChatFromProject}
-              showMoveToProject={!!onMoveChatToProject && projects.length > 0}
-              projects={projects.filter((p) => p.id !== project?.id)}
-              getChatHref={(chat) =>
-                chat.isBlankChat
-                  ? newChatHref
-                  : resolvedProjectId
-                    ? getChatPath(chat.id, { projectId: resolvedProjectId })
-                    : undefined
-              }
-              onSelectChat={(chatId) => {
-                if (chatId.startsWith('blank-') || chatId === '') {
-                  handleNewChat()
-                } else {
-                  handleChatSelect(chatId)
-                }
-              }}
-              onUpdateTitle={updateChatTitle}
-              onDeleteChat={handleDeleteChat}
-              onDragStart={(chatId) =>
-                setDraggingChat(chatId, project?.id ?? null)
-              }
-              onDragEnd={() => clearDragState()}
-              onMoveToProject={onMoveChatToProject}
-              onRemoveFromProject={onRemoveChatFromProject}
-            />
-          </div>
-
-          {/* Terms and privacy policy */}
-          <div className="relative z-10 flex h-[56px] flex-none items-center justify-center border-t border-border-subtle p-3">
-            <p className="text-center text-xs leading-relaxed text-content-secondary">
-              By using this service, you agree to Tinfoil&apos;s{' '}
-              <Link
-                href="https://tinfoil.sh/terms"
-                className={
-                  isDarkMode
-                    ? 'text-white underline hover:text-content-secondary'
-                    : 'text-brand-accent-dark underline hover:text-brand-accent-dark/80'
-                }
+              {/* Scrollable Chat List */}
+              <div
+                onDragOver={(e) => {
+                  if (e.dataTransfer.types.includes('application/x-chat-id')) {
+                    e.preventDefault()
+                    e.dataTransfer.dropEffect = 'move'
+                    setIsDropTargetChatList(true)
+                  }
+                }}
+                onDragEnter={(e) => {
+                  if (e.dataTransfer.types.includes('application/x-chat-id')) {
+                    e.preventDefault()
+                    setIsDropTargetChatList(true)
+                  }
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setIsDropTargetChatList(false)
+                  }
+                }}
+                onDrop={async (e) => {
+                  e.preventDefault()
+                  setIsDropTargetChatList(false)
+                  const chatId = e.dataTransfer.getData('application/x-chat-id')
+                  const favoriteDropConsumed = chatId
+                    ? consumeFavoriteDrop({
+                        source: draggingChatSource,
+                        chatId,
+                        pinnedChatIds,
+                        onRemoveFavorite,
+                      })
+                    : false
+                  if (!favoriteDropConsumed && chatId && onAddChatToProject) {
+                    await onAddChatToProject(chatId)
+                  }
+                  clearDragState()
+                }}
+                className={cn(
+                  'relative z-10 min-h-0 flex-1 overflow-y-auto overscroll-contain',
+                  isDropTargetChatList &&
+                    (isDarkMode
+                      ? 'border border-white/30 bg-white/10'
+                      : 'border border-gray-400 bg-gray-200/30'),
+                )}
               >
-                Terms of Service
-              </Link>{' '}
-              and{' '}
-              <Link
-                href="https://tinfoil.sh/privacy"
-                className={
-                  isDarkMode
-                    ? 'text-white underline hover:text-content-secondary'
-                    : 'text-brand-accent-dark underline hover:text-brand-accent-dark/80'
-                }
-              >
-                Privacy Policy
-              </Link>
-            </p>
-          </div>
+                <ChatList
+                  chats={projectChats}
+                  currentChatId={currentChatId}
+                  currentChatIsBlank={!currentChatId}
+                  isDarkMode={isDarkMode}
+                  pixelateSidebarChatTitles={pixelateSidebarChatTitles}
+                  isLoading={
+                    (isLoading || isLoadingChats) && projectChats.length === 0
+                  }
+                  error={chatListError}
+                  onRetry={onRetryChats}
+                  emptyState={
+                    <p className="text-sm text-content-muted">
+                      No chats in this project yet.
+                    </p>
+                  }
+                  enableTitleAnimation={true}
+                  animatedDeleteConfirmation={false}
+                  isDraggable={!!onRemoveChatFromProject}
+                  showMoveToProject={
+                    !!onMoveChatToProject && projects.length > 0
+                  }
+                  projects={projects.filter((p) => p.id !== project?.id)}
+                  getChatHref={(chat) =>
+                    chat.isBlankChat
+                      ? newChatHref
+                      : resolvedProjectId
+                        ? getChatPath(chat.id, { projectId: resolvedProjectId })
+                        : undefined
+                  }
+                  onSelectChat={(chatId) => {
+                    if (chatId.startsWith('blank-') || chatId === '') {
+                      handleNewChat()
+                    } else {
+                      handleChatSelect(chatId)
+                    }
+                  }}
+                  onUpdateTitle={updateChatTitle}
+                  onDeleteChat={handleDeleteChat}
+                  onDragStart={(chatId) =>
+                    setDraggingChat(chatId, project?.id ?? null)
+                  }
+                  onDragEnd={() => clearDragState()}
+                  onMoveToProject={onMoveChatToProject}
+                  onRemoveFromProject={onRemoveChatFromProject}
+                  pinnedChatIds={pinnedChatIds}
+                  onTogglePin={onToggleFavorite}
+                />
+                {hasMore && (
+                  <button
+                    type="button"
+                    disabled={loadingMore}
+                    className="w-full px-4 py-3 text-xs text-content-secondary hover:text-content-primary disabled:opacity-50"
+                    onClick={() => {
+                      setLoadingMore(true)
+                      void onLoadMore?.()
+                        .catch((error) => {
+                          logError('Failed to load project chats', error)
+                        })
+                        .finally(() => setLoadingMore(false))
+                    }}
+                  >
+                    {loadingMore ? 'Loading…' : 'Load older chats'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
         </div>
-      </div>
+
+        {/* Account menu: settings, sync, help. Pinned below the scroll area. */}
+        <div className="relative z-10 flex-none border-t border-border-subtle p-2">
+          <SidebarAccountMenu
+            isSidebarOpen={isOpen}
+            isSignedIn={Boolean(isSignedIn)}
+            isPremium={Boolean(isPremium)}
+            isDarkMode={isDarkMode}
+            syncNeedsAttention={keyLocked}
+            onOpenSettings={(tab) => onSettingsClick?.(tab)}
+            onReportBug={() => onReportBugClick?.()}
+          />
+        </div>
+      </SidebarPanel>
 
       {/* Mobile overlay */}
       {isOpen && (
@@ -1457,4 +1729,4 @@ export function ProjectSidebar({
       )}
     </>
   )
-}
+})

@@ -1,7 +1,9 @@
+import { TfKey, TfServer1 } from '@tinfoilsh/tinfoil-icons'
+import {
+  TfLockLockedAnimated,
+  TfShieldCheckAnimated,
+} from '@tinfoilsh/tinfoil-icons/animated'
 import { memo, useLayoutEffect, useRef, useState } from 'react'
-import { BiSolidLock } from 'react-icons/bi'
-import { HiOutlineServer } from 'react-icons/hi'
-import { HiOutlineKey, HiShieldCheck } from 'react-icons/hi2'
 
 const ARROW_COLOR = 'hsl(var(--content-muted) / 0.7)'
 
@@ -78,15 +80,6 @@ export const DataFlowDiagram = memo(function DataFlowDiagram() {
         visibility: scale !== null ? 'visible' : 'hidden',
       }}
     >
-      <style>{`
-        @keyframes df-dash {
-          to { stroke-dashoffset: -18; }
-        }
-        .df-animated-arrow {
-          animation: df-dash 2.4s linear infinite;
-        }
-      `}</style>
-
       <div
         className="absolute left-0 top-0 origin-top-left"
         style={{
@@ -142,7 +135,7 @@ export const DataFlowDiagram = memo(function DataFlowDiagram() {
           style={{ left: 'calc(50% - 30px)', transform: 'translateX(-50%)' }}
         >
           <div className="flex items-center gap-1.5 whitespace-nowrap rounded border border-brand-accent-light/40 bg-brand-accent-light/10 px-3 py-1.5 text-base font-medium text-brand-accent-dark dark:border-brand-accent-light/30 dark:bg-brand-accent-light/10 dark:text-brand-accent-light">
-            <HiShieldCheck className="h-4 w-4" />
+            <TfShieldCheckAnimated className="h-4 w-4" aria-hidden="true" />
             <span>Attestation Proof</span>
           </div>
         </div>
@@ -158,7 +151,10 @@ export const DataFlowDiagram = memo(function DataFlowDiagram() {
           }}
         >
           <div className="flex items-center gap-2 whitespace-nowrap">
-            <HiOutlineServer className="h-4 w-4 shrink-0 text-content-muted" />
+            <TfServer1
+              className="h-4 w-4 shrink-0 !text-content-muted"
+              aria-hidden="true"
+            />
             <span className="text-base font-medium text-content-primary">
               Tinfoil Server
             </span>
@@ -181,7 +177,10 @@ export const DataFlowDiagram = memo(function DataFlowDiagram() {
           }}
         >
           <div className="flex items-center gap-2 whitespace-nowrap">
-            <BiSolidLock className="h-3.5 w-3.5 shrink-0 text-brand-accent-dark dark:text-brand-accent-light" />
+            <TfLockLockedAnimated
+              className="h-3.5 w-3.5 shrink-0 !text-brand-accent-dark dark:!text-brand-accent-light"
+              aria-hidden="true"
+            />
             <span className="text-base font-medium text-content-primary">
               Secure Enclave
             </span>
@@ -197,7 +196,10 @@ export const DataFlowDiagram = memo(function DataFlowDiagram() {
           style={{ left: 0, top: 190, width: 195 }}
         >
           <div className="flex items-center gap-2 whitespace-nowrap">
-            <HiOutlineKey className="h-4 w-4 shrink-0 text-content-muted" />
+            <TfKey
+              className="h-4 w-4 shrink-0 !text-content-muted"
+              aria-hidden="true"
+            />
             <span className="text-base font-medium text-content-primary">
               Tinfoil Chat App
             </span>

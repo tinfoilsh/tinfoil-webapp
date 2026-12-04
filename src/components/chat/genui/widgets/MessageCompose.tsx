@@ -1,8 +1,9 @@
 import { Card } from '@/components/ui/card'
-import { Copy, Send } from 'lucide-react'
+import { TfCopyAnimated } from '@tinfoilsh/tinfoil-icons/animated'
+import { Send } from 'lucide-react'
 import { useCallback, useState } from 'react'
-import { z } from 'zod'
 import { defineGenUIWidget } from '../types'
+import type { RenderMessageComposeArgs as Props } from '../widget-args'
 
 const COPIED_FEEDBACK_DURATION_MS = 2000
 
@@ -29,34 +30,7 @@ function useCopyToClipboard(): {
   return { copied, copy }
 }
 
-const variantSchema = z.object({
-  label: z
-    .string()
-    .describe('Short variant label, e.g. "Formal", "Concise", "Apologetic"'),
-  subject: z.string().optional(),
-  body: z.string(),
-})
-
-const schema = z.object({
-  channel: z
-    .enum(['email', 'message'])
-    .optional()
-    .describe('email (shows subject + "Open in Mail") or message (body only)'),
-  to: z.string().optional().describe('Recipient — used for mailto:'),
-  title: z
-    .string()
-    .optional()
-    .describe('Card title, e.g. "Draft reply to Alice"'),
-  variants: z
-    .array(variantSchema)
-    .min(1)
-    .describe(
-      'One or more message drafts to offer. First variant is selected by default.',
-    ),
-})
-
-type Variant = z.infer<typeof variantSchema>
-type Props = z.infer<typeof schema>
+type Variant = Props['variants'][number]
 
 function buildMailto(to: string | undefined, v: Variant): string {
   // RFC 6068: the mailto query string must use percent-encoding (`%20` for
@@ -134,7 +108,7 @@ function EmailComposeCard({ to, title, variants }: Props) {
             className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-content-muted transition-colors hover:bg-surface-card hover:text-content-primary"
             aria-label="Copy body"
           >
-            <Copy className="h-3.5 w-3.5" />
+            <TfCopyAnimated className="h-3.5 w-3.5" />
             {copied ? 'Copied' : 'Copy'}
           </button>
           <a
@@ -229,7 +203,7 @@ function MessageOnlyCard({ title, variants }: Props) {
             onClick={copyBody}
             className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-chat-background px-3 py-1.5 text-sm text-content-primary transition-colors hover:border-content-primary/40"
           >
-            <Copy className="h-4 w-4" />
+            <TfCopyAnimated className="h-4 w-4" />
             {copied ? 'Copied' : 'Copy'}
           </button>
         </div>
@@ -247,10 +221,5 @@ function MessageComposeCard(props: Props) {
 
 export const widget = defineGenUIWidget({
   name: 'render_message_compose',
-  description:
-    'Draft a message or email with one or more tone variants. Includes Copy and (for email) Open in Mail. Use when proposing a reply, message, or email draft to send.',
-  schema,
-  promptHint:
-    'a draft message or email with optional tone variants and Copy / Open in Mail',
   render: (args) => <MessageComposeCard {...args} />,
 })

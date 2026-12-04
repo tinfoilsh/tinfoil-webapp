@@ -8,45 +8,40 @@ import {
   SETTINGS_PASSKEY_RECOVERY_DISMISSED,
   SETTINGS_PASSKEY_SETUP_WARNING_DISMISSED,
 } from '@/constants/storage-keys'
-import type { CloudKeyAuthorizationMode } from '@/services/cloud/cloud-key-authorization'
+import { encryptionService } from '@/services/encryption/encryption-service'
+import { keyCurrent as enclaveKeyCurrent } from '@/services/harness/keys'
+import type { CloudKeyAuthorizationMode } from '@/services/keys/cloud-key-authorization'
 import {
   authorizeCurrentPrimaryKeyOrThrow,
   getCurrentCloudKeyAuthorizationMode,
-} from '@/services/cloud/cloud-key-authorization'
+} from '@/services/keys/cloud-key-authorization'
 import {
   inspectRemoteEncryptedState,
   validateCurrentPrimaryKey,
-} from '@/services/cloud/cloud-key-preflight'
-import { encryptionService } from '@/services/encryption/encryption-service'
+} from '@/services/keys/cloud-key-preflight'
 import {
-  authenticatePrfPasskey,
-  createPrfPasskey,
-  decryptKeyBundle,
+  addWrappedKeyForCurrentKey,
+  choosePasskey,
   deletePasskeyCredential,
-  deriveKeyEncryptionKey,
-  getCachedPrfResult,
-  getLocalPasskeyCredentialId,
   getPasskeyCredentialState,
   getPasskeyDeviceState,
+  getThisDevicePasskeyCredentialIds,
   loadPasskeyCredentials,
-  loadRecoveryCandidates,
   PasskeyCredentialConflictError,
+  passkeyKeyManager,
   PasskeyTimeoutError,
   PrfNotSupportedError,
-  retrieveEncryptedKeys,
+  recoverPasskeyKeyBundle,
   storeEncryptedKeys,
+  wrapKeyWithTinfoilPasskey,
+  wrapTinfoilKeyBundle,
+  type PasskeyChoice,
 } from '@/services/passkey'
 import { isPrfSupported } from '@/services/passkey/prf-support'
-import { cekBytesToHex } from '@/services/sync-enclave/key-bundle'
-import { passkeyEvents } from '@/services/sync-enclave/passkey-events'
-import {
-  addBundleForCurrentKey,
-  promoteRecoveredCekToEnclave,
-} from '@/services/sync-enclave/passkey-key-flow'
-import { keyCurrent as enclaveKeyCurrent } from '@/services/sync-enclave/sync-api'
+import { workspaceStorageKey } from '@/services/workspaces'
 import { setCloudSyncEnabled } from '@/utils/cloud-sync-settings'
 import { logError, logInfo } from '@/utils/error-handling'
-import type { useUser } from '@clerk/nextjs'
+import type { useUser } from '@clerk/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 type UserResource = NonNullable<ReturnType<typeof useUser>['user']>
@@ -107,9 +102,13 @@ type GeneratedPasskeyKey = {
   credentialId: string
 }
 
+type PasskeyInitializationSnapshot = {
+  userId: string
+  encryptionKey: string | null
+}
+
 type ApplyRecoveredKeyBundleResult =
-  | { mode: CloudKeyAuthorizationMode }
-  | { mode: null; reason: PasskeyRecoveryFailure }
+  { mode: 'validated' } | { mode: null; reason: PasskeyRecoveryFailure }
 
 export interface UsePasskeyBackupOptions {
   /** Current encryption key from useCloudSync (null if not yet set) */
@@ -128,12 +127,35 @@ export interface UsePasskeyBackupOptions {
 
 const SYNC_CHECK_INTERVAL_MS = 30_000
 
+interface ChoiceRef {
+  current: Promise<PasskeyChoice> | null
+}
+
+// Chooses the passkey the next backup wraps its key with, unless it is
+// chosen already.
+function preparePasskeyChoice(ref: ChoiceRef): Promise<PasskeyChoice> {
+  if (!ref.current) {
+    const choice = choosePasskey()
+    // A choice that failed fails the backup that takes it.
+    choice.catch(() => {})
+    ref.current = choice
+  }
+  return ref.current
+}
+
+// A backup takes the choice made for it, and the next one chooses again.
+function takePasskeyChoice(ref: ChoiceRef): Promise<PasskeyChoice> {
+  const choice = preparePasskeyChoice(ref)
+  ref.current = null
+  return choice
+}
+
 /**
  * Read the locally remembered sync_version for a credential ID.
  */
 function getLocalSyncVersion(credentialId: string): number | null {
   try {
-    const raw = localStorage.getItem(PASSKEY_SYNC_VERSION)
+    const raw = localStorage.getItem(workspaceStorageKey(PASSKEY_SYNC_VERSION))
     if (!raw) return null
     const map = JSON.parse(raw) as Record<string, number>
     return map[credentialId] ?? null
@@ -148,12 +170,15 @@ function getLocalSyncVersion(credentialId: string): number | null {
 function setLocalSyncVersion(credentialId: string, version: number): void {
   try {
     let map: Record<string, number> = {}
-    const raw = localStorage.getItem(PASSKEY_SYNC_VERSION)
+    const raw = localStorage.getItem(workspaceStorageKey(PASSKEY_SYNC_VERSION))
     if (raw) {
       map = JSON.parse(raw) as Record<string, number>
     }
     map[credentialId] = version
-    localStorage.setItem(PASSKEY_SYNC_VERSION, JSON.stringify(map))
+    localStorage.setItem(
+      workspaceStorageKey(PASSKEY_SYNC_VERSION),
+      JSON.stringify(map),
+    )
   } catch {
     // best-effort
   }
@@ -161,7 +186,9 @@ function setLocalSyncVersion(credentialId: string, version: number): void {
 
 function getLocalBundleVersion(): number | null {
   try {
-    const raw = localStorage.getItem(PASSKEY_BUNDLE_VERSION)
+    const raw = localStorage.getItem(
+      workspaceStorageKey(PASSKEY_BUNDLE_VERSION),
+    )
     if (!raw) return null
     const parsed = Number.parseInt(raw, 10)
     return Number.isFinite(parsed) ? parsed : null
@@ -172,7 +199,10 @@ function getLocalBundleVersion(): number | null {
 
 function setLocalBundleVersion(version: number): void {
   try {
-    localStorage.setItem(PASSKEY_BUNDLE_VERSION, String(version))
+    localStorage.setItem(
+      workspaceStorageKey(PASSKEY_BUNDLE_VERSION),
+      String(version),
+    )
   } catch {
     // best-effort
   }
@@ -194,21 +224,21 @@ function createStorageFlag(
   return {
     isSet: () => {
       try {
-        return getStorage().getItem(key) === 'true'
+        return getStorage().getItem(workspaceStorageKey(key)) === 'true'
       } catch {
         return false
       }
     },
     set: () => {
       try {
-        getStorage().setItem(key, 'true')
+        getStorage().setItem(workspaceStorageKey(key), 'true')
       } catch {
         // best-effort
       }
     },
     clear: () => {
       try {
-        getStorage().removeItem(key)
+        getStorage().removeItem(workspaceStorageKey(key))
       } catch {
         // best-effort
       }
@@ -241,6 +271,11 @@ const backupWarningDismissedFlag = createStorageFlag(
   SETTINGS_BACKUP_WARNING_DISMISSED,
 )
 
+const passkeyBackedUpFlag = createStorageFlag(
+  () => localStorage,
+  SECRET_PASSKEY_BACKED_UP,
+)
+
 export function usePasskeyBackup({
   encryptionKey,
   initialized,
@@ -264,10 +299,17 @@ export function usePasskeyBackup({
   const passkeyFlowInProgressRef = useRef(false)
   const userRef = useRef(user)
   userRef.current = user
+  const encryptionKeyRef = useRef(encryptionKey)
+  encryptionKeyRef.current = encryptionKey
   const onEncryptionKeyRecoveredRef = useRef(onEncryptionKeyRecovered)
   onEncryptionKeyRecoveredRef.current = onEncryptionKeyRecovered
-  const hasInitializedPasskeyRef = useRef(false)
+  const initializedPasskeySnapshotRef =
+    useRef<PasskeyInitializationSnapshot | null>(null)
   const previousUserIdRef = useRef<string | null | undefined>(undefined)
+  // The passkey the next backup wraps its key with, chosen while the user
+  // can start one: choosing reads the key registries, and the passkey prompt
+  // must follow the user's click without waiting on the network.
+  const passkeyChoiceRef = useRef<Promise<PasskeyChoice> | null>(null)
 
   // Cleanup on unmount
   useEffect(() => {
@@ -295,12 +337,12 @@ export function usePasskeyBackup({
       return
     }
     if (currentUserId !== null && currentUserId !== previousUserIdRef.current) {
-      hasInitializedPasskeyRef.current = false
       passkeyRecoveryDismissedFlag.clear()
       firstTimePromptDismissedFlag.clear()
       setupWarningDismissedFlag.clear()
       manualRecoveryDismissedFlag.clear()
       backupWarningDismissedFlag.clear()
+      passkeyChoiceRef.current = null
       if (isMountedRef.current) {
         setState({
           passkeyActive: false,
@@ -319,8 +361,8 @@ export function usePasskeyBackup({
   }, [isSignedIn, user?.id])
 
   /**
-   * Build the (userId, userName, displayName) tuple for createPrfPasskey
-   * from the current Clerk user, or return null if no user is available.
+   * Build the passkey user projection from the current Clerk user.
+   * Returns null if no user is available.
    */
   const getPasskeyUserInfo = (): {
     userId: string
@@ -339,7 +381,7 @@ export function usePasskeyBackup({
   /**
    * Create a PRF passkey and encrypt the given key bundle to the backend.
    * Returns true if the passkey was created and keys stored, false if the user
-   * cancelled or PRF wasn't supported, throws on unexpected errors.
+   * cancelled, and throws when setup cannot proceed or fails unexpectedly.
    */
   const createAndStorePasskeyBackup = async (
     userInfo: { userId: string; userName: string; displayName: string },
@@ -350,30 +392,35 @@ export function usePasskeyBackup({
     },
     options?: {
       knownBundleVersion?: number | null
-      incrementBundleVersion?: boolean
-      enforceRemoteBundleVersion?: boolean
     },
   ): Promise<StoredPasskeyBackup | null> => {
-    const passkeyResult = await createPrfPasskey(
-      userInfo.userId,
-      userInfo.userName,
-      userInfo.displayName,
+    const choice = await takePasskeyChoice(passkeyChoiceRef)
+    const primaryBytes = encryptionService.getAlternativeKeyBytes(keys.primary)
+    if (!primaryBytes) return null
+    const passkeyResult = await wrapKeyWithTinfoilPasskey(
+      {
+        user: {
+          id: new TextEncoder().encode(userInfo.userId),
+          name: userInfo.userName,
+          displayName: userInfo.displayName,
+        },
+        key: primaryBytes,
+      },
+      choice,
     )
     if (!passkeyResult) return null
-
-    const kek = await deriveKeyEncryptionKey(passkeyResult.prfOutput)
-    const result = await storeEncryptedKeys(
-      passkeyResult.credentialId,
-      kek,
+    const wrappedKeys = await wrapTinfoilKeyBundle(
+      passkeyResult.wrappedKey,
       keys,
-      {
-        knownBundleVersion: options?.knownBundleVersion,
-        incrementBundleVersion: options?.incrementBundleVersion,
-        enforceRemoteBundleVersion: options?.enforceRemoteBundleVersion,
-      },
+      passkeyResult.prfResult,
     )
+    if (!wrappedKeys) return null
+
+    const result = await storeEncryptedKeys(wrappedKeys, keys, {
+      knownBundleVersion: options?.knownBundleVersion,
+    })
     if (!result) return null
-    localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+    passkeyBackedUpFlag.set()
     setLocalSyncVersion(passkeyResult.credentialId, result.syncVersion)
     setLocalBundleVersion(result.bundleVersion)
     return {
@@ -391,10 +438,6 @@ export function usePasskeyBackup({
   const generateKeyWithPasskeyBackup = useCallback(
     async (
       authorizationMode: CloudKeyAuthorizationMode = 'validated',
-      options?: {
-        incrementBundleVersion?: boolean
-        enforceRemoteBundleVersion?: boolean
-      },
     ): Promise<GeneratedPasskeyKey | null> => {
       const userInfo = getPasskeyUserInfo()
       if (!userInfo) return null
@@ -410,8 +453,6 @@ export function usePasskeyBackup({
         },
         {
           knownBundleVersion: getLocalBundleVersion(),
-          incrementBundleVersion: options?.incrementBundleVersion,
-          enforceRemoteBundleVersion: options?.enforceRemoteBundleVersion,
         },
       )
       if (!created) return null
@@ -423,48 +464,22 @@ export function usePasskeyBackup({
   )
 
   /**
-   * Core passkey recovery: load credentials, authenticate, derive KEK, decrypt bundle.
+   * Core passkey recovery: load credentials, evaluate one credential, and
+   * recover its wrapped key bundle.
    * Returns the recovered KeyBundle on success, null on failure/cancellation.
    * Throws on unexpected errors (callers decide how to handle).
-   *
-   * When the matched credential came from the legacy
-   * `/api/passkey-credentials/` JSONB (rather than the enclave's
-   * `user_key_bundles`), the recovered CEK is also returned along
-   * with the KEK so the caller can promote it to a real `user_keys`
-   * row via `promoteRecoveredCekToEnclave`. Without that promotion
-   * the next session would fall back to the legacy endpoint again.
    */
   const performPasskeyRecovery = async (): Promise<{
     keyBundle: {
       primary: string
       alternatives: string[]
-      authorizationMode?: CloudKeyAuthorizationMode
     }
     credentialId: string
     syncVersion: number | null
     bundleVersion: number
-    legacyKek?: CryptoKey
   } | null> => {
-    const entries = await loadRecoveryCandidates()
-    if (entries.length === 0) return null
-
-    const credentialIds = entries.map((e) => e.id)
-    const result = await authenticatePrfPasskey(credentialIds)
-    if (!result) return null
-
-    const kek = await deriveKeyEncryptionKey(result.prfOutput)
-    const keyBundle = await retrieveEncryptedKeys(result.credentialId, kek)
-    if (!keyBundle) return null
-
-    const entry = entries.find((e) => e.id === result.credentialId)
-    const isLegacy = entry?.source === 'legacy'
-    return {
-      keyBundle,
-      credentialId: result.credentialId,
-      syncVersion: entry?.sync_version ?? null,
-      bundleVersion: entry?.bundle_version ?? 0,
-      legacyKek: isLegacy ? kek : undefined,
-    }
+    const entries = await loadPasskeyCredentials()
+    return recoverPasskeyKeyBundle(entries)
   }
 
   /**
@@ -475,14 +490,13 @@ export function usePasskeyBackup({
     keyBundle: {
       primary: string
       alternatives: string[]
-      authorizationMode?: CloudKeyAuthorizationMode
     }
     credentialId: string
     syncVersion: number | null
     bundleVersion: number
   }): void => {
     setCloudSyncEnabled(true)
-    localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+    passkeyBackedUpFlag.set()
     if (recovery.syncVersion !== null) {
       setLocalSyncVersion(recovery.credentialId, recovery.syncVersion)
     }
@@ -500,60 +514,12 @@ export function usePasskeyBackup({
   }
 
   /**
-   * If the recovered bundle came from the legacy
-   * `/api/passkey-credentials/` JSONB (no `user_keys` row on the
-   * enclave yet), promote the recovered CEK by writing a real
-   * `user_keys` row + initial bundle through the enclave wire.
-   * Subsequent sessions will then find the user via the new wire
-   * and the legacy fallback won't trigger again.
-   *
-   * Failure is non-fatal — the user is already unlocked locally and
-   * will simply hit the legacy fallback on the next session. The
-   * structured log line surfaces the failure so we can investigate.
-   */
-  const maybePromoteLegacyKey = async (recovery: {
-    keyBundle: { primary: string }
-    credentialId: string
-    legacyKek?: CryptoKey
-  }): Promise<void> => {
-    if (!recovery.legacyKek) return
-    const cekBytes = encryptionService.getAlternativeKeyBytes(
-      recovery.keyBundle.primary,
-    )
-    if (!cekBytes) {
-      logError(
-        'cannot promote legacy passkey CEK: primary key bytes unavailable',
-        new Error('missing cek bytes'),
-        { component: 'usePasskeyBackup', action: 'maybePromoteLegacyKey' },
-      )
-      return
-    }
-    const cekHex = cekBytesToHex(cekBytes)
-    const result = await promoteRecoveredCekToEnclave({
-      cekHex,
-      credentialId: recovery.credentialId,
-      kek: recovery.legacyKek,
-    })
-    if (!result.ok) {
-      logError(
-        'failed to promote legacy passkey credential to enclave',
-        new Error(result.reason),
-        {
-          component: 'usePasskeyBackup',
-          action: 'maybePromoteLegacyKey',
-          metadata: { reason: result.reason },
-        },
-      )
-    }
-  }
-
-  /**
    * Apply a newly generated key to component state. Shared by
    * setupFirstTimePasskeyUser (init effect) and setupNewKeySplit (UI-triggered).
    */
   const applyNewPasskeyKey = (): void => {
     setCloudSyncEnabled(true)
-    localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+    passkeyBackedUpFlag.set()
 
     if (isMountedRef.current) {
       setState((prev) => ({
@@ -579,21 +545,10 @@ export function usePasskeyBackup({
     [],
   )
 
-  const getRecoveredAuthorizationMode = useCallback(
-    (
-      authorizationMode?: CloudKeyAuthorizationMode,
-    ): CloudKeyAuthorizationMode =>
-      authorizationMode === 'explicit_start_fresh'
-        ? 'explicit_start_fresh'
-        : 'validated',
-    [],
-  )
-
   const doesCurrentStateMatchBundle = useCallback(
     async (bundle: {
       primary: string
       alternatives: string[]
-      authorizationMode?: CloudKeyAuthorizationMode
     }): Promise<boolean> => {
       const currentKeys = encryptionService.getAllKeys()
       if (currentKeys.primary !== bundle.primary) {
@@ -625,11 +580,9 @@ export function usePasskeyBackup({
       }
 
       const currentMode = await getCurrentCloudKeyAuthorizationMode()
-      return (
-        currentMode === getRecoveredAuthorizationMode(bundle.authorizationMode)
-      )
+      return currentMode === 'validated'
     },
-    [getRecoveredAuthorizationMode],
+    [],
   )
 
   const applyRecoveredKeyBundle = useCallback(
@@ -637,7 +590,6 @@ export function usePasskeyBackup({
       bundle: {
         primary: string
         alternatives: string[]
-        authorizationMode?: CloudKeyAuthorizationMode
       },
       previousKeys: {
         primary: string | null
@@ -645,20 +597,6 @@ export function usePasskeyBackup({
       },
     ): Promise<ApplyRecoveredKeyBundleResult> => {
       await encryptionService.setAllKeys(bundle.primary, bundle.alternatives)
-
-      const authorizationMode = getRecoveredAuthorizationMode(
-        bundle.authorizationMode,
-      )
-
-      if (authorizationMode === 'explicit_start_fresh') {
-        try {
-          await authorizeCurrentPrimaryKeyOrThrow('explicit_start_fresh')
-          return { mode: 'explicit_start_fresh' }
-        } catch {
-          await rollbackToPreviousKeys(previousKeys)
-          return { mode: null, reason: 'stale_backup' }
-        }
-      }
 
       let validation: Awaited<ReturnType<typeof validateCurrentPrimaryKey>>
       try {
@@ -674,14 +612,14 @@ export function usePasskeyBackup({
       }
 
       try {
-        await authorizeCurrentPrimaryKeyOrThrow('validated')
+        await authorizeCurrentPrimaryKeyOrThrow()
         return { mode: 'validated' }
       } catch {
         await rollbackToPreviousKeys(previousKeys)
         return { mode: null, reason: 'auth_failed' }
       }
     },
-    [getRecoveredAuthorizationMode, rollbackToPreviousKeys],
+    [rollbackToPreviousKeys],
   )
 
   /**
@@ -706,55 +644,78 @@ export function usePasskeyBackup({
       const entries = await loadPasskeyCredentials()
       if (entries.length === 0) return
 
-      // Use the cached PRF result to avoid re-prompting biometrics.
-      // Falls back to a full WebAuthn authentication if no cache is available
-      // or if the cached credential is no longer registered on the backend.
-      const cached = getCachedPrfResult()
-      const result =
-        cached && entries.some((e) => e.id === cached.credentialId)
-          ? cached
-          : await authenticatePrfPasskey(entries.map((e) => e.id))
-      if (!result) {
+      const keys = encryptionService.getAllKeys()
+      if (!keys.primary) return
+      const primaryBytes = encryptionService.getAlternativeKeyBytes(
+        keys.primary,
+      )
+      if (!primaryBytes) return
+      let wrappedKey = await passkeyKeyManager.rewrapKeyFromCache({
+        key: primaryBytes,
+      })
+      let recovered = await recoverPasskeyKeyBundle(entries, {
+        cachedOnly: true,
+      })
+      if (
+        !wrappedKey ||
+        !entries.some((entry) => entry.id === wrappedKey?.credentialId)
+      ) {
+        recovered = await recoverPasskeyKeyBundle(entries)
+        if (!recovered) {
+          markBackupUpdateNeeded()
+          return
+        }
+        wrappedKey = recovered.prfResult
+          ? await passkeyKeyManager.wrapKeyWithPRFResult({
+              keyMaterial: primaryBytes,
+              credentialId: recovered.credentialId,
+              prfResult: recovered.prfResult,
+            })
+          : null
+      }
+      if (!wrappedKey) {
         markBackupUpdateNeeded()
         return
       }
+      const wrappedKeys = await wrapTinfoilKeyBundle(
+        wrappedKey,
+        {
+          primary: keys.primary,
+          alternatives: keys.alternatives,
+          authorizationMode,
+        },
+        recovered?.prfResult,
+      )
+      if (!wrappedKeys) {
+        markBackupUpdateNeeded()
+        return
+      }
+      const currentEntry = entries.find(
+        (entry) => entry.id === wrappedKey.credentialId,
+      )
 
-      const kek = await deriveKeyEncryptionKey(result.prfOutput)
-      const keys = encryptionService.getAllKeys()
-      if (!keys.primary) return
-      const currentEntry = entries.find((e) => e.id === result.credentialId)
-
-      let localSyncVersion = getLocalSyncVersion(result.credentialId)
       let localBundleVersion = getLocalBundleVersion()
 
-      if (
-        (localSyncVersion === null || localBundleVersion === null) &&
-        currentEntry
-      ) {
-        const currentRemoteBundle = await decryptKeyBundle(kek, {
-          iv: currentEntry.iv,
-          data: currentEntry.encrypted_keys,
-        })
+      if (localBundleVersion === null && currentEntry) {
+        const currentRemoteBundle = recovered?.keyBundle
 
-        if (await doesCurrentStateMatchBundle(currentRemoteBundle)) {
-          localSyncVersion ??= currentEntry.sync_version
-          localBundleVersion ??= currentEntry.bundle_version ?? 0
+        if (
+          currentRemoteBundle &&
+          (await doesCurrentStateMatchBundle(currentRemoteBundle))
+        ) {
+          localBundleVersion = currentEntry.bundle_version ?? 0
         }
       }
 
       const stored = await storeEncryptedKeys(
-        result.credentialId,
-        kek,
+        wrappedKeys,
         {
           primary: keys.primary,
           alternatives: keys.alternatives,
           authorizationMode,
         },
         {
-          expectedSyncVersion: localSyncVersion,
           knownBundleVersion: localBundleVersion,
-          incrementBundleVersion: true,
-          enforceRemoteBundleVersion: true,
         },
       )
 
@@ -763,7 +724,7 @@ export function usePasskeyBackup({
         return
       }
 
-      setLocalSyncVersion(result.credentialId, stored.syncVersion)
+      setLocalSyncVersion(wrappedKey.credentialId, stored.syncVersion)
       setLocalBundleVersion(stored.bundleVersion)
       if (isMountedRef.current) {
         setState((prev) => ({
@@ -810,25 +771,22 @@ export function usePasskeyBackup({
    */
   const refreshKeyFromPasskeyBackup = useCallback(async (): Promise<void> => {
     try {
-      const cached = getCachedPrfResult()
-      if (!cached) return
-
       const entries = await loadPasskeyCredentials()
-      const entry = entries.find((e) => e.id === cached.credentialId)
+      const recovery = await recoverPasskeyKeyBundle(entries, {
+        cachedOnly: true,
+      })
+      if (!recovery) return
+      const entry = entries.find((e) => e.id === recovery.credentialId)
       if (!entry) return
 
-      const localVersion = getLocalSyncVersion(cached.credentialId)
+      const localVersion = getLocalSyncVersion(recovery.credentialId)
       if (localVersion !== null && entry.sync_version <= localVersion) return
 
       // sync_version increased — another device updated the backup
-      const kek = await deriveKeyEncryptionKey(cached.prfOutput)
-      const bundle = await decryptKeyBundle(kek, {
-        iv: entry.iv,
-        data: entry.encrypted_keys,
-      })
+      const bundle = recovery.keyBundle
 
       if (await doesCurrentStateMatchBundle(bundle)) {
-        setLocalSyncVersion(cached.credentialId, entry.sync_version)
+        setLocalSyncVersion(recovery.credentialId, entry.sync_version)
         if (entry.bundle_version !== undefined) {
           setLocalBundleVersion(entry.bundle_version)
         }
@@ -841,7 +799,7 @@ export function usePasskeyBackup({
         return
       }
 
-      setLocalSyncVersion(cached.credentialId, entry.sync_version)
+      setLocalSyncVersion(recovery.credentialId, entry.sync_version)
       if (entry.bundle_version !== undefined) {
         setLocalBundleVersion(entry.bundle_version)
       }
@@ -907,7 +865,6 @@ export function usePasskeyBackup({
       }
 
       applyRecoveredKeys(recovery)
-      await maybePromoteLegacyKey(recovery)
       passkeyRecoveryDismissedFlag.clear()
 
       logInfo('Recovered encryption keys via passkey retry', {
@@ -947,13 +904,34 @@ export function usePasskeyBackup({
 
   // --- Passkey initialization (runs once after cloud sync init completes) ---
   useEffect(() => {
-    if (!initialized || !isSignedIn || hasInitializedPasskeyRef.current) return
-    hasInitializedPasskeyRef.current = true
+    const initializationUserId = user?.id
+    const initializationEncryptionKey = encryptionKey
+    if (!initialized || !isSignedIn || !initializationUserId) {
+      return
+    }
+    const initializedSnapshot = initializedPasskeySnapshotRef.current
+    // The same key was either initialized for this user or is still awaiting
+    // account-scoped cleanup from the previous user.
+    if (initializedSnapshot?.encryptionKey === initializationEncryptionKey) {
+      return
+    }
+    const initializationSnapshot: PasskeyInitializationSnapshot = {
+      userId: initializationUserId,
+      encryptionKey: initializationEncryptionKey,
+    }
+    initializedPasskeySnapshotRef.current = initializationSnapshot
+
+    const isCurrentInitialization = () =>
+      isMountedRef.current &&
+      initializedPasskeySnapshotRef.current === initializationSnapshot &&
+      userRef.current?.id === initializationSnapshot.userId &&
+      encryptionKeyRef.current === initializationSnapshot.encryptionKey
 
     const initializePasskey = async () => {
       const prfSupported = await isPrfSupported()
+      if (!isCurrentInitialization()) return
 
-      if (encryptionKey) {
+      if (initializationEncryptionKey) {
         // A local key that derives a different key id than the
         // enclave's registered one can never write or migrate — this
         // device is stale and needs to converge onto the registered
@@ -962,6 +940,7 @@ export function usePasskeyBackup({
         // key entry when it was adopted bundleless (e.g. by the
         // migration path on another device).
         const validation = await validateCurrentPrimaryKey()
+        if (!isCurrentInitialization()) return
         if (!validation.canWrite && validation.remoteState === 'exists') {
           let hasRemoteBundles = false
           try {
@@ -971,7 +950,7 @@ export function usePasskeyBackup({
             // Transient enclave failure: fall through to the manual
             // prompt, which is dismissible and retried next visit.
           }
-          if (!isMountedRef.current) return
+          if (!isCurrentInitialization()) return
           if (hasRemoteBundles && prfSupported) {
             if (!passkeyRecoveryDismissedFlag.isSet()) {
               setState((prev) => ({
@@ -991,7 +970,7 @@ export function usePasskeyBackup({
           }
           return
         }
-        if (!isMountedRef.current) return
+        if (!isCurrentInitialization()) return
       }
 
       if (!prfSupported) {
@@ -1001,9 +980,9 @@ export function usePasskeyBackup({
         // offer the manual-backup fallback. If remote data exists, they need
         // the manual recovery flow to decrypt it. Users who already have a
         // local key stay silent — local storage works fine even without PRF.
-        if (!encryptionKey) {
+        if (!initializationEncryptionKey) {
           const remoteState = await inspectRemoteEncryptedState()
-          if (!isMountedRef.current) return
+          if (!isCurrentInitialization()) return
           if (remoteState === 'empty') {
             if (!backupWarningDismissedFlag.isSet()) {
               setState((prev) => ({
@@ -1045,15 +1024,17 @@ export function usePasskeyBackup({
         return
       }
 
-      if (encryptionKey) {
+      if (initializationEncryptionKey) {
         // User has local keys — check for existing backup
-        const localCredentialId = getLocalPasskeyCredentialId()
-        const deviceState = await getPasskeyDeviceState(localCredentialId)
+        const deviceState = await getPasskeyDeviceState(
+          getThisDevicePasskeyCredentialIds(),
+        )
+        if (!isCurrentInitialization()) return
 
         if (deviceState === 'this-device') {
           // This device already has its own bundle — show green badge,
           // hide every flavour of setup button.
-          localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+          passkeyBackedUpFlag.set()
           if (isMountedRef.current) {
             setState((prev) => ({
               ...prev,
@@ -1083,13 +1064,13 @@ export function usePasskeyBackup({
           deviceState === 'empty' &&
           !passkeyFlowInProgressRef.current
         ) {
-          if (isMountedRef.current) {
-            setState((prev) => ({
-              ...prev,
-              passkeySetupAvailable: true,
-              passkeyAddDeviceAvailable: false,
-            }))
-          }
+          passkeyBackedUpFlag.clear()
+          setState((prev) => ({
+            ...prev,
+            passkeySetupAvailable: true,
+            passkeyAddDeviceAvailable: false,
+            passkeyActive: false,
+          }))
         }
       } else {
         // No localStorage keys — check backend state but do not auto-prompt
@@ -1097,6 +1078,7 @@ export function usePasskeyBackup({
         // UI state flag instead and let the user trigger the WebAuthn call
         // explicitly from a confirmation or recovery modal.
         const credentialState = await getPasskeyCredentialState()
+        if (!isCurrentInitialization()) return
 
         if (credentialState === 'exists') {
           // If the user explicitly dismissed the recovery prompt on a
@@ -1113,6 +1095,7 @@ export function usePasskeyBackup({
           }
         } else if (credentialState === 'empty') {
           const remoteState = await inspectRemoteEncryptedState()
+          if (!isCurrentInitialization()) return
 
           if (remoteState === 'empty') {
             if (isMountedRef.current && !firstTimePromptDismissedFlag.isSet()) {
@@ -1171,7 +1154,7 @@ export function usePasskeyBackup({
     }
 
     initializePasskey()
-  }, [initialized, isSignedIn, encryptionKey])
+  }, [initialized, isSignedIn, encryptionKey, user?.id])
 
   // Clear the persistent "recovery dismissed" flag and the session
   // first-time-prompt flag once the user has a key again (via passkey
@@ -1210,6 +1193,19 @@ export function usePasskeyBackup({
     }
   }, [encryptionKey])
 
+  // The passkey a backup would use is chosen once the user can start one.
+  const backupOffered =
+    !!isSignedIn &&
+    (state.passkeySetupAvailable ||
+      state.passkeyAddDeviceAvailable ||
+      state.passkeyFirstTimePromptAvailable ||
+      state.passkeySetupFailed ||
+      state.passkeyRecoveryNeeded ||
+      state.manualRecoveryNeeded)
+  useEffect(() => {
+    if (backupOffered) void preparePasskeyChoice(passkeyChoiceRef)
+  }, [backupOffered])
+
   // --- Periodic sync_version check ---
   useEffect(() => {
     if (!state.passkeyActive || !isSignedIn) return
@@ -1238,7 +1234,7 @@ export function usePasskeyBackup({
         if (!validation.canWrite) {
           return false
         }
-        await authorizeCurrentPrimaryKeyOrThrow('validated')
+        await authorizeCurrentPrimaryKeyOrThrow()
         authorizationMode = 'validated'
       }
 
@@ -1254,8 +1250,6 @@ export function usePasskeyBackup({
         },
         {
           knownBundleVersion: getLocalBundleVersion(),
-          incrementBundleVersion: false,
-          enforceRemoteBundleVersion: true,
         },
       )
       if (!created) return false
@@ -1295,17 +1289,11 @@ export function usePasskeyBackup({
     let didSetNewKey = false
 
     try {
-      const newKey = await generateKeyWithPasskeyBackup(
-        'explicit_start_fresh',
-        {
-          incrementBundleVersion: true,
-          enforceRemoteBundleVersion: false,
-        },
-      )
+      const newKey = await generateKeyWithPasskeyBackup('explicit_start_fresh')
       if (!newKey) return null
       didSetNewKey = true
 
-      await authorizeCurrentPrimaryKeyOrThrow('explicit_start_fresh')
+      await authorizeCurrentPrimaryKeyOrThrow()
       applyNewPasskeyKey()
 
       logInfo('New key split created with passkey', {
@@ -1354,7 +1342,8 @@ export function usePasskeyBackup({
    * generate a key in memory, create a passkey to back it up, and persist the
    * key only after passkey creation succeeds. Invoked from the first-time
    * confirmation modal — we intentionally do not auto-trigger the native
-   * passkey dialog on page load.
+   * passkey dialog on page load. Expected provider and timeout errors are
+   * rethrown so the modal can explain how the user can recover.
    */
   const setupFirstTimePasskey = useCallback(async (): Promise<boolean> => {
     setupWarningDismissedFlag.clear()
@@ -1409,7 +1398,6 @@ export function usePasskeyBackup({
           {
             primary: generated.key,
             alternatives: [],
-            authorizationMode: 'validated',
           },
           previousKeys,
         )
@@ -1469,6 +1457,12 @@ export function usePasskeyBackup({
         })
       }
       markFailedAndClosePrompt()
+      if (
+        error instanceof PrfNotSupportedError ||
+        error instanceof PasskeyTimeoutError
+      ) {
+        throw error
+      }
       return false
     }
   }, [applyRecoveredKeyBundle, generateKeyWithPasskeyBackup])
@@ -1622,12 +1616,22 @@ export function usePasskeyBackup({
   const refreshBundleState = useCallback(async (): Promise<void> => {
     if (!encryptionKey) return
     if (passkeyFlowInProgressRef.current) return
-    const localCredentialId = getLocalPasskeyCredentialId()
-    const deviceState = await getPasskeyDeviceState(localCredentialId)
-    if (!isMountedRef.current) return
+    const refreshUserId = userRef.current?.id
+    const refreshEncryptionKey = encryptionKey
+    if (!refreshUserId) return
+    const deviceState = await getPasskeyDeviceState(
+      getThisDevicePasskeyCredentialIds(),
+    )
+    if (
+      !isMountedRef.current ||
+      userRef.current?.id !== refreshUserId ||
+      encryptionKeyRef.current !== refreshEncryptionKey
+    ) {
+      return
+    }
 
     if (deviceState === 'this-device') {
-      localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+      passkeyBackedUpFlag.set()
       setState((prev) => ({
         ...prev,
         passkeyActive: true,
@@ -1643,79 +1647,23 @@ export function usePasskeyBackup({
         passkeyActive: false,
       }))
     } else if (deviceState === 'empty') {
+      passkeyBackedUpFlag.clear()
       setState((prev) => ({
         ...prev,
         passkeySetupAvailable: true,
         passkeyAddDeviceAvailable: false,
+        passkeyActive: false,
       }))
     }
   }, [encryptionKey])
-
-  // Subscribe to bundle-state-maybe-changed events so the hook stays in
-  // sync after the legacy-blob migration finishes, a different tab adds
-  // a bundle via storage events, etc.
-  useEffect(() => {
-    const unsubscribe = passkeyEvents.on('bundle-state-maybe-changed', () => {
-      void refreshBundleState()
-    })
-    return () => {
-      unsubscribe()
-    }
-  }, [refreshBundleState])
-
-  /**
-   * Re-authenticate the user's legacy `/api/passkey-credentials/`
-   * passkey and use the resulting PRF to write a v2 initial bundle
-   * via `promoteRecoveredCekToEnclave`. Used when the user has a
-   * local CEK and a legacy passkey credential, but no v2
-   * `user_keys` row yet — the historical promotion only fires
-   * during a recovery flow (which never happens for users whose
-   * local CEK is still valid). Returns true on a successful
-   * register-key.
-   */
-  const promoteLegacyPasskeyForCurrentDevice = useCallback(
-    async (cekHex: string): Promise<boolean> => {
-      const legacyEntries = (await loadRecoveryCandidates()).filter(
-        (entry) => entry.source === 'legacy',
-      )
-      if (legacyEntries.length === 0) return false
-
-      const credentialIds = legacyEntries.map((entry) => entry.id)
-      const prf = await authenticatePrfPasskey(credentialIds)
-      if (!prf) return false
-
-      const kek = await deriveKeyEncryptionKey(prf.prfOutput)
-      const result = await promoteRecoveredCekToEnclave({
-        cekHex,
-        credentialId: prf.credentialId,
-        kek,
-      })
-      if (!result.ok) {
-        logInfo('legacy promotion via add-device button failed', {
-          component: 'usePasskeyBackup',
-          action: 'promoteLegacyPasskeyForCurrentDevice',
-          metadata: { reason: result.reason },
-        })
-        return false
-      }
-      return true
-    },
-    [],
-  )
 
   /**
    * Add a passkey bundle for *this device* against the existing key.
    * Used when `passkeyAddDeviceAvailable === true` (another device
    * already has a bundle but this one doesn't). Wraps the local CEK
-   * under a freshly-derived KEK from a new WebAuthn ceremony and
-   * pushes it as an additional bundle via `add-bundle`. Returns true
+   * using a new WebAuthn PRF ceremony and pushes
+   * it as an additional bundle via `add-bundle`. Returns true
    * on success.
-   *
-   * Also handles the legacy v1 case: if the enclave has no
-   * `user_keys` row yet but the user has a credential in
-   * `/api/passkey-credentials/`, this re-authenticates that
-   * credential and uses the legacy promotion path so they keep
-   * their original passkey on the v2 wire.
    */
   const addPasskeyToThisDevice = useCallback(async (): Promise<boolean> => {
     const userInfo = getPasskeyUserInfo()
@@ -1723,52 +1671,59 @@ export function usePasskeyBackup({
 
     const keys = encryptionService.getAllKeys()
     if (!keys.primary) return false
-
     const cekBytes = encryptionService.getAlternativeKeyBytes(keys.primary)
     if (!cekBytes) return false
-    const cekHex = cekBytesToHex(cekBytes)
 
-    let keyIdHex: string | null
+    let keyIdHex: string
+    let authorizationMode: CloudKeyAuthorizationMode
     try {
+      const currentAuthorizationMode =
+        await getCurrentCloudKeyAuthorizationMode()
+      if (!currentAuthorizationMode) return false
+      authorizationMode = currentAuthorizationMode
       const resp = await enclaveKeyCurrent()
-      keyIdHex = resp.key_id ?? null
+      if (!resp.key_id) return false
+      keyIdHex = resp.key_id
     } catch (error) {
-      logError('Failed to read enclave key state for add-bundle', error, {
+      logError('Failed to read key state for add-bundle', error, {
         component: 'usePasskeyBackup',
         action: 'addPasskeyToThisDevice',
       })
       return false
     }
+    const keyBundle = {
+      primary: keys.primary,
+      alternatives: keys.alternatives,
+      authorizationMode,
+    }
 
     passkeyFlowInProgressRef.current = true
     try {
-      if (keyIdHex) {
-        const result = await addBundleForCurrentKey({
-          cekHex,
-          keyIdHex,
-          user: userInfo,
-        })
-        if (!result.ok) {
-          logInfo('add-bundle attempt failed', {
-            component: 'usePasskeyBackup',
-            action: 'addPasskeyToThisDevice',
-            metadata: { reason: result.reason },
-          })
-          return false
-        }
-      } else {
-        // Legacy v1 user: local CEK already exists, the enclave has
-        // no `user_keys` row yet, but `/api/passkey-credentials/`
-        // still holds the original PRF credential. Re-authenticate
-        // that credential, derive the KEK, and call the legacy
-        // promotion path so the user lands on the v2 wire reusing
-        // their existing passkey instead of being asked to enroll
-        // a brand-new one.
-        const promoted = await promoteLegacyPasskeyForCurrentDevice(cekHex)
-        if (!promoted) return false
-      }
+      const created = await wrapKeyWithTinfoilPasskey(
+        {
+          user: {
+            id: new TextEncoder().encode(userInfo.userId),
+            name: userInfo.userName,
+            displayName: userInfo.displayName,
+          },
+          key: cekBytes,
+        },
+        await takePasskeyChoice(passkeyChoiceRef),
+      )
+      if (!created) return false
+      const wrappedKeys = await wrapTinfoilKeyBundle(
+        created.wrappedKey,
+        keyBundle,
+        created.prfResult,
+      )
+      if (!wrappedKeys) return false
+      await addWrappedKeyForCurrentKey({
+        wrappedKeys,
+        cek: cekBytes,
+        keyIdHex,
+      })
 
-      localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+      passkeyBackedUpFlag.set()
       if (isMountedRef.current) {
         setState((prev) => ({
           ...prev,
@@ -1778,7 +1733,7 @@ export function usePasskeyBackup({
           passkeySetupFailed: false,
         }))
       }
-      passkeyEvents.emit({ type: 'bundle-state-maybe-changed' })
+      void refreshBundleState()
       return true
     } catch (error) {
       if (error instanceof PrfNotSupportedError) throw error
@@ -1791,7 +1746,7 @@ export function usePasskeyBackup({
     } finally {
       passkeyFlowInProgressRef.current = false
     }
-  }, [promoteLegacyPasskeyForCurrentDevice])
+  }, [refreshBundleState])
 
   return {
     ...state,

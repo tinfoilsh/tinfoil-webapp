@@ -1,7 +1,5 @@
 'use client'
 
-import { useStreamingChats } from '@/hooks/use-streaming-chats'
-import { useSyncFailedChats } from '@/hooks/use-sync-health'
 import { Fragment, useEffect, useState } from 'react'
 import { cn } from '../ui/utils'
 import {
@@ -29,8 +27,8 @@ interface ChatListProps {
   isDarkMode: boolean
   pixelateSidebarChatTitles: boolean
   isLoading?: boolean
-  showEncryptionStatus?: boolean
-  showSyncStatus?: boolean
+  error?: string | null
+  onRetry?: () => void
   enableTitleAnimation?: boolean
   animatedDeleteConfirmation?: boolean
   isDraggable?: boolean
@@ -41,21 +39,21 @@ interface ChatListProps {
   onAfterSelect?: () => void
   onUpdateTitle?: (chatId: string, title: string) => void
   onDeleteChat: (chatId: string) => void
-  onEncryptionKeyClick?: () => void
   onDragStart?: (chatId: string) => void
   onDragEnd?: () => void
   onMoveToProject?: (chatId: string, projectId: string) => void
   onConvertToCloud?: (chatId: string) => void
   onConvertToLocal?: (chatId: string) => void
   onRemoveFromProject?: (chatId: string) => void
+  pinnedChatIds?: readonly string[]
+  showPinnedIndicators?: boolean
+  showDesktopPinActions?: boolean
+  onTogglePin?: (chat: ChatItemData) => void | Promise<void>
+  // Whether a chat kept on this device offers pinning, which moves it to
+  // the cloud first.
+  canPinLocalChats?: boolean
   loadMoreButton?: React.ReactNode
   emptyState?: React.ReactNode
-  /**
-   * Optional indicator rendered directly after the blank "New Chat"
-   * item (and before the chat history). Used to show a "Loading chats"
-   * spinner while the post-unlock decryption runs.
-   */
-  loadingIndicator?: React.ReactNode
 }
 
 export function ChatList({
@@ -66,8 +64,8 @@ export function ChatList({
   isDarkMode,
   pixelateSidebarChatTitles,
   isLoading = false,
-  showEncryptionStatus = false,
-  showSyncStatus = false,
+  error,
+  onRetry,
   enableTitleAnimation = false,
   animatedDeleteConfirmation = true,
   isDraggable = false,
@@ -78,24 +76,23 @@ export function ChatList({
   onAfterSelect,
   onUpdateTitle,
   onDeleteChat,
-  onEncryptionKeyClick,
   onDragStart,
   onDragEnd,
   onMoveToProject,
   onConvertToCloud,
   onConvertToLocal,
   onRemoveFromProject,
+  pinnedChatIds = [],
+  showPinnedIndicators = true,
+  showDesktopPinActions = true,
+  onTogglePin,
+  canPinLocalChats = false,
   loadMoreButton,
   emptyState,
-  loadingIndicator,
 }: ChatListProps) {
   const [editingChatId, setEditingChatId] = useState<string | null>(null)
   const [editingTitle, setEditingTitle] = useState('')
   const [deletingChatId, setDeletingChatId] = useState<string | null>(null)
-  const syncFailedChats = useSyncFailedChats()
-  // App-wide source of truth for which chats are streaming, so the
-  // indicator covers background streams in any chat, not just the active one.
-  const streamingChats = useStreamingChats()
   // Track chat IDs that were manually edited - skip animation for these
   const [manuallyEditedChatId, setManuallyEditedChatId] = useState<
     string | null
@@ -123,11 +120,6 @@ export function ChatList({
   }
 
   const handleSelect = (chat: ChatItemData) => {
-    if (chat.decryptionFailed) {
-      onEncryptionKeyClick?.()
-      return
-    }
-
     if (chat.isBlankChat) {
       onSelectChat(getBlankChatSelectId(chat))
     } else {
@@ -162,7 +154,7 @@ export function ChatList({
 
   if (isLoading) {
     return (
-      <div className="space-y-2 p-2">
+      <div className="space-y-2 p-2" role="status" aria-label="Loading chats">
         {[1, 2, 3].map((i) => (
           <div
             key={i}
@@ -171,38 +163,44 @@ export function ChatList({
               isDarkMode ? 'bg-surface-chat' : 'bg-white',
             )}
           >
-            <Shimmer className="mb-2 h-4 w-3/4" />
-            <Shimmer className="h-3 w-1/2" />
+            <Shimmer className="h-4 w-3/4" />
           </div>
         ))}
       </div>
     )
   }
 
-  // Chats that failed to decrypt are never displayed. They stay in
-  // storage so the background re-decryption can recover them once the
-  // right key is active, at which point they reappear here.
-  const visibleChats = chats.filter((chat) => !chat.decryptionFailed)
+  const visibleChats = chats
+  const failure = error ? (
+    <div role="alert" className="space-y-2 p-4 text-sm text-content-secondary">
+      <p>Could not load chats.</p>
+      <p>{error}</p>
+      {onRetry && (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="underline hover:text-content-primary"
+        >
+          Try again
+        </button>
+      )}
+    </div>
+  ) : null
 
   if (visibleChats.length === 0 && emptyState) {
+    if (failure) return failure
     return (
       <div className="space-y-2 p-2">
-        {loadingIndicator}
         <div className="p-2">{emptyState}</div>
       </div>
     )
   }
 
-  const lastBlankIndex = visibleChats.reduce(
-    (acc, chat, index) => (chat.isBlankChat ? index : acc),
-    -1,
-  )
-
   return (
     <>
+      {failure}
       <div role="list" className="chat-title-privacy-region space-y-2 p-2">
-        {lastBlankIndex < 0 && loadingIndicator}
-        {visibleChats.map((chat, index) => (
+        {visibleChats.map((chat) => (
           <Fragment key={getChatKey(chat)}>
             <div role="listitem" className="relative">
               <ChatListItem
@@ -212,21 +210,13 @@ export function ChatList({
                 editingTitle={editingTitle}
                 isDarkMode={isDarkMode}
                 pixelateSidebarChatTitles={pixelateSidebarChatTitles}
-                showEncryptionStatus={showEncryptionStatus}
-                showSyncStatus={showSyncStatus}
-                isStreaming={!chat.isBlankChat && streamingChats.has(chat.id)}
-                syncFailed={Boolean(syncFailedChats[chat.id])}
+                isStreaming={!chat.isBlankChat && !!chat.activeRun}
+                isFlagged={!!chat.flagged}
                 enableTitleAnimation={
                   enableTitleAnimation && manuallyEditedChatId !== chat.id
                 }
-                isDraggable={
-                  isDraggable && !chat.isBlankChat && !chat.decryptionFailed
-                }
-                showMoveToProject={
-                  showMoveToProject &&
-                  !chat.isBlankChat &&
-                  !chat.decryptionFailed
-                }
+                isDraggable={isDraggable && !chat.isBlankChat}
+                showMoveToProject={showMoveToProject && !chat.isBlankChat}
                 projects={projects}
                 href={getChatHref?.(chat)}
                 onSelect={() => handleSelect(chat)}
@@ -253,6 +243,11 @@ export function ChatList({
                     ? () => onRemoveFromProject(chat.id)
                     : undefined
                 }
+                isPinned={pinnedChatIds.includes(chat.id)}
+                showPinnedIndicator={showPinnedIndicators}
+                showDesktopPinAction={showDesktopPinActions}
+                onTogglePin={onTogglePin ? () => onTogglePin(chat) : undefined}
+                canPinLocalChats={canPinLocalChats}
               />
               {deletingChatId === chat.id && (
                 <DeleteConfirmation
@@ -263,7 +258,6 @@ export function ChatList({
                 />
               )}
             </div>
-            {index === lastBlankIndex && loadingIndicator}
           </Fragment>
         ))}
       </div>

@@ -1,0 +1,126 @@
+/**
+ * Pin every wire-contract literal to the exact string sent on the wire.
+ * The harness passes the key registry's sentinels to the controlplane as
+ * sent, so they must match github.com/tinfoilsh/controlplane/pkg/contract;
+ * the harness reports key refusals with its own error codes.
+ *
+ * Do not relax these assertions to "string truthy" — the point is to
+ * catch typos before they reach a running server.
+ */
+import { encryptionService } from '@/services/encryption/encryption-service'
+import { HarnessClient } from '@/services/harness/client'
+import {
+  activateAPI,
+  HarnessAPI,
+  resetHarnessAPI,
+} from '@/services/harness/runtime'
+import { TINFOIL_PASSKEY_PROFILE } from '@/services/passkey/kit'
+import { storeEncryptedKeys } from '@/services/passkey/passkey-key-storage'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { stubChatAccess } from '../../harness-fixture'
+
+vi.mock('tinfoil', () => ({ EnclaveHTTPClient: { create: vi.fn() } }))
+
+const PRIMARY_KEY = `key_${'ar'.repeat(32)}`
+const PRIMARY_KEY_B64 = 'ERERERERERERERERERERERERERERERERERERERERERE='
+const secureFetch =
+  vi.fn<(url: string, init?: RequestInit) => Promise<Response>>()
+
+function response(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+function wrappedKeys() {
+  return {
+    primary: {
+      profile: TINFOIL_PASSKEY_PROFILE,
+      credentialId: 'AQID',
+      kekIvHex: '01'.repeat(12),
+      wrappedKeyHex: '02'.repeat(48),
+    },
+    alternatives: [],
+  }
+}
+
+beforeEach(async () => {
+  stubChatAccess()
+  secureFetch
+    .mockReset()
+    .mockRejectedValue(new Error('Unexpected secure request'))
+  encryptionService.clearKey()
+  await encryptionService.setKey(PRIMARY_KEY)
+  activateAPI(
+    new HarnessAPI(
+      new HarnessClient(
+        'https://harness.example',
+        async () => 'test-jwt',
+        async () =>
+          ({
+            fetch: secureFetch,
+            ensureVerified: vi.fn(),
+          }) as unknown as Awaited<
+            ReturnType<
+              NonNullable<ConstructorParameters<typeof HarnessClient>[2]>
+            >
+          >,
+      ),
+      'user_1',
+    ),
+  )
+})
+
+afterEach(() => {
+  resetHarnessAPI()
+  encryptionService.clearKey()
+})
+
+describe('wire-contract', () => {
+  it.each(['new', 'rotating'] as const)(
+    'registers with the any-key sentinel or explicit rotation ETag: %s',
+    async (state) => {
+      const rotating = state === 'rotating'
+      secureFetch
+        .mockResolvedValueOnce(
+          response({
+            key_id: rotating ? 'ff'.repeat(16) : null,
+            etag: 'remote-etag',
+            bundles: {},
+          }),
+        )
+        .mockResolvedValueOnce(response({ ok: true, key_id: 'registered-key' }))
+        .mockResolvedValueOnce(
+          response({
+            key_id: 'registered-key',
+            bundles: { AQID: { bundle_version: 1 } },
+          }),
+        )
+      const result = await storeEncryptedKeys(wrappedKeys(), {
+        primary: PRIMARY_KEY,
+        alternatives: [],
+        authorizationMode: rotating ? 'explicit_start_fresh' : 'validated',
+      })
+      expect(result).toEqual({ syncVersion: 1, bundleVersion: 1 })
+      expect(
+        secureFetch.mock.calls.map(([url]) => new URL(url).pathname),
+      ).toEqual(['/v1/keys/current', '/v1/keys/register', '/v1/keys/current'])
+      const init = secureFetch.mock.calls[1][1]
+      expect(new Headers(init?.headers).get('Authorization')).toBe(
+        'Bearer test-jwt',
+      )
+      expect(JSON.parse(init!.body as string)).toEqual({
+        key: PRIMARY_KEY_B64,
+        if_match: rotating ? 'remote-etag' : '*',
+        created_via: rotating ? 'start_fresh' : 'passkey',
+        idempotency_key: expect.stringMatching(/^[0-9a-f]{32}$/),
+        initial_bundle: {
+          credential_id: 'AQID',
+          kek_iv: '01'.repeat(12),
+          encrypted_keys: '02'.repeat(48),
+        },
+      })
+    },
+  )
+})

@@ -12,7 +12,7 @@ import {
   type ArtifactPreviewSidebarDetail,
 } from '@/components/chat/genui/widgets/ArtifactPreview'
 import { cn } from '@/components/ui/utils'
-import { EyeIcon, XMarkIcon } from '@heroicons/react/24/outline'
+import { TfBoxX, TfEye } from '@tinfoilsh/tinfoil-icons'
 import {
   useCallback,
   useEffect,
@@ -84,12 +84,14 @@ export function ArtifactSidebar({
 
     window.addEventListener('pointermove', handlePointerMove)
     window.addEventListener('pointerup', handlePointerUp)
+    window.addEventListener('pointercancel', handlePointerUp)
 
     return () => {
       document.body.style.cursor = ''
       document.body.style.userSelect = ''
       window.removeEventListener('pointermove', handlePointerMove)
       window.removeEventListener('pointerup', handlePointerUp)
+      window.removeEventListener('pointercancel', handlePointerUp)
     }
   }, [clampWidth, isResizing, onWidthChange])
 
@@ -122,13 +124,16 @@ export function ArtifactSidebar({
       <div
         ref={panelRef}
         className={cn(
-          'fixed right-0 top-0 z-40 flex h-full w-[85vw] flex-col border-l border-border-subtle bg-surface-chat-background font-aeonik transition-transform duration-200 ease-in-out',
+          'fixed right-0 top-0 z-40 flex h-full flex-col border-l border-border-subtle bg-surface-chat-background font-aeonik transition-transform duration-200 ease-in-out',
           isOpen ? 'translate-x-0' : 'translate-x-full',
         )}
         style={
           isResizable
             ? { width: `${width}px` }
-            : { maxWidth: `${CONSTANTS.ARTIFACT_SIDEBAR_WIDTH_PX}px` }
+            : {
+                width: CONSTANTS.MOBILE_SIDEBAR_WIDTH,
+                maxWidth: `${CONSTANTS.ARTIFACT_SIDEBAR_WIDTH_PX}px`,
+              }
         }
         aria-hidden={!isOpen}
       >
@@ -158,18 +163,19 @@ export function ArtifactSidebar({
           </div>
         )}
 
-        <div className="flex flex-shrink-0 items-center justify-between border-b border-border-subtle px-4 py-3">
+        {/* Same padding and button box as the chat header so the two align. */}
+        <div className="flex flex-shrink-0 items-center justify-between border-b border-border-subtle px-4 py-2.5">
           <div className="flex items-center gap-2 text-content-primary">
-            <EyeIcon className="h-5 w-5" />
+            <TfEye className="h-5 w-5" aria-hidden="true" />
             <span className="text-sm font-medium">Preview</span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-border-subtle bg-surface-chat text-content-secondary transition-colors hover:bg-surface-chat-background"
+            className="rounded-lg border border-transparent p-2 text-content-secondary transition-colors hover:bg-surface-chat"
             aria-label="Close artifact sidebar"
           >
-            <XMarkIcon className="h-4 w-4" />
+            <TfBoxX className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
 

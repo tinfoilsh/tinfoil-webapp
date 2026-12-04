@@ -1,9 +1,9 @@
 import { CONSTANTS } from '@/components/chat/constants'
 import { logWarning } from '@/utils/error-handling'
 import { convertLatexForCopy } from '@/utils/latex-processing'
+import { TfBoxCheckmark } from '@tinfoilsh/tinfoil-icons'
+import { TfCopyAnimated } from '@tinfoilsh/tinfoil-icons/animated'
 import { memo, useEffect, useRef, useState } from 'react'
-import { BsCheckLg } from 'react-icons/bs'
-import { RxCopy } from 'react-icons/rx'
 
 interface MessageActionsProps {
   content: string
@@ -70,15 +70,18 @@ export const MessageActions = memo(function MessageActions({
       >
         {isCopied ? (
           <>
-            <BsCheckLg className="h-3.5 w-3.5" />
+            <TfBoxCheckmark className="h-3.5 w-3.5" aria-hidden="true" />
             <span aria-live="polite">Copied!</span>
           </>
         ) : (
-          <RxCopy className="h-3.5 w-3.5" />
+          <TfCopyAnimated className="h-3.5 w-3.5" aria-hidden="true" />
         )}
       </button>
       {!isCopied && (
-        <span className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover/copy:opacity-100">
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover/copy:opacity-100"
+        >
           Copy
         </span>
       )}

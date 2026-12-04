@@ -1,98 +1,153 @@
+import { ERROR_ACTIONS, ERROR_CODES } from '@/services/harness/protocol'
+import { useHarness } from '@/services/harness/provider'
+import type { HarnessAPI } from '@/services/harness/runtime'
 import {
-  resolveSearchResultChats,
-  searchSyncedChats,
-  type ReindexSettleResult,
-  type SearchResultChat,
-} from '@/services/cloud/chat-search'
+  latestChatsOutsideProjects,
+  searchChats,
+} from '@/services/harness/search'
+import { HarnessError } from '@/services/harness/sse'
+import type { HarnessErrorBody, ThreadSummary } from '@/services/harness/types'
 import { logError } from '@/utils/error-handling'
 import { useEffect, useState } from 'react'
-
-const SEARCH_DEBOUNCE_MS = 300
-const SEARCH_RESULT_LIMIT = 20
-
-export interface ChatSearchState {
-  /** Ranked, title-resolved hits for the current term. */
-  results: SearchResultChat[]
-  /** True from the first keystroke until the current term's results land. */
-  isSearching: boolean
-  /** True while the enclave rebuilds the index; results may be partial. */
-  isIndexing: boolean
-  /**
-   * False when server-side search cannot run (no key loaded, enclave
-   * without a search backend). Callers should fall back to filtering
-   * locally loaded chats by title.
-   */
-  available: boolean
+const SEARCH_DEBOUNCE_MS = 250
+// While the harness builds its index, the search runs again after a wait
+// that doubles up to a limit, a bounded number of times.
+const INDEX_POLL_FIRST_WAIT_MS = 1000
+const INDEX_POLL_MAX_WAIT_MS = 16_000
+const INDEX_POLL_MAX_ATTEMPTS = 6
+// Why a search that never reached the chat service failed.
+const NOT_REACHED: HarnessErrorBody = {
+  code: ERROR_CODES.connection,
+  action: ERROR_ACTIONS.retry,
+  message: 'The chat service could not be reached.',
 }
-
-/**
- * Debounced encrypted search over synced chats. When the enclave
- * reports it is rebuilding the index, the hook waits for the job to
- * settle and re-runs the current term so results fill in without any
- * user action.
- */
-export function useChatSearch(term: string, enabled: boolean): ChatSearchState {
-  const trimmed = term.trim()
-  const active = enabled && trimmed.length > 0
-
-  const [results, setResults] = useState<SearchResultChat[]>([])
-  const [isSearching, setIsSearching] = useState(false)
+export function useChatSearch(
+  term: string,
+  enabled: boolean,
+  includeProjectChats = true,
+) {
+  const { api, keyReady } = useHarness()
+  // The results, with the search they answer: a render after the term
+  // changes, or after the search is run again, shows none of the previous
+  // search's rows.
+  const [outcome, setOutcome] = useState<{
+    query: string
+    includeProjectChats: boolean
+    retries: number
+    results: ThreadSummary[]
+    unreadable: number
+    failure: HarnessErrorBody | null
+  } | null>(null)
+  // How many times the user ran the search again after it failed.
+  const [retries, setRetries] = useState(0)
   const [isIndexing, setIsIndexing] = useState(false)
-  const [available, setAvailable] = useState(true)
-  const [refreshNonce, setRefreshNonce] = useState(0)
-
+  const available = !!api.userId && keyReady
+  const query = term.trim()
+  const active = !!query && enabled && available
   useEffect(() => {
+    const controller = new AbortController()
     if (!active) {
-      setResults([])
-      setIsSearching(false)
+      setOutcome(null)
       setIsIndexing(false)
       return
     }
-    // Set on cleanup so completions from a superseded term (or an
-    // unmounted component) know they lost the race and must not set
-    // state or schedule a refresh.
-    let cancelled = false
-    setIsSearching(true)
-    const run = async () => {
-      try {
-        const outcome = await searchSyncedChats(trimmed, SEARCH_RESULT_LIMIT)
-        if (cancelled) return
-        setAvailable(outcome.available)
-        setIsIndexing(outcome.indexing)
-        const chats = await resolveSearchResultChats(outcome.results)
-        if (cancelled) return
-        setResults(chats)
-        setIsSearching(false)
-        if (outcome.reindexSettled) {
-          // Re-query only after a successful rebuild. Refreshing on a
-          // failed or skipped settle would report needs_reindex again
-          // and kick another full rebuild, looping a persistent
-          // failure at full embedding cost.
-          outcome.reindexSettled.then((settled: ReindexSettleResult) => {
-            if (cancelled) return
-            if (settled === 'completed') {
-              setRefreshNonce((n) => n + 1)
-            } else {
-              setIsIndexing(false)
-            }
+    let timer: ReturnType<typeof setTimeout>
+    const run = (attempt: number) => {
+      void searchChats(api, query, controller.signal)
+        .then((page) => {
+          if (controller.signal.aborted) return
+          setIsIndexing(page.indexing)
+          setOutcome({
+            query,
+            includeProjectChats,
+            retries,
+            results: page.results.filter(
+              (t) => includeProjectChats || !t.projectId,
+            ),
+            unreadable: page.unreadable,
+            failure: null,
           })
-        }
-      } catch (err) {
-        if (cancelled) return
-        logError('chat search failed', err, {
-          component: 'useChatSearch',
-          action: 'search',
+          if (page.indexing && attempt < INDEX_POLL_MAX_ATTEMPTS)
+            timer = setTimeout(
+              () => run(attempt + 1),
+              Math.min(
+                INDEX_POLL_FIRST_WAIT_MS * 2 ** attempt,
+                INDEX_POLL_MAX_WAIT_MS,
+              ),
+            )
         })
-        setResults([])
-        setIsSearching(false)
-      }
+        .catch((cause) => {
+          if (controller.signal.aborted) return
+          logError('Failed to search chats', cause, {
+            component: 'useChatSearch',
+            action: 'search',
+          })
+          // A failed search cannot report a finished rebuild, so clear the
+          // indexing flag rather than leaving "building index" up. A search
+          // run again while the index builds keeps the results it had.
+          setIsIndexing(false)
+          setOutcome((previous) => ({
+            query,
+            includeProjectChats,
+            retries,
+            results: attempt > 0 && previous ? previous.results : [],
+            unreadable: attempt > 0 && previous ? previous.unreadable : 0,
+            failure: cause instanceof HarnessError ? cause.detail : NOT_REACHED,
+          }))
+        })
     }
-    const timer = setTimeout(() => void run(), SEARCH_DEBOUNCE_MS)
+    timer = setTimeout(() => run(0), SEARCH_DEBOUNCE_MS)
     return () => {
-      cancelled = true
       clearTimeout(timer)
+      controller.abort()
     }
-  }, [trimmed, active, refreshNonce])
+  }, [api, active, includeProjectChats, query, retries])
+  const current =
+    active &&
+    outcome?.query === query &&
+    outcome.includeProjectChats === includeProjectChats &&
+    outcome.retries === retries
+      ? outcome
+      : null
+  return {
+    results: current?.results ?? [],
+    // Matching chats the harness could not open, left out of results.
+    unreadable: current?.unreadable ?? 0,
+    isSearching: active && !current,
+    failure: current?.failure ?? null,
+    retry: () => setRetries((count) => count + 1),
+    available,
+    isIndexing: active && isIndexing,
+  }
+}
 
-  return { results, isSearching, isIndexing, available }
+const NO_CHATS: ThreadSummary[] = []
+
+// The latest `count` stored chats outside any project, for a search opened
+// in a project, whose chat list holds only that project's chats.
+export function useChatsOutsideProjects(enabled: boolean, count: number) {
+  const { api, keyReady } = useHarness()
+  const [listed, setListed] = useState<{
+    api: HarnessAPI
+    threads: ThreadSummary[]
+  } | null>(null)
+  const active = enabled && !!api.userId && keyReady
+  useEffect(() => {
+    if (!active) return
+    const controller = new AbortController()
+    void latestChatsOutsideProjects(api, count, controller.signal)
+      .then((threads) => {
+        if (controller.signal.aborted) return
+        setListed({ api, threads })
+      })
+      .catch((cause) => {
+        if (controller.signal.aborted) return
+        logError('Failed to list chats outside projects', cause, {
+          component: 'useChatsOutsideProjects',
+          action: 'list',
+        })
+      })
+    return () => controller.abort()
+  }, [api, active, count])
+  return active && listed?.api === api ? listed.threads : NO_CHATS
 }

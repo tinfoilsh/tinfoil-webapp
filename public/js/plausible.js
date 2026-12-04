@@ -19,8 +19,17 @@
           e && e.callback && e.callback({ error: t })
         })
   }
+  function k(t) {
+    if (!t) return null
+    try {
+      var n = new URL(t)
+      return n.origin + n.pathname
+    } catch (e) {
+      return null
+    }
+  }
   var c = !1,
-    l = location.href,
+    l = location.origin + location.pathname,
     r = {},
     d = -1,
     u = 0,
@@ -51,12 +60,15 @@
     return u ? s + (Date.now() - u) : s
   }
   function x() {
+    var path = location.pathname.replace(/\/+$/, '') || '/'
     return (
-      '/share' === location.pathname ||
-      0 === location.pathname.indexOf('/share/') ||
-      '/chat' === location.pathname ||
-      0 === location.pathname.indexOf('/chat/') ||
-      /^\/project\/[^/]+\/chat(?:\/|$)/.test(location.pathname)
+      '/' === path ||
+      '/newchat' === path ||
+      '/share' === path ||
+      0 === path.indexOf('/share/') ||
+      '/chat' === path ||
+      0 === path.indexOf('/chat/') ||
+      /^\/project\/[^/]+\/chat(?:\/|$)/.test(path)
     )
   }
   function f() {
@@ -103,9 +115,9 @@
     var b = {}
     ;((b.n = i),
       (b.v = 33),
-      (b.u = location.href),
+      (b.u = location.origin + location.pathname),
       (b.d = o.domain),
-      (b.r = document.referrer || null),
+      (b.r = k(document.referrer)),
       v && v.meta && (b.m = JSON.stringify(v.meta)),
       v && v.props && (b.p = v.props),
       v && !1 === v.interactive && (b.i = !1),

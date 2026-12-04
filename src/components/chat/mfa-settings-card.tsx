@@ -1,15 +1,14 @@
 import { cn } from '@/components/ui/utils'
 import { getClerkErrorMessage } from '@/utils/clerk-errors'
 import { logError, logWarning } from '@/utils/error-handling'
-import { useReverification, useUser } from '@clerk/nextjs'
-import { isReverificationCancelledError } from '@clerk/nextjs/errors'
-import {
-  ArrowDownTrayIcon,
-  CheckCircleIcon,
-  ClipboardDocumentIcon,
-  ShieldCheckIcon,
-} from '@heroicons/react/24/outline'
+import { useReverification, useUser } from '@clerk/react'
+import { isReverificationCancelledError } from '@clerk/react/errors'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
+import { TfBoxCheckmark, TfDownload } from '@tinfoilsh/tinfoil-icons'
+import {
+  TfCopyAnimated,
+  TfShieldCheckAnimated,
+} from '@tinfoilsh/tinfoil-icons/animated'
 import { memo, useCallback, useRef, useState, type FormEvent } from 'react'
 import { PiSpinner } from 'react-icons/pi'
 import QRCode from 'react-qr-code'
@@ -215,7 +214,10 @@ export function MfaSettingsCard({ isDarkMode }: MfaSettingsCardProps) {
         )}
       >
         <div className="flex items-start gap-3">
-          <ShieldCheckIcon className="mt-0.5 h-5 w-5 shrink-0 text-content-muted" />
+          <TfShieldCheckAnimated
+            className="mt-0.5 h-5 w-5 shrink-0 text-content-muted"
+            aria-hidden="true"
+          />
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-3">
               <div>
@@ -230,7 +232,7 @@ export function MfaSettingsCard({ isDarkMode }: MfaSettingsCardProps) {
                 className={cn(
                   'shrink-0 rounded-full px-2.5 py-1 text-xs font-medium',
                   totpEnabled
-                    ? 'bg-emerald-500/20 text-emerald-500'
+                    ? 'bg-brand-accent-dark/20 text-brand-accent-dark dark:bg-brand-accent-light/20 dark:text-brand-accent-light'
                     : 'bg-content-muted/20 text-content-muted',
                 )}
               >
@@ -256,7 +258,10 @@ export function MfaSettingsCard({ isDarkMode }: MfaSettingsCardProps) {
                 )}
               >
                 {(isStartingSetup || isDisabling) && (
-                  <PiSpinner className="h-4 w-4 animate-spin" />
+                  <PiSpinner
+                    className="h-4 w-4 animate-spin"
+                    aria-hidden="true"
+                  />
                 )}
                 {isStartingSetup
                   ? 'Starting setup...'
@@ -307,9 +312,12 @@ export function MfaSettingsCard({ isDarkMode }: MfaSettingsCardProps) {
                     className="shrink-0 text-content-muted transition-colors hover:text-content-primary"
                   >
                     {copiedTarget === 'setup-key' ? (
-                      <CheckCircleIcon className="h-4 w-4 text-emerald-500" />
+                      <TfBoxCheckmark
+                        className="h-4 w-4 text-brand-accent-dark dark:text-brand-accent-light"
+                        aria-hidden="true"
+                      />
                     ) : (
-                      <ClipboardDocumentIcon className="h-4 w-4" />
+                      <TfCopyAnimated className="h-4 w-4" aria-hidden="true" />
                     )}
                   </button>
                 </div>
@@ -360,9 +368,14 @@ export function MfaSettingsCard({ isDarkMode }: MfaSettingsCardProps) {
                 disabled={
                   isVerifying || verificationCode.length !== TOTP_CODE_LENGTH
                 }
-                className="flex flex-1 items-center justify-center gap-2 rounded-md bg-brand-accent-dark px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-brand-accent-dark/90 disabled:cursor-not-allowed disabled:opacity-60"
+                className="flex flex-1 items-center justify-center gap-2 rounded-md bg-tinfoil-oak px-3 py-2 text-xs font-medium text-brand-dark transition-colors hover:bg-tinfoil-oak-hover disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {isVerifying && <PiSpinner className="h-4 w-4 animate-spin" />}
+                {isVerifying && (
+                  <PiSpinner
+                    className="h-4 w-4 animate-spin"
+                    aria-hidden="true"
+                  />
+                )}
                 {isVerifying ? 'Verifying...' : 'Verify and enable'}
               </button>
             </div>
@@ -397,7 +410,10 @@ export function MfaSettingsCard({ isDarkMode }: MfaSettingsCardProps) {
             )}
           >
             <div className="flex items-start gap-3">
-              <CheckCircleIcon className="mt-0.5 h-5 w-5 shrink-0 text-emerald-500" />
+              <TfBoxCheckmark
+                className="mt-0.5 h-5 w-5 shrink-0 text-brand-accent-dark dark:text-brand-accent-light"
+                aria-hidden="true"
+              />
               <div>
                 <DialogPrimitive.Title className="font-aeonik text-base font-medium text-content-primary">
                   Authenticator app enabled
@@ -432,7 +448,7 @@ export function MfaSettingsCard({ isDarkMode }: MfaSettingsCardProps) {
                     }
                     className="flex items-center gap-2 text-xs font-medium text-content-secondary transition-colors hover:text-content-primary"
                   >
-                    <ClipboardDocumentIcon className="h-4 w-4" />
+                    <TfCopyAnimated className="h-4 w-4" aria-hidden="true" />
                     {copiedTarget === 'backup-codes' ? 'Copied' : 'Copy'} all
                     codes
                   </button>
@@ -441,7 +457,7 @@ export function MfaSettingsCard({ isDarkMode }: MfaSettingsCardProps) {
                     onClick={handleDownloadBackupCodes}
                     className="flex items-center gap-2 text-xs font-medium text-content-secondary transition-colors hover:text-content-primary"
                   >
-                    <ArrowDownTrayIcon className="h-4 w-4" />
+                    <TfDownload className="h-4 w-4" aria-hidden="true" />
                     Download .txt
                   </button>
                 </div>
@@ -451,7 +467,7 @@ export function MfaSettingsCard({ isDarkMode }: MfaSettingsCardProps) {
             <DialogPrimitive.Close asChild>
               <button
                 type="button"
-                className="mt-4 w-full rounded-md bg-brand-accent-dark px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-brand-accent-dark/90"
+                className="mt-4 w-full rounded-md bg-tinfoil-oak px-4 py-2.5 text-sm font-medium text-brand-dark transition-colors hover:bg-tinfoil-oak-hover"
               >
                 Done
               </button>

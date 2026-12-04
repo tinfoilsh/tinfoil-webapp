@@ -1,303 +1,160 @@
+import { reportProfileError, useHarness } from '@/services/harness/provider'
+import type { PresetUpdate, PromptEdits } from '@/services/harness/types'
 import {
-  USER_PREFS_CUSTOM_PROMPT_PRESETS,
-  USER_PREFS_FAVORITE_PROMPT_PRESETS,
-} from '@/constants/storage-keys'
-import { logError } from '@/utils/error-handling'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { PiNotePencil } from 'react-icons/pi'
-import { BUILT_IN_PROMPT_PRESETS } from '../prompts/built-in-presets'
-import type { PromptPreset, UserPromptPreset } from '../prompts/types'
-
-const COMPONENT = 'usePromptLibrary'
-
-const USER_PRESET_ID_PREFIX = 'user:'
-
-const PROMPT_LIBRARY_CHANGED_EVENT = 'promptLibraryChanged'
-
+  TfLightning,
+  TfMask,
+  TfTranslation,
+  type IconType,
+} from '@tinfoilsh/tinfoil-icons'
+import {
+  TfCode2Animated,
+  TfLightbulbAnimated,
+  TfScholarAnimated,
+  TfWritingAnimated,
+} from '@tinfoilsh/tinfoil-icons/animated'
+import { useMemo } from 'react'
+import type {
+  PromptPreset,
+  PromptPresetSettings,
+  UserPromptPreset,
+} from '../prompts/types'
+const presetIcons: Record<string, IconType> = {
+  student: TfScholarAnimated,
+  code: TfCode2Animated,
+  'pencil-line': TfWritingAnimated,
+  lightbulb: TfLightbulbAnimated,
+  translate: TfTranslation,
+  lightning: TfLightning,
+  'mask-happy': TfMask,
+}
 export const MAX_FAVORITE_PRESETS = 3
 
-const DEFAULT_USER_PRESET_ICON = PiNotePencil
+// What a change to a saved prompt sets: the text it names, and each setting
+// it names, which one named as undefined clears.
+export type PresetChanges = Partial<
+  Pick<UserPromptPreset, 'name' | 'description' | 'systemPrompt'>
+> &
+  PromptPresetSettings
 
-type UsePromptLibraryReturn = {
-  builtInPresets: PromptPreset[]
-  userPresets: PromptPreset[]
-  allPresets: PromptPreset[]
-  getPresetById: (id: string | null | undefined) => PromptPreset | null
-  createUserPreset: (
-    input: Pick<UserPromptPreset, 'name' | 'description' | 'systemPrompt'>,
-  ) => PromptPreset
-  updateUserPreset: (
-    id: string,
-    patch: Partial<
-      Pick<UserPromptPreset, 'name' | 'description' | 'systemPrompt'>
-    >,
-  ) => void
-  deleteUserPreset: (id: string) => void
-  duplicatePreset: (sourceId: string) => PromptPreset | null
-  favoritePresetIds: string[]
-  favoritePresets: PromptPreset[]
-  isFavorite: (id: string) => boolean
-  canAddFavorite: boolean
-  toggleFavorite: (id: string) => void
-}
-
-function safeReadUserPresets(): UserPromptPreset[] {
-  if (typeof window === 'undefined') return []
-  try {
-    const raw = localStorage.getItem(USER_PREFS_CUSTOM_PROMPT_PRESETS)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter(
-      (p): p is UserPromptPreset =>
-        p &&
-        typeof p === 'object' &&
-        typeof p.id === 'string' &&
-        typeof p.name === 'string' &&
-        typeof p.description === 'string' &&
-        typeof p.systemPrompt === 'string' &&
-        typeof p.createdAt === 'number' &&
-        typeof p.updatedAt === 'number',
-    )
-  } catch (err) {
-    logError('Failed to parse user prompt presets', err, {
-      component: COMPONENT,
-    })
-    return []
+// Applies the settings a change names. A setting set to undefined is
+// removed rather than stored as undefined; one the change leaves out stays.
+function withSettings<T extends object>(
+  preset: T,
+  settings: PromptPresetSettings,
+): T & PromptPresetSettings {
+  const next: T & PromptPresetSettings = { ...preset }
+  for (const key of ['model', 'webSearchEnabled'] as const) {
+    if (!(key in settings)) continue
+    if (settings[key] === undefined) delete next[key]
+    else Object.assign(next, { [key]: settings[key] })
   }
+  return next
 }
 
-function safeWriteUserPresets(presets: UserPromptPreset[]): void {
-  if (typeof window === 'undefined') return
-  try {
-    localStorage.setItem(
-      USER_PREFS_CUSTOM_PROMPT_PRESETS,
-      JSON.stringify(presets),
-    )
-    window.dispatchEvent(new CustomEvent(PROMPT_LIBRARY_CHANGED_EVENT))
-  } catch (err) {
-    logError('Failed to persist user prompt presets', err, {
-      component: COMPONENT,
-    })
-  }
-}
-
-function safeReadFavoriteIds(): string[] {
-  if (typeof window === 'undefined') return []
-  try {
-    const raw = localStorage.getItem(USER_PREFS_FAVORITE_PROMPT_PRESETS)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter((id): id is string => typeof id === 'string')
-  } catch (err) {
-    logError('Failed to parse favorite prompt presets', err, {
-      component: COMPONENT,
-    })
-    return []
-  }
-}
-
-function safeWriteFavoriteIds(ids: string[]): void {
-  if (typeof window === 'undefined') return
-  try {
-    localStorage.setItem(
-      USER_PREFS_FAVORITE_PROMPT_PRESETS,
-      JSON.stringify(ids),
-    )
-    window.dispatchEvent(new CustomEvent(PROMPT_LIBRARY_CHANGED_EVENT))
-  } catch (err) {
-    logError('Failed to persist favorite prompt presets', err, {
-      component: COMPONENT,
-    })
-  }
-}
-
-function generateUserPresetId(): string {
-  const random = Math.random().toString(36).slice(2, 10)
-  return `${USER_PRESET_ID_PREFIX}${Date.now().toString(36)}-${random}`
-}
-
-function toPromptPreset(stored: UserPromptPreset): PromptPreset {
-  return {
-    id: stored.id,
-    name: stored.name,
-    description: stored.description,
-    Icon: DEFAULT_USER_PRESET_ICON,
-    systemPrompt: stored.systemPrompt,
-    isBuiltIn: false,
-  }
-}
-
-export function usePromptLibrary(): UsePromptLibraryReturn {
-  const [userPresetsRaw, setUserPresetsRaw] = useState<UserPromptPreset[]>([])
-  const [favoritePresetIds, setFavoritePresetIds] = useState<string[]>([])
-
-  useEffect(() => {
-    setUserPresetsRaw(safeReadUserPresets())
-    setFavoritePresetIds(safeReadFavoriteIds())
-
-    const handleChange = () => {
-      setUserPresetsRaw(safeReadUserPresets())
-      setFavoritePresetIds(safeReadFavoriteIds())
+export function usePromptLibrary() {
+  const { session, profile, api } = useHarness()
+  const saved: UserPromptPreset[] | undefined = profile.customPromptPresets
+  const offered = session?.presets
+  const raw: UserPromptPreset[] = saved ?? []
+  // The same presets while the saved and offered ones do not change, so
+  // what shows the chosen one does not render again.
+  const { userPresets, builtInPresets, allPresets } = useMemo(() => {
+    const userPresets: PromptPreset[] = (saved ?? []).map((p) => ({
+      ...p,
+      Icon: TfWritingAnimated,
+      isBuiltIn: false,
+    }))
+    const builtInPresets: PromptPreset[] = (offered ?? []).map((p) => ({
+      ...p,
+      description: p.description ?? '',
+      Icon: presetIcons[p.icon ?? ''] ?? TfWritingAnimated,
+      isBuiltIn: true,
+      systemPrompt: p.systemPrompt ?? '',
+    }))
+    return {
+      userPresets,
+      builtInPresets,
+      allPresets: [...builtInPresets, ...userPresets],
     }
-    const handleStorage = (event: StorageEvent) => {
-      if (
-        event.key === USER_PREFS_CUSTOM_PROMPT_PRESETS ||
-        event.key === USER_PREFS_FAVORITE_PROMPT_PRESETS
-      ) {
-        setUserPresetsRaw(safeReadUserPresets())
-        setFavoritePresetIds(safeReadFavoriteIds())
-      }
-    }
-
-    window.addEventListener(PROMPT_LIBRARY_CHANGED_EVENT, handleChange)
-    window.addEventListener('storage', handleStorage)
-    return () => {
-      window.removeEventListener(PROMPT_LIBRARY_CHANGED_EVENT, handleChange)
-      window.removeEventListener('storage', handleStorage)
-    }
-  }, [])
-
-  const userPresets: PromptPreset[] = useMemo(
-    () => userPresetsRaw.map(toPromptPreset),
-    [userPresetsRaw],
+  }, [saved, offered])
+  const getPresetById = (id: string | null | undefined) =>
+    allPresets.find((p) => p.id === id) ?? null
+  const favoritePresetIds: string[] = profile.favoritePromptPresetIds ?? []
+  const favoritePresets = favoritePresetIds.flatMap((id) =>
+    allPresets.filter((p) => p.id === id),
   )
-
-  const allPresets = useMemo(
-    () => [...BUILT_IN_PROMPT_PRESETS, ...userPresets],
-    [userPresets],
-  )
-
-  const getPresetById = useCallback(
-    (id: string | null | undefined): PromptPreset | null => {
-      if (!id) return null
-      return allPresets.find((p) => p.id === id) ?? null
-    },
-    [allPresets],
-  )
-
-  const createUserPreset = useCallback(
-    (
-      input: Pick<UserPromptPreset, 'name' | 'description' | 'systemPrompt'>,
-    ): PromptPreset => {
-      const now = Date.now()
-      const newPreset: UserPromptPreset = {
-        id: generateUserPresetId(),
+  // The harness keeps the preset new chats start with, and stamps it on a
+  // stored chat's first turn.
+  const defaultPresetId =
+    typeof profile.defaultPromptPresetId === 'string' &&
+    profile.defaultPromptPresetId
+      ? profile.defaultPromptPresetId
+      : null
+  const edit = (edits: PromptEdits) => {
+    void api.editPrompts(edits).catch(reportProfileError)
+  }
+  const createUserPreset = (
+    input: Pick<UserPromptPreset, 'name' | 'description' | 'systemPrompt'> &
+      PromptPresetSettings,
+  ) => {
+    const p = withSettings(
+      {
         name: input.name,
         description: input.description,
         systemPrompt: input.systemPrompt,
-        createdAt: now,
-        updatedAt: now,
-      }
-      const next = [...safeReadUserPresets(), newPreset]
-      safeWriteUserPresets(next)
-      return toPromptPreset(newPreset)
-    },
-    [],
-  )
-
-  const updateUserPreset = useCallback(
-    (
-      id: string,
-      patch: Partial<
-        Pick<UserPromptPreset, 'name' | 'description' | 'systemPrompt'>
-      >,
-    ) => {
-      const current = safeReadUserPresets()
-      const idx = current.findIndex((p) => p.id === id)
-      if (idx === -1) return
-      const updated: UserPromptPreset = {
-        ...current[idx],
-        ...patch,
+        id: `user:${crypto.randomUUID()}`,
+        createdAt: Date.now(),
         updatedAt: Date.now(),
-      }
-      const next = [...current]
-      next[idx] = updated
-      safeWriteUserPresets(next)
-    },
-    [],
-  )
-
-  const deleteUserPreset = useCallback((id: string) => {
-    const next = safeReadUserPresets().filter((p) => p.id !== id)
-    safeWriteUserPresets(next)
-    const favorites = safeReadFavoriteIds()
-    if (favorites.includes(id)) {
-      safeWriteFavoriteIds(favorites.filter((favoriteId) => favoriteId !== id))
-    }
-  }, [])
-
-  const duplicatePreset = useCallback(
-    (sourceId: string): PromptPreset | null => {
-      const builtIn = BUILT_IN_PROMPT_PRESETS.find((p) => p.id === sourceId)
-      if (builtIn) {
-        return createUserPreset({
-          name: `${builtIn.name} (copy)`,
-          description: builtIn.description,
-          systemPrompt: builtIn.systemPrompt,
-        })
-      }
-      const userSource = safeReadUserPresets().find((p) => p.id === sourceId)
-      if (!userSource) return null
-      return createUserPreset({
-        name: `${userSource.name} (copy)`,
-        description: userSource.description,
-        systemPrompt: userSource.systemPrompt,
-      })
-    },
-    [createUserPreset],
-  )
-
-  const favoritePresets = useMemo(
-    () =>
-      favoritePresetIds
-        .map((id) => allPresets.find((p) => p.id === id))
-        .filter((p): p is PromptPreset => p != null),
-    [favoritePresetIds, allPresets],
-  )
-
-  const isFavorite = useCallback(
-    (id: string) => favoritePresetIds.includes(id),
-    [favoritePresetIds],
-  )
-
-  // Capacity is measured against favorites that actually resolve to a
-  // preset. Stale ids (e.g. a custom preset deleted on another device, or
-  // one not yet synced here) must never count toward the cap and block
-  // adding a valid favorite.
-  const canAddFavorite = favoritePresets.length < MAX_FAVORITE_PRESETS
-
-  const toggleFavorite = useCallback(
-    (id: string) => {
-      const current = safeReadFavoriteIds()
-      if (current.includes(id)) {
-        safeWriteFavoriteIds(current.filter((favoriteId) => favoriteId !== id))
-        return
-      }
-      const resolvableCount = current.filter((favoriteId) =>
-        allPresets.some((preset) => preset.id === favoriteId),
-      ).length
-      if (resolvableCount < MAX_FAVORITE_PRESETS) {
-        safeWriteFavoriteIds([...current, id])
-      }
-    },
-    [allPresets],
-  )
-
+      },
+      input,
+    )
+    edit({ savePromptPresets: [p] })
+    return { ...p, Icon: TfWritingAnimated, isBuiltIn: false }
+  }
   return {
-    builtInPresets: BUILT_IN_PROMPT_PRESETS,
+    builtInPresets,
     userPresets,
     allPresets,
+    favoritePresetIds,
     getPresetById,
     createUserPreset,
-    updateUserPreset,
-    deleteUserPreset,
-    duplicatePreset,
-    favoritePresetIds,
+    // Only what changed is sent, so what another device saved since this
+    // one read the prompt stays.
+    updateUserPreset: (id: string, changes: PresetChanges) => {
+      if (!raw.some((p) => p.id === id)) return
+      const update: PresetUpdate = { id, updatedAt: Date.now() }
+      for (const key of ['name', 'description', 'systemPrompt'] as const)
+        if (changes[key] !== undefined) update[key] = changes[key]
+      for (const key of ['model', 'webSearchEnabled'] as const)
+        if (key in changes)
+          Object.assign(update, { [key]: changes[key] ?? null })
+      edit({ updatePromptPresets: [update] })
+    },
+    // A deleted preset is no longer a favorite or the default.
+    deleteUserPreset: (id: string) => edit({ deletePromptPresetIds: [id] }),
+    duplicatePreset: (id: string) => {
+      const p = allPresets.find((p) => p.id === id)
+      return p ? createUserPreset({ ...p, name: `${p.name} (copy)` }) : null
+    },
     favoritePresets,
-    isFavorite,
-    canAddFavorite,
-    toggleFavorite,
+    isFavorite: (id: string) => favoritePresetIds.includes(id),
+    // Only favorites that are still prompts take a slot, so one deleted on
+    // another device does not block adding another.
+    canAddFavorite: favoritePresets.length < MAX_FAVORITE_PRESETS,
+    toggleFavorite: (id: string) => {
+      if (favoritePresetIds.includes(id))
+        edit({ removeFavoritePromptPresetIds: [id] })
+      else if (favoritePresets.length < MAX_FAVORITE_PRESETS)
+        edit({ addFavoritePromptPresetIds: [id] })
+    },
+    defaultPresetId,
+    defaultPreset: getPresetById(defaultPresetId),
+    // An empty string clears the default, as the harness and the iOS app
+    // store it.
+    setDefaultPreset: (id: string | null) => {
+      void api
+        .updateProfile({ defaultPromptPresetId: id ?? '' })
+        .catch(reportProfileError)
+    },
   }
 }

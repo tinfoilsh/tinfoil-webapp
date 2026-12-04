@@ -6,7 +6,6 @@ import type {
   CloudKeySetupMode,
   CloudKeySetupResult,
 } from '@/components/modals/cloud-sync-setup-mode'
-import { IS_DEV } from '@/config'
 import {
   SETTINGS_CLOUD_SYNC_ENABLED,
   SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL,
@@ -16,14 +15,13 @@ import Head from 'next/head'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 /**
- * Dev-only harness for exercising every cloud-sync popup start state
+ * Dev-only page for exercising every cloud-sync popup start state
  * without touching the signed-in account. All modal callbacks are
  * stubbed: nothing is written to the enclave or backend, and the few
  * localStorage flags the modal itself persists are snapshotted before a
  * scenario opens and restored when it closes.
  *
- * Available at /dev/cloud-sync-flows when running `next dev` (or a
- * NEXT_PUBLIC_DEV=true build served from localhost).
+ * Available at /dev/cloud-sync-flows when running `next dev`.
  */
 
 const SIMULATED_CALLBACK_LATENCY_MS = 700
@@ -34,7 +32,6 @@ const DEFERRED_PROBE_DELAY_MS = 2500
 const PROTECTED_STORAGE_KEYS = [
   SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL,
   SETTINGS_CLOUD_SYNC_ENABLED,
-  'cloudSyncEnabled',
 ] as const
 
 type RecoveryOutcome = 'success' | 'auth_failed' | 'stale_backup'
@@ -103,7 +100,7 @@ const SCENARIOS: Scenario[] = [
     id: 'passkey-recovery-stale',
     title: 'Passkey recovery: stale backup',
     description:
-      'Passkey authenticates, but its wrapped key does not match the existing cloud data (stale_backup). Also flips manualRecoveryNeeded, matching the real hook behaviour.',
+      'Passkey authenticates, but its wrapped key does not match the existing cloud data (stale_backup). Also flips manualRecoveryNeeded, matching the real hook behavior.',
     kind: 'setup-modal',
     prfSupported: true,
     passkeyRecoveryNeeded: true,
@@ -179,7 +176,6 @@ function simulateLatency(): Promise<void> {
 }
 
 export default function CloudSyncFlowsDevPage() {
-  const [harnessEnabled, setHarnessEnabled] = useState(false)
   const [isDarkMode, setIsDarkMode] = useState(false)
   const [scenario, setScenario] = useState<Scenario | null>(null)
   const [scenarioRunId, setScenarioRunId] = useState(0)
@@ -206,13 +202,6 @@ export default function CloudSyncFlowsDevPage() {
   const deferredProbeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   )
-
-  useEffect(() => {
-    // Runtime gate is evaluated on the client so static-export builds
-    // and dev servers behave identically (and to avoid SSR hydration
-    // mismatches).
-    setHarnessEnabled(process.env.NODE_ENV === 'development' || IS_DEV)
-  }, [])
 
   useEffect(() => {
     const checkDarkMode = () => {
@@ -350,7 +339,7 @@ export default function CloudSyncFlowsDevPage() {
     }
   }, [appendLog, firstTimeOutcome])
 
-  if (!harnessEnabled) {
+  if (process.env.NODE_ENV !== 'development') {
     return (
       <div className="flex min-h-screen items-center justify-center bg-surface-chat-background font-aeonik text-content-primary">
         <p className="text-sm text-content-secondary">
@@ -399,6 +388,7 @@ export default function CloudSyncFlowsDevPage() {
                     verification_unavailable
                   </option>
                   <option value="invalid_key">invalid_key</option>
+                  <option value="setup_failed">setup_failed</option>
                 </select>
               </label>
               <label className="flex flex-col gap-1 text-xs text-content-secondary">

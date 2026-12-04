@@ -2,12 +2,12 @@ import { SYNC_DELETED_CHATS } from '@/constants/storage-keys'
 import { logInfo } from '@/utils/error-handling'
 
 /**
- * Tracks deleted chats to prevent resurrection during sync.
- * IDs persist for the browser session (via sessionStorage) and are only
- * removed explicitly via removeFromDeleted() or clear().
+ * Tracks deleted chats so a run that finishes after its chat was deleted
+ * cannot write it back. IDs persist for the browser session (via
+ * sessionStorage) and are only removed explicitly or via clear().
  */
-class DeletedChatsTracker {
-  private deletedChats: Set<string> = new Set()
+export class DeletedChatsTracker {
+  private deletedChats = new Set<string>()
 
   constructor() {
     this.loadFromStorage()
@@ -17,18 +17,11 @@ class DeletedChatsTracker {
     if (typeof window === 'undefined') return
     try {
       const stored = sessionStorage.getItem(SYNC_DELETED_CHATS)
-      if (stored) {
-        const parsed: unknown[] = JSON.parse(stored)
-        parsed.forEach((entry) => {
-          if (typeof entry === 'string') {
-            this.deletedChats.add(entry)
-          } else if (entry && typeof entry === 'object' && 'chatId' in entry) {
-            // Backward compat with old {chatId, deletedAt} format
-            this.deletedChats.add((entry as { chatId: string }).chatId)
-          }
-        })
-        this.saveToStorage()
-      }
+      if (!stored) return
+      const parsed: unknown = JSON.parse(stored)
+      if (!Array.isArray(parsed)) return
+      for (const entry of parsed)
+        if (typeof entry === 'string') this.deletedChats.add(entry)
     } catch (error) {
       // Ignore errors loading from storage
     }
@@ -37,9 +30,11 @@ class DeletedChatsTracker {
   private saveToStorage(): void {
     if (typeof window === 'undefined') return
     try {
-      const ids = Array.from(this.deletedChats)
-      if (ids.length > 0) {
-        sessionStorage.setItem(SYNC_DELETED_CHATS, JSON.stringify(ids))
+      if (this.deletedChats.size > 0) {
+        sessionStorage.setItem(
+          SYNC_DELETED_CHATS,
+          JSON.stringify([...this.deletedChats]),
+        )
       } else {
         sessionStorage.removeItem(SYNC_DELETED_CHATS)
       }
@@ -63,16 +58,15 @@ class DeletedChatsTracker {
     return this.deletedChats.has(chatId)
   }
 
-  removeFromDeleted(chatId: string): void {
-    if (this.deletedChats.delete(chatId)) {
-      this.saveToStorage()
+  removeDeletion(chatId: string): void {
+    if (!this.deletedChats.delete(chatId)) return
+    this.saveToStorage()
 
-      logInfo('Removed chat from deleted tracker', {
-        component: 'DeletedChatsTracker',
-        action: 'removeFromDeleted',
-        metadata: { chatId },
-      })
-    }
+    logInfo('Removed chat deletion from tracker', {
+      component: 'DeletedChatsTracker',
+      action: 'removeDeletion',
+      metadata: { chatId },
+    })
   }
 
   clear(): void {
@@ -80,10 +74,6 @@ class DeletedChatsTracker {
     if (typeof window !== 'undefined') {
       sessionStorage.removeItem(SYNC_DELETED_CHATS)
     }
-  }
-
-  getDeletedIds(): string[] {
-    return Array.from(this.deletedChats)
   }
 }
 

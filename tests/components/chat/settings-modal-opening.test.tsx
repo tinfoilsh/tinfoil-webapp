@@ -1,0 +1,1031 @@
+import { useChatFontSync } from '@/components/chat/hooks/use-chat-font'
+import { useChatTextSizeSync } from '@/components/chat/hooks/use-chat-text-size'
+import { SettingsModal } from '@/components/chat/settings-modal'
+import {
+  SETTINGS_CHAT_FONT,
+  SETTINGS_CHAT_TEXT_SIZE,
+  SETTINGS_CLOUD_SYNC_ENABLED,
+  SETTINGS_CLOUD_SYNC_EXPLICITLY_DISABLED,
+  SETTINGS_LOCAL_ONLY_MODE_ENABLED,
+  USER_PREFS_LOCAL_PROFILE,
+} from '@/constants/storage-keys'
+import { getView, harnessAPI, publish } from '@/services/harness/runtime'
+import { HarnessError } from '@/services/harness/sse'
+import { enterWorkspace } from '@/services/workspaces'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import { useState } from 'react'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { client, KEY, signIn, testSession } from '../../harness-fixture'
+
+const authState = vi.hoisted(() => ({ isSignedIn: false }))
+const toasts = vi.hoisted(() => vi.fn())
+const signOut = vi.hoisted(() => vi.fn(async () => {}))
+
+vi.mock('@/hooks/use-toast', () => ({
+  useToast: () => ({ toast: toasts }),
+  toast: toasts,
+}))
+
+vi.mock('@clerk/react', () => ({
+  useReverification: (callback: unknown) => callback,
+  useAuth: () => ({
+    getToken: async () => null,
+    signOut,
+    isSignedIn: authState.isSignedIn,
+  }),
+  useUser: () => ({
+    user: authState.isSignedIn ? { id: 'settings-user' } : null,
+  }),
+}))
+
+vi.mock('@/services/passkey', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/passkey')>()),
+  loadPasskeyCredentials: vi.fn().mockResolvedValue([]),
+}))
+
+vi.mock('@/services/keys/cloud-key-preflight', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('@/services/keys/cloud-key-preflight')
+  >()),
+  validateCurrentPrimaryKey: vi.fn().mockResolvedValue({
+    canWrite: true,
+    remoteState: 'exists',
+  }),
+}))
+
+function Harness(props: Partial<Parameters<typeof SettingsModal>[0]> = {}) {
+  return (
+    <SettingsModal
+      isOpen
+      setIsOpen={vi.fn()}
+      isDarkMode
+      themeMode="dark"
+      setThemeMode={vi.fn()}
+      isClient={false}
+      onOpenPromptLibrary={vi.fn()}
+      onDeleteAllChats={vi.fn()}
+      encryptionKey={null}
+      initialTab="general"
+      {...props}
+    />
+  )
+}
+
+describe('settings opening', () => {
+  beforeEach(() => {
+    authState.isSignedIn = false
+    toasts.mockReset()
+    signOut.mockReset().mockResolvedValue(undefined)
+    document.documentElement.removeAttribute('data-chat-font')
+  })
+
+  it("lets a signed-out visitor delete, import and export this browser's chats but not reach account data", () => {
+    render(
+      <Harness
+        initialTab="data"
+        isSignedIn={false}
+        isPremium
+        encryptionKey={`key_${'ab'.repeat(32)}`}
+      />,
+    )
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument()
+    expect(
+      screen.getAllByRole('button', { name: 'Data' }).length,
+    ).toBeGreaterThan(0)
+    expect(
+      screen.getByRole('button', { name: 'Delete all saved chats' }),
+    ).toBeEnabled()
+    expect(
+      screen.getByText(
+        'Permanently delete every chat from this browser. This cannot be undone.',
+      ),
+    ).toBeInTheDocument()
+    for (const name of [
+      'Import from ChatGPT',
+      'Import from Tinfoil',
+      'Export Chats',
+    ])
+      expect(screen.getByRole('button', { name })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Import from Claude' }))
+    expect(screen.getByRole('button', { name: 'Conversations' })).toBeEnabled()
+    for (const name of [
+      'Projects',
+      'Cloud Sync',
+      'Delete all projects',
+      'Export Projects for Claude',
+    ])
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { label: 'Book', font: 'book' },
+    { label: 'Code', font: 'code' },
+    { label: 'High legibility', font: 'hyperlegible' },
+  ])(
+    'keeps the $label chat font chosen in settings in the profile and shows chats in it',
+    async ({ label, font }) => {
+      signIn({ cloud: true })
+      client.post.mockImplementation(async (path: string, input) => {
+        if (path !== '/v1/profile/update')
+          throw new Error(`Unexpected harness request: ${path}`)
+        return { ...(input as { patch: object }).patch }
+      })
+      // The app applies the profile's font around every page.
+      function App() {
+        useChatFontSync()
+        return <Harness initialTab="chat" />
+      }
+      render(<App />)
+      expect(document.documentElement).toHaveAttribute(
+        'data-chat-font',
+        'system',
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: `Aa ${label}` }))
+
+      await waitFor(() =>
+        expect(document.documentElement).toHaveAttribute(
+          'data-chat-font',
+          font,
+        ),
+      )
+      expect(client.post).toHaveBeenCalledExactlyOnceWith(
+        '/v1/profile/update',
+        { key: KEY, patch: { chatFont: font } },
+        expect.any(AbortSignal),
+      )
+      expect(getView().profile.chatFont).toBe(font)
+      expect(localStorage.getItem(SETTINGS_CHAT_FONT)).toBe(font)
+    },
+  )
+
+  it('keeps the read aloud speed chosen in settings in the profile', async () => {
+    signIn({ cloud: true })
+    client.post.mockImplementation(async (path: string, input) => {
+      if (path !== '/v1/profile/update')
+        throw new Error(`Unexpected harness request: ${path}`)
+      return { ...(input as { patch: object }).patch }
+    })
+    render(<Harness initialTab="chat" />)
+    const speeds = screen.getByRole('radiogroup', { name: 'Read aloud speed' })
+    expect(within(speeds).getByRole('radio', { name: '1×' })).toBeChecked()
+
+    fireEvent.click(within(speeds).getByRole('radio', { name: '1.5×' }))
+
+    await waitFor(() =>
+      expect(within(speeds).getByRole('radio', { name: '1.5×' })).toBeChecked(),
+    )
+    expect(client.post).toHaveBeenCalledExactlyOnceWith(
+      '/v1/profile/update',
+      { key: KEY, patch: { readAloudSpeed: 1.5 } },
+      expect.any(AbortSignal),
+    )
+    expect(getView().profile.readAloudSpeed).toBe(1.5)
+  })
+
+  it('keeps the text size chosen in settings on this device, out of the profile', async () => {
+    signIn({ cloud: true })
+    onTestFinished(() =>
+      document.documentElement.removeAttribute('data-chat-text-size'),
+    )
+    // The app applies the saved size to the page around every route.
+    function Page() {
+      useChatTextSizeSync()
+      return <Harness initialTab="chat" />
+    }
+    render(<Page />)
+    const sizes = screen.getByRole('radiogroup', { name: 'Text size' })
+    expect(within(sizes).getByRole('radio', { name: 'Default' })).toBeChecked()
+    expect(document.documentElement).not.toHaveAttribute('data-chat-text-size')
+
+    fireEvent.click(within(sizes).getByRole('radio', { name: 'Largest' }))
+
+    expect(within(sizes).getByRole('radio', { name: 'Largest' })).toBeChecked()
+    expect(
+      within(sizes).getByRole('radio', { name: 'Default' }),
+    ).not.toBeChecked()
+    expect(document.documentElement).toHaveAttribute(
+      'data-chat-text-size',
+      'xx-large',
+    )
+    expect(localStorage.getItem(SETTINGS_CHAT_TEXT_SIZE)).toBe('xx-large')
+
+    fireEvent.click(within(sizes).getByRole('radio', { name: 'Default' }))
+
+    expect(within(sizes).getByRole('radio', { name: 'Default' })).toBeChecked()
+    expect(document.documentElement).not.toHaveAttribute('data-chat-text-size')
+    expect(localStorage.getItem(SETTINGS_CHAT_TEXT_SIZE)).toBe('default')
+    expect(getView().profile).toEqual({})
+    await act(async () => {})
+    expect(client.post).not.toHaveBeenCalled()
+  })
+
+  it('requires confirmation before signing out with device chats', async () => {
+    authState.isSignedIn = true
+    signIn({ cloud: false })
+    render(
+      <Harness
+        initialTab="account"
+        isSignedIn
+        chats={[{ id: 'local-chat', isLocalOnly: true }]}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect(
+      await screen.findByRole('dialog', { name: 'Sign Out' }),
+    ).toBeInTheDocument()
+    expect(signOut).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Sign Out' }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(signOut).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    fireEvent.click(
+      within(await screen.findByRole('dialog', { name: 'Sign Out' })).getByRole(
+        'button',
+        { name: 'Sign Out' },
+      ),
+    )
+    await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1))
+  })
+
+  it.each([
+    [false, false, 'All local data will be cleared.'],
+    [
+      true,
+      true,
+      'All local data will be cleared. You can recover your cloud chats by signing back in.',
+    ],
+    [
+      true,
+      false,
+      'All local data will be cleared. You will need your encryption key to recover your cloud chats.',
+    ],
+  ])(
+    'explains how cloud chats are recovered after signing out (cloud sync: %s, passkey: %s)',
+    async (cloud, passkeyActive, recovery) => {
+      authState.isSignedIn = true
+      signIn({ cloud })
+      render(
+        <Harness
+          initialTab="account"
+          isSignedIn
+          passkeyActive={passkeyActive}
+          chats={[{ id: 'local-chat', isLocalOnly: true }]}
+        />,
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Sign Out' })
+      expect(within(dialog).getByText(recovery)).toBeInTheDocument()
+      expect(
+        within(dialog).getByText('Your local chats will be deleted forever.'),
+      ).toBeInTheDocument()
+    },
+  )
+
+  it.each([
+    [null, 'You have access to all premium features', true],
+    [
+      { org: 'org_acme', name: 'Acme' },
+      'Plan provided by Acme. Seats are managed by its admins.',
+      false,
+    ],
+  ])(
+    'offers billing only for a plan the user pays for (workspace: %o)',
+    (workspace, plan, billing) => {
+      authState.isSignedIn = true
+      enterWorkspace(workspace && { ...workspace, userId: 'settings-user' })
+      signIn({ cloud: true })
+      render(<Harness initialTab="account" isSignedIn isPremium />)
+      expect(screen.getByText(plan)).toBeInTheDocument()
+      expect(
+        screen.queryAllByRole('button', { name: /Manage Billing/ }),
+      ).toHaveLength(billing ? 1 : 0)
+      expect(
+        screen.queryByRole('button', { name: 'Subscribe to Premium' }),
+      ).not.toBeInTheDocument()
+    },
+  )
+
+  it.each([false, true])(
+    'offers imports and exports to every account and project transfers to subscribers (premium: %s)',
+    (isPremium) => {
+      authState.isSignedIn = true
+      signIn({ cloud: true })
+      render(
+        <Harness
+          initialTab="data"
+          isSignedIn
+          isPremium={isPremium}
+          encryptionKey={`key_${'ab'.repeat(32)}`}
+        />,
+      )
+      expect(
+        screen.getByRole('button', { name: 'Delete all saved chats' }),
+      ).toBeEnabled()
+      expect(
+        screen.getByRole('button', { name: 'Delete all projects' }),
+      ).toBeInTheDocument()
+      for (const name of [
+        'Import from ChatGPT',
+        'Import from Tinfoil',
+        'Export Chats',
+      ])
+        expect(screen.getByRole('button', { name })).toBeEnabled()
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Import from Claude' }),
+      )
+      expect(
+        screen.getByRole('button', { name: 'Conversations' }),
+      ).toBeEnabled()
+      expect(Boolean(screen.queryByRole('button', { name: 'Projects' }))).toBe(
+        isPremium,
+      )
+      expect(
+        Boolean(
+          screen.queryByRole('button', { name: 'Export Projects for Claude' }),
+        ),
+      ).toBe(isPremium)
+      fireEvent.click(screen.getAllByRole('button', { name: 'Cloud Sync' })[0])
+      expect(
+        Boolean(
+          screen.queryByRole('button', { name: 'Create Tinfoil Backup' }),
+        ),
+      ).toBe(isPremium)
+      expect(
+        Boolean(
+          screen.queryByRole('button', { name: 'Restore Tinfoil Backup' }),
+        ),
+      ).toBe(isPremium)
+    },
+  )
+
+  it.each([
+    { saved: undefined, enabled: false },
+    { saved: true, enabled: true },
+    { saved: false, enabled: false },
+  ])(
+    'defaults title redaction to off and respects saved preference $saved',
+    async ({ saved, enabled }) => {
+      if (saved !== undefined)
+        publish({ profile: { pixelateSidebarChatTitlesEnabled: saved } })
+      render(<Harness isClient />)
+      const toggle = screen.getByRole('checkbox', {
+        name: 'Redact sidebar chat titles',
+      })
+      expect(toggle).toHaveProperty('checked', enabled)
+
+      fireEvent.click(toggle)
+      await waitFor(() =>
+        expect(getView().profile.pixelateSidebarChatTitlesEnabled).toBe(
+          !enabled,
+        ),
+      )
+      expect(toggle).toHaveProperty('checked', !enabled)
+
+      act(() => {
+        publish({
+          profile: {
+            ...getView().profile,
+            pixelateSidebarChatTitlesEnabled: enabled,
+          },
+        })
+      })
+      expect(toggle).toHaveProperty('checked', enabled)
+    },
+  )
+
+  it('focuses the dialog, dismisses with Escape, and restores the opener', async () => {
+    function KeyboardHarness() {
+      const [isOpen, setIsOpen] = useState(false)
+      return (
+        <>
+          <button onClick={() => setIsOpen(true)}>Open settings</button>
+          <Harness isOpen={isOpen} setIsOpen={setIsOpen} />
+        </>
+      )
+    }
+    render(<KeyboardHarness />)
+    const opener = screen.getByRole('button', { name: 'Open settings' })
+    opener.focus()
+    fireEvent.click(opener)
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    await waitFor(() =>
+      expect(dialog).toContainElement(document.activeElement as HTMLElement),
+    )
+    fireEvent.keyDown(document.activeElement!, {
+      key: 'Escape',
+      code: 'Escape',
+      bubbles: true,
+    })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Settings' }),
+      ).not.toBeInTheDocument(),
+    )
+    await waitFor(() => expect(opener).toHaveFocus())
+  })
+
+  describe('without cloud sync', () => {
+    beforeEach(() => {
+      authState.isSignedIn = true
+      signIn({ cloud: false })
+    })
+
+    it('offers the data controls, project ones included, as on main', () => {
+      render(
+        <Harness
+          initialTab="data"
+          isSignedIn
+          isPremium
+          encryptionKey={`key_${'ab'.repeat(32)}`}
+        />,
+      )
+      expect(
+        screen.getByRole('button', { name: 'Delete all saved chats' }),
+      ).toBeEnabled()
+      expect(
+        screen.getByText(
+          'Permanently delete every chat from this device. This cannot be undone.',
+        ),
+      ).toBeInTheDocument()
+      for (const name of [
+        'Import from ChatGPT',
+        'Import from Claude',
+        'Import from Tinfoil',
+        'Export Chats',
+        'Delete all projects',
+        'Export Projects for Claude',
+      ])
+        expect(screen.getByRole('button', { name })).toBeEnabled()
+      expect(
+        screen.queryByText(/requires end-to-end encrypted cloud sync/),
+      ).not.toBeInTheDocument()
+    })
+
+    it('deletes the chats on this device', async () => {
+      const onDeleteAllChats = vi.fn(async () => ({
+        cloudDeletionCompleted: false,
+      }))
+      const onAllChatsDeleted = vi.fn()
+      render(
+        <Harness
+          initialTab="data"
+          isSignedIn
+          isClient
+          onDeleteAllChats={onDeleteAllChats}
+          onAllChatsDeleted={onAllChatsDeleted}
+        />,
+      )
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Delete all saved chats' }),
+      )
+      fireEvent.click(
+        within(
+          await screen.findByRole('dialog', {
+            name: 'Delete all saved chats?',
+          }),
+        ).getByRole('button', { name: 'Delete' }),
+      )
+
+      await waitFor(() => expect(onAllChatsDeleted).toHaveBeenCalledOnce())
+      expect(onDeleteAllChats).toHaveBeenCalledExactlyOnceWith({
+        keepFavorites: false,
+      })
+      expect(toasts).toHaveBeenCalledExactlyOnceWith({
+        title: 'All chats deleted',
+        description: 'Removed all chats from this device.',
+      })
+    })
+
+    it.each([
+      { key: true, available: true },
+      { key: false, available: false },
+    ])(
+      'offers native backups with a key, as on main (key: $key)',
+      ({ key, available }) => {
+        render(
+          <Harness
+            initialTab="cloud-sync"
+            isSignedIn
+            isPremium
+            encryptionKey={key ? `key_${'ab'.repeat(32)}` : null}
+          />,
+        )
+        for (const name of ['Create Tinfoil Backup', 'Restore Tinfoil Backup'])
+          expect(Boolean(screen.queryByRole('button', { name }))).toBe(
+            available,
+          )
+        if (available)
+          expect(
+            screen.getByText(
+              'Export your cloud and local data as a portable ZIP archive.',
+            ),
+          ).toBeInTheDocument()
+      },
+    )
+
+    it('opens the key setup instead of turning sync on without a key', async () => {
+      const setIsOpen = vi.fn()
+      const onCloudSyncSetupClick = vi.fn()
+      render(
+        <Harness
+          initialTab="cloud-sync"
+          isSignedIn
+          setIsOpen={setIsOpen}
+          onCloudSyncSetupClick={onCloudSyncSetupClick}
+        />,
+      )
+      expect(
+        screen.queryByRole('checkbox', { name: 'Enable local chats' }),
+      ).not.toBeInTheDocument()
+      const toggle = screen.getByRole('checkbox', {
+        name: 'Encrypted Cloud Sync',
+      })
+      expect(toggle).not.toBeChecked()
+
+      fireEvent.click(toggle)
+
+      await waitFor(() => expect(onCloudSyncSetupClick).toHaveBeenCalledOnce())
+      expect(setIsOpen).toHaveBeenCalledWith(false)
+      expect(localStorage.getItem(SETTINGS_CLOUD_SYNC_ENABLED)).toBe('false')
+    })
+
+    it('turns sync on and off with a key and offers local chats while on', async () => {
+      render(
+        <Harness
+          initialTab="cloud-sync"
+          isSignedIn
+          encryptionKey={`key_${'ab'.repeat(32)}`}
+        />,
+      )
+      fireEvent.click(
+        screen.getByRole('checkbox', { name: 'Encrypted Cloud Sync' }),
+      )
+      await waitFor(() =>
+        expect(
+          screen.getByRole('checkbox', { name: 'Encrypted Cloud Sync' }),
+        ).toBeChecked(),
+      )
+      expect(localStorage.getItem(SETTINGS_CLOUD_SYNC_ENABLED)).toBe('true')
+
+      const localChats = screen.getByRole('checkbox', {
+        name: 'Enable local chats',
+      })
+      expect(localChats).not.toBeChecked()
+      fireEvent.click(localChats)
+      await waitFor(() => expect(localChats).toBeChecked())
+      expect(localStorage.getItem(SETTINGS_LOCAL_ONLY_MODE_ENABLED)).toBe(
+        'true',
+      )
+      expect(
+        screen.getByText(
+          'Local chats will be permanently erased when you sign out. Treat local chats as temporary.',
+        ),
+      ).toBeInTheDocument()
+
+      fireEvent.click(
+        screen.getByRole('checkbox', { name: 'Encrypted Cloud Sync' }),
+      )
+      await waitFor(() =>
+        expect(
+          screen.getByRole('checkbox', { name: 'Encrypted Cloud Sync' }),
+        ).not.toBeChecked(),
+      )
+      expect(localStorage.getItem(SETTINGS_CLOUD_SYNC_ENABLED)).toBe('false')
+      expect(
+        localStorage.getItem(SETTINGS_CLOUD_SYNC_EXPLICITLY_DISABLED),
+      ).toBe('true')
+      expect(
+        screen.queryByRole('checkbox', { name: 'Enable local chats' }),
+      ).not.toBeInTheDocument()
+    })
+  })
+})
+
+describe('settings while the key is refused', () => {
+  const EXPLANATION =
+    'Unlock your encryption key in Cloud Sync to change these settings.'
+
+  beforeEach(() => {
+    authState.isSignedIn = true
+    toasts.mockReset()
+  })
+
+  it('shows the settings it kept as unavailable and keeps Cloud Sync usable', () => {
+    signIn({
+      cloud: true,
+      locked: true,
+      profile: { pixelateSidebarChatTitlesEnabled: true, nickname: 'Sam' },
+    })
+    const onCloudSyncSetupClick = vi.fn()
+    render(
+      <Harness
+        initialTab="general"
+        isSignedIn
+        isClient
+        encryptionKey={`key_${'ab'.repeat(32)}`}
+        onCloudSyncSetupClick={onCloudSyncSetupClick}
+      />,
+    )
+    const redact = screen.getByRole('checkbox', {
+      name: 'Redact sidebar chat titles',
+    })
+    expect(redact).toBeChecked()
+    expect(redact).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Dark' })).toBeDisabled()
+    expect(screen.getByText(EXPLANATION)).toBeVisible()
+
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Personalization' })[0],
+    )
+    expect(screen.getByPlaceholderText('Nickname')).toHaveValue('Sam')
+    expect(screen.getByPlaceholderText('Nickname')).toBeDisabled()
+    expect(screen.getByText(EXPLANATION)).toBeVisible()
+
+    fireEvent.click(
+      screen.getAllByRole('button', {
+        name: 'Cloud Sync (needs attention)',
+      })[0],
+    )
+    expect(screen.queryByText(EXPLANATION)).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('checkbox', { name: 'Encrypted Cloud Sync' }),
+    ).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Recover Key' }))
+    expect(onCloudSyncSetupClick).toHaveBeenCalledOnce()
+  })
+
+  it('keeps unsaved personalization from saving once the key is refused', () => {
+    signIn({
+      cloud: true,
+      profile: { nickname: 'Sam', isUsingPersonalization: true },
+    })
+    render(
+      <Harness
+        initialTab="personalization"
+        isSignedIn
+        isClient
+        encryptionKey={`key_${'ab'.repeat(32)}`}
+      />,
+    )
+    fireEvent.change(screen.getByPlaceholderText('Nickname'), {
+      target: { value: 'Samantha' },
+    })
+    const saves = screen.getAllByRole('button', { name: 'Save' })
+    expect(saves).not.toHaveLength(0)
+    for (const save of saves) expect(save).toBeEnabled()
+
+    act(() => publish({ keyReady: false, keyLocked: true }))
+
+    for (const save of screen.getAllByRole('button', { name: 'Save' }))
+      expect(save).toBeDisabled()
+    expect(screen.getByText(EXPLANATION)).toBeVisible()
+  })
+})
+
+describe('settings prompts', () => {
+  beforeEach(() => {
+    authState.isSignedIn = false
+  })
+
+  it('chooses the prompt new chats start with', async () => {
+    const profile = {
+      customPromptPresets: [
+        {
+          id: 'user:quiet',
+          name: 'Quiet',
+          description: '',
+          systemPrompt: 'Be brief.',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    }
+    localStorage.setItem(
+      'tinfoil-user-prefs-local-profile',
+      JSON.stringify(profile),
+    )
+    publish({
+      session: {
+        ...testSession,
+        presets: [
+          {
+            id: 'builtin:tutor',
+            name: 'Tutor',
+            description: 'Teaches',
+            systemPrompt: 'Teach.',
+            icon: 'book',
+            builtIn: true,
+          },
+        ],
+      },
+      profile,
+    })
+    render(<Harness initialTab="prompts" />)
+
+    const picker = screen.getByRole('combobox', {
+      name: 'Default prompt for new chats',
+    })
+    expect(picker).toHaveValue('')
+
+    fireEvent.change(picker, { target: { value: 'user:quiet' } })
+
+    await waitFor(() =>
+      expect(getView().profile.defaultPromptPresetId).toBe('user:quiet'),
+    )
+    expect(picker).toHaveValue('user:quiet')
+  })
+})
+
+describe('settings personalization', () => {
+  beforeEach(() => {
+    authState.isSignedIn = false
+  })
+
+  it('keeps unsaved edits when personalization is turned off and on', async () => {
+    const profile = { nickname: 'Sam', isUsingPersonalization: true }
+    localStorage.setItem(USER_PREFS_LOCAL_PROFILE, JSON.stringify(profile))
+    publish({ profile })
+    render(<Harness initialTab="personalization" isClient />)
+    fireEvent.change(screen.getByPlaceholderText('Nickname'), {
+      target: { value: 'Samantha' },
+    })
+    const toggle = screen.getByRole('checkbox', {
+      name: 'Personalize responses',
+    })
+
+    fireEvent.click(toggle)
+    await waitFor(() =>
+      expect(getView().profile.isUsingPersonalization).toBe(false),
+    )
+    fireEvent.click(toggle)
+    await waitFor(() =>
+      expect(getView().profile.isUsingPersonalization).toBe(true),
+    )
+
+    expect(getView().profile.nickname).toBe('Sam')
+    expect(screen.getByPlaceholderText('Nickname')).toHaveValue('Samantha')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0])
+    await waitFor(() => expect(getView().profile.nickname).toBe('Samantha'))
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    expect(screen.getByPlaceholderText('Nickname')).toHaveValue('Samantha')
+  })
+
+  it('keeps unsaved edits when settings close and reopen', () => {
+    const profile = { nickname: 'Sam', isUsingPersonalization: true }
+    localStorage.setItem(USER_PREFS_LOCAL_PROFILE, JSON.stringify(profile))
+    publish({ profile })
+    const { rerender } = render(
+      <Harness initialTab="personalization" isClient />,
+    )
+    fireEvent.change(screen.getByPlaceholderText('Nickname'), {
+      target: { value: 'Samantha' },
+    })
+
+    rerender(<Harness initialTab="personalization" isClient isOpen={false} />)
+    expect(screen.queryByPlaceholderText('Nickname')).toBeNull()
+    rerender(<Harness initialTab="personalization" isClient />)
+
+    expect(screen.getByPlaceholderText('Nickname')).toHaveValue('Samantha')
+    expect(screen.getAllByRole('button', { name: 'Save' })).not.toHaveLength(0)
+    expect(getView().profile.nickname).toBe('Sam')
+  })
+
+  it.each([
+    {
+      action: 'saved details',
+      act: () => {
+        fireEvent.change(screen.getByPlaceholderText('Nickname'), {
+          target: { value: 'Samantha' },
+        })
+        fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0])
+      },
+    },
+    {
+      action: 'turning personalization off',
+      act: () =>
+        fireEvent.click(
+          screen.getByRole('checkbox', { name: 'Personalize responses' }),
+        ),
+    },
+  ])('says when the chat service refuses $action', async ({ act }) => {
+    const saved = { nickname: 'Sam', isUsingPersonalization: true }
+    signIn({ cloud: true, profile: saved })
+    toasts.mockReset()
+    client.post.mockImplementation(async (path: string) => {
+      if (path !== '/v1/profile/update')
+        throw new Error(`Unexpected harness request: ${path}`)
+      throw new HarnessError(
+        {
+          code: 'UPSTREAM_REFUSED',
+          message: 'Storage unavailable',
+          action: 'retry',
+        },
+        502,
+      )
+    })
+    render(<Harness initialTab="personalization" isClient />)
+
+    act()
+
+    await waitFor(() =>
+      expect(toasts).toHaveBeenCalledExactlyOnceWith({
+        title: 'Failed to save settings',
+        description: 'Please try again.',
+        variant: 'destructive',
+      }),
+    )
+    expect(getView().profile).toEqual(saved)
+    expect(getView().error).toBeUndefined()
+  })
+
+  it('keeps an edit made while a save is in flight', async () => {
+    const saved = { nickname: 'Sam', isUsingPersonalization: true }
+    signIn({ cloud: true, profile: saved })
+    let finish!: () => void
+    client.post.mockImplementation(async (path: string, input) => {
+      if (path !== '/v1/profile/update')
+        throw new Error(`Unexpected harness request: ${path}`)
+      const { patch } = input as { patch: object }
+      return new Promise((resolve) => {
+        finish = () => resolve({ ...saved, ...patch })
+      })
+    })
+    render(<Harness initialTab="personalization" isClient />)
+    fireEvent.change(screen.getByPlaceholderText('Nickname'), {
+      target: { value: 'Samantha' },
+    })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0])
+    await waitFor(() => expect(finish).toBeDefined())
+    fireEvent.change(screen.getByPlaceholderText('Your occupation'), {
+      target: { value: 'Engineer' },
+    })
+
+    await act(async () => finish())
+
+    expect(client.post).toHaveBeenCalledExactlyOnceWith(
+      '/v1/profile/update',
+      {
+        key: KEY,
+        patch: {
+          nickname: 'Samantha',
+          profession: '',
+          traits: [],
+          additionalContext: '',
+          isUsingPersonalization: true,
+        },
+      },
+      expect.any(AbortSignal),
+    )
+    expect(getView().profile.nickname).toBe('Samantha')
+    expect(screen.getByPlaceholderText('Nickname')).toHaveValue('Samantha')
+    expect(screen.getByPlaceholderText('Your occupation')).toHaveValue(
+      'Engineer',
+    )
+    expect(screen.getAllByRole('button', { name: 'Save' })).not.toHaveLength(0)
+  })
+})
+
+describe('settings imports', () => {
+  beforeEach(() => {
+    authState.isSignedIn = true
+    toasts.mockReset()
+    signIn({ cloud: true })
+  })
+
+  const exportFile = (name: string, size: number) =>
+    new File([new Uint8Array(size)], name, { type: 'application/json' })
+  // The chat service's answer to an import that started a cloud job.
+  const jobStarted = (jobId: string) =>
+    new Response(`${JSON.stringify({ done: { jobId, warnings: [] } })}\n`)
+
+  it('imports the files of a split export one after another from a reviewed list', async () => {
+    const client = harnessAPI().client
+    const uploaded: string[] = []
+    vi.mocked(client.multipart).mockImplementation(async (_path, form) => {
+      uploaded.push((form.get('file') as File).name)
+      return jobStarted(`job-${uploaded.length}`)
+    })
+    const statuses: Record<string, object> = {
+      'job-1': { status: 'completed', imported: 3, failed: 0, total: 3 },
+      'job-2': { status: 'running', imported: 0, failed: 0, total: 0 },
+    }
+    vi.mocked(client.post).mockImplementation(async (path, input) => {
+      if (path === '/v1/import/status')
+        return statuses[(input as { jobId: string }).jobId]
+      if (path === '/v1/projects/list')
+        return { projects: [], nextCursor: null }
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    const onChatsUpdated = vi.fn()
+    render(
+      <Harness
+        initialTab="data"
+        isSignedIn
+        isPremium
+        onChatsUpdated={onChatsUpdated}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Import from ChatGPT' }))
+    const picker = document.querySelector<HTMLInputElement>(
+      'input[type="file"][multiple][accept=".json,.zip"]',
+    )!
+    fireEvent.change(picker, {
+      target: {
+        files: [
+          exportFile('conversations-000.json', 2048),
+          exportFile('user.json', 10),
+        ],
+      },
+    })
+    fireEvent.change(picker, {
+      target: { files: [exportFile('conversations-001.json', 1024)] },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove user.json' }))
+    expect(
+      screen
+        .getAllByText(/^conversations-00\d\.json$/)
+        .map((n) => n.textContent),
+    ).toEqual(['conversations-000.json', 'conversations-001.json'])
+    expect(uploaded).toEqual([])
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Import conversations' }),
+    )
+
+    expect(await screen.findByText('Import in progress')).toBeInTheDocument()
+    expect(uploaded).toEqual([
+      'conversations-000.json',
+      'conversations-001.json',
+    ])
+    expect(screen.getByText('3 chats imported')).toBeInTheDocument()
+    expect(toasts).toHaveBeenCalledWith({
+      title: 'Import started',
+      description:
+        "Your ChatGPT export is being imported securely. We'll email you when it's done.",
+    })
+    expect(onChatsUpdated).toHaveBeenCalled()
+  })
+
+  it('names the file that failed and the files never started', async () => {
+    const client = harnessAPI().client
+    vi.mocked(client.multipart).mockImplementation(async () =>
+      jobStarted('job-1'),
+    )
+    vi.mocked(client.post).mockImplementation(async (path) => {
+      if (path === '/v1/import/status')
+        return {
+          status: 'failed',
+          imported: 0,
+          failed: 0,
+          total: 0,
+          failureReason: 'invalid_archive',
+          failureDetail: 'unexpected_json',
+        }
+      if (path === '/v1/projects/list')
+        return { projects: [], nextCursor: null }
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    render(<Harness initialTab="data" isSignedIn isPremium />)
+    fireEvent.click(screen.getByRole('button', { name: 'Import from ChatGPT' }))
+    fireEvent.change(
+      document.querySelector(
+        'input[type="file"][multiple][accept=".json,.zip"]',
+      )!,
+      {
+        target: {
+          files: [
+            exportFile('user.json', 10),
+            exportFile('conversations-000.json', 10),
+          ],
+        },
+      },
+    )
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Import conversations' }),
+    )
+
+    expect(await screen.findByText('Import failed')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'user.json: This file is from the export but does not contain conversations. Select the conversations JSON files, such as conversations.json or conversations-000.json, not files like user.json.',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('1 remaining file was not imported.'),
+    ).toBeInTheDocument()
+    expect(client.multipart).toHaveBeenCalledOnce()
+  })
+})

@@ -1,12 +1,14 @@
 import { CONSTANTS } from '@/components/chat/constants'
 import { CodeBlock } from '@/components/code-block'
 import { Favicon } from '@/components/ui/favicon'
+import { PrivateImage } from '@/components/ui/private-image'
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { sanitizeUrl } from '@braintree/sanitize-url'
+import { createContext, useContext } from 'react'
 import type { Components } from 'react-markdown'
 import { ExpandableTable } from './ExpandableTable'
 
@@ -32,7 +34,7 @@ function CitationPill({ url, title }: { url: string; title?: string }) {
           href={sanitizedHref}
           target="_blank"
           rel="noopener noreferrer"
-          className="mx-0.5 inline-flex h-[1.5em] items-center gap-1.5 whitespace-nowrap rounded-full bg-blue-500/10 pl-1 pr-2 align-middle text-[10px] font-medium leading-none text-blue-500 transition-colors hover:bg-blue-500/20"
+          className="mx-0.5 inline-flex h-[1.5em] items-center gap-1.5 whitespace-nowrap rounded-full bg-blue-500/10 pl-1 pr-2 align-middle text-3xs font-medium leading-none text-blue-500 transition-colors hover:bg-blue-500/20"
         >
           <span
             className="inline-flex h-[1.1em] w-[1.1em] shrink-0 items-center justify-center rounded-full bg-white"
@@ -58,7 +60,7 @@ function CitationPill({ url, title }: { url: string; title?: string }) {
   )
 }
 
-interface CreateMarkdownComponentsOptions {
+interface MarkdownRenderingOptions {
   isDarkMode: boolean
   isStreaming: boolean
   showMarkdownTablePlaceholder: boolean
@@ -69,12 +71,15 @@ interface CreateMarkdownComponentsOptions {
   citationUrlTitles?: Map<string, string>
 }
 
-export function createMarkdownComponents({
-  isDarkMode,
-  isStreaming,
-  showMarkdownTablePlaceholder,
-  citationUrlTitles,
-}: CreateMarkdownComponentsOptions): Components {
+const MarkdownRenderingContext = createContext<MarkdownRenderingOptions>({
+  isDarkMode: false,
+  isStreaming: false,
+  showMarkdownTablePlaceholder: false,
+})
+
+export const MarkdownRenderingProvider = MarkdownRenderingContext.Provider
+
+function createMarkdownComponents(): Components {
   return {
     // Suppress hr elements
     hr: () => null,
@@ -107,7 +112,14 @@ export function createMarkdownComponents({
     },
 
     // Code blocks
-    pre({ children, ...props }: { children?: React.ReactNode }) {
+    pre: function MarkdownCodeBlock({
+      children,
+      ...props
+    }: {
+      children?: React.ReactNode
+    }) {
+      const { isDarkMode, isStreaming, showMarkdownTablePlaceholder } =
+        useContext(MarkdownRenderingContext)
       if (
         children &&
         typeof children === 'object' &&
@@ -171,7 +183,7 @@ export function createMarkdownComponents({
         <th
           {...props}
           scope="col"
-          className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-content-primary"
+          className="px-4 py-3 text-left text-sm font-medium text-content-primary"
           style={{
             maxWidth: CONSTANTS.TABLE_COLUMN_MAX_WIDTH_PX,
             wordWrap: 'break-word',
@@ -213,7 +225,8 @@ export function createMarkdownComponents({
     },
 
     // Links with citation pill support
-    a({ children, href, ...props }: any) {
+    a: function MarkdownLink({ children, href, ...props }: any) {
+      const { citationUrlTitles } = useContext(MarkdownRenderingContext)
       if (href?.startsWith('#cite-')) {
         const tildeIndex = href.indexOf('~')
         if (tildeIndex !== -1) {
@@ -445,7 +458,7 @@ export function createMarkdownComponents({
     // Images
     img({ src, alt, ...props }: any) {
       return (
-        <img
+        <PrivateImage
           {...props}
           src={src}
           alt={alt || ''}
@@ -454,4 +467,56 @@ export function createMarkdownComponents({
       )
     },
   }
+}
+
+export const markdownComponents = createMarkdownComponents()
+
+const TASK_LIST_CLASS = 'contains-task-list'
+
+// An artifact is a document of its own: its rules separate sections, its
+// task lists show checkboxes instead of bullets, and its tables scroll
+// inside the panel instead of breaking out of the chat column.
+export const artifactMarkdownComponents: Components = {
+  ...markdownComponents,
+
+  hr({ node: _node, ...props }: any) {
+    return <hr {...props} className="my-5 border-border-subtle" />
+  },
+
+  table({ children }: any) {
+    return (
+      <div
+        tabIndex={0}
+        role="group"
+        aria-label="Table, scroll horizontally to see more"
+        className="my-4 overflow-x-auto rounded-lg border border-border-subtle"
+      >
+        <table className="my-0 w-full divide-y divide-border-subtle">
+          {children}
+        </table>
+      </div>
+    )
+  },
+
+  ul({ children, className, node: _node, ...props }: any) {
+    const isTaskList = String(className ?? '')
+      .split(' ')
+      .includes(TASK_LIST_CLASS)
+    return (
+      <ul
+        {...props}
+        className={
+          isTaskList
+            ? 'my-2 list-none pl-1 text-content-primary'
+            : 'my-2 list-disc pl-6 text-content-primary'
+        }
+      >
+        {children}
+      </ul>
+    )
+  },
+
+  input({ node: _node, ...props }: any) {
+    return <input {...props} className="mr-2 align-middle" />
+  },
 }

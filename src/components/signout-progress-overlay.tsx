@@ -1,9 +1,10 @@
+import { acquireInteractionLock } from '@/utils/interaction-lock'
 import {
   getSignoutProgressState,
   subscribeToSignoutProgress,
   type SignoutStep,
 } from '@/utils/signout-progress'
-import { CheckIcon } from '@heroicons/react/24/outline'
+import { TfBoxCheckmark } from '@tinfoilsh/tinfoil-icons'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -33,16 +34,12 @@ export function SignoutProgressOverlay() {
   useEffect(() => {
     if (!overlayPresent) return
     const overlay = overlayRef.current
-    const inerted: Element[] = []
-    for (const el of Array.from(document.body.children)) {
-      if (overlay && el.contains(overlay)) continue
-      if (el.hasAttribute('inert')) continue
-      el.setAttribute('inert', '')
-      inerted.push(el)
-    }
-    return () => {
-      for (const el of inerted) el.removeAttribute('inert')
-    }
+    const backgroundElements = Array.from(document.body.children).filter(
+      (element): element is HTMLElement =>
+        element instanceof HTMLElement &&
+        !(overlay && element.contains(overlay)),
+    )
+    return acquireInteractionLock(backgroundElements, { ariaHidden: true })
   }, [overlayPresent])
 
   if (typeof document === 'undefined') return null
@@ -89,7 +86,10 @@ function StepRow({ step, index }: { step: SignoutStep; index: number }) {
     >
       <span className="flex h-5 w-5 flex-shrink-0 items-center justify-center">
         {step.status === 'done' ? (
-          <CheckIcon className="h-4 w-4 text-content-primary" />
+          <TfBoxCheckmark
+            className="h-4 w-4 text-content-primary"
+            aria-hidden="true"
+          />
         ) : step.status === 'active' ? (
           prefersReducedMotion ? (
             <span className="h-2 w-2 rounded-full bg-content-primary" />

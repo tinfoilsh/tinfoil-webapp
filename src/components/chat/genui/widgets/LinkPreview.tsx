@@ -1,28 +1,50 @@
 import { ImageWithSkeleton } from '@/components/preview/image-with-skeleton'
 import { Favicon } from '@/components/ui/favicon'
-import { fetchLinkMetadata } from '@/services/inference/metadata-client'
+import {
+  linkMetadataOf,
+  lookupLinkMetadata,
+  type LinkMetadata as ResolvedMetadata,
+} from '@/services/harness/link-metadata'
 import { sanitizeUrl } from '@braintree/sanitize-url'
-import { ExternalLink } from 'lucide-react'
+import { TfExternalLinkAnimated } from '@tinfoilsh/tinfoil-icons/animated'
 import { useEffect, useState } from 'react'
-import { z } from 'zod'
 import { defineGenUIWidget } from '../types'
+import type { RenderLinkPreviewArgs as Props } from '../widget-args'
 
-const schema = z.object({
-  url: z.string().describe('Full URL of the resource'),
-  title: z
-    .string()
-    .describe(
-      'Best guess at the page or resource title. Used as a fallback if the metadata fetch fails.',
-    ),
-})
+// Pages already read, so a preview drawn again does not read its page again.
+const LINK_METADATA_CACHE_MAX_ENTRIES = 100
+const LINK_METADATA = new Map<string, Promise<ResolvedMetadata | null>>()
 
-type Props = z.infer<typeof schema>
+function readLinkMetadata(url: string): Promise<ResolvedMetadata | null> {
+  const cached = LINK_METADATA.get(url)
+  if (cached) return cached
+  if (LINK_METADATA.size >= LINK_METADATA_CACHE_MAX_ENTRIES) {
+    const oldest = LINK_METADATA.keys().next().value
+    if (oldest !== undefined) LINK_METADATA.delete(oldest)
+  }
+  const request = lookupLinkMetadata(url).catch(() => {
+    LINK_METADATA.delete(url)
+    return null
+  })
+  LINK_METADATA.set(url, request)
+  return request
+}
 
-interface ResolvedMetadata {
-  title: string | null
-  description: string | null
-  image: string | null
-  siteName: string | null
+// A preview stored without its page's details, as older chats keep it, reads
+// them when shown. A failure leaves the leaner card.
+function useLinkMetadata(url: string, wanted: boolean) {
+  const [metadata, setMetadata] = useState<ResolvedMetadata | null>(null)
+  useEffect(() => {
+    if (!wanted) return
+    let cancelled = false
+    void readLinkMetadata(url).then((read) => {
+      if (!cancelled) setMetadata(read)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [url, wanted])
+  return wanted ? metadata : null
 }
 
 function getDomain(url: string): string {
@@ -33,42 +55,14 @@ function getDomain(url: string): string {
   }
 }
 
-/**
- * Fetches OpenGraph metadata from the `opengraph-metadata.tinfoil.sh`
- * enclave. Falls back silently to the model-provided title if the fetch
- * fails — the metadata is a UX nicety, not a security claim, so a
- * failure just means we render a leaner card.
- */
-function useEnclaveMetadata(url: string): ResolvedMetadata | null {
-  const [metadata, setMetadata] = useState<ResolvedMetadata | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    setMetadata(null)
-    fetchLinkMetadata(url)
-      .then((data) => {
-        if (cancelled) return
-        setMetadata({
-          title: data.title,
-          description: data.description,
-          image: data.image,
-          siteName: data.siteName,
-        })
-      })
-      .catch(() => {
-        /* keep model-provided title; render a leaner card */
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [url])
-
-  return metadata
-}
-
-function LinkPreview({ url, title }: Props) {
-  const metadata = useEnclaveMetadata(url)
-
+function LinkPreview({
+  url,
+  title,
+  metadata: stored,
+  readPage,
+}: Props & { metadata?: ResolvedMetadata; readPage: boolean }) {
+  const read = useLinkMetadata(url, readPage)
+  const metadata = stored ?? read
   const resolvedTitle = metadata?.title ?? title
   const resolvedDescription = metadata?.description
   const resolvedImage = metadata?.image
@@ -114,7 +108,7 @@ function LinkPreview({ url, title }: Props) {
         </div>
         <div className="flex items-center gap-1 text-xs text-content-muted">
           <span className="truncate">{getDomain(url)}</span>
-          <ExternalLink className="h-3 w-3 shrink-0" />
+          <TfExternalLinkAnimated className="h-3 w-3 shrink-0" />
         </div>
       </div>
     </a>
@@ -123,9 +117,13 @@ function LinkPreview({ url, title }: Props) {
 
 export const widget = defineGenUIWidget({
   name: 'render_link_preview',
-  description:
-    'Display a rich preview card for a single web link. Use when linking to an article, page, or resource and you want to surface title, description, and favicon. The card fetches metadata (title, description, site name, image, favicon) from the opengraph-metadata.tinfoil.sh enclave. Provide only the URL and a fallback title — every other field is resolved server-side.',
-  schema,
-  promptHint: 'rich preview card for a single web link',
-  render: (args) => <LinkPreview {...args} />,
+  render: (args, ctx) => (
+    <LinkPreview
+      {...args}
+      metadata={
+        ctx.result === undefined ? undefined : linkMetadataOf(ctx.result)
+      }
+      readPage={ctx.result === undefined && !ctx.isStreaming}
+    />
+  ),
 })

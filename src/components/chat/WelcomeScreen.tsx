@@ -1,20 +1,31 @@
 import { Favicon } from '@/components/ui/favicon'
 import { Modal, ModalTitle } from '@/components/ui/modal'
-import { findSelectableModel, type BaseModel } from '@/config/models'
-import { USER_PREFS_NICKNAME } from '@/constants/storage-keys'
-import { useUser } from '@clerk/nextjs'
+import {
+  getSelectedModelLabel,
+  type AutoIntelligenceLevelId,
+  type BaseModel,
+} from '@/config/models'
+import { PRIVACY_POLICY_URL, TERMS_URL } from '@/constants/external-links'
+import { useHarness } from '@/services/harness/provider'
+import { useUser } from '@clerk/react'
+import { timeOfDayGreeting } from '@tinfoil/chat-ui/greeting'
+import { TfChevronRight } from '@tinfoilsh/tinfoil-icons'
 import { motion } from 'framer-motion'
-import React, { memo, useEffect, useRef, useState } from 'react'
-import { BiSolidLock } from 'react-icons/bi'
+import React, { memo, useRef, useState } from 'react'
 import { ChatInput } from './chat-input'
 import { PromptPresetSuggestions } from './components/prompt-preset-suggestions'
 import { CONSTANTS } from './constants'
 import { DataFlowDiagram } from './DataFlowDiagram'
 import { type ReasoningEffort } from './hooks/use-reasoning-effort'
 import { ModelSelector } from './model-selector'
+import { ModelSelectorTriggerLabel } from './model-selector-trigger-label'
 import type { PromptPreset } from './prompts/types'
 import type { ProcessedDocument } from './renderers/types'
 import type { LabelType, LoadingState } from './types'
+import {
+  WELCOME_PRIVACY_LABEL,
+  WelcomePrivacyButton,
+} from './welcome-privacy-button'
 
 const LINE_FADE_DURATION_S = 0.5
 const LINE_FADE_STAGGER_S = 0.15
@@ -38,6 +49,40 @@ type Segment =
       href?: string
       onClick?: () => void
     }
+
+const PRIVACY_POINTS: Segment[][] = [
+  [
+    {
+      type: 'text',
+      content:
+        'Your messages are encrypted directly to the AI models running inside secure hardware enclaves.',
+    },
+    {
+      type: 'citation',
+      content: 'Technology',
+      href: 'https://tinfoil.sh/technology',
+    },
+  ],
+  [
+    {
+      type: 'text',
+      content:
+        'Not even Tinfoil can access your data. This applies to all chats, images, documents, and voice input.',
+    },
+  ],
+  [
+    {
+      type: 'text',
+      content:
+        'Our open-source stack lets you verify this yourself by inspecting the hardware attestation.',
+    },
+    {
+      type: 'citation',
+      content: 'Source',
+      href: 'https://github.com/tinfoilsh',
+    },
+  ],
+]
 
 function renderSegment(seg: Segment, key: React.Key) {
   if (seg.type === 'citation') {
@@ -179,6 +224,7 @@ function FadeInLines({ segments }: { segments: Segment[] }) {
 }
 
 interface WelcomeScreenProps {
+  chatId: string
   isDarkMode: boolean
   isPremium?: boolean
   models?: BaseModel[]
@@ -201,22 +247,28 @@ interface WelcomeScreenProps {
   ) => void
   webSearchEnabled?: boolean
   onWebSearchToggle?: () => void
+  researchEnabled?: boolean
+  onResearchToggle?: () => void
   reasoningEffort?: ReasoningEffort
   setReasoningEffort?: (effort: ReasoningEffort) => void
   thinkingEnabled?: boolean
   setThinkingEnabled?: (enabled: boolean) => void
-  codeExecutionEnabled?: boolean
-  onCodeExecutionToggle?: () => void
+  autoIntelligence: AutoIntelligenceLevelId
+  setAutoIntelligence: (level: AutoIntelligenceLevelId) => void
   isTemporaryMode?: boolean
   activePromptPreset?: PromptPreset | null
   onOpenPromptLibrary?: () => void
   onSelectPromptPreset?: (presetId: string | null) => void
+  composerNotice?: React.ReactNode
+  quote?: string | null
+  onClearQuote?: () => void
 }
 
 // isTemporaryMode is forwarded to the embedded ChatInput so the input can
 // adopt the dashed border treatment when the parent is in temporary mode.
 
 export const WelcomeScreen = memo(function WelcomeScreen({
+  chatId,
   isDarkMode,
   isPremium,
   models,
@@ -236,72 +288,37 @@ export const WelcomeScreen = memo(function WelcomeScreen({
   handleLabelClick,
   webSearchEnabled,
   onWebSearchToggle,
+  researchEnabled,
+  onResearchToggle,
   reasoningEffort,
   setReasoningEffort,
   thinkingEnabled,
   setThinkingEnabled,
-  codeExecutionEnabled,
-  onCodeExecutionToggle,
+  autoIntelligence,
+  setAutoIntelligence,
   isTemporaryMode,
   activePromptPreset,
   onOpenPromptLibrary,
   onSelectPromptPreset,
+  composerNotice,
+  quote,
+  onClearQuote,
 }: WelcomeScreenProps) {
-  const { user } = useUser()
-  const [nickname, setNickname] = useState<string>('')
+  const { user, isSignedIn } = useUser()
+  const { profile } = useHarness()
+  // The nickname saved in Settings greets a signed-in user.
+  const nickname =
+    user?.id && typeof profile.nickname === 'string' ? profile.nickname : ''
   const [isPrivacyOpen, setIsPrivacyOpen] = useState(false)
   const fallbackInputRef = useRef<HTMLTextAreaElement>(null)
-
-  // Load nickname from localStorage and listen for changes
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      // Clear nickname when user changes or is not authenticated
-      if (!user?.id) {
-        setNickname('')
-        return
-      }
-
-      const savedNickname = localStorage.getItem(USER_PREFS_NICKNAME)
-      if (savedNickname) {
-        setNickname(savedNickname)
-      }
-
-      // Listen for personalization changes
-      const handlePersonalizationChange = (event: CustomEvent) => {
-        setNickname(event.detail?.nickname ?? '')
-      }
-
-      window.addEventListener(
-        'personalizationChanged',
-        handlePersonalizationChange as EventListener,
-      )
-
-      return () => {
-        window.removeEventListener(
-          'personalizationChanged',
-          handlePersonalizationChange as EventListener,
-        )
-      }
-    }
-  }, [user?.id])
 
   // Determine the greeting text based on time of day
   const getGreeting = () => {
     const name = nickname || user?.firstName
     if (!name) {
-      return 'Tinfoil Private Chat'
+      return 'Tinfoil Chat'
     }
-
-    const hour = new Date().getHours()
-    if (hour >= 5 && hour < 12) {
-      return `Good morning, ${name}!`
-    } else if (hour >= 12 && hour < 17) {
-      return `Good afternoon, ${name}!`
-    } else if (hour >= 17 && hour < 22) {
-      return `Good evening, ${name}!`
-    } else {
-      return `Up late, ${name}?`
-    }
+    return timeOfDayGreeting(name)
   }
 
   // Don't show loading skeleton - show the welcome screen immediately
@@ -309,7 +326,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
 
   return (
     <motion.div
-      className="flex w-full items-start justify-center"
+      className="relative flex min-h-full w-full flex-col items-center overflow-y-auto"
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{
@@ -318,10 +335,15 @@ export const WelcomeScreen = memo(function WelcomeScreen({
         delay: 0.1,
       }}
     >
-      <div className="flex w-full justify-center">
+      {/* Asymmetric spacers bias the panel above center so the model menu,
+          which opens below the input, has room on tall screens. */}
+      <div className="flex min-h-40 w-full flex-[2] items-center justify-center px-8">
+        <WelcomePrivacyButton onClick={() => setIsPrivacyOpen(true)} />
+      </div>
+      <div className="relative z-10 flex w-full max-w-4xl justify-center px-8 pb-8">
         <div className="w-full max-w-2xl">
           <motion.h1
-            className="flex items-center justify-center gap-3 text-2xl font-medium tracking-tight text-content-primary md:justify-start md:text-3xl"
+            className="flex items-center justify-center gap-3 text-2xl font-medium tracking-tight text-content-primary md:text-3xl"
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{
@@ -334,74 +356,35 @@ export const WelcomeScreen = memo(function WelcomeScreen({
           </motion.h1>
 
           {/* Privacy explainer */}
-          <motion.div
-            className="mt-3"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{
-              duration: 0.5,
-              ease: 'easeOut',
-              delay: 0.3,
-            }}
+          <Modal
+            isOpen={isPrivacyOpen}
+            onClose={() => setIsPrivacyOpen(false)}
+            className="max-w-2xl"
           >
-            <button
-              type="button"
-              onClick={() => setIsPrivacyOpen(true)}
-              className="group flex w-full items-center justify-center gap-1.5 py-1.5 text-sm text-content-secondary transition-colors hover:text-content-primary sm:gap-2 sm:text-base md:justify-start"
-            >
-              <BiSolidLock
-                className="h-4 w-4 text-brand-accent-dark dark:text-brand-accent-light"
-                aria-hidden="true"
-              />
-              <span className="shrink-0 whitespace-nowrap">
-                Your chats are private by design
-              </span>
-            </button>
-
-            <Modal
-              isOpen={isPrivacyOpen}
-              onClose={() => setIsPrivacyOpen(false)}
-              className="max-w-2xl"
-            >
-              <ModalTitle className="pr-8 font-semibold leading-none tracking-tight">
-                Your Chats Are Private by Design
-              </ModalTitle>
-
-              <div className="mt-4 text-base leading-relaxed text-content-secondary">
-                <FadeInLines
-                  segments={[
-                    {
-                      type: 'text',
-                      content:
-                        'Your messages are encrypted directly to the AI models running inside secure hardware enclaves.',
-                    },
-                    {
-                      type: 'citation',
-                      content: 'Technology',
-                      href: 'https://tinfoil.sh/technology',
-                    },
-                    {
-                      type: 'text',
-                      content:
-                        ' These are hardware-isolated environments powered by confidential computing GPUs with verifiable confidentiality and integrity guarantees. Not even Tinfoil can access your data. This applies to all chats, images, documents, and voice input. Our open-source stack lets you verify this yourself by inspecting the hardware attestation.',
-                    },
-                    {
-                      type: 'citation',
-                      content: 'Source',
-                      href: 'https://github.com/tinfoilsh',
-                    },
-                  ]}
-                />
-              </div>
-              <DataFlowDiagram />
-            </Modal>
-          </motion.div>
+            <ModalTitle className="pr-8 font-semibold leading-none tracking-tight">
+              {WELCOME_PRIVACY_LABEL}
+            </ModalTitle>
+            <ul className="mt-4 space-y-4 text-base leading-relaxed text-content-secondary">
+              {PRIVACY_POINTS.map((segments, index) => (
+                <li key={index} className="flex items-start gap-2">
+                  <TfChevronRight
+                    aria-hidden="true"
+                    className="mt-1 h-4 w-4 shrink-0"
+                  />
+                  <span>
+                    <FadeInLines segments={segments} />
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <DataFlowDiagram />
+          </Modal>
 
           <div className="mt-8">
             {/* Centered Chat Input - Desktop only */}
             {onSubmit && input !== undefined && setInput && (
               <motion.div
-                className="mt-8 hidden md:block"
+                className="hidden md:block"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 transition={{
@@ -410,7 +393,9 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                   delay: 0.4,
                 }}
               >
+                {composerNotice}
                 <ChatInput
+                  chatId={chatId}
                   input={input}
                   setInput={setInput}
                   handleSubmit={onSubmit}
@@ -418,20 +403,15 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                   cancelGeneration={cancelGeneration ?? (() => {})}
                   inputRef={inputRef ?? fallbackInputRef}
                   handleInputFocus={handleInputFocus ?? (() => {})}
-                  inputMinHeight="60px"
+                  inputMinHeight={CONSTANTS.WELCOME_INPUT_MIN_HEIGHT}
                   isDarkMode={isDarkMode}
                   handleDocumentUpload={handleDocumentUpload}
                   processedDocuments={processedDocuments}
                   removeDocument={removeDocument}
                   isPremium={isPremium}
+                  quote={quote}
+                  onClearQuote={onClearQuote}
                   hasMessages={false}
-                  audioModel={
-                    (
-                      models?.find(
-                        (m) => m.modelName === CONSTANTS.DEFAULT_AUDIO_MODEL,
-                      ) || models?.find((m) => m.type === 'audio')
-                    )?.modelName
-                  }
                   modelSelectorButton={
                     models &&
                     selectedModel &&
@@ -443,7 +423,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                           data-model-selector
                           aria-haspopup="menu"
                           aria-expanded={expandedLabel === 'model'}
-                          aria-label={`Current model ${findSelectableModel(selectedModel, models)?.name ?? ''}`}
+                          aria-label={`Current model ${getSelectedModelLabel(selectedModel, models, autoIntelligence) ?? ''}`}
                           onClick={(e) => {
                             e.preventDefault()
                             e.stopPropagation()
@@ -453,34 +433,12 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                           }}
                           className="flex items-center gap-1 py-1.5 text-content-secondary transition-colors hover:text-content-primary"
                         >
-                          {(() => {
-                            const model = findSelectableModel(
-                              selectedModel,
-                              models,
-                            )
-                            if (!model) return null
-                            return (
-                              <>
-                                <span className="text-xs font-medium">
-                                  {model.name}
-                                </span>
-                                <svg
-                                  className={`h-3 w-3 transition-transform ${expandedLabel === 'model' ? 'rotate-180' : ''}`}
-                                  fill="none"
-                                  stroke="currentColor"
-                                  viewBox="0 0 24 24"
-                                  aria-hidden="true"
-                                >
-                                  <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth={2}
-                                    d="M19 9l-7 7-7-7"
-                                  />
-                                </svg>
-                              </>
-                            )
-                          })()}
+                          <ModelSelectorTriggerLabel
+                            selectedModel={selectedModel}
+                            models={models}
+                            autoIntelligence={autoIntelligence}
+                            isOpen={expandedLabel === 'model'}
+                          />
                         </button>
 
                         {expandedLabel === 'model' && handleModelSelect && (
@@ -494,6 +452,8 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                             onEffortChange={setReasoningEffort}
                             thinkingEnabled={thinkingEnabled}
                             onThinkingEnabledChange={setThinkingEnabled}
+                            autoIntelligence={autoIntelligence}
+                            onAutoIntelligenceChange={setAutoIntelligence}
                           />
                         )}
                       </div>
@@ -501,8 +461,8 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                   }
                   webSearchEnabled={webSearchEnabled}
                   onWebSearchToggle={onWebSearchToggle}
-                  codeExecutionEnabled={codeExecutionEnabled}
-                  onCodeExecutionToggle={onCodeExecutionToggle}
+                  researchEnabled={researchEnabled}
+                  onResearchToggle={onResearchToggle}
                   isTemporaryMode={isTemporaryMode}
                   activePromptPreset={activePromptPreset}
                   onOpenPromptLibrary={onOpenPromptLibrary}
@@ -523,7 +483,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                 transition={{
                   duration: 0.5,
                   ease: 'easeOut',
-                  delay: 0.45,
+                  delay: 0.4,
                 }}
               >
                 <PromptPresetSuggestions
@@ -533,9 +493,33 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                 />
               </motion.div>
             )}
+            {isSignedIn === false && (
+              <p className="mt-4 text-balance px-4 text-center text-xs leading-relaxed text-content-secondary">
+                By using this chat, you agree to our{' '}
+                <a
+                  href={TERMS_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline transition-colors hover:text-content-primary"
+                >
+                  Terms of Service
+                </a>{' '}
+                and{' '}
+                <a
+                  href={PRIVACY_POLICY_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline transition-colors hover:text-content-primary"
+                >
+                  Privacy Policy
+                </a>
+                .
+              </p>
+            )}
           </div>
         </div>
       </div>
+      <div className="flex-[3]" />
     </motion.div>
   )
 })

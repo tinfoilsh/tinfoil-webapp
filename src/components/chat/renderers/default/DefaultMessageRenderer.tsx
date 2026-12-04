@@ -1,21 +1,37 @@
 import { GenUIToolCallRenderer } from '@/components/chat/genui/GenUIToolCallRenderer'
-import { renderGenUIResolved } from '@/components/chat/genui/render'
 import { cn } from '@/components/ui/utils'
 import {
-  ArrowPathIcon,
   ArrowUturnLeftIcon,
-  ChevronDownIcon,
+  ForwardIcon,
   InformationCircleIcon,
-  PencilSquareIcon,
 } from '@heroicons/react/24/outline'
+import {
+  MESSAGE_PROSE_CLASS_NAME,
+  MessageMetadata,
+  USER_MESSAGE_BUBBLE_CLASS_NAME,
+} from '@tinfoil/chat-ui/message'
+import { TfBoxCheckmark, TfFork, TfTrash } from '@tinfoilsh/tinfoil-icons'
+import {
+  TfChevronDownAnimated,
+  TfCopyAnimated,
+  TfRefreshTwoArrowsAnimated,
+  TfWritingAnimated,
+} from '@tinfoilsh/tinfoil-icons/animated'
 import React, { memo, useState, type JSX } from 'react'
-import { BsCheckLg } from 'react-icons/bs'
-import { GoClockFill } from 'react-icons/go'
-import { RxCopy } from 'react-icons/rx'
-import { hasMessageAttachments } from '../../attachment-helpers'
-import { CodeExecProcess } from '../components/CodeExecProcess'
+import { ConfirmDialog } from '../../components/confirm-dialog'
+import { CONSTANTS } from '../../constants'
+import { useEnterToNewline } from '../../hooks/use-enter-to-newline'
+import { useListEditing } from '../../hooks/use-list-editing'
+import { isImeComposition, isSubmitShortcut } from '../../keyboard-utils'
 import { DocumentList } from '../components/DocumentList'
 import { MessageActions } from '../components/MessageActions'
+import {
+  MessageOverflowMenu,
+  type MessageOverflowMenuItem,
+} from '../components/MessageOverflowMenu'
+import { ReadAloudButton } from '../components/ReadAloudButton'
+import { ResearchTab } from '../components/ResearchTab'
+import { SentAnswers } from '../components/SentAnswers'
 import { SourcesButton } from '../components/SourcesButton'
 import { StreamingChunkedText } from '../components/StreamingChunkedText'
 import { StreamingContentWrapper } from '../components/StreamingContentWrapper'
@@ -23,7 +39,17 @@ import { StreamingTracerDot } from '../components/StreamingTracerDot'
 import { ThoughtProcess } from '../components/ThoughtProcess'
 import { URLFetchProcess } from '../components/URLFetchProcess'
 import { WebSearchProcess } from '../components/WebSearchProcess'
+import { WorkProcess } from '../components/WorkProcess'
 import type { MessageRenderer, MessageRenderProps } from '../types'
+import {
+  isInvisibleBlock,
+  isRunningStep,
+  segmentTimeline,
+  withoutRetriedWidgetCalls,
+} from './timeline-segments'
+
+const hasVisibleAssistantMessage = (message: MessageRenderProps['message']) =>
+  !!message.content || !!message.timeline?.length
 
 const DefaultMessageComponent = ({
   message,
@@ -31,14 +57,25 @@ const DefaultMessageComponent = ({
   isDarkMode,
   isLastMessage,
   isStreaming,
+  activeArtifactToolCallId,
   hideActions,
   onEditMessage,
   onRegenerateMessage,
+  onDeleteMessage,
+  onEditAssistantMessage,
+  onContinueAssistantMessage,
+  onForkMessage,
+  onRetryToolCall,
 }: MessageRenderProps) => {
   const isUser = message.role === 'user'
+  const hasUserAttachments = isUser && !!message.attachments?.length
+  const hasUserAnswers = isUser && !!message.answers?.length
+  const enterToNewline = useEnterToNewline()
   const [isEditing, setIsEditing] = React.useState(false)
   const [editContent, setEditContent] = React.useState(message.content || '')
+  const handleListKeyDown = useListEditing(editContent, setEditContent)
   const [copiedUser, setCopiedUser] = React.useState(false)
+  const [showDeleteConfirm, setShowDeleteConfirm] = React.useState(false)
   const [isUserMessageExpanded, setIsUserMessageExpanded] =
     React.useState(false)
   const [isUserMessageOverflowing, setIsUserMessageOverflowing] =
@@ -46,36 +83,81 @@ const DefaultMessageComponent = ({
   const userMessageContentRef = React.useRef<HTMLDivElement>(null)
   const editTextareaRef = React.useRef<HTMLTextAreaElement>(null)
   const editButtonRef = React.useRef<HTMLButtonElement>(null)
-  const isLimitError =
-    message.isRateLimitError || message.isHourlyRateLimitError
 
-  const citationUrlTitles = React.useMemo(() => {
-    if (!message.annotations || message.annotations.length === 0)
-      return undefined
-    const map = new Map<string, string>()
-    for (const annotation of message.annotations) {
-      const { url, title } = annotation.url_citation
-      if (url) map.set(url, title || '')
+  React.useEffect(() => {
+    if (hideActions) {
+      setIsEditing(false)
+      setShowDeleteConfirm(false)
     }
-    return map.size > 0 ? map : undefined
-  }, [message.annotations])
+  }, [hideActions])
+
+  const modelDisplayName = message.modelDisplayName?.trim()
+  const showMetadata = hasVisibleAssistantMessage(message)
+
+  const displayTimeline = React.useMemo(
+    () => (isUser ? [] : withoutRetriedWidgetCalls(message.timeline ?? [])),
+    [isUser, message.timeline],
+  )
+  const timelineSegments = React.useMemo(
+    () => segmentTimeline(displayTimeline, message.research),
+    [displayTimeline, message.research],
+  )
+  // A reply that searched lists its last search's results and what it
+  // cites; earlier searches and read pages list theirs in their own rows. A
+  // research's report draws on every page it found or read, which it lists
+  // after what the report cites.
+  const sources = React.useMemo(() => {
+    const cited = (message.annotations ?? []).map(
+      (annotation) => annotation.url_citation,
+    )
+    if (message.research)
+      return [
+        ...cited,
+        ...displayTimeline.flatMap((block) =>
+          block.type === 'web_search'
+            ? (block.state.sources ?? [])
+            : block.type === 'url_fetches'
+              ? block.fetches.flatMap((fetch) => fetch.sources ?? [])
+              : [],
+        ),
+      ]
+    const lastSearch = displayTimeline.findLast(
+      (block) => block.type === 'web_search',
+    )
+    if (lastSearch?.type !== 'web_search') return []
+    return [...(lastSearch.state.sources ?? []), ...cited]
+  }, [displayTimeline, message.annotations, message.research])
+  // A link to a page the reply's searches or reads found shows as a
+  // citation while the reply streams, before the harness names what it
+  // cites. The lookup changes only when its pages do, not with each chunk.
+  const citationEntries = React.useMemo(() => {
+    const titles = new Map<string, string>()
+    for (const { url, title } of [
+      ...(message.annotations ?? []).map(
+        (annotation) => annotation.url_citation,
+      ),
+      ...displayTimeline.flatMap((block) =>
+        block.type === 'web_search' ? (block.state.sources ?? []) : [],
+      ),
+      ...displayTimeline.flatMap((block) =>
+        block.type === 'url_fetches'
+          ? block.fetches.flatMap((fetch) => fetch.sources ?? [])
+          : [],
+      ),
+    ])
+      if (url && !titles.get(url)) titles.set(url, title || '')
+    return JSON.stringify([...titles])
+  }, [displayTimeline, message.annotations])
+  const citationUrlTitles = React.useMemo(() => {
+    const entries: [string, string][] = JSON.parse(citationEntries)
+    return entries.length > 0 ? new Map(entries) : undefined
+  }, [citationEntries])
   const [showActions, setShowActions] = React.useState(false)
   const lastContentRef = React.useRef(message.content)
   const showActionsTimeoutRef = React.useRef<ReturnType<
     typeof setTimeout
   > | null>(null)
   const hasInitialized = React.useRef(false)
-
-  // Track if thoughts have ever been shown during streaming to keep wrapper stable
-  const hasShownThoughts = React.useRef(false)
-  React.useEffect(() => {
-    if (
-      message.thoughts &&
-      (message.isThinking || (isLastMessage && isStreaming))
-    ) {
-      hasShownThoughts.current = true
-    }
-  }, [message.thoughts, message.isThinking, isLastMessage, isStreaming])
 
   // Track content changes to show/hide copy button during streaming
   React.useEffect(() => {
@@ -176,6 +258,41 @@ const DefaultMessageComponent = ({
     }
   }, [editContent, messageIndex, onEditMessage])
 
+  const handleSubmitAssistantEdit = React.useCallback(() => {
+    const content = editContent.trim()
+    if (!content || !onEditAssistantMessage) return
+    setIsEditing(false)
+    // A rewrite the chat could not keep opens again with the text typed.
+    void Promise.resolve(onEditAssistantMessage(messageIndex, content)).catch(
+      () => {
+        setEditContent(content)
+        setIsEditing(true)
+      },
+    )
+  }, [editContent, messageIndex, onEditAssistantMessage])
+
+  const handleContinue = React.useCallback(() => {
+    onContinueAssistantMessage?.(messageIndex)
+  }, [messageIndex, onContinueAssistantMessage])
+
+  const handleDelete = React.useCallback(() => {
+    if (!onDeleteMessage) return
+    setShowDeleteConfirm(true)
+  }, [onDeleteMessage])
+
+  const handleConfirmDelete = React.useCallback(() => {
+    setShowDeleteConfirm(false)
+    onDeleteMessage?.(messageIndex)
+  }, [messageIndex, onDeleteMessage])
+
+  const handleCancelDelete = React.useCallback(() => {
+    setShowDeleteConfirm(false)
+  }, [])
+
+  const handleFork = React.useCallback(() => {
+    onForkMessage?.(messageIndex)
+  }, [messageIndex, onForkMessage])
+
   const handleRegenerate = React.useCallback(() => {
     if (onRegenerateMessage) {
       onRegenerateMessage(messageIndex)
@@ -212,25 +329,70 @@ const DefaultMessageComponent = ({
       }),
     }
   }, [message.timestamp])
-  const showAssistantActions =
-    !isUser &&
-    message.content &&
-    !hideActions &&
-    !(isStreaming && isLastMessage)
+  const showAssistantFooter =
+    !isUser && showMetadata && !(isStreaming && isLastMessage)
+
+  const assistantOverflowItems = React.useMemo<
+    MessageOverflowMenuItem[]
+  >(() => {
+    const items: MessageOverflowMenuItem[] = []
+    if (onContinueAssistantMessage) {
+      items.push({
+        label: 'Continue',
+        ariaLabel: 'Continue response',
+        icon: <ForwardIcon className="h-4 w-4" aria-hidden="true" />,
+        onSelect: handleContinue,
+      })
+    }
+    if (onEditAssistantMessage) {
+      items.push({
+        label: 'Edit',
+        ariaLabel: 'Edit response',
+        icon: <TfWritingAnimated className="h-4 w-4" aria-hidden="true" />,
+        onSelect: handleStartEdit,
+      })
+    }
+    if (onForkMessage) {
+      items.push({
+        label: 'Fork from here',
+        ariaLabel: 'Fork conversation from here',
+        icon: <TfFork className="h-4 w-4" aria-hidden="true" />,
+        onSelect: handleFork,
+      })
+    }
+    if (onDeleteMessage) {
+      items.push({
+        label: 'Delete',
+        ariaLabel: 'Delete message',
+        icon: <TfTrash className="h-4 w-4" aria-hidden="true" />,
+        onSelect: handleDelete,
+        destructive: true,
+      })
+    }
+    return items
+  }, [
+    onContinueAssistantMessage,
+    onEditAssistantMessage,
+    onForkMessage,
+    onDeleteMessage,
+    handleContinue,
+    handleStartEdit,
+    handleFork,
+    handleDelete,
+  ])
 
   return (
     <div
       className={`relative mx-auto flex w-full max-w-3xl flex-col ${isUser ? 'items-end' : 'items-start'} group mb-6`}
-      data-message-role={message.role}
-      role="article"
-      aria-label={isUser ? 'You said' : 'Tin said'}
-      tabIndex={-1}
     >
       {/* Display the quoted reply preview above the user's message */}
       {isUser && message.quote && !isEditing && (
         <div className="flex w-full justify-end px-4 pb-1 pt-2">
           <div className="flex max-w-[95%] items-start gap-2 opacity-70">
-            <ArrowUturnLeftIcon className="mt-1 h-3.5 w-3.5 flex-shrink-0 text-content-secondary" />
+            <ArrowUturnLeftIcon
+              className="mt-1 h-3.5 w-3.5 flex-shrink-0 text-content-secondary"
+              aria-hidden="true"
+            />
             <div className="min-w-0">
               <p
                 className={cn(
@@ -255,19 +417,44 @@ const DefaultMessageComponent = ({
       )}
 
       {/* Display documents and images for user messages */}
-      {isUser && hasMessageAttachments(message) && (
+      {hasUserAttachments && (
         <DocumentList
           messageIndex={messageIndex}
           attachments={message.attachments}
-          documents={message.documents}
-          documentContent={message.documentContent}
-          imageData={message.imageData}
         />
+      )}
+
+      {hasUserAnswers && !isEditing && (
+        <div className="flex w-full flex-col items-end px-4 pt-2">
+          {message.research && <ResearchTab />}
+          <SentAnswers answers={message.answers ?? []} />
+        </div>
       )}
 
       {/* Chronological timeline rendering (assistant only) */}
       {!isUser &&
-        message.timeline?.map((block, blockIndex) => {
+        !isEditing &&
+        timelineSegments.map((segment, segmentIndex) => {
+          if (segment.kind === 'work') {
+            const isActive =
+              !!isStreaming &&
+              !!isLastMessage &&
+              segmentIndex === timelineSegments.length - 1
+            return (
+              <div
+                key={segment.key}
+                className="no-scroll-anchoring w-full px-4"
+              >
+                <WorkProcess
+                  blocks={segment.blocks}
+                  isActive={isActive}
+                  isDarkMode={isDarkMode}
+                  research={message.research}
+                />
+              </div>
+            )
+          }
+          const { block, blockIndex } = segment
           switch (block.type) {
             case 'thinking':
               return (
@@ -277,56 +464,30 @@ const DefaultMessageComponent = ({
                     isDarkMode={isDarkMode}
                     isThinking={block.isThinking}
                     thinkingDuration={block.duration}
+                    startedAt={block.startedAt}
+                    summary={block.summary}
                   />
                 </div>
               )
             case 'web_search':
               return (
                 <div key={block.id} className="no-scroll-anchoring w-full px-4">
-                  <WebSearchProcess webSearch={block.state} />
+                  <WebSearchProcess
+                    webSearch={block.state}
+                    startedAt={block.startedAt}
+                  />
                 </div>
               )
             case 'url_fetches':
               return (
                 <div key={block.id} className="no-scroll-anchoring w-full px-4">
-                  <URLFetchProcess urlFetches={block.fetches} />
+                  <URLFetchProcess
+                    urlFetches={block.fetches}
+                    startedAt={block.startedAt}
+                  />
                 </div>
               )
             case 'tool_call': {
-              const resolved = block.resolvedAt && block.resolution
-              if (resolved) {
-                let parsed: Record<string, unknown> | null = null
-                try {
-                  const raw = JSON.parse(block.arguments)
-                  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-                    parsed = raw as Record<string, unknown>
-                  }
-                } catch {
-                  // Ignore malformed args — renderResolved will receive null.
-                }
-                const stamp =
-                  parsed &&
-                  renderGenUIResolved(
-                    block.name,
-                    parsed,
-                    {
-                      text: block.resolution!.text,
-                      data: block.resolution!.data,
-                      resolvedAt: block.resolvedAt!,
-                    },
-                    { isDarkMode },
-                  )
-                if (stamp) {
-                  return (
-                    <div key={block.id} className="w-full px-4">
-                      {stamp}
-                    </div>
-                  )
-                }
-                // Fall through to the unresolved renderer below so the
-                // tool call still surfaces in the timeline (with retry)
-                // instead of disappearing silently.
-              }
               return (
                 <div key={block.id} className="w-full px-4">
                   <GenUIToolCallRenderer
@@ -335,61 +496,52 @@ const DefaultMessageComponent = ({
                         id: block.toolCallId,
                         name: block.name,
                         arguments: block.arguments,
+                        result: block.result,
+                        invalidArguments: block.invalidArguments,
+                        answers: block.answers,
                       },
                     ]}
+                    messageId={message.id}
                     isStreaming={!!isStreaming && !!isLastMessage}
                     isDarkMode={isDarkMode}
+                    activeArtifactToolCallId={activeArtifactToolCallId}
                     onRetry={
                       onRegenerateMessage && messageIndex > 0
                         ? () => onRegenerateMessage(messageIndex - 1)
+                        : undefined
+                    }
+                    onRetryToolCall={
+                      onRetryToolCall
+                        ? (toolCallId) =>
+                            onRetryToolCall(messageIndex, toolCallId)
                         : undefined
                     }
                   />
                 </div>
               )
             }
-            case 'code_exec':
-              return (
-                <div key={block.id} className="no-scroll-anchoring w-full px-4">
-                  <CodeExecProcess calls={block.calls} />
-                </div>
-              )
             case 'content': {
-              if (!block.content) return null
               const isLastContent =
-                message.timeline!.findLastIndex((b) => b.type === 'content') ===
-                blockIndex
+                displayTimeline.findLastIndex(
+                  (b) => b.type === 'content' && !isInvisibleBlock(b),
+                ) === blockIndex
               const isActivelyStreaming =
                 !!isStreaming && !!isLastMessage && isLastContent
               return (
                 <div key={block.id} className="w-full px-4 py-2">
                   <div className="w-full">
-                    <div
-                      className={cn(
-                        'prose w-full max-w-none text-base prose-pre:bg-transparent prose-pre:p-0',
-                        'text-content-primary prose-headings:text-content-primary prose-strong:text-content-primary prose-code:text-content-primary',
-                        'prose-a:text-blue-500 hover:prose-a:text-blue-600',
-                      )}
-                    >
-                      {isActivelyStreaming ? (
-                        <StreamingContentWrapper isStreaming={true}>
-                          <StreamingChunkedText
-                            content={block.content}
-                            isDarkMode={isDarkMode}
-                            isUser={false}
-                            isStreaming={true}
-                            citationUrlTitles={citationUrlTitles}
-                          />
-                        </StreamingContentWrapper>
-                      ) : (
+                    <div className={MESSAGE_PROSE_CLASS_NAME}>
+                      <StreamingContentWrapper
+                        isStreaming={isActivelyStreaming}
+                      >
                         <StreamingChunkedText
                           content={block.content}
                           isDarkMode={isDarkMode}
                           isUser={false}
-                          isStreaming={false}
+                          isStreaming={isActivelyStreaming}
                           citationUrlTitles={citationUrlTitles}
                         />
-                      )}
+                      </StreamingContentWrapper>
                     </div>
                   </div>
                 </div>
@@ -404,113 +556,116 @@ const DefaultMessageComponent = ({
         isStreaming &&
         isLastMessage &&
         (() => {
-          const lastBlock =
-            message.timeline && message.timeline.length > 0
-              ? message.timeline[message.timeline.length - 1]
-              : undefined
-          if (lastBlock?.type === 'thinking' && lastBlock.isThinking) {
+          const lastSegment = timelineSegments.at(-1)
+          // A group of steps working, or a step running, shows the reply's
+          // progress in its own header.
+          if (
+            lastSegment?.kind === 'work' ||
+            (lastSegment && isRunningStep(lastSegment.block))
+          ) {
             return null
           }
           return (
             <div className="w-full px-4 pb-2 pt-2">
               <span className="flex h-3.5 w-3.5 items-center justify-center">
                 <StreamingTracerDot
-                  tone={lastBlock?.type === 'content' ? 'primary' : 'secondary'}
+                  tone={
+                    lastSegment?.block.type === 'content'
+                      ? 'primary'
+                      : 'secondary'
+                  }
                 />
               </span>
             </div>
           )
         })()}
 
-      {/* User message content (or assistant without timeline, e.g. rate limit errors) */}
-      {message.content &&
+      {/* Full-width edit mode for assistant responses */}
+      {!isUser && isEditing && (
+        <div className="w-full px-4 py-2">
+          <div className="rounded-lg border border-border-subtle bg-surface-chat p-4">
+            <textarea
+              ref={editTextareaRef}
+              aria-label="Edit response"
+              value={editContent}
+              onChange={(e) => setEditContent(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && isImeComposition(e)) {
+                  return
+                }
+                if (isSubmitShortcut(e, enterToNewline)) {
+                  e.preventDefault()
+                  handleSubmitAssistantEdit()
+                } else if (handleListKeyDown(e)) {
+                  return
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  handleCancelEdit()
+                }
+              }}
+              className={cn(
+                'w-full resize-none bg-transparent font-chat text-base leading-relaxed text-content-primary placeholder:text-content-muted focus:outline-none',
+              )}
+              rows={Math.min(
+                CONSTANTS.EDIT_TEXTAREA_MAX_ROWS,
+                Math.max(
+                  CONSTANTS.EDIT_TEXTAREA_MIN_ROWS,
+                  editContent.split('\n').length,
+                ),
+              )}
+            />
+            <div className="mt-3 flex justify-end gap-2">
+              <button
+                onClick={handleCancelEdit}
+                className="rounded-lg px-4 py-2 text-sm font-medium text-content-primary transition-colors hover:bg-surface-chat-background"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleSubmitAssistantEdit}
+                disabled={!editContent.trim()}
+                className="rounded-lg bg-surface-chat-background px-4 py-2 text-sm font-medium text-content-primary transition-colors hover:bg-surface-chat-background/80 disabled:opacity-50"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* User message content (or assistant without timeline) */}
+      {(message.content || hasUserAttachments || hasUserAnswers) &&
         !(!isUser && message.timeline && message.timeline.length > 0) && (
           <>
-            {!(isUser && isEditing) && (
+            {!isEditing && message.content && (
               <div
                 className={`w-full ${isUser ? 'flex justify-end px-4 pb-8 pt-2' : 'px-4 py-2'}`}
               >
+                {/* The bubble widens to hold the research tab on it. */}
                 <div
-                  className={cn(
-                    isUser ? 'max-w-[95%]' : 'w-full',
-                    isUser &&
-                      'rounded-site-lg bg-surface-message-user/90 px-4 py-2 shadow-sm backdrop-blur-sm',
-                    isLimitError &&
-                      'rounded-lg border-2 border-brand-accent-dark/30 bg-brand-accent-dark/5 px-4 py-3',
-                  )}
+                  className={isUser ? 'flex max-w-[95%] flex-col' : 'w-full'}
                 >
-                  {message.isHourlyRateLimitError && (
-                    <div className="flex flex-col gap-3">
-                      <div className="flex items-center gap-2">
-                        <GoClockFill className="h-5 w-5 flex-shrink-0 text-brand-accent-dark dark:text-brand-accent-light" />
-                        <span className="font-semibold text-brand-accent-dark dark:text-brand-accent-light">
-                          Hourly usage limit reached
-                        </span>
-                      </div>
-                      <p className="text-sm text-brand-accent-dark/70 dark:text-brand-accent-light/70">
-                        You&apos;ve reached your hourly usage limit. Please try
-                        again when the usage window resets.
-                      </p>
-                    </div>
+                  {isUser && message.research && !hasUserAnswers && (
+                    <ResearchTab />
                   )}
-                  {message.isRateLimitError && (
-                    <div className="flex flex-col gap-3">
-                      <div className="flex items-center gap-2">
-                        <GoClockFill className="h-5 w-5 flex-shrink-0 text-brand-accent-dark dark:text-brand-accent-light" />
-                        <span className="font-semibold text-brand-accent-dark dark:text-brand-accent-light">
-                          Daily limit reached
-                        </span>
-                      </div>
-                      <p className="text-sm text-brand-accent-dark/70 dark:text-brand-accent-light/70">
-                        You&apos;ve used all your free requests for today.
-                      </p>
-                      <button
-                        type="button"
-                        className="w-fit rounded-md bg-brand-accent-dark px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-brand-accent-dark/90"
-                        onClick={() => {
-                          window.dispatchEvent(
-                            new CustomEvent('requestUpgrade'),
-                          )
-                        }}
+                  <div className={cn(isUser && USER_MESSAGE_BUBBLE_CLASS_NAME)}>
+                    <div className="relative">
+                      <div
+                        ref={isUser ? userMessageContentRef : undefined}
+                        style={
+                          isUser &&
+                          isUserMessageOverflowing &&
+                          !isUserMessageExpanded
+                            ? {
+                                maxHeight: USER_MESSAGE_MAX_HEIGHT,
+                                overflow: 'hidden',
+                              }
+                            : undefined
+                        }
                       >
-                        Upgrade to Premium
-                      </button>
-                    </div>
-                  )}
-                  {!isLimitError && (
-                    <>
-                      <div className="relative">
-                        <div
-                          ref={isUser ? userMessageContentRef : undefined}
-                          style={
-                            isUser &&
-                            isUserMessageOverflowing &&
-                            !isUserMessageExpanded
-                              ? {
-                                  maxHeight: USER_MESSAGE_MAX_HEIGHT,
-                                  overflow: 'hidden',
-                                }
-                              : undefined
-                          }
-                        >
-                          <div
-                            className={cn(
-                              'prose w-full max-w-none text-base prose-pre:bg-transparent prose-pre:p-0',
-                              'text-content-primary prose-headings:text-content-primary prose-strong:text-content-primary prose-code:text-content-primary',
-                              'prose-a:text-blue-500 hover:prose-a:text-blue-600',
-                            )}
-                          >
-                            {!isUser && isStreaming && isLastMessage ? (
-                              <StreamingContentWrapper isStreaming={true}>
-                                <StreamingChunkedText
-                                  content={message.content}
-                                  isDarkMode={isDarkMode}
-                                  isUser={isUser}
-                                  isStreaming={isStreaming}
-                                  citationUrlTitles={citationUrlTitles}
-                                />
-                              </StreamingContentWrapper>
-                            ) : (
+                        <div className={MESSAGE_PROSE_CLASS_NAME}>
+                          {!isUser && isStreaming && isLastMessage ? (
+                            <StreamingContentWrapper isStreaming={true}>
                               <StreamingChunkedText
                                 content={message.content}
                                 isDarkMode={isDarkMode}
@@ -518,37 +673,46 @@ const DefaultMessageComponent = ({
                                 isStreaming={isStreaming}
                                 citationUrlTitles={citationUrlTitles}
                               />
-                            )}
-                          </div>
-                        </div>
-
-                        {isUser &&
-                          isUserMessageOverflowing &&
-                          !isUserMessageExpanded && (
-                            <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t from-surface-message-user/90 to-transparent" />
+                            </StreamingContentWrapper>
+                          ) : (
+                            <StreamingChunkedText
+                              content={message.content}
+                              isDarkMode={isDarkMode}
+                              isUser={isUser}
+                              isStreaming={isStreaming}
+                              citationUrlTitles={citationUrlTitles}
+                            />
                           )}
+                        </div>
                       </div>
 
-                      {isUser && isUserMessageOverflowing && (
-                        <button
-                          onClick={() =>
-                            setIsUserMessageExpanded(!isUserMessageExpanded)
-                          }
-                          className="mt-1 flex w-full items-center justify-center gap-1 py-1 text-xs font-medium text-content-secondary transition-colors hover:text-content-primary"
-                        >
-                          <span>
-                            {isUserMessageExpanded ? 'Show less' : 'Show more'}
-                          </span>
-                          <ChevronDownIcon
-                            className={cn(
-                              'h-3 w-3 transition-transform',
-                              isUserMessageExpanded && 'rotate-180',
-                            )}
-                          />
-                        </button>
-                      )}
-                    </>
-                  )}
+                      {isUser &&
+                        isUserMessageOverflowing &&
+                        !isUserMessageExpanded && (
+                          <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t from-surface-message-user/90 to-transparent" />
+                        )}
+                    </div>
+
+                    {isUser && isUserMessageOverflowing && (
+                      <button
+                        onClick={() =>
+                          setIsUserMessageExpanded(!isUserMessageExpanded)
+                        }
+                        className="mt-1 flex w-full items-center justify-center gap-1 py-1 text-xs font-medium text-content-secondary transition-colors hover:text-content-primary"
+                      >
+                        <span>
+                          {isUserMessageExpanded ? 'Show less' : 'Show more'}
+                        </span>
+                        <TfChevronDownAnimated
+                          aria-hidden="true"
+                          className={cn(
+                            'h-3 w-3 transition-transform',
+                            isUserMessageExpanded && 'rotate-180',
+                          )}
+                        />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
@@ -556,17 +720,23 @@ const DefaultMessageComponent = ({
             {/* Full-width edit mode for user messages */}
             {isUser && isEditing && (
               <div className="w-full px-4">
-                <div className="rounded-xl border border-border-subtle bg-surface-chat p-4">
+                <div className="rounded-lg border border-border-subtle bg-surface-chat p-4">
                   <textarea
                     ref={editTextareaRef}
                     aria-label="Edit message"
                     value={editContent}
                     onChange={(e) => setEditContent(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
+                      if (e.key === 'Enter' && isImeComposition(e)) {
+                        return
+                      }
+                      if (isSubmitShortcut(e, enterToNewline)) {
                         e.preventDefault()
                         handleSubmitEdit()
+                      } else if (handleListKeyDown(e)) {
+                        return
                       } else if (e.key === 'Escape') {
+                        e.preventDefault()
                         handleCancelEdit()
                       }
                     }}
@@ -574,14 +744,23 @@ const DefaultMessageComponent = ({
                       'w-full resize-none bg-transparent font-chat text-base leading-relaxed text-content-primary placeholder:text-content-muted focus:outline-none',
                     )}
                     rows={Math.min(
-                      10,
-                      Math.max(3, editContent.split('\n').length),
+                      CONSTANTS.EDIT_TEXTAREA_MAX_ROWS,
+                      Math.max(
+                        CONSTANTS.EDIT_TEXTAREA_MIN_ROWS,
+                        editContent.split('\n').length,
+                      ),
                     )}
                   />
                   <div className="mt-3 flex items-center justify-between">
                     <div className="hidden items-center gap-2 text-sm text-content-muted sm:flex">
-                      <InformationCircleIcon className="h-4 w-4 shrink-0" />
-                      <span>All messages after this point will be removed</span>
+                      <InformationCircleIcon
+                        className="h-4 w-4 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        Editing this message will restart the conversation from
+                        this point.
+                      </span>
                     </div>
                     <div className="flex flex-1 justify-end gap-2">
                       <button
@@ -605,7 +784,12 @@ const DefaultMessageComponent = ({
 
             {/* Action bar for user messages */}
             {isUser && !isEditing && (
-              <div className="flex h-0 items-center justify-end gap-1 overflow-visible px-4">
+              <div
+                className={cn(
+                  'flex items-center justify-end gap-1 overflow-visible px-4',
+                  message.content ? 'h-0' : 'min-h-8',
+                )}
+              >
                 {formattedDate && (
                   <div className="group/date relative">
                     <span className="px-2 py-1 text-sm text-content-muted">
@@ -618,100 +802,239 @@ const DefaultMessageComponent = ({
                     )}
                   </div>
                 )}
-                {onRegenerateMessage && (
-                  <div className="group/regen relative">
-                    <button
-                      onClick={handleRegenerate}
-                      aria-label="Regenerate response"
-                      className="rounded-lg p-2 text-content-secondary transition-colors hover:bg-surface-chat-background hover:text-content-primary"
-                    >
-                      <ArrowPathIcon className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                    <span className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover/regen:opacity-100">
-                      Regenerate
-                    </span>
-                  </div>
-                )}
-                {onEditMessage && (
-                  <div className="group/edit relative">
-                    <button
-                      ref={editButtonRef}
-                      onClick={handleStartEdit}
-                      aria-label="Edit message"
-                      className="rounded-lg p-2 text-content-secondary transition-colors hover:bg-surface-chat-background hover:text-content-primary"
-                    >
-                      <PencilSquareIcon
-                        className="h-4 w-4"
-                        aria-hidden="true"
-                      />
-                    </button>
-                    <span className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover/edit:opacity-100">
-                      Edit
-                    </span>
-                  </div>
-                )}
-                <div className="group/copy relative">
-                  <button
-                    onClick={handleCopyUser}
-                    aria-label={copiedUser ? 'Copied' : 'Copy message'}
-                    className={`flex items-center gap-1.5 rounded-lg p-2 text-xs font-medium transition-all ${
-                      copiedUser
-                        ? 'bg-green-500/10 text-green-600 dark:bg-green-500/20 dark:text-green-400'
-                        : 'text-content-secondary hover:bg-surface-chat-background hover:text-content-primary'
-                    }`}
-                  >
-                    {copiedUser ? (
-                      <>
-                        <BsCheckLg className="h-4 w-4" aria-hidden="true" />
-                        <span>Copied!</span>
-                      </>
-                    ) : (
-                      <RxCopy className="h-4 w-4" aria-hidden="true" />
+                {!hideActions && (
+                  <>
+                    {onRegenerateMessage && (
+                      <div className="group/regen relative">
+                        <button
+                          onClick={handleRegenerate}
+                          aria-label="Regenerate response"
+                          className="rounded-lg p-2 text-content-secondary transition-colors hover:bg-surface-chat-background hover:text-content-primary"
+                        >
+                          <TfRefreshTwoArrowsAnimated
+                            className="h-4 w-4"
+                            aria-hidden="true"
+                          />
+                        </button>
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover/regen:opacity-100"
+                        >
+                          Regenerate
+                        </span>
+                      </div>
                     )}
-                  </button>
-                  {!copiedUser && (
-                    <span className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover/copy:opacity-100">
-                      Copy
-                    </span>
-                  )}
-                </div>
+                    {onEditMessage && (
+                      <div className="group/edit relative">
+                        <button
+                          ref={editButtonRef}
+                          onClick={handleStartEdit}
+                          aria-label="Edit message"
+                          className="rounded-lg p-2 text-content-secondary transition-colors hover:bg-surface-chat-background hover:text-content-primary"
+                        >
+                          <TfWritingAnimated
+                            className="h-4 w-4"
+                            aria-hidden="true"
+                          />
+                        </button>
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover/edit:opacity-100"
+                        >
+                          Edit
+                        </span>
+                      </div>
+                    )}
+                    {onForkMessage && (
+                      <div className="group/fork relative">
+                        <button
+                          onClick={handleFork}
+                          aria-label="Fork conversation from here"
+                          className="rounded-lg p-2 text-content-secondary transition-colors hover:bg-surface-chat-background hover:text-content-primary"
+                        >
+                          <TfFork className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover/fork:opacity-100"
+                        >
+                          Fork from here
+                        </span>
+                      </div>
+                    )}
+                    {onDeleteMessage && (
+                      <div className="group/delete relative">
+                        <button
+                          onClick={handleDelete}
+                          aria-label="Delete message"
+                          className="rounded-lg p-2 text-content-secondary transition-colors hover:bg-surface-chat-background hover:text-red-500"
+                        >
+                          <TfTrash className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover/delete:opacity-100"
+                        >
+                          Delete
+                        </span>
+                      </div>
+                    )}
+                    {message.content && (
+                      <div className="group/copy relative">
+                        <button
+                          onClick={handleCopyUser}
+                          aria-label={copiedUser ? 'Copied' : 'Copy message'}
+                          className={`flex items-center gap-1.5 rounded-lg p-2 text-xs font-medium transition-all ${
+                            copiedUser
+                              ? 'bg-green-500/10 text-green-600 dark:bg-green-500/20 dark:text-green-400'
+                              : 'text-content-secondary hover:bg-surface-chat-background hover:text-content-primary'
+                          }`}
+                        >
+                          {copiedUser ? (
+                            <>
+                              <TfBoxCheckmark
+                                className="h-4 w-4"
+                                aria-hidden="true"
+                              />
+                              <span>Copied!</span>
+                            </>
+                          ) : (
+                            <TfCopyAnimated
+                              className="h-4 w-4"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
+                        {!copiedUser && (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover/copy:opacity-100"
+                          >
+                            Copy
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             )}
           </>
         )}
 
-      {/* Actions for assistant messages - hidden while streaming the last response */}
-      {showAssistantActions && (
-        <div
-          className={`mt-4 flex items-center justify-between gap-3 px-4 transition-opacity duration-500 ease-in-out ${
-            showActions ? 'opacity-100' : 'pointer-events-none opacity-0'
-          }`}
-        >
-          <div className="flex items-center gap-1">
-            {message.webSearch?.sources &&
-              message.webSearch.sources.length > 0 &&
-              !(isStreaming && isLastMessage) && (
-                <SourcesButton sources={message.webSearch.sources} />
-              )}
-            <MessageActions content={message.content} isDarkMode={isDarkMode} />
-            {/* Regenerate button - only on last assistant message */}
-            {isLastMessage && onRegenerateMessage && messageIndex > 0 && (
-              <div className="group/regen relative">
+      {/* A reply stopped early says so. Only one the user stopped here says
+          who stopped it: the service stops replies when it restarts too, and
+          when the model runs out of room for them, which says so. */}
+      {!(isStreaming && isLastMessage) &&
+        (message.canceledByUser || (!isUser && message.isInterrupted)) && (
+          <div className="flex w-full items-center gap-2 px-4 pt-2">
+            <p className="text-left text-xs text-content-muted">
+              {message.canceledByUser
+                ? 'Response canceled by user'
+                : message.truncated
+                  ? 'Response reached the length limit'
+                  : 'Response stopped'}
+            </p>
+            {/* The last reply the service stopped goes on where it stopped,
+                even one the model ran out of room for as it reasoned. */}
+            {!message.canceledByUser &&
+              isLastMessage &&
+              onContinueAssistantMessage &&
+              !hideActions &&
+              !isEditing &&
+              (message.content || message.truncated) && (
                 <button
-                  onClick={() => onRegenerateMessage(messageIndex - 1)}
-                  aria-label="Regenerate response"
-                  className="flex items-center gap-1.5 rounded px-2 py-2 text-xs font-medium text-content-secondary transition-all hover:bg-surface-chat-background hover:text-content-primary"
+                  type="button"
+                  onClick={handleContinue}
+                  aria-label="Continue response"
+                  className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-content-secondary transition-colors hover:bg-surface-chat-background hover:text-content-primary"
                 >
-                  <ArrowPathIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                  <ForwardIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                  Continue
                 </button>
-                <span className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover/regen:opacity-100">
-                  Regenerate
-                </span>
-              </div>
+              )}
+          </div>
+        )}
+
+      {/* Actions for assistant messages - hidden while streaming the last response */}
+      {showAssistantFooter && (
+        <div className="mt-4 flex w-full flex-col items-start gap-2 px-4 md:flex-row-reverse md:items-center md:justify-between md:gap-3">
+          <MessageMetadata modelDisplayName={modelDisplayName} />
+          <div
+            className={`flex items-center gap-1 transition-opacity duration-500 ease-in-out ${
+              showActions ? 'opacity-100' : 'pointer-events-none opacity-0'
+            }`}
+          >
+            {!hideActions && !isEditing && message.content && (
+              <>
+                {!(isStreaming && isLastMessage) && (
+                  <SourcesButton sources={sources} />
+                )}
+                <MessageActions
+                  content={message.content}
+                  isDarkMode={isDarkMode}
+                />
+              </>
+            )}
+            {/* Whether a reply can be read aloud depends on its chat's
+                speech provider, not on whether its other actions show. */}
+            {!isEditing &&
+              message.content &&
+              !isStreaming &&
+              !message.isThinking &&
+              !message.isError &&
+              message.id && (
+                <ReadAloudButton
+                  messageId={message.id}
+                  content={message.content}
+                />
+              )}
+            {!hideActions && !isEditing && message.content && (
+              <>
+                {/* Regenerate button - only on last assistant message */}
+                {isLastMessage && onRegenerateMessage && messageIndex > 0 && (
+                  <div className="group/regen relative">
+                    <button
+                      onClick={() => onRegenerateMessage(messageIndex - 1)}
+                      aria-label="Regenerate response"
+                      className="flex items-center gap-1.5 rounded px-2 py-2 text-xs font-medium text-content-secondary transition-all hover:bg-surface-chat-background hover:text-content-primary"
+                    >
+                      <TfRefreshTwoArrowsAnimated
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
+                    </button>
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover/regen:opacity-100"
+                    >
+                      Regenerate
+                    </span>
+                  </div>
+                )}
+                <MessageOverflowMenu
+                  isDarkMode={isDarkMode}
+                  items={assistantOverflowItems}
+                  triggerRef={editButtonRef}
+                />
+              </>
             )}
           </div>
         </div>
       )}
+      <ConfirmDialog
+        isOpen={showDeleteConfirm}
+        title={isUser ? 'Delete message?' : 'Delete response?'}
+        description={
+          isUser
+            ? 'This message will be removed from the conversation. This cannot be undone.'
+            : 'This response will be removed from the conversation. This cannot be undone.'
+        }
+        confirmLabel="Delete"
+        variant="destructive"
+        onConfirm={handleConfirmDelete}
+        onCancel={handleCancelDelete}
+      />
     </div>
   )
 }

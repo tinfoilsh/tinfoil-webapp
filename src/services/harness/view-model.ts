@@ -1,0 +1,399 @@
+import type {
+  Attachment,
+  Chat,
+  Compaction,
+  Message,
+  TimelineBlock,
+  TitleState,
+  Annotation as UIAnnotation,
+} from '@/components/chat/types'
+import { DEFAULT_CHAT_TITLE, PLACEHOLDER_CHAT_TITLE } from '@/constants/chat'
+import { CHAT_END, COMPACTION_ROLE, WIDGET_PREFIX } from './protocol'
+import type {
+  QueueItem,
+  ThreadSort,
+  ThreadSummary,
+  MessageAttachment as WireAttachment,
+  TimelineBlock as WireBlock,
+  Message as WireMessage,
+} from './types'
+
+const SEARCH_STATUS = {
+  running: 'searching',
+  completed: 'completed',
+  failed: 'failed',
+} as const
+const FETCH_STATUS = {
+  running: 'fetching',
+  completed: 'completed',
+  failed: 'failed',
+} as const
+type ToolStatus = keyof typeof SEARCH_STATUS
+
+// The roles and title states this client knows. A later harness may send
+// others.
+const ROLES: ReadonlySet<string> = new Set<Message['role']>([
+  'user',
+  'assistant',
+])
+const TITLE_STATES: ReadonlySet<string> = new Set<TitleState>([
+  'placeholder',
+  'generated',
+  'manual',
+])
+
+const isTitleState = (state: string): state is TitleState =>
+  TITLE_STATES.has(state)
+
+// A tool status this client does not know shows as completed.
+const toolStatus = (status: string): ToolStatus =>
+  Object.hasOwn(SEARCH_STATUS, status) ? (status as ToolStatus) : 'completed'
+
+const isShownTool = (name = '') =>
+  name === 'web_search' ||
+  name === 'web_fetch' ||
+  name.startsWith(WIDGET_PREFIX)
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+function parsed(text = ''): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+// The pages a fetch reads, as its arguments name them; while they stream,
+// the page the harness reports, if it reported one yet.
+function fetchedUrls(block: WireBlock): string[] {
+  const args = parsed(block.arguments)
+  const urls = (isRecord(args) ? [args.urls, args.url].flat() : []).filter(
+    (url): url is string => typeof url === 'string' && url !== '',
+  )
+  if (urls.length) return urls
+  return block.display?.url ? [block.display.url] : []
+}
+
+// The pages a fetch's result lists as not read.
+function unreadUrls(result: unknown): Set<string> {
+  const failed =
+    isRecord(result) && Array.isArray(result.failed) ? result.failed : []
+  return new Set(
+    failed.flatMap((page) =>
+      isRecord(page) && typeof page.url === 'string' ? [page.url] : [],
+    ),
+  )
+}
+
+// The least or greatest of the times known.
+function bound(
+  pick: (...values: number[]) => number,
+  ...values: (number | undefined)[]
+): number | undefined {
+  const known = values.filter((value) => value !== undefined)
+  return known.length ? pick(...known) : undefined
+}
+
+// Back-to-back page reads show as one step, from the first read's start to
+// the last one's end.
+function mergedReads(timeline: TimelineBlock[]): TimelineBlock[] {
+  const merged: TimelineBlock[] = []
+  for (const block of timeline) {
+    const last = merged.at(-1)
+    if (block.type !== 'url_fetches' || last?.type !== 'url_fetches') {
+      merged.push(block)
+      continue
+    }
+    merged[merged.length - 1] = {
+      ...last,
+      fetches: [...last.fetches, ...block.fetches],
+      startedAt: bound(Math.min, last.startedAt, block.startedAt),
+      // A read that never ended counts until it started, as it does alone.
+      endedAt: bound(
+        Math.max,
+        last.endedAt ?? last.startedAt,
+        block.endedAt ?? block.startedAt,
+      ),
+    }
+  }
+  return merged
+}
+
+// A web search or page fetch shows what the harness reports of it. A call
+// it reports nothing of yet runs while its reply streams; one still running
+// once the reply stopped was cut off. A fetch shows once it names a page.
+function toolBlock(block: WireBlock, streaming: boolean): TimelineBlock | null {
+  const toolCallId = block.toolCallId ?? block.id
+  const { display } = block
+  const reported = display && toolStatus(display.status)
+  const status = streaming
+    ? (reported ?? 'running')
+    : reported === 'completed'
+      ? 'completed'
+      : 'failed'
+  const timing = { startedAt: block.startedAt, endedAt: block.endedAt }
+  if (block.name === 'web_search')
+    return {
+      type: 'web_search',
+      id: block.id,
+      state: {
+        query: display?.query,
+        status: SEARCH_STATUS[status],
+        sources: display?.sources ?? [],
+      },
+      ...timing,
+    }
+  if (block.name === 'web_fetch') {
+    const urls = fetchedUrls(block)
+    if (!urls.length) return null
+    const unread = unreadUrls(block.result)
+    return {
+      type: 'url_fetches',
+      id: block.id,
+      ...timing,
+      fetches: urls.map((url, index) => ({
+        id: index ? `${toolCallId}-${index}` : toolCallId,
+        url,
+        status:
+          status === 'completed' && unread.has(url)
+            ? 'failed'
+            : FETCH_STATUS[status],
+        sources: display?.sources.filter((source) => source.url === url),
+      })),
+    }
+  }
+  return {
+    ...block,
+    type: 'tool_call',
+    toolCallId,
+    name: block.name ?? '',
+    arguments: block.arguments ?? '',
+  }
+}
+
+// What a view shows of an attachment, which a stored chat's, a device chat's
+// and a share's attachments all hold.
+type ViewedAttachment = Pick<
+  WireAttachment,
+  | 'id'
+  | 'kind'
+  | 'fileName'
+  | 'mimeType'
+  | 'size'
+  | 'textContent'
+  | 'thumbnail'
+  | 'hasOriginal'
+  | 'originalFileName'
+  | 'originalMimeType'
+>
+
+export function attachmentView(a: ViewedAttachment): Attachment {
+  return {
+    id: a.id,
+    type: a.kind === 'image' ? 'image' : 'document',
+    fileName: a.fileName,
+    mimeType: a.mimeType,
+    fileSize: a.size,
+    textContent: a.textContent,
+    thumbnailBase64: a.thumbnail ?? undefined,
+    ...(a.hasOriginal ? { hasOriginal: true } : {}),
+    ...(a.originalFileName ? { originalFileName: a.originalFileName } : {}),
+    ...(a.originalMimeType ? { originalMimeType: a.originalMimeType } : {}),
+  }
+}
+// A queued turn's attachments that can be shown. One the chat already holds
+// is named by its id alone.
+export function queuedAttachmentViews(
+  attachments: QueueItem['attachments'],
+): Attachment[] {
+  return attachments.flatMap(({ id, kind, fileName, mimeType, ...rest }) =>
+    id && kind && fileName !== undefined
+      ? [
+          attachmentView({
+            id,
+            kind,
+            fileName,
+            mimeType: mimeType ?? '',
+            ...rest,
+          }),
+        ]
+      : [],
+  )
+}
+// A message of a role this client knows.
+type Known<M> = M & { role: Message['role'] }
+export type ShownMessage = Known<WireMessage>
+
+// The messages a chat shows, without those whose role this client does not
+// know. The message actions name a message by its index among them.
+export const shownMessages = <M extends Pick<WireMessage, 'role'>>(
+  messages: readonly M[],
+) => messages.filter((message): message is Known<M> => ROLES.has(message.role))
+// The compaction markers a chat shows, by the id of the shown message each
+// shows before, or by CHAT_END for one after the last message. A marker
+// whose summary is being written shows only while the chat's run goes on to
+// write it.
+export function compactionViews(
+  messages: readonly WireMessage[],
+  running: boolean,
+): Record<string, Compaction> {
+  const views: Record<string, Compaction> = {}
+  let pending: Compaction | undefined
+  for (const message of messages) {
+    if (message.role === COMPACTION_ROLE) {
+      if (message.compaction)
+        pending = {
+          id: message.id,
+          isRunning: false,
+          summary: message.content ?? '',
+          messageCount: message.compaction.messages,
+        }
+      else if (running) {
+        const startedAt = Date.parse(message.createdAt)
+        pending = {
+          id: message.id,
+          isRunning: true,
+          summary: '',
+          messageCount: 0,
+          ...(Number.isNaN(startedAt) ? {} : { startedAt }),
+        }
+      }
+    } else if (pending && ROLES.has(message.role)) {
+      views[message.id] = pending
+      pending = undefined
+    }
+  }
+  if (pending) views[CHAT_END] = pending
+  return views
+}
+// The compaction marker a run of the chat just completed, with the number of
+// messages its summary covers, while the chat holds it.
+export function compactedView(state: {
+  compacted?: string
+  messages: readonly WireMessage[]
+}): { id: string; messageCount: number } | undefined {
+  const marker = state.messages.find(
+    ({ id, role }) => id === state.compacted && role === COMPACTION_ROLE,
+  )
+  return marker?.compaction
+    ? { id: marker.id, messageCount: marker.compaction.messages }
+    : undefined
+}
+// Whether compacting the chat on request has anything to summarize, as the
+// harness decides it. A turn that compacts the latest exchange too needs a
+// reply after the latest compaction marker. Any other needs a message after
+// that marker that comes before the last question, which the harness keeps
+// with its reply.
+export function compactable(
+  messages: readonly WireMessage[],
+  includingLatest: boolean,
+): boolean {
+  const marker = messages.findLastIndex(({ role }) => role === COMPACTION_ROLE)
+  if (includingLatest)
+    return messages.findLastIndex(({ role }) => role === 'assistant') > marker
+  return messages.findLastIndex(({ role }) => role === 'user') > marker + 1
+}
+// A message as the view shows it, with the latest summary of each thinking
+// block's reasoning.
+export function messageView(
+  message: Omit<ShownMessage, 'attachments'> & {
+    attachments?: ViewedAttachment[]
+  },
+  streaming = false,
+  summaries: Readonly<Record<string, string>> = {},
+): Message {
+  const blocks = message.timeline ?? []
+  const views = blocks.flatMap<TimelineBlock>((block, index) => {
+    // A reply thinks only in its last block: reasoning ends once the reply
+    // goes on to text or a tool call.
+    if (block.type === 'thinking')
+      return {
+        ...block,
+        type: 'thinking',
+        content: block.content ?? '',
+        isThinking: streaming && index === blocks.length - 1 && !block.complete,
+        ...(summaries[block.id] ? { summary: summaries[block.id] } : {}),
+      }
+    if (block.type === 'content')
+      return { ...block, type: 'content', content: block.content ?? '' }
+    // A block of a type this client does not know has no view.
+    if (block.type !== 'tool_call') return []
+    // A tool that is neither a search nor a widget, as the code an older
+    // chat ran, has no view.
+    if (!isShownTool(block.name)) return []
+    return toolBlock(block, streaming) ?? []
+  })
+  const timeline = mergedReads(views)
+  return {
+    id: message.id,
+    role: message.role,
+    timestamp: new Date(message.createdAt),
+    content:
+      message.content ??
+      timeline
+        .filter((b) => b.type === 'content')
+        .map((b) => b.content)
+        .join(''),
+    timeline,
+    quote: message.quote,
+    ...(message.answers?.length ? { answers: message.answers } : {}),
+    modelDisplayName: message.modelDisplayName,
+    attachments: message.attachments?.map(attachmentView),
+    annotations: message.annotations?.flatMap(
+      ({ type, url_citation }): UIAnnotation[] =>
+        url_citation ? [{ type, url_citation }] : [],
+    ),
+    isError: message.isError,
+    isInterrupted: message.isInterrupted,
+    ...(message.research ? { research: true } : {}),
+  }
+}
+// A chat waiting for its generated title shows the default one.
+export const chatTitle = ({
+  title,
+  titleState,
+}: Pick<ThreadSummary, 'title' | 'titleState'>) =>
+  titleState === 'placeholder' && title === PLACEHOLDER_CHAT_TITLE
+    ? DEFAULT_CHAT_TITLE
+    : title
+// When a chat was last active, by which lists order it. A chat with no date
+// at all is ordered last.
+export const lastActive = (
+  chat: Pick<Chat, 'activityAt' | 'createdAt'>,
+): number =>
+  chat.activityAt
+    ? Date.parse(chat.activityAt)
+    : (chat.createdAt?.getTime() ?? 0)
+// When a chat was created, by which lists in the created order place it. A
+// chat stored without its creation time is placed by its latest activity.
+const createdTime = (chat: Pick<Chat, 'activityAt' | 'createdAt'>): number =>
+  chat.createdAt?.getTime() ?? lastActive(chat)
+// The time by which a list in an order places each chat, the newest first.
+export const listedTime = (order: ThreadSort) =>
+  order === 'created' ? createdTime : lastActive
+
+export function threadView(
+  thread: ThreadSummary,
+  messages: Message[] = [],
+): Chat {
+  return {
+    id: thread.id,
+    title: chatTitle(thread),
+    // The title of a state this client does not know shows as it is.
+    titleState: isTitleState(thread.titleState) ? thread.titleState : undefined,
+    ...(thread.createdAt ? { createdAt: new Date(thread.createdAt) } : {}),
+    updatedAt: thread.updatedAt ?? undefined,
+    activityAt: thread.activityAt || undefined,
+    model: thread.model,
+    projectId: thread.projectId ?? undefined,
+    webSearchEnabled: thread.webSearchEnabled,
+    messageCount: thread.messageCount,
+    messages,
+    isMetadataOnly: messages.length === 0,
+    pinned: thread.pinned,
+    activeRun: thread.activeRun,
+    ...(thread.flagged ? { flagged: true } : {}),
+  }
+}

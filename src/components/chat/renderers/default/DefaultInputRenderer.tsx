@@ -16,6 +16,7 @@ export const DefaultInputRenderer: InputRenderer = {
 
     return (
       <ChatInput
+        chatId={props.chatId}
         input={props.input}
         setInput={props.setInput}
         handleSubmit={handleSubmit}
@@ -32,8 +33,6 @@ export const DefaultInputRenderer: InputRenderer = {
         hasMessages={props.hasMessages}
         webSearchEnabled={props.webSearchEnabled}
         onWebSearchToggle={props.onWebSearchToggle}
-        codeExecutionEnabled={props.codeExecutionEnabled}
-        onCodeExecutionToggle={props.onCodeExecutionToggle}
       />
     )
   },

@@ -1,30 +1,36 @@
 import { resetRendererRegistry } from '@/components/chat/renderers'
 import {
+  AUTH_ACCOUNT_RESET_FAILED,
   AUTH_ACTIVE_USER_ID,
   SECRET_PASSKEY_BACKED_UP,
+  SETTINGS_CHAT_LIST_ORDER,
+  SETTINGS_CHAT_TEXT_SIZE,
   SETTINGS_HAS_SEEN_ONBOARDING,
   USER_ENCRYPTION_KEY,
+  USER_ENCRYPTION_KEY_HISTORY,
+  WORKSPACE_DEVICE_ORGS,
 } from '@/constants/storage-keys'
-import { cloudSync } from '@/services/cloud/cloud-sync'
-import { resetEditClockCache } from '@/services/cloud/edit-clock'
-import { profileSync } from '@/services/cloud/profile-sync'
-import { invalidateProfileSyncGeneration } from '@/services/cloud/profile-sync-coordinator'
-import { resetSyncHealth } from '@/services/cloud/sync-health'
+import { authTokenManager } from '@/services/auth'
 import { encryptionService } from '@/services/encryption/encryption-service'
-import { resetChatRecoveryState } from '@/services/inference/chat-recovery'
-import { resetTinfoilClient } from '@/services/inference/tinfoil-client'
-import {
-  clearAllActiveStreamSessions,
-  getActiveStreamSessionSnapshot,
-} from '@/services/notifications/active-stream-sessions'
-import {
-  resetPushNotifications,
-  unwatchStreamForPush,
-} from '@/services/notifications/push-notifications'
-import { projectEvents } from '@/services/project/project-events'
+import { resetHarnessAPI } from '@/services/harness/runtime'
+import { dictation } from '@/services/speech/dictation'
+import { speechPlayer } from '@/services/speech/player'
 import { deletedChatsTracker } from '@/services/storage/deleted-chats-tracker'
-import { indexedDBStorage } from '@/services/storage/indexed-db'
-import { resetSyncEnclaveClient } from '@/services/sync-enclave'
+import {
+  DB_NAME,
+  deleteDatabase,
+  IndexedDBStorage,
+  indexedDBStorage,
+  listedWorkspaceDatabases,
+} from '@/services/storage/indexed-db'
+import {
+  forgetWorkspaces,
+  workspaceDatabaseName,
+  workspacesOnDevice,
+  workspacesStoring,
+  workspaceStorageKey,
+  type OrgWorkspace,
+} from '@/services/workspaces'
 import { logError, logInfo } from '@/utils/error-handling'
 import {
   completeSignoutStep,
@@ -46,7 +52,26 @@ interface ClearUserDataOptions {
   context: string
 }
 
+// The workspace of every encryption key on this device: null for the
+// personal one, and each organization's the device records or stores a key
+// for.
+const keyOrgs = () => [
+  null,
+  ...new Set([
+    ...workspacesOnDevice().map(({ org }) => org),
+    ...workspacesStoring(USER_ENCRYPTION_KEY),
+  ]),
+]
+
 async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
+  speechPlayer.stop()
+  dictation.reset()
+  // Read before anything is cleared, and before the page can open another
+  // workspace, whose names these must not follow.
+  const orgs = keyOrgs()
+  const organizationDatabases = workspacesOnDevice().map((workspace) =>
+    workspaceDatabaseName(DB_NAME, workspace),
+  )
   const {
     context,
     preserveUserId,
@@ -61,8 +86,11 @@ async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
     if (!skipProgressReporting) completeSignoutStep(step)
   }
 
-  invalidateProfileSyncGeneration(true)
-  cloudSync.resetForAccountChange()
+  resetHarnessAPI()
+  // Clerk's confirmed sign-out remains authoritative while local data is cleared.
+  if (!authTokenManager.isSignedOut()) {
+    authTokenManager.reset()
+  }
 
   // Clear encryption key immediately (in-memory + localStorage) before any
   // async work, so concurrent code cannot re-persist a stale key.
@@ -75,37 +103,8 @@ async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
   // Reset renderer registry to clear any cached renderers
   reportStep(SIGNOUT_STEPS.RESET_CACHES)
   resetRendererRegistry()
-
-  // Reset tinfoil client to clear cached API key
-  resetTinfoilClient()
-  resetChatRecoveryState()
-
-  // Revoke stream-notification bindings before dropping local state:
-  // pending watches and the device registration belong to the signing-out
-  // account and must not deliver its pushes to whoever uses this browser
-  // next. Fire-and-forget while the auth token is still valid.
-  for (const sessionId of getActiveStreamSessionSnapshot().values()) {
-    void unwatchStreamForPush(sessionId)
-  }
-  clearAllActiveStreamSessions()
-  resetPushNotifications()
-
-  // Drop the verified sync-enclave SecureClient so the next signed-in
-  // user re-runs attestation from scratch.
-  resetSyncEnclaveClient()
-
-  // Clear profile sync cache
-  profileSync.clearCache()
-
   deletedChatsTracker.clear()
-  resetSyncHealth()
-
-  // Drop the in-memory edit-clock counter/device-id so the next user
-  // re-reads from cleared storage instead of inheriting this session's.
-  resetEditClockCache()
-
-  // Clear project event handlers
-  projectEvents.clear()
+  forgetWorkspaces()
 
   logInfo('Cleared in-memory caches', {
     component: context,
@@ -116,19 +115,30 @@ async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
   // Clear localStorage, preserving only non-user-specific keys
   reportStep(SIGNOUT_STEPS.CLEAR_STORAGE)
   try {
-    const encryptionKey = preserveEncryptionKey
-      ? localStorage.getItem(USER_ENCRYPTION_KEY)
-      : null
-    const hasSeenOnboarding = localStorage.getItem(SETTINGS_HAS_SEEN_ONBOARDING)
-    localStorage.clear()
-    if (hasSeenOnboarding !== null) {
-      localStorage.setItem(SETTINGS_HAS_SEEN_ONBOARDING, hasSeenOnboarding)
-    }
-    if (preserveUserId) {
-      localStorage.setItem(AUTH_ACTIVE_USER_ID, preserveUserId)
-    }
-    if (encryptionKey) {
-      localStorage.setItem(USER_ENCRYPTION_KEY, encryptionKey)
+    // The workspaces the device records stay recorded until their databases
+    // are gone.
+    const preservedKeys = new Set([
+      AUTH_ACTIVE_USER_ID,
+      SETTINGS_HAS_SEEN_ONBOARDING,
+      SETTINGS_CHAT_LIST_ORDER,
+      SETTINGS_CHAT_TEXT_SIZE,
+      WORKSPACE_DEVICE_ORGS,
+      ...(preserveEncryptionKey
+        ? [
+            ...orgs.flatMap((org) => [
+              workspaceStorageKey(USER_ENCRYPTION_KEY, org),
+              workspaceStorageKey(USER_ENCRYPTION_KEY_HISTORY, org),
+            ]),
+          ]
+        : []),
+    ])
+    const keys = Array.from({ length: localStorage.length }, (_, index) =>
+      localStorage.key(index),
+    )
+    for (const key of keys) {
+      if (key && !preservedKeys.has(key)) {
+        localStorage.removeItem(key)
+      }
     }
   } catch {
     // best-effort — don't let localStorage failures skip remaining cleanup
@@ -142,15 +152,24 @@ async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
   }
   completeStep(SIGNOUT_STEPS.CLEAR_STORAGE)
 
-  // Clear IndexedDB
+  // Clear IndexedDB, which holds the chats kept on this device. Other tabs
+  // reset too, and this tab's store refuses writes until it reloads.
   reportStep(SIGNOUT_STEPS.CLEAR_BROWSING_DATA)
   try {
-    await indexedDBStorage.deleteAllChats()
+    await indexedDBStorage.resetForAccountChange()
+    await new IndexedDBStorage(DB_NAME).resetForAccountChange(false)
+    const listed = await listedWorkspaceDatabases()
+    await Promise.all(
+      [...new Set([...organizationDatabases, ...listed])].map(deleteDatabase),
+    )
+    // A user still to save their keys keeps the record that names them.
+    if (!preserveEncryptionKey) localStorage.removeItem(WORKSPACE_DEVICE_ORGS)
   } catch (error) {
     logError('Failed to clear IndexedDB', error, {
       component: context,
       action: 'clearAllUserData',
     })
+    throw error
   }
 
   // Clear service worker caches
@@ -163,6 +182,14 @@ async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
     }
   }
   completeStep(SIGNOUT_STEPS.CLEAR_BROWSING_DATA)
+
+  // A key kept for its account to save stays tied to that account, so
+  // another account signing in here clears it as an account switch.
+  if (preserveUserId) {
+    localStorage.setItem(AUTH_ACTIVE_USER_ID, preserveUserId)
+  } else if (!preserveEncryptionKey) {
+    localStorage.removeItem(AUTH_ACTIVE_USER_ID)
+  }
 }
 
 export async function performSignoutCleanup(opts?: {
@@ -204,42 +231,89 @@ export async function performSignoutCleanup(opts?: {
 }
 
 /**
- * Delete just the encryption key from localStorage and clear the in-memory copy.
+ * Delete just the encryption key from localStorage and clear the in-memory copy,
+ * with the account it was kept for.
  * Called after the user downloads their key from the signout modal.
  */
 export function deleteEncryptionKey(): void {
   encryptionService.clearKey({ persist: true })
+  for (const org of keyOrgs()) {
+    localStorage.removeItem(workspaceStorageKey(USER_ENCRYPTION_KEY, org))
+    localStorage.removeItem(
+      workspaceStorageKey(USER_ENCRYPTION_KEY_HISTORY, org),
+    )
+  }
+  localStorage.removeItem(WORKSPACE_DEVICE_ORGS)
+  localStorage.removeItem(AUTH_ACTIVE_USER_ID)
 }
 
-export function performUserSwitchCleanup(newUserId: string): void {
+export async function performUserSwitchCleanup(
+  newUserId: string,
+): Promise<void> {
   logInfo('User switch detected, clearing all data', {
     component: 'AuthCleanupHandler',
     action: 'performUserSwitchCleanup',
     metadata: { newUserId },
   })
 
-  clearAllUserData({
-    context: 'AuthCleanupHandler',
-    preserveUserId: newUserId,
-    skipProgressReporting: true,
-  })
-    .catch((error) => {
-      logError('Failed to clear user data during switch', error, {
-        component: 'AuthCleanupHandler',
-        action: 'performUserSwitchCleanup',
-      })
+  try {
+    await clearAllUserData({
+      context: 'AuthCleanupHandler',
+      preserveUserId: newUserId,
+      skipProgressReporting: true,
     })
-    .finally(() => {
-      window.location.reload()
+  } catch (error) {
+    logError('Failed to clear user data during switch', error, {
+      component: 'AuthCleanupHandler',
+      action: 'performUserSwitchCleanup',
     })
+    throw error
+  }
 }
 
-export function getEncryptionKey(): string | null {
-  if (typeof window === 'undefined') return null
-  return localStorage.getItem(USER_ENCRYPTION_KEY)
+// A workspace's encryption key on this device: the personal workspace's, or
+// an organization's.
+export interface WorkspaceKey {
+  workspace: OrgWorkspace | null
+  key: string
+}
+
+// The encryption key of every workspace on this device, the personal one
+// first.
+export function getEncryptionKeys(): WorkspaceKey[] {
+  if (typeof window === 'undefined') return []
+  const recorded = workspacesOnDevice()
+  return keyOrgs().flatMap((org) => {
+    const key = localStorage.getItem(
+      workspaceStorageKey(USER_ENCRYPTION_KEY, org),
+    )
+    if (!key) return []
+    const name = recorded.find((workspace) => workspace.org === org)?.name
+    return [{ workspace: org ? { org, name: name ?? org } : null, key }]
+  })
+}
+
+// Whether a passkey backs up the encryption key of every workspace on this
+// device.
+export function encryptionKeysBackedUp(): boolean {
+  return getEncryptionKeys().every(
+    ({ workspace }) =>
+      localStorage.getItem(
+        workspaceStorageKey(SECRET_PASSKEY_BACKED_UP, workspace?.org ?? null),
+      ) === 'true',
+  )
 }
 
 export function hasPasskeyBackup(): boolean {
   if (typeof window === 'undefined') return false
-  return localStorage.getItem(SECRET_PASSKEY_BACKED_UP) === 'true'
+  return (
+    localStorage.getItem(workspaceStorageKey(SECRET_PASSKEY_BACKED_UP)) ===
+    'true'
+  )
+}
+
+export async function retryFailedStorageCleanup(): Promise<void> {
+  await indexedDBStorage.resetForAccountChange(/* notifyOtherTabs */ false)
+  deletedChatsTracker.clear()
+  sessionStorage.removeItem(AUTH_ACCOUNT_RESET_FAILED)
 }

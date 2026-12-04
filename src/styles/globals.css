@@ -10,11 +10,45 @@
 html[data-chat-font='serif'] {
   --font-chat: var(--font-lora), serif;
 }
+html[data-chat-font='book'] {
+  --font-chat: var(--font-literata), serif;
+}
 html[data-chat-font='mono'] {
   --font-chat: var(--font-aeonik-fono), sans-serif;
 }
+html[data-chat-font='code'] {
+  --font-chat: var(--font-openmono), monospace;
+}
+html[data-chat-font='hyperlegible'] {
+  --font-chat: var(--font-atkinson-hyperlegible-next), sans-serif;
+}
 html[data-chat-font='dyslexic'] {
   --font-chat: var(--font-opendyslexic), sans-serif;
+}
+
+/* Conversation text size. The data-chat-text-size attribute is set on <html>
+   before first paint (see public/js/boot.js) and kept in sync by
+   useChatTextSizeSync; the default size has no attribute. */
+html[data-chat-text-size='small'] {
+  --chat-text-size: 0.875;
+}
+html[data-chat-text-size='large'] {
+  --chat-text-size: 1.125;
+}
+html[data-chat-text-size='x-large'] {
+  --chat-text-size: 1.25;
+}
+html[data-chat-text-size='xx-large'] {
+  --chat-text-size: 1.5;
+}
+
+/* Only the font-chat elements (the conversation and the composer) turn the
+   chosen size into --chat-text-scale, the factor that the Tailwind text
+   utilities (see tailwind.config.js) and the font sizes below are multiplied
+   by. It is inherited, so the text inside them follows it; everywhere else it
+   is unset and sizes are unchanged. */
+.font-chat {
+  --chat-text-scale: var(--chat-text-size, 1);
 }
 
 /* Use dynamic viewport units for better mobile handling */
@@ -73,6 +107,7 @@ html[data-chat-font='dyslexic'] {
   width: 4px;
   aspect-ratio: 1;
   border-radius: 50%;
+  corner-shape: round;
   animation: stream-loader 1s infinite linear alternate;
 }
 @keyframes stream-loader {
@@ -152,7 +187,7 @@ html[data-chat-font='dyslexic'] {
   background-color: hsl(var(--muted)) !important;
   padding: 0.25rem 0.375rem !important;
   border-radius: 0.375rem !important;
-  font-size: 0.875rem !important;
+  font-size: calc(0.875rem * var(--chat-text-scale, 1)) !important;
   font-family:
     'Aeonik Fono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     monospace !important;
@@ -171,7 +206,7 @@ html[data-chat-font='dyslexic'] {
   background-color: hsl(var(--muted)) !important;
   padding: 0.25rem 0.375rem !important;
   border-radius: 0.375rem !important;
-  font-size: 0.875rem !important;
+  font-size: calc(0.875rem * var(--chat-text-scale, 1)) !important;
   font-family:
     'Aeonik Fono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     monospace !important;
@@ -404,12 +439,12 @@ html[data-chat-font='dyslexic'] {
 @media (max-width: 640px) {
   /* Reduce code font size on very small screens */
   .prose pre {
-    font-size: 0.75rem;
+    font-size: calc(0.75rem * var(--chat-text-scale, 1));
   }
 
   /* Make tables more compact */
   .prose table {
-    font-size: 0.75rem;
+    font-size: calc(0.75rem * var(--chat-text-scale, 1));
   }
 
   /* Ensure long URLs break */
@@ -424,7 +459,7 @@ html[data-chat-font='dyslexic'] {
   overflow-y: visible !important;
 }
 
-.katex .base {
+.katex .katex-base {
   overflow-y: visible !important;
 }
 
@@ -557,4 +592,42 @@ html[data-chat-font='dyslexic'] {
 .printable-chat th {
   background: #f5f5f5;
   font-weight: 600;
+}
+
+/* Font variables for portals rendered outside the next/font wrapper (Radix,
+   toasts). The main tree gets them from the `.variable` classes in _app.tsx;
+   the family names below are the ones next/font generates for those files. */
+:root {
+  --font-aeonik-fono: aeonikFono, 'aeonikFono Fallback';
+  --font-aeonik: aeonik, 'aeonik Fallback';
+  --font-opendyslexic: openDyslexic, 'openDyslexic Fallback';
+  --font-lora: lora, 'lora Fallback';
+  --font-atkinson-hyperlegible-next:
+    atkinsonHyperlegibleNext, 'atkinsonHyperlegibleNext Fallback';
+  --font-literata: literata, 'literata Fallback';
+  --font-openmono: openMono;
+}
+
+/* Full-viewport app shell; --app-height is set before first paint by
+   public/js/boot.js. A class rather than inline styles so the prerendered
+   HTML needs no style-src 'unsafe-inline'. iOS does not resize the page for
+   the on-screen keyboard: it slides the visible part down the page to show
+   the focused field, and --app-top moves the shell down with it. */
+.app-shell {
+  position: fixed;
+  top: var(--app-top, 0px);
+  left: 0;
+  right: 0;
+  height: var(--app-height, 100dvh);
+  max-height: var(--app-height, 100dvh);
+  overscroll-behavior: none;
+}
+
+@keyframes df-dash {
+  to {
+    stroke-dashoffset: -18;
+  }
+}
+.df-animated-arrow {
+  animation: df-dash 2.4s linear infinite;
 }

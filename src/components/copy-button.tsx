@@ -1,7 +1,7 @@
 import { Button } from '@/components/ui/button'
-import { Check } from 'lucide-react'
+import { TfBoxCheckmark } from '@tinfoilsh/tinfoil-icons'
+import { TfCopyAnimated } from '@tinfoilsh/tinfoil-icons/animated'
 import { useState } from 'react'
-import { RxCopy } from 'react-icons/rx'
 import { CONSTANTS } from './chat/constants'
 
 function CopyButton({ text }: { text: string }) {
@@ -20,7 +20,11 @@ function CopyButton({ text }: { text: string }) {
       className="h-6 w-6"
       onClick={handleCopy}
     >
-      {copied ? <Check className="h-4 w-4" /> : <RxCopy className="h-4 w-4" />}
+      {copied ? (
+        <TfBoxCheckmark className="h-4 w-4" />
+      ) : (
+        <TfCopyAnimated className="h-4 w-4" />
+      )}
     </Button>
   )
 }

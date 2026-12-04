@@ -6,19 +6,12 @@
  * fails, callers should fall back to the manual key flow.
  */
 
-import { passkeyKit } from './kit'
+import { getPasskeyCapability } from './kit'
 
 /**
  * Returns true if the browser/platform likely supports WebAuthn PRF.
  * Result is cached after the first call.
  */
-export function isPrfSupported(): Promise<boolean> {
-  return passkeyKit.isPrfSupported()
-}
-
-/**
- * Clear the cached result. Useful for testing.
- */
-export function resetPrfSupportCache(): void {
-  passkeyKit.resetPrfSupportCache()
+export async function isPrfSupported(): Promise<boolean> {
+  return (await getPasskeyCapability()) !== 'unsupported'
 }

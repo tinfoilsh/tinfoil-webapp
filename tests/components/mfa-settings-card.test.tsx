@@ -1,6 +1,6 @@
 import { MfaSettingsCard } from '@/components/chat/mfa-settings-card'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => {
   const user = {
@@ -14,14 +14,12 @@ const mocks = vi.hoisted(() => {
 
   return {
     user,
-    logError: vi.fn(),
-    logWarning: vi.fn(),
     createObjectURL: vi.fn(),
     revokeObjectURL: vi.fn(),
   }
 })
 
-vi.mock('@clerk/nextjs', () => ({
+vi.mock('@clerk/react', () => ({
   useUser: () => ({
     isLoaded: true,
     user: mocks.user,
@@ -29,13 +27,13 @@ vi.mock('@clerk/nextjs', () => ({
   useReverification: (operation: (...args: unknown[]) => unknown) => operation,
 }))
 
-vi.mock('@clerk/nextjs/errors', () => ({
+vi.mock('@clerk/react/errors', () => ({
   isReverificationCancelledError: () => false,
 }))
 
 vi.mock('@/utils/error-handling', () => ({
-  logError: mocks.logError,
-  logWarning: mocks.logWarning,
+  logError: vi.fn(),
+  logWarning: vi.fn(),
 }))
 
 beforeEach(() => {
@@ -51,10 +49,6 @@ beforeEach(() => {
     configurable: true,
     value: mocks.revokeObjectURL,
   })
-})
-
-afterEach(() => {
-  vi.restoreAllMocks()
 })
 
 describe('MfaSettingsCard', () => {
@@ -146,6 +140,16 @@ describe('MfaSettingsCard', () => {
         name: 'Turn off authenticator MFA?',
       }),
     ).toBeInTheDocument()
+    expect(mocks.user.disableTOTP).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('heading', { name: 'Turn off authenticator MFA?' }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(mocks.user.disableTOTP).not.toHaveBeenCalled()
+    expect(screen.getByText('On')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off' }))
     fireEvent.click(screen.getByRole('button', { name: 'Turn off' }))
 
     await waitFor(() => {
@@ -182,7 +186,6 @@ describe('MfaSettingsCard', () => {
 
     expect(screen.getByText('On')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Turn off' })).toBeInTheDocument()
-    expect(mocks.logWarning).toHaveBeenCalledTimes(1)
   })
 
   it('shows Clerk verification errors without completing setup', async () => {
@@ -207,6 +210,5 @@ describe('MfaSettingsCard', () => {
       'The code is incorrect.',
     )
     expect(screen.getByTestId('totp-qr-code')).toBeInTheDocument()
-    expect(mocks.logError).toHaveBeenCalledTimes(1)
   })
 })

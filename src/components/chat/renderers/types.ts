@@ -1,5 +1,6 @@
 import type { Attachment, LoadingState, Message } from '@/components/chat/types'
 import type { BaseModel } from '@/config/models'
+import type { AttachmentDescriptor } from '@/services/harness/types'
 import type { JSX } from 'react'
 
 // ProcessedDocument type for chat input documents
@@ -11,11 +12,11 @@ export type ProcessedDocument = {
   isUploading?: boolean
   isUnsupported?: boolean
   attachment?: Attachment // The resolved attachment for this document
+  // What the upload returned, which the message that uses it sends.
+  descriptor?: AttachmentDescriptor
   isImageDescription?: boolean // True if content is from multimodal image description
   hasDescription?: boolean // True if a multimodal description has been generated
   isGeneratingDescription?: boolean // True while generating image description
-  // Legacy field — kept for backward compat during transition
-  imageData?: { base64: string; mimeType: string }
 }
 
 export interface MessageRenderProps {
@@ -25,12 +26,36 @@ export interface MessageRenderProps {
   isDarkMode: boolean
   isLastMessage?: boolean
   isStreaming?: boolean
+  activeArtifactToolCallId?: string | null
   hideActions?: boolean
   onEditMessage?: (messageIndex: number, newContent: string) => void
   onRegenerateMessage?: (messageIndex: number) => void
+  /** Remove this message from the conversation. */
+  onDeleteMessage?: (messageIndex: number) => void
+  /**
+   * Rewrite an assistant response's text in place. Rejects when the chat
+   * could not keep the rewrite.
+   */
+  onEditAssistantMessage?: (
+    messageIndex: number,
+    newContent: string,
+  ) => void | Promise<void>
+  /** Ask the model to resume an assistant response. */
+  onContinueAssistantMessage?: (messageIndex: number) => void
+  /** Start a new conversation containing every message up to this one. */
+  onForkMessage?: (messageIndex: number) => void
+  /**
+   * Retry a single failed GenUI tool call in place. Resolves true when repaired
+   * and preserves typed failures for the retry card.
+   */
+  onRetryToolCall?: (
+    messageIndex: number,
+    toolCallId: string,
+  ) => Promise<boolean>
 }
 
 export interface InputRenderProps {
+  chatId: string
   onSubmit: (content: Message['content'], attachments?: Attachment[]) => void
   isDarkMode: boolean
   isPremium: boolean
@@ -47,8 +72,6 @@ export interface InputRenderProps {
   hasMessages?: boolean
   webSearchEnabled?: boolean
   onWebSearchToggle?: () => void
-  codeExecutionEnabled?: boolean
-  onCodeExecutionToggle?: () => void
 }
 
 export interface MessageRenderer {

@@ -1,547 +1,283 @@
-'use client'
-
 import { UI_EXPAND_PROJECTS_ON_MOUNT } from '@/constants/storage-keys'
-import { useMemory } from '@/hooks/use-memory'
-import { projectStorage } from '@/services/cloud/project-storage'
-import { projectEvents } from '@/services/project/project-events'
-import type { Fact, MemoryState } from '@/types/memory'
-import type {
-  CreateProjectData,
-  Project,
-  ProjectContextUsage,
-  ProjectDocument,
-  UpdateProjectData,
-} from '@/types/project'
-import { logError, logInfo } from '@/utils/error-handling'
-import { useAuth } from '@clerk/nextjs'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { PROJECTS_CHANGED } from '@/hooks/use-projects'
+import { useSubscriptionStatus } from '@/hooks/use-subscription-status'
+import * as projects from '@/services/harness/projects'
+import { useHarness } from '@/services/harness/provider'
+import { useReloadHold } from '@/services/reload-when-updated'
+import type { Project, ProjectDocument } from '@/types/project'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  buildProjectContext,
-  estimateTokenCount,
-  type LoadingProject,
   ProjectContext,
+  type EnterProjectModeOptions,
+  type LoadingProject,
   type ProjectContextValue,
   type UploadingFile,
 } from './project-context'
-
-interface ProjectProviderProps {
-  children: React.ReactNode
-  initialProjectId?: string | null
-}
-
+// The name a project shows until it loads.
+const LOADING_PROJECT_NAME = 'Loading...'
 export function ProjectProvider({
   children,
   initialProjectId,
-}: ProjectProviderProps) {
-  const { isSignedIn } = useAuth()
+}: {
+  children: ReactNode
+  initialProjectId?: string | null
+}) {
+  const { api, keyReady, keyLocked, projectRevision } = useHarness()
+  const { isLoading: isSubscriptionLoading, chat_subscription_active } =
+    useSubscriptionStatus()
+  const hasPremiumAccess = !isSubscriptionLoading && chat_subscription_active
+  const hasPremiumAccessRef = useRef(hasPremiumAccess)
+  hasPremiumAccessRef.current = hasPremiumAccess
   const [activeProject, setActiveProject] = useState<Project | null>(null)
   const [projectDocuments, setProjectDocuments] = useState<ProjectDocument[]>(
     [],
   )
-  const [loading, setLoading] = useState(false)
+  // A project's route shows it loading until the content key opens it.
   const [loadingProject, setLoadingProject] = useState<LoadingProject | null>(
-    null,
+    initialProjectId
+      ? { id: initialProjectId, name: LOADING_PROJECT_NAME }
+      : null,
   )
   const [error, setError] = useState<string | null>(null)
   const [uploadingFiles, setUploadingFiles] = useState<UploadingFile[]>([])
-  const initializingRef = useRef(false)
-  const initialProjectLoadedRef = useRef(false)
-
-  const isProjectMode = activeProject !== null
-
-  useEffect(() => {
-    if (isSignedIn && !initializingRef.current) {
-      initializingRef.current = true
-    } else if (!isSignedIn) {
-      initializingRef.current = false
-      initialProjectLoadedRef.current = false
-      // Clear all user-specific state on logout to prevent data leaking across sessions
-      setActiveProject(null)
-      setProjectDocuments([])
-      setError(null)
-      setLoading(false)
-      setLoadingProject(null)
+  // A reload ends the uploads of project documents under way.
+  useReloadHold(uploadingFiles.length > 0)
+  const generation = useRef(0)
+  // The project the user opened last. A change to another project that
+  // finishes later must not reopen that one.
+  const openProjectId = useRef<string | null>(null)
+  const committedProjectId = useRef<string | null>(null)
+  const previousInitialProjectId = useRef(initialProjectId)
+  // Documents being removed, which a project read before their removal
+  // finished must not show again.
+  const removingDocuments = useRef(new Set<string>())
+  const changed = () => window.dispatchEvent(new Event(PROJECTS_CHANGED))
+  const requirePremiumAccess = useCallback(() => {
+    if (!hasPremiumAccessRef.current) {
+      throw new Error('Premium project access is required')
     }
-  }, [isSignedIn])
-
-  // Memory callbacks for useMemory hook
-  const memoryCallbacks = useMemo(
-    () => ({
-      onSave: async (memory: MemoryState) => {
-        if (!activeProject) return
-        await projectStorage.updateProject(activeProject.id, {
-          memory: memory.facts,
-        })
-        setActiveProject((prev) =>
-          prev && prev.id === activeProject.id
-            ? {
-                ...prev,
-                memory: memory.facts,
-                updatedAt: new Date().toISOString(),
-              }
-            : prev,
-        )
-      },
-      onLoad: async (): Promise<MemoryState> => {
-        return {
-          facts: activeProject?.memory || [],
-          lastProcessedTimestamp: null,
-        }
-      },
-    }),
-    [activeProject],
-  )
-
-  const { processMessages, loadMemory } = useMemory({
-    callbacks: memoryCallbacks,
-    enabled: !!activeProject,
-  })
-
-  // Load memory when project changes
-  const activeProjectId = activeProject?.id
-  useEffect(() => {
-    if (activeProjectId) {
-      loadMemory()
-    }
-  }, [activeProjectId, loadMemory])
-
-  // Listen for memory update events
-  useEffect(() => {
-    if (!activeProject) return
-
-    const unsubscribe = projectEvents.on(
-      'memory-update-needed',
-      async (event) => {
-        if (event.projectId !== activeProject.id) return
-
-        logInfo('Processing memory update event', {
-          component: 'ProjectProvider',
-          action: 'memoryUpdateEvent',
-          metadata: { projectId: event.projectId },
-        })
-
-        await processMessages(event.messages)
-      },
-    )
-
-    return unsubscribe
-  }, [activeProject, processMessages])
-
-  const enterProjectMode = useCallback(
-    async (projectId: string, projectName?: string): Promise<boolean> => {
-      setLoading(true)
-      setError(null)
-      setUploadingFiles([])
-      setLoadingProject({ id: projectId, name: projectName || 'Loading...' })
-
+  }, [])
+  // Opens a project, or with `refresh` reloads the open one without showing
+  // it loading, so its controls stay usable.
+  const loadProject = useCallback(
+    async (
+      id: string,
+      {
+        name,
+        isCurrent,
+        refresh = false,
+      }: EnterProjectModeOptions & { name?: string; refresh?: boolean } = {},
+    ) => {
+      if (!hasPremiumAccessRef.current) return false
+      openProjectId.current = id
+      const version = ++generation.current
+      if (!refresh) {
+        setLoadingProject({ id, name: name ?? LOADING_PROJECT_NAME })
+        setError(null)
+      }
       try {
-        const project = await projectStorage.getProject(projectId)
-        if (!project) {
-          throw new Error('Project not found')
-        }
-
-        const documentsResponse = await projectStorage.listDocuments(projectId)
-
-        const fullById = await projectStorage.getDocuments(
-          projectId,
-          documentsResponse.documents.map((doc) => doc.id),
+        const project = await projects.getProject(api, id)
+        if (
+          version !== generation.current ||
+          !hasPremiumAccessRef.current ||
+          isCurrent?.() === false
         )
-
-        const documents: ProjectDocument[] = documentsResponse.documents.map(
-          (doc) => {
-            const full = fullById.get(doc.id)
-            if (!full) {
-              return { ...doc, filename: '', contentType: '' }
-            }
-            return {
-              ...doc,
-              content: full.content,
-              filename: full.filename,
-              contentType: full.contentType,
-              // The list surface only carries metadata and stamps
-              // sizeBytes as 0; the real size comes from the decoded
-              // document content.
-              sizeBytes: full.sizeBytes,
-            }
-          },
-        )
-
+          return false
+        committedProjectId.current = project.id
         setActiveProject(project)
-        setProjectDocuments(documents)
-
-        logInfo('Entered project mode', {
-          component: 'ProjectProvider',
-          action: 'enterProjectMode',
-          metadata: { projectId, documentCount: documents.length },
-        })
+        setProjectDocuments(
+          project.documents.filter(
+            (doc) => !removingDocuments.current.has(doc.id),
+          ),
+        )
+        setError(null)
         return true
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Failed to load project'
-        setError(message)
-        logError('Failed to enter project mode', err, {
-          component: 'ProjectProvider',
-          action: 'enterProjectMode',
-          metadata: { projectId },
-        })
+      } catch (cause) {
+        if (version === generation.current) {
+          openProjectId.current = committedProjectId.current
+          setError(
+            cause instanceof Error ? cause.message : 'Unable to load project.',
+          )
+        }
         return false
       } finally {
-        setLoading(false)
-        setLoadingProject(null)
+        if (version === generation.current) setLoadingProject(null)
       }
     },
-    [],
+    [api],
   )
-
-  // Load initial project from URL if provided
-  useEffect(() => {
-    if (
-      initialProjectId &&
-      isSignedIn &&
-      !initialProjectLoadedRef.current &&
-      !activeProject
-    ) {
-      initialProjectLoadedRef.current = true
-      enterProjectMode(initialProjectId).then((success) => {
-        if (!success) {
-          initialProjectLoadedRef.current = false
-        }
-      })
-    }
-  }, [initialProjectId, isSignedIn, activeProject, enterProjectMode])
-
-  const exitProjectMode = useCallback(() => {
+  const enterProjectMode = useCallback<ProjectContextValue['enterProjectMode']>(
+    (id, name, options) => loadProject(id, { ...options, name }),
+    [loadProject],
+  )
+  const closeProject = useCallback(() => {
+    generation.current++
+    openProjectId.current = null
+    committedProjectId.current = null
     setActiveProject(null)
     setProjectDocuments([])
+    setLoadingProject(null)
     setUploadingFiles([])
     setError(null)
-
-    // Signal to ChatSidebar that projects should be expanded
-    sessionStorage.setItem(UI_EXPAND_PROJECTS_ON_MOUNT, 'true')
-
-    logInfo('Exited project mode', {
-      component: 'ProjectProvider',
-      action: 'exitProjectMode',
-    })
   }, [])
-
-  const createProject = useCallback(
-    async (data: CreateProjectData): Promise<Project> => {
-      setLoading(true)
-      setError(null)
-
-      try {
-        const project = await projectStorage.createProject(data)
-
-        logInfo('Created project', {
-          component: 'ProjectProvider',
-          action: 'createProject',
-          metadata: { projectId: project.id, name: data.name },
-        })
-
-        return project
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Failed to create project'
-        setError(message)
-        throw err
-      } finally {
-        setLoading(false)
-      }
-    },
-    [],
-  )
-
-  const updateProject = useCallback(
-    async (id: string, data: UpdateProjectData) => {
-      setError(null)
-
-      try {
-        await projectStorage.updateProject(id, data)
-
-        setActiveProject((prev) =>
-          prev && prev.id === id
-            ? {
-                ...prev,
-                name: data.name ?? prev.name,
-                description: data.description ?? prev.description,
-                systemInstructions:
-                  data.systemInstructions ?? prev.systemInstructions,
-                color: data.color ?? prev.color,
-                memory: data.memory ?? prev.memory,
-                updatedAt: new Date().toISOString(),
-              }
-            : prev,
-        )
-
-        logInfo('Updated project', {
-          component: 'ProjectProvider',
-          action: 'updateProject',
-          metadata: { projectId: id },
-        })
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Failed to update project'
-        setError(message)
-        throw err
-      }
-    },
-    [],
-  )
-
-  const deleteProject = useCallback(
-    async (id: string) => {
-      setError(null)
-
-      try {
-        await projectStorage.deleteProject(id)
-
-        if (activeProject && activeProject.id === id) {
-          exitProjectMode()
-        }
-
-        logInfo('Deleted project', {
-          component: 'ProjectProvider',
-          action: 'deleteProject',
-          metadata: { projectId: id },
-        })
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Failed to delete project'
-        setError(message)
-        throw err
-      }
-    },
-    [activeProject, exitProjectMode],
-  )
-
-  const uploadDocument = useCallback(
-    async (file: File, content: string): Promise<ProjectDocument> => {
-      if (!activeProject) {
-        throw new Error('No active project')
-      }
-
-      setError(null)
-
-      try {
-        const document = await projectStorage.uploadDocument(
-          activeProject.id,
-          file.name,
-          file.type || 'text/plain',
-          content,
-        )
-
-        setProjectDocuments((prev) => [...prev, document])
-
-        logInfo('Uploaded document', {
-          component: 'ProjectProvider',
-          action: 'uploadDocument',
-          metadata: {
-            projectId: activeProject.id,
-            documentId: document.id,
-            filename: file.name,
-          },
-        })
-
-        return document
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Failed to upload document'
-        setError(message)
-        throw err
-      }
-    },
-    [activeProject],
-  )
-
-  const removeDocument = useCallback(
-    async (docId: string) => {
-      if (!activeProject) {
-        throw new Error('No active project')
-      }
-
-      setError(null)
-
-      const removedDoc = projectDocuments.find((doc) => doc.id === docId)
-
-      setProjectDocuments((prev) => prev.filter((doc) => doc.id !== docId))
-
-      try {
-        await projectStorage.deleteDocument(activeProject.id, docId)
-
-        logInfo('Removed document', {
-          component: 'ProjectProvider',
-          action: 'removeDocument',
-          metadata: { projectId: activeProject.id, documentId: docId },
-        })
-      } catch (err) {
-        if (removedDoc) {
-          setProjectDocuments((prev) => [...prev, removedDoc])
-        }
-
-        const message =
-          err instanceof Error ? err.message : 'Failed to remove document'
-        setError(message)
-        throw err
-      }
-    },
-    [activeProject, projectDocuments],
-  )
-
-  const refreshDocuments = useCallback(async () => {
-    if (!activeProject) return
-
-    try {
-      const documentsResponse = await projectStorage.listDocuments(
-        activeProject.id,
+  // Leaving a project opens the project list in the chat sidebar.
+  const exitProjectMode = useCallback(() => {
+    if (activeProject || loadingProject)
+      sessionStorage.setItem(UI_EXPAND_PROJECTS_ON_MOUNT, 'true')
+    closeProject()
+  }, [activeProject, loadingProject, closeProject])
+  useEffect(() => {
+    const left = previousInitialProjectId.current
+    const routeChanged = left !== initialProjectId
+    // Leaving a project's route closes it, unless another project has been
+    // opened since.
+    const exited =
+      left && !initialProjectId && (openProjectId.current ?? left) === left
+    previousInitialProjectId.current = initialProjectId
+    if (exited) closeProject()
+    if (
+      initialProjectId &&
+      keyReady &&
+      hasPremiumAccess &&
+      !(
+        routeChanged &&
+        committedProjectId.current === initialProjectId &&
+        openProjectId.current === initialProjectId
       )
-
-      const fullById = await projectStorage.getDocuments(
-        activeProject.id,
-        documentsResponse.documents.map((doc) => doc.id),
-      )
-
-      const documents: ProjectDocument[] = documentsResponse.documents.map(
-        (doc) => {
-          const full = fullById.get(doc.id)
-          if (!full) {
-            return { ...doc, filename: '', contentType: '' }
-          }
-          return {
-            ...doc,
-            content: full.content,
-            filename: full.filename,
-            contentType: full.contentType,
-          }
-        },
-      )
-
-      setProjectDocuments(documents)
-    } catch (err) {
-      logError('Failed to refresh documents', err, {
-        component: 'ProjectProvider',
-        action: 'refreshDocuments',
-        metadata: { projectId: activeProject.id },
-      })
+    )
+      void enterProjectMode(initialProjectId)
+  }, [
+    initialProjectId,
+    keyReady,
+    hasPremiumAccess,
+    enterProjectMode,
+    closeProject,
+  ])
+  useEffect(() => {
+    if (
+      projectRevision &&
+      keyReady &&
+      hasPremiumAccess &&
+      committedProjectId.current &&
+      openProjectId.current === committedProjectId.current
+    ) {
+      void loadProject(committedProjectId.current, { refresh: true })
     }
-  }, [activeProject])
-
-  const updateProjectMemory = useCallback(
-    async (memory: Fact[]) => {
-      if (!activeProject) return
-
-      await updateProject(activeProject.id, { memory })
+  }, [projectRevision, keyReady, hasPremiumAccess, loadProject])
+  useEffect(() => {
+    if (!isSubscriptionLoading && !chat_subscription_active) closeProject()
+  }, [chat_subscription_active, isSubscriptionLoading, closeProject])
+  // A refused key cannot open a project, so none shows loading for it.
+  useEffect(() => {
+    if (keyLocked) closeProject()
+  }, [keyLocked, closeProject])
+  const keyWasReady = useRef(keyReady)
+  useEffect(() => {
+    // A project closes once the key is lost; the route's project waits for
+    // the key to arrive.
+    if (!keyReady && keyWasReady.current) closeProject()
+    keyWasReady.current = keyReady
+    const tracker = generation
+    return () => {
+      tracker.current++
+    }
+  }, [keyReady, closeProject])
+  // Reloads a changed project, unless the user has opened another since.
+  const reloadProject = async (id: string) => {
+    if (openProjectId.current === id) await loadProject(id, { refresh: true })
+  }
+  const refreshDocuments = useCallback(async () => {
+    requirePremiumAccess()
+    if (openProjectId.current)
+      await loadProject(openProjectId.current, { refresh: true })
+  }, [loadProject, requirePremiumAccess])
+  const value: ProjectContextValue = {
+    activeProject: hasPremiumAccess ? activeProject : null,
+    isProjectMode: hasPremiumAccess && !!activeProject,
+    projectDocuments: hasPremiumAccess ? projectDocuments : [],
+    loading: !!loadingProject,
+    loadingProject,
+    error,
+    uploadingFiles,
+    enterProjectMode,
+    exitProjectMode,
+    createProject: async (data) => {
+      requirePremiumAccess()
+      const project = await projects.createProject(api, data)
+      changed()
+      return project
     },
-    [activeProject, updateProject],
-  )
-
-  const addUploadingFile = useCallback((file: UploadingFile) => {
-    setUploadingFiles((prev) => [...prev, file])
-  }, [])
-
-  const removeUploadingFile = useCallback((id: string) => {
-    setUploadingFiles((prev) => prev.filter((f) => f.id !== id))
-  }, [])
-
-  const getProjectSystemPrompt = useCallback((): string => {
-    if (!activeProject) return ''
-    return buildProjectContext(activeProject, projectDocuments)
-  }, [activeProject, projectDocuments])
-
-  const getContextUsage = useCallback(
-    (modelContextLimit: number): ProjectContextUsage => {
-      if (!activeProject) {
-        return {
-          systemInstructions: 0,
-          documents: [],
-          memory: 0,
-          totalUsed: 0,
-          modelLimit: modelContextLimit,
-          availableForChat: modelContextLimit,
-        }
-      }
-
-      const instructionsTokens = estimateTokenCount(
-        activeProject.systemInstructions,
-      )
-      const memoryText = activeProject.memory
-        ?.map((f) => `${f.category}: ${f.fact}`)
-        .join('\n')
-      const memoryTokens = estimateTokenCount(memoryText)
-
-      const documentTokens = projectDocuments.map((doc) => ({
-        filename: doc.filename,
-        tokens: estimateTokenCount(doc.content),
-      }))
-
-      const totalDocumentTokens = documentTokens.reduce(
-        (sum, d) => sum + d.tokens,
-        0,
-      )
-      const totalUsed = instructionsTokens + totalDocumentTokens + memoryTokens
-
-      return {
-        systemInstructions: instructionsTokens,
-        documents: documentTokens,
-        memory: memoryTokens,
-        totalUsed,
-        modelLimit: modelContextLimit,
-        availableForChat: Math.max(0, modelContextLimit - totalUsed),
-      }
+    updateProject: async (id, data) => {
+      requirePremiumAccess()
+      await projects.updateProject(api, id, data)
+      await reloadProject(id)
+      changed()
     },
-    [activeProject, projectDocuments],
-  )
-
-  const contextValue: ProjectContextValue = useMemo(
-    () => ({
-      activeProject,
-      isProjectMode,
-      projectDocuments,
-      loading,
-      loadingProject,
-      error,
-      uploadingFiles,
-      enterProjectMode,
-      exitProjectMode,
-      createProject,
-      updateProject,
-      deleteProject,
-      uploadDocument,
-      removeDocument,
-      refreshDocuments,
-      updateProjectMemory,
-      addUploadingFile,
-      removeUploadingFile,
-      getProjectSystemPrompt,
-      getContextUsage,
-    }),
-    [
-      activeProject,
-      isProjectMode,
-      projectDocuments,
-      loading,
-      loadingProject,
-      error,
-      uploadingFiles,
-      enterProjectMode,
-      exitProjectMode,
-      createProject,
-      updateProject,
-      deleteProject,
-      uploadDocument,
-      removeDocument,
-      refreshDocuments,
-      updateProjectMemory,
-      addUploadingFile,
-      removeUploadingFile,
-      getProjectSystemPrompt,
-      getContextUsage,
-    ],
-  )
-
+    deleteProject: async (id) => {
+      requirePremiumAccess()
+      await projects.deleteProject(api, id)
+      if (activeProject?.id === id) exitProjectMode()
+      changed()
+    },
+    uploadDocument: async (file) => {
+      requirePremiumAccess()
+      if (!activeProject) throw new Error('Select a project first.')
+      const projectId = activeProject.id
+      const doc = await projects.uploadProjectDocument(api, projectId, file)
+      await reloadProject(projectId)
+      return doc
+    },
+    replaceDocument: async (documentId, file) => {
+      requirePremiumAccess()
+      if (!activeProject) throw new Error('Select a project first.')
+      const projectId = activeProject.id
+      const doc = await projects.uploadProjectDocument(
+        api,
+        projectId,
+        file,
+        documentId,
+      )
+      await reloadProject(projectId)
+      return doc
+    },
+    downloadDocument: async (document) => {
+      requirePremiumAccess()
+      return projects.projectDocumentFile(api, document)
+    },
+    // The document leaves the list at once, and returns if its removal fails.
+    removeDocument: async (documentId) => {
+      requirePremiumAccess()
+      if (!activeProject || removingDocuments.current.has(documentId)) return
+      const projectId = activeProject.id
+      const removed = projectDocuments.find((doc) => doc.id === documentId)
+      removingDocuments.current.add(documentId)
+      setProjectDocuments((previous) =>
+        previous.filter((doc) => doc.id !== documentId),
+      )
+      try {
+        await projects.deleteProjectDocument(api, projectId, documentId)
+      } catch (cause) {
+        if (removed && committedProjectId.current === projectId)
+          setProjectDocuments((previous) =>
+            previous.some((doc) => doc.id === documentId)
+              ? previous
+              : [...previous, removed],
+          )
+        throw cause
+      } finally {
+        removingDocuments.current.delete(documentId)
+      }
+      await reloadProject(projectId)
+    },
+    refreshDocuments,
+    addUploadingFile: (file) =>
+      setUploadingFiles((previous) => [...previous, file]),
+    removeUploadingFile: (id) =>
+      setUploadingFiles((previous) =>
+        previous.filter((file) => file.id !== id),
+      ),
+  }
   return (
-    <ProjectContext.Provider value={contextValue}>
-      {children}
-    </ProjectContext.Provider>
+    <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>
   )
 }

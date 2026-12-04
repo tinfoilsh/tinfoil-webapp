@@ -9,7 +9,16 @@
  *
  * Supported source types: `url`, `html`, `markdown`, `svg`, `mermaid`.
  */
+import { CONSTANTS } from '@/components/chat/constants'
+import { artifactMarkdownComponents } from '@/components/chat/renderers/components/markdown-components'
+import { MessageContent } from '@/components/chat/renderers/components/MessageContent'
 import CopyButton from '@/components/copy-button'
+import {
+  SandboxUnavailable,
+  useSandboxRunner,
+  type SandboxRun,
+} from '@/components/preview/sandbox-frame'
+import { usePreviewInstanceId } from '@/components/preview/use-preview-messages'
 import {
   Card,
   CardContent,
@@ -19,45 +28,19 @@ import {
 } from '@/components/ui/card'
 import { cn } from '@/components/ui/utils'
 import { sanitizeUrl } from '@braintree/sanitize-url'
-import { Code2, Download, ExternalLink, Eye, FileText } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import ReactMarkdown from 'react-markdown'
-import { z } from 'zod'
+import { TfDownload, TfEye, type IconType } from '@tinfoilsh/tinfoil-icons'
+import {
+  TfCode2Animated,
+  TfExternalLinkAnimated,
+} from '@tinfoilsh/tinfoil-icons/animated'
+import { FileText } from 'lucide-react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { defineGenUIWidget } from '../types'
-import { injectArtifactPolyfills } from './artifact-polyfills'
+import type { RenderArtifactPreviewArgs } from '../widget-args'
 
 export const OPEN_ARTIFACT_PREVIEW_EVENT = 'openArtifactPreviewSidebar'
 
-const sourceSchema = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('url'),
-    url: z.string().describe('Absolute URL rendered inside a sandboxed iframe'),
-  }),
-  z.object({
-    type: z.literal('html'),
-    html: z.string().describe('Raw HTML markup rendered in a sandboxed iframe'),
-  }),
-  z.object({
-    type: z.literal('markdown'),
-    markdown: z.string(),
-  }),
-])
-
-export type ArtifactSource = z.infer<typeof sourceSchema>
-
-const schema = z.object({
-  title: z.string().optional(),
-  description: z.string().optional(),
-  source: sourceSchema.describe(
-    'The artifact payload. Pick the `type` that matches your content: ' +
-      '`url` for a live site, `html` for a self-contained page, or ' +
-      '`markdown` for rich text. For SVG illustrations and Mermaid ' +
-      'diagrams, emit a fenced ```svg or ```mermaid code block in the ' +
-      'regular assistant message instead — the renderer shows the source ' +
-      'and a live preview side-by-side automatically.',
-  ),
-  footer: z.string().optional().describe('Optional small footnote text'),
-})
+export type ArtifactSource = RenderArtifactPreviewArgs['source']
 
 export interface ArtifactPreviewSidebarDetail {
   title?: string
@@ -66,14 +49,25 @@ export interface ArtifactPreviewSidebarDetail {
   footer?: string
 }
 
+export interface ArtifactPreviewSidebarEventDetail {
+  artifact: ArtifactPreviewSidebarDetail
+  action: 'open' | 'toggle'
+  toolCallId?: string
+}
+
 export function openArtifactPreviewSidebar(
   detail: ArtifactPreviewSidebarDetail,
+  action: ArtifactPreviewSidebarEventDetail['action'] = 'toggle',
+  toolCallId?: string,
 ): void {
   if (typeof window === 'undefined') return
   window.dispatchEvent(
-    new CustomEvent<ArtifactPreviewSidebarDetail>(OPEN_ARTIFACT_PREVIEW_EVENT, {
-      detail,
-    }),
+    new CustomEvent<ArtifactPreviewSidebarEventDetail>(
+      OPEN_ARTIFACT_PREVIEW_EVENT,
+      {
+        detail: { artifact: detail, action, toolCallId },
+      },
+    ),
   )
 }
 
@@ -91,6 +85,21 @@ export function artifactDetailsEqual(
   if (a.footer !== b.footer) return false
   if (a.source.type !== b.source.type) return false
   return sourceToCopyString(a.source) === sourceToCopyString(b.source)
+}
+
+export function artifactPreviewTargetsEqual(
+  currentArtifact: ArtifactPreviewSidebarDetail,
+  currentToolCallId: string | null,
+  incomingArtifact: ArtifactPreviewSidebarDetail,
+  incomingToolCallId?: string,
+): boolean {
+  if (currentToolCallId && incomingToolCallId) {
+    return (
+      currentToolCallId === incomingToolCallId &&
+      artifactDetailsEqual(currentArtifact, incomingArtifact)
+    )
+  }
+  return artifactDetailsEqual(currentArtifact, incomingArtifact)
 }
 
 /**
@@ -111,15 +120,59 @@ function safeArtifactUrl(rawUrl: string): string {
   return 'about:blank'
 }
 
-function getSourceLabel(source: ArtifactSource): string {
-  switch (source.type) {
+// What an artifact with a source of a type is called. One of a type this
+// client does not know is an artifact like any other.
+export function artifactSourceLabel(type: string): string {
+  switch (type) {
     case 'url':
       return 'Hosted preview'
     case 'html':
       return 'HTML artifact'
     case 'markdown':
       return 'Markdown artifact'
+    default:
+      return 'Artifact'
   }
+}
+
+function getSourceLabel(source: ArtifactSource): string {
+  return artifactSourceLabel(source.type)
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/**
+ * The artifact a `render_artifact_preview` call drew, read from the call's
+ * arguments as a chat's timeline holds them, which is what the inline card
+ * opens in the sidebar. Arguments the sidebar cannot draw, as those of a
+ * source type a later chat service adds, give none.
+ */
+export function artifactPreviewFromArguments(
+  args: string,
+): ArtifactPreviewSidebarDetail | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(args)
+  } catch {
+    return null
+  }
+  if (!isRecord(parsed) || !isRecord(parsed.source)) return null
+  if (
+    [parsed.title, parsed.description, parsed.footer].some(
+      (value) => value !== undefined && typeof value !== 'string',
+    )
+  )
+    return null
+  const { type } = parsed.source
+  if (
+    (type !== 'url' && type !== 'html' && type !== 'markdown') ||
+    typeof parsed.source[type] !== 'string'
+  )
+    return null
+  const { title, description, source, footer } =
+    parsed as unknown as RenderArtifactPreviewArgs
+  return { title, description, source, footer }
 }
 
 function sourceToCopyString(source: ArtifactSource): string {
@@ -181,37 +234,52 @@ function downloadArtifact(
 type ViewMode = 'preview' | 'source'
 type ArtifactPreviewPanelLayout = 'card' | 'sidebar'
 
+// Whether focus is in a field the user types in, such as the composer.
+function isTypingIn(element: Element | null): boolean {
+  return (
+    element instanceof HTMLTextAreaElement ||
+    element instanceof HTMLInputElement ||
+    (element instanceof HTMLElement && element.isContentEditable)
+  )
+}
+
 function FocusableIframe({
   title,
   src,
-  srcDoc,
+  run = null,
   className,
   shouldAutoFocus,
 }: {
   title: string
-  src?: string
-  srcDoc?: string
+  src: string
+  /** When set, the frame is the sandbox runner and receives this run. */
+  run?: SandboxRun | null
   className: string
   shouldAutoFocus: boolean
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  const sandbox = useSandboxRunner(iframeRef, run)
 
+  // A preview that opens on its own as a reply streams, or that the pointer
+  // passes over, leaves focus in the field the user types in.
   const focusIframe = useCallback(() => {
+    if (isTypingIn(document.activeElement)) return
     iframeRef.current?.contentWindow?.focus()
   }, [])
 
   useEffect(() => {
     if (!shouldAutoFocus) return
     focusIframe()
-  }, [focusIframe, shouldAutoFocus, src, srcDoc])
+  }, [focusIframe, shouldAutoFocus, src, run])
+
+  if (run && sandbox.failed) return <SandboxUnavailable />
 
   return (
     <iframe
       ref={iframeRef}
       title={title}
-      src={src}
-      srcDoc={srcDoc}
-      sandbox="allow-forms allow-modals allow-popups allow-scripts"
+      src={run ? sandbox.src : src}
+      sandbox="allow-scripts"
       referrerPolicy="no-referrer"
       className={className}
       onLoad={shouldAutoFocus ? focusIframe : undefined}
@@ -220,15 +288,44 @@ function FocusableIframe({
   )
 }
 
+function HtmlArtifactFrame({
+  title,
+  html,
+  className,
+  shouldAutoFocus,
+}: {
+  title: string
+  html: string
+  className: string
+  shouldAutoFocus: boolean
+}) {
+  const instanceId = usePreviewInstanceId(html)
+  const run = useMemo<SandboxRun>(
+    () => ({ type: 'tinfoil-sandbox-run', kind: 'artifact', instanceId, html }),
+    [html, instanceId],
+  )
+  return (
+    <FocusableIframe
+      title={title}
+      src=""
+      run={run}
+      className={className}
+      shouldAutoFocus={shouldAutoFocus}
+    />
+  )
+}
+
 function Preview({
   source,
   title,
   className,
+  isDarkMode,
   shouldAutoFocusIframe = false,
 }: {
   source: ArtifactSource
   title?: string
   className?: string
+  isDarkMode: boolean
   shouldAutoFocusIframe?: boolean
 }) {
   switch (source.type) {
@@ -244,10 +341,11 @@ function Preview({
         />
       )
     case 'html':
+      // Model-authored HTML runs on the unverified sandbox origin.
       return (
-        <FocusableIframe
+        <HtmlArtifactFrame
           title={title ?? 'Artifact preview'}
-          srcDoc={injectArtifactPolyfills(source.html)}
+          html={source.html}
           className={
             className ?? 'h-[420px] w-full rounded-md border-0 bg-white'
           }
@@ -255,18 +353,22 @@ function Preview({
         />
       )
     case 'markdown':
+      // Rendered like a chat reply, with the same plugins and elements.
       return (
-        <div
-          className={
-            className ??
-            'prose prose-sm max-w-none text-content-primary dark:prose-invert'
-          }
-        >
-          <ReactMarkdown>{source.markdown}</ReactMarkdown>
+        <div className={className ?? MARKDOWN_PREVIEW_CLASS_NAME}>
+          <MessageContent
+            content={source.markdown}
+            isDarkMode={isDarkMode}
+            components={artifactMarkdownComponents}
+          />
         </div>
       )
   }
 }
+
+// The colors a chat reply's markdown takes, in light and dark mode alike.
+const MARKDOWN_PREVIEW_CLASS_NAME =
+  'prose prose-sm max-w-none text-content-primary prose-headings:text-content-primary prose-strong:text-content-primary prose-code:text-content-primary prose-a:text-blue-500 hover:prose-a:text-blue-600 prose-pre:bg-transparent prose-pre:p-0'
 
 function getSidebarPreviewClassName(source: ArtifactSource): string {
   switch (source.type) {
@@ -274,8 +376,22 @@ function getSidebarPreviewClassName(source: ArtifactSource): string {
     case 'html':
       return 'h-full w-full border-0 bg-white'
     case 'markdown':
-      return 'prose prose-sm h-full max-w-none overflow-auto px-4 py-3 text-content-primary dark:prose-invert'
+      return cn(MARKDOWN_PREVIEW_CLASS_NAME, 'h-full overflow-auto px-4 py-3')
   }
+}
+
+const VIEW_TABS: { mode: ViewMode; label: string; icon: IconType }[] = [
+  { mode: 'preview', label: 'Preview', icon: TfEye },
+  { mode: 'source', label: 'Source', icon: TfCode2Animated },
+]
+
+interface ArtifactView {
+  source: ArtifactSource
+  mode: ViewMode
+}
+
+function initialView(source: ArtifactSource): ArtifactView {
+  return { source, mode: 'preview' }
 }
 
 interface ArtifactPreviewPanelProps extends ArtifactPreviewSidebarDetail {
@@ -297,9 +413,16 @@ export function ArtifactPreviewPanel({
   className,
   layout = 'card',
 }: ArtifactPreviewPanelProps) {
-  const [mode, setMode] = useState<ViewMode>('preview')
+  // The view is tied to the artifact it was chosen for and derived during
+  // render, so a new artifact never renders a frame with the previous view.
+  const [view, setView] = useState<ArtifactView>(() => initialView(source))
+  const currentView = view.source === source ? view : initialView(source)
+  const { mode } = currentView
   const isSidebarLayout = layout === 'sidebar'
   const copyText = sourceToCopyString(source)
+  const tabsId = useId()
+  const panelId = `${tabsId}-panel`
+  const tabId = (tabMode: ViewMode) => `${tabsId}-${tabMode}-tab`
 
   return (
     <Card
@@ -311,49 +434,61 @@ export function ArtifactPreviewPanel({
         className,
       )}
     >
-      <div className="flex items-center justify-between gap-3 border-b border-border-subtle bg-surface-chat-background px-4 py-2.5">
-        <div className="min-w-0">
-          <p className="text-xs font-medium uppercase tracking-wide text-content-muted">
-            {getSourceLabel(source)}
-          </p>
-          {title && <CardTitle className="mt-1 text-base">{title}</CardTitle>}
-          {description && (
-            <CardDescription className="mt-1">{description}</CardDescription>
-          )}
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setMode(mode === 'preview' ? 'source' : 'preview')}
-            className="flex h-6 items-center gap-1 rounded px-2 text-xs text-content-muted hover:bg-surface-card hover:text-content-primary"
+      <div className="border-b border-border-subtle bg-surface-chat-background px-4 py-3">
+        <p className="text-xs font-medium uppercase tracking-wide text-content-muted">
+          {getSourceLabel(source)}
+        </p>
+        {title && <CardTitle className="mt-1 text-base">{title}</CardTitle>}
+        {description && (
+          <CardDescription className="mt-1">{description}</CardDescription>
+        )}
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <div
+            role="tablist"
+            aria-label="Artifact view"
+            className="flex rounded-lg border border-border-subtle p-0.5"
           >
-            {mode === 'preview' ? (
-              <>
-                <Code2 className="h-3.5 w-3.5" />
-                <span>Source</span>
-              </>
-            ) : (
-              <>
-                <Eye className="h-3.5 w-3.5" />
-                <span>Preview</span>
-              </>
+            {VIEW_TABS.map((tab) => (
+              <button
+                key={tab.mode}
+                id={tabId(tab.mode)}
+                type="button"
+                role="tab"
+                aria-selected={mode === tab.mode}
+                aria-controls={panelId}
+                onClick={() => setView({ ...currentView, mode: tab.mode })}
+                className={cn(
+                  'flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                  mode === tab.mode
+                    ? 'bg-surface-chat text-content-primary'
+                    : 'text-content-muted hover:text-content-primary',
+                )}
+              >
+                <tab.icon className="h-3.5 w-3.5" aria-hidden="true" />
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1">
+            {source.type === 'url' && (
+              <a
+                href={safeArtifactUrl(source.url)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex h-6 items-center gap-1 rounded px-2 text-xs text-content-muted hover:bg-surface-card hover:text-content-primary"
+              >
+                <TfExternalLinkAnimated className="h-3.5 w-3.5" />
+                <span>Open</span>
+              </a>
             )}
-          </button>
-          {source.type === 'url' && (
-            <a
-              href={safeArtifactUrl(source.url)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex h-6 items-center gap-1 rounded px-2 text-xs text-content-muted hover:bg-surface-card hover:text-content-primary"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              <span>Open</span>
-            </a>
-          )}
-          <CopyButton text={copyText} />
+            <CopyButton text={copyText} />
+          </div>
         </div>
       </div>
       <CardContent
+        id={panelId}
+        role="tabpanel"
+        aria-labelledby={tabId(mode)}
         className={cn(isSidebarLayout ? 'flex min-h-0 flex-1 p-0' : 'p-4')}
       >
         {mode === 'preview' ? (
@@ -363,6 +498,7 @@ export function ArtifactPreviewPanel({
             className={
               isSidebarLayout ? getSidebarPreviewClassName(source) : undefined
             }
+            isDarkMode={isDarkMode}
             shouldAutoFocusIframe={isSidebarLayout}
           />
         ) : (
@@ -397,31 +533,63 @@ function ArtifactPreviewInlineCard({
   description,
   source,
   footer,
-}: z.infer<typeof schema>) {
-  const detail: ArtifactPreviewSidebarDetail = {
-    title,
-    description,
-    source,
-    footer,
-  }
+  isSelected = false,
+  shouldAutoOpen,
+  toolCallId,
+}: RenderArtifactPreviewArgs & {
+  isSelected?: boolean
+  shouldAutoOpen?: boolean
+  toolCallId?: string
+}) {
+  const hasAutoOpenedRef = useRef(false)
+  const detail = useMemo<ArtifactPreviewSidebarDetail>(
+    () => ({ title, description, source, footer }),
+    [description, footer, source, title],
+  )
   const displayTitle = title ?? getSourceLabel(source)
   const subtitle = description ?? getSourceLabel(source)
+
+  useEffect(() => {
+    if (
+      !shouldAutoOpen ||
+      hasAutoOpenedRef.current ||
+      window.innerWidth < CONSTANTS.MOBILE_BREAKPOINT
+    ) {
+      return
+    }
+    hasAutoOpenedRef.current = true
+    openArtifactPreviewSidebar(detail, 'open', toolCallId)
+  }, [detail, shouldAutoOpen, toolCallId])
+
   return (
-    <div className="my-3 flex w-full items-center rounded-lg border border-border-subtle bg-surface-card text-left transition-colors hover:bg-surface-chat-background">
+    <div
+      className={cn(
+        'my-3 flex w-full items-center rounded-lg border bg-surface-card text-left transition-colors',
+        isSelected
+          ? 'border-yellow-700 bg-primary/20 dark:border-primary'
+          : 'border-border-subtle hover:bg-surface-chat-background',
+      )}
+    >
       <button
         type="button"
-        onClick={() => openArtifactPreviewSidebar(detail)}
+        onClick={() => openArtifactPreviewSidebar(detail, 'toggle', toolCallId)}
         className="flex min-w-0 flex-1 cursor-pointer items-center gap-4 self-stretch px-4 py-4 text-left"
+        aria-pressed={isSelected}
       >
         <FileText
-          className="h-6 w-6 flex-shrink-0 text-content-muted"
+          className={cn(
+            'h-6 w-6 flex-shrink-0',
+            isSelected
+              ? 'text-yellow-700 dark:text-primary'
+              : 'text-content-muted',
+          )}
           aria-hidden
         />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-sm font-medium text-content-primary">
             {displayTitle}
           </span>
-          <span className="truncate text-xs text-content-muted">
+          <span className="whitespace-pre-wrap break-words text-xs leading-relaxed text-content-muted">
             {subtitle}
           </span>
         </span>
@@ -432,7 +600,7 @@ function ArtifactPreviewInlineCard({
         className="mr-4 inline-flex flex-shrink-0 items-center gap-1.5 rounded-md border border-border-subtle bg-surface-chat-background px-3 py-1.5 text-xs font-medium text-content-primary transition-colors hover:bg-surface-card"
         aria-label="Download artifact"
       >
-        <Download className="h-3.5 w-3.5" />
+        <TfDownload className="h-3.5 w-3.5" />
         Download
       </button>
     </div>
@@ -441,9 +609,12 @@ function ArtifactPreviewInlineCard({
 
 export const widget = defineGenUIWidget({
   name: 'render_artifact_preview',
-  description:
-    'Display a visual artifact in a side panel: a hosted URL, a self-contained HTML snippet, or Markdown. Use for content worth inspecting at full size — interactive demos, long-form documents, or rich HTML mockups. For SVG illustrations and Mermaid diagrams, emit a fenced `svg` or `mermaid` code block in the regular assistant message instead. The chat shows a compact summary card; clicking it opens the full artifact in the right sidebar.',
-  schema,
-  promptHint: 'large artifacts (markdown/html/url) opened in a side panel',
-  render: (args) => <ArtifactPreviewInlineCard {...args} />,
+  render: (args, { isActive, isStreaming, toolCallId }) => (
+    <ArtifactPreviewInlineCard
+      {...args}
+      isSelected={isActive}
+      shouldAutoOpen={isStreaming}
+      toolCallId={toolCallId}
+    />
+  ),
 })

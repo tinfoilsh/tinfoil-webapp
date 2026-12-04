@@ -32,7 +32,9 @@
     ".next/types/**/*.ts"
   ],
   "exclude": [
+    "apps",
     "node_modules",
+    "out",
     "vitest.setup.ts",
     "**/*.test.ts",
     "**/*.test.tsx"

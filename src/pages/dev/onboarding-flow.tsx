@@ -1,19 +1,17 @@
 'use client'
 
 import { OnboardingView } from '@/components/onboarding/onboarding-view'
-import { IS_DEV } from '@/config'
 import { AnimatePresence } from 'framer-motion'
 import Head from 'next/head'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 
 /**
- * Dev-only harness for exercising the first-open onboarding flow
+ * Dev-only page for exercising the first-open onboarding flow
  * without clearing local state. The view is rendered with
  * persistCompletion=false, so completing it never writes the
  * seen-onboarding flag to localStorage or Clerk unsafeMetadata.
  *
- * Available at /dev/onboarding-flow when running `next dev` (or a
- * NEXT_PUBLIC_DEV=true build served from localhost).
+ * Available at /dev/onboarding-flow when running `next dev`.
  */
 
 interface LogEntry {
@@ -22,17 +20,9 @@ interface LogEntry {
 }
 
 export default function OnboardingFlowDevPage() {
-  const [harnessEnabled, setHarnessEnabled] = useState(false)
   const [isOpen, setIsOpen] = useState(false)
   const [runId, setRunId] = useState(0)
   const [log, setLog] = useState<LogEntry[]>([])
-
-  useEffect(() => {
-    // Runtime gate is evaluated on the client so static-export builds
-    // and dev servers behave identically (and to avoid SSR hydration
-    // mismatches).
-    setHarnessEnabled(process.env.NODE_ENV === 'development' || IS_DEV)
-  }, [])
 
   const appendLog = useCallback((message: string) => {
     setLog((prev) => [
@@ -47,7 +37,7 @@ export default function OnboardingFlowDevPage() {
     appendLog('--- opened onboarding ---')
   }, [appendLog])
 
-  if (!harnessEnabled) {
+  if (process.env.NODE_ENV !== 'development') {
     return (
       <div className="flex min-h-screen items-center justify-center bg-surface-chat-background font-aeonik text-content-primary">
         <p className="text-sm text-content-secondary">
@@ -80,8 +70,8 @@ export default function OnboardingFlowDevPage() {
           >
             <div className="text-sm font-semibold">Open onboarding</div>
             <div className="mt-1 text-xs text-content-secondary">
-              Two-page flow: letter from the founders, then the privacy switch.
-              Completing it just logs the result below.
+              Three-page flow: letter from the founders, the privacy switch,
+              then safeguards. Completing it just logs the result below.
             </div>
           </button>
 

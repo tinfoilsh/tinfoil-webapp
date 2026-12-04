@@ -1,13 +1,15 @@
 import { cn } from '@/components/ui/utils'
 import { findSelectableModel, type BaseModel } from '@/config/models'
-import { XMarkIcon } from '@heroicons/react/24/outline'
-import { memo, useRef } from 'react'
-import { PiChatCircleText } from 'react-icons/pi'
+import { speakText } from '@/services/harness/speech'
+import { TfBoxX } from '@tinfoilsh/tinfoil-icons'
+import { TfChat2Animated } from '@tinfoilsh/tinfoil-icons/animated'
+import { memo, useCallback, useRef } from 'react'
 import { LoadingDots } from '../loading-dots'
 import { CONSTANTS } from './constants'
 import type { SidebarChatState } from './hooks/use-sidebar-chat'
+import { MessageRendererHost } from './message-renderer-host'
 import { QuoteSelectionPopover } from './quote-selection-popover'
-import { getRendererRegistry } from './renderers/client'
+import { SpeechProvider } from './speech-context'
 import type { AIModel, Message } from './types'
 
 type AskSidebarProps = {
@@ -38,10 +40,8 @@ const SidebarMessage = memo(function SidebarMessage({
   isLastMessage: boolean
   isStreaming: boolean
 }) {
-  const renderer = getRendererRegistry().getMessageRenderer(message, model)
-  const Component = renderer.render
   return (
-    <Component
+    <MessageRendererHost
       message={message}
       messageIndex={messageIndex}
       model={model}
@@ -66,30 +66,36 @@ export function AskSidebar({
   const currentModel = findSelectableModel(selectedModel, models) || models[0]
   const sidebarScrollRef = useRef<HTMLDivElement>(null)
 
-  const lastMessage = messages[messages.length - 1]
-  const showLoadingDots =
-    isWaitingForResponse &&
-    !(
-      lastMessage &&
-      lastMessage.role === 'assistant' &&
-      (lastMessage.isThinking || (lastMessage.thoughts && !lastMessage.content))
-    )
+  const showLoadingDots = isWaitingForResponse
+  // An ask's thread is not kept, so the harness reads an answer's text as it
+  // reads text a user selected.
+  const speak = useCallback(
+    (messageId: string, signal: AbortSignal) =>
+      speakText(
+        messages.find((message) => message.id === messageId)?.content ?? '',
+        signal,
+      ),
+    [messages],
+  )
 
   return (
-    <>
+    <SpeechProvider speak={speak}>
       <div
         className={cn(
-          'fixed right-0 top-0 z-40 flex h-full w-[85vw] flex-col border-l border-border-subtle bg-surface-chat-background font-aeonik transition-transform duration-200 ease-in-out',
+          'fixed right-0 top-0 z-40 flex h-full flex-col border-l border-border-subtle bg-surface-chat-background font-aeonik transition-transform duration-200 ease-in-out',
           isOpen ? 'translate-x-0' : 'translate-x-full',
         )}
-        style={{ maxWidth: `${CONSTANTS.ASK_SIDEBAR_WIDTH_PX}px` }}
+        style={{
+          width: CONSTANTS.MOBILE_SIDEBAR_WIDTH,
+          maxWidth: `${CONSTANTS.ASK_SIDEBAR_WIDTH_PX}px`,
+        }}
         inert={!isOpen}
         aria-hidden={!isOpen}
       >
         {/* Header */}
         <div className="flex flex-shrink-0 items-center justify-between border-b border-border-subtle px-4 py-3">
           <div className="flex items-center gap-2 text-content-primary">
-            <PiChatCircleText className="h-5 w-5" />
+            <TfChat2Animated className="h-5 w-5" aria-hidden="true" />
             <span className="text-sm font-medium">Ask</span>
           </div>
           <button
@@ -98,7 +104,7 @@ export function AskSidebar({
             className="flex h-9 w-9 items-center justify-center rounded-lg border border-border-subtle bg-surface-chat text-content-secondary transition-colors hover:bg-surface-chat-background"
             aria-label="Close ask sidebar"
           >
-            <XMarkIcon className="h-4 w-4" />
+            <TfBoxX className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -149,6 +155,6 @@ export function AskSidebar({
           onClick={onClose}
         />
       )}
-    </>
+    </SpeechProvider>
   )
 }

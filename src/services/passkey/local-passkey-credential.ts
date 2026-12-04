@@ -1,9 +1,25 @@
-import { passkeyKit } from './kit'
+import {
+  getLocalCredentialId,
+  getRoamingCredentialIds,
+  setLocalCredentialId,
+} from './kit'
 
 export function setLocalPasskeyCredentialId(credentialId: string): void {
-  passkeyKit.setLocalCredentialId(credentialId)
+  setLocalCredentialId(credentialId)
 }
 
 export function getLocalPasskeyCredentialId(): string | null {
-  return passkeyKit.getLocalCredentialId()
+  return getLocalCredentialId()
+}
+
+export function getRoamingPasskeyCredentialIds(): string[] {
+  return getRoamingCredentialIds()
+}
+
+export function getThisDevicePasskeyCredentialIds(): string[] {
+  const localCredentialId = getLocalCredentialId()
+  const roamingCredentialIds = getRoamingCredentialIds()
+  return localCredentialId
+    ? [localCredentialId, ...roamingCredentialIds]
+    : roamingCredentialIds
 }

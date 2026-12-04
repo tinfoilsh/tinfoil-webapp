@@ -12,24 +12,24 @@ import { cn } from '@/components/ui/utils'
 import { SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL } from '@/constants/storage-keys'
 import { useToast } from '@/hooks/use-toast'
 import { encryptionService } from '@/services/encryption/encryption-service'
-import { PrfNotSupportedError } from '@/services/passkey'
+import { PasskeyTimeoutError, PrfNotSupportedError } from '@/services/passkey'
 import { setCloudSyncEnabled as persistCloudSyncEnabled } from '@/utils/cloud-sync-settings'
 import { logError, logInfo } from '@/utils/error-handling'
+import { ArrowUpTrayIcon } from '@heroicons/react/24/outline'
 import {
-  ArrowDownTrayIcon,
-  ArrowUpTrayIcon,
-  CheckIcon,
-  DocumentDuplicateIcon,
-} from '@heroicons/react/24/outline'
-import {
-  TfCloud,
+  TfBoxCheckmark,
+  TfDownload,
   TfFingerprint,
   TfKey,
-  TfLock,
   TfRefresh,
-  TfShieldCheck,
   TfTinSad,
 } from '@tinfoilsh/tinfoil-icons'
+import {
+  TfCloudFaceAnimated,
+  TfCopyAnimated,
+  TfLockLockedAnimated,
+  TfShieldCheckAnimated,
+} from '@tinfoilsh/tinfoil-icons/animated'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -42,6 +42,28 @@ const BUTTON_COLUMN_CLASS_NAME =
 
 const ILLUSTRATION_ICON_CLASS_NAME =
   'mx-auto h-20 w-20 text-content-secondary opacity-70'
+
+const PASSKEY_SETUP_FAILED_DESCRIPTION =
+  'Could not create passkey backup. You can try again later.'
+
+function getPasskeySetupFailure(error: unknown): {
+  title: string
+  description: string
+} | null {
+  if (error instanceof PrfNotSupportedError) {
+    return {
+      title: 'Passkey Provider Not Supported',
+      description: error.message,
+    }
+  }
+  if (error instanceof PasskeyTimeoutError) {
+    return {
+      title: 'Passkey Setup Timed Out',
+      description: error.message,
+    }
+  }
+  return null
+}
 
 interface CloudSyncSetupModalBaseProps {
   isOpen: boolean
@@ -121,6 +143,7 @@ export function CloudSyncSetupModal({
   const [isDragging, setIsDragging] = useState(false)
   const [isStartingFresh, setIsStartingFresh] = useState(false)
   const [keyAlreadyActivated, setKeyAlreadyActivated] = useState(false)
+  const [setupErrorTitle, setSetupErrorTitle] = useState('Setup Failed')
   const [setupError, setSetupError] = useState('')
   const [setupFailedOrigin, setSetupFailedOrigin] = useState<
     'passkey' | 'manual'
@@ -152,13 +175,16 @@ export function CloudSyncSetupModal({
     )
   }, [passkeyRecoveryNeeded])
 
-  const enterSetupFailed = (origin: 'passkey' | 'manual' = 'manual') => {
+  const enterSetupFailed = (
+    origin: 'passkey' | 'manual' = 'manual',
+    title = 'Setup Failed',
+  ) => {
+    setSetupErrorTitle(title)
     setSetupFailedOrigin(origin)
     setCurrentStep('setup-failed')
   }
 
   const handleMaybeLater = () => {
-    persistCloudSyncEnabled(false)
     localStorage.setItem(SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL, 'true')
     onClose()
   }
@@ -170,20 +196,22 @@ export function CloudSyncSetupModal({
         if (success) {
           setCurrentStep('restore-success')
         } else {
-          setSetupError(
-            'Could not create passkey backup. You can try again later.',
-          )
+          setSetupError(PASSKEY_SETUP_FAILED_DESCRIPTION)
           enterSetupFailed('passkey')
         }
       } catch (error) {
-        logError('Could not start passkey setup', error, {
-          component: 'CloudSyncSetupModal',
-          action: 'handleContinue',
-        })
-        setSetupError(
-          'Could not create passkey backup. You can try again later.',
-        )
-        enterSetupFailed('passkey')
+        const failure = getPasskeySetupFailure(error)
+        if (failure) {
+          setSetupError(failure.description)
+          enterSetupFailed('passkey', failure.title)
+        } else {
+          logError('Could not start passkey setup', error, {
+            component: 'CloudSyncSetupModal',
+            action: 'handleContinue',
+          })
+          setSetupError(PASSKEY_SETUP_FAILED_DESCRIPTION)
+          enterSetupFailed('passkey')
+        }
       }
       return
     }
@@ -195,7 +223,9 @@ export function CloudSyncSetupModal({
   const handleGenerateKey = async () => {
     setIsProcessing(true)
     try {
-      const newKey = await encryptionService.generateKey()
+      // A key whose setup failed may already be saved, so another try keeps
+      // it rather than leaving the user with a saved key that opens nothing.
+      const newKey = generatedKey ?? (await encryptionService.generateKey())
       const keySetupMode = await determineGeneratedKeySetupMode({
         manualRecoveryNeeded,
       })
@@ -286,7 +316,7 @@ export function CloudSyncSetupModal({
         component: 'CloudSyncSetupModal',
         action: 'handleRestoreKey',
       })
-      setSetupError('The encryption key you entered is invalid')
+      setSetupError(describeCloudKeySetupFailure('setup_failed').description)
       enterSetupFailed()
     } finally {
       setIsProcessing(false)
@@ -457,7 +487,11 @@ ${generatedKey.replace('key_', '')}
 
   const renderIntroStep = () => (
     <div className="flex h-full flex-col gap-6">
-      <TfCloud className={ILLUSTRATION_ICON_CLASS_NAME} />
+      <TfCloudFaceAnimated
+        animation="appear"
+        className={ILLUSTRATION_ICON_CLASS_NAME}
+        aria-hidden="true"
+      />
 
       <div className="space-y-3">
         <ModalTitle
@@ -475,7 +509,11 @@ ${generatedKey.replace('key_', '')}
       <div className="flex flex-1 items-center justify-center">
         <div className="grid w-full max-w-xs grid-cols-1 gap-8">
           <Card dashedLines texture className="relative z-10 space-y-1 p-4">
-            <TfLock className="mx-auto h-5 w-5 text-content-secondary" />
+            <TfLockLockedAnimated
+              animation="appear"
+              className="mx-auto h-5 w-5 text-content-secondary"
+              aria-hidden="true"
+            />
             <p className="text-balance text-center text-sm font-medium text-content-primary">
               End-to-End Encrypted
             </p>
@@ -485,7 +523,10 @@ ${generatedKey.replace('key_', '')}
           </Card>
 
           <Card dashedLines texture className="relative z-10 space-y-1 p-4">
-            <TfKey className="mx-auto h-5 w-5 text-content-secondary" />
+            <TfKey
+              className="mx-auto h-5 w-5 text-content-secondary"
+              aria-hidden="true"
+            />
             <p className="text-balance text-center text-sm font-medium text-content-primary">
               You Control Your Key
             </p>
@@ -525,7 +566,7 @@ ${generatedKey.replace('key_', '')}
 
   const renderGenerateOrRestoreStep = () => (
     <div className="flex h-full flex-col gap-5">
-      <TfKey className={ILLUSTRATION_ICON_CLASS_NAME} />
+      <TfKey className={ILLUSTRATION_ICON_CLASS_NAME} aria-hidden="true" />
 
       <div className="space-y-2">
         <ModalTitle
@@ -589,7 +630,11 @@ ${generatedKey.replace('key_', '')}
 
   const renderKeyDisplayStep = () => (
     <div className="flex h-full flex-col gap-8">
-      <TfShieldCheck className={ILLUSTRATION_ICON_CLASS_NAME} />
+      <TfShieldCheckAnimated
+        animation="appear"
+        className={ILLUSTRATION_ICON_CLASS_NAME}
+        aria-hidden="true"
+      />
 
       <div className="space-y-3">
         <ModalTitle
@@ -627,7 +672,7 @@ ${generatedKey.replace('key_', '')}
               className="w-full min-w-[5rem]"
               title="Download as PEM file"
             >
-              <ArrowDownTrayIcon className="h-4 w-4" />
+              <TfDownload className="h-4 w-4" />
               Download
             </Button>
             <Button
@@ -637,19 +682,19 @@ ${generatedKey.replace('key_', '')}
               onClick={handleCopyKey}
               className={`w-full min-w-[5rem] ${
                 isCopied
-                  ? 'border-emerald-500 bg-emerald-500 text-white hover:border-emerald-600 hover:bg-emerald-600'
+                  ? 'border-tinfoil-oak bg-tinfoil-oak text-brand-dark hover:border-tinfoil-oak-hover hover:bg-tinfoil-oak-hover'
                   : ''
               }`}
               title="Copy to clipboard"
             >
               {isCopied ? (
                 <>
-                  <CheckIcon className="h-4 w-4" />
+                  <TfBoxCheckmark className="h-4 w-4" aria-hidden="true" />
                   Copied
                 </>
               ) : (
                 <>
-                  <DocumentDuplicateIcon className="h-4 w-4" />
+                  <TfCopyAnimated className="h-4 w-4" aria-hidden="true" />
                   Copy
                 </>
               )}
@@ -663,16 +708,17 @@ ${generatedKey.replace('key_', '')}
         size="landing"
         chevron
         onClick={handleComplete}
+        disabled={isProcessing}
         className="mx-auto mt-auto"
       >
-        Let&apos;s go!
+        {isProcessing ? 'Setting up...' : "Let's go!"}
       </Button>
     </div>
   )
 
   const renderRestoreKeyStep = () => (
     <div className="flex h-full flex-col gap-8">
-      <TfRefresh className={ILLUSTRATION_ICON_CLASS_NAME} />
+      <TfRefresh className={ILLUSTRATION_ICON_CLASS_NAME} aria-hidden="true" />
 
       <div className="space-y-3">
         <ModalTitle
@@ -768,7 +814,11 @@ ${generatedKey.replace('key_', '')}
 
   const renderRestoreSuccessStep = () => (
     <div className="flex h-full flex-col gap-8">
-      <TfShieldCheck className={ILLUSTRATION_ICON_CLASS_NAME} />
+      <TfShieldCheckAnimated
+        animation="appear"
+        className={ILLUSTRATION_ICON_CLASS_NAME}
+        aria-hidden="true"
+      />
 
       <div className="space-y-3">
         <ModalTitle
@@ -798,14 +848,14 @@ ${generatedKey.replace('key_', '')}
 
   const renderSetupFailedStep = () => (
     <div className="flex h-full flex-col gap-8">
-      <TfTinSad className={ILLUSTRATION_ICON_CLASS_NAME} />
+      <TfTinSad className={ILLUSTRATION_ICON_CLASS_NAME} aria-hidden="true" />
 
       <div className="space-y-3">
         <ModalTitle
           as="h2"
           className="text-balance text-center text-xl font-bold leading-7"
         >
-          Setup Failed
+          {setupErrorTitle}
         </ModalTitle>
 
         <p className="text-balance text-center text-sm text-content-secondary">
@@ -882,9 +932,10 @@ ${generatedKey.replace('key_', '')}
         enterSetupFailed()
       }
     } catch (error) {
-      if (error instanceof PrfNotSupportedError) {
-        setSetupError(error.message)
-        enterSetupFailed()
+      const failure = getPasskeySetupFailure(error)
+      if (failure) {
+        setSetupError(failure.description)
+        enterSetupFailed('manual', failure.title)
       } else {
         logError('Start fresh failed', error, {
           component: 'CloudSyncSetupModal',
@@ -902,7 +953,11 @@ ${generatedKey.replace('key_', '')}
 
   const renderPasskeyRecoveryStep = () => (
     <div className="flex h-full flex-col gap-8">
-      <TfLock className={ILLUSTRATION_ICON_CLASS_NAME} />
+      <TfLockLockedAnimated
+        animation="appear"
+        className={ILLUSTRATION_ICON_CLASS_NAME}
+        aria-hidden="true"
+      />
 
       <div className="space-y-3">
         <ModalTitle
@@ -935,9 +990,9 @@ ${generatedKey.replace('key_', '')}
           chevron
           onClick={handlePasskeyRecovery}
           disabled={isRecovering}
-          className="min-w-[11rem]"
+          className="min-w-[11rem] border-brand-accent-dark-darker bg-brand-accent-dark-darker text-white hover:border-brand-accent-dark hover:bg-brand-accent-dark"
         >
-          <TfFingerprint className="h-4 w-4" />
+          <TfFingerprint className="h-4 w-4" aria-hidden="true" />
           {isRecovering ? 'Authenticating...' : 'Unlock with Passkey'}
         </Button>
 
@@ -959,7 +1014,7 @@ ${generatedKey.replace('key_', '')}
             disabled={isRecovering || isStartingFresh}
             className="w-full"
           >
-            <TfKey className="h-4 w-4" />
+            <TfKey className="h-4 w-4" aria-hidden="true" />
             Enter Key Manually
           </Button>
 
@@ -975,7 +1030,7 @@ ${generatedKey.replace('key_', '')}
               disabled={isRecovering || isStartingFresh}
               className="w-full"
             >
-              <TfRefresh className="h-4 w-4" />
+              <TfRefresh className="h-4 w-4" aria-hidden="true" />
               Start Fresh
             </Button>
           )}
@@ -1019,7 +1074,7 @@ ${generatedKey.replace('key_', '')}
 
   const renderConfirmStartFreshStep = () => (
     <div className="flex h-full flex-col gap-8">
-      <TfTinSad className={ILLUSTRATION_ICON_CLASS_NAME} />
+      <TfTinSad className={ILLUSTRATION_ICON_CLASS_NAME} aria-hidden="true" />
 
       <div className="space-y-3">
         <ModalTitle

@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { PiChatCircleText, PiQuotes } from 'react-icons/pi'
+import { TfQuote } from '@tinfoilsh/tinfoil-icons'
+import { TfChat2Animated } from '@tinfoilsh/tinfoil-icons/animated'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
+import { ReadAloudButton } from './renderers/components/ReadAloudButton'
 
 type PopoverPosition = {
   top: number
@@ -7,6 +15,7 @@ type PopoverPosition = {
 }
 
 type QuoteSelectionPopoverProps = {
+  enabled?: boolean
   containerRef: React.RefObject<HTMLElement | null>
   onQuote: (text: string) => void
   onAsk?: (text: string) => void
@@ -17,8 +26,10 @@ const MIN_SELECTION_LENGTH = 2
 
 // Vertical offset (in pixels) above the selection for the popover.
 const POPOVER_VERTICAL_OFFSET = 40
+const POPOVER_VIEWPORT_PADDING = 8
 
 export function QuoteSelectionPopover({
+  enabled = true,
   containerRef,
   onQuote,
   onAsk,
@@ -66,6 +77,25 @@ export function QuoteSelectionPopover({
       return
     }
 
+    const getMessageElement = (node: Node) => {
+      const element =
+        node.nodeType === Node.ELEMENT_NODE
+          ? (node as Element)
+          : node.parentElement
+      return (
+        element?.closest(
+          '[data-message-role="user"], [data-message-role="assistant"]',
+        ) ?? null
+      )
+    }
+    const startMessage = getMessageElement(range.startContainer)
+    const endMessage = getMessageElement(range.endContainer)
+
+    if (!startMessage || startMessage !== endMessage) {
+      hidePopover()
+      return
+    }
+
     const text = selection.toString().trim()
     if (text.length < MIN_SELECTION_LENGTH) {
       hidePopover()
@@ -86,16 +116,30 @@ export function QuoteSelectionPopover({
   }, [containerRef, hidePopover])
 
   useEffect(() => {
+    if (!enabled) {
+      hidePopover()
+      return
+    }
+    let selectionFrame: number | null = null
+    const scheduleUpdate = () => {
+      if (selectionFrame !== null) cancelAnimationFrame(selectionFrame)
+      selectionFrame = requestAnimationFrame(() => {
+        selectionFrame = null
+        updateFromSelection()
+      })
+    }
     const handleSelectionChange = () => {
       // Defer to allow the selection to fully settle (important on mobile).
-      requestAnimationFrame(updateFromSelection)
+      scheduleUpdate()
     }
 
     const handleMouseUp = () => {
-      requestAnimationFrame(updateFromSelection)
+      scheduleUpdate()
     }
 
     const handleScrollOrResize = () => {
+      if (selectionFrame !== null) cancelAnimationFrame(selectionFrame)
+      selectionFrame = null
       hidePopover()
     }
 
@@ -105,12 +149,28 @@ export function QuoteSelectionPopover({
     window.addEventListener('resize', handleScrollOrResize)
 
     return () => {
+      if (selectionFrame !== null) cancelAnimationFrame(selectionFrame)
       document.removeEventListener('selectionchange', handleSelectionChange)
       document.removeEventListener('mouseup', handleMouseUp)
       window.removeEventListener('scroll', handleScrollOrResize, true)
       window.removeEventListener('resize', handleScrollOrResize)
     }
-  }, [updateFromSelection, hidePopover])
+  }, [enabled, updateFromSelection, hidePopover])
+
+  useLayoutEffect(() => {
+    if (!position || !popoverRef.current) return
+    const halfWidth = popoverRef.current.getBoundingClientRect().width / 2
+    const left = Math.max(
+      halfWidth + POPOVER_VIEWPORT_PADDING,
+      Math.min(
+        position.left,
+        window.innerWidth - halfWidth - POPOVER_VIEWPORT_PADDING,
+      ),
+    )
+    const top = Math.max(POPOVER_VIEWPORT_PADDING, position.top)
+    if (left !== position.left || top !== position.top)
+      setPosition({ left, top })
+  }, [position, onAsk])
 
   const handleQuoteClick = useCallback(
     (e: React.MouseEvent) => {
@@ -136,7 +196,7 @@ export function QuoteSelectionPopover({
     [selectedText, onAsk, hidePopover],
   )
 
-  if (!position) return null
+  if (!enabled || !position) return null
 
   return (
     <div
@@ -161,7 +221,7 @@ export function QuoteSelectionPopover({
         onClick={handleQuoteClick}
         className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-content-primary transition-colors hover:bg-surface-chat-background"
       >
-        <PiQuotes className="h-4 w-4" />
+        <TfQuote className="h-4 w-4" aria-hidden="true" />
         <span>Quote</span>
       </button>
       {onAsk && (
@@ -170,10 +230,11 @@ export function QuoteSelectionPopover({
           onClick={handleAskClick}
           className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-content-primary transition-colors hover:bg-surface-chat-background"
         >
-          <PiChatCircleText className="h-4 w-4" />
+          <TfChat2Animated className="h-4 w-4" aria-hidden="true" />
           <span>Ask</span>
         </button>
       )}
+      <ReadAloudButton content={selectedText} variant="menu" />
     </div>
   )
 }

@@ -1,0 +1,1020 @@
+import type { HarnessClient } from '@tinfoil/chat-client/client'
+import type { HarnessRoute } from '@tinfoil/chat-client/protocol'
+import { initialChat } from '@tinfoil/chat-client/reducer'
+import type {
+  BrowserToolRequest,
+  Frame,
+  Session,
+  ThreadMessage,
+  Turn,
+} from '@tinfoil/chat-client/types'
+import 'fake-indexeddb/auto'
+import { afterEach, expect, test, vi } from 'vitest'
+import { client, signIn, testSession } from '../../../tests/harness-fixture'
+import { storedThread } from '../../../tests/services/harness/thread-fixture'
+import { BrowserError, outcomeUnknown } from '../src/browser/errors'
+import { TaskController } from '../src/controller'
+import type { View } from '../src/messages'
+import { TaskStore } from '../src/storage'
+
+const MODEL = 'gpt-oss-120b'
+const session: Session = {
+  ...testSession,
+  user: { id: 'alice', anonymous: false },
+  features: { ...testSession.features, browserTools: true },
+  models: [{ ...testSession.models[1], id: MODEL }],
+}
+const close: (() => Promise<void>)[] = []
+afterEach(async () => {
+  for (const finish of close.splice(0)) await finish()
+})
+
+function setup(offered: Session = session) {
+  signIn({ userId: 'alice', session: offered })
+  const store = new TaskStore(crypto.randomUUID())
+  const views: View[] = []
+  const observers = new Set<(view: View) => void>()
+  let actions = 0
+  let reviewActions: boolean | Error = false
+  const browser = {
+    execute: async () => ({ text: `Saved ${++actions}` }),
+    describe: async () => 'Click Save on the selected tab',
+    dispose: async () => {},
+  }
+  const fake = Object.assign(client, { dispose: vi.fn() })
+  const controller = new TaskController(
+    fake as unknown as HarnessClient,
+    'alice',
+    store,
+    (view) => {
+      views.push(structuredClone(view))
+      for (const observe of observers) observe(view)
+    },
+    async () => {
+      if (reviewActions instanceof Error) throw reviewActions
+      return reviewActions
+    },
+    () => browser,
+  )
+  const until = (test: (view: View) => boolean) =>
+    new Promise<View>((resolve) => {
+      const current = views.at(-1)
+      if (current && test(current)) {
+        resolve(current)
+        return
+      }
+      const observe = (view: View) => {
+        if (test(view)) {
+          observers.delete(observe)
+          resolve(view)
+        }
+      }
+      observers.add(observe)
+    })
+  close.push(async () => {
+    await controller.dispose()
+    await store.close()
+  })
+  return {
+    store,
+    controller,
+    until,
+    browser,
+    actions: () => actions,
+    setReviewActions: (value: boolean | Error) => {
+      reviewActions = value
+    },
+  }
+}
+
+function answerPosts(
+  routes: Partial<Record<HarnessRoute, (input: unknown) => unknown>>,
+) {
+  const fallback = client.post.getMockImplementation()!
+  client.post.mockImplementation(
+    async (path: HarnessRoute, input: unknown, ...rest: unknown[]) => {
+      const answer = routes[path]
+      return answer ? answer(input) : fallback(path, input, ...rest)
+    },
+  )
+}
+
+function started(turn: Turn): Frame {
+  return {
+    id: 0,
+    event: {
+      type: 'RUN_STARTED',
+      threadId: turn.threadId,
+      runId: 'run',
+      instance: 'instance',
+    },
+  }
+}
+function ended(turn: Turn, cancelled = false): Frame {
+  const thread = storedThread(turn.threadId, {
+    recordVersion: 2,
+    title: 'Browser task',
+    model: MODEL,
+    messages: [
+      {
+        id: 'question',
+        role: 'user',
+        content: turn.content!,
+        createdAt: '2026-11-12T00:00:00Z',
+      },
+    ],
+  })
+  return {
+    id: 3,
+    event: {
+      type: 'RUN_FINISHED',
+      threadId: turn.threadId,
+      runId: 'run',
+      metadata: { thread: { ...thread, recordVersion: 2 }, cancelled },
+    },
+  }
+}
+// Scripts a run that asks for one browser action and is stopped by it: its
+// stream fails if it is read past the request, and its cancellation is
+// answered and followed to the run's end. Holds the turn the run began with.
+function stoppedByRequest(
+  reason: string,
+  prepare: (request: BrowserToolRequest) => void = () => {},
+) {
+  const run: { turn?: Turn } = {}
+  client.events.mockImplementation(async function* (path: string, input: Turn) {
+    if (path === '/v1/threads/follow') {
+      yield ended(run.turn!, true)
+      return
+    }
+    run.turn = input
+    yield started(input)
+    const frame = browserRequest(input)
+    prepare(frame.event as BrowserToolRequest)
+    yield frame
+    throw new Error(reason)
+  })
+  answerPosts({
+    '/v1/threads/cancel': () => ({ cancelled: true }),
+  })
+  return run
+}
+function browserRequest(turn: Turn, executionId = 'execution'): Frame {
+  const event: BrowserToolRequest = {
+    type: 'BROWSER_TOOL_REQUEST',
+    executorId: turn.browser!.executorId,
+    executionId,
+    toolCallId: 'click',
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    operation: { action: 'click', tabId: 1, ref: 'ref' },
+  }
+  return { id: 1, event }
+}
+const send = {
+  kind: 'send' as const,
+  content: 'Save the form',
+  model: MODEL,
+  effort: 'low' as const,
+}
+// An image as the chat service converts it for a message, with the copy
+// models read.
+const image = (id: string) => ({
+  id,
+  kind: 'image' as const,
+  fileName: `${id}.png`,
+  mimeType: 'image/png',
+  thumbnail: `thumbnail of ${id}`,
+  base64: `bytes of ${id}`,
+})
+// A run that ends with the chat's earlier messages and the turn's message,
+// as the chat service returns them: their images without their bytes.
+function endedWithImages(turn: Turn, earlier: ThreadMessage[]): Frame {
+  const messages: ThreadMessage[] = [
+    ...earlier,
+    {
+      id: turn.clientRequestId,
+      role: 'user',
+      content: turn.content!,
+      createdAt: '2026-11-12T00:00:00Z',
+      ...(turn.attachments
+        ? {
+            attachments: turn.attachments.map((attachment) => ({
+              ...attachment,
+              kind: 'image',
+              fileName: attachment.fileName!,
+              mimeType: attachment.mimeType!,
+            })),
+          }
+        : {}),
+    },
+  ]
+  const thread = storedThread(turn.threadId, {
+    recordVersion: 2,
+    model: MODEL,
+    messages: messages.map(({ attachments, ...message }) =>
+      attachments
+        ? {
+            ...message,
+            attachments: attachments.map(
+              ({ base64: _base64, ...attachment }) => attachment,
+            ),
+          }
+        : message,
+    ),
+  })
+  return {
+    id: 3,
+    event: {
+      type: 'RUN_FINISHED',
+      threadId: turn.threadId,
+      runId: 'run',
+      metadata: { thread: { ...thread, recordVersion: 2 } },
+    },
+  }
+}
+// Scripts runs that each hold their reply until the test finishes it, as a
+// stream does until its run ends, or until the controller stops it. A stopped
+// run is followed to its cancelled end.
+function heldRuns() {
+  const turns: Turn[] = []
+  const finishes: (() => void)[] = []
+  client.events.mockImplementation(async function* (
+    path: string,
+    input: Turn,
+    signal: AbortSignal,
+  ) {
+    if (path === '/v1/threads/follow') {
+      yield ended(turns.at(-1)!, true)
+      return
+    }
+    turns.push(input)
+    yield started(input)
+    const finished = Promise.withResolvers<void>()
+    finishes.push(finished.resolve)
+    signal.throwIfAborted()
+    signal.addEventListener('abort', () => finished.reject(signal.reason), {
+      once: true,
+    })
+    await finished.promise
+    yield ended(input)
+  })
+  answerPosts({
+    '/v1/threads/cancel': () => ({}),
+  })
+  return {
+    turns,
+    finish: (index: number) => finishes[index](),
+    cancels: () =>
+      client.post.mock.calls.filter(([path]) => path === '/v1/threads/cancel'),
+  }
+}
+
+test('local chats return the saved harness record intact on the next turn', async () => {
+  const { controller, until, store } = setup()
+  const sent: Turn[] = []
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    sent.push(turn)
+    yield started(turn)
+    yield ended(turn)
+  })
+  await controller.initialize()
+  await controller.command(send)
+  const first = await until((view) => view.task?.phase === 'completed')
+  const record = (await store.get('alice', first.task!.id))!.thread
+  expect(record?.messages).toEqual([
+    {
+      id: 'question',
+      role: 'user',
+      content: 'Save the form',
+      createdAt: '2026-11-12T00:00:00Z',
+    },
+  ])
+  await controller.command({ ...send, content: 'Now explain it' })
+  await until((view) => sent.length === 2 && view.task?.phase === 'completed')
+  expect(sent[1]).toMatchObject({
+    local: true,
+    thread: record,
+    content: 'Now explain it',
+    options: { model: MODEL },
+  })
+  expect(client.post.mock.calls.map(([path]) => path)).toEqual(['/v1/session'])
+})
+
+test('a message shows in its chat as soon as it is sent, until the chat the service returns takes its place', async () => {
+  const { controller, until } = setup()
+  let answer!: () => void
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve
+  })
+  let sent: Turn | undefined
+  const stored = {
+    id: 'question',
+    role: 'user' as const,
+    content: 'Save the form',
+    createdAt: '2026-11-12T00:00:00Z',
+  }
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    sent = turn
+    // The service has said nothing of the turn yet.
+    await answered
+    yield started(turn)
+    yield {
+      id: 1,
+      event: { type: 'MESSAGES_SNAPSHOT', messages: [stored], hasOlder: false },
+    } satisfies Frame
+    yield ended(turn)
+  })
+  await controller.initialize()
+  await controller.command(send)
+  const waiting = await until((view) => view.task?.phase === 'running')
+  await vi.waitFor(() => expect(sent).toBeDefined())
+  expect(waiting.task?.state.messages).toEqual([
+    {
+      id: sent!.clientRequestId,
+      role: 'user',
+      content: 'Save the form',
+      createdAt: expect.any(String),
+    },
+  ])
+
+  answer()
+  const done = await until((view) => view.task?.phase === 'completed')
+  expect(done.task?.state.messages).toEqual([stored])
+})
+
+test.each(['stop', 'dispose'] as const)(
+  '%s during the first save leaves the message visibly interrupted without sending it',
+  async (action) => {
+    const { controller, store } = setup()
+    await controller.initialize()
+    const saved = Promise.withResolvers<string>()
+    const release = Promise.withResolvers<void>()
+    const put = store.put.bind(store)
+    vi.spyOn(store, 'put').mockImplementationOnce(async (task) => {
+      await put(task)
+      saved.resolve(task.id)
+      await release.promise
+    })
+    client.events.mockImplementation(async function* (
+      _path: string,
+      turn: Turn,
+    ) {
+      yield started(turn)
+      yield ended(turn)
+    })
+    const sending = controller.command(send).catch((cause) => cause)
+    const id = await saved.promise
+    const before = await store.get('alice', id)
+    expect(before?.state.messages).toEqual([
+      {
+        id: expect.any(String),
+        role: 'user',
+        content: send.content,
+        createdAt: expect.any(String),
+      },
+    ])
+
+    const stopped = controller[action]()
+    release.resolve()
+    await Promise.all([sending, stopped])
+
+    expect(client.events).not.toHaveBeenCalled()
+    const after = await store.get('alice', id)
+    expect(after?.state.messages).toEqual(before?.state.messages)
+    expect(after?.phase).toBe('interrupted')
+    expect(after?.error).toBe('Task stopped. Check the page before continuing.')
+  },
+)
+
+test('a task stored in a phase it cannot rest in opens as interrupted', async () => {
+  const { controller, until, store } = setup()
+  const stored = {
+    id: 'task',
+    owner: 'alice',
+    title: 'Left paused',
+    updatedAt: 1,
+    state: initialChat(),
+    lastPrompt: 'Save the form',
+    model: MODEL,
+    effort: 'low' as const,
+  }
+  // A phase an earlier build stored, which this one no longer has.
+  await store.put({ ...stored, phase: 'paused' as never })
+  await controller.initialize(undefined, 'task')
+  const view = await until((view) => !!view.session)
+  expect(view.task).toMatchObject({ id: 'task', phase: 'interrupted' })
+  expect(view.task?.error).toContain('This task was interrupted')
+  expect((await store.get('alice', 'task'))?.phase).toBe('interrupted')
+})
+
+test('a panel opens on a new chat, and one that lost its connection goes on in the chat it showed', async () => {
+  const { controller, until, store } = setup()
+  const stored = {
+    owner: 'alice',
+    state: initialChat(),
+    phase: 'completed' as const,
+    lastPrompt: 'Save the form',
+    model: MODEL,
+    effort: 'low' as const,
+  }
+  await store.put({ ...stored, id: 'older', title: 'Older', updatedAt: 1 })
+  await store.put({ ...stored, id: 'latest', title: 'Latest', updatedAt: 2 })
+  await controller.initialize()
+  const opened = await until((view) => !!view.session)
+  expect(opened.task).toBeUndefined()
+  expect(opened.tasks.map((task) => task.id)).toEqual(['latest', 'older'])
+
+  // The chat it was showing need not be the one last written to.
+  const again = setup()
+  await again.store.put({
+    ...stored,
+    id: 'older',
+    title: 'Older',
+    updatedAt: 1,
+  })
+  await again.store.put({
+    ...stored,
+    id: 'latest',
+    title: 'Latest',
+    updatedAt: 2,
+  })
+  await again.controller.initialize(undefined, 'older')
+  const resumed = await again.until((view) => !!view.session)
+  expect(resumed.task).toMatchObject({ id: 'older', title: 'Older' })
+})
+
+test('every turn offers the browser to the model and answers what it asks of it', async () => {
+  const { controller, until, browser } = setup()
+  browser.execute = async () => ({ text: 'Article read' })
+  let sent!: Turn
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    sent = turn
+    yield started(turn)
+    yield browserRequest(turn)
+    yield ended(turn)
+  })
+  answerPosts({
+    '/v1/threads/browser/result': () => ({ accepted: true }),
+  })
+  await controller.initialize()
+  await controller.command(send)
+  await until((view) => view.task?.phase === 'completed')
+  expect(sent.browser?.executorId).toMatch(/^[0-9a-f-]{36}$/)
+  expect(sent.browser?.token).toMatch(/^[0-9a-f]{64}$/)
+  expect(
+    client.post.mock.calls
+      .filter(([path]) => path === '/v1/threads/browser/result')
+      .map(([, input]) => input),
+  ).toEqual([
+    {
+      threadId: sent.threadId,
+      runId: 'run',
+      ...sent.browser,
+      executionId: 'execution',
+      result: { text: 'Article read' },
+    },
+  ])
+})
+
+test('the picture an action takes of the page is kept with its chat, under the call it answered', async () => {
+  const { controller, until, browser, store } = setup()
+  const picture = btoa('the page as the task saw it')
+  const answers: { text: string; image?: string }[] = [
+    { text: 'Viewport', image: picture },
+    { text: 'Saved' },
+  ]
+  browser.execute = async () => answers.shift()!
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    yield started(turn)
+    const look = browserRequest(turn, 'look')
+    yield { ...look, event: { ...look.event, toolCallId: 'look' } }
+    yield browserRequest(turn, 'save')
+    yield ended(turn)
+  })
+  // What this device had kept of the chat when each result reached the
+  // service.
+  const keptAtResult: (string | undefined)[] = []
+  answerPosts({
+    '/v1/threads/browser/result': async (input) => {
+      const { threadId } = input as { threadId: string }
+      keptAtResult.push(await store.capture('alice', threadId, 'look'))
+      return { accepted: true }
+    },
+  })
+  await controller.initialize()
+  await controller.command(send)
+  const done = await until((view) => view.task?.phase === 'completed')
+  const id = done.task!.id
+  expect(done.task?.captures).toEqual(['look'])
+  expect(keptAtResult).toEqual([picture, picture])
+  expect(await store.capture('alice', id, 'look')).toBe(picture)
+  expect(await store.capture('alice', id, 'click')).toBeUndefined()
+  expect((await store.get('alice', id))?.captures).toEqual(['look'])
+  // The service is still answered with the picture.
+  expect(
+    client.post.mock.calls
+      .filter(([path]) => path === '/v1/threads/browser/result')
+      .map(([, input]) => (input as { result: unknown }).result),
+  ).toEqual([{ text: 'Viewport', image: picture }, { text: 'Saved' }])
+
+  await controller.command({ kind: 'delete', id })
+  expect(await store.capture('alice', id, 'look')).toBeUndefined()
+})
+
+test('a picture that cannot be kept does not stop the task that took it', async () => {
+  const { controller, until, browser, store } = setup()
+  const picture = btoa('the page as the task saw it')
+  browser.execute = async () => ({ text: 'Viewport', image: picture })
+  const keep = vi
+    .spyOn(store, 'putCapture')
+    .mockRejectedValue(new DOMException('No room', 'QuotaExceededError'))
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    yield started(turn)
+    yield browserRequest(turn)
+    yield ended(turn)
+  })
+  answerPosts({
+    '/v1/threads/browser/result': () => ({ accepted: true }),
+  })
+  await controller.initialize()
+  await controller.command(send)
+  const done = await until((view) => view.task?.phase === 'completed')
+  expect(keep).toHaveBeenCalledTimes(1)
+  expect(done.task?.error).toBeUndefined()
+  expect(done.task?.captures).toEqual([])
+  expect(
+    client.post.mock.calls
+      .filter(([path]) => path === '/v1/threads/browser/result')
+      .map(([, input]) => (input as { result: unknown }).result),
+  ).toEqual([{ text: 'Viewport', image: picture }])
+})
+
+test('reconnecting after a lost browser-result acknowledgment does not click twice', async () => {
+  const { controller, until, actions, store } = setup()
+  let turn!: Turn
+  client.events.mockImplementation(async function* (path: string, input: Turn) {
+    if (path === '/v1/threads/turn') {
+      turn = input
+      yield started(turn)
+    }
+    yield browserRequest(turn)
+    yield ended(turn)
+  })
+  let replies = 0
+  answerPosts({
+    '/v1/threads/browser/result': () => {
+      if (++replies === 1) throw new TypeError('Lost response')
+      return { accepted: true }
+    },
+  })
+  await controller.initialize()
+  await controller.command(send)
+  const final = await until((view) => view.task?.phase === 'completed')
+  expect(actions()).toBe(1)
+  const results = client.post.mock.calls
+    .filter(([path]) => path === '/v1/threads/browser/result')
+    .map(([, body]) => body)
+  expect(results).toHaveLength(2)
+  expect(results[0]).toEqual(results[1])
+  expect(results[0]).toMatchObject({
+    executionId: 'execution',
+    result: { text: 'Saved 1' },
+  })
+  expect(final.task?.error).toBeUndefined()
+  expect((await store.get('alice', final.task!.id))?.thread?.title).toBe(
+    'Browser task',
+  )
+})
+
+test('actions run unreviewed until review is turned on, and a waiting action stays until it is decided', async () => {
+  const { controller, until, actions, setReviewActions } = setup()
+  let reachSecond!: () => void
+  const beforeSecond = new Promise<void>((resolve) => {
+    reachSecond = resolve
+  })
+  let turnOn!: () => void
+  const reviewOn = new Promise<void>((resolve) => {
+    turnOn = resolve
+  })
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    yield started(turn)
+    yield browserRequest(turn, 'first')
+    reachSecond()
+    await reviewOn
+    yield browserRequest(turn, 'second')
+    yield browserRequest(turn, 'third')
+    yield ended(turn)
+  })
+  answerPosts({
+    '/v1/threads/browser/result': () => ({ accepted: true }),
+  })
+  await controller.initialize()
+  await controller.command(send)
+  await beforeSecond
+  expect(actions()).toBe(1)
+
+  setReviewActions(true)
+  turnOn()
+  const review = await until((view) => !!view.pending)
+  expect(review.pending?.executionId).toBe('second')
+  expect(review.task?.phase).toBe('review')
+  expect(actions()).toBe(1)
+
+  setReviewActions(false)
+  expect(actions()).toBe(1)
+  await controller.command({
+    kind: 'review',
+    executionId: 'second',
+    allow: true,
+  })
+  const done = await until((view) => view.task?.phase === 'completed')
+  expect(done.pending).toBeUndefined()
+  expect(actions()).toBe(3)
+  expect(
+    client.post.mock.calls
+      .filter(([path]) => path === '/v1/threads/browser/result')
+      .map(([, input]) => (input as { executionId: string }).executionId),
+  ).toEqual(['first', 'second', 'third'])
+})
+
+test('a review setting that cannot be read stops the task before it acts', async () => {
+  const { controller, until, actions, setReviewActions } = setup()
+  setReviewActions(new Error('Storage unavailable'))
+  const run = stoppedByRequest('An unreadable setting must end the stream')
+  await controller.initialize()
+  await controller.command(send)
+  const final = await until((view) => view.task?.phase === 'interrupted')
+  expect(final.task?.error).toContain('review setting could not be read')
+  expect(final.pending).toBeUndefined()
+  expect(actions()).toBe(0)
+  expect(
+    client.post.mock.calls.filter(
+      ([path]) => path === '/v1/threads/browser/result',
+    ),
+  ).toEqual([])
+})
+
+test('a turn on Auto works at a level the session offers, its default when none is chosen', async () => {
+  const { controller, until } = setup({
+    ...session,
+    models: [testSession.models[0], ...session.models],
+  })
+  const sent: Turn[] = []
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    sent.push(turn)
+    yield started(turn)
+    yield ended(turn)
+  })
+  const settled = (count: number) =>
+    until((view) => sent.length === count && view.task?.phase === 'completed')
+  await controller.initialize()
+  await expect(
+    controller.command({ ...send, model: 'auto', autoIntelligence: 'turbo' }),
+  ).rejects.toThrow('Select an available intelligence level.')
+  expect(sent).toEqual([])
+
+  await controller.command({ ...send, model: 'auto' })
+  await settled(1)
+  expect(sent[0].options).toMatchObject({
+    model: 'auto',
+    autoIntelligence: testSession.auto.default,
+  })
+  await controller.command({ ...send, model: 'auto', autoIntelligence: 'low' })
+  await settled(2)
+  expect(sent[1].options?.autoIntelligence).toBe('low')
+  // A model chosen by name works at no level of Auto's.
+  await controller.command({ ...send, autoIntelligence: 'low' })
+  await settled(3)
+  expect(sent[2].options).not.toHaveProperty('autoIntelligence')
+})
+
+test('stopping during review prevents execution and collects the canceled thread', async () => {
+  const { controller, until, actions, store, setReviewActions } = setup()
+  setReviewActions(true)
+  const run = stoppedByRequest('Review should have stopped this stream')
+  await controller.initialize()
+  await controller.command(send)
+  const review = await until((view) => !!view.pending)
+  expect(review.pending?.preview).toBe('Click Save on the selected tab')
+  await controller.command({ kind: 'stop' })
+  expect(actions()).toBe(0)
+  const summary = (await store.list('alice'))[0]
+  const saved = (await store.get('alice', summary.id))!
+  expect(saved.phase).toBe('interrupted')
+  expect(saved.receipt).toBeUndefined()
+  expect(saved.thread?.messages[0].content).toBe('Save the form')
+})
+
+test('an expired browser operation is canceled before dispatch', async () => {
+  const { controller, until, actions } = setup()
+  const run = stoppedByRequest(
+    'An expired operation must end the stream',
+    (request) => {
+      request.expiresAt = '2020-01-01T00:00:00Z'
+    },
+  )
+  await controller.initialize()
+  await controller.command(send)
+  await until((view) => view.task?.phase === 'interrupted' && !view.pending)
+  expect(actions()).toBe(0)
+  expect(
+    client.post.mock.calls
+      .filter(([path]) => path === '/v1/threads/cancel')
+      .map(([, input]) => input),
+  ).toEqual([{ threadId: run.turn?.threadId, runId: 'run' }])
+  expect(
+    client.post.mock.calls.some(
+      ([path]) => path === '/v1/threads/browser/result',
+    ),
+  ).toBe(false)
+})
+
+test('resuming repeatedly preserves the original task instead of nesting instructions', async () => {
+  const { controller, until, store } = setup()
+  const sent: Turn[] = []
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    sent.push(turn)
+    yield started(turn)
+    yield ended(turn, true)
+  })
+  await controller.initialize()
+  await controller.command(send)
+  await until((view) => sent.length === 1 && view.task?.phase === 'interrupted')
+  for (const count of [2, 3]) {
+    await controller.command({ kind: 'resume' })
+    await until(
+      (view) => sent.length === count && view.task?.phase === 'interrupted',
+    )
+  }
+  expect(sent[1].content).toBe(sent[2].content)
+  const [summary] = await store.list('alice')
+  expect((await store.get('alice', summary.id))?.lastPrompt).toBe(
+    'Save the form',
+  )
+})
+
+test('stop cancels a send queued behind initialization', async () => {
+  const { controller } = setup()
+  let ready!: () => void
+  const prior = new Promise<void>((resolve) => {
+    ready = resolve
+  })
+  const initialize = controller.initialize(prior)
+  const sendResult = controller.command(send).catch((error: unknown) => error)
+  await controller.stop()
+  ready()
+  await initialize
+  expect(await sendResult).toMatchObject({ name: 'AbortError' })
+  expect(client.events).not.toHaveBeenCalled()
+})
+
+test('a failure before an action is delivered is answered to the model, and the run goes on', async () => {
+  const { controller, until, browser } = setup()
+  let attempts = 0
+  browser.execute = async () => {
+    if (++attempts === 1)
+      throw new BrowserError('PAGE_CHANGED', 'The page navigated. Read it.')
+    return { text: 'Saved on the second try' }
+  }
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    yield started(turn)
+    yield browserRequest(turn, 'first')
+    yield browserRequest(turn, 'second')
+    yield ended(turn)
+  })
+  answerPosts({
+    '/v1/threads/browser/result': () => ({ accepted: true }),
+  })
+  await controller.initialize()
+  await controller.command(send)
+  const final = await until((view) => view.task?.phase === 'completed')
+  expect(final.task?.error).toBeUndefined()
+  expect(
+    client.post.mock.calls
+      .filter(([path]) => path === '/v1/threads/browser/result')
+      .map(([, input]) => (input as { result: { text: string } }).result),
+  ).toEqual([
+    {
+      text: JSON.stringify({
+        error: 'PAGE_CHANGED',
+        message: 'The page navigated. Read it.',
+      }),
+    },
+    { text: 'Saved on the second try' },
+  ])
+})
+
+test('an uncertain mutation stops the run instead of becoming a retryable tool result', async () => {
+  const { controller, until, browser, actions, store } = setup()
+  const execute = browser.execute
+  browser.execute = async () => {
+    await execute()
+    throw outcomeUnknown(new Error('Connection lost after click'))
+  }
+  const run = stoppedByRequest('An uncertain mutation must end the stream')
+  await controller.initialize()
+  await controller.command(send)
+  const final = await until((view) => view.task?.phase === 'interrupted')
+  expect(actions()).toBe(1)
+  expect(final.task?.error).toContain('may have completed')
+  expect((await store.get('alice', final.task!.id))?.phase).toBe('interrupted')
+  expect(
+    client.post.mock.calls.filter(
+      ([path]) => path === '/v1/threads/browser/result',
+    ),
+  ).toEqual([])
+})
+
+test('a message sent while the reply runs waits for it, and goes on from the chat the reply returns', async () => {
+  const { controller, until, store } = setup()
+  const runs = heldRuns()
+  await controller.initialize()
+  await controller.command(send)
+  await until((view) => view.task?.phase === 'running')
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(1))
+
+  await controller.command({ ...send, content: 'Now explain it' })
+  await expect(
+    controller.command({ ...send, content: 'Unsendable', model: 'missing' }),
+  ).rejects.toThrow('Select an available model.')
+  const waiting = await until((view) => !!view.task?.queue.length)
+  expect(waiting.task?.phase).toBe('running')
+  expect(waiting.task?.queue).toEqual([
+    {
+      id: expect.any(String),
+      content: 'Now explain it',
+      model: MODEL,
+      effort: 'low',
+    },
+  ])
+  expect((await store.get('alice', waiting.task!.id))?.queue).toEqual(
+    waiting.task?.queue,
+  )
+  expect(runs.turns).toHaveLength(1)
+  expect(runs.cancels()).toEqual([])
+
+  runs.finish(0)
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(2))
+  const [first, second] = runs.turns
+  expect(second).toMatchObject({
+    threadId: first.threadId,
+    content: 'Now explain it',
+    thread: {
+      messages: [expect.objectContaining({ content: 'Save the form' })],
+    },
+  })
+  const sending = await until((view) => view.task?.phase === 'running')
+  expect(sending.task?.queue).toEqual([])
+  runs.finish(1)
+  await until((view) => view.task?.phase === 'completed')
+  expect(runs.turns).toHaveLength(2)
+})
+
+test('a waiting message sent now stops the reply, and the others wait for the reply it starts', async () => {
+  const { controller, until } = setup()
+  const runs = heldRuns()
+  await controller.initialize()
+  await controller.command(send)
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(1))
+  await controller.command({ ...send, content: 'First after' })
+  await controller.command({ ...send, content: 'Second after' })
+  const waiting = await until((view) => view.task?.queue.length === 2)
+  const [later, now] = waiting.task!.queue
+
+  await controller.command({ kind: 'sendQueued', id: now.id })
+  expect(runs.cancels().map(([, input]) => input)).toEqual([
+    { threadId: runs.turns[0].threadId, runId: 'run' },
+  ])
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(2))
+  expect(runs.turns[1].content).toBe('Second after')
+  const sent = await until((view) => view.task?.phase === 'running')
+  expect(sent.task?.queue).toEqual([later])
+
+  runs.finish(1)
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(3))
+  expect(runs.turns[2].content).toBe('First after')
+  await until((view) => view.task?.queue.length === 0)
+})
+
+test('a reply that is stopped leaves the messages waiting for it, for the user to send or remove', async () => {
+  const { controller, until, store } = setup()
+  const runs = heldRuns()
+  await controller.initialize()
+  await controller.command(send)
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(1))
+  await controller.command({ ...send, content: 'Then this' })
+  await controller.command({ ...send, content: 'And this' })
+  await until((view) => view.task?.queue.length === 2)
+
+  await controller.command({ kind: 'stop' })
+  const stopped = await until((view) => view.task?.phase === 'interrupted')
+  expect(stopped.task?.queue.map(({ content }) => content)).toEqual([
+    'Then this',
+    'And this',
+  ])
+  expect(runs.turns).toHaveLength(1)
+
+  const [removed, kept] = stopped.task!.queue
+  await controller.command({ kind: 'removeQueued', id: removed.id })
+  const after = await until((view) => view.task?.queue.length === 1)
+  expect(after.task?.queue).toEqual([kept])
+  expect((await store.get('alice', after.task!.id))?.queue).toEqual([kept])
+  await expect(
+    controller.command({ kind: 'sendQueued', id: removed.id }),
+  ).rejects.toThrow('no longer waiting')
+  expect(runs.turns).toHaveLength(1)
+
+  await controller.command({ kind: 'sendQueued', id: kept.id })
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(2))
+  expect(runs.turns[1].content).toBe('And this')
+})
+
+test("a message's images reach the model with it, and go with the chat in every turn after", async () => {
+  const { controller, until, store } = setup()
+  const sent: Turn[] = []
+  let chat: ThreadMessage[] = []
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    sent.push(turn)
+    yield started(turn)
+    const end = endedWithImages(turn, chat)
+    if (end.event.type === 'RUN_FINISHED')
+      chat = end.event.metadata?.thread?.messages ?? []
+    yield end
+  })
+  await controller.initialize()
+  await controller.command({
+    ...send,
+    content: '',
+    attachments: [image('form')],
+  })
+  const first = await until((view) => view.task?.phase === 'completed')
+  const id = first.task!.id
+  expect(first.task?.title).toBe('form.png')
+  expect(sent[0]).toMatchObject({ content: '', attachments: [image('form')] })
+
+  await controller.command({ ...send, content: 'And what does it say?' })
+  await until((view) => sent.length === 2 && view.task?.phase === 'completed')
+  expect(sent[1].attachments).toBeUndefined()
+  expect(sent[1].thread?.messages?.[0]?.attachments).toEqual([image('form')])
+  // The bytes are kept apart from the chat, which is written as it streams.
+  const kept = await store.get('alice', id)
+  expect(kept?.thread?.messages[0].attachments).toEqual([
+    {
+      id: 'form',
+      kind: 'image',
+      fileName: 'form.png',
+      mimeType: 'image/png',
+      thumbnail: 'thumbnail of form',
+    },
+  ])
+  expect(JSON.stringify(kept)).not.toContain('bytes of form')
+
+  await controller.command({ kind: 'delete', id })
+  expect(await store.images('alice', id)).toEqual(new Map())
+})
+
+test("a waiting message's images wait with it, and leave with it when it is removed", async () => {
+  const { controller, until, store } = setup()
+  const runs = heldRuns()
+  await controller.initialize()
+  await controller.command(send)
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(1))
+  const id = runs.turns[0].threadId
+  await controller.command({
+    ...send,
+    content: 'Compare these',
+    attachments: [image('left'), image('right')],
+  })
+  await controller.command({
+    ...send,
+    content: 'Never mind',
+    attachments: [image('unwanted')],
+  })
+  const waiting = await until((view) => view.task?.queue.length === 2)
+  expect(JSON.stringify(waiting)).not.toContain('bytes of')
+  expect(waiting.task?.queue[0].attachments).toEqual([
+    expect.objectContaining({ id: 'left', thumbnail: 'thumbnail of left' }),
+    expect.objectContaining({ id: 'right', thumbnail: 'thumbnail of right' }),
+  ])
+
+  await controller.command({
+    kind: 'removeQueued',
+    id: waiting.task!.queue[1].id,
+  })
+  expect([...(await store.images('alice', id)).keys()].sort()).toEqual([
+    'left',
+    'right',
+  ])
+
+  runs.finish(0)
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(2))
+  expect(runs.turns[1]).toMatchObject({
+    content: 'Compare these',
+    attachments: [image('left'), image('right')],
+  })
+  const shown = await until((view) => view.task?.phase === 'running')
+  expect(shown.task?.state.messages.at(-1)?.attachments).toEqual([
+    expect.not.objectContaining({ base64: expect.anything() }),
+    expect.not.objectContaining({ base64: expect.anything() }),
+  ])
+})

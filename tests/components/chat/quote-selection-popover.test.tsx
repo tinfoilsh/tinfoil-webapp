@@ -1,0 +1,391 @@
+import { AskSidebar } from '@/components/chat/ask-sidebar'
+import { ChatMessages } from '@/components/chat/chat-messages'
+import { QuoteSelectionPopover } from '@/components/chat/quote-selection-popover'
+import { DefaultMessageRenderer } from '@/components/chat/renderers/default/DefaultMessageRenderer'
+import {
+  getRendererRegistry,
+  resetRendererRegistry,
+} from '@/components/chat/renderers/registry'
+import type { MessageRenderer } from '@/components/chat/renderers/types'
+import type { BaseModel } from '@/config/models'
+import { speechPlayer } from '@/services/speech/player'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
+import { useRef } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { client, signIn } from '../../harness-fixture'
+import { FakeAudioContext } from '../../services/speech/fixtures'
+
+const audio = vi.hoisted(() => ({ context: vi.fn() }))
+vi.mock('@/utils/audio-context', () => ({
+  getAudioContextClass: () => audio.context,
+}))
+
+const frames = new Map<number, FrameRequestCallback>()
+let nextFrame = 0
+
+const model: BaseModel = {
+  id: 'gpt-oss-120b',
+  label: 'GPT-OSS 120B',
+  shortLabel: 'GPT-OSS',
+  icon: '',
+  description: '',
+  badges: [],
+  reasoning: null,
+  deprecated: false,
+}
+
+const customRenderer: MessageRenderer = {
+  id: 'selection-test',
+  canRender: (_message, candidate) => candidate.id === model.id,
+  render: ({ message, messageIndex }) => (
+    <>
+      <section>
+        <span>{message.content}</span>
+        {messageIndex === 0 && <span>Do not read this surrounding text.</span>}
+      </section>
+      <p>Renderer footer {messageIndex}</p>
+    </>
+  ),
+}
+
+function Harness({
+  enabled,
+  onQuote = vi.fn(),
+  onAsk = vi.fn(),
+  text = 'Selected text',
+  messageRole = 'assistant',
+}: {
+  enabled: boolean
+  onQuote?: (text: string) => void
+  onAsk?: (text: string) => void
+  text?: string
+  messageRole?: 'user' | 'assistant'
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  return (
+    <>
+      <div ref={ref}>
+        <ChatMessages
+          messages={[
+            { role: messageRole, content: text, timestamp: new Date(0) },
+            {
+              role: messageRole,
+              content: 'Another message',
+              timestamp: new Date(1),
+            },
+          ]}
+          chatId="selection-test"
+          isDarkMode={false}
+          models={[model]}
+          selectedModel={model.id}
+          autoIntelligence="high"
+          setAutoIntelligence={() => {}}
+        />
+        <span>Outside message</span>
+      </div>
+      <span>Outside container</span>
+      <QuoteSelectionPopover
+        enabled={enabled}
+        containerRef={ref}
+        onQuote={onQuote}
+        onAsk={onAsk}
+      />
+    </>
+  )
+}
+
+function selectText(text = 'Selected text', start = 0, end = text.length) {
+  const range = document.createRange()
+  const node = screen.getByText(text).firstChild!
+  range.setStart(node, start)
+  range.setEnd(node, end)
+  vi.spyOn(range, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(100, 100, 120, 20),
+  )
+  window.getSelection()!.removeAllRanges()
+  window.getSelection()!.addRange(range)
+  fireEvent(document, new Event('selectionchange'))
+}
+
+function flushFrames() {
+  act(() => {
+    const pending = [...frames.values()]
+    frames.clear()
+    pending.forEach((callback) => callback(0))
+  })
+}
+
+beforeEach(() => {
+  resetRendererRegistry()
+  getRendererRegistry().setDefaultMessageRenderer(DefaultMessageRenderer)
+  getRendererRegistry().registerMessageRenderer(customRenderer)
+  frames.clear()
+  nextFrame = 0
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    frames.set(++nextFrame, callback)
+    return nextFrame
+  })
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+    frames.delete(id)
+  })
+})
+
+afterEach(() => {
+  speechPlayer.stop()
+  cleanup()
+  resetRendererRegistry()
+  window.getSelection()?.removeAllRanges()
+})
+
+describe('QuoteSelectionPopover', () => {
+  it.each([
+    {
+      name: 'nested elements',
+      fragment: false,
+      expected: 'Selected textDo not read this surrounding text.',
+    },
+    {
+      name: 'separate fragment roots',
+      fragment: true,
+      expected:
+        'Selected textDo not read this surrounding text.Renderer footer 0',
+    },
+  ])(
+    'allows selections across $name within one message',
+    ({ fragment, expected }) => {
+      const onQuote = vi.fn()
+      render(<Harness enabled onQuote={onQuote} />)
+      selectText()
+      const range = window.getSelection()!.getRangeAt(0)
+      if (fragment) {
+        range.setEndAfter(screen.getByText('Renderer footer 0'))
+      } else {
+        const endNode = screen.getByText(
+          'Do not read this surrounding text.',
+        ).firstChild!
+        range.setEnd(endNode, endNode.textContent!.length)
+      }
+      flushFrames()
+      fireEvent.click(screen.getByRole('button', { name: 'Quote' }))
+      expect(onQuote).toHaveBeenCalledWith(expected)
+    },
+  )
+
+  it('does not show actions for non-message text inside the container', () => {
+    render(<Harness enabled />)
+    selectText('Outside message')
+    flushFrames()
+    expect(screen.queryByRole('toolbar')).not.toBeInTheDocument()
+  })
+
+  it('does not show actions for an editor inside a custom message renderer', () => {
+    getRendererRegistry().registerMessageRenderer({
+      ...customRenderer,
+      render: ({ message }) => <textarea defaultValue={message.content} />,
+    })
+    render(<Harness enabled />)
+    selectText()
+    const range = window.getSelection()!.getRangeAt(0)
+    range.selectNodeContents(screen.getByDisplayValue('Selected text'))
+    expect(window.getSelection()!.toString()).toBe('Selected text')
+    flushFrames()
+    expect(screen.queryByRole('toolbar')).not.toBeInTheDocument()
+  })
+
+  it('asks the harness to read only the highlighted text, without a key', async () => {
+    signIn({ cloud: true })
+    const context = new FakeAudioContext()
+    audio.context.mockImplementation(function () {
+      return context
+    })
+    // Two samples at half scale.
+    client.stream.mockResolvedValue(
+      new Response(new Uint8Array([0, 64, 0, 192]), {
+        headers: { 'Content-Type': 'audio/pcm' },
+      }),
+    )
+    render(<Harness enabled text="Selected **text**" />)
+    selectText('Selected **text**', 9)
+    flushFrames()
+
+    const button = screen.getByRole('button', { name: 'Read' })
+    fireEvent.mouseDown(button)
+    fireEvent.click(button)
+
+    await waitFor(() => expect(context.scheduled).toHaveLength(1))
+    expect(Array.from(context.scheduled[0].buffer!.getChannelData())).toEqual([
+      0.5, -0.5,
+    ])
+    expect(client.stream).toHaveBeenCalledExactlyOnceWith(
+      '/v1/speech',
+      { text: '**text**' },
+      expect.any(AbortSignal),
+    )
+    expect(window.getSelection()?.toString()).toBe('**text**')
+    fireEvent.click(screen.getByRole('button', { name: 'Stop reading aloud' }))
+    expect(context.close).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the wider toolbar inside the viewport near either edge', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 300, 32),
+    )
+    render(<Harness enabled />)
+    selectText()
+    const range = window.getSelection()!.getRangeAt(0)
+    vi.mocked(range.getBoundingClientRect).mockReturnValue(
+      new DOMRect(0, 20, 10, 20),
+    )
+    flushFrames()
+    expect(screen.getByRole('toolbar')).toHaveStyle({
+      left: '158px',
+      top: '8px',
+    })
+    vi.mocked(range.getBoundingClientRect).mockReturnValue(
+      new DOMRect(window.innerWidth - 10, 100, 10, 20),
+    )
+    fireEvent(document, new Event('selectionchange'))
+    flushFrames()
+    expect(screen.getByRole('toolbar')).toHaveStyle({
+      left: `${window.innerWidth - 158}px`,
+    })
+  })
+  it.each(['scroll', 'resize'])(
+    'cancels a queued selection update on %s',
+    (eventName) => {
+      render(<Harness enabled />)
+      selectText()
+      fireEvent(window, new Event(eventName))
+      flushFrames()
+      expect(screen.queryByRole('toolbar')).not.toBeInTheDocument()
+      selectText()
+      flushFrames()
+      expect(screen.getByRole('toolbar')).toBeInTheDocument()
+    },
+  )
+
+  it.each(['Quote', 'Ask'])(
+    'keeps the %s action working for conversation selections',
+    (action) => {
+      const onQuote = vi.fn()
+      const onAsk = vi.fn()
+      render(<Harness enabled onQuote={onQuote} onAsk={onAsk} />)
+      selectText()
+      flushFrames()
+      fireEvent.click(screen.getByRole('button', { name: action }))
+      expect(action === 'Quote' ? onQuote : onAsk).toHaveBeenCalledWith(
+        'Selected text',
+      )
+      expect(screen.queryByRole('toolbar')).not.toBeInTheDocument()
+    },
+  )
+
+  it('clears visible and queued actions when switching back to the welcome screen', () => {
+    const { rerender } = render(<Harness enabled />)
+    selectText()
+    flushFrames()
+    expect(screen.getByRole('toolbar')).toBeInTheDocument()
+    fireEvent.mouseUp(document)
+    rerender(<Harness enabled={false} />)
+    flushFrames()
+    expect(screen.queryByRole('toolbar')).not.toBeInTheDocument()
+    rerender(<Harness enabled />)
+    flushFrames()
+    expect(screen.queryByRole('toolbar')).not.toBeInTheDocument()
+  })
+})
+
+describe.each(['custom', 'default'])(
+  '%s renderer message hosts',
+  (renderer) => {
+    beforeEach(() => {
+      if (renderer === 'default') {
+        getRendererRegistry().reset()
+        getRendererRegistry().setDefaultMessageRenderer(DefaultMessageRenderer)
+      }
+    })
+
+    it.each(['user', 'assistant'] as const)(
+      'supports a %s host endpoint and keeps a single focusable boundary per message',
+      (messageRole) => {
+        const onQuote = vi.fn()
+        const { container } = render(
+          <Harness enabled messageRole={messageRole} onQuote={onQuote} />,
+        )
+        const messages = container.querySelectorAll<HTMLElement>(
+          '[data-message-role]',
+        )
+        expect(messages).toHaveLength(2)
+        expect(screen.getAllByRole('article')).toHaveLength(2)
+        expect(messages[0]).toHaveAccessibleName(
+          messageRole === 'user' ? 'You said' : 'Al said',
+        )
+        messages[1].focus({ preventScroll: true })
+        expect(messages[1]).toHaveFocus()
+
+        selectText()
+        const range = window.getSelection()!.getRangeAt(0)
+        range.setStart(messages[0], 0)
+        flushFrames()
+        fireEvent.click(screen.getByRole('button', { name: 'Quote' }))
+        expect(onQuote).toHaveBeenCalledWith('Selected text')
+      },
+    )
+
+    it.each(['Another message', 'Outside message', 'Outside container'])(
+      'rejects selection extending into %s',
+      (endText) => {
+        render(<Harness enabled />)
+        selectText()
+        flushFrames()
+        expect(screen.getByRole('toolbar')).toBeInTheDocument()
+        const range = window.getSelection()!.getRangeAt(0)
+        const node = screen.getByText(endText).firstChild!
+        range.setEnd(node, node.textContent!.length)
+        fireEvent(document, new Event('selectionchange'))
+        flushFrames()
+        expect(screen.queryByRole('toolbar')).not.toBeInTheDocument()
+      },
+    )
+
+    it.each(['user', 'assistant'] as const)(
+      'quotes a %s message through the real Ask sidebar host',
+      (role) => {
+        const onQuote = vi.fn()
+        render(
+          <AskSidebar
+            isOpen
+            onClose={() => {}}
+            onQuote={onQuote}
+            state={{
+              messages: [
+                { role, content: 'Sidebar selection', timestamp: new Date(0) },
+              ],
+              quote: null,
+              loadingState: 'idle',
+              isWaitingForResponse: false,
+              isStreaming: false,
+              retryInfo: null,
+            }}
+            models={[model]}
+            selectedModel={model.id}
+            isDarkMode={false}
+          />,
+        )
+        selectText('Sidebar selection')
+        const range = window.getSelection()!.getRangeAt(0)
+        range.setStart(screen.getByRole('article'), 0)
+        flushFrames()
+        fireEvent.click(screen.getByRole('button', { name: 'Quote' }))
+        expect(onQuote).toHaveBeenCalledWith('Sidebar selection')
+      },
+    )
+  },
+)

@@ -2,118 +2,500 @@ import { TextureGrid } from '@/components/texture-grid'
 import { cn } from '@/components/ui/utils'
 import { UserAvatar } from '@/components/user-avatar'
 import { API_BASE_URL } from '@/config'
-import { PIXELATE_SIDEBAR_CHAT_TITLES_CHANGED_EVENT } from '@/constants/settings-events'
 import {
-  SETTINGS_CHAT_FONT,
-  SETTINGS_CLOUD_SYNC_EXPLICITLY_DISABLED,
-  SETTINGS_GENUI_ENABLED,
-  SETTINGS_PII_CHECK_ENABLED,
-  SETTINGS_PIXELATE_SIDEBAR_CHAT_TITLES_ENABLED,
-  SETTINGS_WEB_SEARCH_AVAILABLE,
-  USER_PREFS_ADDITIONAL_CONTEXT,
-  USER_PREFS_CUSTOM_PROMPT_ENABLED,
-  USER_PREFS_CUSTOM_SYSTEM_PROMPT,
-  USER_PREFS_LANGUAGE,
-  USER_PREFS_NICKNAME,
-  USER_PREFS_PERSONALIZATION_ENABLED,
-  USER_PREFS_PROFESSION,
-  USER_PREFS_TRAITS,
-} from '@/constants/storage-keys'
+  DASHBOARD_URL,
+  PRIVACY_POLICY_URL,
+  TERMS_URL,
+} from '@/constants/external-links'
+import type { SettingsTab } from '@/constants/settings-tabs'
 import { useProjects } from '@/hooks/use-projects'
-import { useSyncHealthAttention } from '@/hooks/use-sync-health'
 import { useToast } from '@/hooks/use-toast'
-import { authTokenManager } from '@/services/auth'
-import { buildChatExport } from '@/services/chat-export/export-archive'
-import { parseLocalTinfoilExport } from '@/services/chat-import/local-tinfoil-import'
-import { runOffDeviceImport } from '@/services/chat-import/off-device-import'
-import { hasPrimaryKey } from '@/services/cloud/cek-encoding'
-import { validateCurrentPrimaryKey } from '@/services/cloud/cloud-key-preflight'
-import { cloudStorage } from '@/services/cloud/cloud-storage'
-import { cloudSync } from '@/services/cloud/cloud-sync'
-import { projectStorage } from '@/services/cloud/project-storage'
-import { encryptionService } from '@/services/encryption/encryption-service'
+import { authTokenManager, AuthTokenUnavailableError } from '@/services/auth'
+import {
+  exportArchive,
+  exportClaudeProjects,
+  ImportSequenceError,
+  importStatus,
+  runImports,
+  type ImportSequenceOptions,
+  type ImportSequenceResult,
+  type ImportStatusResponse,
+  type ImportTarget,
+} from '@/services/harness/archives'
+import {
+  describeArchiveError,
+  describeImportFailure,
+} from '@/services/harness/import-failure-copy'
+import { deleteAllProjects } from '@/services/harness/projects'
+import { ERROR_CODES, KEEP_PINNED_FEATURE } from '@/services/harness/protocol'
+import {
+  reportProfileError,
+  useHarness,
+  useProfileSetting,
+  useSessionFeature,
+} from '@/services/harness/provider'
+import { reportHarnessError } from '@/services/harness/runtime'
+import { HarnessError } from '@/services/harness/sse'
+import { useLocalChatsSetting } from '@/services/harness/storage-mode'
+import { validateCurrentPrimaryKey } from '@/services/keys/cloud-key-preflight'
 import {
   deletePasskeyCredential,
   getLocalPasskeyCredentialId,
+  getRoamingPasskeyCredentialIds,
   loadPasskeyCredentials,
   PrfNotSupportedError,
   type PasskeyCredentialEntry,
 } from '@/services/passkey'
-import { chatStorage } from '@/services/storage/chat-storage'
-import { sessionChatStorage } from '@/services/storage/session-storage'
-import { attachmentGet } from '@/services/sync-enclave/sync-api'
+import { useReloadHold } from '@/services/reload-when-updated'
+import { READ_ALOUD_SPEEDS, useReadAloudSpeed } from '@/services/speech/speed'
+import { useCurrentWorkspace } from '@/services/workspaces'
 import { TINFOIL_COLORS } from '@/theme/colors'
-import { base64ToUint8Array } from '@/utils/binary-codec'
 import {
-  parseChatGPTConversations,
-  parseClaudeConversations,
-  parseClaudeProjects,
-} from '@/utils/chat-import-parsers'
+  clearExplicitSignoutIntent,
+  requestExplicitSignout,
+} from '@/utils/auth-signout-intent'
 import {
-  isCloudSyncEnabled,
-  isLocalOnlyModeEnabled,
-  setCloudSyncEnabled,
+  recordCloudSyncPreference,
   setLocalOnlyModeEnabled,
 } from '@/utils/cloud-sync-settings'
-import { logError, logInfo, logWarning } from '@/utils/error-handling'
-import { generateReverseId } from '@/utils/reverse-id'
+import { logError } from '@/utils/error-handling'
+import { formatFileSize } from '@/utils/format-file-size'
+import {
+  clearPersonalizationDetails,
+  type PersonalizationSettings,
+} from '@/utils/personalization-settings'
+import {
+  RESPONSE_LANGUAGES,
+  SYSTEM_RESPONSE_LANGUAGE,
+} from '@/utils/response-language'
 import {
   hideSignoutProgress,
   showSignoutProgress,
 } from '@/utils/signout-progress'
-import { useAuth, useUser } from '@clerk/nextjs'
+import { useAuth, useUser } from '@clerk/react'
+import { Dialog } from '@headlessui/react'
+import { ArrowUpTrayIcon } from '@heroicons/react/24/outline'
+import { ToggleSwitch } from '@tinfoil/chat-ui/toggle-switch'
 import {
-  ArrowDownTrayIcon,
-  ArrowPathIcon,
-  ArrowTopRightOnSquareIcon,
-  ArrowUpTrayIcon,
-  ChatBubbleLeftRightIcon,
-  CheckCircleIcon,
-  ChevronDownIcon,
-  ComputerDesktopIcon,
-  CreditCardIcon,
-  EyeIcon,
-  EyeSlashIcon,
-  MoonIcon,
-  PencilSquareIcon,
-  PlusIcon,
-  Squares2X2Icon,
-  SunIcon,
-  TrashIcon,
-  UserCircleIcon,
-  UserIcon,
-  XMarkIcon,
-} from '@heroicons/react/24/outline'
+  TfBoxCheckmark,
+  TfBoxX,
+  TfCard,
+  TfCloudSync,
+  TfComputer,
+  TfDownload,
+  TfEye,
+  TfEyeSlash,
+  TfKey,
+  TfMoon,
+  TfNumber1,
+  TfNumber2,
+  TfNumber3,
+  TfNumber4,
+  TfPersonKey,
+  TfSignIn,
+  TfSunLightMode,
+} from '@tinfoilsh/tinfoil-icons'
+import {
+  TfAdjustmentToggleAnimated,
+  TfChat2Animated,
+  TfChevronDownAnimated,
+  TfChevronRightAnimated,
+  TfExternalLinkAnimated,
+  TfLightbulbAnimated,
+  TfPersonAnimated,
+  TfPlusAnimated,
+  TfShieldCheckAnimated,
+  TfShieldWithExclamationAnimated,
+  TfStackAnimated,
+  TfToolsAnimated,
+} from '@tinfoilsh/tinfoil-icons/animated'
 import { AnimatePresence, motion } from 'framer-motion'
 import Link from 'next/link'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { AiOutlineCloudSync, AiOutlineExport } from 'react-icons/ai'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { BsQrCode } from 'react-icons/bs'
-import { GoPasskeyFill } from 'react-icons/go'
-import { HiOutlineAdjustmentsVertical } from 'react-icons/hi2'
-import { IoShieldCheckmark } from 'react-icons/io5'
-import { PiSignIn, PiSpinner } from 'react-icons/pi'
-import { RiLightbulbFill, RiShieldKeyholeFill } from 'react-icons/ri'
+import { PiSpinner } from 'react-icons/pi'
 import QRCode from 'react-qr-code'
-import { CloudSyncHealthCard } from './cloud-sync-health-card'
-import { ConfirmDialog } from './components/confirm-dialog'
-import { normalizeChatFont, type ChatFont } from './hooks/use-chat-font'
-import { usePromptLibrary } from './hooks/use-prompt-library'
-import { MfaSettingsCard } from './mfa-settings-card'
 import {
-  EMPTY_PRESET_EDITOR_STATE,
-  PresetEditor,
-  type PresetEditorState,
-} from './prompts/preset-editor'
-import type { PromptPreset } from './prompts/types'
-import type { Attachment, Chat } from './types'
+  ChatExportStatus,
+  describeExportWarnings,
+  type ChatExportState,
+} from './chat-export-status'
+import {
+  CloudSyncHealthCard,
+  CloudSyncStatusLine,
+} from './cloud-sync-health-card'
+import { ConfirmedDeleteButton } from './confirmed-delete-button'
+import { CONSTANTS } from './constants'
+import { normalizeChatFont, type ChatFont } from './hooks/use-chat-font'
+import {
+  CHAT_TEXT_SIZES,
+  setChatTextSize,
+  useChatTextSize,
+} from './hooks/use-chat-text-size'
+import { usePromptLibrary } from './hooks/use-prompt-library'
+import { ImportFileList } from './import-file-list'
+import { MfaSettingsCard } from './mfa-settings-card'
+import { NativeBackupExport } from './native-backup-export'
+import { NativeBackupRestore } from './native-backup-restore'
+import { SafeguardsSettings } from './safeguards-settings'
+import {
+  canDeleteAllProjects,
+  canTransferProjectData,
+} from './settings-project-policy'
+import type { Chat } from './types'
+
+type PersonalizationDetails = Omit<
+  PersonalizationSettings,
+  'language' | 'isEnabled'
+>
 
 const CHARS = '0123456789ABCDEF!@#$%^&*()_+<>?/'
 
-const DASHBOARD_URL = 'https://dash.tinfoil.sh'
+const DELETE_ALL_PROJECTS_DESCRIPTION =
+  'Permanently delete every project and its documents. Chats inside projects will be detached but kept. This cannot be undone.'
+const ZIP_MIME_TYPE = 'application/zip'
+const MAX_LISTED_IMPORT_WARNINGS = 3
+// The part of a file's share of the progress bar that its cloud job fills
+// while it is processed before the next file is uploaded.
+const IMPORT_PROCESSING_SHARE = 0.5
+// The tabs of settings the profile holds, which the chat service cannot
+// save while the account's key is refused.
+const PROFILE_SETTINGS_TABS: readonly SettingsTab[] = [
+  'general',
+  'chat',
+  'personalization',
+  'prompts',
+]
 
-const DELETE_ALL_CHATS_CONFIRM_PHRASE = 'delete all chats'
-const DELETE_ALL_PROJECTS_CONFIRM_PHRASE = 'delete all projects'
+interface ImportResult {
+  jobId?: string
+  success: boolean
+  chatsImported: number
+  projectsImported: number
+  // Chats this device held already, which were kept as they were.
+  skipped?: number
+  errors: string[]
+  // What the chat service could not import as it was.
+  warnings?: string[]
+  pending?: boolean
+  /** The enclave job ended without completing (distinct from per-chat errors). */
+  failed?: boolean
+  message?: string
+}
+
+/**
+ * Turns the enclave's kickoff snapshot into the panel state and toast
+ * copy. The job normally reports staging/running here and finishes off
+ * device, but a job that has already failed must not be announced as
+ * started.
+ */
+export function describeImportKickoff(
+  status: ImportStatusResponse,
+  sourceLabel: string,
+): ImportResult {
+  const pending = status.status === 'staging' || status.status === 'running'
+  const failed = status.status === 'failed'
+  return {
+    jobId: status.jobId,
+    success: !failed,
+    // The job counts each kind it stores; without the counts every item
+    // is a chat.
+    chatsImported: status.counts
+      ? (status.counts.chat?.imported ?? 0)
+      : status.imported,
+    projectsImported: status.counts?.project?.imported ?? 0,
+    errors: status.errors ?? [],
+    warnings: status.warnings,
+    pending,
+    failed,
+    message: failed
+      ? describeImportFailure(
+          status.failureReason ?? status.failure_reason,
+          'chat_import',
+          status.failureDetail ?? status.failure_detail,
+        )
+      : pending
+        ? `Your ${sourceLabel} export is being imported securely. We'll email you when it's done.`
+        : undefined,
+  }
+}
+
+/**
+ * Turns the outcome of an import, possibly split across several files,
+ * into the panel state. Chats from files that already completed are
+ * counted, and a failure names its file and how many files were never
+ * started.
+ */
+export function describeImportOutcome(
+  outcome: ImportSequenceResult,
+  fileNames: readonly string[],
+  sourceLabel: string,
+): ImportResult {
+  const { warnings, skipped } = outcome
+  if (!outcome.status)
+    return {
+      success: true,
+      chatsImported: outcome.imported,
+      projectsImported: 0,
+      skipped,
+      errors: [],
+      warnings,
+    }
+  const kickoff = describeImportKickoff(outcome.status, sourceLabel)
+  const chatsImported = outcome.imported + kickoff.chatsImported
+  if (!outcome.interrupted && !kickoff.failed) {
+    return { ...kickoff, chatsImported, skipped, warnings }
+  }
+  const explanation = outcome.interrupted
+    ? 'The import stopped before it finished. Chats already imported were kept; select this file again to continue.'
+    : kickoff.message
+  return {
+    success: false,
+    failed: true,
+    pending: false,
+    chatsImported,
+    projectsImported: kickoff.projectsImported,
+    skipped,
+    errors: fileFailureErrors(fileNames, outcome.fileIndex, explanation),
+    warnings,
+  }
+}
+
+/**
+ * Panel state for an import that threw. The chats imported and the
+ * warnings reported before it threw are still shown, and when a later file
+ * of a split export fails the failing file is named.
+ */
+export function describeImportError(
+  err: unknown,
+  fileNames: readonly string[],
+): ImportResult {
+  const message =
+    describeArchiveError(
+      err instanceof ImportSequenceError ? err.cause : err,
+    ) ?? (err instanceof Error ? err.message : 'Failed to start import')
+  if (!(err instanceof ImportSequenceError)) {
+    return {
+      success: false,
+      chatsImported: 0,
+      projectsImported: 0,
+      errors: [message],
+    }
+  }
+  return {
+    success: false,
+    chatsImported: err.imported,
+    projectsImported: 0,
+    errors:
+      fileNames.length < 2
+        ? [message]
+        : fileFailureErrors(fileNames, err.fileIndex, message),
+    warnings: err.warnings,
+  }
+}
+
+const UNAUTHORIZED_STATUS = 401
+
+// Why a chats export failed, in the chat service's words where it has some.
+function describeChatExportError(error: unknown): string {
+  const refusal = describeArchiveError(error)
+  if (refusal) return refusal
+  if (error instanceof HarnessError && error.code === ERROR_CODES.keyRequired)
+    return 'Unlock your cloud encryption key on this device, then try again.'
+  if (
+    error instanceof AuthTokenUnavailableError ||
+    (error instanceof HarnessError && error.status === UNAUTHORIZED_STATUS)
+  )
+    return 'Your account session is unavailable. Sign in again, then try the export again.'
+  if (error instanceof HarnessError) return error.message
+  return 'The export stopped before it finished. Check your connection and try again.'
+}
+
+function fileFailureErrors(
+  fileNames: readonly string[],
+  fileIndex: number,
+  explanation: string | undefined,
+): string[] {
+  const errors = [`${fileNames[fileIndex]}: ${explanation}`]
+  const notStarted = fileNames.length - fileIndex - 1
+  if (notStarted > 0) {
+    errors.push(
+      `${notStarted} remaining file${notStarted === 1 ? ' was' : 's were'} not imported.`,
+    )
+  }
+  return errors
+}
+
+// The chat service receives each file of an export in one request, so an
+// upload advances a file at a time. `percent` is of the whole import.
+export type ImportProgress = { percent: number } & (
+  | {
+      type: 'upload'
+      file: number
+      files: number
+      uploadedBytes: number
+      totalBytes: number
+    }
+  | {
+      type: 'processing'
+      file: number
+      files: number
+      imported: number
+      total: number
+    }
+  // Chats for this device arrive once the chat service has a file.
+  | {
+      type: 'storing'
+      file: number
+      files: number
+      stored: number
+    }
+)
+
+export function describeImportProgress(progress: ImportProgress): {
+  title: string
+  detail: string
+  percent: number
+} {
+  if (progress.type === 'storing') {
+    const { file, files, stored, percent } = progress
+    return {
+      title:
+        files > 1
+          ? `Importing file ${file} of ${files}...`
+          : 'Importing chats...',
+      detail: `${stored} chat${stored !== 1 ? 's' : ''} imported so far`,
+      percent,
+    }
+  }
+  if (progress.type === 'processing') {
+    const { file, files, imported, total, percent } = progress
+    return {
+      title: `Importing file ${file} of ${files}...`,
+      detail: `${total > 0 ? `${imported} of ${total} chats` : 'Reading export'}. Keep this page open until every file has started.`,
+      percent,
+    }
+  }
+  const { file, files, uploadedBytes, totalBytes, percent } = progress
+  return {
+    title:
+      files > 1
+        ? `Uploading file ${file} of ${files}...`
+        : 'Uploading export...',
+    detail:
+      files > 1
+        ? `${formatFileSize(uploadedBytes)} of ${formatFileSize(totalBytes)} uploaded`
+        : formatFileSize(totalBytes),
+    percent,
+  }
+}
+
+/**
+ * Reports the progress of an import split across files as one bar that
+ * never moves back. Each file fills a share of the bar by its size: its
+ * upload fills that share, except the part its cloud job fills when the job
+ * is processed before the next file is uploaded.
+ */
+export function importProgressReporter(
+  files: readonly File[],
+  target: ImportTarget,
+  report: (progress: ImportProgress) => void,
+): Pick<ImportSequenceOptions, 'onUpload' | 'onStored' | 'onProcessing'> {
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0)
+  const bytesBefore = files.map((_, index) =>
+    files.slice(0, index).reduce((sum, file) => sum + file.size, 0),
+  )
+  const percent = (fileIndex: number, fileDone: number) =>
+    totalBytes > 0
+      ? ((bytesBefore[fileIndex] + files[fileIndex].size * fileDone) /
+          totalBytes) *
+        100
+      : 0
+  const uploadShare = (fileIndex: number) =>
+    target === 'cloud' && fileIndex < files.length - 1
+      ? 1 - IMPORT_PROCESSING_SHARE
+      : 1
+  return {
+    onUpload: (fileIndex) =>
+      report({
+        type: 'upload',
+        file: fileIndex + 1,
+        files: files.length,
+        uploadedBytes: bytesBefore[fileIndex],
+        totalBytes,
+        percent: percent(fileIndex, 0),
+      }),
+    onStored: (fileIndex, stored) =>
+      report({
+        type: 'storing',
+        file: fileIndex + 1,
+        files: files.length,
+        stored,
+        percent: percent(fileIndex, uploadShare(fileIndex)),
+      }),
+    onProcessing: (fileIndex, status) => {
+      const processed = status.total > 0 ? status.imported / status.total : 0
+      report({
+        type: 'processing',
+        file: fileIndex + 1,
+        files: files.length,
+        imported: status.imported,
+        total: status.total,
+        percent: percent(
+          fileIndex,
+          1 - IMPORT_PROCESSING_SHARE * (1 - processed),
+        ),
+      })
+    },
+  }
+}
+
+// The chats and projects an import stored, as its toast names them.
+function describeImportedItems({
+  chatsImported,
+  projectsImported,
+}: ImportResult): string {
+  const chats = `${chatsImported} chat${chatsImported !== 1 ? 's' : ''}`
+  const projects = `${projectsImported} project${projectsImported !== 1 ? 's' : ''}`
+  if (projectsImported === 0) return chats
+  return chatsImported === 0 ? projects : `${chats} and ${projects}`
+}
+
+// The chats an import left as this device held them.
+function describeSkippedChats(skipped: number): string {
+  return `${skipped} chat${skipped !== 1 ? 's' : ''} already on this device ${skipped !== 1 ? 'were' : 'was'} skipped.`
+}
+
+export function importResultTitle(result: ImportResult): string {
+  if (result.pending) return 'Import in progress'
+  if (result.success) return 'Import complete'
+  if (result.failed) return 'Import failed'
+  return 'Import completed with errors'
+}
+
+export function getDeleteAllChatsSuccessTitle(
+  isSignedIn: boolean,
+  cloudDeletionCompleted: boolean,
+  keptFavorites = false,
+): string {
+  if (isSignedIn && !cloudDeletionCompleted)
+    return 'Chats deleted from this device'
+  return keptFavorites ? 'Chats deleted' : 'All chats deleted'
+}
+
+export function getDeleteAllChatsSuccessDescription(
+  isSignedIn: boolean,
+  cloudDeletionCompleted: boolean,
+  keptFavorites = false,
+): string {
+  const chats = keptFavorites ? 'every chat but your favorites' : 'all chats'
+  if (cloudDeletionCompleted) {
+    return `Removed ${chats} from this device and encrypted cloud storage.`
+  }
+  return isSignedIn
+    ? `Removed ${chats} from this device. Encrypted cloud storage was not cleared.`
+    : `Removed ${chats} from this browser session.`
+}
 
 const ScrambleText = ({
   text,
@@ -187,13 +569,84 @@ const ScrambleText = ({
   )
 }
 
-const STEP_CIRCLE_CLASSES = cn(
-  'flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-aeonik-fono text-xs font-medium leading-none',
-  'bg-content-muted/20 text-content-secondary',
-)
+const STEP_ICONS = {
+  1: TfNumber1,
+  2: TfNumber2,
+  3: TfNumber3,
+  4: TfNumber4,
+} as const
 
-export type SettingsTab =
-  'general' | 'chat' | 'personalization' | 'prompts' | 'cloud-sync' | 'account'
+function StepNumber({ step }: { step: keyof typeof STEP_ICONS }) {
+  const Icon = STEP_ICONS[step]
+
+  return (
+    <>
+      <Icon
+        className="mt-1 h-3 w-3 shrink-0 text-content-secondary"
+        aria-hidden="true"
+      />
+      <span className="sr-only">Step {step}:</span>
+    </>
+  )
+}
+
+type ImportSection = 'chatgpt' | 'claude' | 'tinfoil'
+type StagedImportKind = 'chatgpt' | 'claude-conversations' | 'claude-projects'
+type ImportSourceKey = 'chatgpt' | 'claude'
+
+function ImportAccordionHeader({
+  title,
+  panelId,
+  expanded,
+  onToggle,
+}: {
+  title: string
+  panelId: string
+  expanded: boolean
+  onToggle: () => void
+}) {
+  return (
+    <h3>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        aria-controls={panelId}
+        onClick={onToggle}
+        className="flex w-full items-center justify-between p-4 text-left"
+      >
+        <span className="font-aeonik text-sm font-medium text-content-primary">
+          {title}
+        </span>
+        <TfChevronDownAnimated
+          aria-hidden="true"
+          className={cn(
+            'h-4 w-4 text-content-muted transition-transform',
+            expanded && 'rotate-180',
+          )}
+        />
+      </button>
+    </h3>
+  )
+}
+
+function ImportStep({
+  step,
+  children,
+}: {
+  step: keyof typeof STEP_ICONS
+  children: React.ReactNode
+}) {
+  return (
+    <div className="flex items-start gap-3">
+      <StepNumber step={step} />
+      <div className="font-aeonik-fono text-sm text-content-muted">
+        {children}
+      </div>
+    </div>
+  )
+}
+
+export type { SettingsTab } from '@/constants/settings-tabs'
 
 import type { ThemeMode } from './hooks/use-ui-state'
 
@@ -212,6 +665,7 @@ function PasskeyBundleInventory({
 }) {
   const canManage = keyStatus === 'match'
   const localCredentialId = getLocalPasskeyCredentialId()
+  const roamingCredentialIds = getRoamingPasskeyCredentialIds()
   const sorted = [...entries].sort((a, b) => {
     if (a.id === localCredentialId) return -1
     if (b.id === localCredentialId) return 1
@@ -260,7 +714,7 @@ function PasskeyBundleInventory({
       <ul className="divide-y divide-border-subtle">
         {sorted.map((entry) => {
           const isCurrentPlatform = entry.id === localCredentialId
-          const isLegacy = entry.source === 'legacy'
+          const isRoaming = roamingCredentialIds.includes(entry.id)
           const isRemoving = removingId === entry.id
           return (
             <li
@@ -269,15 +723,17 @@ function PasskeyBundleInventory({
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <GoPasskeyFill className="h-4 w-4 shrink-0 text-content-secondary" />
+                  <TfPersonKey
+                    className="h-4 w-4 shrink-0 text-content-secondary"
+                    aria-hidden="true"
+                  />
                   <span className="truncate text-sm font-medium text-content-primary">
-                    {isCurrentPlatform ? 'This platform' : 'Other platform'}
+                    {isCurrentPlatform
+                      ? 'This platform'
+                      : isRoaming
+                        ? 'Security key or phone'
+                        : 'Other platform'}
                   </span>
-                  {isLegacy && (
-                    <span className="rounded bg-surface-chat px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-content-muted">
-                      Legacy
-                    </span>
-                  )}
                 </div>
                 <p className="mt-0.5 truncate font-mono text-xs text-content-muted">
                   {formatCredentialId(entry.id)} ·{' '}
@@ -289,17 +745,15 @@ function PasskeyBundleInventory({
                 onClick={() => {
                   void onRemove(entry.id)
                 }}
-                disabled={removingId !== null || isLegacy || !canManage}
+                disabled={removingId !== null || !canManage}
                 title={
-                  isLegacy
-                    ? 'Legacy credentials cannot be removed from settings yet'
-                    : !canManage
-                      ? "This device's key must match your current cloud key to remove passkeys"
-                      : undefined
+                  !canManage
+                    ? "This device's key must match your current cloud key to remove passkeys"
+                    : undefined
                 }
                 className={cn(
                   'shrink-0 rounded-md border border-border-subtle px-2.5 py-1 text-xs font-medium transition-colors',
-                  removingId !== null || isLegacy || !canManage
+                  removingId !== null || !canManage
                     ? 'cursor-not-allowed opacity-50'
                     : 'hover:bg-surface-chat/80',
                 )}
@@ -321,9 +775,15 @@ type SettingsModalProps = {
   themeMode: ThemeMode
   setThemeMode: (mode: ThemeMode) => void
   isClient: boolean
-  defaultSystemPrompt?: string
+  onOpenPromptLibrary: () => void
   onCloudSyncSetupClick?: () => void
-  onChatsUpdated?: () => void
+  onChatsUpdated?: () => void | Promise<void>
+  // Deletes the chats on this device, and with cloud sync the harness's.
+  onDeleteAllChats: (options: {
+    keepFavorites: boolean
+  }) => Promise<{ cloudDeletionCompleted: boolean }>
+  onAllChatsDeleted?: () => void
+  onAllProjectsDeleted?: () => void
   isSignedIn?: boolean
   isPremium?: boolean
   encryptionKey: string | null
@@ -334,7 +794,8 @@ type SettingsModalProps = {
   onAddPasskeyToThisDevice?: () => Promise<boolean>
   onRefreshBundleState?: () => Promise<void>
   initialTab?: SettingsTab
-  chats?: Chat[]
+  // The listed chats, so a flagged chat links to its local or project route.
+  chats?: readonly Pick<Chat, 'id' | 'isLocalOnly' | 'projectId'>[]
 }
 
 function getAddPasskeyErrorTitle(error: unknown): string {
@@ -358,9 +819,12 @@ export function SettingsModal({
   themeMode,
   setThemeMode,
   isClient,
-  defaultSystemPrompt = '',
+  onOpenPromptLibrary,
   onCloudSyncSetupClick,
   onChatsUpdated,
+  onDeleteAllChats,
+  onAllChatsDeleted,
+  onAllProjectsDeleted,
   isSignedIn,
   isPremium,
   encryptionKey,
@@ -371,20 +835,27 @@ export function SettingsModal({
   onAddPasskeyToThisDevice,
   onRefreshBundleState,
   initialTab,
-  chats = [],
+  chats,
 }: SettingsModalProps) {
   const { getToken, signOut } = useAuth()
   const { user } = useUser()
+  const workspace = useCurrentWorkspace()
+  // The prompt new chats start with replaces the custom default prompt, as
+  // on main.
+  const { builtInPresets, userPresets, defaultPreset, setDefaultPreset } =
+    usePromptLibrary()
   const { toast } = useToast()
-
-  // Projects for export functionality
+  // Without cloud sync every chat and setting stays on this device.
   const {
-    projects,
-    loading: projectsLoading,
-    refresh: refreshProjects,
-  } = useProjects({
-    autoLoad: isSignedIn && isPremium,
-  })
+    api,
+    profile,
+    keyLocked,
+    cloud: cloudSyncEnabled,
+    profileReady,
+    error: sessionError,
+  } = useHarness()
+
+  const { refresh: refreshProjects } = useProjects({ autoLoad: false })
   // Encryption key management state
   const [isCopied, setIsCopied] = useState(false)
   const [isQRCodeExpanded, setIsQRCodeExpanded] = useState(false)
@@ -400,74 +871,97 @@ export function SettingsModal({
     'match' | 'mismatch' | 'unverified'
   >('unverified')
   const passkeyRefreshSeqRef = useRef(0)
-  const [showSignOutConfirm, setShowSignOutConfirm] = useState(false)
   const [isSigningOut, setIsSigningOut] = useState(false)
+  const [showSignOutConfirm, setShowSignOutConfirm] = useState(false)
   const copyTimeoutRef = useRef<NodeJS.Timeout | null>(null)
 
-  // Structured personalization fields
-  const [nickname, setNickname] = useState<string>('')
-  const [profession, setProfession] = useState<string>('')
-  const [selectedTraits, setSelectedTraits] = useState<string[]>([])
-  const [additionalContext, setAdditionalContext] = useState<string>('')
-  const [isUsingPersonalization, setIsUsingPersonalization] =
-    useState<boolean>(true)
-  // Last persisted personalization values; edits stay local until the user
-  // hits Save, and this baseline is what dirty-checking compares against.
-  const [savedPersonalization, setSavedPersonalization] = useState<{
-    nickname: string
-    profession: string
-    traits: string[]
-    additionalContext: string
-  }>({ nickname: '', profession: '', traits: [], additionalContext: '' })
+  // Structured personalization fields, as the profile holds them. Edits
+  // stay local until the user hits Save.
+  const savedPersonalization: PersonalizationDetails = {
+    nickname: profile.nickname ?? '',
+    profession: profile.profession ?? '',
+    traits: profile.traits ?? [],
+    additionalContext: profile.additionalContext ?? '',
+  }
+  const [personalizationEdits, setPersonalizationEdits] = useState<
+    Partial<PersonalizationDetails>
+  >({})
+  const {
+    nickname,
+    profession,
+    traits: selectedTraits,
+    additionalContext,
+  } = { ...savedPersonalization, ...personalizationEdits }
+  const editPersonalization = (edit: Partial<PersonalizationDetails>) =>
+    setPersonalizationEdits((edits) => ({ ...edits, ...edit }))
+  const isUsingPersonalization: boolean = profile.isUsingPersonalization ?? true
+  const [showClearPersonalizationConfirm, setShowClearPersonalizationConfirm] =
+    useState(false)
 
   // Language setting (separate from personalization)
-  const [language, setLanguage] = useState<string>('')
+  const [language, setLanguage] = useProfileSetting<string>(
+    'language',
+    SYSTEM_RESPONSE_LANGUAGE,
+  )
 
-  // Custom system prompt settings
-  const [isUsingCustomPrompt, setIsUsingCustomPrompt] = useState<boolean>(false)
-  const [customSystemPrompt, setCustomSystemPrompt] = useState<string>('')
-
-  // Cloud sync setting
-  const [cloudSyncEnabled, setCloudSyncEnabledState] = useState<boolean>(false)
-  const [localOnlyModeEnabledState, setLocalOnlyModeEnabledState] =
-    useState<boolean>(false)
+  const localChatsEnabled = useLocalChatsSetting()
 
   // Web Search PII check setting (defaults to on)
-  const [piiCheckEnabled, setPiiCheckEnabled] = useState<boolean>(true)
+  const [piiCheckEnabled, setPiiCheckEnabled] = useProfileSetting(
+    'piiCheckEnabled',
+    true,
+  )
+
+  // Enter inserts newline instead of sending (defaults to off)
+  const [enterToNewlineEnabled, setEnterToNewlineEnabled] = useProfileSetting(
+    'enterToNewlineEnabled',
+    false,
+  )
 
   const [pixelateSidebarChatTitles, setPixelateSidebarChatTitles] =
-    useState<boolean>(true)
+    useProfileSetting('pixelateSidebarChatTitlesEnabled', false)
+  const [browserTabChatTitle, setBrowserTabChatTitle] = useProfileSetting(
+    'browserTabChatTitleEnabled',
+    true,
+  )
 
-  const [webSearchAvailable, setWebSearchAvailable] = useState<boolean>(true)
+  const [webSearchAvailable, setWebSearchAvailable] = useProfileSetting(
+    'webSearchAvailable',
+    true,
+  )
 
   // Generative UI setting (defaults to on)
-  const [genUIEnabled, setGenUIEnabled] = useState<boolean>(true)
+  const [genUIEnabled, setGenUIEnabled] = useProfileSetting(
+    'genUIEnabled',
+    true,
+  )
 
   // Chat font setting
-  const [chatFont, setChatFont] = useState<ChatFont>('system')
+  const [chatFontSetting, setChatFont] = useProfileSetting<ChatFont>(
+    'chatFont',
+    'system',
+  )
+  const chatFont = normalizeChatFont(chatFontSetting)
+
+  // The conversation's text size is kept on this device, not in the profile.
+  const chatTextSize = useChatTextSize()
+  const chatTextSizeLabelId = useId()
+
+  const [readAloudSpeed, setReadAloudSpeed] = useReadAloudSpeed()
+  const readAloudSpeedLabelId = useId()
 
   const [isHowItWorksOpen, setIsHowItWorksOpen] = useState(false)
-
-  // Prompt library management state
-  const {
-    builtInPresets,
-    userPresets,
-    createUserPreset,
-    updateUserPreset,
-    deleteUserPreset,
-    duplicatePreset,
-  } = usePromptLibrary()
-  const [promptEditor, setPromptEditor] = useState<PresetEditorState | null>(
-    null,
-  )
-  const [presetPendingDelete, setPresetPendingDelete] =
-    useState<PromptPreset | null>(null)
+  const importSectionId = useId()
+  const [openImportSection, setOpenImportSection] =
+    useState<ImportSection | null>(null)
+  const toggleImportSection = (section: ImportSection) =>
+    setOpenImportSection((current) => (current === section ? null : section))
 
   // Active tab state
   const [activeTab, setActiveTab] = useState<SettingsTab>(
     initialTab ?? 'account',
   )
-  const syncNeedsAttention = useSyncHealthAttention()
+  const profileLocked = keyLocked && PROFILE_SETTINGS_TABS.includes(activeTab)
 
   // Update active tab when initialTab prop changes (e.g., opening to a specific tab)
   useEffect(() => {
@@ -475,6 +969,17 @@ export function SettingsModal({
       setActiveTab(initialTab)
     }
   }, [initialTab, isOpen])
+
+  // Signed-in-only tabs disappear from the nav on sign-out; fall back to a
+  // tab that still exists so the modal is not left with blank content. This
+  // runs after the initial-tab effect so a requested hidden tab cannot win.
+  const signedInOnlyTab =
+    activeTab === 'cloud-sync' || activeTab === 'safeguards'
+  useEffect(() => {
+    if (!isSignedIn && signedInOnlyTab) {
+      setActiveTab('account')
+    }
+  }, [isSignedIn, signedInOnlyTab])
 
   // Sync URL fragment with active tab
   useEffect(() => {
@@ -500,45 +1005,54 @@ export function SettingsModal({
   const [upgradeError, setUpgradeError] = useState<string | null>(null)
 
   // Import state
-  const [importSource, setImportSource] = useState<
-    'chatgpt' | 'claude' | 'tinfoil' | null
-  >(null)
+  const [importSource, setImportSource] = useState<ImportSection | null>(null)
   const [isImporting, setIsImporting] = useState(false)
-  const [importProgress, setImportProgress] = useState<{
-    current: number
-    total: number
-    type: 'chats' | 'projects'
-  } | null>(null)
-  const [importResult, setImportResult] = useState<{
-    success: boolean
-    chatsImported: number
-    projectsImported: number
-    errors: string[]
-    pending?: boolean
-    message?: string
-  } | null>(null)
+  const [importResult, setImportResult] = useState<ImportResult | null>(null)
+  const [importProgress, setImportProgress] = useState<ImportProgress | null>(
+    null,
+  )
+  // Files picked for an import, shown for review before it starts.
+  const [stagedImports, setStagedImports] = useState<
+    Partial<Record<ImportSourceKey, { kind: StagedImportKind; files: File[] }>>
+  >({})
   const chatGptFileInputRef = useRef<HTMLInputElement>(null)
   const claudeConversationsFileInputRef = useRef<HTMLInputElement>(null)
   const claudeProjectsFileInputRef = useRef<HTMLInputElement>(null)
   const tinfoilFileInputRef = useRef<HTMLInputElement>(null)
+  const importAbortControllerRef = useRef<AbortController | null>(null)
 
   // Export state
   const [isExporting, setIsExporting] = useState(false)
-  const [isPreparingExport, setIsPreparingExport] = useState(false)
-  const [exportType, setExportType] = useState<'chats' | 'projects' | null>(
-    null,
-  )
+  // The chats export running, or how the last one ended. It goes on while
+  // the user leaves the Data tab, which shows it again on return.
+  const [chatExport, setChatExport] = useState<ChatExportState | null>(null)
+  const chatExportAbortControllerRef = useRef<AbortController | null>(null)
+  // Imports and exports go on after the dialog closes, until a reload ends
+  // them.
+  useReloadHold(isImporting || isExporting || chatExport?.status === 'running')
+  // What the last projects export did, shown under its button.
+  const [projectExportResult, setProjectExportResult] = useState<{
+    message: string
+  } | null>(null)
 
   // Danger zone state
-  const [showDeleteAllChatsConfirm, setShowDeleteAllChatsConfirm] =
-    useState(false)
   const [isDeletingAllChats, setIsDeletingAllChats] = useState(false)
-  const [deleteAllChatsConfirmText, setDeleteAllChatsConfirmText] = useState('')
-  const [showDeleteAllProjectsConfirm, setShowDeleteAllProjectsConfirm] =
-    useState(false)
+  const [keepFavoritesOnDelete, setKeepFavoritesOnDelete] = useState(true)
   const [isDeletingAllProjects, setIsDeletingAllProjects] = useState(false)
-  const [deleteAllProjectsConfirmText, setDeleteAllProjectsConfirmText] =
-    useState('')
+  // Favorites are a signed-in account's, and deleting every chat keeps
+  // them only where the harness offers it.
+  const keepPinnedOffered = useSessionFeature(KEEP_PINNED_FEATURE)
+  const canKeepFavorites = Boolean(isSignedIn) && keepPinnedOffered
+  const keepFavorites = canKeepFavorites && keepFavoritesOnDelete
+  const deleteAllChatsDescription = !isSignedIn
+    ? 'Permanently delete every chat from this browser. This cannot be undone.'
+    : cloudSyncEnabled
+      ? keepFavorites
+        ? 'Permanently delete every chat except your favorites from this device and your encrypted cloud backup. This cannot be undone.'
+        : 'Permanently delete every chat from this device and your encrypted cloud backup. This cannot be undone.'
+      : keepFavorites
+        ? 'Permanently delete every chat except your favorites from this device. This cannot be undone.'
+        : 'Permanently delete every chat from this device. This cannot be undone.'
 
   // Available personality traits
   const availableTraits = [
@@ -557,199 +1071,6 @@ export function SettingsModal({
     'skeptical',
     'optimistic',
   ]
-
-  // Available languages for dropdown
-  const availableLanguages = [
-    'English',
-    'Spanish',
-    'French',
-    'German',
-    'Italian',
-    'Portuguese',
-    'Russian',
-    'Japanese',
-    'Korean',
-    'Chinese (Simplified)',
-    'Chinese (Traditional)',
-    'Arabic',
-    'Hindi',
-    'Dutch',
-    'Swedish',
-    'Norwegian',
-    'Danish',
-    'Finnish',
-    'Polish',
-    'Turkish',
-  ]
-
-  // Shared function to load settings from localStorage
-  const loadSettingsFromStorage = useCallback(() => {
-    // Load personalization settings
-    const savedNickname = localStorage.getItem(USER_PREFS_NICKNAME)
-    const savedProfession = localStorage.getItem(USER_PREFS_PROFESSION)
-    const savedTraits = localStorage.getItem(USER_PREFS_TRAITS)
-    const savedContext = localStorage.getItem(USER_PREFS_ADDITIONAL_CONTEXT)
-    const savedUsingPersonalization = localStorage.getItem(
-      USER_PREFS_PERSONALIZATION_ENABLED,
-    )
-
-    let parsedTraits: string[] = []
-    if (savedTraits) {
-      try {
-        parsedTraits = JSON.parse(savedTraits)
-      } catch {
-        parsedTraits = []
-      }
-    }
-    setNickname(savedNickname ?? '')
-    setProfession(savedProfession ?? '')
-    setSelectedTraits(parsedTraits)
-    setAdditionalContext(savedContext ?? '')
-    setSavedPersonalization({
-      nickname: savedNickname ?? '',
-      profession: savedProfession ?? '',
-      traits: parsedTraits,
-      additionalContext: savedContext ?? '',
-    })
-    if (savedUsingPersonalization !== null) {
-      setIsUsingPersonalization(savedUsingPersonalization === 'true')
-    }
-
-    // Load language setting
-    const savedLanguage = localStorage.getItem(USER_PREFS_LANGUAGE)
-    if (savedLanguage) {
-      setLanguage(savedLanguage)
-    }
-
-    // Load custom system prompt settings
-    const savedUsingCustomPrompt = localStorage.getItem(
-      USER_PREFS_CUSTOM_PROMPT_ENABLED,
-    )
-    const savedCustomPrompt = localStorage.getItem(
-      USER_PREFS_CUSTOM_SYSTEM_PROMPT,
-    )
-    if (savedUsingCustomPrompt !== null) {
-      setIsUsingCustomPrompt(savedUsingCustomPrompt === 'true')
-    }
-    if (savedCustomPrompt !== null) {
-      setCustomSystemPrompt(savedCustomPrompt)
-    } else if (defaultSystemPrompt) {
-      setCustomSystemPrompt(defaultSystemPrompt)
-    }
-
-    // Load cloud sync setting
-    setCloudSyncEnabledState(isCloudSyncEnabled())
-    setLocalOnlyModeEnabledState(isLocalOnlyModeEnabled())
-
-    // Load PII check setting (defaults to true if not set)
-    const savedPiiCheck = localStorage.getItem(SETTINGS_PII_CHECK_ENABLED)
-    setPiiCheckEnabled(savedPiiCheck === null ? true : savedPiiCheck === 'true')
-
-    const savedPixelateSidebarChatTitles = localStorage.getItem(
-      SETTINGS_PIXELATE_SIDEBAR_CHAT_TITLES_ENABLED,
-    )
-    setPixelateSidebarChatTitles(
-      savedPixelateSidebarChatTitles === null
-        ? true
-        : savedPixelateSidebarChatTitles === 'true',
-    )
-
-    const savedWebSearchAvailable = localStorage.getItem(
-      SETTINGS_WEB_SEARCH_AVAILABLE,
-    )
-    setWebSearchAvailable(
-      savedWebSearchAvailable === null
-        ? true
-        : savedWebSearchAvailable === 'true',
-    )
-
-    // Load Generative UI setting (defaults to true if not set)
-    const savedGenUI = localStorage.getItem(SETTINGS_GENUI_ENABLED)
-    setGenUIEnabled(savedGenUI === null ? true : savedGenUI === 'true')
-
-    // Load chat font setting
-    const savedChatFont = localStorage.getItem(SETTINGS_CHAT_FONT)
-    setChatFont(normalizeChatFont(savedChatFont))
-  }, [defaultSystemPrompt])
-
-  // Initial load settings from localStorage
-  useEffect(() => {
-    if (isClient) {
-      loadSettingsFromStorage()
-
-      // Set default language if not already set
-      const savedLanguage = localStorage.getItem(USER_PREFS_LANGUAGE)
-      if (!savedLanguage) {
-        setLanguage('English')
-        localStorage.setItem(USER_PREFS_LANGUAGE, 'English')
-      }
-    }
-  }, [isClient, loadSettingsFromStorage])
-
-  // Listen for profile sync updates
-  useEffect(() => {
-    if (!isClient) return
-
-    // Listen for storage events (from other tabs or sync)
-    window.addEventListener('storage', loadSettingsFromStorage)
-
-    // Also listen for our custom events that fire after profile sync
-    const handleProfileSyncUpdate = () => {
-      loadSettingsFromStorage()
-    }
-    const handlePixelateSidebarChatTitlesUpdate = (
-      event: CustomEvent<{ enabled: boolean }>,
-    ) => {
-      setPixelateSidebarChatTitles(event.detail.enabled)
-    }
-
-    // Listen for cloud sync setting changes (e.g., from modal or other sources)
-    const handleCloudSyncUpdate = () => {
-      setCloudSyncEnabledState(isCloudSyncEnabled())
-    }
-
-    // These events are fired by the profile sync when it updates localStorage
-    window.addEventListener('personalizationChanged', handleProfileSyncUpdate)
-    window.addEventListener('languageChanged', handleProfileSyncUpdate)
-    window.addEventListener(
-      'customSystemPromptChanged',
-      handleProfileSyncUpdate,
-    )
-    window.addEventListener(
-      'webSearchAvailableChanged',
-      handleProfileSyncUpdate,
-    )
-    window.addEventListener(
-      PIXELATE_SIDEBAR_CHAT_TITLES_CHANGED_EVENT,
-      handlePixelateSidebarChatTitlesUpdate as EventListener,
-    )
-    window.addEventListener('cloudSyncSettingChanged', handleCloudSyncUpdate)
-
-    return () => {
-      window.removeEventListener('storage', loadSettingsFromStorage)
-      window.removeEventListener(
-        'personalizationChanged',
-        handleProfileSyncUpdate,
-      )
-      window.removeEventListener('languageChanged', handleProfileSyncUpdate)
-      window.removeEventListener(
-        'customSystemPromptChanged',
-        handleProfileSyncUpdate,
-      )
-      window.removeEventListener(
-        'webSearchAvailableChanged',
-        handleProfileSyncUpdate,
-      )
-      window.removeEventListener(
-        PIXELATE_SIDEBAR_CHAT_TITLES_CHANGED_EVENT,
-        handlePixelateSidebarChatTitlesUpdate as EventListener,
-      )
-      window.removeEventListener(
-        'cloudSyncSettingChanged',
-        handleCloudSyncUpdate,
-      )
-    }
-  }, [isClient, loadSettingsFromStorage])
 
   const refreshPasskeyBundles = useCallback(async () => {
     // Latest-wins sequencing: overlapping refreshes (panel-open effect
@@ -804,83 +1125,49 @@ export function SettingsModal({
     passkeyAddDeviceAvailable,
   ])
 
-  // Save personalization settings and notify components
-  const savePersonalizationSettings = (values?: {
-    nickname?: string
-    profession?: string
-    traits?: string[]
-    additionalContext?: string
-    isEnabled?: boolean
-  }) => {
-    if (isClient) {
-      const currentNickname = values?.nickname ?? nickname
-      const currentProfession = values?.profession ?? profession
-      const currentTraits = values?.traits ?? selectedTraits
-      const currentContext = values?.additionalContext ?? additionalContext
-      const currentEnabled = values?.isEnabled ?? isUsingPersonalization
-
-      localStorage.setItem(USER_PREFS_NICKNAME, currentNickname)
-      localStorage.setItem(USER_PREFS_PROFESSION, currentProfession)
-      localStorage.setItem(USER_PREFS_TRAITS, JSON.stringify(currentTraits))
-      localStorage.setItem(USER_PREFS_ADDITIONAL_CONTEXT, currentContext)
-      localStorage.setItem(
-        USER_PREFS_PERSONALIZATION_ENABLED,
-        currentEnabled.toString(),
+  // Saves personalization details with whether personalization is on. The
+  // edits stay shown until the profile holds them, and an edit made while
+  // the save is in flight stays unsaved.
+  const savePersonalizationSettings = (
+    details: PersonalizationDetails,
+    isEnabled: boolean,
+  ) => {
+    void api
+      .updateProfile({ ...details, isUsingPersonalization: isEnabled })
+      .then(() =>
+        setPersonalizationEdits((edits) =>
+          Object.fromEntries(
+            Object.entries(edits).filter(
+              ([field, value]) =>
+                JSON.stringify(value) !==
+                JSON.stringify(details[field as keyof PersonalizationDetails]),
+            ),
+          ),
+        ),
       )
-
-      // Trigger event to notify other components
-      window.dispatchEvent(
-        new CustomEvent('personalizationChanged', {
-          detail: {
-            nickname: currentNickname,
-            profession: currentProfession,
-            traits: currentTraits,
-            additionalContext: currentContext,
-            language,
-            isEnabled: currentEnabled,
-            defaultSystemPrompt,
-          },
-        }),
-      )
-    }
-  }
-
-  // Save language setting separately
-  const saveLanguageSetting = (newLanguage: string) => {
-    if (isClient) {
-      localStorage.setItem(USER_PREFS_LANGUAGE, newLanguage)
-
-      // Trigger event to notify other components about language change
-      window.dispatchEvent(
-        new CustomEvent('languageChanged', {
-          detail: {
-            language: newLanguage,
-            defaultSystemPrompt,
-          },
-        }),
-      )
-    }
+      .catch(reportProfileError)
   }
 
   // Handle individual field changes. Edits are buffered locally and only
   // persisted when the user hits Save.
   const handleNicknameChange = (value: string) => {
-    setNickname(value)
+    editPersonalization({ nickname: value })
   }
 
   const handleProfessionChange = (value: string) => {
-    setProfession(value)
+    editPersonalization({ profession: value })
   }
 
   const handleTraitToggle = (trait: string) => {
-    const newTraits = selectedTraits.includes(trait)
-      ? selectedTraits.filter((t) => t !== trait)
-      : [...selectedTraits, trait]
-    setSelectedTraits(newTraits)
+    editPersonalization({
+      traits: selectedTraits.includes(trait)
+        ? selectedTraits.filter((t) => t !== trait)
+        : [...selectedTraits, trait],
+    })
   }
 
   const handleContextChange = (value: string) => {
-    setAdditionalContext(value)
+    editPersonalization({ additionalContext: value })
   }
 
   const hasUnsavedPersonalization =
@@ -892,294 +1179,84 @@ export function SettingsModal({
 
   const handleSavePersonalization = () => {
     if (!isClient) return
-    savePersonalizationSettings()
-    setSavedPersonalization({
+    savePersonalizationSettings(
+      { nickname, profession, traits: selectedTraits, additionalContext },
+      isUsingPersonalization,
+    )
+  }
+
+  const handleLanguageChange = (value: string) => {
+    if (isClient) setLanguage(value)
+  }
+
+  // Turning personalization on or off keeps unsaved edits.
+  const handleTogglePersonalization = (enabled: boolean) => {
+    if (!isClient) return
+    void api
+      .updateProfile({ isUsingPersonalization: enabled })
+      .catch(reportProfileError)
+  }
+
+  const handleClearPersonalization = () => {
+    const cleared = clearPersonalizationDetails({
       nickname,
       profession,
       traits: selectedTraits,
       additionalContext,
+      language,
+      isEnabled: isUsingPersonalization,
     })
-  }
-
-  const handleLanguageChange = (value: string) => {
-    setLanguage(value)
-    if (isClient) {
-      saveLanguageSetting(value)
-    }
-  }
-
-  const handleTogglePersonalization = (enabled: boolean) => {
-    setIsUsingPersonalization(enabled)
-    if (isClient) {
-      savePersonalizationSettings({
-        ...savedPersonalization,
-        isEnabled: enabled,
-      })
-    }
-  }
-
-  const handleResetPersonalization = () => {
-    setNickname('')
-    setProfession('')
-    setSelectedTraits([])
-    setAdditionalContext('')
-    setLanguage('English')
-    setSavedPersonalization({
-      nickname: '',
-      profession: '',
-      traits: [],
-      additionalContext: '',
+    editPersonalization({
+      nickname: cleared.nickname,
+      profession: cleared.profession,
+      traits: cleared.traits,
+      additionalContext: cleared.additionalContext,
     })
+    setShowClearPersonalizationConfirm(false)
 
     if (isClient) {
-      localStorage.removeItem(USER_PREFS_NICKNAME)
-      localStorage.removeItem(USER_PREFS_PROFESSION)
-      localStorage.removeItem(USER_PREFS_TRAITS)
-      localStorage.removeItem(USER_PREFS_ADDITIONAL_CONTEXT)
-      localStorage.setItem(USER_PREFS_LANGUAGE, 'English')
-      saveLanguageSetting('English')
-      savePersonalizationSettings({
-        nickname: '',
-        profession: '',
-        traits: [],
-        additionalContext: '',
-        isEnabled: isUsingPersonalization,
-      })
+      savePersonalizationSettings(
+        {
+          nickname: cleared.nickname,
+          profession: cleared.profession,
+          traits: cleared.traits,
+          additionalContext: cleared.additionalContext,
+        },
+        cleared.isEnabled,
+      )
     }
   }
 
   const handleChatFontChange = (font: ChatFont) => {
     setChatFont(font)
-    if (isClient) {
-      localStorage.setItem(SETTINGS_CHAT_FONT, font)
-      window.dispatchEvent(
-        new CustomEvent('chatFontChanged', {
-          detail: font,
-        }),
-      )
-    }
   }
 
-  // Helper to strip <system> tags for display
-  const stripSystemTags = (prompt: string): string => {
-    return prompt
-      .replace(/^<system>\s*\n?/, '')
-      .replace(/\n?<\/system>\s*$/, '')
-  }
-
-  // Helper to add <system> tags if not present
-  const ensureSystemTags = (prompt: string): string => {
-    const trimmed = prompt.trim()
-    if (!trimmed) return ''
-    if (!trimmed.startsWith('<system>')) {
-      return `<system>\n${trimmed}\n</system>`
-    }
-    return trimmed
-  }
-
-  // Handle custom system prompt changes
-  const handleToggleCustomPrompt = (enabled: boolean) => {
-    setIsUsingCustomPrompt(enabled)
-    if (isClient) {
-      localStorage.setItem(USER_PREFS_CUSTOM_PROMPT_ENABLED, enabled.toString())
-      // Only dispatch event when toggling the feature
-      const promptWithTags = ensureSystemTags(customSystemPrompt)
-      window.dispatchEvent(
-        new CustomEvent('customSystemPromptChanged', {
-          detail: {
-            isEnabled: enabled,
-            customPrompt: promptWithTags,
-          },
-        }),
-      )
-    }
-  }
-
-  const handleCustomPromptChange = (value: string) => {
-    setCustomSystemPrompt(value)
-  }
-
-  const handleCustomPromptBlur = () => {
-    if (isClient) {
-      // Store with system tags
-      const promptWithTags = ensureSystemTags(customSystemPrompt)
-      localStorage.setItem(USER_PREFS_CUSTOM_SYSTEM_PROMPT, promptWithTags)
-      // Only dispatch if currently enabled
-      if (isUsingCustomPrompt) {
-        window.dispatchEvent(
-          new CustomEvent('customSystemPromptChanged', {
-            detail: {
-              isEnabled: true,
-              customPrompt: promptWithTags,
-            },
-          }),
-        )
-      }
-    }
-  }
-
-  const startCreatePreset = () => {
-    setPromptEditor({ ...EMPTY_PRESET_EDITOR_STATE })
-  }
-
-  const startEditPreset = (preset: PromptPreset) => {
-    setPromptEditor({
-      mode: 'edit',
-      presetId: preset.id,
-      name: preset.name,
-      description: preset.description,
-      systemPrompt: stripSystemTags(preset.systemPrompt),
-    })
-  }
-
-  const handleDuplicatePreset = (preset: PromptPreset) => {
-    const copy = duplicatePreset(preset.id)
-    if (!copy) return
-    setPromptEditor({
-      mode: 'edit',
-      presetId: copy.id,
-      name: copy.name,
-      description: copy.description,
-      systemPrompt: stripSystemTags(copy.systemPrompt),
-    })
-  }
-
-  const handleDeletePreset = (preset: PromptPreset) => {
-    if (preset.isBuiltIn) return
-    setPresetPendingDelete(preset)
-  }
-
-  const handleConfirmDeletePreset = () => {
-    const preset = presetPendingDelete
-    if (!preset) return
-    deleteUserPreset(preset.id)
-    setPresetPendingDelete(null)
-  }
-
-  const handleSavePromptEditor = () => {
-    if (!promptEditor) return
-    const name = promptEditor.name.trim()
-    if (!name) return
-    const trimmed = promptEditor.systemPrompt.trim()
-    if (!trimmed) return
-    const promptWithTags = ensureSystemTags(trimmed)
-
-    if (promptEditor.mode === 'create') {
-      createUserPreset({
-        name,
-        description: promptEditor.description.trim(),
-        systemPrompt: promptWithTags,
-      })
-    } else if (promptEditor.presetId) {
-      updateUserPreset(promptEditor.presetId, {
-        name,
-        description: promptEditor.description.trim(),
-        systemPrompt: promptWithTags,
-      })
-    }
-    setPromptEditor(null)
-  }
-
-  // Restore default system prompt and persist immediately
-  const handleRestoreDefaultPrompt = () => {
-    const restoredWithoutTags = stripSystemTags(defaultSystemPrompt)
-    setCustomSystemPrompt(restoredWithoutTags)
-    if (isClient) {
-      const promptWithTags = ensureSystemTags(restoredWithoutTags)
-      localStorage.setItem(USER_PREFS_CUSTOM_SYSTEM_PROMPT, promptWithTags)
-      if (isUsingCustomPrompt) {
-        window.dispatchEvent(
-          new CustomEvent('customSystemPromptChanged', {
-            detail: {
-              isEnabled: true,
-              customPrompt: promptWithTags,
-            },
-          }),
-        )
-      }
-    }
-  }
-
+  // Turning cloud sync on needs the encryption key, which a passkey can
+  // create; turning it off keeps the harness's chats for when it returns.
   const handleCloudSyncToggle = async (enabled: boolean) => {
-    if (enabled) {
-      // Check if encryption key exists
-      if (!encryptionService.getKey()) {
-        // Prefer passkey setup when available
-        if (passkeySetupAvailable && onSetupPasskey) {
-          setIsOpen(false)
-          try {
-            const success = await onSetupPasskey()
-            if (success) return
-          } catch (error) {
-            toast({
-              title:
-                error instanceof PrfNotSupportedError
-                  ? 'Passkey provider not supported'
-                  : 'Passkey setup failed',
-              description:
-                error instanceof PrfNotSupportedError
-                  ? error.message
-                  : 'Could not create passkey backup. You can try again later.',
-              variant: 'destructive',
-            })
-          }
-          // Passkey setup didn't succeed — fall through to manual key setup
-          if (onCloudSyncSetupClick) {
-            onCloudSyncSetupClick()
-          }
-          return
-        }
-
-        // Close settings modal and show the cloud sync setup modal
-        setIsOpen(false)
-        if (onCloudSyncSetupClick) {
-          onCloudSyncSetupClick()
-        }
-        return
-      }
-
-      // If key exists, proceed with enabling
-      setCloudSyncEnabledState(true)
-      setCloudSyncEnabled(true)
-
-      // Clear the explicit disable flag when re-enabling
-      localStorage.removeItem(SETTINGS_CLOUD_SYNC_EXPLICITLY_DISABLED)
-    } else {
-      // Disabling cloud sync
-      setCloudSyncEnabledState(false)
-      setCloudSyncEnabled(false)
-
-      // Mark that user explicitly disabled cloud sync (to prevent auto-enable)
-      localStorage.setItem(SETTINGS_CLOUD_SYNC_EXPLICITLY_DISABLED, 'true')
-
+    if (!enabled || encryptionKey) {
+      recordCloudSyncPreference(enabled)
+      return
+    }
+    setIsOpen(false)
+    if (passkeySetupAvailable && onSetupPasskey) {
       try {
-        const deletedCount = await chatStorage.deleteAllNonLocalChats()
-        logInfo(
-          `Deleted ${deletedCount} synced chats when disabling cloud sync`,
-          {
-            component: 'SettingsModal',
-            action: 'handleCloudSyncToggle',
-          },
-        )
-        if (deletedCount > 0 && onChatsUpdated) {
-          onChatsUpdated()
-        }
+        if (await onSetupPasskey()) return
       } catch (error) {
-        logInfo('Failed to delete synced chats', {
-          component: 'SettingsModal',
-          action: 'handleCloudSyncToggle',
-          metadata: { error },
+        toast({
+          title:
+            error instanceof PrfNotSupportedError
+              ? 'Passkey provider not supported'
+              : 'Passkey setup failed',
+          description:
+            error instanceof PrfNotSupportedError
+              ? error.message
+              : 'Could not create passkey backup. You can try again later.',
+          variant: 'destructive',
         })
       }
     }
-
-    if (isClient) {
-      window.dispatchEvent(
-        new CustomEvent('cloudSyncSettingChanged', {
-          detail: { enabled },
-        }),
-      )
-    }
+    onCloudSyncSetupClick?.()
   }
 
   const handleUpgradeToPro = useCallback(async () => {
@@ -1258,9 +1335,11 @@ export function SettingsModal({
   const handleSignOut = useCallback(async () => {
     setIsSigningOut(true)
     showSignoutProgress()
+    requestExplicitSignout()
     try {
       await signOut()
     } catch (error) {
+      clearExplicitSignoutIntent()
       logError('Sign out failed', error, {
         component: 'SettingsModal',
         action: 'handleSignOut',
@@ -1271,765 +1350,583 @@ export function SettingsModal({
     }
   }, [signOut])
 
-  // Import handlers
-  const generateChatId = (createdAt?: Date) => {
-    const timestampMs = createdAt?.getTime() || Date.now()
-    return generateReverseId(timestampMs).id
-  }
+  // Chats imported without cloud sync, or signed out, are kept on this
+  // device (in this tab when signed out). Claude's project files always go to
+  // the cloud, which keeps projects.
+  const importsOnDevice = !cloudSyncEnabled
+  const importTarget: ImportTarget = importsOnDevice ? 'device' : 'cloud'
 
-  const getParseOptions = () => ({
-    generateChatId,
-    isCloudSyncEnabled: isCloudSyncEnabled(),
-  })
-
-  const saveImportedChats = async (
-    chats: Chat[],
-  ): Promise<{ imported: number; errors: string[] }> => {
-    setImportProgress({ current: 0, total: chats.length, type: 'chats' })
-
-    let imported = 0
-    const errors: string[] = []
-
-    // Save all chats to IndexedDB first (skip cloud sync on individual saves)
-    for (let i = 0; i < chats.length; i++) {
-      try {
-        await chatStorage.saveChat(chats[i], true) // skipCloudSync = true
-        imported++
-      } catch {
-        errors.push(`Failed to save "${chats[i].title}" locally`)
-      }
-      setImportProgress({
-        current: i + 1,
-        total: chats.length,
-        type: 'chats',
-      })
-    }
-
-    // Bulk upload to cloud if sync is enabled
-    if (isCloudSyncEnabled() && (await cloudStorage.isAuthenticated())) {
-      const CHUNK_SIZE = 100
-      const chatsToUpload = chats.filter((c) => !c.isLocalOnly)
-      let cloudUploadFailed = false
-
-      for (let i = 0; i < chatsToUpload.length; i += CHUNK_SIZE) {
-        const chunk = chatsToUpload.slice(i, i + CHUNK_SIZE)
-        try {
-          const result = await cloudStorage.bulkUploadChats(chunk)
-          if (result.failed > 0) {
-            result.results
-              .filter((r) => !r.success)
-              .forEach((r) =>
-                errors.push(
-                  `Cloud upload failed: ${r.error || r.conversationId}`,
-                ),
-              )
-          }
-        } catch (err) {
-          if (!cloudUploadFailed) {
-            errors.push(
-              `Cloud sync failed: ${err instanceof Error ? err.message : 'Unknown error'}`,
-            )
-            cloudUploadFailed = true
-          }
-        }
-      }
-    }
-
-    return { imported, errors }
-  }
-
-  // Cloud-sync users import off-device: the raw export is uploaded to
-  // the enclave, which parses, seals, and stores everything without the
-  // plaintext touching app servers, then emails the user on completion.
-  const shouldImportOffDevice = () =>
-    Boolean(isSignedIn) && isCloudSyncEnabled() && hasPrimaryKey()
-
-  const importOffDevice = async (
-    source: 'chatgpt' | 'claude' | 'tinfoil',
-    file: File,
-    sourceLabel: string,
-  ) => {
-    setImportSource(source)
-    setIsImporting(true)
-    setImportResult(null)
+  // An action that finished stays reported as done when the chat list
+  // cannot reload after it; the list shows its own failure.
+  const refreshChatsAfter = async (action: string) => {
     try {
-      const { status } = await runOffDeviceImport(source, file)
-      const errors = status.errors ?? []
-      const pending = status.status === 'staging' || status.status === 'running'
-      setImportResult({
-        success: status.status !== 'failed',
-        chatsImported: status.imported,
-        projectsImported: 0,
-        errors,
-        pending,
-        message: pending
-          ? `Your ${sourceLabel} export is being imported securely. We'll email you when it's done.`
-          : undefined,
+      await onChatsUpdated?.()
+    } catch (cause) {
+      logError('Failed to refresh chats', cause, {
+        component: 'SettingsModal',
+        action,
       })
-      toast({
-        title: 'Import started',
-        description: `Your ${sourceLabel} export is being imported securely. We'll email you when it's done.`,
+    }
+  }
+
+  // Imports upload the original export to the chat service, which converts
+  // it. Chats for this device come back and are stored here; cloud data is
+  // stored off device, and the user is emailed when a long job finishes. An
+  // export split across files is uploaded a file at a time, each cloud job
+  // finishing before the next file is uploaded.
+  const importFiles = async (
+    source: ImportSection,
+    files: readonly File[],
+    sourceLabel: string,
+    target: ImportTarget = importTarget,
+  ) => {
+    if (files.length === 0) return
+    const fileNames = files.map((file) => file.name)
+    setIsImporting(true)
+    setImportSource(source)
+    setImportResult(null)
+    importAbortControllerRef.current?.abort()
+    const controller = new AbortController()
+    importAbortControllerRef.current = controller
+    try {
+      const outcome = await runImports(target, files, {
+        signal: controller.signal,
+        ...importProgressReporter(files, target, setImportProgress),
       })
-      if (!pending && onChatsUpdated) {
-        onChatsUpdated()
+      const result = describeImportOutcome(outcome, fileNames, sourceLabel)
+      setImportResult(result)
+      if (result.failed) {
+        toast({
+          title: 'Import failed',
+          description: result.errors[0] ?? result.message,
+          variant: 'destructive',
+        })
+      } else if (result.pending) {
+        toast({ title: 'Import started', description: result.message })
+      } else {
+        toast({
+          title: 'Import complete',
+          description: `Imported ${describeImportedItems(result)} from ${sourceLabel}${result.skipped ? `. ${describeSkippedChats(result.skipped)}` : ''}`,
+        })
       }
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Failed to start import'
-      setImportResult({
-        success: false,
-        chatsImported: 0,
-        projectsImported: 0,
-        errors: [message],
-      })
+      if (
+        !result.pending ||
+        result.chatsImported > 0 ||
+        result.projectsImported > 0
+      ) {
+        await refreshChatsAfter('importFiles')
+        if (target === 'cloud') await refreshProjects()
+      }
+    } catch (cause) {
+      // An account change ends the import.
+      if (controller.signal.aborted || api.lifetime.signal.aborted) return
+      const result = describeImportError(cause, fileNames)
+      setImportResult(result)
       toast({
         title: 'Import failed',
         description: `Could not start the ${sourceLabel} import`,
         variant: 'destructive',
       })
+      if (result.chatsImported > 0) await refreshChatsAfter('importFiles')
     } finally {
-      setIsImporting(false)
-      setImportProgress(null)
+      if (importAbortControllerRef.current === controller) {
+        importAbortControllerRef.current = null
+        setIsImporting(false)
+        setImportProgress(null)
+      }
     }
   }
 
-  const handleImportChatGPT = async (
-    e: React.ChangeEvent<HTMLInputElement>,
-  ) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-
-    if (shouldImportOffDevice()) {
-      await importOffDevice('chatgpt', file, 'ChatGPT')
-      e.target.value = ''
-      return
-    }
-
-    setImportSource('chatgpt')
-    setIsImporting(true)
-    setImportResult(null)
-
+  const checkImportProgress = async (jobId: string) => {
     try {
-      const content = await file.text()
-      const data = JSON.parse(content)
-
-      if (!Array.isArray(data)) {
-        throw new Error('Invalid ChatGPT export format')
+      const status = await importStatus(jobId)
+      setImportResult(describeImportKickoff(status, 'archive'))
+      if (status.status === 'completed' || status.status === 'partial') {
+        await onChatsUpdated?.()
+        await refreshProjects()
       }
-
-      const chats = parseChatGPTConversations(data, getParseOptions())
-      const { imported, errors } = await saveImportedChats(chats)
-
-      setImportResult({
-        success: errors.length === 0,
-        chatsImported: imported,
-        projectsImported: 0,
-        errors,
-      })
-
-      if (onChatsUpdated) {
-        onChatsUpdated()
-      }
-
-      toast({
-        title: 'Import complete',
-        description: `Imported ${imported} chat${imported !== 1 ? 's' : ''} from ChatGPT`,
-      })
-    } catch (err) {
-      setImportResult({
-        success: false,
-        chatsImported: 0,
-        projectsImported: 0,
-        errors: [err instanceof Error ? err.message : 'Failed to parse file'],
-      })
-      toast({
-        title: 'Import failed',
-        description: 'Could not parse the ChatGPT export file',
-        variant: 'destructive',
-      })
-    } finally {
-      setIsImporting(false)
-      setImportProgress(null)
-      e.target.value = ''
+    } catch (cause) {
+      reportHarnessError(cause)
     }
   }
 
   const handleImportTinfoil = async (
-    e: React.ChangeEvent<HTMLInputElement>,
+    event: React.ChangeEvent<HTMLInputElement>,
   ) => {
-    const file = e.target.files?.[0]
+    const file = event.target.files?.[0]
+    event.target.value = ''
     if (!file) return
-
-    if (shouldImportOffDevice()) {
-      await importOffDevice('tinfoil', file, 'Tinfoil')
-      e.target.value = ''
-      return
-    }
-
-    setImportSource('tinfoil')
-    setIsImporting(true)
-    setImportResult(null)
-
-    try {
-      const chats = await parseLocalTinfoilExport(file, getParseOptions())
-      const { imported, errors } = await saveImportedChats(chats)
-
-      setImportResult({
-        success: errors.length === 0,
-        chatsImported: imported,
-        projectsImported: 0,
-        errors,
-      })
-
-      if (onChatsUpdated) {
-        onChatsUpdated()
-      }
-
-      toast({
-        title: 'Import complete',
-        description: `Imported ${imported} chat${imported !== 1 ? 's' : ''} from Tinfoil`,
-      })
-    } catch (err) {
-      setImportResult({
-        success: false,
-        chatsImported: 0,
-        projectsImported: 0,
-        errors: [err instanceof Error ? err.message : 'Failed to parse file'],
-      })
-      toast({
-        title: 'Import failed',
-        description: 'Could not parse the Tinfoil export file',
-        variant: 'destructive',
-      })
-    } finally {
-      setIsImporting(false)
-      setImportProgress(null)
-      e.target.value = ''
-    }
+    await importFiles('tinfoil', [file], 'Tinfoil')
   }
 
-  const handleImportClaudeConversations = async (
-    e: React.ChangeEvent<HTMLInputElement>,
+  // File pickers only stage the selection; the import runs once the user
+  // confirms the set from the staged file list.
+  const stageImportFiles = (
+    kind: StagedImportKind,
+    event: React.ChangeEvent<HTMLInputElement>,
   ) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-
-    if (shouldImportOffDevice()) {
-      await importOffDevice('claude', file, 'Claude')
-      e.target.value = ''
-      return
-    }
-
-    setImportSource('claude')
-    setIsImporting(true)
-    setImportResult(null)
-
-    try {
-      const content = await file.text()
-      const data = JSON.parse(content)
-
-      if (!Array.isArray(data)) {
-        throw new Error('Invalid Claude export format')
-      }
-
-      const chats = parseClaudeConversations(data, getParseOptions())
-      const { imported, errors } = await saveImportedChats(chats)
-
-      setImportResult({
-        success: errors.length === 0,
-        chatsImported: imported,
-        projectsImported: 0,
-        errors,
-      })
-
-      if (onChatsUpdated) {
-        onChatsUpdated()
-      }
-
-      toast({
-        title: 'Import complete',
-        description: `Imported ${imported} chat${imported !== 1 ? 's' : ''} from Claude`,
-      })
-    } catch (err) {
-      setImportResult({
-        success: false,
-        chatsImported: 0,
-        projectsImported: 0,
-        errors: [err instanceof Error ? err.message : 'Failed to parse file'],
-      })
-      toast({
-        title: 'Import failed',
-        description: 'Could not parse the Claude export file',
-        variant: 'destructive',
-      })
-    } finally {
-      setIsImporting(false)
-      setImportProgress(null)
-      e.target.value = ''
-    }
-  }
-
-  const handleImportClaudeProjects = async (
-    e: React.ChangeEvent<HTMLInputElement>,
-  ) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-
-    if (!isPremium) {
+    const selected = Array.from(event.target.files ?? [])
+    event.target.value = ''
+    if (selected.length === 0) return
+    if (
+      kind === 'claude-conversations' &&
+      !isPremium &&
+      selected.some(
+        (file) =>
+          file.name.toLowerCase().endsWith('.zip') ||
+          file.type === ZIP_MIME_TYPE,
+      )
+    ) {
       toast({
         title: 'Premium required',
-        description: 'Project import is only available for premium users',
+        description: 'Claude archives containing projects require Premium',
         variant: 'destructive',
       })
-      e.target.value = ''
       return
     }
-
-    setImportSource('claude')
-    setIsImporting(true)
     setImportResult(null)
-
-    try {
-      const content = await file.text()
-      const data = JSON.parse(content)
-
-      if (!Array.isArray(data)) {
-        throw new Error('Invalid Claude projects export format')
+    const source = stagedImportSource(kind)
+    setStagedImports((previous) => {
+      const current = previous[source]
+      const existing = current?.kind === kind ? current.files : []
+      const isDuplicate = (file: File) =>
+        existing.some(
+          (other) =>
+            other.name === file.name &&
+            other.size === file.size &&
+            other.lastModified === file.lastModified,
+        )
+      return {
+        ...previous,
+        [source]: {
+          kind,
+          files: [
+            ...existing,
+            ...selected.filter((file) => !isDuplicate(file)),
+          ],
+        },
       }
+    })
+  }
 
-      const parsedProjects = parseClaudeProjects(data)
-      setImportProgress({
-        current: 0,
-        total: parsedProjects.length,
-        type: 'projects',
-      })
+  const clearStagedImport = (source: ImportSourceKey) => {
+    setStagedImports((previous) => {
+      const { [source]: _removed, ...rest } = previous
+      return rest
+    })
+  }
 
-      let imported = 0
-      const errors: string[] = []
-
-      // Dynamically import project storage to avoid circular dependencies
-      const { projectStorage } =
-        await import('@/services/cloud/project-storage')
-
-      for (let i = 0; i < parsedProjects.length; i++) {
-        const project = parsedProjects[i]
-        try {
-          const createdProject = await projectStorage.createProject({
-            name: project.name,
-            description: project.description,
-            systemInstructions: project.systemInstructions,
-          })
-
-          for (const doc of project.docs) {
-            try {
-              await projectStorage.uploadDocument(
-                createdProject.id,
-                doc.filename,
-                'text/markdown',
-                doc.content,
-              )
-            } catch {
-              errors.push(
-                `Failed to import document "${doc.filename}" for project "${project.name}"`,
-              )
-            }
-          }
-
-          imported++
-        } catch (err) {
-          errors.push(`Failed to import project "${project.name}"`)
-        }
-        setImportProgress({
-          current: i + 1,
-          total: parsedProjects.length,
-          type: 'projects',
-        })
+  const removeStagedFile = (source: ImportSourceKey, index: number) => {
+    setStagedImports((previous) => {
+      const current = previous[source]
+      if (!current) return previous
+      const files = current.files.filter((_, i) => i !== index)
+      if (files.length === 0) {
+        const { [source]: _removed, ...rest } = previous
+        return rest
       }
+      return { ...previous, [source]: { ...current, files } }
+    })
+  }
 
-      setImportResult({
-        success: errors.length === 0,
-        chatsImported: 0,
-        projectsImported: imported,
-        errors,
-      })
-
-      toast({
-        title: 'Import complete',
-        description: `Imported ${imported} project${imported !== 1 ? 's' : ''} from Claude`,
-      })
-    } catch (err) {
-      setImportResult({
-        success: false,
-        chatsImported: 0,
-        projectsImported: 0,
-        errors: [err instanceof Error ? err.message : 'Failed to parse file'],
-      })
-      toast({
-        title: 'Import failed',
-        description: 'Could not parse the Claude projects file',
-        variant: 'destructive',
-      })
-    } finally {
-      setIsImporting(false)
-      setImportProgress(null)
-      e.target.value = ''
+  const runStagedImport = async (source: ImportSourceKey) => {
+    const staged = stagedImports[source]
+    if (!staged) return
+    const { kind, files } = staged
+    clearStagedImport(source)
+    switch (kind) {
+      case 'chatgpt':
+        await importFiles('chatgpt', files, 'ChatGPT')
+        break
+      case 'claude-projects':
+        await importFiles('claude', files, 'Claude', 'cloud')
+        break
+      case 'claude-conversations':
+        await importFiles('claude', files, 'Claude')
+        break
     }
   }
 
-  // Export chats as conversations.json
-  const downloadChats = async (chatsToExport: Chat[]) => {
-    if (chatsToExport.length === 0) {
-      toast({
-        title: 'No chats to export',
-        description: 'You have no chats to export yet.',
-        variant: 'destructive',
-      })
-      return
+  const stagedImportSource = (kind: StagedImportKind): ImportSourceKey =>
+    kind === 'chatgpt' ? 'chatgpt' : 'claude'
+
+  const stagedImportInputRef = (kind: StagedImportKind) => {
+    switch (kind) {
+      case 'chatgpt':
+        return chatGptFileInputRef
+      case 'claude-projects':
+        return claudeProjectsFileInputRef
+      case 'claude-conversations':
+        return claudeConversationsFileInputRef
     }
+  }
 
-    setIsExporting(true)
-    setExportType('chats')
+  const stagedImportLabel = (kind: StagedImportKind) =>
+    kind === 'claude-projects' ? 'Import projects' : 'Import conversations'
 
+  const renderStagedImport = (source: ImportSourceKey) => {
+    const staged = stagedImports[source]
+    if (!staged) return null
+    return (
+      <ImportFileList
+        files={staged.files}
+        isDarkMode={isDarkMode}
+        onRemove={(index) => removeStagedFile(source, index)}
+        onAddMore={() => stagedImportInputRef(staged.kind).current?.click()}
+        onImport={() => void runStagedImport(source)}
+        onCancel={() => clearStagedImport(source)}
+        importLabel={stagedImportLabel(staged.kind)}
+        importDisabled={isImporting}
+      />
+    )
+  }
+
+  // Rendered in place of a source's upload button so progress and the
+  // outcome appear inside the box the user is importing from.
+  const renderImportStatus = (source: ImportSection) => {
+    if (importSource !== source) return null
+    if (isImporting) {
+      // A file's upload reports no progress until the chat service answers,
+      // so the bar moves without a value meanwhile.
+      const isUploading = !importProgress || importProgress.type === 'upload'
+      const { title, detail, percent } = describeImportProgress(
+        importProgress ?? {
+          type: 'upload',
+          file: 1,
+          files: 1,
+          uploadedBytes: 0,
+          totalBytes: 0,
+          percent: 0,
+        },
+      )
+      return (
+        <div
+          role="status"
+          className={cn(
+            'rounded-lg border border-border-subtle p-4',
+            isDarkMode ? 'bg-surface-chat' : 'bg-surface-sidebar',
+          )}
+        >
+          <div className="flex items-center gap-3">
+            <PiSpinner
+              className="h-5 w-5 animate-spin text-brand-accent-dark dark:text-brand-accent-light"
+              aria-hidden="true"
+            />
+            <div className="flex-1">
+              <div className="font-aeonik text-sm font-medium text-content-primary">
+                {title}
+              </div>
+              {detail && (
+                <div className="font-aeonik-fono text-xs text-content-muted">
+                  {detail}
+                </div>
+              )}
+            </div>
+          </div>
+          <div
+            role="progressbar"
+            aria-label="Import progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={isUploading ? undefined : Math.round(percent)}
+            className="mt-3 flex h-2 overflow-hidden rounded-full bg-border-subtle"
+          >
+            <div
+              className="h-full bg-brand-accent-dark transition-all dark:bg-brand-accent-light"
+              style={{ width: `${percent}%` }}
+            />
+            {isUploading && (
+              <div className="h-full flex-1 animate-pulse bg-brand-accent-dark/40 dark:bg-brand-accent-light/40" />
+            )}
+          </div>
+        </div>
+      )
+    }
+    if (importResult && !isImporting) {
+      return (
+        <div
+          role="status"
+          className={cn(
+            'rounded-lg border p-4',
+            importResult.success
+              ? 'border-brand-accent-dark/30 bg-brand-accent-dark/10 dark:border-brand-accent-light/30 dark:bg-brand-accent-light/10'
+              : 'border-red-500/30 bg-red-500/10',
+          )}
+        >
+          <div className="flex items-start gap-3">
+            {importResult.success ? (
+              <TfBoxCheckmark
+                className="h-5 w-5 shrink-0 text-brand-accent-dark dark:text-brand-accent-light"
+                aria-hidden="true"
+              />
+            ) : (
+              <TfBoxX
+                className="h-5 w-5 shrink-0 text-red-500"
+                aria-hidden="true"
+              />
+            )}
+            <div className="flex-1">
+              <div
+                className={cn(
+                  'font-aeonik text-sm font-medium',
+                  importResult.success
+                    ? 'text-brand-accent-dark dark:text-brand-accent-light'
+                    : 'text-red-500',
+                )}
+              >
+                {importResultTitle(importResult)}
+              </div>
+              {importResult.message && (
+                <div className="font-aeonik-fono text-xs text-content-muted">
+                  {importResult.message}
+                </div>
+              )}
+              <div className="font-aeonik-fono text-xs text-content-muted">
+                {importResult.chatsImported > 0 &&
+                  `${importResult.chatsImported} chat${importResult.chatsImported !== 1 ? 's' : ''} imported`}
+                {importResult.chatsImported > 0 &&
+                  importResult.projectsImported > 0 &&
+                  ', '}
+                {importResult.projectsImported > 0 &&
+                  `${importResult.projectsImported} project${importResult.projectsImported !== 1 ? 's' : ''} imported`}
+              </div>
+              {!!importResult.skipped && (
+                <div className="font-aeonik-fono text-xs text-content-muted">
+                  {describeSkippedChats(importResult.skipped)}
+                </div>
+              )}
+              {importResult.pending && importResult.jobId && (
+                <button
+                  type="button"
+                  className="mt-2 font-aeonik-fono text-xs text-content-primary hover:underline"
+                  onClick={() => void checkImportProgress(importResult.jobId!)}
+                >
+                  Check import progress
+                </button>
+              )}
+              {importResult.errors.length > 0 && (
+                <div className="mt-2 text-xs text-red-400">
+                  {importResult.errors.slice(0, 3).map((err, i) => (
+                    <div key={i}>{err}</div>
+                  ))}
+                  {importResult.errors.length > 3 && (
+                    <div>+{importResult.errors.length - 3} more errors</div>
+                  )}
+                </div>
+              )}
+              {importResult.warnings && importResult.warnings.length > 0 && (
+                <div className="mt-2 font-aeonik-fono text-xs text-content-muted">
+                  {importResult.warnings
+                    .slice(0, MAX_LISTED_IMPORT_WARNINGS)
+                    .map((warning, i) => (
+                      <div key={i}>{warning}</div>
+                    ))}
+                  {importResult.warnings.length >
+                    MAX_LISTED_IMPORT_WARNINGS && (
+                    <div>
+                      +
+                      {importResult.warnings.length -
+                        MAX_LISTED_IMPORT_WARNINGS}{' '}
+                      more warnings
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setImportResult(null)
+                setImportSource(null)
+              }}
+              aria-label="Dismiss"
+              className="shrink-0 rounded p-0.5 text-content-muted transition-colors hover:text-content-primary"
+            >
+              <TfBoxX className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )
+    }
+    return null
+  }
+
+  // The chat service exports the chats kept on this device (in this tab when
+  // signed out) and, with cloud sync, the stored chats. An account change
+  // ends the export without a download.
+  const handleExportAllChats = async () => {
+    chatExportAbortControllerRef.current?.abort()
+    const controller = new AbortController()
+    chatExportAbortControllerRef.current = controller
+    const isCurrent = () => chatExportAbortControllerRef.current === controller
+    setChatExport({ status: 'running', startedAt: Date.now(), received: 0 })
     try {
-      // Fetch one binary attachment at a time so the browser never
-      // holds every attachment's bytes in memory at once.
-      const fetchAttachmentBytes = async (
-        att: Attachment,
-      ): Promise<Uint8Array | null> => {
-        try {
-          if (att.base64) {
-            return base64ToUint8Array(att.base64)
-          }
-          if (att.encryptionKey) {
-            return await attachmentGet({
-              id: att.id,
-              attKeyB64: att.encryptionKey,
-            })
-          }
-        } catch {
-          logWarning('Failed to fetch attachment for export', {
-            component: 'SettingsModal',
-            action: 'downloadChats',
-            metadata: { attachmentId: att.id },
-          })
-        }
-        return null
+      const exported = await exportArchive('conversations', {
+        cloud: cloudSyncEnabled,
+        signal: AbortSignal.any([controller.signal, api.lifetime.signal]),
+        onProgress: (received) => {
+          if (isCurrent())
+            setChatExport((state) =>
+              state?.status === 'running' ? { ...state, received } : state,
+            )
+        },
+      })
+      if (!isCurrent()) return
+      if (!exported) {
+        setChatExport({
+          status: 'done',
+          message: 'You have no chats to export yet.',
+          warnings: [],
+        })
+        toast({
+          title: 'No chats to export',
+          description: 'You have no chats to export yet.',
+          variant: 'destructive',
+        })
+        return
       }
-
-      const archive = await buildChatExport(chatsToExport, fetchAttachmentBytes)
-      const blob =
-        typeof archive.data === 'string'
-          ? new Blob([archive.data], { type: archive.mimeType })
-          : new Blob([new Uint8Array(archive.data)], {
-              type: archive.mimeType,
-            })
-      const url = window.URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = archive.filename
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      window.URL.revokeObjectURL(url)
-
+      const { chats: exportedChats, warnings } = exported
+      const message =
+        exportedChats === undefined
+          ? 'Your chats were exported.'
+          : `Exported ${exportedChats} conversation${exportedChats !== 1 ? 's' : ''} successfully.`
+      setChatExport({ status: 'done', message, warnings })
       toast({
         title: 'Export complete',
-        description: `Exported ${chatsToExport.length} conversation${chatsToExport.length !== 1 ? 's' : ''} successfully.`,
+        description: warnings.length
+          ? `${message} ${describeExportWarnings(warnings.length)}`
+          : message,
       })
     } catch (error) {
-      logError('Failed to create conversations export', error, {
-        component: 'SettingsModal',
-        action: 'downloadChats',
-      })
-      toast({
-        title: 'Export failed',
-        description: 'Failed to download conversations. Please try again.',
-        variant: 'destructive',
-      })
-    } finally {
-      setIsExporting(false)
-      setExportType(null)
-    }
-  }
-
-  // Fetch all chats (including cloud) and export them
-  const handleExportAllChats = async () => {
-    setIsPreparingExport(true)
-    setExportType('chats')
-
-    try {
-      const chatsById = new Map<string, Chat>()
-      const addChat = (chat: Chat) => {
-        if (!chat.id || chatsById.has(chat.id)) return
-        chatsById.set(chat.id, chat)
+      if (!isCurrent()) return
+      if (api.lifetime.signal.aborted) {
+        setChatExport(null)
+        return
       }
-
-      const indexedDbChats = await chatStorage.getAllChats()
-      indexedDbChats.forEach(addChat)
-      if (!isSignedIn) {
-        sessionChatStorage.getAllChats().forEach(addChat)
+      if (controller.signal.aborted) {
+        setChatExport({
+          status: 'failed',
+          message: 'Export canceled. No file was saved.',
+          canceled: true,
+        })
+        return
       }
-
-      // If cloud sync is enabled, fetch all chats with pagination
-      if (isCloudSyncEnabled() && isSignedIn) {
-        let hasMore = true
-        let continuationToken: string | undefined
-
-        while (hasMore) {
-          const result = await cloudSync.loadChatsWithPagination({
-            limit: 50,
-            continuationToken,
-            loadLocal: !continuationToken, // Only load local on first page to avoid duplicates
-          })
-
-          // Convert StoredChat to Chat
-          for (const storedChat of result.chats) {
-            addChat({
-              id: storedChat.id,
-              title: storedChat.title,
-              messages: storedChat.messages,
-              createdAt: new Date(storedChat.createdAt),
-              updatedAt: storedChat.updatedAt,
-              isLocalOnly: storedChat.isLocalOnly,
-              isBlankChat: storedChat.isBlankChat,
-              syncedAt: storedChat.syncedAt,
-              projectId: storedChat.projectId,
-            })
-          }
-
-          hasMore = result.hasMore
-          continuationToken = result.nextToken
-        }
-      }
-
-      // Filter out blank chats and chats that failed decryption
-      const exportableChats = Array.from(chatsById.values()).filter(
-        (chat) =>
-          !chat.isBlankChat && chat.messages && chat.messages.length > 0,
-      )
-
-      setIsPreparingExport(false)
-      await downloadChats(exportableChats)
-    } catch (error) {
-      logError('Failed to prepare chats for export', error, {
+      logError('Failed to export chats', error, {
         component: 'SettingsModal',
         action: 'handleExportAllChats',
       })
+      const message = describeChatExportError(error)
+      setChatExport({ status: 'failed', message, canceled: false })
       toast({
         title: 'Export failed',
-        description: 'Failed to prepare chats for export. Please try again.',
+        description: message,
         variant: 'destructive',
       })
-      setIsPreparingExport(false)
-      setExportType(null)
+    } finally {
+      if (isCurrent()) chatExportAbortControllerRef.current = null
     }
   }
 
-  // Delete every chat the user owns (local IndexedDB + cloud + session).
-  // Defense in depth: re-check the typed confirmation phrase here in addition
-  // to gating the submit button on it, so the destructive action cannot be
-  // triggered accidentally even if the UI layer is bypassed.
   const handleDeleteAllChats = async () => {
-    if (
-      deleteAllChatsConfirmText.trim().toLowerCase() !==
-      DELETE_ALL_CHATS_CONFIRM_PHRASE
-    ) {
-      return
-    }
-
     setIsDeletingAllChats(true)
     try {
-      if (isSignedIn) {
-        const result = await chatStorage.deleteAllChats()
-        toast({
-          title: 'All chats deleted',
-          description: result.notificationSent
-            ? 'We will email you a confirmation.'
-            : 'Email confirmation could not be sent.',
-        })
-      } else {
-        sessionChatStorage.clearAll()
-        toast({
-          title: 'All chats deleted',
-          description: 'Removed all chats from this browser session.',
-        })
-      }
-
-      if (onChatsUpdated) {
-        onChatsUpdated()
-      }
-    } catch (error) {
-      logError('Failed to delete all chats', error, {
-        component: 'SettingsModal',
-        action: 'handleDeleteAllChats',
+      const { cloudDeletionCompleted } = await onDeleteAllChats({
+        keepFavorites,
       })
+      onAllChatsDeleted?.()
+      await refreshChatsAfter('handleDeleteAllChats')
+      toast(
+        cloudSyncEnabled || !isSignedIn
+          ? {
+              title: getDeleteAllChatsSuccessTitle(
+                Boolean(isSignedIn),
+                cloudDeletionCompleted,
+                keepFavorites,
+              ),
+              description: getDeleteAllChatsSuccessDescription(
+                Boolean(isSignedIn),
+                cloudDeletionCompleted,
+                keepFavorites,
+              ),
+            }
+          : keepFavorites
+            ? {
+                title: 'Chats deleted',
+                description:
+                  'Removed every chat but your favorites from this device.',
+              }
+            : {
+                title: 'All chats deleted',
+                description: 'Removed all chats from this device.',
+              },
+      )
+    } catch (cause) {
       toast({
         title: 'Delete failed',
-        description: 'Failed to delete all chats. Please try again.',
+        description:
+          cause instanceof Error ? cause.message : 'Unable to delete chats.',
         variant: 'destructive',
       })
     } finally {
       setIsDeletingAllChats(false)
-      setShowDeleteAllChatsConfirm(false)
-      setDeleteAllChatsConfirmText('')
     }
   }
 
-  // Delete every project the user owns. Same defense-in-depth confirmation
-  // gate as handleDeleteAllChats.
   const handleDeleteAllProjects = async () => {
-    if (
-      deleteAllProjectsConfirmText.trim().toLowerCase() !==
-      DELETE_ALL_PROJECTS_CONFIRM_PHRASE
-    ) {
-      return
-    }
-
     setIsDeletingAllProjects(true)
     try {
-      const result = await projectStorage.deleteAllProjects()
+      const { deleted } = await deleteAllProjects(api)
+      onAllProjectsDeleted?.()
+      await refreshProjects()
+      await refreshChatsAfter('handleDeleteAllProjects')
       toast({
         title: 'All projects deleted',
-        description: result.notificationSent
-          ? 'We will email you a confirmation.'
-          : 'Email confirmation could not be sent.',
+        description: `Deleted ${deleted} ${deleted === 1 ? 'project' : 'projects'}.`,
       })
-
-      await refreshProjects()
-
-      // Project deletion detaches chats from projects on the server, so the
-      // chat list in the sidebar may need to refresh too.
-      if (onChatsUpdated) {
-        onChatsUpdated()
-      }
-    } catch (error) {
-      logError('Failed to delete all projects', error, {
-        component: 'SettingsModal',
-        action: 'handleDeleteAllProjects',
-      })
+    } catch (cause) {
       toast({
         title: 'Delete failed',
-        description: 'Failed to delete all projects. Please try again.',
+        description:
+          cause instanceof Error ? cause.message : 'Unable to delete projects.',
         variant: 'destructive',
       })
     } finally {
       setIsDeletingAllProjects(false)
-      setShowDeleteAllProjectsConfirm(false)
-      setDeleteAllProjectsConfirmText('')
     }
   }
 
-  // Export projects as projects.json
-  const downloadProjects = async (
-    projectsToExport: Array<{
-      id: string
-      name: string
-      description: string
-      systemInstructions: string
-      memory: Array<{ fact: string }>
-      createdAt: string
-      updatedAt: string
-    }>,
-  ) => {
-    if (projectsToExport.length === 0) {
-      toast({
-        title: 'No projects to export',
-        description: 'You have no projects to export yet.',
-        variant: 'destructive',
-      })
-      return
-    }
-
+  const downloadProjectsForClaude = async () => {
     setIsExporting(true)
-    setExportType('projects')
-
+    setProjectExportResult(null)
     try {
-      // Fetch documents for each project and convert to Claude-compatible format
-      const projectsWithDocs = await Promise.all(
-        projectsToExport.map(async (project) => {
-          const docs: Array<{
-            uuid: string
-            filename: string
-            content: string
-            created_at: string
-          }> = []
-
-          // Try to fetch documents for this project
-          try {
-            const docsResponse = await projectStorage.listDocuments(
-              project.id,
-              {
-                includeContent: true,
-              },
-            )
-
-            if (docsResponse.documents && docsResponse.documents.length > 0) {
-              await Promise.all(
-                docsResponse.documents.map(async (doc) => {
-                  try {
-                    const fullDoc = await projectStorage.getDocument(
-                      project.id,
-                      doc.id,
-                    )
-                    if (fullDoc && fullDoc.content) {
-                      docs.push({
-                        uuid: doc.id,
-                        filename: fullDoc.filename,
-                        content: fullDoc.content,
-                        created_at: new Date().toISOString(),
-                      })
-                    }
-                  } catch {
-                    // Skip documents that fail to fetch
-                  }
-                }),
-              )
+      const { projects, documents } = await exportClaudeProjects()
+      setProjectExportResult({
+        message: `Exported ${projects} project${projects !== 1 ? 's' : ''} and ${documents} document${documents !== 1 ? 's' : ''}.`,
+      })
+      toast(
+        projects === 0
+          ? {
+              title: 'No projects exported',
+              description: 'You have no projects to export yet.',
+              variant: 'destructive',
             }
-          } catch {
-            // Skip documents if we can't fetch them
-          }
-
-          return {
-            uuid: project.id,
-            name: project.name,
-            description: project.description || undefined,
-            prompt_template: project.systemInstructions || undefined,
-            created_at: new Date(project.createdAt).toISOString(),
-            updated_at: new Date(project.updatedAt).toISOString(),
-            docs: docs.length > 0 ? docs : undefined,
-          }
-        }),
+          : {
+              title: 'Export complete',
+              description: `Exported ${projects} project${projects !== 1 ? 's' : ''} for Claude.`,
+            },
       )
-
-      // Create and download JSON file
-      const jsonContent = JSON.stringify(projectsWithDocs, null, 2)
-      const blob = new Blob([jsonContent], { type: 'application/json' })
-      const url = window.URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = 'projects.json'
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      window.URL.revokeObjectURL(url)
-
-      toast({
-        title: 'Export complete',
-        description: `Exported ${projectsToExport.length} project${projectsToExport.length !== 1 ? 's' : ''} successfully.`,
-      })
-    } catch (error) {
-      logError('Failed to create projects export', error, {
-        component: 'SettingsModal',
-        action: 'downloadProjects',
-      })
+    } catch (cause) {
+      const message =
+        describeArchiveError(cause) ??
+        (cause instanceof Error ? cause.message : 'Unable to export projects.')
+      setProjectExportResult({ message })
       toast({
         title: 'Export failed',
-        description: 'Failed to download projects. Please try again.',
+        description: message,
         variant: 'destructive',
       })
     } finally {
       setIsExporting(false)
-      setExportType(null)
     }
   }
 
@@ -2042,15 +1939,24 @@ export function SettingsModal({
     }
   }, [])
 
+  useEffect(() => {
+    return () => {
+      const abortController = importAbortControllerRef.current
+      importAbortControllerRef.current = null
+      abortController?.abort()
+      const exportController = chatExportAbortControllerRef.current
+      chatExportAbortControllerRef.current = null
+      exportController?.abort()
+    }
+  }, [])
+
   // Reset transient state when modal closes
   useEffect(() => {
     if (!isOpen) {
       setIsQRCodeExpanded(false)
       setShowSignOutConfirm(false)
-      setShowDeleteAllChatsConfirm(false)
-      setDeleteAllChatsConfirmText('')
-      setShowDeleteAllProjectsConfirm(false)
-      setDeleteAllProjectsConfirmText('')
+      setKeepFavoritesOnDelete(true)
+      setProjectExportResult(null)
     }
   }, [isOpen])
 
@@ -2099,61 +2005,62 @@ ${encryptionKey.replace('key_', '')}
   if (!isOpen) return null
 
   const navItems = [
-    { id: 'account' as const, label: 'Account', icon: UserCircleIcon },
+    { id: 'account' as const, label: 'Account', icon: TfPersonAnimated },
     {
       id: 'general' as const,
       label: 'General',
-      icon: HiOutlineAdjustmentsVertical,
+      icon: TfAdjustmentToggleAnimated,
     },
     {
       id: 'chat' as const,
       label: 'Chat Settings',
-      icon: ChatBubbleLeftRightIcon,
+      icon: TfChat2Animated,
     },
     {
       id: 'personalization' as const,
       label: 'Personalization',
-      icon: UserIcon,
+      icon: TfPersonAnimated,
     },
     {
       id: 'prompts' as const,
       label: 'Prompts',
-      icon: Squares2X2Icon,
+      icon: TfToolsAnimated,
     },
     ...(isSignedIn
       ? [
           {
             id: 'cloud-sync' as const,
             label: 'Cloud Sync',
-            icon: AiOutlineCloudSync,
+            icon: TfCloudSync,
+          },
+          {
+            id: 'safeguards' as const,
+            label: 'Safeguards',
+            icon: TfShieldWithExclamationAnimated,
           },
         ]
       : []),
+    { id: 'data' as const, label: 'Data', icon: TfStackAnimated },
   ]
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
+    <Dialog
+      open={isOpen}
+      onClose={setIsOpen}
+      autoFocus
+      className="fixed inset-0 z-50 flex items-center justify-center"
+    >
       {/* Modal overlay */}
-      <div
-        className="fixed inset-0 bg-black/50"
-        onClick={() => setIsOpen(false)}
-      />
+      <div className="fixed inset-0 bg-black/50" aria-hidden="true" />
 
       {/* Settings modal */}
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95 }}
-        animate={{ opacity: 1, scale: 1 }}
-        exit={{ opacity: 0, scale: 0.95 }}
-        transition={{
-          type: 'spring',
-          damping: 25,
-          stiffness: 300,
-        }}
+      <Dialog.Panel
         className={cn(
           'relative z-10 flex h-[80vh] w-[90vw] max-w-4xl flex-col overflow-hidden rounded-site-lg border font-aeonik shadow-xl md:flex-row',
           'border-border-subtle bg-surface-sidebar text-content-primary',
         )}
       >
+        <Dialog.Title className="sr-only">Settings</Dialog.Title>
         {/* Mobile header with close button and horizontal tabs */}
         <div className="flex flex-col border-b border-border-subtle md:hidden">
           {/* Close button row */}
@@ -2168,7 +2075,8 @@ ${encryptionKey.replace('key_', '')}
                   <button
                     type="button"
                     onClick={handleSavePersonalization}
-                    className="rounded-lg bg-brand-accent-dark px-3 py-1 text-sm font-medium text-white transition-colors hover:bg-brand-accent-dark/90"
+                    disabled={profileLocked}
+                    className="rounded-lg bg-tinfoil-oak px-3 py-1 text-sm font-medium text-brand-dark transition-colors hover:bg-tinfoil-oak-hover disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     Save
                   </button>
@@ -2179,7 +2087,7 @@ ${encryptionKey.replace('key_', '')}
                 aria-label="Close settings"
                 className="rounded-lg p-1.5 text-content-secondary transition-colors hover:bg-surface-chat"
               >
-                <XMarkIcon className="h-5 w-5" />
+                <TfBoxX className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -2191,24 +2099,24 @@ ${encryptionKey.replace('key_', '')}
                 key={item.id}
                 onClick={() => setActiveTab(item.id)}
                 aria-label={
-                  item.id === 'cloud-sync' && syncNeedsAttention
+                  item.id === 'cloud-sync' && keyLocked
                     ? `${item.label} (needs attention)`
                     : undefined
                 }
                 className={cn(
                   'flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors',
                   activeTab === item.id
-                    ? 'bg-surface-chat text-content-primary'
+                    ? 'bg-primary text-primary-foreground'
                     : 'text-content-secondary hover:bg-surface-chat/50',
                 )}
               >
                 {item.id === 'account' && isSignedIn ? (
                   <UserAvatar size={16} />
                 ) : (
-                  <item.icon className="h-4 w-4" />
+                  <item.icon className="h-4 w-4" aria-hidden="true" />
                 )}
                 {item.label}
-                {item.id === 'cloud-sync' && syncNeedsAttention && (
+                {item.id === 'cloud-sync' && keyLocked && (
                   <span
                     className="h-2 w-2 shrink-0 rounded-full bg-orange-500"
                     title="Cloud sync needs attention"
@@ -2222,17 +2130,8 @@ ${encryptionKey.replace('key_', '')}
 
         {/* Left sidebar navigation (desktop only) */}
         <div className="hidden w-56 flex-none flex-col border-r border-border-subtle md:flex">
-          {/* Close button */}
-          <div className="flex h-14 items-center px-4">
-            <button
-              type="button"
-              onClick={() => setIsOpen(false)}
-              aria-label="Close settings"
-              className="rounded-lg p-1.5 text-content-secondary transition-colors hover:bg-surface-chat"
-            >
-              <XMarkIcon className="h-5 w-5" />
-            </button>
-          </div>
+          {/* Spacer matching the content header so tabs start below it */}
+          <div className="h-14 flex-none" />
 
           {/* Navigation items */}
           <nav className="flex-1 px-3 py-2">
@@ -2241,24 +2140,24 @@ ${encryptionKey.replace('key_', '')}
                 key={item.id}
                 onClick={() => setActiveTab(item.id)}
                 aria-label={
-                  item.id === 'cloud-sync' && syncNeedsAttention
+                  item.id === 'cloud-sync' && keyLocked
                     ? `${item.label} (needs attention)`
                     : undefined
                 }
                 className={cn(
                   'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
                   activeTab === item.id
-                    ? 'bg-surface-chat text-content-primary'
+                    ? 'bg-primary text-primary-foreground'
                     : 'text-content-secondary hover:bg-surface-chat/50',
                 )}
               >
                 {item.id === 'account' && isSignedIn ? (
                   <UserAvatar size={20} />
                 ) : (
-                  <item.icon className="h-5 w-5" />
+                  <item.icon className="h-5 w-5" aria-hidden="true" />
                 )}
                 {item.label}
-                {item.id === 'cloud-sync' && syncNeedsAttention && (
+                {item.id === 'cloud-sync' && keyLocked && (
                   <span
                     className="h-2 w-2 shrink-0 rounded-full bg-orange-500"
                     title="Cloud sync needs attention"
@@ -2277,22 +2176,42 @@ ${encryptionKey.replace('key_', '')}
             <h2 className="font-aeonik text-lg font-semibold text-content-primary">
               {navItems.find((item) => item.id === activeTab)?.label}
             </h2>
-            {activeTab === 'personalization' &&
-              isUsingPersonalization &&
-              hasUnsavedPersonalization && (
-                <button
-                  onClick={handleSavePersonalization}
-                  className="rounded-lg bg-brand-accent-dark px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-brand-accent-dark/90"
-                >
-                  Save
-                </button>
-              )}
+            <div className="flex items-center gap-2">
+              {activeTab === 'personalization' &&
+                isUsingPersonalization &&
+                hasUnsavedPersonalization && (
+                  <button
+                    onClick={handleSavePersonalization}
+                    disabled={profileLocked}
+                    className="rounded-lg bg-tinfoil-oak px-4 py-1.5 text-sm font-medium text-brand-dark transition-colors hover:bg-tinfoil-oak-hover disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Save
+                  </button>
+                )}
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                aria-label="Close settings"
+                className="rounded-lg p-1.5 text-content-secondary transition-colors hover:bg-surface-chat"
+              >
+                <TfBoxX className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
 
           {/* Content */}
           <div className="relative flex-1 overflow-y-auto p-6">
             <TextureGrid />
-            <div className="relative z-10 space-y-6">
+            {profileLocked && (
+              <p className="relative z-10 mb-6 rounded-lg border border-orange-500/30 bg-orange-500/10 p-4 font-aeonik-fono text-xs text-content-secondary">
+                Unlock your encryption key in Cloud Sync to change these
+                settings.
+              </p>
+            )}
+            <fieldset
+              disabled={profileLocked}
+              className="relative z-10 min-w-0 space-y-6 disabled:opacity-60"
+            >
               {/* General Tab */}
               {activeTab === 'general' && (
                 <>
@@ -2320,17 +2239,17 @@ ${encryptionKey.replace('key_', '')}
                           {
                             id: 'light' as const,
                             label: 'Light',
-                            icon: SunIcon,
+                            icon: TfSunLightMode,
                           },
                           {
                             id: 'dark' as const,
                             label: 'Dark',
-                            icon: MoonIcon,
+                            icon: TfMoon,
                           },
                           {
                             id: 'system' as const,
                             label: 'System',
-                            icon: ComputerDesktopIcon,
+                            icon: TfComputer,
                           },
                         ].map((theme) => (
                           <button
@@ -2339,11 +2258,14 @@ ${encryptionKey.replace('key_', '')}
                             className={cn(
                               'flex flex-col items-center gap-1 rounded-lg border p-3 transition-all',
                               themeMode === theme.id
-                                ? 'border-brand-accent-light bg-brand-accent-light/10'
+                                ? 'border-yellow-700 bg-primary/20 dark:border-primary'
                                 : 'border-border-subtle hover:border-border-strong',
                             )}
                           >
-                            <theme.icon className="h-5 w-5 text-content-primary" />
+                            <theme.icon
+                              className="h-5 w-5 text-content-primary"
+                              aria-hidden="true"
+                            />
                             <span className="text-xs text-content-secondary">
                               {theme.label}
                             </span>
@@ -2360,40 +2282,41 @@ ${encryptionKey.replace('key_', '')}
                       <div className="flex items-start justify-between">
                         <div className="mr-3 flex-1">
                           <div className="font-aeonik text-sm font-medium text-content-primary">
-                            Pixelate sidebar chat titles
+                            Redact sidebar chat titles
                           </div>
                           <div className="font-aeonik-fono text-xs text-content-muted">
-                            Pixelate inactive chat titles until you hover over
+                            Cover inactive chat titles until you hover over
                             them.
                           </div>
                         </div>
-                        <label className="relative inline-flex cursor-pointer items-center">
-                          <input
-                            type="checkbox"
-                            aria-label="Pixelate sidebar chat titles"
-                            checked={pixelateSidebarChatTitles}
-                            onChange={(e) => {
-                              const newValue = e.target.checked
-                              setPixelateSidebarChatTitles(newValue)
-                              if (isClient) {
-                                localStorage.setItem(
-                                  SETTINGS_PIXELATE_SIDEBAR_CHAT_TITLES_ENABLED,
-                                  newValue.toString(),
-                                )
-                                window.dispatchEvent(
-                                  new CustomEvent(
-                                    PIXELATE_SIDEBAR_CHAT_TITLES_CHANGED_EVENT,
-                                    {
-                                      detail: { enabled: newValue },
-                                    },
-                                  ),
-                                )
-                              }
-                            }}
-                            className="peer sr-only"
-                          />
-                          <div className="peer h-5 w-9 rounded-full border border-border-subtle bg-content-muted/40 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-content-muted/70 after:shadow-sm after:transition-all after:content-[''] peer-checked:bg-brand-accent-light peer-checked:after:translate-x-full peer-checked:after:bg-white peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-border-strong" />
-                        </label>
+                        <ToggleSwitch
+                          aria-label="Redact sidebar chat titles"
+                          checked={pixelateSidebarChatTitles}
+                          onChange={setPixelateSidebarChatTitles}
+                        />
+                      </div>
+                    </div>
+                    <div
+                      className={cn(
+                        'rounded-lg border border-border-subtle p-4',
+                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                      )}
+                    >
+                      <div className="flex items-start justify-between">
+                        <div className="mr-3 flex-1">
+                          <div className="font-aeonik text-sm font-medium text-content-primary">
+                            Show chat title in browser tab
+                          </div>
+                          <div className="font-aeonik-fono text-xs text-content-muted">
+                            When off, the tab shows only &ldquo;
+                            {CONSTANTS.BASE_DOCUMENT_TITLE}&rdquo;.
+                          </div>
+                        </div>
+                        <ToggleSwitch
+                          aria-label="Show chat title in browser tab"
+                          checked={browserTabChatTitle}
+                          onChange={setBrowserTabChatTitle}
+                        />
                       </div>
                     </div>
                   </div>
@@ -2437,9 +2360,24 @@ ${encryptionKey.replace('key_', '')}
                               fontClass: 'font-lora',
                             },
                             {
+                              id: 'book',
+                              label: 'Book',
+                              fontClass: 'font-literata',
+                            },
+                            {
                               id: 'mono',
                               label: 'Mono',
                               fontClass: 'font-aeonik-fono',
+                            },
+                            {
+                              id: 'code',
+                              label: 'Code',
+                              fontClass: 'font-openmono',
+                            },
+                            {
+                              id: 'hyperlegible',
+                              label: 'High legibility',
+                              fontClass: 'font-atkinson-hyperlegible-next',
                             },
                             {
                               id: 'dyslexic',
@@ -2454,7 +2392,7 @@ ${encryptionKey.replace('key_', '')}
                             className={cn(
                               'flex flex-col items-center gap-1 rounded-lg border p-2 transition-all',
                               chatFont === font.id
-                                ? 'border-brand-accent-light bg-brand-accent-light/10'
+                                ? 'border-yellow-700 bg-primary/20 dark:border-primary'
                                 : 'border-border-subtle hover:border-border-strong',
                             )}
                           >
@@ -2470,6 +2408,100 @@ ${encryptionKey.replace('key_', '')}
                               {font.label}
                             </span>
                           </button>
+                        ))}
+                      </div>
+                    </div>
+                    {/* Text size */}
+                    <div
+                      className={cn(
+                        'rounded-lg border border-border-subtle p-4',
+                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                      )}
+                    >
+                      <div className="mb-3">
+                        <div
+                          id={chatTextSizeLabelId}
+                          className="font-aeonik text-sm font-medium text-content-primary"
+                        >
+                          Text size
+                        </div>
+                        <div className="font-aeonik-fono text-xs text-content-muted">
+                          Choose the text size for chat messages on this device
+                        </div>
+                      </div>
+                      <div
+                        role="radiogroup"
+                        aria-labelledby={chatTextSizeLabelId}
+                        className="grid grid-cols-5 gap-2"
+                      >
+                        {CHAT_TEXT_SIZES.map((size) => (
+                          <label
+                            key={size.id}
+                            className={cn(
+                              'flex h-12 cursor-pointer items-center justify-center rounded-lg border text-content-primary transition-all has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+                              size.sampleClass,
+                              chatTextSize === size.id
+                                ? 'border-yellow-700 bg-primary/20 dark:border-primary'
+                                : 'border-border-subtle hover:border-border-strong',
+                            )}
+                          >
+                            <input
+                              type="radio"
+                              name={chatTextSizeLabelId}
+                              value={size.id}
+                              aria-label={size.label}
+                              checked={chatTextSize === size.id}
+                              onChange={() => setChatTextSize(size.id)}
+                              className="sr-only"
+                            />
+                            <span aria-hidden="true">A</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                    {/* Read aloud speed */}
+                    <div
+                      className={cn(
+                        'rounded-lg border border-border-subtle p-4',
+                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                      )}
+                    >
+                      <div className="mb-3">
+                        <div
+                          id={readAloudSpeedLabelId}
+                          className="font-aeonik text-sm font-medium text-content-primary"
+                        >
+                          Read aloud speed
+                        </div>
+                        <div className="font-aeonik-fono text-xs text-content-muted">
+                          How fast replies are read aloud
+                        </div>
+                      </div>
+                      <div
+                        role="radiogroup"
+                        aria-labelledby={readAloudSpeedLabelId}
+                        className="grid grid-cols-5 gap-2"
+                      >
+                        {READ_ALOUD_SPEEDS.map((speed) => (
+                          <label
+                            key={speed}
+                            className={cn(
+                              'cursor-pointer rounded-lg border px-2 py-1.5 text-center text-xs text-content-primary transition-all has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+                              readAloudSpeed === speed
+                                ? 'border-yellow-700 bg-primary/20 dark:border-primary'
+                                : 'border-border-subtle hover:border-border-strong',
+                            )}
+                          >
+                            <input
+                              type="radio"
+                              name={readAloudSpeedLabelId}
+                              value={speed}
+                              checked={readAloudSpeed === speed}
+                              onChange={() => setReadAloudSpeed(speed)}
+                              className="sr-only"
+                            />
+                            {speed}×
+                          </label>
                         ))}
                       </div>
                     </div>
@@ -2499,12 +2531,40 @@ ${encryptionKey.replace('key_', '')}
                               : 'border-border-subtle bg-surface-sidebar text-content-primary',
                           )}
                         >
-                          {availableLanguages.map((lang) => (
+                          {!RESPONSE_LANGUAGES.some(
+                            (option) => option === language,
+                          ) && <option value={language}>{language}</option>}
+                          {RESPONSE_LANGUAGES.map((lang) => (
                             <option key={lang} value={lang}>
                               {lang}
                             </option>
                           ))}
                         </select>
+                      </div>
+                    </div>
+                    {/* Enter inserts newline */}
+                    <div
+                      className={cn(
+                        'rounded-lg border border-border-subtle p-4',
+                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                      )}
+                    >
+                      <div className="flex items-start justify-between">
+                        <div className="mr-3 flex-1">
+                          <div className="font-aeonik text-sm font-medium text-content-primary">
+                            Press Enter for new line
+                          </div>
+                          <div className="font-aeonik-fono text-xs text-content-muted">
+                            Enter inserts a new line instead of sending your
+                            message. Send with Cmd/Ctrl+Enter or the send
+                            button. On phones, Enter always inserts a new line.
+                          </div>
+                        </div>
+                        <ToggleSwitch
+                          aria-label="Press Enter for new line"
+                          checked={enterToNewlineEnabled}
+                          onChange={setEnterToNewlineEnabled}
+                        />
                       </div>
                     </div>
                   </div>
@@ -2531,76 +2591,32 @@ ${encryptionKey.replace('key_', '')}
                               the web.
                             </div>
                           </div>
-                          <label className="relative inline-flex cursor-pointer items-center">
-                            <input
-                              type="checkbox"
-                              checked={webSearchAvailable}
-                              onChange={(e) => {
-                                const newValue = e.target.checked
-                                setWebSearchAvailable(newValue)
-                                if (isClient) {
-                                  localStorage.setItem(
-                                    SETTINGS_WEB_SEARCH_AVAILABLE,
-                                    newValue.toString(),
-                                  )
-                                  window.dispatchEvent(
-                                    new CustomEvent(
-                                      'webSearchAvailableChanged',
-                                      {
-                                        detail: { enabled: newValue },
-                                      },
-                                    ),
-                                  )
-                                }
-                              }}
-                              className="peer sr-only"
-                            />
-                            <div className="peer h-5 w-9 rounded-full border border-border-subtle bg-content-muted/40 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-content-muted/70 after:shadow-sm after:transition-all after:content-[''] peer-checked:bg-brand-accent-light peer-checked:after:translate-x-full peer-checked:after:bg-white peer-focus:outline-none" />
-                          </label>
+                          <ToggleSwitch
+                            aria-label="Web Search"
+                            checked={webSearchAvailable}
+                            onChange={setWebSearchAvailable}
+                          />
                         </div>
-                      </div>
 
-                      {/* Web Search PII Detection */}
-                      <div
-                        className={cn(
-                          'rounded-lg border border-border-subtle p-4',
-                          isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-                        )}
-                      >
-                        <div className="flex items-start justify-between">
-                          <div className="mr-3 flex-1">
-                            <div className="font-aeonik text-sm font-medium text-content-primary">
-                              Automatic PII Blocking in Web Search
+                        {/* Web Search PII Detection - only meaningful while web search is on */}
+                        {webSearchAvailable && (
+                          <div className="mt-4 flex items-start justify-between border-t border-border-subtle pt-4">
+                            <div className="mr-3 flex-1">
+                              <div className="font-aeonik text-sm font-medium text-content-primary">
+                                Automatic PII Blocking
+                              </div>
+                              <div className="font-aeonik-fono text-xs text-content-muted">
+                                Block web search queries that contain personal
+                                information.
+                              </div>
                             </div>
-                            <div className="font-aeonik-fono text-xs text-content-muted">
-                              When web search is enabled, queries containing
-                              personal information will be blocked.
-                            </div>
-                          </div>
-                          <label className="relative inline-flex cursor-pointer items-center">
-                            <input
-                              type="checkbox"
+                            <ToggleSwitch
+                              aria-label="Automatic PII Blocking"
                               checked={piiCheckEnabled}
-                              onChange={(e) => {
-                                const newValue = e.target.checked
-                                setPiiCheckEnabled(newValue)
-                                if (isClient) {
-                                  localStorage.setItem(
-                                    SETTINGS_PII_CHECK_ENABLED,
-                                    newValue.toString(),
-                                  )
-                                  window.dispatchEvent(
-                                    new CustomEvent('piiCheckEnabledChanged', {
-                                      detail: { enabled: newValue },
-                                    }),
-                                  )
-                                }
-                              }}
-                              className="peer sr-only"
+                              onChange={setPiiCheckEnabled}
                             />
-                            <div className="peer h-5 w-9 rounded-full border border-border-subtle bg-content-muted/40 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-content-muted/70 after:shadow-sm after:transition-all after:content-[''] peer-checked:bg-brand-accent-light peer-checked:after:translate-x-full peer-checked:after:bg-white peer-focus:outline-none" />
-                          </label>
-                        </div>
+                          </div>
+                        )}
                       </div>
 
                       {/* Generative UI */}
@@ -2616,285 +2632,19 @@ ${encryptionKey.replace('key_', '')}
                               Generative UI
                             </div>
                             <div className="font-aeonik-fono text-xs text-content-muted">
-                              Let Tin render interactive widgets like charts and
+                              Let Al render interactive widgets like charts and
                               timelines. When off, no tool capabilities are sent
                               to the model.
                             </div>
                           </div>
-                          <label className="relative inline-flex cursor-pointer items-center">
-                            <input
-                              type="checkbox"
-                              checked={genUIEnabled}
-                              onChange={(e) => {
-                                const newValue = e.target.checked
-                                setGenUIEnabled(newValue)
-                                if (isClient) {
-                                  localStorage.setItem(
-                                    SETTINGS_GENUI_ENABLED,
-                                    newValue.toString(),
-                                  )
-                                  window.dispatchEvent(
-                                    new CustomEvent('genUIEnabledChanged', {
-                                      detail: { enabled: newValue },
-                                    }),
-                                  )
-                                }
-                              }}
-                              className="peer sr-only"
-                            />
-                            <div className="peer h-5 w-9 rounded-full border border-border-subtle bg-content-muted/40 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-content-muted/70 after:shadow-sm after:transition-all after:content-[''] peer-checked:bg-brand-accent-light peer-checked:after:translate-x-full peer-checked:after:bg-white peer-focus:outline-none" />
-                          </label>
+                          <ToggleSwitch
+                            aria-label="Generative UI"
+                            checked={genUIEnabled}
+                            onChange={setGenUIEnabled}
+                          />
                         </div>
                       </div>
                     </div>
-                  </div>
-                </>
-              )}
-
-              {/* General Tab: Data (danger zone) */}
-              {activeTab === 'general' && (
-                <>
-                  <div className="space-y-3">
-                    <h3 className="font-aeonik text-sm font-medium text-content-secondary">
-                      Data
-                    </h3>
-                    <>
-                      {/* Delete all saved chats */}
-                      <div
-                        className={cn(
-                          'rounded-lg border border-border-subtle p-4',
-                          isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-                        )}
-                      >
-                        <div className="space-y-3">
-                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-                            <div>
-                              <div className="font-aeonik text-sm font-medium text-content-primary">
-                                Delete all saved chats
-                              </div>
-                              <div className="font-aeonik-fono text-xs text-content-muted">
-                                {isSignedIn
-                                  ? 'Permanently delete every chat from this device and your encrypted cloud backup. This cannot be undone.'
-                                  : 'Permanently delete every chat from this browser. This cannot be undone.'}
-                              </div>
-                            </div>
-                            {!showDeleteAllChatsConfirm && (
-                              <button
-                                onClick={() =>
-                                  setShowDeleteAllChatsConfirm(true)
-                                }
-                                className={cn(
-                                  'w-full shrink-0 rounded-md border px-3 py-2 text-sm font-medium transition-colors sm:w-auto',
-                                  isDarkMode
-                                    ? 'border-red-500/40 bg-red-950/30 text-red-400 hover:bg-red-950/50'
-                                    : 'border-red-300 bg-white text-red-600 hover:bg-red-100',
-                                )}
-                              >
-                                Delete all saved chats
-                              </button>
-                            )}
-                          </div>
-                          {showDeleteAllChatsConfirm && (
-                            <div className="space-y-2">
-                              <label className="block">
-                                <span className="font-aeonik-fono text-xs text-content-muted">
-                                  Type{' '}
-                                  <code className="font-mono text-content-primary">
-                                    {DELETE_ALL_CHATS_CONFIRM_PHRASE}
-                                  </code>{' '}
-                                  to confirm.
-                                </span>
-                                <input
-                                  type="text"
-                                  autoComplete="off"
-                                  autoCorrect="off"
-                                  autoCapitalize="off"
-                                  spellCheck={false}
-                                  value={deleteAllChatsConfirmText}
-                                  onChange={(e) =>
-                                    setDeleteAllChatsConfirmText(e.target.value)
-                                  }
-                                  disabled={isDeletingAllChats}
-                                  placeholder={DELETE_ALL_CHATS_CONFIRM_PHRASE}
-                                  className={cn(
-                                    'mt-1 w-full rounded-md border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500 disabled:opacity-60',
-                                    isDarkMode
-                                      ? 'border-border-strong bg-surface-chat text-content-secondary placeholder:text-content-muted'
-                                      : 'border-border-subtle bg-white text-content-primary placeholder:text-content-muted',
-                                  )}
-                                />
-                              </label>
-                              <div className="flex flex-col gap-2 sm:flex-row">
-                                <button
-                                  onClick={handleDeleteAllChats}
-                                  disabled={
-                                    isDeletingAllChats ||
-                                    deleteAllChatsConfirmText
-                                      .trim()
-                                      .toLowerCase() !==
-                                      DELETE_ALL_CHATS_CONFIRM_PHRASE
-                                  }
-                                  className={cn(
-                                    'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors',
-                                    isDarkMode
-                                      ? 'bg-red-600 text-white hover:bg-red-500 disabled:bg-red-900 disabled:text-red-300'
-                                      : 'bg-red-600 text-white hover:bg-red-700 disabled:bg-red-300 disabled:text-white/70',
-                                  )}
-                                >
-                                  {isDeletingAllChats && (
-                                    <PiSpinner
-                                      className="h-4 w-4 animate-spin"
-                                      aria-hidden="true"
-                                    />
-                                  )}
-                                  <span>
-                                    {isDeletingAllChats
-                                      ? 'Requesting…'
-                                      : 'Yes, delete all my chats'}
-                                  </span>
-                                </button>
-                                <button
-                                  onClick={() => {
-                                    setShowDeleteAllChatsConfirm(false)
-                                    setDeleteAllChatsConfirmText('')
-                                  }}
-                                  disabled={isDeletingAllChats}
-                                  className={cn(
-                                    'flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors',
-                                    isDarkMode
-                                      ? 'border-border-strong bg-surface-chat text-content-secondary hover:bg-surface-chat/80'
-                                      : 'border-border-subtle bg-white text-content-primary hover:bg-surface-chat',
-                                  )}
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Delete all projects (signed-in premium users only) */}
-                      {isSignedIn && isPremium && (
-                        <div
-                          className={cn(
-                            'rounded-lg border border-border-subtle p-4',
-                            isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-                          )}
-                        >
-                          <div className="space-y-3">
-                            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-                              <div>
-                                <div className="font-aeonik text-sm font-medium text-content-primary">
-                                  Delete all projects
-                                </div>
-                                <div className="font-aeonik-fono text-xs text-content-muted">
-                                  Permanently delete every project and its
-                                  documents. Chats inside projects will be
-                                  detached but kept. This cannot be undone.
-                                </div>
-                              </div>
-                              {!showDeleteAllProjectsConfirm && (
-                                <button
-                                  onClick={() =>
-                                    setShowDeleteAllProjectsConfirm(true)
-                                  }
-                                  className={cn(
-                                    'w-full shrink-0 rounded-md border px-3 py-2 text-sm font-medium transition-colors sm:w-auto',
-                                    isDarkMode
-                                      ? 'border-red-500/40 bg-red-950/30 text-red-400 hover:bg-red-950/50'
-                                      : 'border-red-300 bg-white text-red-600 hover:bg-red-100',
-                                  )}
-                                >
-                                  Delete all projects
-                                </button>
-                              )}
-                            </div>
-                            {showDeleteAllProjectsConfirm && (
-                              <div className="space-y-2">
-                                <label className="block">
-                                  <span className="font-aeonik-fono text-xs text-content-muted">
-                                    Type{' '}
-                                    <code className="font-mono text-content-primary">
-                                      {DELETE_ALL_PROJECTS_CONFIRM_PHRASE}
-                                    </code>{' '}
-                                    to confirm.
-                                  </span>
-                                  <input
-                                    type="text"
-                                    autoComplete="off"
-                                    autoCorrect="off"
-                                    autoCapitalize="off"
-                                    spellCheck={false}
-                                    value={deleteAllProjectsConfirmText}
-                                    onChange={(e) =>
-                                      setDeleteAllProjectsConfirmText(
-                                        e.target.value,
-                                      )
-                                    }
-                                    disabled={isDeletingAllProjects}
-                                    placeholder={
-                                      DELETE_ALL_PROJECTS_CONFIRM_PHRASE
-                                    }
-                                    className={cn(
-                                      'mt-1 w-full rounded-md border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500 disabled:opacity-60',
-                                      isDarkMode
-                                        ? 'border-border-strong bg-surface-chat text-content-secondary placeholder:text-content-muted'
-                                        : 'border-border-subtle bg-white text-content-primary placeholder:text-content-muted',
-                                    )}
-                                  />
-                                </label>
-                                <div className="flex flex-col gap-2 sm:flex-row">
-                                  <button
-                                    onClick={handleDeleteAllProjects}
-                                    disabled={
-                                      isDeletingAllProjects ||
-                                      deleteAllProjectsConfirmText
-                                        .trim()
-                                        .toLowerCase() !==
-                                        DELETE_ALL_PROJECTS_CONFIRM_PHRASE
-                                    }
-                                    className={cn(
-                                      'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors',
-                                      isDarkMode
-                                        ? 'bg-red-600 text-white hover:bg-red-500 disabled:bg-red-900 disabled:text-red-300'
-                                        : 'bg-red-600 text-white hover:bg-red-700 disabled:bg-red-300 disabled:text-white/70',
-                                    )}
-                                  >
-                                    {isDeletingAllProjects && (
-                                      <PiSpinner
-                                        className="h-4 w-4 animate-spin"
-                                        aria-hidden="true"
-                                      />
-                                    )}
-                                    <span>
-                                      {isDeletingAllProjects
-                                        ? 'Requesting…'
-                                        : 'Yes, delete all my projects'}
-                                    </span>
-                                  </button>
-                                  <button
-                                    onClick={() => {
-                                      setShowDeleteAllProjectsConfirm(false)
-                                      setDeleteAllProjectsConfirmText('')
-                                    }}
-                                    disabled={isDeletingAllProjects}
-                                    className={cn(
-                                      'flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors',
-                                      isDarkMode
-                                        ? 'border-border-strong bg-surface-chat text-content-secondary hover:bg-surface-chat/80'
-                                        : 'border-border-subtle bg-white text-content-primary hover:bg-surface-chat',
-                                    )}
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </>
                   </div>
                 </>
               )}
@@ -2915,21 +2665,15 @@ ${encryptionKey.replace('key_', '')}
                           Personalize responses
                         </div>
                         <div className="font-aeonik-fono text-xs text-content-muted">
-                          Tailor Tin&apos;s replies using the details below.
-                          When off, none of these are sent to the model.
+                          Tailor Al&apos;s replies using the details below. When
+                          off, none of these are sent to the model.
                         </div>
                       </div>
-                      <label className="relative inline-flex cursor-pointer items-center">
-                        <input
-                          type="checkbox"
-                          checked={isUsingPersonalization}
-                          onChange={(e) =>
-                            handleTogglePersonalization(e.target.checked)
-                          }
-                          className="peer sr-only"
-                        />
-                        <div className="peer h-5 w-9 rounded-full border border-border-subtle bg-content-muted/40 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-content-muted/70 after:shadow-sm after:transition-all after:content-[''] peer-checked:bg-brand-accent-light peer-checked:after:translate-x-full peer-checked:after:bg-white peer-focus:outline-none" />
-                      </label>
+                      <ToggleSwitch
+                        aria-label="Personalize responses"
+                        checked={isUsingPersonalization}
+                        onChange={handleTogglePersonalization}
+                      />
                     </div>
                   </div>
 
@@ -2948,7 +2692,7 @@ ${encryptionKey.replace('key_', '')}
                               Name
                             </div>
                             <div className="font-aeonik-fono text-xs text-content-muted">
-                              How should Tin call you?
+                              How should Al call you?
                             </div>
                           </div>
                           <input
@@ -3014,7 +2758,7 @@ ${encryptionKey.replace('key_', '')}
                               Conversational Traits
                             </div>
                             <div className="font-aeonik-fono text-xs text-content-muted">
-                              What traits should Tin have?
+                              What traits should Al have?
                             </div>
                           </div>
                           <div className="flex flex-wrap gap-1.5">
@@ -3022,16 +2766,27 @@ ${encryptionKey.replace('key_', '')}
                               <button
                                 key={trait}
                                 onClick={() => handleTraitToggle(trait)}
+                                aria-pressed={selectedTraits.includes(trait)}
                                 className={cn(
                                   'rounded-site-control px-3 py-1.5 text-sm transition-colors',
                                   selectedTraits.includes(trait)
-                                    ? 'bg-brand-accent-light text-brand-accent-dark'
+                                    ? 'bg-primary text-primary-foreground'
                                     : isDarkMode
                                       ? 'bg-surface-chat text-content-secondary hover:bg-surface-chat'
                                       : 'border border-border-subtle bg-surface-sidebar text-content-secondary hover:bg-surface-chat',
                                 )}
                               >
-                                {selectedTraits.includes(trait) ? '✓ ' : '+ '}
+                                {selectedTraits.includes(trait) ? (
+                                  <TfBoxCheckmark
+                                    className="inline-block h-3 w-3"
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <TfPlusAnimated
+                                    className="inline-block h-3 w-3"
+                                    aria-hidden="true"
+                                  />
+                                )}{' '}
                                 {trait}
                               </button>
                             ))}
@@ -3052,7 +2807,7 @@ ${encryptionKey.replace('key_', '')}
                               Additional Context
                             </div>
                             <div className="font-aeonik-fono text-xs text-content-muted">
-                              Anything else Tin should know about you?
+                              Anything else Al should know about you?
                             </div>
                           </div>
                           <textarea
@@ -3060,7 +2815,7 @@ ${encryptionKey.replace('key_', '')}
                             onChange={(e) =>
                               handleContextChange(e.target.value)
                             }
-                            placeholder="Interests and other preferences you'd like Tin to know about you."
+                            placeholder="Interests and other preferences you'd like Al to know about you."
                             rows={3}
                             className={cn(
                               'w-full resize-none rounded-md border px-3 py-2 text-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-border-strong',
@@ -3072,18 +2827,50 @@ ${encryptionKey.replace('key_', '')}
                         </div>
                       </div>
 
-                      {/* Reset Button */}
-                      <button
-                        onClick={handleResetPersonalization}
-                        className={cn(
-                          'w-full rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors',
-                          isDarkMode
-                            ? 'border-red-500/30 bg-red-950/20 text-red-400 hover:bg-red-950/40'
-                            : 'border-red-300 bg-red-50 text-red-600 hover:bg-red-100',
-                        )}
-                      >
-                        Reset all fields
-                      </button>
+                      {!showClearPersonalizationConfirm ? (
+                        <button
+                          onClick={() =>
+                            setShowClearPersonalizationConfirm(true)
+                          }
+                          className={cn(
+                            'w-full rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors',
+                            isDarkMode
+                              ? 'border-red-500/30 bg-red-950/20 text-red-400 hover:bg-red-950/40'
+                              : 'border-red-300 bg-red-50 text-red-600 hover:bg-red-100',
+                          )}
+                        >
+                          Clear details
+                        </button>
+                      ) : (
+                        <div className="space-y-2 rounded-lg border border-border-subtle p-3">
+                          <p className="font-aeonik-fono text-xs text-content-muted">
+                            Clear your name, occupation, traits, and additional
+                            context? Your personalization setting and response
+                            language will not change.
+                          </p>
+                          <div className="flex gap-2">
+                            <button
+                              onClick={handleClearPersonalization}
+                              className={cn(
+                                'flex-1 rounded-md px-3 py-1.5 text-sm font-medium text-white',
+                                isDarkMode
+                                  ? 'bg-red-600 hover:bg-red-500'
+                                  : 'bg-red-600 hover:bg-red-700',
+                              )}
+                            >
+                              Clear details
+                            </button>
+                            <button
+                              onClick={() =>
+                                setShowClearPersonalizationConfirm(false)
+                              }
+                              className="flex-1 rounded-md border border-border-subtle px-3 py-1.5 text-sm font-medium text-content-secondary"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </>
                   )}
                 </>
@@ -3092,175 +2879,96 @@ ${encryptionKey.replace('key_', '')}
               {/* Prompts Tab */}
               {activeTab === 'prompts' && (
                 <>
-                  {promptEditor ? (
+                  <div className="space-y-3">
+                    <h3 className="font-aeonik text-sm font-medium text-content-secondary">
+                      Default Prompt
+                    </h3>
                     <div
                       className={cn(
-                        'overflow-hidden rounded-lg border border-border-subtle',
+                        'rounded-lg border border-border-subtle p-4',
                         isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
                       )}
                     >
-                      <PresetEditor
-                        editor={promptEditor}
-                        onChange={setPromptEditor}
-                        onCancel={() => setPromptEditor(null)}
-                        onSave={handleSavePromptEditor}
-                      />
-                    </div>
-                  ) : (
-                    <>
-                      {/* Default System Prompt */}
                       <div className="space-y-3">
-                        <h3 className="font-aeonik text-sm font-medium text-content-secondary">
-                          Default System Prompt
-                        </h3>
-                        <div
+                        <div>
+                          <div className="font-aeonik text-sm font-medium text-content-primary">
+                            Default prompt for new chats
+                          </div>
+                          <div className="font-aeonik-fono text-xs text-content-muted">
+                            New chats start with this prompt from your library.
+                            You can still switch prompts in any chat.
+                          </div>
+                        </div>
+                        <select
+                          value={defaultPreset?.id ?? ''}
+                          onChange={(e) =>
+                            setDefaultPreset(e.target.value || null)
+                          }
+                          aria-label="Default prompt for new chats"
                           className={cn(
-                            'rounded-lg border border-border-subtle p-4',
-                            isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                            'w-full rounded-md border py-2 pl-3 pr-8 text-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-border-strong',
+                            isDarkMode
+                              ? 'border-border-strong bg-surface-chat text-content-secondary'
+                              : 'border-border-subtle bg-surface-sidebar text-content-primary',
                           )}
                         >
-                          <div className="space-y-3">
-                            <div className="flex items-center justify-between">
-                              <div className="mr-3 flex-1">
-                                <div className="font-aeonik text-sm font-medium text-content-primary">
-                                  Custom default prompt
-                                </div>
-                                <div className="font-aeonik-fono text-xs text-content-muted">
-                                  Override the system prompt for chats that
-                                  don&apos;t have a preset selected.
-                                </div>
-                              </div>
-                              <label className="relative inline-flex cursor-pointer items-center">
-                                <input
-                                  type="checkbox"
-                                  checked={isUsingCustomPrompt}
-                                  onChange={(e) =>
-                                    handleToggleCustomPrompt(e.target.checked)
-                                  }
-                                  className="peer sr-only"
-                                />
-                                <div className="peer h-5 w-9 rounded-full border border-border-subtle bg-content-muted/40 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-content-muted/70 after:shadow-sm after:transition-all after:content-[''] peer-checked:bg-brand-accent-light peer-checked:after:translate-x-full peer-checked:after:bg-white peer-focus:outline-none" />
-                              </label>
-                            </div>
-                            {isUsingCustomPrompt && (
-                              <>
-                                <textarea
-                                  value={stripSystemTags(customSystemPrompt)}
-                                  onChange={(e) =>
-                                    handleCustomPromptChange(e.target.value)
-                                  }
-                                  onBlur={handleCustomPromptBlur}
-                                  placeholder="Enter your custom system prompt..."
-                                  rows={6}
-                                  className={cn(
-                                    'w-full resize-none rounded-md border px-3 py-2 font-mono text-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-border-strong',
-                                    isDarkMode
-                                      ? 'border-border-strong bg-surface-chat text-content-secondary placeholder:text-content-muted'
-                                      : 'border-border-subtle bg-surface-sidebar text-content-primary placeholder:text-content-muted',
-                                  )}
-                                />
-                                <div className="rounded-lg border border-border-subtle bg-surface-chat p-3">
-                                  <div className="font-aeonik-fono text-xs text-content-muted">
-                                    <span
-                                      className={cn(
-                                        'font-aeonik font-medium',
-                                        isDarkMode
-                                          ? 'text-emerald-400'
-                                          : 'text-emerald-600',
-                                      )}
-                                    >
-                                      Tip:
-                                    </span>{' '}
-                                    Use placeholders like {'{USER_PREFERENCES}'}
-                                    , {'{LANGUAGE}'}, and {'{TIMEZONE}'} to tell
-                                    the model about your preferences and
-                                    timezone. The current time and date are
-                                    always provided to the model automatically.
-                                  </div>
-                                </div>
-                                <div className="flex justify-center">
-                                  <button
-                                    onClick={handleRestoreDefaultPrompt}
-                                    className={cn(
-                                      'rounded-md px-3 py-1.5 text-xs transition-all hover:underline',
-                                      isDarkMode
-                                        ? 'text-red-400 hover:text-red-300'
-                                        : 'text-red-600 hover:text-red-500',
-                                    )}
-                                  >
-                                    Restore default prompt
-                                  </button>
-                                </div>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Built-in Prompts */}
-                      <div className="space-y-3">
-                        <h3 className="font-aeonik text-sm font-medium text-content-secondary">
-                          Built-in Prompts
-                        </h3>
-                        <p className="font-aeonik-fono text-xs text-content-muted">
-                          Bundled with Tinfoil. Duplicate one to customize it.
-                        </p>
-                        <div className="space-y-2">
-                          {builtInPresets.map((preset) => (
-                            <PresetRow
-                              key={preset.id}
-                              preset={preset}
-                              isDarkMode={isDarkMode}
-                              onDuplicate={() => handleDuplicatePreset(preset)}
-                            />
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Your Prompts */}
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between">
-                          <h3 className="font-aeonik text-sm font-medium text-content-secondary">
-                            Your Prompts
-                          </h3>
-                          <button
-                            type="button"
-                            onClick={startCreatePreset}
-                            className="flex items-center gap-1 rounded-md bg-brand-accent-dark px-2 py-1 text-xs font-medium text-white transition-colors hover:bg-brand-accent-dark/90"
-                          >
-                            <PlusIcon className="h-3.5 w-3.5" />
-                            New
-                          </button>
-                        </div>
-                        {userPresets.length === 0 ? (
-                          <div
-                            className={cn(
-                              'rounded-lg border border-dashed border-border-subtle p-4 text-center text-xs text-content-muted',
-                              isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-                            )}
-                          >
-                            No custom prompts yet. Click &quot;New&quot; above
-                            or duplicate a built-in prompt to start.
-                          </div>
-                        ) : (
-                          <div className="space-y-2">
-                            {userPresets.map((preset) => (
-                              <PresetRow
-                                key={preset.id}
-                                preset={preset}
-                                isDarkMode={isDarkMode}
-                                onEdit={() => startEditPreset(preset)}
-                                onDuplicate={() =>
-                                  handleDuplicatePreset(preset)
-                                }
-                                onDelete={() => handleDeletePreset(preset)}
-                              />
+                          <option value="">Tinfoil default</option>
+                          {userPresets.length > 0 && (
+                            <optgroup label="Your prompts">
+                              {userPresets.map((preset) => (
+                                <option key={preset.id} value={preset.id}>
+                                  {preset.name}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          <optgroup label="Built-in">
+                            {builtInPresets.map((preset) => (
+                              <option key={preset.id} value={preset.id}>
+                                {preset.name}
+                              </option>
                             ))}
-                          </div>
-                        )}
+                          </optgroup>
+                        </select>
                       </div>
-                    </>
-                  )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <h3 className="font-aeonik text-sm font-medium text-content-secondary">
+                      Prompt Library
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsOpen(false)
+                        onOpenPromptLibrary()
+                      }}
+                      className={cn(
+                        'flex w-full items-center gap-3 rounded-lg border border-border-subtle p-4 text-left transition-colors hover:bg-surface-chat',
+                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                      )}
+                    >
+                      <span className="flex h-9 w-9 flex-none items-center justify-center rounded-lg bg-surface-chat text-content-secondary">
+                        <TfToolsAnimated
+                          className="h-5 w-5"
+                          aria-hidden="true"
+                        />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-aeonik text-sm font-medium text-content-primary">
+                          Open prompt library
+                        </span>
+                        <span className="mt-0.5 block font-aeonik-fono text-xs text-content-muted">
+                          Browse built-in prompts and create or manage your own.
+                        </span>
+                      </span>
+                      <TfChevronRightAnimated
+                        className="h-4 w-4 flex-none text-content-muted"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </div>
                 </>
               )}
 
@@ -3280,22 +2988,26 @@ ${encryptionKey.replace('key_', '')}
                       className="flex w-full items-center justify-between p-4"
                     >
                       <div className="flex items-center gap-2">
-                        <RiLightbulbFill className="h-4 w-4 text-content-muted" />
+                        <TfLightbulbAnimated
+                          className="h-4 w-4 text-content-muted"
+                          aria-hidden="true"
+                        />
                         <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                           How It Works
                         </h3>
                       </div>
-                      <ChevronDownIcon
+                      <TfChevronDownAnimated
                         className={cn(
                           'h-4 w-4 text-content-muted transition-transform',
                           isHowItWorksOpen && 'rotate-180',
                         )}
+                        aria-hidden="true"
                       />
                     </button>
                     {isHowItWorksOpen && (
                       <div className="space-y-3 border-t border-border-subtle p-4">
                         <div className="flex items-start gap-3">
-                          <div className={STEP_CIRCLE_CLASSES}>1</div>
+                          <StepNumber step={1} />
                           <div className="font-aeonik-fono text-sm text-content-muted">
                             Your chats are encrypted with a key that only you
                             possess and stored encrypted in the cloud. Nobody
@@ -3303,14 +3015,14 @@ ${encryptionKey.replace('key_', '')}
                           </div>
                         </div>
                         <div className="flex items-start gap-3">
-                          <div className={STEP_CIRCLE_CLASSES}>2</div>
+                          <StepNumber step={2} />
                           <div className="font-aeonik-fono text-sm text-content-muted">
                             Only you have the encryption key. Tinfoil cannot
                             read your messages.
                           </div>
                         </div>
                         <div className="flex items-start gap-3">
-                          <div className={STEP_CIRCLE_CLASSES}>3</div>
+                          <StepNumber step={3} />
                           <div className="font-aeonik-fono text-sm text-content-muted">
                             Use a passkey to seamlessly sync your chats across
                             devices, or manually enter your encryption key.
@@ -3331,34 +3043,38 @@ ${encryptionKey.replace('key_', '')}
                         isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
                       )}
                     >
-                      <div className="flex items-start justify-between">
+                      <div className="flex items-start justify-between gap-3">
                         <div>
                           <div className="font-aeonik text-sm font-medium text-content-primary">
                             Encrypted Cloud Sync
                           </div>
                           <div className="font-aeonik-fono text-xs text-content-muted">
-                            {cloudSyncEnabled
-                              ? 'End-to-end encrypted. Only you can access your chats and data.'
-                              : 'Turn on Cloud Sync to back up and access your data across devices.'}
+                            {!cloudSyncEnabled
+                              ? 'Turn on Cloud Sync to back up and access your data across devices.'
+                              : keyLocked
+                                ? 'Unlock your encryption key to access your saved chats.'
+                                : 'End-to-end encrypted. Only you can access your chats and data.'}
                           </div>
+                          {cloudSyncEnabled && !keyLocked && (
+                            <CloudSyncStatusLine
+                              status={api.syncStatus}
+                              loadFailed={!profileReady && !!sessionError}
+                            />
+                          )}
                         </div>
-                        <label className="relative inline-flex cursor-pointer items-center">
-                          <input
-                            type="checkbox"
-                            checked={cloudSyncEnabled}
-                            onChange={(e) =>
-                              handleCloudSyncToggle(e.target.checked)
-                            }
-                            className="peer sr-only"
-                          />
-                          <div className="peer h-5 w-9 rounded-full border border-border-subtle bg-content-muted/40 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-content-muted/70 after:shadow-sm after:transition-all after:content-[''] peer-checked:bg-brand-accent-light peer-checked:after:translate-x-full peer-checked:after:bg-white peer-focus:outline-none" />
-                        </label>
+                        <ToggleSwitch
+                          aria-label="Encrypted Cloud Sync"
+                          checked={cloudSyncEnabled}
+                          onChange={(checked) =>
+                            void handleCloudSyncToggle(checked)
+                          }
+                        />
                       </div>
                     </div>
-                    {cloudSyncEnabled && (
+                    {keyLocked && (
                       <CloudSyncHealthCard
                         isDarkMode={isDarkMode}
-                        chats={chats}
+                        reason={encryptionKey ? 'key-mismatch' : 'key-recovery'}
                         onRecoverClick={
                           onCloudSyncSetupClick
                             ? () => {
@@ -3369,6 +3085,24 @@ ${encryptionKey.replace('key_', '')}
                         }
                       />
                     )}
+                    <NativeBackupExport
+                      available={Boolean(
+                        isSignedIn &&
+                        canTransferProjectData(Boolean(isPremium)) &&
+                        encryptionKey,
+                      )}
+                    />
+                    <NativeBackupRestore
+                      available={Boolean(
+                        isSignedIn &&
+                        canTransferProjectData(Boolean(isPremium)) &&
+                        user?.id &&
+                        encryptionKey,
+                      )}
+                      ownerId={user?.id}
+                      onChatsUpdated={onChatsUpdated}
+                      onProjectsUpdated={refreshProjects}
+                    />
                   </div>
 
                   {/* Your Personal Encryption Key - Collapsible */}
@@ -3381,7 +3115,10 @@ ${encryptionKey.replace('key_', '')}
                     >
                       <div className="flex w-full items-center justify-between p-4">
                         <div className="flex items-center gap-2">
-                          <RiShieldKeyholeFill className="h-4 w-4 text-content-muted" />
+                          <TfKey
+                            className="h-4 w-4 text-content-muted"
+                            aria-hidden="true"
+                          />
                           <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                             Your Personal Encryption Key
                           </h3>
@@ -3428,9 +3165,15 @@ ${encryptionKey.replace('key_', '')}
                                     className="flex items-center justify-center rounded-lg p-2 text-content-muted transition-all hover:text-content-primary"
                                   >
                                     {isKeyVisible ? (
-                                      <EyeSlashIcon className="h-4 w-4" />
+                                      <TfEyeSlash
+                                        className="h-4 w-4"
+                                        aria-hidden="true"
+                                      />
                                     ) : (
-                                      <EyeIcon className="h-4 w-4" />
+                                      <TfEye
+                                        className="h-4 w-4"
+                                        aria-hidden="true"
+                                      />
                                     )}
                                   </button>
                                   <span className="pointer-events-none absolute left-1/2 top-full z-50 mt-1 -translate-x-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
@@ -3533,7 +3276,10 @@ ${encryptionKey.replace('key_', '')}
                                       : 'text-content-muted',
                                   )}
                                 >
-                                  <BsQrCode className="h-4 w-4" />
+                                  <BsQrCode
+                                    className="h-4 w-4"
+                                    aria-hidden="true"
+                                  />
                                 </button>
                                 <span className="pointer-events-none absolute left-1/2 top-full z-50 mt-1 -translate-x-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
                                   QR code
@@ -3545,7 +3291,10 @@ ${encryptionKey.replace('key_', '')}
                                   aria-label="Download encryption key as PEM file"
                                   className="flex items-center justify-center rounded-lg p-2 text-content-muted transition-all hover:text-content-primary"
                                 >
-                                  <ArrowDownTrayIcon className="h-4 w-4" />
+                                  <TfDownload
+                                    className="h-4 w-4"
+                                    aria-hidden="true"
+                                  />
                                 </button>
                                 <span className="pointer-events-none absolute left-1/2 top-full z-50 mt-1 -translate-x-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
                                   Download
@@ -3586,20 +3335,26 @@ ${encryptionKey.replace('key_', '')}
                             )}
                           >
                             <div className="flex items-start gap-2">
-                              <GoPasskeyFill className="mt-0.5 h-4 w-4 shrink-0 text-brand-accent-light" />
+                              <TfPersonKey
+                                className="mt-0.5 h-4 w-4 shrink-0 text-brand-accent-dark dark:text-brand-accent-light"
+                                aria-hidden="true"
+                              />
                               <div>
                                 <span className="text-sm font-medium text-content-primary">
                                   Sync and backup using Passkeys
                                 </span>
                                 <p className="text-xs text-content-muted">
-                                  Use Face ID or Touch ID to sync chats across
-                                  devices
+                                  Use a passkey or security key to sync chats
+                                  across devices
                                 </p>
                               </div>
                             </div>
                             <div className="ml-6 mt-2 flex items-center gap-1.5">
-                              <IoShieldCheckmark className="h-3.5 w-3.5 text-brand-accent-light" />
-                              <span className="text-xs font-medium text-brand-accent-light">
+                              <TfShieldCheckAnimated
+                                className="h-3.5 w-3.5 text-brand-accent-dark dark:text-brand-accent-light"
+                                aria-hidden="true"
+                              />
+                              <span className="text-xs font-medium text-brand-accent-dark dark:text-brand-accent-light">
                                 Passkey active
                               </span>
                             </div>
@@ -3623,9 +3378,9 @@ ${encryptionKey.replace('key_', '')}
                                   await deletePasskeyCredential(credentialId)
                                 if (ok) {
                                   toast({
-                                    title: 'Passkey removed',
+                                    title: 'Passkey recovery removed',
                                     description:
-                                      'That platform can no longer unlock your chats with this passkey.',
+                                      'That platform can no longer recover your cloud encryption key with this bundle.',
                                   })
                                   await refreshPasskeyBundles()
                                   if (onRefreshBundleState) {
@@ -3702,7 +3457,10 @@ ${encryptionKey.replace('key_', '')}
                               )}
                             >
                               <div className="flex gap-2">
-                                <GoPasskeyFill className="mt-[3px] h-4 w-4 shrink-0 text-content-secondary" />
+                                <TfPersonKey
+                                  className="mt-[3px] h-4 w-4 shrink-0 text-content-secondary"
+                                  aria-hidden="true"
+                                />
                                 <div>
                                   <span className="text-sm font-medium leading-tight text-content-primary">
                                     {isSettingUpPasskey
@@ -3710,8 +3468,8 @@ ${encryptionKey.replace('key_', '')}
                                       : 'Add Passkey for seamless sync'}
                                   </span>
                                   <p className="text-xs text-content-muted">
-                                    Use Face ID or Touch ID to sync chats across
-                                    devices
+                                    Use a passkey or security key to sync chats
+                                    across devices
                                   </p>
                                 </div>
                               </div>
@@ -3732,7 +3490,7 @@ ${encryptionKey.replace('key_', '')}
                                     toast({
                                       title: 'Passkey added for this device',
                                       description:
-                                        'You can now unlock your chats on this device with Face ID or Touch ID',
+                                        'You can now unlock your chats on this device with your passkey',
                                     })
                                   }
                                 } catch (error) {
@@ -3756,7 +3514,10 @@ ${encryptionKey.replace('key_', '')}
                               )}
                             >
                               <div className="flex gap-2">
-                                <GoPasskeyFill className="mt-[3px] h-4 w-4 shrink-0 text-content-secondary" />
+                                <TfPersonKey
+                                  className="mt-[3px] h-4 w-4 shrink-0 text-content-secondary"
+                                  aria-hidden="true"
+                                />
                                 <div>
                                   <span className="text-sm font-medium leading-tight text-content-primary">
                                     {isSettingUpPasskey
@@ -3797,21 +3558,13 @@ ${encryptionKey.replace('key_', '')}
                                 device and are never synced to the cloud.
                               </div>
                             </div>
-                            <label className="relative inline-flex cursor-pointer items-center">
-                              <input
-                                type="checkbox"
-                                checked={localOnlyModeEnabledState}
-                                onChange={(e) => {
-                                  const newValue = e.target.checked
-                                  setLocalOnlyModeEnabledState(newValue)
-                                  setLocalOnlyModeEnabled(newValue)
-                                }}
-                                className="peer sr-only"
-                              />
-                              <div className="peer h-5 w-9 rounded-full border border-border-subtle bg-content-muted/40 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-content-muted/70 after:shadow-sm after:transition-all after:content-[''] peer-checked:bg-brand-accent-light peer-checked:after:translate-x-full peer-checked:after:bg-white peer-focus:outline-none" />
-                            </label>
+                            <ToggleSwitch
+                              aria-label="Enable local chats"
+                              checked={localChatsEnabled}
+                              onChange={setLocalOnlyModeEnabled}
+                            />
                           </div>
-                          {localOnlyModeEnabledState && (
+                          {localChatsEnabled && (
                             <div className="rounded-md border border-orange-500/30 bg-orange-500/10 px-3 py-2">
                               <p className="text-xs font-medium text-orange-500">
                                 Local chats will be permanently erased when you
@@ -3823,449 +3576,438 @@ ${encryptionKey.replace('key_', '')}
                       </div>
                     </div>
                   )}
+                </>
+              )}
 
-                  {/* Import Progress */}
-                  {isImporting && importProgress && (
-                    <div className="space-y-3">
+              {/* Data Tab */}
+              {activeTab === 'data' && (
+                <>
+                  <div className="space-y-3">
+                    <h3 className="font-aeonik text-sm font-medium text-content-secondary">
+                      Delete
+                    </h3>
+                    <>
+                      {/* Delete all saved chats */}
                       <div
                         className={cn(
                           'rounded-lg border border-border-subtle p-4',
                           isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
                         )}
                       >
-                        <div className="flex items-center gap-3">
-                          <ArrowPathIcon className="h-5 w-5 animate-spin text-brand-accent-light" />
-                          <div className="flex-1">
-                            <div className="font-aeonik text-sm font-medium text-content-primary">
-                              Importing {importProgress.type}...
+                        <div className="space-y-3">
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+                            <div>
+                              <div className="font-aeonik text-sm font-medium text-content-primary">
+                                Delete all saved chats
+                              </div>
+                              <div className="font-aeonik-fono text-xs text-content-muted">
+                                {deleteAllChatsDescription}
+                              </div>
                             </div>
-                            <div className="font-aeonik-fono text-xs text-content-muted">
-                              {importProgress.current} of {importProgress.total}
-                            </div>
+                            <ConfirmedDeleteButton
+                              label="Delete all saved chats"
+                              pendingLabel="Deleting…"
+                              title="Delete all saved chats?"
+                              message={deleteAllChatsDescription}
+                              isPending={isDeletingAllChats}
+                              isDarkMode={isDarkMode}
+                              onConfirm={() => void handleDeleteAllChats()}
+                            />
                           </div>
-                        </div>
-                        <div className="mt-3 h-2 overflow-hidden rounded-full bg-surface-chat">
-                          <div
-                            className="h-full bg-brand-accent-light transition-all"
-                            style={{
-                              width: `${(importProgress.current / importProgress.total) * 100}%`,
-                            }}
-                          />
+                          {canKeepFavorites && (
+                            <label className="flex w-fit cursor-pointer items-center gap-2">
+                              <span className="relative flex items-center">
+                                <input
+                                  type="checkbox"
+                                  checked={keepFavoritesOnDelete}
+                                  disabled={isDeletingAllChats}
+                                  onChange={(e) =>
+                                    setKeepFavoritesOnDelete(e.target.checked)
+                                  }
+                                  className="peer h-4 w-4 cursor-pointer appearance-none rounded border border-border-subtle bg-surface-chat transition-all checked:border-primary checked:bg-primary disabled:cursor-not-allowed disabled:opacity-60"
+                                />
+                                <TfBoxCheckmark
+                                  className="pointer-events-none absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 text-primary-foreground opacity-0 peer-checked:opacity-100"
+                                  aria-hidden="true"
+                                />
+                              </span>
+                              <span className="font-aeonik-fono text-xs text-content-secondary">
+                                Keep favorites
+                              </span>
+                            </label>
+                          )}
                         </div>
                       </div>
-                    </div>
-                  )}
 
-                  {/* Import Result */}
-                  {importResult && !isImporting && (
-                    <div className="space-y-3">
-                      <div
-                        className={cn(
-                          'rounded-lg border p-4',
-                          importResult.success
-                            ? 'border-emerald-500/30 bg-emerald-500/10'
-                            : 'border-red-500/30 bg-red-500/10',
-                        )}
-                      >
-                        <div className="flex items-start gap-3">
-                          {importResult.success ? (
-                            <CheckCircleIcon className="h-5 w-5 text-emerald-500" />
-                          ) : (
-                            <XMarkIcon className="h-5 w-5 text-red-500" />
+                      {/* Delete all projects remains available for account data control. */}
+                      {canDeleteAllProjects(Boolean(isSignedIn)) && (
+                        <div
+                          className={cn(
+                            'rounded-lg border border-border-subtle p-4',
+                            isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
                           )}
-                          <div>
-                            <div
+                        >
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+                            <div>
+                              <div className="font-aeonik text-sm font-medium text-content-primary">
+                                Delete all projects
+                              </div>
+                              <div className="font-aeonik-fono text-xs text-content-muted">
+                                {DELETE_ALL_PROJECTS_DESCRIPTION}
+                              </div>
+                            </div>
+                            <ConfirmedDeleteButton
+                              label="Delete all projects"
+                              pendingLabel="Deleting…"
+                              title="Delete all projects?"
+                              message={DELETE_ALL_PROJECTS_DESCRIPTION}
+                              isPending={isDeletingAllProjects}
+                              isDarkMode={isDarkMode}
+                              onConfirm={() => void handleDeleteAllProjects()}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  </div>
+
+                  <div className="space-y-3">
+                    <h3 className="font-aeonik text-sm font-medium text-content-secondary">
+                      Import
+                    </h3>
+                    {!isSignedIn && (
+                      <div className="font-aeonik-fono text-xs text-content-muted">
+                        You are signed out, so imported chats stay in this
+                        browser tab and are gone when you close it. Sign in to
+                        keep them.
+                      </div>
+                    )}
+                    {/* ChatGPT Import */}
+                    <div
+                      className={cn(
+                        'rounded-lg border border-border-subtle',
+                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                      )}
+                    >
+                      <ImportAccordionHeader
+                        title="Import from ChatGPT"
+                        panelId={`${importSectionId}-chatgpt`}
+                        expanded={openImportSection === 'chatgpt'}
+                        onToggle={() => toggleImportSection('chatgpt')}
+                      />
+                      {openImportSection === 'chatgpt' && (
+                        <div
+                          id={`${importSectionId}-chatgpt`}
+                          className="space-y-3 border-t border-border-subtle p-4"
+                        >
+                          <ImportStep step={1}>
+                            Open{' '}
+                            <a
+                              href="https://chatgpt.com/#settings/DataControls"
+                              target="_blank"
+                              rel="noopener noreferrer"
                               className={cn(
-                                'font-aeonik text-sm font-medium',
-                                importResult.success
-                                  ? 'text-emerald-500'
-                                  : 'text-red-500',
+                                'hover:underline',
+                                isDarkMode
+                                  ? 'text-brand-accent-light'
+                                  : 'text-[#004444]',
                               )}
                             >
-                              {importResult.pending
-                                ? 'Import in progress'
-                                : importResult.success
-                                  ? 'Import complete'
-                                  : 'Import completed with errors'}
-                            </div>
-                            {importResult.message && (
-                              <div className="font-aeonik-fono text-xs text-content-muted">
-                                {importResult.message}
-                              </div>
+                              ChatGPT Settings &gt; Data Controls
+                            </a>
+                          </ImportStep>
+                          <ImportStep step={2}>
+                            Click on &quot;Export data&quot; and confirm the
+                            export.
+                          </ImportStep>
+                          <ImportStep step={3}>
+                            {importsOnDevice
+                              ? 'Download and unzip the file you receive by email.'
+                              : 'Download the ZIP file you receive by email.'}
+                          </ImportStep>
+                          <ImportStep step={4}>
+                            {importsOnDevice ? (
+                              <>
+                                Select the{' '}
+                                <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
+                                  conversations*.json
+                                </code>{' '}
+                                files from the unzipped folder. Large exports
+                                are split into several files; select them all.
+                              </>
+                            ) : (
+                              <>
+                                Select the ZIP export to include attachments, or
+                                the{' '}
+                                <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
+                                  conversations*.json
+                                </code>{' '}
+                                files for chat text only. Large exports are
+                                split into several files; select them all.
+                              </>
                             )}
-                            <div className="font-aeonik-fono text-xs text-content-muted">
-                              {importResult.chatsImported > 0 &&
-                                `${importResult.chatsImported} chat${importResult.chatsImported !== 1 ? 's' : ''} imported`}
-                              {importResult.chatsImported > 0 &&
-                                importResult.projectsImported > 0 &&
-                                ', '}
-                              {importResult.projectsImported > 0 &&
-                                `${importResult.projectsImported} project${importResult.projectsImported !== 1 ? 's' : ''} imported`}
-                            </div>
-                            {importResult.errors.length > 0 && (
-                              <div className="mt-2 text-xs text-red-400">
-                                {importResult.errors
-                                  .slice(0, 3)
-                                  .map((err, i) => (
-                                    <div key={i}>{err}</div>
-                                  ))}
-                                {importResult.errors.length > 3 && (
-                                  <div>
-                                    +{importResult.errors.length - 3} more
-                                    errors
-                                  </div>
+                          </ImportStep>
+                          <input
+                            ref={chatGptFileInputRef}
+                            type="file"
+                            accept={importsOnDevice ? '.json' : '.json,.zip'}
+                            onChange={(e) => stageImportFiles('chatgpt', e)}
+                            className="hidden"
+                            disabled={isImporting}
+                            multiple
+                          />
+                          {renderImportStatus('chatgpt') ??
+                            renderStagedImport('chatgpt') ?? (
+                              <button
+                                onClick={() =>
+                                  chatGptFileInputRef.current?.click()
+                                }
+                                disabled={isImporting}
+                                className={cn(
+                                  'mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
+                                  isImporting
+                                    ? 'cursor-not-allowed opacity-50'
+                                    : 'hover:bg-surface-chat',
+                                  isDarkMode
+                                    ? 'bg-surface-chat text-content-primary'
+                                    : 'bg-surface-sidebar text-content-primary',
+                                )}
+                              >
+                                <ArrowUpTrayIcon
+                                  className="h-4 w-4"
+                                  aria-hidden="true"
+                                />
+                                Select File
+                              </button>
+                            )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Claude Import */}
+                    <div
+                      className={cn(
+                        'rounded-lg border border-border-subtle',
+                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                      )}
+                    >
+                      <ImportAccordionHeader
+                        title="Import from Claude"
+                        panelId={`${importSectionId}-claude`}
+                        expanded={openImportSection === 'claude'}
+                        onToggle={() => toggleImportSection('claude')}
+                      />
+                      {openImportSection === 'claude' && (
+                        <div
+                          id={`${importSectionId}-claude`}
+                          className="space-y-3 border-t border-border-subtle p-4"
+                        >
+                          <ImportStep step={1}>
+                            Open{' '}
+                            <a
+                              href="https://claude.ai/settings/data-privacy-controls"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={cn(
+                                'hover:underline',
+                                isDarkMode
+                                  ? 'text-brand-accent-light'
+                                  : 'text-[#004444]',
+                              )}
+                            >
+                              Claude Settings &gt; Privacy
+                            </a>
+                          </ImportStep>
+                          <ImportStep step={2}>
+                            Click on &quot;Export data&quot; and confirm the
+                            export.
+                          </ImportStep>
+                          <ImportStep step={3}>
+                            {isPremium && !importsOnDevice
+                              ? 'Download the ZIP file you receive by email.'
+                              : 'Download and unzip the file you receive by email.'}
+                          </ImportStep>
+                          <ImportStep step={4}>
+                            {isPremium && !importsOnDevice ? (
+                              <>
+                                Select the ZIP export with the Conversations
+                                button to include attachments. For projects,
+                                select every file in the unzipped{' '}
+                                <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
+                                  projects
+                                </code>{' '}
+                                folder. Claude exports do not record which
+                                project a chat belonged to, so project chats
+                                import as regular chats.
+                              </>
+                            ) : isPremium ? (
+                              <>
+                                Select the{' '}
+                                <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
+                                  conversations*.json
+                                </code>{' '}
+                                files from the unzipped folder, or every file in
+                                its{' '}
+                                <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
+                                  projects
+                                </code>{' '}
+                                folder. Large exports are split into several
+                                files; select them all. Claude exports do not
+                                record which project a chat belonged to, so
+                                project chats import as regular chats.
+                              </>
+                            ) : (
+                              <>
+                                Select the{' '}
+                                <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
+                                  conversations*.json
+                                </code>{' '}
+                                files from the unzipped folder. Large exports
+                                are split into several files; select them all.
+                              </>
+                            )}
+                          </ImportStep>
+                          <input
+                            ref={claudeConversationsFileInputRef}
+                            type="file"
+                            accept={
+                              isPremium && !importsOnDevice
+                                ? '.json,.zip'
+                                : '.json'
+                            }
+                            onChange={(e) =>
+                              stageImportFiles('claude-conversations', e)
+                            }
+                            className="hidden"
+                            disabled={isImporting}
+                            multiple
+                          />
+                          {isSignedIn && isPremium && (
+                            <input
+                              ref={claudeProjectsFileInputRef}
+                              type="file"
+                              accept=".json"
+                              onChange={(e) =>
+                                stageImportFiles('claude-projects', e)
+                              }
+                              className="hidden"
+                              disabled={isImporting}
+                              multiple
+                            />
+                          )}
+                          {renderImportStatus('claude') ??
+                            renderStagedImport('claude') ?? (
+                              <div className="mt-2 flex gap-2">
+                                <button
+                                  onClick={() =>
+                                    claudeConversationsFileInputRef.current?.click()
+                                  }
+                                  disabled={isImporting}
+                                  className={cn(
+                                    'flex flex-1 items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
+                                    isImporting
+                                      ? 'cursor-not-allowed opacity-50'
+                                      : 'hover:bg-surface-chat',
+                                    isDarkMode
+                                      ? 'bg-surface-chat text-content-primary'
+                                      : 'bg-surface-sidebar text-content-primary',
+                                  )}
+                                >
+                                  <ArrowUpTrayIcon
+                                    className="h-4 w-4"
+                                    aria-hidden="true"
+                                  />
+                                  Conversations
+                                </button>
+                                {isSignedIn && isPremium && (
+                                  <button
+                                    onClick={() =>
+                                      claudeProjectsFileInputRef.current?.click()
+                                    }
+                                    disabled={isImporting}
+                                    className={cn(
+                                      'flex flex-1 items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
+                                      isImporting
+                                        ? 'cursor-not-allowed opacity-50'
+                                        : 'hover:bg-surface-chat',
+                                      isDarkMode
+                                        ? 'bg-surface-chat text-content-primary'
+                                        : 'bg-surface-sidebar text-content-primary',
+                                    )}
+                                  >
+                                    <ArrowUpTrayIcon
+                                      className="h-4 w-4"
+                                      aria-hidden="true"
+                                    />
+                                    Projects
+                                  </button>
                                 )}
                               </div>
                             )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Tinfoil Import */}
+                    <div
+                      className={cn(
+                        'rounded-lg border border-border-subtle',
+                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                      )}
+                    >
+                      <ImportAccordionHeader
+                        title="Import from Tinfoil"
+                        panelId={`${importSectionId}-tinfoil`}
+                        expanded={openImportSection === 'tinfoil'}
+                        onToggle={() => toggleImportSection('tinfoil')}
+                      />
+                      {openImportSection === 'tinfoil' && (
+                        <div
+                          id={`${importSectionId}-tinfoil`}
+                          className="space-y-3 border-t border-border-subtle p-4"
+                        >
+                          <div className="font-aeonik-fono text-xs text-content-muted">
+                            {!isSignedIn
+                              ? 'Re-import a Tinfoil conversations export into this browser tab.'
+                              : importsOnDevice
+                                ? 'Re-import a Tinfoil conversations export. When cloud sync is off, chats and attachments stay in this browser.'
+                                : 'Re-import a Tinfoil conversations export or backup archive into your encrypted account.'}
                           </div>
+                          <input
+                            ref={tinfoilFileInputRef}
+                            type="file"
+                            accept=".json,.zip"
+                            onChange={(event) =>
+                              void handleImportTinfoil(event)
+                            }
+                            className="hidden"
+                            disabled={isImporting}
+                          />
+                          {renderImportStatus('tinfoil') ?? (
+                            <button
+                              onClick={() =>
+                                tinfoilFileInputRef.current?.click()
+                              }
+                              disabled={isImporting}
+                              className={cn(
+                                'flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
+                                isImporting
+                                  ? 'cursor-not-allowed opacity-50'
+                                  : 'hover:bg-surface-chat',
+                                isDarkMode
+                                  ? 'bg-surface-chat text-content-primary'
+                                  : 'bg-surface-sidebar text-content-primary',
+                              )}
+                            >
+                              <ArrowUpTrayIcon
+                                className="h-4 w-4"
+                                aria-hidden="true"
+                              />
+                              Select Tinfoil Export
+                            </button>
+                          )}
                         </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* ChatGPT Import */}
-                  <div className="space-y-3">
-                    <h3 className="font-aeonik text-sm font-medium text-content-secondary">
-                      Import from ChatGPT
-                    </h3>
-                    <div
-                      className={cn(
-                        'space-y-3 rounded-lg border border-border-subtle p-4',
-                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
                       )}
-                    >
-                      <div className="flex items-start gap-3">
-                        <div
-                          className={cn(
-                            'flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-aeonik-fono text-xs font-medium leading-none',
-                            isDarkMode
-                              ? 'bg-content-muted/20 text-content-secondary'
-                              : 'bg-content-muted/20 text-content-secondary',
-                          )}
-                        >
-                          1
-                        </div>
-                        <div className="font-aeonik-fono text-sm text-content-muted">
-                          Open{' '}
-                          <a
-                            href="https://chatgpt.com/#settings/DataControls"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={cn(
-                              'hover:underline',
-                              isDarkMode
-                                ? 'text-brand-accent-light'
-                                : 'text-[#004444]',
-                            )}
-                          >
-                            ChatGPT Settings &gt; Data Controls
-                          </a>
-                        </div>
-                      </div>
-                      <div className="flex items-start gap-3">
-                        <div
-                          className={cn(
-                            'flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-aeonik-fono text-xs font-medium leading-none',
-                            isDarkMode
-                              ? 'bg-content-muted/20 text-content-secondary'
-                              : 'bg-content-muted/20 text-content-secondary',
-                          )}
-                        >
-                          2
-                        </div>
-                        <div className="font-aeonik-fono text-sm text-content-muted">
-                          Click on &quot;Export data&quot; and confirm the
-                          export.
-                        </div>
-                      </div>
-                      <div className="flex items-start gap-3">
-                        <div
-                          className={cn(
-                            'flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-aeonik-fono text-xs font-medium leading-none',
-                            isDarkMode
-                              ? 'bg-content-muted/20 text-content-secondary'
-                              : 'bg-content-muted/20 text-content-secondary',
-                          )}
-                        >
-                          3
-                        </div>
-                        <div className="font-aeonik-fono text-sm text-content-muted">
-                          {shouldImportOffDevice()
-                            ? 'Download the ZIP file you receive by email.'
-                            : 'Download and unzip the file you receive by email.'}
-                        </div>
-                      </div>
-                      <div className="flex items-start gap-3">
-                        <div
-                          className={cn(
-                            'flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-aeonik-fono text-xs font-medium leading-none',
-                            isDarkMode
-                              ? 'bg-content-muted/20 text-content-secondary'
-                              : 'bg-content-muted/20 text-content-secondary',
-                          )}
-                        >
-                          4
-                        </div>
-                        <div className="font-aeonik-fono text-sm text-content-muted">
-                          {shouldImportOffDevice() ? (
-                            <>
-                              Select the ZIP export to include attachments, or{' '}
-                              <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
-                                conversations.json
-                              </code>{' '}
-                              for chat text only.
-                            </>
-                          ) : (
-                            <>
-                              Select{' '}
-                              <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
-                                conversations.json
-                              </code>{' '}
-                              from the unzipped folder.
-                            </>
-                          )}
-                        </div>
-                      </div>
-                      <input
-                        ref={chatGptFileInputRef}
-                        type="file"
-                        accept={
-                          shouldImportOffDevice() ? '.json,.zip' : '.json'
-                        }
-                        onChange={handleImportChatGPT}
-                        className="hidden"
-                        disabled={isImporting}
-                      />
-                      <button
-                        onClick={() => chatGptFileInputRef.current?.click()}
-                        disabled={isImporting}
-                        className={cn(
-                          'mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
-                          isImporting
-                            ? 'cursor-not-allowed opacity-50'
-                            : 'hover:bg-surface-chat',
-                          isDarkMode
-                            ? 'bg-surface-chat text-content-primary'
-                            : 'bg-surface-sidebar text-content-primary',
-                        )}
-                      >
-                        <ArrowUpTrayIcon className="h-4 w-4" />
-                        Select File
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Claude Import */}
-                  <div className="space-y-3">
-                    <h3 className="font-aeonik text-sm font-medium text-content-secondary">
-                      Import from Claude
-                    </h3>
-                    <div
-                      className={cn(
-                        'space-y-3 rounded-lg border border-border-subtle p-4',
-                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-                      )}
-                    >
-                      <div className="flex items-start gap-3">
-                        <div
-                          className={cn(
-                            'flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-aeonik-fono text-xs font-medium leading-none',
-                            isDarkMode
-                              ? 'bg-content-muted/20 text-content-secondary'
-                              : 'bg-content-muted/20 text-content-secondary',
-                          )}
-                        >
-                          1
-                        </div>
-                        <div className="font-aeonik-fono text-sm text-content-muted">
-                          Open{' '}
-                          <a
-                            href="https://claude.ai/settings/data-privacy-controls"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={cn(
-                              'hover:underline',
-                              isDarkMode
-                                ? 'text-brand-accent-light'
-                                : 'text-[#004444]',
-                            )}
-                          >
-                            Claude Settings &gt; Privacy
-                          </a>
-                        </div>
-                      </div>
-                      <div className="flex items-start gap-3">
-                        <div
-                          className={cn(
-                            'flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-aeonik-fono text-xs font-medium leading-none',
-                            isDarkMode
-                              ? 'bg-content-muted/20 text-content-secondary'
-                              : 'bg-content-muted/20 text-content-secondary',
-                          )}
-                        >
-                          2
-                        </div>
-                        <div className="font-aeonik-fono text-sm text-content-muted">
-                          Click on &quot;Export data&quot; and confirm the
-                          export.
-                        </div>
-                      </div>
-                      <div className="flex items-start gap-3">
-                        <div
-                          className={cn(
-                            'flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-aeonik-fono text-xs font-medium leading-none',
-                            isDarkMode
-                              ? 'bg-content-muted/20 text-content-secondary'
-                              : 'bg-content-muted/20 text-content-secondary',
-                          )}
-                        >
-                          3
-                        </div>
-                        <div className="font-aeonik-fono text-sm text-content-muted">
-                          {shouldImportOffDevice()
-                            ? 'Download the ZIP file you receive by email.'
-                            : 'Download and unzip the file you receive by email.'}
-                        </div>
-                      </div>
-                      <div className="flex items-start gap-3">
-                        <div
-                          className={cn(
-                            'flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-aeonik-fono text-xs font-medium leading-none',
-                            isDarkMode
-                              ? 'bg-content-muted/20 text-content-secondary'
-                              : 'bg-content-muted/20 text-content-secondary',
-                          )}
-                        >
-                          4
-                        </div>
-                        <div className="font-aeonik-fono text-sm text-content-muted">
-                          {shouldImportOffDevice() ? (
-                            <>
-                              Select the ZIP export with the Conversations
-                              button to include attachments. Use{' '}
-                              <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
-                                projects.json
-                              </code>{' '}
-                              only for project imports.
-                            </>
-                          ) : (
-                            <>
-                              Select{' '}
-                              <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
-                                conversations.json
-                              </code>{' '}
-                              or{' '}
-                              <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
-                                projects.json
-                              </code>{' '}
-                              from the unzipped folder.
-                            </>
-                          )}
-                        </div>
-                      </div>
-                      <input
-                        ref={claudeConversationsFileInputRef}
-                        type="file"
-                        accept={
-                          shouldImportOffDevice() ? '.json,.zip' : '.json'
-                        }
-                        onChange={handleImportClaudeConversations}
-                        className="hidden"
-                        disabled={isImporting}
-                      />
-                      <input
-                        ref={claudeProjectsFileInputRef}
-                        type="file"
-                        accept=".json"
-                        onChange={handleImportClaudeProjects}
-                        className="hidden"
-                        disabled={isImporting || !isPremium}
-                      />
-                      <div className="mt-2 flex gap-2">
-                        <button
-                          onClick={() =>
-                            claudeConversationsFileInputRef.current?.click()
-                          }
-                          disabled={isImporting}
-                          className={cn(
-                            'flex flex-1 items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
-                            isImporting
-                              ? 'cursor-not-allowed opacity-50'
-                              : 'hover:bg-surface-chat',
-                            isDarkMode
-                              ? 'bg-surface-chat text-content-primary'
-                              : 'bg-surface-sidebar text-content-primary',
-                          )}
-                        >
-                          <ArrowUpTrayIcon className="h-4 w-4" />
-                          Conversations
-                        </button>
-                        <button
-                          onClick={() =>
-                            claudeProjectsFileInputRef.current?.click()
-                          }
-                          disabled={isImporting || !isPremium}
-                          className={cn(
-                            'flex flex-1 items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
-                            isImporting || !isPremium
-                              ? 'cursor-not-allowed opacity-50'
-                              : 'hover:bg-surface-chat',
-                            isDarkMode
-                              ? 'bg-surface-chat text-content-primary'
-                              : 'bg-surface-sidebar text-content-primary',
-                          )}
-                        >
-                          <ArrowUpTrayIcon className="h-4 w-4" />
-                          Projects
-                          {!isPremium && (
-                            <span className="ml-1 rounded-full bg-brand-accent-light/20 px-1.5 py-px text-[10px] font-medium text-brand-accent-light">
-                              Premium
-                            </span>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Tinfoil Import */}
-                  <div className="space-y-3">
-                    <h3 className="font-aeonik text-sm font-medium text-content-secondary">
-                      Import from Tinfoil
-                    </h3>
-                    <div
-                      className={cn(
-                        'space-y-3 rounded-lg border border-border-subtle p-4',
-                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-                      )}
-                    >
-                      <div className="font-aeonik-fono text-xs text-content-muted">
-                        Re-import a Tinfoil conversations export. When cloud
-                        sync is off, chats and attachments stay in this browser.
-                      </div>
-                      <input
-                        ref={tinfoilFileInputRef}
-                        type="file"
-                        accept=".json,.zip"
-                        onChange={handleImportTinfoil}
-                        className="hidden"
-                        disabled={isImporting}
-                      />
-                      <button
-                        onClick={() => tinfoilFileInputRef.current?.click()}
-                        disabled={isImporting}
-                        className={cn(
-                          'flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
-                          isImporting
-                            ? 'cursor-not-allowed opacity-50'
-                            : 'hover:bg-surface-chat',
-                          isDarkMode
-                            ? 'bg-surface-chat text-content-primary'
-                            : 'bg-surface-sidebar text-content-primary',
-                        )}
-                      >
-                        <ArrowUpTrayIcon className="h-4 w-4" />
-                        Select Tinfoil Export
-                      </button>
                     </div>
                   </div>
 
@@ -4281,15 +4023,16 @@ ${encryptionKey.replace('key_', '')}
                       )}
                     >
                       <div className="font-aeonik-fono text-xs text-content-muted">
-                        Export all your conversations as a JSON file. This
-                        format can be re-imported into Tinfoil Chat.
+                        {isSignedIn
+                          ? 'Export all your conversations as a ZIP archive. This format can be re-imported into Tinfoil Chat.'
+                          : 'Export the chats in this browser tab as a ZIP archive. This format can be re-imported into Tinfoil Chat.'}
                       </div>
                       <button
                         onClick={handleExportAllChats}
-                        disabled={isExporting || isPreparingExport}
+                        disabled={chatExport?.status === 'running'}
                         className={cn(
                           'flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
-                          isExporting || isPreparingExport
+                          chatExport?.status === 'running'
                             ? 'cursor-not-allowed opacity-50'
                             : 'hover:bg-surface-chat',
                           isDarkMode
@@ -4297,26 +4040,35 @@ ${encryptionKey.replace('key_', '')}
                             : 'bg-surface-sidebar text-content-primary',
                         )}
                       >
-                        {(isExporting || isPreparingExport) &&
-                        exportType === 'chats' ? (
-                          <ArrowPathIcon className="h-4 w-4 animate-spin" />
+                        {chatExport?.status === 'running' ? (
+                          <PiSpinner
+                            className="h-4 w-4 animate-spin"
+                            aria-hidden="true"
+                          />
                         ) : (
-                          <AiOutlineExport className="h-4 w-4" />
+                          <TfDownload className="h-4 w-4" aria-hidden="true" />
                         )}
-                        {isPreparingExport && exportType === 'chats'
-                          ? 'Please wait while we prepare the export...'
-                          : isExporting && exportType === 'chats'
-                            ? 'Exporting...'
-                            : 'Export Chats'}
+                        {chatExport?.status === 'running'
+                          ? 'Exporting...'
+                          : 'Export Chats'}
                       </button>
+                      {chatExport && (
+                        <ChatExportStatus
+                          state={chatExport}
+                          onCancel={() =>
+                            chatExportAbortControllerRef.current?.abort()
+                          }
+                          onRetry={() => void handleExportAllChats()}
+                        />
+                      )}
                     </div>
                   </div>
 
                   {/* Export Projects (premium only) */}
-                  {isPremium && (
+                  {isSignedIn && isPremium && (
                     <div className="space-y-3">
                       <h3 className="font-aeonik text-sm font-medium text-content-secondary">
-                        Export Projects
+                        Export Projects for Claude
                       </h3>
                       <div
                         className={cn(
@@ -4325,21 +4077,18 @@ ${encryptionKey.replace('key_', '')}
                         )}
                       >
                         <div className="font-aeonik-fono text-xs text-content-muted">
-                          Download all your projects including their settings,
-                          system instructions, memory, and documents.
+                          Creates a lossy, Claude-compatible projects.json with
+                          project names, descriptions, instructions, and
+                          extracted document text and metadata. Memory, colors,
+                          chats, images, and original document bytes are not
+                          included.
                         </div>
                         <button
-                          onClick={() => downloadProjects(projects)}
-                          disabled={
-                            isExporting ||
-                            projects.length === 0 ||
-                            projectsLoading
-                          }
+                          onClick={downloadProjectsForClaude}
+                          disabled={isExporting}
                           className={cn(
                             'flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
-                            isExporting ||
-                              projects.length === 0 ||
-                              projectsLoading
+                            isExporting
                               ? 'cursor-not-allowed opacity-50'
                               : 'hover:bg-surface-chat',
                             isDarkMode
@@ -4347,23 +4096,41 @@ ${encryptionKey.replace('key_', '')}
                               : 'bg-surface-sidebar text-content-primary',
                           )}
                         >
-                          {isExporting && exportType === 'projects' ? (
-                            <ArrowPathIcon className="h-4 w-4 animate-spin" />
-                          ) : projectsLoading ? (
-                            <ArrowPathIcon className="h-4 w-4 animate-spin" />
+                          {isExporting ? (
+                            <PiSpinner
+                              className="h-4 w-4 animate-spin"
+                              aria-hidden="true"
+                            />
                           ) : (
-                            <AiOutlineExport className="h-4 w-4" />
+                            <TfDownload
+                              className="h-4 w-4"
+                              aria-hidden="true"
+                            />
                           )}
-                          {isExporting && exportType === 'projects'
+                          {isExporting
                             ? 'Exporting...'
-                            : projectsLoading
-                              ? 'Loading projects...'
-                              : 'Export Projects'}
+                            : 'Export Projects for Claude'}
                         </button>
+                        {projectExportResult && (
+                          <div
+                            className="space-y-1 font-aeonik-fono text-xs text-content-muted"
+                            role="status"
+                          >
+                            <div>{projectExportResult.message}</div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
                 </>
+              )}
+
+              {activeTab === 'safeguards' && isSignedIn && (
+                <SafeguardsSettings
+                  isDarkMode={isDarkMode}
+                  onNavigateToChat={() => setIsOpen(false)}
+                  chats={chats}
+                />
               )}
 
               {/* Account Tab */}
@@ -4395,11 +4162,13 @@ ${encryptionKey.replace('key_', '')}
                           </div>
                           <button
                             onClick={() => {
-                              if (isLocalOnlyModeEnabled()) {
+                              if (
+                                !cloudSyncEnabled ||
+                                localChatsEnabled ||
+                                chats?.some((chat) => chat.isLocalOnly)
+                              )
                                 setShowSignOutConfirm(true)
-                              } else {
-                                void handleSignOut()
-                              }
+                              else void handleSignOut()
                             }}
                             disabled={isSigningOut}
                             className={cn(
@@ -4412,7 +4181,10 @@ ${encryptionKey.replace('key_', '')}
                             )}
                           >
                             {isSigningOut && (
-                              <ArrowPathIcon className="h-4 w-4 animate-spin" />
+                              <PiSpinner
+                                className="h-4 w-4 animate-spin"
+                                aria-hidden="true"
+                              />
                             )}
                             {isSigningOut ? 'Signing out...' : 'Sign out'}
                           </button>
@@ -4436,16 +4208,18 @@ ${encryptionKey.replace('key_', '')}
                                 {isPremium ? 'Premium' : 'Free Tier'}
                               </div>
                               <div className="mt-1 font-aeonik-fono text-xs text-content-muted">
-                                {isPremium
-                                  ? 'You have access to all premium features'
-                                  : 'Upgrade to unlock premium features'}
+                                {workspace
+                                  ? `Plan provided by ${workspace.name}. Seats are managed by its admins.`
+                                  : isPremium
+                                    ? 'You have access to all premium features'
+                                    : 'Upgrade to unlock premium features'}
                               </div>
                             </div>
                             <div
                               className={cn(
                                 'shrink-0 rounded-full px-3 py-1 text-xs font-medium',
                                 isPremium
-                                  ? 'bg-emerald-500/20 text-emerald-500'
+                                  ? 'bg-brand-accent-dark/20 text-brand-accent-dark dark:bg-brand-accent-light/20 dark:text-brand-accent-light'
                                   : 'bg-content-muted/20 text-content-muted',
                               )}
                             >
@@ -4460,7 +4234,7 @@ ${encryptionKey.replace('key_', '')}
                               }}
                               disabled={upgradeLoading}
                               className={cn(
-                                'mt-4 w-full rounded-md bg-brand-accent-dark px-4 py-3 text-sm font-medium text-white transition-all hover:bg-brand-accent-dark/90',
+                                'mt-4 w-full rounded-md bg-tinfoil-oak px-4 py-3 text-sm font-medium text-brand-dark transition-all hover:bg-tinfoil-oak-hover',
                                 upgradeLoading &&
                                   'cursor-not-allowed opacity-70',
                               )}
@@ -4472,7 +4246,7 @@ ${encryptionKey.replace('key_', '')}
                           )}
                         </div>
 
-                        {isPremium && (
+                        {isPremium && !workspace && (
                           <button
                             onClick={() => {
                               void handleManageBilling()
@@ -4486,7 +4260,10 @@ ${encryptionKey.replace('key_', '')}
                           >
                             <div className="text-left">
                               <div className="flex items-center gap-3">
-                                <CreditCardIcon className="h-5 w-5 text-content-muted" />
+                                <TfCard
+                                  className="h-5 w-5 text-content-muted"
+                                  aria-hidden="true"
+                                />
                                 <div className="font-aeonik text-sm font-medium text-content-primary">
                                   Manage Billing
                                 </div>
@@ -4499,7 +4276,7 @@ ${encryptionKey.replace('key_', '')}
                               {billingLoading ? (
                                 '...'
                               ) : (
-                                <ArrowTopRightOnSquareIcon
+                                <TfExternalLinkAnimated
                                   className="h-4 w-4"
                                   aria-hidden="true"
                                 />
@@ -4533,7 +4310,10 @@ ${encryptionKey.replace('key_', '')}
                         >
                           <div className="text-left">
                             <div className="flex items-center gap-3">
-                              <UserCircleIcon className="h-5 w-5 text-content-muted" />
+                              <TfPersonAnimated
+                                className="h-5 w-5 text-content-muted"
+                                aria-hidden="true"
+                              />
                               <div className="font-aeonik text-sm font-medium text-content-primary">
                                 Dashboard
                               </div>
@@ -4542,7 +4322,7 @@ ${encryptionKey.replace('key_', '')}
                               Manage your account at dash.tinfoil.sh
                             </div>
                           </div>
-                          <ArrowTopRightOnSquareIcon
+                          <TfExternalLinkAnimated
                             className="h-4 w-4 text-content-muted"
                             aria-hidden="true"
                           />
@@ -4557,7 +4337,10 @@ ${encryptionKey.replace('key_', '')}
                           isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
                         )}
                       >
-                        <UserCircleIcon className="mx-auto h-12 w-12 text-content-muted" />
+                        <TfPersonAnimated
+                          className="mx-auto h-12 w-12 text-content-muted"
+                          aria-hidden="true"
+                        />
                         <h3 className="mt-3 font-aeonik text-base font-medium text-content-primary">
                           Sign in to your account
                         </h3>
@@ -4567,33 +4350,76 @@ ${encryptionKey.replace('key_', '')}
                         </p>
                         <Link
                           href="/signin"
-                          className="mt-4 flex w-full items-center justify-center gap-2 rounded-md bg-brand-accent-dark px-4 py-2.5 text-sm font-medium text-white transition-all hover:bg-brand-accent-dark/90"
+                          className="mt-4 flex w-full items-center justify-center gap-2 rounded-md bg-tinfoil-oak px-4 py-2.5 text-sm font-medium text-brand-dark transition-all hover:bg-tinfoil-oak-hover"
                         >
-                          <PiSignIn className="h-4 w-4" />
+                          <TfSignIn className="h-4 w-4" aria-hidden="true" />
                           Sign in or sign up
                         </Link>
                       </div>
                     </div>
                   )}
+
+                  {/* Legal */}
+                  <div className="space-y-3">
+                    <h3 className="font-aeonik text-sm font-medium text-content-secondary">
+                      Legal
+                    </h3>
+                    <div
+                      className={cn(
+                        'rounded-lg border border-border-subtle p-4',
+                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                      )}
+                    >
+                      <p className="text-sm leading-relaxed text-content-secondary">
+                        By using this service, you agree to Tinfoil&apos;s{' '}
+                        <a
+                          href={TERMS_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-medium text-content-primary underline underline-offset-2 transition-colors hover:text-content-secondary"
+                        >
+                          Terms of Service
+                        </a>{' '}
+                        and{' '}
+                        <a
+                          href={PRIVACY_POLICY_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-medium text-content-primary underline underline-offset-2 transition-colors hover:text-content-secondary"
+                        >
+                          Privacy Policy
+                        </a>
+                        .
+                      </p>
+                    </div>
+                  </div>
                 </>
               )}
-            </div>
+            </fieldset>
           </div>
         </div>
-      </motion.div>
-
-      {/* Sign-out confirmation when local-only mode is enabled */}
+      </Dialog.Panel>
       {showSignOutConfirm && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50">
-          <div className="mx-4 w-full max-w-sm rounded-site-lg border border-border-subtle bg-surface-card p-6 shadow-xl">
-            <h3 className="font-aeonik text-lg font-medium text-content-primary">
+        <Dialog
+          open={showSignOutConfirm}
+          onClose={() => setShowSignOutConfirm(false)}
+          autoFocus
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50"
+        >
+          <Dialog.Panel className="mx-4 w-full max-w-sm rounded-site-lg border border-border-subtle bg-surface-card p-6 shadow-xl">
+            <Dialog.Title
+              as="h3"
+              className="font-aeonik text-lg font-medium text-content-primary"
+            >
               Sign Out
-            </h3>
+            </Dialog.Title>
             <div className="mt-3 space-y-2 text-sm text-content-secondary">
               <p>
-                {passkeyActive
-                  ? 'All local data will be cleared. You can recover your cloud chats by signing back in.'
-                  : 'All local data will be cleared. You will need your encryption key to recover your cloud chats.'}
+                {!cloudSyncEnabled
+                  ? 'All local data will be cleared.'
+                  : passkeyActive
+                    ? 'All local data will be cleared. You can recover your cloud chats by signing back in.'
+                    : 'All local data will be cleared. You will need your encryption key to recover your cloud chats.'}
               </p>
               <p className="font-medium text-orange-500">
                 Your local chats will be deleted forever.
@@ -4601,6 +4427,7 @@ ${encryptionKey.replace('key_', '')}
             </div>
             <div className="mt-5 flex gap-3">
               <button
+                type="button"
                 onClick={() => setShowSignOutConfirm(false)}
                 className={cn(
                   'flex-1 rounded-lg border px-4 py-2.5 text-sm font-medium transition-colors',
@@ -4612,6 +4439,7 @@ ${encryptionKey.replace('key_', '')}
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={() => {
                   setShowSignOutConfirm(false)
                   void handleSignOut()
@@ -4626,98 +4454,17 @@ ${encryptionKey.replace('key_', '')}
                 )}
               >
                 {isSigningOut && (
-                  <ArrowPathIcon className="h-4 w-4 animate-spin" />
+                  <PiSpinner
+                    className="h-4 w-4 animate-spin"
+                    aria-hidden="true"
+                  />
                 )}
                 {isSigningOut ? 'Signing out...' : 'Sign Out'}
               </button>
             </div>
-          </div>
-        </div>
+          </Dialog.Panel>
+        </Dialog>
       )}
-
-      <ConfirmDialog
-        isOpen={presetPendingDelete !== null}
-        title="Delete prompt?"
-        description={
-          presetPendingDelete
-            ? `"${presetPendingDelete.name}" will be permanently removed. This cannot be undone.`
-            : undefined
-        }
-        confirmLabel="Delete"
-        variant="destructive"
-        onConfirm={handleConfirmDeletePreset}
-        onCancel={() => setPresetPendingDelete(null)}
-      />
-    </div>
-  )
-}
-
-type PresetRowProps = {
-  preset: PromptPreset
-  isDarkMode: boolean
-  onEdit?: () => void
-  onDuplicate: () => void
-  onDelete?: () => void
-}
-
-function PresetRow({
-  preset,
-  isDarkMode,
-  onEdit,
-  onDuplicate,
-  onDelete,
-}: PresetRowProps) {
-  const Icon = preset.Icon
-  return (
-    <div
-      className={cn(
-        'flex items-start gap-3 rounded-lg border border-border-subtle p-3',
-        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-      )}
-    >
-      <span className="mt-0.5 flex h-7 w-7 flex-none items-center justify-center rounded-md bg-surface-chat text-content-secondary">
-        <Icon className="h-4 w-4" />
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm font-medium text-content-primary">
-          {preset.name}
-        </span>
-        {preset.description && (
-          <span className="mt-0.5 line-clamp-2 text-xs text-content-secondary">
-            {preset.description}
-          </span>
-        )}
-      </div>
-      <div className="flex flex-none items-center gap-1">
-        {onEdit && (
-          <button
-            type="button"
-            onClick={onEdit}
-            aria-label={`Edit ${preset.name}`}
-            className="rounded-md p-1.5 text-content-secondary transition-colors hover:bg-surface-chat hover:text-content-primary"
-          >
-            <PencilSquareIcon className="h-4 w-4" />
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={onDuplicate}
-          aria-label={`Duplicate ${preset.name}`}
-          className="rounded-md p-1.5 text-content-secondary transition-colors hover:bg-surface-chat hover:text-content-primary"
-        >
-          <PlusIcon className="h-4 w-4" />
-        </button>
-        {onDelete && (
-          <button
-            type="button"
-            onClick={onDelete}
-            aria-label={`Delete ${preset.name}`}
-            className="rounded-md p-1.5 text-red-500 transition-colors hover:bg-red-500/10"
-          >
-            <TrashIcon className="h-4 w-4" />
-          </button>
-        )}
-      </div>
-    </div>
+    </Dialog>
   )
 }

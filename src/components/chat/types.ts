@@ -1,10 +1,4 @@
-import type { PendingRecoveryEnvelope } from '@/types/chat-recovery'
-
-export {
-  MAX_PENDING_RECOVERIES_PER_CHAT,
-  RECOVERY_ENVELOPE_EXPIRY_MS,
-  type PendingRecoveryEnvelope,
-} from '@/types/chat-recovery'
+import type { SavedAnswers, WidgetAnswers } from '@/services/harness/types'
 
 export type URLCitation = {
   title: string
@@ -21,6 +15,7 @@ export type Annotation = {
 export type WebSearchSource = {
   title: string
   url: string
+  snippet?: string
 }
 
 export type WebSearchState = {
@@ -30,31 +25,38 @@ export type WebSearchState = {
   reason?: string
 }
 
-export type WebSearchInstance = WebSearchState & {
-  id: string
-}
-
 export type URLFetchState = {
   id: string
   url: string
   status: 'fetching' | 'completed' | 'failed'
+  sources?: WebSearchSource[]
 }
 
-export type TimelineThinkingBlock = {
+// Wall-clock stamps (epoch ms) recorded while streaming so a running step
+// can show how long it has run. Absent on legacy messages and on builders
+// constructed without a clock.
+export type TimelineTiming = {
+  startedAt?: number
+  endedAt?: number
+}
+
+export type TimelineThinkingBlock = TimelineTiming & {
   type: 'thinking'
   id: string
   content: string
   isThinking: boolean
   duration?: number
+  // The chat service's live summary of the thinking while it goes on.
+  summary?: string
 }
 
-export type TimelineWebSearchBlock = {
+export type TimelineWebSearchBlock = TimelineTiming & {
   type: 'web_search'
   id: string
   state: WebSearchState
 }
 
-export type TimelineURLFetchBlock = {
+export type TimelineURLFetchBlock = TimelineTiming & {
   type: 'url_fetches'
   id: string
   fetches: URLFetchState[]
@@ -67,38 +69,22 @@ export type TimelineContentBlock = {
 }
 
 // GenUI tool calls — one block per call. Arguments arrive as JSON-string
-// deltas during streaming; widgets can be resolved via the input surface.
-export type TimelineToolCallBlock = {
+// deltas during streaming.
+export type TimelineToolCallBlock = TimelineTiming & {
   type: 'tool_call'
   id: string
   toolCallId: string
   name: string
   // Accumulating JSON string from streamed argument deltas.
   arguments: string
-  // Set once a `surface: 'input'` widget has been resolved by the user.
-  resolvedAt?: number
-  resolution?: {
-    text: string
-    data?: unknown
-  }
-}
-
-// Code-execution tool call. Args are fully-formed (router emits a single
-// in_progress event with the parsed args, then a terminal event with output).
-export type ToolCallState = {
-  id: string
-  toolName: string
-  arguments?: Record<string, unknown>
-  status: 'running' | 'completed' | 'failed'
-  output?: string
-}
-
-// Code-execution timeline block. Consecutive code-exec calls are merged
-// into a single block so the renderer can group them under one header.
-export type TimelineCodeExecBlock = {
-  type: 'code_exec'
-  id: string
-  calls: ToolCallState[]
+  complete?: boolean
+  result?: unknown
+  metadata?: unknown
+  progress?: unknown[]
+  // The harness found the stored arguments no longer match the widget.
+  invalidArguments?: boolean
+  // The options the user picked in a questions widget.
+  answers?: SavedAnswers
 }
 
 export type TimelineBlock =
@@ -107,7 +93,6 @@ export type TimelineBlock =
   | TimelineURLFetchBlock
   | TimelineContentBlock
   | TimelineToolCallBlock
-  | TimelineCodeExecBlock
 
 export type DocumentPage = {
   page: number
@@ -129,12 +114,25 @@ export type Attachment = {
   pages?: DocumentPage[]
   // v1 format: per-attachment encryption key material (base64-encoded)
   encryptionKey?: string
+  // The chat service keeps the file as it was uploaded, to download.
+  hasOriginal?: boolean
+  originalFileName?: string
+  originalMimeType?: string
 }
 
 export type Message = {
+  id?: string
+  isInterrupted?: boolean
+  // The user stopped this reply here, or the reply to this message before it
+  // began.
+  canceledByUser?: boolean
+  // The model ran out of room for this reply in its context window, which
+  // stopped it here.
+  truncated?: boolean
   role: 'user' | 'assistant'
   content: string
   turnId?: string
+  modelDisplayName?: string
   attachments?: Attachment[]
   // Legacy fields — kept for reading old messages, not written for new ones
   documentContent?: string
@@ -152,8 +150,13 @@ export type Message = {
   webSearch?: WebSearchState
   webSearchBeforeThinking?: boolean // True if web search started before thinking
   annotations?: Annotation[] // URL citations from web search
+  // The reply researched its question: its steps are the research, and its
+  // text the report.
+  research?: boolean
   searchReasoning?: string // Search agent's reasoning for multi-turn context
   quote?: string // Highlighted text the user is replying to
+  // The answers to questions widgets a user message sent the model.
+  answers?: WidgetAnswers[]
   timeline?: TimelineBlock[] // Chronological sequence of blocks for rendering
   // GenUI tool calls emitted by the model (derived from timeline)
   toolCalls?: Array<{
@@ -161,27 +164,38 @@ export type Message = {
     name: string
     arguments: string
   }>
-  // Code-execution tool calls (derived from timeline)
-  codeExecCalls?: ToolCallState[]
+}
+
+// A summary of the messages before it, which the model reads in their place.
+export type Compaction = {
+  id: string
+  // The chat's run is still writing the summary.
+  isRunning: boolean
+  // The summary, in Markdown, once written.
+  summary: string
+  // How many earlier messages the summary covers.
+  messageCount: number
+  // When the summary was started, in epoch milliseconds.
+  startedAt?: number
 }
 
 export type TitleState = 'placeholder' | 'generated' | 'manual'
 
 export type Chat = {
+  activeRun?: { runId: string } | null
+  // The safeguards flagged the chat: it is read-only.
+  flagged?: boolean
+  pinned?: boolean
   id: string
   title: string
   titleState?: TitleState
   messages: Message[]
-  pendingRecoveries?: PendingRecoveryEnvelope[]
-  createdAt: Date
-  // Latest server-bumped write time, used as the canonical sort
-  // key for the sidebar. Absent for chats that have never been
-  // stored (blank chats kept purely in component state).
+  messageCount?: number
+  isMetadataOnly?: boolean
+  createdAt?: Date
+  // Latest server-bumped write time, independent of conversation activity.
   updatedAt?: string
-  // Sync metadata - optional for backward compatibility
-  syncedAt?: number
-  locallyModified?: boolean
-  decryptionFailed?: boolean
+  activityAt?: string
   // Blank chat flag - true for new chats that haven't been used yet
   isBlankChat?: boolean
   // Local-only flag - true for chats that should never sync to cloud
@@ -203,8 +217,6 @@ export type Chat = {
   // default. Persisted with the chat and synced across devices (the iOS
   // app reads/writes the same field).
   webSearchEnabled?: boolean
-  // For code execution.
-  codeExecutionAccessToken?: string
 }
 
 export type LoadingState = 'idle' | 'loading' | 'streaming' | 'retrying'
@@ -214,6 +226,9 @@ export type QueuedMessage = {
   text: string
   attachments?: Attachment[]
   quote?: string
+  // Sent, but not yet in the chat service's queue, so it cannot be sent
+  // now or removed.
+  sending?: boolean
 }
 
 export type AIModel = string

@@ -1,39 +1,76 @@
 'use client'
 
+import { canRequestChatPin } from '@/components/chat/favorite-view'
+import { DEFAULT_CHAT_TITLE } from '@/constants/chat'
 import { isPlainPrimaryClick } from '@/utils/navigation'
 import {
-  CheckIcon,
-  CloudArrowUpIcon,
-  CloudIcon,
-  EllipsisVerticalIcon,
-  ExclamationTriangleIcon,
-  FolderIcon,
-  PencilSquareIcon,
-  TrashIcon,
-  XMarkIcon,
-} from '@heroicons/react/24/outline'
+  autoUpdate,
+  flip,
+  offset,
+  shift,
+  size,
+  useFloating,
+  type Placement,
+  type ReferenceType,
+} from '@floating-ui/react-dom'
+import {
+  CHAT_ROW_ACTIONS_CLASS_NAME,
+  CHAT_ROW_SELECT_CLASS_NAME,
+  CHAT_ROW_TITLE_CLASS_NAME,
+  chatRowActionClassName,
+  chatRowClassName,
+} from '@tinfoil/chat-ui/chat-row'
+import {
+  TfBoxCheckmark,
+  TfBoxX,
+  TfFlagFilled,
+  TfFloppyDisk,
+  TfTrash,
+  TfVerticalEllipsis,
+} from '@tinfoilsh/tinfoil-icons'
+import {
+  TfChevronLeftAnimated,
+  TfChevronRightAnimated,
+  TfCloudFaceAnimated,
+  TfFolderAnimated,
+  TfThumbtackAnimated,
+  TfWritingAnimated,
+} from '@tinfoilsh/tinfoil-icons/animated'
 import Link from 'next/link'
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { CiFloppyDisk } from 'react-icons/ci'
-import { FaLock } from '../icons/lazy-icons'
-import { PixelatedText } from '../ui/pixelated-text'
+import { PiSpinner } from 'react-icons/pi'
+import { RedactedText } from '../ui/redacted-text'
 import { cn } from '../ui/utils'
-import { formatRelativeTime } from './chat-list-utils'
+import { getBlankQueueId } from './message-queue-identity'
 import { TypingAnimation } from './typing-animation'
 
+const MENU_GAP_PX = 4
+// The least room the actions menu leaves between itself and the screen's
+// edges.
+const MENU_VIEWPORT_MARGIN_PX = 8
+
 export interface ChatItemData {
+  activeRun?: { runId: string } | null
+  flagged?: boolean
   id: string
   title: string
   isBlankChat?: boolean
-  createdAt?: Date | string
-  updatedAt?: string
   messageCount?: number
   messages?: { length: number }
-  decryptionFailed?: boolean
-  dataCorrupted?: boolean
+  isMetadataOnly?: boolean
   isLocalOnly?: boolean
+  isTemporary?: boolean
+  projectId?: string
+  /** True while the chat's first save (e.g. a fork) is still landing. */
   pendingSave?: boolean
+}
+
+export function canPinChat(
+  chat: ChatItemData,
+  canPinLocalChats = false,
+): boolean {
+  return canRequestChatPin(chat, canPinLocalChats)
 }
 
 /**
@@ -50,7 +87,7 @@ export function getChatKey(chat: ChatItemData): string {
  * Generates the ID to pass to onSelectChat for blank chats
  */
 export function getBlankChatSelectId(chat: ChatItemData): string {
-  return chat.isLocalOnly ? 'blank-local' : 'blank-cloud'
+  return getBlankQueueId(chat.isLocalOnly === true)
 }
 
 export interface ProjectOption {
@@ -65,20 +102,17 @@ interface ChatListItemProps {
   editingTitle: string
   isDarkMode: boolean
   pixelateSidebarChatTitles: boolean
-  showEncryptionStatus?: boolean
-  showSyncStatus?: boolean
   /**
    * True while this chat's assistant response is actively streaming.
-   * Drives the live "streaming" indicator and suppresses the "Syncing
-   * with cloud" badge (the upload is deferred until the stream finishes).
+   * Drives the live "streaming" indicator.
    */
   isStreaming?: boolean
   /**
-   * True when this chat's last upload attempt failed terminally
-   * (per the sync-health store). Shows a quiet warning icon so the
-   * failure is visible without blocking anything.
+   * True when the safeguards service flagged this chat for review. Shows a
+   * red flag so the user can find the chat from the Safeguards settings
+   * page.
    */
-  syncFailed?: boolean
+  isFlagged?: boolean
   enableTitleAnimation?: boolean
   isDraggable?: boolean
   showMoveToProject?: boolean
@@ -96,6 +130,11 @@ interface ChatListItemProps {
   onConvertToCloud?: () => void
   onConvertToLocal?: () => void
   onRemoveFromProject?: () => void
+  isPinned?: boolean
+  showPinnedIndicator?: boolean
+  showDesktopPinAction?: boolean
+  onTogglePin?: () => void | Promise<void>
+  canPinLocalChats?: boolean
 }
 
 function ChatSelectionControl({
@@ -109,8 +148,7 @@ function ChatSelectionControl({
   onSelect: () => void
   children: React.ReactNode
 }) {
-  const className =
-    'min-w-0 flex-1 cursor-pointer rounded-md pr-2 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-border-strong'
+  const className = CHAT_ROW_SELECT_CLASS_NAME
   const ariaCurrent = isSelected ? 'page' : undefined
 
   if (href) {
@@ -151,10 +189,8 @@ export function ChatListItem({
   editingTitle,
   isDarkMode,
   pixelateSidebarChatTitles,
-  showEncryptionStatus = false,
-  showSyncStatus = false,
   isStreaming = false,
-  syncFailed = false,
+  isFlagged = false,
   enableTitleAnimation = false,
   isDraggable = false,
   showMoveToProject = false,
@@ -172,30 +208,67 @@ export function ChatListItem({
   onConvertToCloud,
   onConvertToLocal,
   onRemoveFromProject,
+  isPinned = false,
+  showPinnedIndicator = true,
+  showDesktopPinAction = true,
+  onTogglePin,
+  canPinLocalChats = false,
 }: ChatListItemProps) {
+  const canTogglePin = isPinned || canPinChat(chat, canPinLocalChats)
   const [displayTitle, setDisplayTitle] = useState(chat.title)
   const [isAnimating, setIsAnimating] = useState(false)
   const [animationFromTitle, setAnimationFromTitle] = useState('')
   const [animationToTitle, setAnimationToTitle] = useState('')
   const [isDragging, setIsDragging] = useState(false)
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
-  const [mobileMenuView, setMobileMenuView] = useState<'main' | 'projects'>(
-    'main',
-  )
-  const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0 })
-  const mobileMenuId = useId()
-  const mobileMenuButtonRef = useRef<HTMLButtonElement>(null)
-  const mobileMenuPortalRef = useRef<HTMLDivElement>(null)
+  const [isMenuOpen, setIsMenuOpen] = useState(false)
+  const [menuView, setMenuView] = useState<'main' | 'projects'>('main')
+  const [menuPlacement, setMenuPlacement] = useState<Placement>('bottom-end')
+  const menuId = useId()
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
+  const lastPointerTypeRef = useRef('')
+  // The menu opens below its button or the point right-clicked, or above it
+  // when there is more room there, and scrolls when neither side has room
+  // for all of it.
+  const { refs: menuRefs, floatingStyles: menuStyles } = useFloating({
+    placement: menuPlacement,
+    strategy: 'fixed',
+    middleware: [
+      offset(MENU_GAP_PX),
+      flip({ padding: MENU_VIEWPORT_MARGIN_PX }),
+      shift({ padding: MENU_VIEWPORT_MARGIN_PX }),
+      size({
+        padding: MENU_VIEWPORT_MARGIN_PX,
+        apply({ availableHeight, elements }) {
+          elements.floating.style.maxHeight = `${availableHeight}px`
+        },
+      }),
+    ],
+    whileElementsMounted: autoUpdate,
+  })
+  const openMenu = (anchor: ReferenceType, placement: Placement) => {
+    menuRefs.setReference(anchor)
+    setMenuPlacement(placement)
+    setMenuView('main')
+    setIsMenuOpen(true)
+  }
+  const closeMenu = () => {
+    setIsMenuOpen(false)
+    setMenuView('main')
+  }
   const prevTitleRef = useRef(chat.title)
 
-  const messageCount = chat.messages?.length ?? chat.messageCount ?? 0
-  const isNewChat = messageCount === 0 && !chat.decryptionFailed
-  const hasRealTitle = !chat.isBlankChat && !chat.decryptionFailed
-  const shouldPixelateTitle =
+  // Metadata-only summaries carry an empty messages array as a
+  // placeholder, so the stored count is the truthful one for them.
+  const messageCount = chat.isMetadataOnly
+    ? (chat.messageCount ?? 0)
+    : (chat.messages?.length ?? chat.messageCount ?? 0)
+  const isNewChat = messageCount === 0
+  const hasRealTitle = !chat.isBlankChat
+  const shouldRedactTitle =
     pixelateSidebarChatTitles && hasRealTitle && !isNewChat && !isSelected
 
   useEffect(() => {
-    if (shouldPixelateTitle) {
+    if (shouldRedactTitle) {
       setDisplayTitle(chat.title)
       setIsAnimating(false)
       prevTitleRef.current = chat.title
@@ -205,7 +278,7 @@ export function ChatListItem({
     if (
       enableTitleAnimation &&
       prevTitleRef.current !== chat.title &&
-      chat.title !== 'Untitled' &&
+      chat.title !== DEFAULT_CHAT_TITLE &&
       prevTitleRef.current !== ''
     ) {
       setAnimationFromTitle(prevTitleRef.current)
@@ -215,7 +288,7 @@ export function ChatListItem({
       setDisplayTitle(chat.title)
       prevTitleRef.current = chat.title
     }
-  }, [chat.title, enableTitleAnimation, shouldPixelateTitle])
+  }, [chat.title, enableTitleAnimation, shouldRedactTitle])
 
   const handleAnimationComplete = () => {
     setDisplayTitle(chat.title)
@@ -223,39 +296,40 @@ export function ChatListItem({
     prevTitleRef.current = chat.title
   }
 
-  // Close mobile menu when clicking outside
+  // Close the menu when clicking outside
   useEffect(() => {
-    if (!isMobileMenuOpen) return
+    if (!isMenuOpen) return
 
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as Node
-      const isInsideButton = mobileMenuButtonRef.current?.contains(target)
-      const isInsideMenu = mobileMenuPortalRef.current?.contains(target)
+      const isInsideButton = menuButtonRef.current?.contains(target)
+      const isInsideMenu = menuRefs.floating.current?.contains(target)
 
       if (!isInsideButton && !isInsideMenu) {
-        setIsMobileMenuOpen(false)
-        setMobileMenuView('main')
+        setIsMenuOpen(false)
+        setMenuView('main')
       }
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
-      setIsMobileMenuOpen(false)
-      setMobileMenuView('main')
-      mobileMenuButtonRef.current?.focus()
+      event.preventDefault()
+      setIsMenuOpen(false)
+      setMenuView('main')
+      menuButtonRef.current?.focus()
     }
 
     document.addEventListener('mousedown', handleClickOutside)
     document.addEventListener('keydown', handleKeyDown)
     const frame = requestAnimationFrame(() => {
-      mobileMenuPortalRef.current?.querySelector('button')?.focus()
+      menuRefs.floating.current?.querySelector('button')?.focus()
     })
     return () => {
       document.removeEventListener('mousedown', handleClickOutside)
       document.removeEventListener('keydown', handleKeyDown)
       cancelAnimationFrame(frame)
     }
-  }, [isMobileMenuOpen, mobileMenuView])
+  }, [isMenuOpen, menuRefs, menuView])
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -267,6 +341,7 @@ export function ChatListItem({
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
+      e.preventDefault()
       onCancelEdit()
     }
   }
@@ -286,8 +361,19 @@ export function ChatListItem({
       e.preventDefault()
       return
     }
+    // The mousedown that initiates a drag focuses the row's link, and since
+    // the drag suppresses the click, focus would stay parked inside the
+    // privacy region and keep protected titles revealed after the drop.
+    // Scoped to this row so dragging never steals focus from unrelated
+    // controls (e.g. a rename input on another row or the search field).
+    if (
+      document.activeElement instanceof HTMLElement &&
+      e.currentTarget.contains(document.activeElement)
+    ) {
+      document.activeElement.blur()
+    }
     setIsDragging(true)
-    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.effectAllowed = 'copyMove'
     e.dataTransfer.setData('text/plain', chat.id)
     e.dataTransfer.setData('application/x-chat-id', chat.id)
     onDragStart?.(chat.id)
@@ -298,41 +384,51 @@ export function ChatListItem({
     onDragEnd?.()
   }
 
-  const toDate = (value?: Date | string): Date | null => {
-    if (!value) return null
-    return value instanceof Date ? value : new Date(value)
+  // A right-click opens the row's actions where it was made. A long press on
+  // a touch screen keeps the browser's own menu, since the row's menu button
+  // is always shown there.
+  const handleContextMenu = (e: React.MouseEvent) => {
+    if (isEditing || chat.isBlankChat || lastPointerTypeRef.current === 'touch')
+      return
+    if (menuRefs.floating.current?.contains(e.target as Node)) return
+    e.preventDefault()
+    // A menu asked for from the keyboard has no point to open at, so it
+    // opens below the row.
+    if (!e.clientX && !e.clientY) {
+      openMenu(e.currentTarget, 'bottom-start')
+      return
+    }
+    const { clientX: x, clientY: y } = e
+    openMenu(
+      {
+        getBoundingClientRect: () => ({
+          x,
+          y,
+          top: y,
+          left: x,
+          right: x,
+          bottom: y,
+          width: 0,
+          height: 0,
+        }),
+      },
+      'bottom-start',
+    )
   }
-
-  const createdAt = toDate(chat.createdAt)
-  const timestamp = toDate(chat.updatedAt) ?? createdAt
-  // Skip the updated time when it would read the same as the created
-  // time, so rows don't repeat "9h ago · Updated 9h ago". Without a
-  // createdAt there is nothing to compare against and the timestamp
-  // may itself be the creation time, so show it unlabeled instead of
-  // claiming "Updated".
-  const showUpdatedTime =
-    timestamp !== null &&
-    createdAt !== null &&
-    formatRelativeTime(timestamp) !== formatRelativeTime(createdAt)
 
   return (
     <div
       draggable={isDraggable}
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
+      onPointerDown={(e) => {
+        lastPointerTypeRef.current = e.pointerType
+      }}
+      onContextMenu={handleContextMenu}
       className={cn(
-        'group flex w-full items-center justify-between rounded-lg border border-transparent px-3 py-2 text-left text-sm transition-colors hover:border-border-subtle',
+        chatRowClassName(isSelected, isDarkMode),
         isDraggable && 'cursor-grab',
         isDragging && 'opacity-50',
-        chat.decryptionFailed
-          ? 'text-content-muted hover:bg-surface-chat'
-          : isSelected
-            ? isDarkMode
-              ? 'bg-surface-chat text-white'
-              : 'bg-gray-200 text-content-primary'
-            : isDarkMode
-              ? 'text-content-secondary hover:bg-surface-chat'
-              : 'text-content-secondary hover:bg-surface-sidebar',
       )}
     >
       {isEditing ? (
@@ -344,7 +440,7 @@ export function ChatListItem({
           >
             <input
               aria-label="Chat title"
-              className="min-w-0 flex-1 rounded bg-surface-sidebar px-2 py-1 text-sm text-content-primary focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="min-w-0 flex-1 rounded bg-surface-sidebar px-2 py-1 text-sm text-content-primary focus:outline-none focus:ring-2 focus:ring-ring"
               value={editingTitle}
               onChange={(e) => onTitleChange(e.target.value)}
               onKeyDown={handleKeyDown}
@@ -353,11 +449,11 @@ export function ChatListItem({
             />
             <button
               type="submit"
-              className="ml-auto flex-shrink-0 rounded p-1 text-green-500 transition-colors hover:bg-green-500/10"
+              className="ml-auto flex-shrink-0 rounded p-1 text-link transition-colors hover:bg-tinfoil-oak-subtle"
               title="Save"
               aria-label="Save chat title"
             >
-              <CheckIcon className="h-4 w-4" aria-hidden="true" />
+              <TfBoxCheckmark className="h-4 w-4" aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -369,7 +465,7 @@ export function ChatListItem({
               title="Cancel"
               aria-label="Cancel rename"
             >
-              <XMarkIcon className="h-4 w-4" aria-hidden="true" />
+              <TfBoxX className="h-4 w-4" aria-hidden="true" />
             </button>
           </form>
         </div>
@@ -381,27 +477,11 @@ export function ChatListItem({
         >
           <>
             <span className="flex items-center gap-1.5">
-              {showEncryptionStatus && chat.decryptionFailed && (
-                <FaLock
-                  className="h-3.5 w-3.5 flex-shrink-0 text-orange-500"
-                  title="Encrypted chat"
-                  aria-hidden="true"
-                />
-              )}
-              <PixelatedText
-                text={displayTitle}
-                active={shouldPixelateTitle}
-                renderKey={isDarkMode}
-                className={cn(
-                  'truncate font-aeonik-fono text-sm font-medium',
-                  chat.decryptionFailed
-                    ? 'text-orange-500'
-                    : 'text-content-primary',
-                )}
+              <RedactedText
+                active={shouldRedactTitle}
+                className={CHAT_ROW_TITLE_CLASS_NAME}
               >
-                {chat.decryptionFailed ? (
-                  'Encrypted'
-                ) : isAnimating ? (
+                {isAnimating ? (
                   <TypingAnimation
                     fromText={animationFromTitle}
                     toText={animationToTitle}
@@ -410,7 +490,7 @@ export function ChatListItem({
                 ) : (
                   displayTitle
                 )}
-              </PixelatedText>
+              </RedactedText>
               {isStreaming ? (
                 <span
                   className="mx-2 flex w-[18px] flex-shrink-0 items-center justify-center"
@@ -418,6 +498,14 @@ export function ChatListItem({
                 >
                   <span className="stream-loader" />
                   <span className="sr-only">Generating response</span>
+                </span>
+              ) : chat.pendingSave ? (
+                <span
+                  className="mx-2 flex w-[18px] flex-shrink-0 items-center justify-center text-content-muted"
+                  title="Saving conversation"
+                >
+                  <PiSpinner className="h-3.5 w-3.5 animate-spin" />
+                  <span className="sr-only">Saving conversation</span>
                 </span>
               ) : (
                 isNewChat && (
@@ -428,120 +516,88 @@ export function ChatListItem({
                   />
                 )
               )}
+              {isPinned && showPinnedIndicator && !isStreaming && (
+                <TfThumbtackAnimated
+                  className="h-3.5 w-3.5 flex-shrink-0 text-content-muted"
+                  title="Pinned to Favorites"
+                  aria-label="Pinned to Favorites"
+                />
+              )}
+              {isFlagged && (
+                <TfFlagFilled
+                  className="h-3.5 w-3.5 flex-shrink-0 -translate-y-px text-red-600"
+                  title="Flagged by safeguards"
+                  aria-label="Flagged by safeguards"
+                />
+              )}
             </span>
-            {(chat.decryptionFailed ||
-              (messageCount > 0 && timestamp) ||
-              (showSyncStatus &&
-                (chat.isLocalOnly ||
-                  (!chat.isBlankChat && syncFailed) ||
-                  (!chat.isBlankChat &&
-                    chat.pendingSave &&
-                    !isStreaming)))) && (
-              <span className="mt-1 flex min-h-[16px] w-full flex-wrap items-center gap-2 @container">
-                {chat.decryptionFailed ? (
-                  <span className="text-xs text-red-500">
-                    {chat.dataCorrupted
-                      ? 'Failed to decrypt: corrupted data'
-                      : 'Failed to decrypt: wrong key'}
-                  </span>
-                ) : messageCount > 0 && timestamp ? (
-                  <span className="text-xs leading-none text-content-muted">
-                    <span className="text-content-secondary">
-                      {formatRelativeTime(createdAt ?? timestamp)}
-                    </span>
-                    {showUpdatedTime && (
-                      <> · Updated {formatRelativeTime(timestamp)}</>
-                    )}
-                  </span>
-                ) : null}
-                {showSyncStatus && (
-                  <>
-                    {chat.isLocalOnly ? (
-                      <span className="flex items-center gap-0.5 whitespace-nowrap text-xs leading-none text-content-muted">
-                        {messageCount > 0 && (
-                          <span className="mr-1.5 hidden text-content-muted @xs:inline">
-                            ·
-                          </span>
-                        )}
-                        <CiFloppyDisk className="h-3 w-3" aria-hidden="true" />
-                        Only saved locally
-                      </span>
-                    ) : !chat.isBlankChat && syncFailed ? (
-                      <span
-                        className="flex items-center text-orange-500"
-                        title="This chat couldn't be synced"
-                      >
-                        <ExclamationTriangleIcon
-                          className="h-3 w-3"
-                          aria-hidden="true"
-                        />
-                        <span className="sr-only">
-                          This chat couldn&apos;t be synced
-                        </span>
-                      </span>
-                    ) : !chat.isBlankChat &&
-                      chat.pendingSave &&
-                      !isStreaming ? (
-                      <span
-                        className="flex items-center text-blue-500"
-                        title="Syncing with cloud"
-                      >
-                        <CloudArrowUpIcon
-                          className="h-3 w-3"
-                          aria-hidden="true"
-                        />
-                        <span className="sr-only">Syncing with cloud</span>
-                      </span>
-                    ) : null}
-                  </>
-                )}
-              </span>
-            )}
           </>
         </ChatSelectionControl>
       )}
 
       {!isEditing && (
-        <div className="flex flex-shrink-0 items-center gap-1.5">
-          <div className="pointer-events-none hidden items-center opacity-0 transition-opacity md:flex md:group-focus-within:pointer-events-auto md:group-focus-within:opacity-100 md:group-hover:pointer-events-auto md:group-hover:opacity-100">
-            {hasRealTitle && (
+        <div className={CHAT_ROW_ACTIONS_CLASS_NAME}>
+          <div className="pointer-events-none hidden items-center opacity-0 transition-opacity md:flex md:w-0 md:overflow-hidden md:group-focus-within:pointer-events-auto md:group-focus-within:w-auto md:group-focus-within:opacity-100 md:group-hover:pointer-events-auto md:group-hover:w-auto md:group-hover:opacity-100">
+            {showDesktopPinAction && canTogglePin && onTogglePin && (
               <button
                 type="button"
                 className={cn(
                   'mr-1 rounded p-1 transition-colors',
+                  isPinned
+                    ? 'text-content-primary'
+                    : 'text-content-muted hover:text-content-secondary',
                   isDarkMode
-                    ? 'text-content-muted hover:bg-surface-chat hover:text-white'
-                    : 'text-content-muted hover:bg-surface-sidebar hover:text-content-secondary',
+                    ? 'hover:bg-surface-chat hover:text-white'
+                    : 'hover:bg-surface-sidebar',
                 )}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  void onTogglePin()
+                }}
+                aria-label={
+                  isPinned ? 'Remove from Favorites' : 'Pin to Favorites'
+                }
+                aria-pressed={isPinned}
+                title={isPinned ? 'Remove from Favorites' : 'Pin to Favorites'}
+              >
+                <TfThumbtackAnimated className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
+            {hasRealTitle && (
+              <button
+                type="button"
+                className={cn('mr-1', chatRowActionClassName(isDarkMode))}
                 onClick={handleStartEdit}
                 aria-label="Rename chat"
                 title="Rename"
               >
-                <PencilSquareIcon className="h-4 w-4" aria-hidden="true" />
+                <TfWritingAnimated className="h-4 w-4" aria-hidden="true" />
               </button>
             )}
             {!chat.isBlankChat && (
               <button
                 type="button"
-                className={cn(
-                  'rounded p-1 transition-colors',
-                  isDarkMode
-                    ? 'text-content-muted hover:bg-surface-chat hover:text-white'
-                    : 'text-content-muted hover:bg-surface-sidebar hover:text-content-secondary',
-                )}
+                className={chatRowActionClassName(isDarkMode)}
                 onClick={handleRequestDelete}
                 aria-label="Delete chat"
                 title="Delete"
               >
-                <TrashIcon className="h-4 w-4" aria-hidden="true" />
+                <TfTrash className="h-4 w-4" aria-hidden="true" />
               </button>
             )}
           </div>
-          {/* Mobile: three-dot menu */}
+          {/* Three-dot menu: always shown on mobile, and on hover or while
+              open on desktop */}
           {!chat.isBlankChat && (
-            <div className="flex items-center md:hidden">
+            <div
+              className={cn(
+                'flex items-center',
+                !isMenuOpen &&
+                  'md:hidden md:group-focus-within:flex md:group-hover:flex',
+              )}
+            >
               <button
-                ref={mobileMenuButtonRef}
+                ref={menuButtonRef}
                 type="button"
                 className={cn(
                   'rounded p-1 transition-colors',
@@ -551,51 +607,66 @@ export function ChatListItem({
                 )}
                 onClick={(e) => {
                   e.stopPropagation()
-                  if (isMobileMenuOpen) {
-                    setIsMobileMenuOpen(false)
-                    setMobileMenuView('main')
+                  if (isMenuOpen) {
+                    closeMenu()
                   } else {
-                    const rect = e.currentTarget.getBoundingClientRect()
-                    setMenuPosition({
-                      top: rect.bottom + 4,
-                      left: rect.right,
-                    })
-                    setIsMobileMenuOpen(true)
+                    openMenu(e.currentTarget, 'bottom-end')
                   }
                 }}
                 title="More options"
                 aria-label="More chat options"
                 aria-haspopup="menu"
-                aria-expanded={isMobileMenuOpen}
-                aria-controls={isMobileMenuOpen ? mobileMenuId : undefined}
+                aria-expanded={isMenuOpen}
+                aria-controls={isMenuOpen ? menuId : undefined}
               >
-                <EllipsisVerticalIcon className="h-5 w-5" aria-hidden="true" />
+                <TfVerticalEllipsis
+                  className="h-5 w-5 md:h-4 md:w-4"
+                  aria-hidden="true"
+                />
               </button>
 
-              {/* Mobile dropdown menu - rendered via portal to escape overflow constraints */}
-              {isMobileMenuOpen &&
+              {/* Dropdown menu - rendered via portal to escape overflow constraints */}
+              {isMenuOpen &&
                 createPortal(
                   <div
-                    id={mobileMenuId}
-                    ref={mobileMenuPortalRef}
+                    id={menuId}
+                    ref={menuRefs.setFloating}
                     role="menu"
                     aria-label={`Actions for ${displayTitle}`}
                     className={cn(
-                      'fixed z-[9999] min-w-[200px] rounded-lg border py-1 shadow-lg',
+                      'z-[9999] min-w-[200px] overflow-y-auto rounded-lg border py-1 shadow-lg',
                       isDarkMode
                         ? 'border-border-subtle bg-surface-chat'
                         : 'border-border-subtle bg-white',
                     )}
-                    style={{
-                      top: menuPosition.top,
-                      left: menuPosition.left,
-                      transform: 'translateX(-100%)',
-                    }}
+                    style={menuStyles}
                   >
-                    {mobileMenuView === 'main' ? (
+                    {menuView === 'main' ? (
                       <>
                         {/* Rename */}
-                        {!chat.decryptionFailed && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={cn(
+                            'flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors',
+                            isDarkMode
+                              ? 'text-content-secondary hover:bg-surface-sidebar'
+                              : 'text-content-secondary hover:bg-gray-100',
+                          )}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            closeMenu()
+                            onStartEdit()
+                          }}
+                        >
+                          <TfWritingAnimated
+                            className="h-4 w-4"
+                            aria-hidden="true"
+                          />
+                          Rename
+                        </button>
+
+                        {canTogglePin && onTogglePin && (
                           <button
                             type="button"
                             role="menuitem"
@@ -605,25 +676,25 @@ export function ChatListItem({
                                 ? 'text-content-secondary hover:bg-surface-sidebar'
                                 : 'text-content-secondary hover:bg-gray-100',
                             )}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              setIsMobileMenuOpen(false)
-                              setMobileMenuView('main')
-                              onStartEdit()
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              closeMenu()
+                              void onTogglePin()
                             }}
                           >
-                            <PencilSquareIcon
+                            <TfThumbtackAnimated
                               className="h-4 w-4"
                               aria-hidden="true"
                             />
-                            Rename
+                            {isPinned
+                              ? 'Remove from Favorites'
+                              : 'Pin to Favorites'}
                           </button>
                         )}
 
                         {/* Move to project - opens submenu */}
                         {showMoveToProject &&
                           onMoveToProject &&
-                          !chat.decryptionFailed &&
                           projects.length > 0 && (
                             <button
                               type="button"
@@ -637,35 +708,25 @@ export function ChatListItem({
                               )}
                               onClick={(e) => {
                                 e.stopPropagation()
-                                setMobileMenuView('projects')
+                                setMenuView('projects')
                               }}
                             >
                               <span className="flex items-center gap-3">
-                                <FolderIcon
+                                <TfFolderAnimated
                                   className="h-4 w-4"
                                   aria-hidden="true"
                                 />
                                 Move to project
                               </span>
-                              <svg
+                              <TfChevronRightAnimated
                                 className="h-4 w-4 text-content-muted"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
                                 aria-hidden="true"
-                              >
-                                <path
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                  strokeWidth={2}
-                                  d="M9 5l7 7-7 7"
-                                />
-                              </svg>
+                              />
                             </button>
                           )}
 
                         {/* Move out of project */}
-                        {onRemoveFromProject && !chat.decryptionFailed && (
+                        {onRemoveFromProject && (
                           <button
                             type="button"
                             role="menuitem"
@@ -677,12 +738,11 @@ export function ChatListItem({
                             )}
                             onClick={(e) => {
                               e.stopPropagation()
-                              setIsMobileMenuOpen(false)
-                              setMobileMenuView('main')
+                              closeMenu()
                               onRemoveFromProject()
                             }}
                           >
-                            <FolderIcon
+                            <TfFolderAnimated
                               className="h-4 w-4"
                               aria-hidden="true"
                             />
@@ -691,60 +751,54 @@ export function ChatListItem({
                         )}
 
                         {/* Move to cloud (if local) */}
-                        {chat.isLocalOnly &&
-                          onConvertToCloud &&
-                          !chat.decryptionFailed && (
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className={cn(
-                                'flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors',
-                                isDarkMode
-                                  ? 'text-content-secondary hover:bg-surface-sidebar'
-                                  : 'text-content-secondary hover:bg-gray-100',
-                              )}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                setIsMobileMenuOpen(false)
-                                setMobileMenuView('main')
-                                onConvertToCloud()
-                              }}
-                            >
-                              <CloudIcon
-                                className="h-4 w-4"
-                                aria-hidden="true"
-                              />
-                              Move to cloud
-                            </button>
-                          )}
+                        {chat.isLocalOnly && onConvertToCloud && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className={cn(
+                              'flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors',
+                              isDarkMode
+                                ? 'text-content-secondary hover:bg-surface-sidebar'
+                                : 'text-content-secondary hover:bg-gray-100',
+                            )}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              closeMenu()
+                              onConvertToCloud()
+                            }}
+                          >
+                            <TfCloudFaceAnimated
+                              className="h-4 w-4"
+                              aria-hidden="true"
+                            />
+                            Move to cloud
+                          </button>
+                        )}
 
                         {/* Move to local (if cloud) */}
-                        {!chat.isLocalOnly &&
-                          onConvertToLocal &&
-                          !chat.decryptionFailed && (
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className={cn(
-                                'flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors',
-                                isDarkMode
-                                  ? 'text-content-secondary hover:bg-surface-sidebar'
-                                  : 'text-content-secondary hover:bg-gray-100',
-                              )}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                setIsMobileMenuOpen(false)
-                                setMobileMenuView('main')
-                                onConvertToLocal()
-                              }}
-                            >
-                              <CiFloppyDisk
-                                className="h-4 w-4"
-                                aria-hidden="true"
-                              />
-                              Move to local
-                            </button>
-                          )}
+                        {!chat.isLocalOnly && onConvertToLocal && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className={cn(
+                              'flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors',
+                              isDarkMode
+                                ? 'text-content-secondary hover:bg-surface-sidebar'
+                                : 'text-content-secondary hover:bg-gray-100',
+                            )}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              closeMenu()
+                              onConvertToLocal()
+                            }}
+                          >
+                            <TfFloppyDisk
+                              className="h-4 w-4"
+                              aria-hidden="true"
+                            />
+                            Move to local
+                          </button>
+                        )}
 
                         {/* Delete */}
                         <button
@@ -756,12 +810,11 @@ export function ChatListItem({
                           )}
                           onClick={(e) => {
                             e.stopPropagation()
-                            setIsMobileMenuOpen(false)
-                            setMobileMenuView('main')
+                            closeMenu()
                             onRequestDelete()
                           }}
                         >
-                          <TrashIcon className="h-4 w-4" aria-hidden="true" />
+                          <TfTrash className="h-4 w-4" aria-hidden="true" />
                           Delete
                         </button>
                       </>
@@ -780,23 +833,13 @@ export function ChatListItem({
                           )}
                           onClick={(e) => {
                             e.stopPropagation()
-                            setMobileMenuView('main')
+                            setMenuView('main')
                           }}
                         >
-                          <svg
+                          <TfChevronLeftAnimated
                             className="h-4 w-4"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
                             aria-hidden="true"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={2}
-                              d="M15 19l-7-7 7-7"
-                            />
-                          </svg>
+                          />
                           Back
                         </button>
 
@@ -815,13 +858,12 @@ export function ChatListItem({
                               )}
                               onClick={(e) => {
                                 e.stopPropagation()
-                                setIsMobileMenuOpen(false)
-                                setMobileMenuView('main')
+                                closeMenu()
                                 onMoveToProject?.(project.id)
                               }}
                             >
-                              <FolderIcon
-                                className="h-4 w-4 text-content-muted"
+                              <TfFolderAnimated
+                                className="h-4 w-4 !text-content-muted"
                                 aria-hidden="true"
                               />
                               <span className="truncate">{project.name}</span>

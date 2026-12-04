@@ -1,10 +1,12 @@
 import { ImageWithSkeleton } from '@/components/preview/image-with-skeleton'
 import { Card } from '@/components/ui/card'
+import { loadRemoteImage } from '@/services/harness/remote-images'
 import { sanitizeUrl } from '@braintree/sanitize-url'
-import { Check, Clock, Flame, Printer, RotateCcw, Users } from 'lucide-react'
+import { TfRefresh1 } from '@tinfoilsh/tinfoil-icons'
+import { Check, Clock, Flame, Printer, Users } from 'lucide-react'
 import { useState, type Dispatch, type SetStateAction } from 'react'
-import { z } from 'zod'
 import { defineGenUIWidget } from '../types'
+import type { RenderRecipeCardArgs } from '../widget-args'
 
 const RECIPE_SCALE_OPTIONS = [1, 2, 3] as const
 const DEFAULT_RECIPE_SCALE = 1
@@ -43,34 +45,7 @@ const QUANTITY_TOKEN_PATTERN =
 const FRACTION_MATCH_TOLERANCE = 0.02
 const DECIMAL_PLACES = 2
 
-const ingredientSchema = z.object({
-  quantity: z.string().optional(),
-  item: z.string(),
-  note: z.string().optional(),
-})
-
-const stepSchema = z.object({
-  title: z.string().optional(),
-  content: z.string(),
-})
-
-const schema = z.object({
-  title: z.string().min(1),
-  description: z.string().optional(),
-  image: z.string().optional(),
-  cuisine: z.string().optional(),
-  difficulty: z.enum(['easy', 'medium', 'hard']).optional(),
-  servings: z.union([z.string(), z.number()]).optional(),
-  prepTime: z.string().optional(),
-  cookTime: z.string().optional(),
-  totalTime: z.string().optional(),
-  ingredients: z.array(ingredientSchema).optional(),
-  steps: z.array(stepSchema).optional(),
-  sourceUrl: z.string().optional(),
-  source: z.string().optional(),
-})
-
-type RecipeProps = z.infer<typeof schema>
+type RecipeProps = RenderRecipeCardArgs
 
 function difficultyLabel(value: RecipeProps['difficulty']): string | null {
   if (!value) return null
@@ -212,12 +187,19 @@ function Recipe({
     setCompletedSteps(new Set())
   }
 
-  function print(): void {
+  async function print(): Promise<void> {
     if (typeof window === 'undefined') return
+    const printWindow = window.open('', '_blank')
+    if (!printWindow) return
+    printWindow.opener = null
+    const printableImage = image
+      ? await loadRemoteImage(image).catch(() => undefined)
+      : undefined
+    if (printWindow.closed) return
     const html = buildPrintableRecipeHtml({
       title,
       description,
-      image,
+      image: printableImage,
       cuisine,
       difficultyText,
       metaItems: metaItems.map((m) => ({ label: m.label, value: m.value })),
@@ -233,8 +215,6 @@ function Recipe({
       sourceUrl,
       scale: recipeScale,
     })
-    const printWindow = window.open('', '_blank', 'noopener,noreferrer')
-    if (!printWindow) return
     printWindow.document.open()
     printWindow.document.write(html)
     printWindow.document.close()
@@ -272,7 +252,7 @@ function Recipe({
                 className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface-chat-background px-2.5 py-1 text-xs text-content-muted transition-colors hover:bg-surface-card hover:text-content-primary"
                 aria-label="Reset checklist"
               >
-                <RotateCcw className="h-3.5 w-3.5" />
+                <TfRefresh1 className="h-3.5 w-3.5" />
                 Reset
               </button>
             )}
@@ -584,6 +564,7 @@ function buildPrintableRecipeHtml(args: PrintableRecipeArgs): string {
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<meta name="referrer" content="no-referrer" />
 <title>${safeTitle}</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; }
@@ -638,9 +619,5 @@ function buildPrintableRecipeHtml(args: PrintableRecipeArgs): string {
 
 export const widget = defineGenUIWidget({
   name: 'render_recipe_card',
-  description:
-    'Display a cookable recipe card with ingredients and step-by-step instructions. Use when presenting a recipe, cooking procedure, or multi-step preparation with ingredients.',
-  schema,
-  promptHint: 'a cookable recipe card with ingredients and steps',
   render: (args) => <Recipe {...args} />,
 })

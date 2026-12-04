@@ -15,10 +15,13 @@ const eslintConfig = [
       '.next/**',
       '.vercel/**',
       'out/**',
+      'public/vendor/**',
       'node_modules/**',
       'coverage/**',
-      'playwright-report/**',
-      'test-results/**',
+      '**/.wxt/**',
+      '**/.output/**',
+      '**/node_modules/**',
+      '**/test-results/**',
     ],
   },
   ...nextCoreWebVitals,
@@ -51,9 +54,10 @@ const eslintConfig = [
   // the error, instead of swallowing it invisibly.
   {
     files: [
-      'src/services/cloud/**/*.ts',
-      'src/services/cloud/**/*.tsx',
-      'src/hooks/use-cloud-sync.ts',
+      'src/services/harness/**/*.ts',
+      'packages/chat-client/**/*.ts',
+      'apps/extension/**/*.ts',
+      'src/services/keys/**/*.ts',
       'src/hooks/use-passkey-backup.ts',
     ],
     rules: {

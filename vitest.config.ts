@@ -7,8 +7,14 @@ export default defineConfig({
     globals: true,
     typecheck: { tsconfig: './tsconfig.test.json' },
     setupFiles: ['./vitest.setup.ts'],
-    include: ['tests/**/*.test.ts', 'tests/**/*.test.tsx'],
-    exclude: ['tests/ui/**', 'tests/integration/**'],
+    restoreMocks: true,
+    unstubGlobals: true,
+    unstubEnvs: true,
+    include: [
+      'tests/**/*.test.ts',
+      'tests/**/*.test.tsx',
+      'tests/**/*.test.mjs',
+    ],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],

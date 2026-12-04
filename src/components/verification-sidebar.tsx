@@ -1,27 +1,19 @@
-import { getVerificationDocument } from '@/services/inference/tinfoil-client'
-import { logError, logInfo } from '@/utils/error-handling'
-import { XMarkIcon } from '@heroicons/react/24/outline'
+import {
+  verificationDocument as readVerificationDocument,
+  type VerificationDocument,
+} from '@/services/harness/attestation'
+import { logError } from '@/utils/error-handling'
+import { TfBoxX } from '@tinfoilsh/tinfoil-icons'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CONSTANTS } from './chat/constants'
 
 const VERIFICATION_CENTER_BASE_URL = 'https://verification-center.tinfoil.sh'
 const VERIFICATION_CENTER_ORIGIN = new URL(VERIFICATION_CENTER_BASE_URL).origin
 
-function isOnline(): boolean {
-  return typeof navigator !== 'undefined' ? navigator.onLine : true
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
 type VerifierSidebarProps = {
   isOpen: boolean
   setIsOpen: (isOpen: boolean) => void
-  verificationComplete: boolean
-  verificationSuccess?: boolean
   onVerificationComplete: (success: boolean) => void
-  onVerificationUpdate?: (state: any) => void
   isDarkMode: boolean
   isClient: boolean
 }
@@ -29,93 +21,73 @@ type VerifierSidebarProps = {
 export function VerifierSidebar({
   isOpen,
   setIsOpen,
-  verificationComplete,
-  verificationSuccess,
   onVerificationComplete,
-  onVerificationUpdate,
   isDarkMode,
   isClient,
 }: VerifierSidebarProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [isReady, setIsReady] = useState(false)
-  const [hasOpenedPanel, setHasOpenedPanel] = useState(false)
-  const [verificationDocument, setVerificationDocument] = useState<any>(null)
-  const retryCountRef = useRef(0)
-  const isRetryingRef = useRef(false)
+  const [verificationDocument, setVerificationDocument] =
+    useState<VerificationDocument | null>(null)
 
-  // Keep the latest callbacks in refs so `fetchVerificationDocument` can stay
-  // referentially stable. The parent passes these as inline functions, so
-  // depending on them directly would recreate the callback every render and
+  // Keep the latest callback in a ref so `fetchVerificationDocument` can stay
+  // referentially stable. The parent passes it as an inline function, so
+  // depending on it directly would recreate the callback every render and
   // re-fire the effects that trigger verification — an unbounded fetch loop.
-  const onVerificationUpdateRef = useRef(onVerificationUpdate)
   const onVerificationCompleteRef = useRef(onVerificationComplete)
-  onVerificationUpdateRef.current = onVerificationUpdate
   onVerificationCompleteRef.current = onVerificationComplete
 
+  const isFetchingRef = useRef(false)
+  const isMountedRef = useRef(true)
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+    }
+  }, [])
+
+  // A verification that could not finish, as over a dropped connection, is
+  // retried with backoff before it is reported. One that rejected the
+  // enclave is a verdict: the center shows the step that failed at once.
   const fetchVerificationDocument = useCallback(async () => {
-    if (isRetryingRef.current) return
-    isRetryingRef.current = true
-    retryCountRef.current = 0
-
-    const attemptFetch = async (): Promise<boolean> => {
-      if (!isOnline()) {
-        logInfo('No internet connection, waiting to retry verification', {
-          component: 'VerifierSidebar',
-          action: 'fetchVerificationDocument',
-          metadata: { attempt: retryCountRef.current + 1 },
-        })
-        return false
-      }
-
-      try {
-        const doc = await getVerificationDocument()
-        if (doc) {
+    if (isFetchingRef.current) return
+    isFetchingRef.current = true
+    try {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const doc = await readVerificationDocument()
+          if (!isMountedRef.current) return
           setVerificationDocument(doc)
-          if (onVerificationUpdateRef.current) {
-            onVerificationUpdateRef.current(doc)
-          }
-          if (doc.securityVerified !== undefined) {
-            onVerificationCompleteRef.current(doc.securityVerified)
-            return true
+          if (!doc.securityVerified)
+            logError('Chat service failed verification', undefined, {
+              component: 'VerifierSidebar',
+              metadata: { steps: doc.steps },
+            })
+          onVerificationCompleteRef.current(doc.securityVerified)
+          return
+        } catch (cause) {
+          if (!isMountedRef.current) return
+          logError('Unable to verify chat service', cause, {
+            component: 'VerifierSidebar',
+            metadata: { attempt: attempt + 1 },
+          })
+          if (attempt >= CONSTANTS.VERIFICATION_MAX_RETRIES) {
+            onVerificationCompleteRef.current(false)
+            return
           }
         }
-        return false
-      } catch (error) {
-        logError('Failed to fetch verification document', error, {
-          component: 'VerifierSidebar',
-          action: 'fetchVerificationDocument',
-          metadata: { attempt: retryCountRef.current + 1 },
-        })
-        return false
+        await new Promise((resolve) =>
+          setTimeout(
+            resolve,
+            CONSTANTS.VERIFICATION_RETRY_DELAY_MS *
+              CONSTANTS.VERIFICATION_RETRY_BACKOFF_FACTOR ** attempt,
+          ),
+        )
+        if (!isMountedRef.current) return
       }
+    } finally {
+      isFetchingRef.current = false
     }
-
-    let success = await attemptFetch()
-
-    while (
-      !success &&
-      retryCountRef.current < CONSTANTS.VERIFICATION_MAX_RETRIES
-    ) {
-      retryCountRef.current++
-      const backoffDelay =
-        CONSTANTS.VERIFICATION_RETRY_DELAY_MS *
-        Math.pow(1.5, retryCountRef.current - 1)
-
-      logInfo('Retrying verification fetch', {
-        component: 'VerifierSidebar',
-        action: 'fetchVerificationDocument',
-        metadata: {
-          attempt: retryCountRef.current,
-          maxRetries: CONSTANTS.VERIFICATION_MAX_RETRIES,
-          delayMs: backoffDelay,
-        },
-      })
-
-      await delay(backoffDelay)
-      success = await attemptFetch()
-    }
-
-    isRetryingRef.current = false
   }, [])
 
   useEffect(() => {
@@ -163,14 +135,6 @@ export function VerifierSidebar({
     }
   }, [isOpen, isClient, fetchVerificationDocument])
 
-  // Defer mounting the verification-center iframe (and its bundles) until the
-  // panel is first opened; keep it mounted afterwards so re-opening is instant.
-  useEffect(() => {
-    if (isOpen) {
-      setHasOpenedPanel(true)
-    }
-  }, [isOpen])
-
   useEffect(() => {
     if (isReady && iframeRef.current) {
       const message = isOpen
@@ -191,13 +155,20 @@ export function VerifierSidebar({
         inert={!isOpen}
         className={`${
           isOpen ? 'translate-x-0' : 'translate-x-full'
-        } fixed right-0 top-0 z-40 flex h-full w-[85vw] overflow-hidden border-l border-border-subtle bg-surface-sidebar font-aeonik transition-all duration-200 ease-in-out`}
-        style={{ maxWidth: `${CONSTANTS.VERIFIER_SIDEBAR_WIDTH_PX}px` }}
+        } fixed right-0 top-0 z-40 flex h-full overflow-hidden border-l border-border-subtle bg-surface-sidebar font-aeonik transition-all duration-200 ease-in-out`}
+        style={{
+          width: CONSTANTS.MOBILE_SIDEBAR_WIDTH,
+          maxWidth: `${CONSTANTS.VERIFIER_SIDEBAR_WIDTH_PX}px`,
+        }}
       >
-        {isClient && hasOpenedPanel && (
+        {/* Keep the iframe loaded while closed so opening only changes visibility. */}
+        {isClient && (
           <iframe
             ref={iframeRef}
             src={iframeUrl}
+            loading="eager"
+            referrerPolicy="no-referrer"
+            sandbox="allow-scripts allow-same-origin allow-popups"
             className="h-full w-full"
             style={{ border: 'none' }}
             title="Tinfoil Verification Center"
@@ -212,14 +183,14 @@ export function VerifierSidebar({
             aria-label="Close verification panel"
             className="rounded-lg border border-border-subtle bg-surface-chat p-2 text-content-secondary shadow-sm transition-all duration-200 hover:bg-surface-chat/80"
           >
-            <XMarkIcon className="h-5 w-5" aria-hidden="true" />
+            <TfBoxX className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
       </div>
 
       {isOpen && (
         <div
-          className="fixed inset-0 z-30 bg-black/50 md:hidden"
+          className="fixed inset-0 z-30 bg-black/50 backdrop-blur-sm md:hidden"
           onClick={() => setIsOpen(false)}
         />
       )}

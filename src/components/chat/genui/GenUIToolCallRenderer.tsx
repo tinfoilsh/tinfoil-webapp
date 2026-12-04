@@ -5,16 +5,14 @@
  * shown until the tool arguments are complete enough to render. This lets the
  * widget appear as soon as its own stream is done, even if the assistant turn
  * continues into another stage like thinking.
- *
- * Input-surface widgets are skipped here — they render inside `ChatInput`
- * via `GenUIInputAreaRenderer`.
  */
 import { logError } from '@/utils/error-handling'
-import { ChevronRight, RefreshCw, Sparkles } from 'lucide-react'
+import { TfStars } from '@tinfoilsh/tinfoil-icons'
+import { TfRefreshTwoArrowsAnimated } from '@tinfoilsh/tinfoil-icons/animated'
 import React, { memo, useEffect, useState } from 'react'
 import { PiSpinner } from 'react-icons/pi'
-import { tryParsePartialJson } from './partial-json'
 import { getGenUIWidget, renderGenUIInline } from './render'
+import { ArtifactRetryError, type ArtifactRetryErrorCode } from './retry'
 import type { GenUIToolCall } from './types'
 
 /**
@@ -27,99 +25,96 @@ function prettyWidgetName(toolName: string): string {
   return toolName.replace(/^render_/, '').replace(/_/g, ' ')
 }
 
-/**
- * Pull a short human-readable hint out of partially-streamed tool
- * arguments. We try the small set of fields most widgets surface as
- * their primary label so the tracer can show "Generating chart: Sales
- * by region" rather than a generic spinner. Returns null when nothing
- * useful has streamed yet.
- */
-function extractPartialHint(parsed: unknown): string | null {
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return null
-  }
-  const obj = parsed as Record<string, unknown>
-  const candidates = ['title', 'question', 'description', 'label', 'name']
-  for (const key of candidates) {
-    const value = obj[key]
-    if (typeof value === 'string' && value.trim().length > 0) {
-      return value.trim()
-    }
-  }
-  return null
-}
-
 interface GenUIToolCallRendererProps {
   toolCalls: GenUIToolCall[]
+  // The reply the calls are in.
+  messageId?: string
   isStreaming: boolean
   isDarkMode?: boolean
+  activeArtifactToolCallId?: string | null
   /**
    * If provided, a "Try again" button is shown on parse-failure cards and
    * will regenerate the assistant message that produced the failed tool
    * call. Intended to be bound to the chat-level regenerate handler.
    */
   onRetry?: () => void
+  /**
+   * Widget-only retry: re-request just this tool call's arguments and patch
+   * the block in place, leaving the rest of the answer intact. Rejects with a
+   * typed failure so the card can explain it and keep retry available.
+   */
+  onRetryToolCall?: (toolCallId: string) => Promise<boolean>
 }
 
-function resolveInput(tc: GenUIToolCall): Record<string, unknown> | null {
-  if (!tc.arguments) return null
+function parseInput(
+  tc: GenUIToolCall,
+): { ok: true; data: unknown } | { ok: false } {
+  if (!tc.arguments) return { ok: false }
   try {
-    const parsed = JSON.parse(tc.arguments)
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>
-    }
+    return { ok: true, data: JSON.parse(tc.arguments) }
   } catch {
-    // Arguments still streaming, JSON incomplete
+    return { ok: false }
   }
-  return null
+}
+
+function GenUIWidgetContent({
+  toolCallId,
+  messageId,
+  result,
+  answers,
+  toolName,
+  input,
+  isActive,
+  isDarkMode,
+  isStreaming,
+}: {
+  toolCallId: string
+  messageId?: string
+  result?: unknown
+  answers?: GenUIToolCall['answers']
+  toolName: string
+  input: unknown
+  isActive: boolean
+  isDarkMode?: boolean
+  isStreaming: boolean
+}) {
+  const rendered = renderGenUIInline(toolName, input, {
+    isActive,
+    isDarkMode,
+    isStreaming,
+    toolCallId,
+    messageId,
+    result,
+    answers,
+  })
+  if (rendered === null) throw new Error('Widget render returned null')
+  return rendered
 }
 
 export const GenUIToolCallRenderer = memo(function GenUIToolCallRenderer({
   toolCalls,
+  messageId,
   isStreaming,
   isDarkMode,
+  activeArtifactToolCallId,
   onRetry,
+  onRetryToolCall,
 }: GenUIToolCallRendererProps) {
   return (
     <React.Fragment>
       {toolCalls.map((tc) => {
         const widget = getGenUIWidget(tc.name)
 
-        // Input-surface widgets render inside ChatInput, not in the chat
-        // scroll — skip them here. They're handled by the renderer that
-        // shows resolved stamps when applicable.
-        if (widget && widget.surface === 'input') {
-          return null
-        }
-
-        const input = resolveInput(tc)
-        if (input) {
-          const rendered = renderGenUIInline(tc.name, input, { isDarkMode })
-          if (rendered) {
-            return (
-              <div key={tc.id} className="my-4">
-                {rendered}
-              </div>
-            )
-          }
-        }
-
-        if (isStreaming) {
-          return <StreamingToolCallTracer key={tc.id} toolCall={tc} />
-        }
-
-        // The widget itself isn't registered on this client (e.g. a tool
-        // call recorded before the widget was added or after it was
-        // removed). Surface a soft, non-blocking notice — there's nothing
-        // to retry because the schema is unknown here.
+        // The widget is unavailable on this client, so waiting for more
+        // argument bytes cannot make this component renderable.
         if (!widget) {
           return (
             <div
               key={tc.id}
               className="my-4 flex items-start gap-2.5 rounded-lg border border-orange-500/30 bg-orange-500/10 px-3 py-2.5 text-sm"
             >
-              <Sparkles
-                className="mt-0.5 h-4 w-4 flex-shrink-0 text-orange-500"
+              <TfStars
+                className="mt-0.5 h-4 w-4 flex-shrink-0 !text-orange-500"
                 aria-hidden
               />
               <div className="flex flex-col">
@@ -135,14 +130,63 @@ export const GenUIToolCallRenderer = memo(function GenUIToolCallRenderer({
           )
         }
 
-        // Registered widget but schema validation failed. The model
-        // produced something the widget couldn't accept — offer a retry.
+        if (tc.invalidArguments) {
+          return (
+            <ParseFailureCard
+              key={tc.id}
+              toolName={tc.name}
+              failure={{ type: 'schema_invalid' }}
+              onRetry={onRetry}
+              onRetryToolCall={
+                onRetryToolCall ? () => onRetryToolCall(tc.id) : undefined
+              }
+            />
+          )
+        }
+
+        const input = parseInput(tc)
+        if (input.ok && widget.render) {
+          return (
+            <GenUIWidgetErrorBoundary
+              key={tc.id}
+              toolName={tc.name}
+              argumentsValue={tc.arguments}
+              onRetry={onRetry}
+              onRetryToolCall={
+                onRetryToolCall ? () => onRetryToolCall(tc.id) : undefined
+              }
+            >
+              <div className="my-4">
+                <GenUIWidgetContent
+                  result={tc.result}
+                  answers={tc.answers}
+                  messageId={messageId}
+                  toolCallId={tc.id}
+                  toolName={tc.name}
+                  input={input.data}
+                  isActive={activeArtifactToolCallId === tc.id}
+                  isDarkMode={isDarkMode}
+                  isStreaming={isStreaming}
+                />
+              </div>
+            </GenUIWidgetErrorBoundary>
+          )
+        }
+
+        if (isStreaming && !input.ok) {
+          return <StreamingToolCallTracer key={tc.id} toolCall={tc} />
+        }
+
+        // Registered widget whose arguments are not JSON — offer a retry.
         return (
           <ParseFailureCard
             key={tc.id}
             toolName={tc.name}
-            hasInput={!!input}
+            failure={{ type: 'invalid_json' }}
             onRetry={onRetry}
+            onRetryToolCall={
+              onRetryToolCall ? () => onRetryToolCall(tc.id) : undefined
+            }
           />
         )
       })}
@@ -150,23 +194,73 @@ export const GenUIToolCallRenderer = memo(function GenUIToolCallRenderer({
   )
 })
 
+interface GenUIWidgetErrorBoundaryProps {
+  toolName: string
+  argumentsValue: string
+  onRetry?: () => void
+  onRetryToolCall?: () => Promise<boolean>
+  children: React.ReactNode
+}
+
 /**
- * Live tracer shown while the model is streaming a GenUI tool call.
- *
- * Replaces a static spinner with a card that surfaces:
- *   - The widget name being generated (e.g. "artifact preview").
- *   - A short hint pulled from the partially-streamed JSON when one is
- *     available (the tool's `title` / `description` etc.).
- *   - A live byte counter so the user can tell the stream is still
- *     making progress even when no human-readable hint has streamed.
- *   - A collapsible raw JSON view for power users who want to see
- *     exactly what the model is sending.
+ * Catches render-time throws inside a widget so a single bad widget shows
+ * a compact notice instead of crashing the whole message tree.
+ */
+class GenUIWidgetErrorBoundary extends React.Component<
+  GenUIWidgetErrorBoundaryProps,
+  { hasError: boolean }
+> {
+  constructor(props: GenUIWidgetErrorBoundaryProps) {
+    super(props)
+    this.state = { hasError: false }
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true }
+  }
+
+  componentDidCatch(error: Error): void {
+    logError('GenUI widget crashed while rendering', error, {
+      component: 'GenUIWidgetErrorBoundary',
+      action: 'render',
+      metadata: {
+        toolName: this.props.toolName,
+        failure: 'render_exception',
+      },
+    })
+  }
+
+  componentDidUpdate(previousProps: GenUIWidgetErrorBoundaryProps): void {
+    if (
+      this.state.hasError &&
+      previousProps.argumentsValue !== this.props.argumentsValue
+    ) {
+      this.setState({ hasError: false })
+    }
+  }
+
+  render(): React.ReactNode {
+    if (this.state.hasError) {
+      return (
+        <ParseFailureCard
+          toolName={this.props.toolName}
+          failure={{ type: 'render_exception' }}
+          onRetry={this.props.onRetry}
+          onRetryToolCall={this.props.onRetryToolCall}
+          onRepairSuccess={() => this.setState({ hasError: false })}
+          logFailure={false}
+        />
+      )
+    }
+    return this.props.children
+  }
+}
+
+/**
+ * Tracer shown while the model is streaming a GenUI tool call. The chat
+ * service sends a widget's arguments only once they are complete.
  */
 function StreamingToolCallTracer({ toolCall }: { toolCall: GenUIToolCall }) {
-  const [showRaw, setShowRaw] = useState(false)
-  const partial = tryParsePartialJson(toolCall.arguments)
-  const hint = extractPartialHint(partial)
-  const charCount = toolCall.arguments.length
   const label = prettyWidgetName(toolCall.name)
 
   return (
@@ -178,84 +272,131 @@ function StreamingToolCallTracer({ toolCall }: { toolCall: GenUIToolCall }) {
         />
         <span className="text-sm font-medium text-content-primary">
           Generating {label}
-          {hint ? `: ${hint}` : null}
         </span>
-        {charCount > 0 && (
-          <span className="ml-auto text-xs tabular-nums text-content-muted">
-            {charCount.toLocaleString()} chars
-          </span>
-        )}
       </div>
-      {charCount > 0 && (
-        <div className="mt-2">
-          <button
-            type="button"
-            onClick={() => setShowRaw((prev) => !prev)}
-            className="flex items-center gap-1 text-xs text-content-muted hover:text-content-primary"
-            aria-expanded={showRaw}
-          >
-            <ChevronRight
-              className={`h-3 w-3 transition-transform ${showRaw ? 'rotate-90' : ''}`}
-              aria-hidden
-            />
-            {showRaw ? 'Hide stream' : 'Show stream'}
-          </button>
-          {showRaw && (
-            <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-surface-chat-background p-2 text-xs text-content-muted">
-              <code>{toolCall.arguments}</code>
-            </pre>
-          )}
-        </div>
-      )}
     </div>
   )
 }
 
+type ParseFailure =
+  | { type: 'invalid_json' }
+  | { type: 'render_exception' }
+  | { type: 'schema_invalid' }
+
 function ParseFailureCard({
   toolName,
-  hasInput,
+  failure,
   onRetry,
+  onRetryToolCall,
+  onRepairSuccess,
+  logFailure = true,
 }: {
   toolName: string
-  hasInput: boolean
+  failure: ParseFailure
   onRetry?: () => void
+  onRetryToolCall?: () => Promise<boolean>
+  onRepairSuccess?: () => void
+  logFailure?: boolean
 }) {
+  const [isRetrying, setIsRetrying] = useState(false)
+  const [retryFailure, setRetryFailure] =
+    useState<ArtifactRetryErrorCode | null>(null)
+
   // Logging is a side effect — kept out of render so React's render-twice
   // strict mode and re-renders from parent state changes don't produce
   // duplicate log lines for the same failure.
   useEffect(() => {
-    logError(
-      'GenUI parse/render failed',
-      new Error(`Unable to produce a valid widget: ${toolName}`),
-      {
-        component: 'GenUIToolCallRenderer',
-        action: 'render',
-        metadata: { toolName, hasInput },
+    if (!logFailure) return
+    logError('GenUI arguments could not be rendered', new Error(failure.type), {
+      component: 'GenUIToolCallRenderer',
+      action: 'render',
+      metadata: {
+        toolName,
+        failure: failure.type,
       },
-    )
-  }, [toolName, hasInput])
+    })
+  }, [toolName, failure.type, logFailure])
+
+  const handleRetryToolCall = async () => {
+    if (isRetrying) return
+    if (!onRetryToolCall) return
+    setIsRetrying(true)
+    try {
+      const repaired = await onRetryToolCall()
+      setRetryFailure(repaired ? null : 'unavailable_target')
+      if (repaired) onRepairSuccess?.()
+      // On success the patched arguments re-render the widget and this
+      // card unmounts on its own.
+    } catch (error) {
+      setRetryFailure(
+        error instanceof ArtifactRetryError ? error.code : 'request_failed',
+      )
+    } finally {
+      setIsRetrying(false)
+    }
+  }
+
+  const retryFailureDescriptions: Record<ArtifactRetryErrorCode, string> = {
+    request_failed: 'Could not request a replacement. Try the widget again.',
+    schema_conversion_failed:
+      'Could not prepare the component schema. Try again.',
+    incomplete_replacement:
+      'The replacement was incomplete or invalid JSON. Try the widget again.',
+    schema_invalid_replacement:
+      'The replacement did not match the component schema. Try again.',
+    stale_target:
+      'The component changed while retrying. Try its current version.',
+    unavailable_target: 'The component is no longer available to repair.',
+  }
+  const description = retryFailure
+    ? retryFailureDescriptions[retryFailure]
+    : failure.type === 'invalid_json'
+      ? 'The component data is not valid JSON.'
+      : failure.type === 'schema_invalid'
+        ? `The component data doesn't match the ${prettyWidgetName(toolName)} component.`
+        : `The ${prettyWidgetName(toolName)} component ran into a problem while rendering.`
 
   return (
-    <div className="my-4 flex items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface-card px-4 py-3 text-sm">
-      <div className="flex flex-col">
+    <div className="my-4 flex flex-col items-stretch gap-3 rounded-lg border border-border-subtle bg-surface-card px-4 py-3 text-sm md:flex-row md:items-center md:justify-between">
+      <div className="flex min-w-0 flex-col">
         <span className="font-medium text-content-primary">
-          Couldn&apos;t display this widget
+          Couldn&apos;t display {prettyWidgetName(toolName)}
         </span>
-        <span className="text-xs text-content-muted">
-          The response didn&apos;t match the {toolName} widget&apos;s expected
-          shape.
-        </span>
+        <span className="text-xs text-content-muted">{description}</span>
       </div>
-      {onRetry && (
-        <button
-          type="button"
-          onClick={onRetry}
-          className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-md border border-border-subtle bg-surface-chat-background px-3 py-1.5 text-sm font-medium text-content-primary transition-colors hover:bg-surface-card"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          Try again
-        </button>
-      )}
+      <div className="flex w-full flex-shrink-0 flex-col items-stretch gap-2 md:w-auto md:flex-row md:items-center">
+        {onRetryToolCall && (
+          <button
+            type="button"
+            onClick={() => void handleRetryToolCall()}
+            disabled={isRetrying}
+            className="inline-flex w-full flex-shrink-0 items-center justify-center gap-1.5 rounded-md border border-tinfoil-oak bg-tinfoil-oak px-3 py-1.5 text-sm font-medium text-brand-dark transition-colors hover:bg-tinfoil-oak-hover disabled:cursor-default disabled:opacity-60 md:w-auto"
+          >
+            {isRetrying ? (
+              <PiSpinner
+                className="h-3.5 w-3.5 animate-spin"
+                aria-hidden="true"
+              />
+            ) : (
+              <TfRefreshTwoArrowsAnimated
+                className="h-3.5 w-3.5"
+                aria-hidden="true"
+              />
+            )}
+            {isRetrying ? 'Fixing widget...' : 'Retry widget'}
+          </button>
+        )}
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            disabled={isRetrying}
+            className="inline-flex w-full flex-shrink-0 items-center justify-center rounded-md border border-border-subtle bg-surface-chat-background px-3 py-1.5 text-sm font-medium text-content-primary transition-colors hover:bg-surface-card disabled:cursor-default disabled:opacity-60 md:w-auto"
+          >
+            Regenerate response
+          </button>
+        )}
+      </div>
     </div>
   )
 }

@@ -1,11 +1,12 @@
 'use client'
 
+import { LegalConsent } from '@/components/legal-consent'
 import { Logo } from '@/components/logo'
 import { Button } from '@/components/ui/button'
 import { getClerkErrorMessage } from '@/utils/clerk-errors'
 import { logError } from '@/utils/error-handling'
 import { sanitizeRelativeRedirect } from '@/utils/redirect-url'
-import { useSignIn, useSignUp } from '@clerk/nextjs'
+import { useAuth, useClerk, useSignIn, useSignUp } from '@clerk/react'
 import Link from 'next/link'
 import { useRouter } from 'next/router'
 import { useEffect, useRef, useState } from 'react'
@@ -15,20 +16,31 @@ import { PiSpinner } from 'react-icons/pi'
 
 const POST_AUTH_REDIRECT_URL = '/'
 const SSO_CALLBACK_URL = '/sso-callback'
-const SIGN_UP_TRANSFER_ERROR = 'sign_up_if_missing_transfer'
 const SUPPORTED_MISSING_FIELDS = new Set([
   'first_name',
   'last_name',
   'legal_accepted',
 ])
 const AUTH_ERROR_MESSAGE = 'Something went wrong. Please try again.'
+const AUTH_LOADING_NOTICE_DELAY_MS = 15_000
+const LEGAL_CONSENT_REQUIRED_MESSAGE =
+  'Please confirm that you have read and agree to the Terms of Service and Privacy Policy.'
 const UNSUPPORTED_REQUIREMENTS_MESSAGE =
   'Your account needs additional setup. Please contact support.'
 
-type AuthStep = 'email' | 'code' | 'details'
-type VerificationKind = 'primary' | 'mfa' | 'totp'
+type AuthMode = 'signin' | 'signup'
+type AuthStep = 'email' | 'code' | 'details' | 'reset-email' | 'reset-password'
+type VerificationKind =
+  'primary' | 'signup' | 'mfa' | 'totp' | 'backup' | 'reset'
 type PendingAction =
-  'google' | 'apple' | 'email' | 'verify' | 'resend' | 'details' | null
+  | 'google'
+  | 'apple'
+  | 'email'
+  | 'verify'
+  | 'resend'
+  | 'details'
+  | 'reset'
+  | null
 type ActiveAuthAction = Exclude<PendingAction, null>
 
 type SignInFinalizeParams = NonNullable<
@@ -38,27 +50,55 @@ type FinalizeNavigateParams = Parameters<
   NonNullable<SignInFinalizeParams['navigate']>
 >[0]
 
-function clerkErrorCode(error: unknown): string | undefined {
-  if (typeof error !== 'object' || error === null) return undefined
-  if ('code' in error && typeof error.code === 'string') return error.code
-  if ('errors' in error && Array.isArray(error.errors)) {
-    const firstError = error.errors[0]
-    if (
-      typeof firstError === 'object' &&
-      firstError !== null &&
-      'code' in firstError &&
-      typeof firstError.code === 'string'
-    ) {
-      return firstError.code
-    }
-  }
-  return undefined
+type SignInPageProps = {
+  initialMode?: AuthMode
 }
 
-export default function SignInPage() {
+function AuthLoading() {
+  const [showRecovery, setShowRecovery] = useState(false)
+
+  useEffect(() => {
+    const timer = setTimeout(
+      () => setShowRecovery(true),
+      AUTH_LOADING_NOTICE_DELAY_MS,
+    )
+    return () => clearTimeout(timer)
+  }, [])
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-surface-chat-background px-6 font-aeonik">
+      {showRecovery ? (
+        <div className="max-w-sm space-y-4 text-center">
+          <p role="alert" className="text-content-secondary">
+            Sign-in is taking longer than expected. Reload the page to try
+            again.
+          </p>
+          <Button onClick={() => window.location.reload()}>Reload page</Button>
+          <Link
+            href="/"
+            className="block text-sm text-content-secondary underline"
+          >
+            Back to chat
+          </Link>
+        </div>
+      ) : (
+        <div role="status" aria-label="Loading sign-in">
+          <PiSpinner className="h-6 w-6 animate-spin text-content-secondary" />
+        </div>
+      )}
+    </main>
+  )
+}
+
+export default function SignInPage({
+  initialMode = 'signin',
+}: SignInPageProps) {
   const router = useRouter()
+  const clerk = useClerk()
+  const { isLoaded: isAuthLoaded, isSignedIn } = useAuth()
   const { signIn, errors: signInErrors } = useSignIn()
-  const { signUp } = useSignUp()
+  const { signUp, errors: signUpErrors } = useSignUp()
+  const mode = initialMode
   const [isDarkMode, setIsDarkMode] = useState(false)
   const [step, setStep] = useState<AuthStep>('email')
   const [verificationKind, setVerificationKind] =
@@ -67,9 +107,13 @@ export default function SignInPage() {
   const [code, setCode] = useState('')
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
+  const [password, setPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [legalAccepted, setLegalAccepted] = useState(false)
   const [pendingAction, setPendingAction] = useState<PendingAction>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [emailMfaAvailable, setEmailMfaAvailable] = useState(false)
+  const [backupCodeAvailable, setBackupCodeAvailable] = useState(false)
 
   useEffect(() => {
     const root = document.documentElement
@@ -86,6 +130,11 @@ export default function SignInPage() {
   const postAuthRedirectUrl =
     sanitizeRelativeRedirect(router.query.redirect_url) ??
     POST_AUTH_REDIRECT_URL
+
+  useEffect(() => {
+    if (!router.isReady || !isAuthLoaded || !isSignedIn) return
+    void router.replace(postAuthRedirectUrl)
+  }, [isAuthLoaded, isSignedIn, postAuthRedirectUrl, router])
 
   const navigateAfterAuth = async ({
     session,
@@ -106,11 +155,17 @@ export default function SignInPage() {
   }
 
   const finalizeSignIn = async () => {
-    await signIn.finalize({ navigate: navigateAfterAuth })
+    const { error } = await signIn.finalize({ navigate: navigateAfterAuth })
+    if (error) {
+      setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
+    }
   }
 
   const finalizeSignUp = async () => {
-    await signUp.finalize({ navigate: navigateAfterAuth })
+    const { error } = await signUp.finalize({ navigate: navigateAfterAuth })
+    if (error) {
+      setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
+    }
   }
 
   const showAdditionalRequirements = async () => {
@@ -120,42 +175,7 @@ export default function SignInPage() {
       return
     }
 
-    if (
-      missingFields.length === 1 &&
-      missingFields.includes('legal_accepted')
-    ) {
-      const { error } = await signUp.update({ legalAccepted: true })
-      if (error) {
-        setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
-        return
-      }
-      if (signUp.status === 'complete') {
-        await finalizeSignUp()
-        return
-      }
-    }
-
     setStep('details')
-  }
-
-  const transferToSignUp = async () => {
-    const { error } = await signUp.create({ transfer: true })
-    if (error) {
-      setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
-      return
-    }
-
-    if (signUp.status === 'complete') {
-      await finalizeSignUp()
-      return
-    }
-
-    if (signUp.status === 'missing_requirements') {
-      await showAdditionalRequirements()
-      return
-    }
-
-    setErrorMessage(AUTH_ERROR_MESSAGE)
   }
 
   const continueSignIn = async () => {
@@ -174,18 +194,30 @@ export default function SignInPage() {
       const hasEmailCode = signIn.supportedSecondFactors.some(
         (factor) => factor.strategy === 'email_code',
       )
+      const hasBackupCode = signIn.supportedSecondFactors.some(
+        (factor) => factor.strategy === 'backup_code',
+      )
 
       // Prefer the authenticator app when enrolled; it needs no send step.
       if (hasTotp) {
         setCode('')
         setEmailMfaAvailable(hasEmailCode)
+        setBackupCodeAvailable(hasBackupCode)
         setVerificationKind('totp')
         setStep('code')
         return
       }
 
-      if (!hasEmailCode) {
+      if (!hasEmailCode && !hasBackupCode) {
         setErrorMessage(UNSUPPORTED_REQUIREMENTS_MESSAGE)
+        return
+      }
+
+      if (!hasEmailCode) {
+        setCode('')
+        setBackupCodeAvailable(false)
+        setVerificationKind('backup')
+        setStep('code')
         return
       }
 
@@ -196,6 +228,7 @@ export default function SignInPage() {
       }
 
       setCode('')
+      setBackupCodeAvailable(hasBackupCode)
       setVerificationKind('mfa')
       setStep('code')
       return
@@ -241,11 +274,14 @@ export default function SignInPage() {
           postAuthRedirectUrl === POST_AUTH_REDIRECT_URL
             ? SSO_CALLBACK_URL
             : `${SSO_CALLBACK_URL}?redirect_url=${encodeURIComponent(postAuthRedirectUrl)}`
-        const { error } = await signIn.sso({
+        const params = {
           strategy,
           redirectCallbackUrl,
           redirectUrl: postAuthRedirectUrl,
-        })
+        }
+        const { error } = await (mode === 'signup'
+          ? signUp.sso({ ...params, legalAccepted })
+          : signIn.sso(params))
         if (error) {
           setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
         }
@@ -255,30 +291,102 @@ export default function SignInPage() {
 
   const handleEmailSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
+    if (mode === 'signup' && !legalAccepted) {
+      setErrorMessage(LEGAL_CONSENT_REQUIRED_MESSAGE)
+      return
+    }
     await runAuthAction(
       'email',
-      'Could not send sign-in code',
+      mode === 'signup' ? 'Could not create account' : 'Could not sign in',
       'handleEmailSubmit',
       async () => {
-        const { error: createError } = await signIn.create({
+        if (mode === 'signup') {
+          const { error } = await signUp.password({
+            emailAddress,
+            password,
+            firstName: firstName || undefined,
+            lastName: lastName || undefined,
+            legalAccepted,
+          })
+          if (error) {
+            setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
+            return
+          }
+
+          if (signUp.status === 'complete') {
+            await finalizeSignUp()
+            return
+          }
+
+          if (signUp.unverifiedFields.includes('email_address')) {
+            setVerificationKind('signup')
+            setCode('')
+            setStep('code')
+            const { error: sendError } =
+              await signUp.verifications.sendEmailCode()
+            if (sendError) {
+              setErrorMessage(
+                getClerkErrorMessage(sendError, AUTH_ERROR_MESSAGE),
+              )
+              return
+            }
+            return
+          }
+
+          if (signUp.status === 'missing_requirements') {
+            await showAdditionalRequirements()
+            return
+          }
+
+          setErrorMessage(AUTH_ERROR_MESSAGE)
+          return
+        }
+
+        const { error } = await signIn.password({
           identifier: emailAddress,
-          signUpIfMissing: true,
+          password,
         })
-        if (createError) {
-          setErrorMessage(getClerkErrorMessage(createError, AUTH_ERROR_MESSAGE))
+        if (error) {
+          setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
           return
         }
 
-        const { error: sendError } = await signIn.emailCode.sendCode()
-        if (sendError) {
-          setErrorMessage(getClerkErrorMessage(sendError, AUTH_ERROR_MESSAGE))
-          return
-        }
-
-        setVerificationKind('primary')
-        setStep('code')
+        await continueSignIn()
       },
     )
+  }
+
+  const verifyCode = () => {
+    switch (verificationKind) {
+      case 'signup':
+        return signUp.verifications.verifyEmailCode({ code })
+      case 'reset':
+        return signIn.resetPasswordEmailCode.verifyCode({ code })
+      case 'primary':
+        return signIn.emailCode.verifyCode({ code })
+      case 'mfa':
+        return signIn.mfa.verifyEmailCode({ code })
+      case 'backup':
+        return signIn.mfa.verifyBackupCode({ code })
+      case 'totp':
+        return signIn.mfa.verifyTOTP({ code })
+    }
+  }
+
+  const resendCode = () => {
+    switch (verificationKind) {
+      case 'signup':
+        return signUp.verifications.sendEmailCode()
+      case 'reset':
+        return signIn.resetPasswordEmailCode.sendCode()
+      case 'primary':
+        return signIn.emailCode.sendCode()
+      case 'mfa':
+        return signIn.mfa.sendEmailCode()
+      case 'backup':
+      case 'totp':
+        throw new Error('This verification strategy does not send codes')
+    }
   }
 
   const handleCodeSubmit = async (event: React.FormEvent) => {
@@ -288,24 +396,31 @@ export default function SignInPage() {
       'Could not verify sign-in code',
       'handleCodeSubmit',
       async () => {
-        const { error } =
-          verificationKind === 'primary'
-            ? await signIn.emailCode.verifyCode({ code })
-            : verificationKind === 'mfa'
-              ? await signIn.mfa.verifyEmailCode({ code })
-              : await signIn.mfa.verifyTOTP({ code })
+        const { error } = await verifyCode()
 
         if (error) {
-          const errorCode = clerkErrorCode(error)
-          if (
-            verificationKind === 'primary' &&
-            errorCode === SIGN_UP_TRANSFER_ERROR
-          ) {
-            await transferToSignUp()
-            return
-          }
-
           setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
+          return
+        }
+
+        if (verificationKind === 'signup') {
+          if (signUp.status === 'complete') {
+            await finalizeSignUp()
+          } else if (signUp.status === 'missing_requirements') {
+            await showAdditionalRequirements()
+          } else {
+            setErrorMessage(UNSUPPORTED_REQUIREMENTS_MESSAGE)
+          }
+          return
+        }
+
+        if (verificationKind === 'reset') {
+          if (signIn.status === 'needs_new_password') {
+            setCode('')
+            setStep('reset-password')
+          } else {
+            setErrorMessage(AUTH_ERROR_MESSAGE)
+          }
           return
         }
 
@@ -320,10 +435,7 @@ export default function SignInPage() {
       'Could not resend sign-in code',
       'handleResendCode',
       async () => {
-        const { error } =
-          verificationKind === 'primary'
-            ? await signIn.emailCode.sendCode()
-            : await signIn.mfa.sendEmailCode()
+        const { error } = await resendCode()
         if (error) {
           setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
         }
@@ -348,8 +460,18 @@ export default function SignInPage() {
     )
   }
 
+  const handleUseBackupCode = () => {
+    setErrorMessage(null)
+    setCode('')
+    setVerificationKind('backup')
+  }
+
   const handleDetailsSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
+    if (signUp.missingFields.includes('legal_accepted') && !legalAccepted) {
+      setErrorMessage(LEGAL_CONSENT_REQUIRED_MESSAGE)
+      return
+    }
     await runAuthAction(
       'details',
       'Could not complete sign-up',
@@ -363,7 +485,7 @@ export default function SignInPage() {
             ? lastName
             : undefined,
           legalAccepted: signUp.missingFields.includes('legal_accepted')
-            ? true
+            ? legalAccepted
             : undefined,
         })
         if (error) {
@@ -381,12 +503,87 @@ export default function SignInPage() {
     )
   }
 
+  const handleResetEmailSubmit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    await runAuthAction(
+      'reset',
+      'Could not send password reset code',
+      'handleResetEmailSubmit',
+      async () => {
+        const { error: createError } = await signIn.create({
+          identifier: emailAddress,
+        })
+        if (createError) {
+          setErrorMessage(getClerkErrorMessage(createError, AUTH_ERROR_MESSAGE))
+          return
+        }
+
+        const { error: sendError } =
+          await signIn.resetPasswordEmailCode.sendCode()
+        if (sendError) {
+          setErrorMessage(getClerkErrorMessage(sendError, AUTH_ERROR_MESSAGE))
+          return
+        }
+
+        setCode('')
+        setVerificationKind('reset')
+        setStep('code')
+      },
+    )
+  }
+
+  const handleNewPasswordSubmit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    await runAuthAction(
+      'reset',
+      'Could not reset password',
+      'handleNewPasswordSubmit',
+      async () => {
+        const { error } = await signIn.resetPasswordEmailCode.submitPassword({
+          password: newPassword,
+          signOutOfOtherSessions: true,
+        })
+        if (error) {
+          setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
+          return
+        }
+
+        await continueSignIn()
+      },
+    )
+  }
+
+  const landingAttemptCheckedRef = useRef(false)
+  useEffect(() => {
+    if (!router.isReady || !clerk.loaded || landingAttemptCheckedRef.current) {
+      return
+    }
+
+    landingAttemptCheckedRef.current = true
+    if (router.query.resume === '1') return
+
+    if (mode === 'signup' && signUp.id) {
+      void signUp.reset()
+    } else if (mode === 'signin' && signIn.id) {
+      void signIn.reset()
+    }
+  }, [
+    clerk.loaded,
+    mode,
+    router.isReady,
+    router.query.resume,
+    signIn,
+    signIn.id,
+    signUp,
+    signUp.id,
+  ])
+
   // Social sign-ins that still need MFA, client trust, or sign-up details
   // come back from the SSO callback with ?resume=1 — pick the flow back up
   // instead of dropping the user on the blank email form.
   const resumeAttemptedRef = useRef(false)
   useEffect(() => {
-    if (!router.isReady || router.query.resume !== '1') return
+    if (!router.isReady || !clerk.loaded || router.query.resume !== '1') return
     if (resumeAttemptedRef.current) return
 
     if (
@@ -445,18 +642,39 @@ export default function SignInPage() {
       )
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router.isReady, router.query.resume, signIn, signUp])
+  }, [clerk.loaded, router.isReady, router.query.resume, signIn, signUp])
 
   const startOver = () => {
     signIn.reset()
+    signUp.reset()
     setCode('')
+    setPassword('')
+    setNewPassword('')
+    setLegalAccepted(false)
     setErrorMessage(null)
     setVerificationKind('primary')
     setEmailMfaAvailable(false)
+    setBackupCodeAvailable(false)
     setStep('email')
   }
 
   const isPending = pendingAction !== null
+
+  if (!isAuthLoaded) return <AuthLoading />
+
+  if (isSignedIn) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-surface-chat-background font-aeonik">
+        <div role="status">
+          <PiSpinner
+            className="h-6 w-6 animate-spin text-content-secondary"
+            aria-hidden="true"
+          />
+          <span className="sr-only">Loading...</span>
+        </div>
+      </main>
+    )
+  }
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-surface-chat-background px-6 py-16 font-aeonik">
@@ -469,24 +687,46 @@ export default function SignInPage() {
           <Logo dark={isDarkMode} className="h-9 w-auto" />
         </Link>
 
-        {step !== 'email' && (
-          <div className="mb-8">
-            <h1 className="text-2xl font-medium leading-tight text-content-primary">
-              {step !== 'code'
+        <div className="mb-8">
+          <h1 className="text-2xl font-medium leading-tight text-content-primary">
+            {step === 'email'
+              ? mode === 'signup'
+                ? 'Create your account'
+                : 'Welcome back'
+              : step === 'details'
                 ? 'Complete your account'
-                : verificationKind === 'totp'
-                  ? 'Two-step verification'
-                  : 'Check your email'}
-            </h1>
-            <p className="mt-1 text-lg leading-tight text-content-muted">
-              {step !== 'code'
-                ? 'Your email is verified'
-                : verificationKind === 'totp'
-                  ? 'Enter the code from your authenticator app'
-                  : `We sent a verification code to ${emailAddress}`}
-            </p>
-          </div>
-        )}
+                : step === 'reset-email'
+                  ? 'Reset your password'
+                  : step === 'reset-password'
+                    ? 'Choose a new password'
+                    : verificationKind === 'backup'
+                      ? 'Use a recovery code'
+                      : verificationKind === 'totp'
+                        ? 'Two-step verification'
+                        : verificationKind === 'signup'
+                          ? 'Verify your email'
+                          : 'Check your email'}
+          </h1>
+          <p className="mt-1 text-lg leading-tight text-content-muted">
+            {step === 'email'
+              ? mode === 'signup'
+                ? 'Sign up with Google, Apple, or email'
+                : 'Sign in with Google, Apple, or email'
+              : step === 'details'
+                ? 'Complete the required information below'
+                : step === 'reset-email'
+                  ? 'Enter the email address for your account'
+                  : step === 'reset-password'
+                    ? 'Use a strong password you do not use elsewhere'
+                    : verificationKind === 'backup'
+                      ? 'Enter one of your saved recovery codes'
+                      : verificationKind === 'totp'
+                        ? 'Enter the code from your authenticator app'
+                        : verificationKind === 'signup'
+                          ? `Enter the verification code for ${emailAddress}`
+                          : `We sent a verification code to ${emailAddress}`}
+          </p>
+        </div>
 
         {step === 'email' && (
           <>
@@ -500,9 +740,12 @@ export default function SignInPage() {
                 className="w-full"
               >
                 {pendingAction === 'google' ? (
-                  <PiSpinner className="h-4 w-4 animate-spin" />
+                  <PiSpinner
+                    className="h-4 w-4 animate-spin"
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <FcGoogle className="h-4 w-4" />
+                  <FcGoogle className="h-4 w-4" aria-hidden="true" />
                 )}
                 Continue with Google
               </Button>
@@ -515,9 +758,12 @@ export default function SignInPage() {
                 className="w-full"
               >
                 {pendingAction === 'apple' ? (
-                  <PiSpinner className="h-4 w-4 animate-spin" />
+                  <PiSpinner
+                    className="h-4 w-4 animate-spin"
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <FaApple className="h-4 w-4" />
+                  <FaApple className="h-4 w-4" aria-hidden="true" />
                 )}
                 Continue with Apple
               </Button>
@@ -530,6 +776,46 @@ export default function SignInPage() {
             </div>
 
             <form onSubmit={handleEmailSubmit} className="space-y-5">
+              {mode === 'signup' && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="first-name"
+                      className="mb-2 block text-sm text-content-secondary"
+                    >
+                      First name
+                    </label>
+                    <input
+                      id="first-name"
+                      name="firstName"
+                      type="text"
+                      autoComplete="given-name"
+                      required
+                      value={firstName}
+                      onChange={(event) => setFirstName(event.target.value)}
+                      className="h-11 w-full rounded-lg border border-border-subtle bg-surface-chat px-3 text-sm text-content-primary outline-none transition-colors focus:border-border-strong"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="last-name"
+                      className="mb-2 block text-sm text-content-secondary"
+                    >
+                      Last name
+                    </label>
+                    <input
+                      id="last-name"
+                      name="lastName"
+                      type="text"
+                      autoComplete="family-name"
+                      required
+                      value={lastName}
+                      onChange={(event) => setLastName(event.target.value)}
+                      className="h-11 w-full rounded-lg border border-border-subtle bg-surface-chat px-3 text-sm text-content-primary outline-none transition-colors focus:border-border-strong"
+                    />
+                  </div>
+                </div>
+              )}
               <div>
                 <label
                   htmlFor="email"
@@ -554,20 +840,76 @@ export default function SignInPage() {
                   className="h-11 w-full rounded-lg border border-border-subtle bg-surface-chat px-3 text-sm text-content-primary outline-none transition-colors placeholder:text-content-muted focus:border-border-strong"
                 />
               </div>
+              <div>
+                <label
+                  htmlFor="password"
+                  className="mb-2 block text-sm text-content-secondary"
+                >
+                  Password
+                </label>
+                <input
+                  id="password"
+                  name="password"
+                  type="password"
+                  autoComplete={
+                    mode === 'signup' ? 'new-password' : 'current-password'
+                  }
+                  required
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  className="h-11 w-full rounded-lg border border-border-subtle bg-surface-chat px-3 text-sm text-content-primary outline-none transition-colors focus:border-border-strong"
+                />
+              </div>
+              {mode === 'signup' && (
+                <LegalConsent
+                  checked={legalAccepted}
+                  disabled={isPending}
+                  onChange={setLegalAccepted}
+                />
+              )}
               <Button
                 type="submit"
                 variant="solid"
                 size="landing"
                 chevron
-                disabled={isPending}
+                disabled={isPending || (mode === 'signup' && !legalAccepted)}
                 className="w-full"
               >
                 {pendingAction === 'email' && (
-                  <PiSpinner className="h-4 w-4 animate-spin" />
+                  <PiSpinner
+                    className="h-4 w-4 animate-spin"
+                    aria-hidden="true"
+                  />
                 )}
-                Continue
+                {mode === 'signup' ? 'Create account' : 'Sign in'}
               </Button>
+              {mode === 'signin' && (
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => {
+                    setErrorMessage(null)
+                    setStep('reset-email')
+                  }}
+                  className="mx-auto block text-sm text-content-secondary underline transition-colors hover:text-content-primary disabled:opacity-60"
+                >
+                  Forgot password?
+                </button>
+              )}
             </form>
+            <p className="mt-6 text-center text-sm text-content-secondary">
+              {mode === 'signup' ? 'Already signed up? ' : 'New to Tinfoil? '}
+              <Link
+                href={
+                  mode === 'signup'
+                    ? `/signin?redirect_url=${encodeURIComponent(postAuthRedirectUrl)}`
+                    : `/signup?redirect_url=${encodeURIComponent(postAuthRedirectUrl)}`
+                }
+                className="underline hover:text-content-primary"
+              >
+                {mode === 'signup' ? 'Log in' : 'Create account'}
+              </Link>
+            </p>
           </>
         )}
 
@@ -578,13 +920,17 @@ export default function SignInPage() {
                 htmlFor="code"
                 className="mb-2 block text-sm text-content-secondary"
               >
-                Verification code
+                {verificationKind === 'backup'
+                  ? 'Recovery code'
+                  : 'Verification code'}
               </label>
               <input
                 id="code"
                 name="code"
                 type="text"
-                inputMode="numeric"
+                inputMode={
+                  verificationKind === 'backup' ? undefined : 'numeric'
+                }
                 autoComplete="one-time-code"
                 required
                 autoFocus
@@ -607,12 +953,15 @@ export default function SignInPage() {
               className="w-full"
             >
               {pendingAction === 'verify' && (
-                <PiSpinner className="h-4 w-4 animate-spin" />
+                <PiSpinner
+                  className="h-4 w-4 animate-spin"
+                  aria-hidden="true"
+                />
               )}
               Verify
             </Button>
-            <div className="flex justify-center gap-4 text-sm">
-              {verificationKind !== 'totp' ? (
+            <div className="flex flex-wrap justify-center gap-4 text-sm">
+              {verificationKind !== 'totp' && verificationKind !== 'backup' ? (
                 <button
                   type="button"
                   disabled={isPending}
@@ -635,6 +984,16 @@ export default function SignInPage() {
                   </button>
                 )
               )}
+              {backupCodeAvailable && verificationKind !== 'backup' && (
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={handleUseBackupCode}
+                  className="text-content-secondary transition-colors hover:text-content-primary disabled:opacity-60"
+                >
+                  Use a recovery code
+                </button>
+              )}
               <button
                 type="button"
                 disabled={isPending}
@@ -644,6 +1003,94 @@ export default function SignInPage() {
                 Use another email
               </button>
             </div>
+          </form>
+        )}
+
+        {step === 'reset-email' && (
+          <form onSubmit={handleResetEmailSubmit} className="space-y-5">
+            <div>
+              <label
+                htmlFor="reset-email"
+                className="mb-2 block text-sm text-content-secondary"
+              >
+                Email
+              </label>
+              <input
+                id="reset-email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                required
+                autoFocus
+                value={emailAddress}
+                onChange={(event) => setEmailAddress(event.target.value)}
+                className="h-11 w-full rounded-lg border border-border-subtle bg-surface-chat px-3 text-sm text-content-primary outline-none transition-colors placeholder:text-content-muted focus:border-border-strong"
+              />
+            </div>
+            <Button
+              type="submit"
+              variant="solid"
+              size="landing"
+              chevron
+              disabled={isPending}
+              className="w-full"
+            >
+              {pendingAction === 'reset' && (
+                <PiSpinner
+                  className="h-4 w-4 animate-spin"
+                  aria-hidden="true"
+                />
+              )}
+              Send reset code
+            </Button>
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={startOver}
+              className="mx-auto block text-sm text-content-secondary transition-colors hover:text-content-primary disabled:opacity-60"
+            >
+              Back to log in
+            </button>
+          </form>
+        )}
+
+        {step === 'reset-password' && (
+          <form onSubmit={handleNewPasswordSubmit} className="space-y-5">
+            <div>
+              <label
+                htmlFor="new-password"
+                className="mb-2 block text-sm text-content-secondary"
+              >
+                New password
+              </label>
+              <input
+                id="new-password"
+                name="newPassword"
+                type="password"
+                autoComplete="new-password"
+                required
+                autoFocus
+                value={newPassword}
+                onChange={(event) => setNewPassword(event.target.value)}
+                className="h-11 w-full rounded-lg border border-border-subtle bg-surface-chat px-3 text-sm text-content-primary outline-none transition-colors focus:border-border-strong"
+              />
+            </div>
+            <Button
+              type="submit"
+              variant="solid"
+              size="landing"
+              chevron
+              disabled={isPending}
+              className="w-full"
+            >
+              {pendingAction === 'reset' && (
+                <PiSpinner
+                  className="h-4 w-4 animate-spin"
+                  aria-hidden="true"
+                />
+              )}
+              Reset password
+            </Button>
           </form>
         )}
 
@@ -689,16 +1136,30 @@ export default function SignInPage() {
                 />
               </div>
             )}
+            {signUp.missingFields.includes('legal_accepted') && (
+              <LegalConsent
+                checked={legalAccepted}
+                disabled={isPending}
+                onChange={setLegalAccepted}
+              />
+            )}
             <Button
               type="submit"
               variant="solid"
               size="landing"
               chevron
-              disabled={isPending}
+              disabled={
+                isPending ||
+                (signUp.missingFields.includes('legal_accepted') &&
+                  !legalAccepted)
+              }
               className="w-full"
             >
               {pendingAction === 'details' && (
-                <PiSpinner className="h-4 w-4 animate-spin" />
+                <PiSpinner
+                  className="h-4 w-4 animate-spin"
+                  aria-hidden="true"
+                />
               )}
               Create account
             </Button>
@@ -707,39 +1168,23 @@ export default function SignInPage() {
 
         {(errorMessage ||
           signInErrors.fields.identifier ||
-          signInErrors.fields.code) && (
+          signInErrors.fields.code ||
+          signUpErrors.fields.emailAddress ||
+          signUpErrors.fields.password ||
+          signUpErrors.fields.legalAccepted) && (
           <p
             id="auth-error"
             role="alert"
-            className="mt-4 text-center text-sm text-red-500"
+            className="mx-auto mt-4 w-full break-words rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-center text-sm leading-relaxed text-red-500"
           >
             {errorMessage ||
               signInErrors.fields.identifier?.longMessage ||
-              signInErrors.fields.code?.longMessage}
+              signInErrors.fields.code?.longMessage ||
+              signUpErrors.fields.emailAddress?.longMessage ||
+              signUpErrors.fields.password?.longMessage ||
+              signUpErrors.fields.legalAccepted?.longMessage}
           </p>
         )}
-
-        <p className="mt-8 text-balance text-center text-xs leading-relaxed text-content-muted">
-          By continuing, you agree to our{' '}
-          <a
-            href="https://tinfoil.sh/terms"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="underline transition-colors hover:text-content-primary"
-          >
-            Terms
-          </a>{' '}
-          and acknowledge our{' '}
-          <a
-            href="https://tinfoil.sh/privacy"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="underline transition-colors hover:text-content-primary"
-          >
-            Privacy Policy
-          </a>
-          .
-        </p>
 
         <div id="clerk-captcha" />
       </section>

@@ -1,1 +1,4 @@
-export { authTokenManager } from './auth-token-manager'
+export {
+  AuthTokenUnavailableError,
+  authTokenManager,
+} from './auth-token-manager'

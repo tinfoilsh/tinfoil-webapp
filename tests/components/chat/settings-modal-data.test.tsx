@@ -1,0 +1,1266 @@
+import { SettingsModal } from '@/components/chat/settings-modal'
+import { localThreadStore } from '@/services/harness/local-threads'
+import { HarnessError } from '@/services/harness/sse'
+import type { ErrorAction, ErrorCode } from '@/services/harness/types'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { client, KEY, signIn, testSession } from '../../harness-fixture'
+import {
+  rawRows,
+  resetChatStoresAroundEachTest,
+  storedThread,
+} from '../../services/harness/thread-fixture'
+
+const page = vi.hoisted(() => ({
+  isSignedIn: true,
+  toast: vi.fn(),
+}))
+
+vi.mock('@/hooks/use-toast', () => ({
+  useToast: () => ({ toast: page.toast }),
+}))
+vi.mock('@clerk/react', () => ({
+  useAuth: () => ({
+    getToken: async () => null,
+    signOut: vi.fn(),
+    isSignedIn: page.isSignedIn,
+  }),
+  useUser: () => ({
+    user: page.isSignedIn ? { id: 'alice' } : null,
+  }),
+}))
+vi.mock('@/services/passkey', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/passkey')>()),
+  loadPasskeyCredentials: vi.fn().mockResolvedValue([]),
+}))
+vi.mock('@/utils/error-handling', () => ({
+  logError: vi.fn(),
+  logInfo: vi.fn(),
+  logWarning: vi.fn(),
+}))
+
+const LOCAL_ID = '8233746419000_1c4e7a52-9a2b-4f7e-8d1a-5b6c7d8e9f00'
+
+let downloads: { name: string; blob: Blob }[]
+
+function connect({ cloud = false }: { cloud?: boolean } = {}) {
+  signIn({ userId: page.isSignedIn ? 'alice' : null, cloud })
+}
+
+function renderData(props: Partial<Parameters<typeof SettingsModal>[0]> = {}) {
+  render(
+    <SettingsModal
+      isOpen
+      setIsOpen={vi.fn()}
+      isDarkMode={false}
+      themeMode="light"
+      setThemeMode={vi.fn()}
+      isClient
+      onOpenPromptLibrary={vi.fn()}
+      onDeleteAllChats={vi.fn()}
+      encryptionKey={null}
+      initialTab="data"
+      isSignedIn={page.isSignedIn}
+      isPremium={false}
+      {...props}
+    />,
+  )
+}
+
+const deviceChat = storedThread(LOCAL_ID, {
+  title: 'Garden plans',
+  titleState: 'manual',
+  createdAt: '2026-04-01T09:00:00Z',
+  updatedAt: '2026-04-01T09:05:00Z',
+  messages: [
+    {
+      id: 'u1',
+      role: 'user',
+      createdAt: '2026-04-01T09:00:01Z',
+      content: 'When do I plant?',
+    },
+    {
+      id: 'a1',
+      role: 'assistant',
+      createdAt: '2026-04-01T09:00:05Z',
+      content: 'In May.',
+      timeline: [{ id: 'a1-c', type: 'content', content: 'In May.' }],
+    },
+  ],
+})
+
+resetChatStoresAroundEachTest()
+
+beforeEach(() => {
+  page.isSignedIn = true
+  page.toast.mockReset()
+  downloads = []
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+    downloads.push({ name: '', blob: blob as Blob })
+    return `blob:export-${downloads.length}`
+  })
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    downloads[downloads.length - 1].name = this.download
+  })
+})
+
+async function exportChats() {
+  fireEvent.click(screen.getByRole('button', { name: 'Export Chats' }))
+  await waitFor(() => expect(page.toast).toHaveBeenCalled())
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Export Chats' })).toBeEnabled(),
+  )
+}
+
+const FORK_ID = '8233746418000_2d5f8b63-0a3c-4f8e-9e2b-6c7d8e9f0a11'
+const photo = {
+  id: 'att_photo',
+  kind: 'image' as const,
+  fileName: 'photo.png',
+  mimeType: 'image/jpeg',
+  size: 5,
+  base64: 'bW9kZWw=',
+}
+const ORIGINAL = { base64: 'b3JpZ2luYWw=', mimeType: 'image/png' }
+// A chat with an image whose picked file this device keeps, and its fork,
+// which keeps the same attachment.
+const photoChat = storedThread(LOCAL_ID, {
+  ...deviceChat,
+  messages: [{ ...deviceChat.messages[0], attachments: [photo] }],
+})
+const photoFork = storedThread(FORK_ID, {
+  ...photoChat,
+  id: FORK_ID,
+  title: 'Garden plans (fork)',
+  updatedAt: '2026-04-01T09:00:00Z',
+})
+const ARCHIVE = new Uint8Array([80, 75, 3, 4, 1])
+
+async function keepPhotoChats(scope: 'device' | 'tab') {
+  const store = localThreadStore(scope)
+  for (const thread of [photoChat, photoFork])
+    await store.update(thread.id, () => thread, new Map([[photo.id, ORIGINAL]]))
+}
+
+function answerExport() {
+  client.multipart.mockResolvedValue(
+    new Response(new Blob([ARCHIVE]), {
+      headers: { 'Content-Type': 'application/zip' },
+    }),
+  )
+}
+
+// The account's cloud chats, of which the harness lists the first.
+function answerCloudChats(threads: object[]) {
+  client.post.mockImplementation(async (path: string) => {
+    if (path !== '/v1/threads/list') throw new Error(`Unexpected ${path}`)
+    return { threads: threads.slice(0, 1), nextCursor: null }
+  })
+}
+
+// The parts of the one multipart request, in order: JSON parts parsed, and
+// files by name, type and content.
+async function sentForm() {
+  expect(client.multipart).toHaveBeenCalledOnce()
+  const [path, form] = client.multipart.mock.calls[0] as [string, FormData]
+  return {
+    path,
+    parts: await Promise.all(
+      [...form.entries()].map(async ([name, value]) =>
+        typeof value === 'string'
+          ? [name, JSON.parse(value)]
+          : [name, value.name, value.type, await value.text()],
+      ),
+    ),
+  }
+}
+
+describe('exporting chats from the Data tab', () => {
+  it('sends the chats on this device and their originals once without cloud sync', async () => {
+    connect()
+    await keepPhotoChats('device')
+    answerExport()
+    renderData()
+
+    await exportChats()
+
+    expect(await sentForm()).toEqual({
+      path: '/v1/export',
+      parts: [
+        ['options', { format: 'conversations' }],
+        ['thread', photoFork],
+        ['file', photo.id, 'image/png', 'original'],
+        ['thread', photoChat],
+      ],
+    })
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'Export complete',
+      description: 'Exported 2 conversations successfully.',
+    })
+    expect(downloads.map(({ name }) => name)).toEqual(['tinfoil-chats.zip'])
+    expect(new Uint8Array(await downloads[0].blob.arrayBuffer())).toEqual(
+      ARCHIVE,
+    )
+  })
+
+  it('sends the content key with cloud sync, for the stored chats', async () => {
+    connect({ cloud: true })
+    await keepPhotoChats('device')
+    answerExport()
+    renderData()
+
+    await exportChats()
+
+    expect((await sentForm()).parts).toEqual([
+      ['options', { format: 'conversations', key: KEY }],
+      ['thread', photoFork],
+      ['file', photo.id, 'image/png', 'original'],
+      ['thread', photoChat],
+    ])
+    expect(downloads.map(({ name }) => name)).toEqual(['tinfoil-chats.zip'])
+  })
+
+  it('says when there is nothing to export', async () => {
+    connect()
+    renderData()
+
+    await exportChats()
+
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'No chats to export',
+      description: 'You have no chats to export yet.',
+      variant: 'destructive',
+    })
+    expect(client.multipart).not.toHaveBeenCalled()
+    expect(downloads).toEqual([])
+  })
+
+  it('says when a cloud account has nothing to export', async () => {
+    connect({ cloud: true })
+    answerCloudChats([])
+    renderData()
+
+    await exportChats()
+
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'No chats to export',
+      description: 'You have no chats to export yet.',
+      variant: 'destructive',
+    })
+    expect(client.post).toHaveBeenCalledExactlyOnceWith(
+      '/v1/threads/list',
+      { key: KEY, limit: 1 },
+      expect.any(AbortSignal),
+    )
+    expect(client.multipart).not.toHaveBeenCalled()
+    expect(downloads).toEqual([])
+  })
+
+  it("keeps the chat service's reason an export failed in the Data tab, and tries again", async () => {
+    connect({ cloud: true })
+    answerCloudChats([deviceChat])
+    client.multipart.mockRejectedValueOnce(
+      new HarnessError(
+        {
+          code: 'UPSTREAM_REFUSED',
+          message: 'The storage service could not fetch the data in time',
+          action: 'retry',
+        },
+        502,
+      ),
+    )
+    renderData()
+
+    await exportChats()
+
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'Export failed',
+      description: 'The storage service could not fetch the data in time',
+      variant: 'destructive',
+    })
+    // The report outlasts the toast, as the user moves around the settings.
+    fireEvent.click(screen.getAllByRole('button', { name: 'General' })[0])
+    fireEvent.click(screen.getAllByRole('button', { name: 'Data' })[0])
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'The storage service could not fetch the data in time',
+    )
+    expect(downloads).toEqual([])
+
+    answerExport()
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Your chats were exported.',
+      ),
+    )
+    expect(client.multipart).toHaveBeenCalledTimes(2)
+    expect(downloads.map(({ name }) => name)).toEqual(['tinfoil-chats.zip'])
+  })
+
+  it('shows what a running export has received, and cancels it', async () => {
+    connect()
+    await keepPhotoChats('device')
+    // An archive that arrives as it is sent, and ends when its request is
+    // aborted, as a fetched body does.
+    let send!: ReadableStreamDefaultController<Uint8Array>
+    client.multipart.mockImplementation(
+      async (_path: string, _form: FormData, signal: AbortSignal) =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start: (controller) => {
+              send = controller
+              signal.addEventListener(
+                'abort',
+                () => controller.error(signal.reason),
+                { once: true },
+              )
+            },
+          }),
+        ),
+    )
+    renderData()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export Chats' }))
+    expect(await screen.findByText(/Preparing your chats/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Exporting...' })).toBeDisabled()
+    await waitFor(() => expect(send).toBeDefined())
+    send.enqueue(new Uint8Array(2048))
+    expect(
+      await screen.findByText(/Downloading archive\.\.\. 2\.0 KB/),
+    ).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    expect(
+      await screen.findByText('Export canceled. No file was saved.'),
+    ).toBeVisible()
+    expect((client.multipart.mock.calls[0][2] as AbortSignal).aborted).toBe(
+      true,
+    )
+    expect(page.toast).not.toHaveBeenCalled()
+    expect(downloads).toEqual([])
+  })
+
+  it('says how many items an export could not include', async () => {
+    connect()
+    await keepPhotoChats('device')
+    const { BlobWriter, TextReader, ZipWriter } = await import('@zip.js/zip.js')
+    const zip = new ZipWriter(new BlobWriter('application/zip'), {
+      useWebWorkers: false,
+    })
+    await zip.add('conversations.json', new TextReader('[]'))
+    await zip.add(
+      'manifest.json',
+      new TextReader(
+        JSON.stringify({
+          version: 1,
+          warnings: [
+            'Could not fetch attachment att_photo',
+            'Could not read chat chat-2',
+          ],
+        }),
+      ),
+    )
+    client.multipart.mockResolvedValue(new Response(await zip.close()))
+    renderData()
+
+    await exportChats()
+
+    const leftOut =
+      "2 items could not be included. The archive's manifest.json lists them."
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'Export complete',
+      description: `Exported 2 conversations successfully. ${leftOut}`,
+    })
+    expect(screen.getByRole('status')).toHaveTextContent(leftOut)
+  })
+
+  it("exports this tab's chats when signed out, never an account's chats on this device", async () => {
+    await localThreadStore('device').update(FORK_ID, () =>
+      storedThread(FORK_ID, { title: 'Account chat' }),
+    )
+    page.isSignedIn = false
+    connect()
+    const tabChat = storedThread(LOCAL_ID, { title: 'Tab chat' })
+    await localThreadStore('tab').update(LOCAL_ID, () => tabChat)
+    answerExport()
+    renderData()
+
+    await exportChats()
+
+    expect(await sentForm()).toEqual({
+      path: '/v1/export',
+      parts: [
+        ['options', { format: 'conversations' }],
+        ['thread', tabChat],
+      ],
+    })
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Exported 1 conversation successfully.',
+    )
+    expect(downloads.map(({ name }) => name)).toEqual(['tinfoil-chats.zip'])
+  })
+
+  it('explains an export refused while other archives fill the temporary space', async () => {
+    connect({ cloud: true })
+    answerCloudChats([deviceChat])
+    client.multipart.mockRejectedValue(
+      new HarnessError(
+        {
+          code: 'TEMP_SPACE_BUSY',
+          message: 'retry shortly',
+          action: 'retry',
+          retryAfter: 30,
+        },
+        503,
+      ),
+    )
+    renderData()
+
+    await exportChats()
+
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'Export failed',
+      description:
+        'The chat service is busy with other archives. Try again shortly.',
+      variant: 'destructive',
+    })
+    expect(downloads).toEqual([])
+  })
+
+  it('explains a Claude projects export refused while other archives fill the temporary space', async () => {
+    connect({ cloud: true })
+    client.multipart.mockRejectedValue(
+      new HarnessError(
+        {
+          code: 'TEMP_SPACE_BUSY',
+          message: 'retry shortly',
+          action: 'retry',
+          retryAfter: 30,
+        },
+        503,
+      ),
+    )
+    renderData({ isPremium: true })
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Export Projects for Claude' }),
+    )
+
+    expect(
+      await screen.findByText(
+        'The chat service is busy with other archives. Try again shortly.',
+      ),
+    ).toBeVisible()
+    const [path, form] = client.multipart.mock.calls[0] as [string, FormData]
+    expect([path, JSON.parse(form.get('options') as string)]).toEqual([
+      '/v1/export',
+      { format: 'claude-projects', key: KEY },
+    ])
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'Export failed',
+      description:
+        'The chat service is busy with other archives. Try again shortly.',
+      variant: 'destructive',
+    })
+    expect(downloads).toEqual([])
+  })
+
+  // Claude's projects.json, as the chat service writes it.
+  const claudeProject = (uuid: string, docs: string[]) => ({
+    uuid,
+    name: uuid,
+    description: '',
+    prompt_template: '',
+    created_at: '2026-04-01T09:00:00.000Z',
+    updated_at: '2026-04-01T09:00:00.000Z',
+    docs: docs.map((filename) => ({
+      uuid: `${uuid}-${filename}`,
+      filename,
+      content: `The text of ${filename}`,
+      created_at: '2026-04-01T09:00:00.000Z',
+    })),
+  })
+
+  async function exportProjects(projects: unknown, cloud = true) {
+    connect({ cloud })
+    client.multipart.mockResolvedValue(
+      new Response(JSON.stringify(projects), {
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    renderData({ isPremium: true })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Export Projects for Claude' }),
+    )
+    await waitFor(() => expect(page.toast).toHaveBeenCalled())
+  }
+
+  it.each([true, false])(
+    'saves the projects for Claude and says how many were exported (cloud sync: %s)',
+    async (cloud) => {
+      const projects = [
+        claudeProject('garden', ['beds.md', 'seeds.md']),
+        claudeProject('kitchen', ['pantry.md']),
+      ]
+      await exportProjects(projects, cloud)
+
+      const [path, form] = client.multipart.mock.calls[0] as [string, FormData]
+      expect([path, JSON.parse(form.get('options') as string)]).toEqual([
+        '/v1/export',
+        { format: 'claude-projects', key: KEY },
+      ])
+
+      expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+        title: 'Export complete',
+        description: 'Exported 2 projects for Claude.',
+      })
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Exported 2 projects and 3 documents.',
+      )
+      expect(downloads.map(({ name }) => name)).toEqual(['projects.json'])
+      expect(JSON.parse(await downloads[0].blob.text())).toEqual(projects)
+    },
+  )
+
+  it('saves nothing and reports an export for Claude that is not a project list', async () => {
+    await exportProjects({ projects: [] })
+
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'Export failed',
+      description: 'The chat service returned an invalid export.',
+      variant: 'destructive',
+    })
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'The chat service returned an invalid export.',
+    )
+    expect(downloads).toEqual([])
+  })
+
+  it('saves nothing when there are no projects to export for Claude', async () => {
+    await exportProjects([])
+
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'No projects exported',
+      description: 'You have no projects to export yet.',
+      variant: 'destructive',
+    })
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Exported 0 projects and 0 documents.',
+    )
+    expect(downloads).toEqual([])
+  })
+})
+
+// Confirms a deletion in the dialog that asks for it.
+async function confirmDeletion(dialog: string) {
+  fireEvent.click(
+    within(await screen.findByRole('dialog', { name: dialog })).getByRole(
+      'button',
+      { name: 'Delete' },
+    ),
+  )
+}
+
+describe('deleting all projects from the Data tab', () => {
+  it.each([
+    { deleted: 3, cloud: true, description: 'Deleted 3 projects.' },
+    { deleted: 1, cloud: false, description: 'Deleted 1 project.' },
+  ])(
+    'says how many projects the chat service deleted ($deleted, cloud sync: $cloud)',
+    async ({ deleted, cloud, description }) => {
+      connect({ cloud })
+      client.post.mockImplementation(async (path: string) => {
+        if (path === '/v1/projects/delete-all') return { deleted }
+        if (path === '/v1/projects/list')
+          return { projects: [], nextCursor: null }
+        throw new Error(`Unexpected request: ${path}`)
+      })
+      renderData({ isPremium: true })
+
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Delete all projects' }),
+      )
+      await confirmDeletion('Delete all projects?')
+
+      await waitFor(() =>
+        expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+          title: 'All projects deleted',
+          description,
+        }),
+      )
+      expect(
+        client.post.mock.calls
+          .filter(([path]) => path === '/v1/projects/delete-all')
+          .map(([, input]) => input),
+      ).toEqual([{ key: KEY }])
+    },
+  )
+})
+
+describe('deleting all chats from the Data tab', () => {
+  const keepingFavorites = {
+    ...testSession,
+    features: { ...testSession.features, keepPinned: true },
+  }
+  const deleteAll = async () => {
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Delete all saved chats' }),
+    )
+    await confirmDeletion('Delete all saved chats?')
+  }
+
+  it('keeps the favorites unless the user unchecks them', async () => {
+    signIn({ userId: 'alice', cloud: true, session: keepingFavorites })
+    const onDeleteAllChats = vi.fn(async () => ({
+      cloudDeletionCompleted: true,
+    }))
+    renderData({ onDeleteAllChats })
+
+    await deleteAll()
+    await waitFor(() => expect(onDeleteAllChats).toHaveBeenCalledOnce())
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Keep favorites' }))
+    await deleteAll()
+
+    await waitFor(() => expect(onDeleteAllChats).toHaveBeenCalledTimes(2))
+    expect(onDeleteAllChats.mock.calls).toEqual([
+      [{ keepFavorites: true }],
+      [{ keepFavorites: false }],
+    ])
+  })
+
+  it('deletes nothing until the dialog confirms it', async () => {
+    connect()
+    const onDeleteAllChats = vi.fn(async () => ({
+      cloudDeletionCompleted: false,
+    }))
+    renderData({ onDeleteAllChats })
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Delete all saved chats' }),
+    )
+    fireEvent.click(
+      within(
+        await screen.findByRole('dialog', { name: 'Delete all saved chats?' }),
+      ).getByRole('button', { name: 'Cancel' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Delete all saved chats?' }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(onDeleteAllChats).not.toHaveBeenCalled()
+    await deleteAll()
+
+    await waitFor(() =>
+      expect(onDeleteAllChats).toHaveBeenCalledExactlyOnceWith({
+        keepFavorites: false,
+      }),
+    )
+  })
+})
+
+// Picks files in a source's import panel, as its file picker would.
+function pickFiles(provider: string, files: File[], input = 0) {
+  const toggle = screen.getByRole('button', { name: `Import from ${provider}` })
+  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle)
+  const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!
+  fireEvent.change(panel.querySelectorAll('input[type="file"]')[input], {
+    target: { files },
+  })
+}
+
+const chatGptExport = new File(
+  ['[{"title":"Plants","mapping":{}}]'],
+  'conversations.json',
+  { type: 'application/json' },
+)
+
+// A chat the chat service converted for this device, with its image's copy
+// for models.
+const herbs = {
+  id: 'att_herbs',
+  kind: 'image' as const,
+  fileName: 'herbs.png',
+  mimeType: 'image/png',
+  size: 8,
+  base64: 'bW9kZWw=',
+}
+const imported = storedThread('import_plants', {
+  title: 'Plants',
+  titleState: 'generated',
+  messages: [
+    {
+      id: 'u1',
+      role: 'user',
+      createdAt: '2026-01-01T10:00:01Z',
+      content: 'Which herbs?',
+      attachments: [herbs],
+    },
+  ],
+})
+// The chat as the import's line carries it, with the original inline.
+const importedLine = {
+  ...imported,
+  messages: [
+    {
+      ...imported.messages[0],
+      attachments: [{ ...herbs, originalBase64: 'b3JpZ2luYWw=' }],
+    },
+  ],
+}
+
+// An import's response: a line per chat for this device, then the last line.
+function answerImport(threads: object[], done: object) {
+  client.multipart.mockResolvedValue(
+    new Response(
+      [...threads.map((thread) => ({ thread })), { done }]
+        .map((line) => `${JSON.stringify(line)}\n`)
+        .join(''),
+    ),
+  )
+}
+
+describe('importing chats from the Data tab', () => {
+  async function importStaged(label = 'Import conversations') {
+    fireEvent.click(screen.getByRole('button', { name: label }))
+    await waitFor(() => expect(page.toast).toHaveBeenCalled())
+  }
+
+  it('stores the chats the chat service returns on this device without cloud sync', async () => {
+    connect()
+    answerImport([importedLine], {
+      jobId: null,
+      warnings: ['1 attachment could not be read.'],
+    })
+    renderData()
+
+    pickFiles('ChatGPT', [chatGptExport])
+    await importStaged()
+
+    expect(await sentForm()).toEqual({
+      path: '/v1/import',
+      parts: [
+        ['options', { target: 'device' }],
+        [
+          'file',
+          'conversations.json',
+          'application/json',
+          await chatGptExport.text(),
+        ],
+      ],
+    })
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'Import complete',
+      description: 'Imported 1 chat from ChatGPT',
+    })
+    expect(await localThreadStore('device').get(imported.id)).toEqual(imported)
+    expect(await rawRows('attachmentOriginals')).toEqual([
+      {
+        chatId: imported.id,
+        attachmentId: 'att_herbs',
+        base64: 'b3JpZ2luYWw=',
+        mimeType: 'image/png',
+      },
+    ])
+    expect(client.post).not.toHaveBeenCalled()
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('1 chat imported')
+    expect(status).toHaveTextContent('1 attachment could not be read.')
+  })
+
+  it('keeps the chats a signed-out import returns in this tab', async () => {
+    page.isSignedIn = false
+    connect()
+    answerImport([importedLine], { jobId: null, warnings: [] })
+    renderData()
+
+    expect(
+      screen.getByText(/imported chats stay in this browser tab/),
+    ).toBeVisible()
+    pickFiles('ChatGPT', [chatGptExport])
+    await importStaged()
+
+    expect((await sentForm()).parts[0]).toEqual([
+      'options',
+      { target: 'device' },
+    ])
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'Import complete',
+      description: 'Imported 1 chat from ChatGPT',
+    })
+    expect(await localThreadStore('tab').get(imported.id)).toEqual(imported)
+    expect(await localThreadStore('device').list()).toEqual([])
+  })
+
+  it('reports the chats a repeated import found already on this device', async () => {
+    connect()
+    const renamed = { ...imported, title: 'Plants I renamed' }
+    await localThreadStore('device').update(imported.id, () => renamed)
+    answerImport([importedLine], { jobId: null, warnings: [] })
+    renderData()
+
+    pickFiles('ChatGPT', [chatGptExport])
+    await importStaged()
+
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'Import complete',
+      description:
+        'Imported 0 chats from ChatGPT. 1 chat already on this device was skipped.',
+    })
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '1 chat already on this device was skipped.',
+    )
+    expect(await localThreadStore('device').get(imported.id)).toEqual(renamed)
+  })
+
+  it('counts the chats stored on this device while the import runs', async () => {
+    connect()
+    const line = (value: object) =>
+      new TextEncoder().encode(`${JSON.stringify(value)}\n`)
+    let send!: ReadableStreamDefaultController<Uint8Array>
+    client.multipart.mockResolvedValue(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start: (controller) => {
+            send = controller
+          },
+        }),
+      ),
+    )
+    renderData()
+
+    pickFiles('ChatGPT', [chatGptExport])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Import conversations' }),
+    )
+    send.enqueue(line({ thread: importedLine }))
+
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Importing chats...1 chat imported so far',
+      ),
+    )
+    expect(page.toast).not.toHaveBeenCalled()
+    send.enqueue(line({ done: { jobId: null, warnings: [] } }))
+    send.close()
+    await waitFor(() =>
+      expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+        title: 'Import complete',
+        description: 'Imported 1 chat from ChatGPT',
+      }),
+    )
+  })
+
+  it('moves the progress bar while a file uploads, before any chat arrives', async () => {
+    connect()
+    let answer!: (response: Response) => void
+    client.multipart.mockReturnValue(
+      new Promise<Response>((resolve) => {
+        answer = resolve
+      }),
+    )
+    renderData()
+
+    pickFiles('ChatGPT', [chatGptExport])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Import conversations' }),
+    )
+    const uploading = await screen.findByRole('progressbar', {
+      name: 'Import progress',
+    })
+    expect(screen.getByRole('status')).toHaveTextContent('Uploading export...')
+    expect(uploading).not.toHaveAttribute('aria-valuenow')
+
+    let send!: ReadableStreamDefaultController<Uint8Array>
+    answer(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start: (controller) => {
+            send = controller
+          },
+        }),
+      ),
+    )
+    await waitFor(() => expect(send).toBeDefined())
+    send.enqueue(
+      new TextEncoder().encode(`${JSON.stringify({ thread: importedLine })}\n`),
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('progressbar', { name: 'Import progress' }),
+      ).toHaveAttribute('aria-valuenow', '100'),
+    )
+    send.enqueue(
+      new TextEncoder().encode(
+        `${JSON.stringify({ done: { jobId: null, warnings: [] } })}\n`,
+      ),
+    )
+    send.close()
+    await waitFor(() =>
+      expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+        title: 'Import complete',
+        description: 'Imported 1 chat from ChatGPT',
+      }),
+    )
+  })
+
+  it('keeps the chats stored before an import fails partway and shows why', async () => {
+    connect()
+    client.multipart.mockResolvedValue(
+      new Response(
+        [
+          { thread: importedLine },
+          {
+            error: {
+              code: 'UPSTREAM_REFUSED',
+              message: 'Storage refused the chats.',
+              action: 'retry',
+            },
+          },
+        ]
+          .map((line) => `${JSON.stringify(line)}\n`)
+          .join(''),
+      ),
+    )
+    renderData()
+
+    pickFiles('ChatGPT', [chatGptExport])
+    await importStaged()
+
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'Import failed',
+      description: 'Could not start the ChatGPT import',
+      variant: 'destructive',
+    })
+    expect(
+      within(screen.getByRole('status')).getByText(
+        'Storage refused the chats.',
+      ),
+    ).toBeVisible()
+    expect(screen.getByRole('status')).toHaveTextContent('1 chat imported')
+    expect(await localThreadStore('device').get(imported.id)).toEqual(imported)
+  })
+
+  it('keeps Claude archives, which can hold projects, for subscribers', async () => {
+    connect({ cloud: true })
+    renderData()
+
+    pickFiles('Claude', [
+      new File(['zip'], 'claude-export.zip', { type: 'application/zip' }),
+    ])
+
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'Premium required',
+      description: 'Claude archives containing projects require Premium',
+      variant: 'destructive',
+    })
+    expect(
+      screen.queryByRole('button', { name: 'Import conversations' }),
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Conversations' })).toBeEnabled()
+    expect(client.multipart).not.toHaveBeenCalled()
+  })
+
+  it('imports to the cloud with cloud sync and follows the job it started', async () => {
+    connect({ cloud: true })
+    answerImport([], { jobId: 'job-1', warnings: [] })
+    client.post.mockImplementation(async (path: string) => {
+      if (path !== '/v1/import/status') throw new Error(`Unexpected ${path}`)
+      return { status: 'running', imported: 0, failed: 0, total: 1 }
+    })
+    renderData()
+
+    pickFiles('ChatGPT', [chatGptExport])
+    await importStaged()
+
+    expect((await sentForm()).parts[0]).toEqual([
+      'options',
+      { target: 'cloud', key: KEY },
+    ])
+    expect(client.post).toHaveBeenCalledExactlyOnceWith(
+      '/v1/import/status',
+      { jobId: 'job-1' },
+      expect.any(AbortSignal),
+    )
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'Import started',
+      description:
+        "Your ChatGPT export is being imported securely. We'll email you when it's done.",
+    })
+    expect(await localThreadStore('device').list()).toEqual([])
+  })
+
+  it('shows what the cloud job could not import as it was', async () => {
+    connect({ cloud: true })
+    answerImport([], { jobId: 'job-1', warnings: [] })
+    const statuses = [
+      {
+        status: 'running',
+        imported: 0,
+        failed: 0,
+        total: 2,
+        warnings: ['1 project was skipped.'],
+      },
+      {
+        status: 'partial',
+        imported: 1,
+        failed: 1,
+        total: 2,
+        warnings: ['1 project was skipped.', '1 chat had no messages.'],
+      },
+    ]
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/projects/list')
+        return { projects: [], nextCursor: null }
+      if (path !== '/v1/import/status') throw new Error(`Unexpected ${path}`)
+      return statuses.shift()
+    })
+    renderData()
+
+    pickFiles('ChatGPT', [chatGptExport])
+    await importStaged()
+
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(
+        '1 project was skipped.',
+      ),
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Check import progress' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(
+        '1 chat had no messages.',
+      ),
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('1 chat imported')
+  })
+
+  it.each([
+    [
+      { project: 2, document: 3 },
+      'Imported 2 projects from Claude',
+      '2 projects imported',
+    ],
+    [
+      { chat: 4, project: 1 },
+      'Imported 4 chats and 1 project from Claude',
+      '4 chats imported, 1 project imported',
+    ],
+  ])(
+    'reports the projects a Claude import stored (%o)',
+    async (imported, toast, summary) => {
+      connect({ cloud: true })
+      answerImport([], { jobId: 'job-1', warnings: [] })
+      client.post.mockImplementation(async (path: string) => {
+        if (path === '/v1/projects/list')
+          return { projects: [], nextCursor: null }
+        if (path !== '/v1/import/status') throw new Error(`Unexpected ${path}`)
+        const total = Object.values(imported).reduce((sum, n) => sum + n, 0)
+        return {
+          status: 'completed',
+          imported: total,
+          failed: 0,
+          total,
+          counts: Object.fromEntries(
+            Object.entries(imported).map(([kind, count]) => [
+              kind,
+              { imported: count, skipped: 0, failed: 0, blocked: 0 },
+            ]),
+          ),
+        }
+      })
+      renderData({ isPremium: true })
+
+      pickFiles('Claude', [new File(['{}'], 'claude-export.zip')])
+      await importStaged()
+
+      expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+        title: 'Import complete',
+        description: toast,
+      })
+      await waitFor(() =>
+        expect(screen.getByRole('status')).toHaveTextContent(summary),
+      )
+    },
+  )
+
+  it("sends Claude's project files to the cloud without cloud sync", async () => {
+    connect()
+    answerImport([], { jobId: 'job-1', warnings: [] })
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/projects/list')
+        return { projects: [], nextCursor: null }
+      if (path !== '/v1/import/status') throw new Error(`Unexpected ${path}`)
+      return { status: 'completed', imported: 0, failed: 0, total: 0 }
+    })
+    renderData({ isPremium: true })
+
+    pickFiles('Claude', [new File(['{}'], 'projects.json')], 1)
+    await importStaged('Import projects')
+
+    expect((await sentForm()).parts[0]).toEqual([
+      'options',
+      { target: 'cloud', key: KEY },
+    ])
+    // The imported projects are listed once the job completes.
+    await waitFor(() =>
+      expect(
+        client.post.mock.calls.map(([path, input]) => [path, input]),
+      ).toEqual([
+        ['/v1/import/status', { jobId: 'job-1' }],
+        ['/v1/projects/list', { key: KEY, cursor: null }],
+      ]),
+    )
+  })
+
+  it.each<[ErrorCode, ErrorAction, number, string]>([
+    [
+      'ARCHIVE_TOO_LARGE',
+      'revise',
+      413,
+      'This archive is too large for the chat service to process.',
+    ],
+    [
+      'TEMP_SPACE_BUSY',
+      'retry',
+      503,
+      'The chat service is busy with other archives. Try again shortly.',
+    ],
+    [
+      'PROJECTS_REQUIRE_CLOUD',
+      'stop',
+      400,
+      'This file includes projects, which are kept in the cloud. Turn on cloud sync, then try again.',
+    ],
+    [
+      'IMPORT_INVALID',
+      'revise',
+      400,
+      'This file could not be read. Select a Tinfoil backup or a ChatGPT, Claude, or Tinfoil export as you downloaded it.',
+    ],
+    [
+      'IMPORT_TOO_LARGE',
+      'revise',
+      413,
+      'This file is larger than the import limits allow. Try a smaller export or backup.',
+    ],
+    [
+      'PAYLOAD_TOO_LARGE',
+      'revise',
+      413,
+      'This is more than the chat service accepts. Remove some large images or documents, or choose a smaller file, then try again.',
+    ],
+  ])(
+    'explains an import refused with %s',
+    async (code, action, status, copy) => {
+      connect()
+      client.multipart.mockRejectedValue(
+        new HarnessError(
+          { code, message: `harness says ${code}`, action },
+          status,
+        ),
+      )
+      renderData()
+
+      pickFiles('ChatGPT', [chatGptExport])
+      await importStaged()
+
+      expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+        title: 'Import failed',
+        description: 'Could not start the ChatGPT import',
+        variant: 'destructive',
+      })
+      expect(within(screen.getByRole('status')).getByText(copy)).toBeVisible()
+      expect(screen.queryByText(`harness says ${code}`)).toBeNull()
+      expect(await localThreadStore('device').list()).toEqual([])
+    },
+  )
+})
+
+describe('a chat list that fails to reload after an action', () => {
+  const failedRefresh = () =>
+    vi.fn(async () => {
+      throw new TypeError('Network unavailable')
+    })
+
+  it('reports an import that stored its chats as complete', async () => {
+    connect()
+    answerImport([importedLine], { jobId: null, warnings: [] })
+    const onChatsUpdated = failedRefresh()
+    renderData({ onChatsUpdated })
+
+    pickFiles('ChatGPT', [chatGptExport])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Import conversations' }),
+    )
+
+    await waitFor(() => expect(onChatsUpdated).toHaveBeenCalled())
+    await waitFor(() =>
+      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument(),
+    )
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'Import complete',
+      description: 'Imported 1 chat from ChatGPT',
+    })
+    expect(screen.getByRole('status')).toHaveTextContent('1 chat imported')
+    expect(await localThreadStore('device').get(imported.id)).toEqual(imported)
+  })
+
+  it('reports deleted chats as deleted', async () => {
+    connect()
+    const onDeleteAllChats = vi.fn(async () => ({
+      cloudDeletionCompleted: false,
+    }))
+    const onChatsUpdated = failedRefresh()
+    renderData({ isClient: true, onDeleteAllChats, onChatsUpdated })
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Delete all saved chats' }),
+    )
+    await confirmDeletion('Delete all saved chats?')
+
+    await waitFor(() => expect(page.toast).toHaveBeenCalled())
+    expect(onDeleteAllChats).toHaveBeenCalledExactlyOnceWith({
+      keepFavorites: false,
+    })
+    expect(onChatsUpdated).toHaveBeenCalledOnce()
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'All chats deleted',
+      description: 'Removed all chats from this device.',
+    })
+  })
+
+  it('reports deleted projects as deleted', async () => {
+    connect({ cloud: true })
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/projects/delete-all') return { deleted: 2 }
+      if (path === '/v1/projects/list')
+        return { projects: [], nextCursor: null }
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    const onChatsUpdated = failedRefresh()
+    renderData({ isPremium: true, onChatsUpdated })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete all projects' }))
+    await confirmDeletion('Delete all projects?')
+
+    await waitFor(() => expect(page.toast).toHaveBeenCalled())
+    expect(onChatsUpdated).toHaveBeenCalledOnce()
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'All projects deleted',
+      description: 'Deleted 2 projects.',
+    })
+  })
+})

@@ -1,5 +1,7 @@
 import { Modal, ModalDescription, ModalTitle } from '@/components/ui/modal'
 import { useUpgradeToPro } from '@/hooks/use-upgrade-to-pro'
+import { useCurrentWorkspace } from '@/services/workspaces'
+import { postAuthRedirectTarget } from '@/utils/redirect-url'
 import Link from 'next/link'
 import { useRouter } from 'next/router'
 
@@ -16,14 +18,16 @@ export function SubscribePromptModal({
 }: SubscribePromptModalProps) {
   const { startUpgrade, upgradeLoading, upgradeError } = useUpgradeToPro()
   const router = useRouter()
+  // An organization's workspace has the plan its organization provides.
+  const workspace = useCurrentWorkspace()
   // Send users back to where they hit the limit after they authenticate,
   // instead of dropping them on the home screen.
-  const signInHref = `/signin?redirect_url=${encodeURIComponent(router.asPath)}`
+  const signInHref = `/signin?redirect_url=${postAuthRedirectTarget(router.asPath)}`
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose}>
+    <Modal isOpen={isOpen && !workspace} onClose={onClose}>
       <ModalTitle className="mt-2 text-balance px-8 text-center text-xl font-bold">
-        You&apos;ve used your free requests
+        No more free requests
       </ModalTitle>
 
       <ModalDescription className="mt-2 text-balance px-2 text-center">
@@ -49,7 +53,7 @@ export function SubscribePromptModal({
                 void startUpgrade()
               }}
               disabled={upgradeLoading}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-brand-accent-dark px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-brand-accent-dark/90 disabled:cursor-not-allowed disabled:opacity-60"
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-tinfoil-oak px-4 py-2.5 text-sm font-medium text-brand-dark transition-colors hover:bg-tinfoil-oak-hover disabled:cursor-not-allowed disabled:opacity-60"
             >
               {upgradeLoading ? 'Redirecting…' : 'Subscribe to Premium'}
             </button>
@@ -64,7 +68,7 @@ export function SubscribePromptModal({
             <Link
               href={signInHref}
               onClick={onClose}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-brand-accent-dark px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-brand-accent-dark/90"
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-tinfoil-oak px-4 py-2.5 text-sm font-medium text-brand-dark transition-colors hover:bg-tinfoil-oak-hover"
             >
               Subscribe to Premium
             </Link>

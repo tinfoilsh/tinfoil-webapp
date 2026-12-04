@@ -1,35 +1,17 @@
 import { ImageWithSkeleton } from '@/components/preview/image-with-skeleton'
+import { PrivateImage } from '@/components/ui/private-image'
 import { sanitizeUrl } from '@braintree/sanitize-url'
-import { ChevronLeft, ChevronRight, X } from 'lucide-react'
+import { TfBoxX } from '@tinfoilsh/tinfoil-icons'
+import {
+  TfChevronLeftAnimated,
+  TfChevronRightAnimated,
+} from '@tinfoilsh/tinfoil-icons/animated'
 import { useCallback, useEffect, useState } from 'react'
-import { z } from 'zod'
 import { defineGenUIWidget } from '../types'
+import type { RenderImageArgs } from '../widget-args'
 
-const imageSchema = z.object({
-  url: z.string().describe('Image URL'),
-  alt: z.string().optional().describe('Accessible alt text'),
-  caption: z.string().optional(),
-  link: z.string().optional().describe('Optional destination when clicked'),
-})
-
-const schema = z.object({
-  images: z
-    .array(imageSchema)
-    .min(1)
-    .describe(
-      'One or more images. A single image renders large with an optional caption; multiple images render in a responsive grid.',
-    ),
-  title: z.string().optional(),
-  aspectRatio: z
-    .enum(['square', 'video', 'auto'])
-    .optional()
-    .describe(
-      'Single-image only. Container shape: square (1:1), video (16:9), or auto. Ignored when multiple images are provided.',
-    ),
-})
-
-type ImageWidgetArgs = z.infer<typeof schema>
-type ImageItem = z.infer<typeof imageSchema>
+type ImageWidgetArgs = RenderImageArgs
+type ImageItem = RenderImageArgs['images'][number]
 
 interface LightboxState {
   open: boolean
@@ -101,9 +83,9 @@ function ImageLightbox({
           onClose()
         }}
         aria-label="Close image preview"
-        className="absolute right-4 top-4 inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25"
+        className="absolute right-4 top-4 inline-flex h-10 w-10 items-center justify-center rounded-lg text-white/80 transition-colors hover:bg-white/10 hover:text-white"
       >
-        <X className="h-5 w-5" />
+        <TfBoxX className="h-5 w-5" />
       </button>
 
       {images.length > 1 && (
@@ -117,7 +99,7 @@ function ImageLightbox({
             aria-label="Previous image"
             className="absolute left-4 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25"
           >
-            <ChevronLeft className="h-6 w-6" />
+            <TfChevronLeftAnimated className="h-6 w-6" />
           </button>
           <button
             type="button"
@@ -128,7 +110,7 @@ function ImageLightbox({
             aria-label="Next image"
             className="absolute right-4 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25"
           >
-            <ChevronRight className="h-6 w-6" />
+            <TfChevronRightAnimated className="h-6 w-6" />
           </button>
         </>
       )}
@@ -137,7 +119,7 @@ function ImageLightbox({
         className="flex max-h-full max-w-full flex-col items-center gap-3 px-12 pb-12 pt-12"
         onClick={(event) => event.stopPropagation()}
       >
-        <img
+        <PrivateImage
           src={current.url}
           alt={current.alt ?? ''}
           className="max-h-[80vh] max-w-full rounded-md object-contain"
@@ -329,10 +311,5 @@ function ImageGalleryRoot({ images, title, aspectRatio }: ImageWidgetArgs) {
 
 export const widget = defineGenUIWidget({
   name: 'render_image',
-  description:
-    'Display one or more images. Pass a single item for a large standalone image; pass multiple items to render a responsive grid (galleries, comparisons, multi-visual references).',
-  schema,
-  promptHint:
-    'one or more images — pass a single item for a large standalone image, or multiple items for a responsive grid',
   render: (args: ImageWidgetArgs) => <ImageGalleryRoot {...args} />,
 })

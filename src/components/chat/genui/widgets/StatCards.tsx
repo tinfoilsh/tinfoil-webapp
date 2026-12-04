@@ -1,27 +1,9 @@
 import { Card, CardContent } from '@/components/ui/card'
 import { TrendingDown, TrendingUp } from 'lucide-react'
-import { z } from 'zod'
 import { defineGenUIWidget } from '../types'
-
-const schema = z.object({
-  stats: z
-    .array(
-      z.object({
-        label: z.string(),
-        value: z.union([z.string(), z.number()]),
-        trend: z.enum(['up', 'down']).optional(),
-      }),
-    )
-    .min(1)
-    .describe('Metrics or KPIs to display in a responsive grid'),
-})
 
 export const widget = defineGenUIWidget({
   name: 'render_stat_cards',
-  description:
-    'Display a grid of metrics or KPIs. Use when presenting multiple numeric summaries.',
-  schema,
-  promptHint: 'grid of numeric KPIs or metrics',
   render: ({ stats }) => (
     <div className="my-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
       {stats.map((stat, i) => (

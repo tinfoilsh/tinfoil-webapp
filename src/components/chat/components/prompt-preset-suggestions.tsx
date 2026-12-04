@@ -1,7 +1,6 @@
 import { cn } from '@/components/ui/utils'
-import { Squares2X2Icon } from '@heroicons/react/24/outline'
+import { TfToolsAnimated } from '@tinfoilsh/tinfoil-icons/animated'
 import { usePromptLibrary } from '../hooks/use-prompt-library'
-import { BUILT_IN_PROMPT_PRESETS } from '../prompts/built-in-presets'
 import type { PromptPreset } from '../prompts/types'
 
 const SUGGESTION_COUNT = 3
@@ -17,12 +16,12 @@ export function PromptPresetSuggestions({
   onSetActive,
   onOpenLibrary,
 }: PromptPresetSuggestionsProps) {
-  const { favoritePresets } = usePromptLibrary()
+  const { favoritePresets, builtInPresets } = usePromptLibrary()
   // Lead with the user's pinned favorites, then backfill the remaining slots
   // with default built-ins so the home screen always offers a full set.
   const suggested: PromptPreset[] = [...favoritePresets]
   const pinnedIds = new Set(favoritePresets.map((preset) => preset.id))
-  for (const preset of BUILT_IN_PROMPT_PRESETS) {
+  for (const preset of builtInPresets) {
     if (suggested.length >= SUGGESTION_COUNT) break
     if (!pinnedIds.has(preset.id)) suggested.push(preset)
   }
@@ -43,7 +42,7 @@ export function PromptPresetSuggestions({
             className={cn(
               pillBase,
               isActive
-                ? 'border-brand-accent-dark/40 bg-brand-accent-dark/10 text-brand-accent-dark dark:border-brand-accent-light/40 dark:bg-brand-accent-light/10 dark:text-brand-accent-light'
+                ? 'border-yellow-700 bg-primary text-primary-foreground dark:border-primary'
                 : 'border-border-subtle bg-surface-chat-background text-content-secondary hover:bg-surface-chat hover:text-content-primary',
             )}
           >
@@ -60,7 +59,7 @@ export function PromptPresetSuggestions({
           'border-border-subtle bg-surface-chat-background text-content-secondary hover:bg-surface-chat hover:text-content-primary',
         )}
       >
-        <Squares2X2Icon className="h-3.5 w-3.5" aria-hidden="true" />
+        <TfToolsAnimated className="h-3.5 w-3.5" aria-hidden="true" />
         <span>More</span>
       </button>
     </>
@@ -74,7 +73,7 @@ export function PromptPresetSuggestions({
           onClick={onOpenLibrary}
           className="flex h-10 items-center justify-center gap-1.5 rounded-lg border border-border-subtle bg-surface-chat-background px-4 text-sm text-content-secondary transition-colors hover:bg-surface-chat hover:text-content-primary"
         >
-          <Squares2X2Icon className="h-3.5 w-3.5" aria-hidden="true" />
+          <TfToolsAnimated className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Prompts</span>
         </button>
       </div>

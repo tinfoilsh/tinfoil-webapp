@@ -1,15 +1,12 @@
 'use client'
 
-import { IS_DEV } from '@/config'
 import Head from 'next/head'
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
 
 /**
  * Dev-only index listing the available flow simulator pages.
  *
- * Available at /dev when running `next dev` (or a NEXT_PUBLIC_DEV=true
- * build served from localhost).
+ * Available at /dev when running `next dev`.
  */
 
 const DEV_PAGES = [
@@ -28,16 +25,7 @@ const DEV_PAGES = [
 ]
 
 export default function DevIndexPage() {
-  const [harnessEnabled, setHarnessEnabled] = useState(false)
-
-  useEffect(() => {
-    // Runtime gate is evaluated on the client so static-export builds
-    // and dev servers behave identically (and to avoid SSR hydration
-    // mismatches).
-    setHarnessEnabled(process.env.NODE_ENV === 'development' || IS_DEV)
-  }, [])
-
-  if (!harnessEnabled) {
+  if (process.env.NODE_ENV !== 'development') {
     return (
       <div className="flex min-h-screen items-center justify-center bg-surface-chat-background font-aeonik text-content-primary">
         <p className="text-sm text-content-secondary">
@@ -58,8 +46,7 @@ export default function DevIndexPage() {
           <div>
             <h1 className="text-2xl font-bold">Dev Pages</h1>
             <p className="mt-1 text-sm text-content-secondary">
-              Local-only harnesses for exercising app flows with stubbed
-              callbacks.
+              Local-only pages for exercising app flows with stubbed callbacks.
             </p>
           </div>
 

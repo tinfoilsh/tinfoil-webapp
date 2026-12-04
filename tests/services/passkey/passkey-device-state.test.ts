@@ -18,23 +18,12 @@ vi.mock('@/utils/error-handling', () => ({
   logInfo: vi.fn(),
 }))
 
-vi.mock('@/services/encryption/encryption-service', () => ({
-  encryptionService: {
-    getKey: vi.fn().mockReturnValue('key_test'),
-    getKeyBytesOrThrow: () => new Uint8Array(32),
-  },
-}))
-
-vi.mock('@/services/passkey/legacy-passkey-credentials', () => ({
-  fetchLegacyPasskeyCredentials: vi.fn().mockResolvedValue([]),
-}))
-
 const mockKeyCurrent = vi.fn()
 
-vi.mock('@/services/sync-enclave/sync-api', async () => {
-  const real = await vi.importActual<
-    typeof import('@/services/sync-enclave/sync-api')
-  >('@/services/sync-enclave/sync-api')
+vi.mock('@/services/harness/keys', async () => {
+  const real = await vi.importActual<typeof import('@/services/harness/keys')>(
+    '@/services/harness/keys',
+  )
   return {
     ...real,
     keyCurrent: (...args: unknown[]) => mockKeyCurrent(...args),
@@ -43,6 +32,7 @@ vi.mock('@/services/sync-enclave/sync-api', async () => {
 
 const KEY_ID = 'feedface'.repeat(8).slice(0, 64)
 const LOCAL_CRED = 'this-device-cred'
+const SECURITY_KEY_CRED = 'security-key-cred'
 const OTHER_CRED = 'mac-cred'
 
 function bundle(credentialId: string) {
@@ -70,7 +60,21 @@ describe('getPasskeyDeviceState', () => {
       },
     })
 
-    const state = await getPasskeyDeviceState(LOCAL_CRED)
+    const state = await getPasskeyDeviceState([LOCAL_CRED])
+    expect(state).toBe('this-device')
+  })
+
+  it('returns "this-device" when a security key used here is among the bundles', async () => {
+    mockKeyCurrent.mockResolvedValue({
+      key_id: KEY_ID,
+      etag: '1',
+      bundles: {
+        [SECURITY_KEY_CRED]: bundle(SECURITY_KEY_CRED),
+        [OTHER_CRED]: bundle(OTHER_CRED),
+      },
+    })
+
+    const state = await getPasskeyDeviceState([LOCAL_CRED, SECURITY_KEY_CRED])
     expect(state).toBe('this-device')
   })
 
@@ -81,18 +85,7 @@ describe('getPasskeyDeviceState', () => {
       bundles: { [OTHER_CRED]: bundle(OTHER_CRED) },
     })
 
-    const state = await getPasskeyDeviceState(LOCAL_CRED)
-    expect(state).toBe('other-device-only')
-  })
-
-  it('returns "other-device-only" when the local credential id is unknown but bundles exist', async () => {
-    mockKeyCurrent.mockResolvedValue({
-      key_id: KEY_ID,
-      etag: '1',
-      bundles: { [OTHER_CRED]: bundle(OTHER_CRED) },
-    })
-
-    const state = await getPasskeyDeviceState(null)
+    const state = await getPasskeyDeviceState([LOCAL_CRED])
     expect(state).toBe('other-device-only')
   })
 
@@ -103,13 +96,13 @@ describe('getPasskeyDeviceState', () => {
       bundles: {},
     })
 
-    const state = await getPasskeyDeviceState(LOCAL_CRED)
+    const state = await getPasskeyDeviceState([LOCAL_CRED])
     expect(state).toBe('empty')
   })
 
   it('returns "unknown" when the enclave probe throws', async () => {
     mockKeyCurrent.mockRejectedValue(new Error('boom'))
-    const state = await getPasskeyDeviceState(LOCAL_CRED)
+    const state = await getPasskeyDeviceState([LOCAL_CRED])
     expect(state).toBe('unknown')
   })
 })

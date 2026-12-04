@@ -2,13 +2,11 @@
 
 import {
   LEGACY_ENCRYPTION_KEY,
-  LEGACY_ENCRYPTION_KEY_HISTORY,
   USER_ENCRYPTION_KEY,
   USER_ENCRYPTION_KEY_HISTORY,
 } from '@/constants/storage-keys'
+import { workspaceStorageKey } from '@/services/workspaces'
 import { logInfo } from '@/utils/error-handling'
-
-export type FallbackKeyAddedCallback = () => void
 
 /**
  * Custom event fired whenever the primary chat encryption key changes
@@ -23,6 +21,17 @@ export const ENCRYPTION_KEY_CHANGED_EVENT = 'encryptionKeyChanged'
 // so persisting a wrong-length key here would silently break sync.
 const CEK_BYTE_LENGTH = 32
 
+/**
+ * Thrown by `setKey` for a key that is not a well-formed encryption key,
+ * so callers can tell a malformed key from any other failure to set one.
+ */
+export class InvalidEncryptionKeyError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'InvalidEncryptionKeyError'
+  }
+}
+
 function dispatchEncryptionKeyChanged(): void {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event(ENCRYPTION_KEY_CHANGED_EVENT))
@@ -32,7 +41,6 @@ function dispatchEncryptionKeyChanged(): void {
 export class EncryptionService {
   private currentKeyString: string | null = null
   private fallbackKeyStrings: string[] = []
-  private fallbackKeyAddedCallbacks: Set<FallbackKeyAddedCallback> = new Set()
 
   // Helper to convert bytes to alphanumeric string (a-z, 0-9)
   // Always produces even-length strings (2 characters per byte)
@@ -101,9 +109,9 @@ export class EncryptionService {
   }
 
   private loadKeyHistoryFromStorage(): string[] {
-    const rawHistory =
-      localStorage.getItem(USER_ENCRYPTION_KEY_HISTORY) ??
-      localStorage.getItem(LEGACY_ENCRYPTION_KEY_HISTORY)
+    const rawHistory = localStorage.getItem(
+      workspaceStorageKey(USER_ENCRYPTION_KEY_HISTORY),
+    )
 
     if (!rawHistory) {
       return []
@@ -132,7 +140,10 @@ export class EncryptionService {
   }
 
   private saveKeyHistoryToStorage(history: string[]): void {
-    localStorage.setItem(USER_ENCRYPTION_KEY_HISTORY, JSON.stringify(history))
+    localStorage.setItem(
+      workspaceStorageKey(USER_ENCRYPTION_KEY_HISTORY),
+      JSON.stringify(history),
+    )
   }
 
   // Generate a new encryption key
@@ -155,9 +166,9 @@ export class EncryptionService {
 
   // Initialize with existing key - does NOT generate a new key automatically
   async initialize(): Promise<string | null> {
-    const storedKey =
-      localStorage.getItem(USER_ENCRYPTION_KEY) ??
-      localStorage.getItem(LEGACY_ENCRYPTION_KEY)
+    const storedKey = localStorage.getItem(
+      workspaceStorageKey(USER_ENCRYPTION_KEY),
+    )
     this.fallbackKeyStrings = this.loadKeyHistoryFromStorage()
 
     if (storedKey) {
@@ -174,89 +185,76 @@ export class EncryptionService {
     options: { persist?: boolean } = {},
   ): Promise<void> {
     const { persist = true } = options
+    const previousKey =
+      this.currentKeyString ??
+      localStorage.getItem(workspaceStorageKey(USER_ENCRYPTION_KEY))
+
+    const previousHistory = this.loadKeyHistoryFromStorage()
+
     try {
-      const previousKey =
-        this.currentKeyString ??
-        localStorage.getItem(USER_ENCRYPTION_KEY) ??
-        localStorage.getItem(LEGACY_ENCRYPTION_KEY)
-
-      const previousHistory = this.loadKeyHistoryFromStorage()
-
       this.getKeyBytes(keyString)
-
-      let history = previousHistory.filter(
-        (storedKey) => storedKey !== keyString,
-      )
-
-      if (previousKey && previousKey !== keyString) {
-        history = [
-          previousKey,
-          ...history.filter((storedKey) => storedKey !== previousKey),
-        ]
-      }
-
-      if (persist) {
-        this.persistKeyState(
-          {
-            primaryKey: keyString,
-            history,
-            includeLegacyKey: false,
-          },
-          {
-            previousKey,
-            previousHistory,
-            includeLegacyKey: false,
-          },
-          {
-            failurePrefix: 'Failed to persist encryption key',
-            rollbackAction: 'setKeyRollback',
-          },
-        )
-      }
-
-      this.currentKeyString = keyString
-      this.fallbackKeyStrings = history
-      // Listeners derive from the persisted key (getKey reads
-      // localStorage), so a staged key must not announce a change
-      // yet; persistCurrentKeyState emits once the commit lands.
-      if (persist) {
-        dispatchEncryptionKeyChanged()
-      }
     } catch (error) {
-      if (
-        error instanceof Error &&
-        error.message.startsWith('Failed to persist encryption key')
-      ) {
-        throw error
-      }
-      throw new Error(`Invalid encryption key: ${error}`)
+      throw new InvalidEncryptionKeyError(`Invalid encryption key: ${error}`)
+    }
+
+    let history = previousHistory.filter((storedKey) => storedKey !== keyString)
+
+    if (previousKey && previousKey !== keyString) {
+      history = [
+        previousKey,
+        ...history.filter((storedKey) => storedKey !== previousKey),
+      ]
+    }
+
+    if (persist) {
+      this.persistKeyState(
+        {
+          primaryKey: keyString,
+          history,
+        },
+        {
+          previousKey,
+          previousHistory,
+        },
+        {
+          failurePrefix: 'Failed to persist encryption key',
+          rollbackAction: 'setKeyRollback',
+        },
+      )
+    }
+
+    this.currentKeyString = keyString
+    this.fallbackKeyStrings = history
+    // Listeners derive from the persisted key (getKey reads
+    // localStorage), so a staged key must not announce a change
+    // yet; persistCurrentKeyState emits once the commit lands.
+    if (persist) {
+      dispatchEncryptionKeyChanged()
     }
   }
 
   /**
    * Commit the in-memory key bundle to storage. Pairs with
    * `setKey(key, { persist: false })`: a caller stages the key in
-   * memory, runs an external confirmation (e.g. the sync enclave
+   * memory, runs an external confirmation (e.g. the key registry
    * accepting it), and only then persists it. Until this runs an
    * interrupted activation leaves storage untouched, so it can never
-   * strand a local-only key the enclave would later reject.
+   * strand a local-only key the registry would later reject.
    */
   persistCurrentKeyState(): void {
     if (!this.currentKeyString) return
-    const previousKey =
-      localStorage.getItem(USER_ENCRYPTION_KEY) ??
-      localStorage.getItem(LEGACY_ENCRYPTION_KEY)
+    const previousKey = localStorage.getItem(
+      workspaceStorageKey(USER_ENCRYPTION_KEY),
+    )
     const previousHistory = this.loadKeyHistoryFromStorage()
     this.persistKeyState(
       {
         primaryKey: this.currentKeyString,
         history: this.fallbackKeyStrings,
-        includeLegacyKey: false,
       },
       {
         previousKey,
         previousHistory,
-        includeLegacyKey: false,
       },
       {
         failurePrefix: 'Failed to persist encryption key',
@@ -268,14 +266,10 @@ export class EncryptionService {
 
   // Get current encryption key as alphanumeric string
   getKey(): string | null {
-    return (
-      localStorage.getItem(USER_ENCRYPTION_KEY) ??
-      localStorage.getItem(LEGACY_ENCRYPTION_KEY)
-    )
+    return localStorage.getItem(workspaceStorageKey(USER_ENCRYPTION_KEY))
   }
 
   // Get current encryption key as raw bytes, or null if no key is set.
-  // Used as HKDF input keying material for derived keys (e.g. code execution).
   getCurrentKeyBytes(): Uint8Array | null {
     const keyString = this.getKey()
     if (!keyString) return null
@@ -346,13 +340,14 @@ export class EncryptionService {
     const { persist = true } = options
     this.currentKeyString = null
     this.fallbackKeyStrings = []
-    this.fallbackKeyAddedCallbacks.clear()
     if (persist) {
       try {
-        localStorage.removeItem(USER_ENCRYPTION_KEY)
-        localStorage.removeItem(USER_ENCRYPTION_KEY_HISTORY)
-        localStorage.removeItem(LEGACY_ENCRYPTION_KEY)
-        localStorage.removeItem(LEGACY_ENCRYPTION_KEY_HISTORY)
+        localStorage.removeItem(workspaceStorageKey(USER_ENCRYPTION_KEY))
+        localStorage.removeItem(
+          workspaceStorageKey(USER_ENCRYPTION_KEY_HISTORY),
+        )
+        // Earlier clients also kept a copy of the key under its old name.
+        localStorage.removeItem(workspaceStorageKey(LEGACY_ENCRYPTION_KEY))
       } catch (error) {
         logInfo('Failed to remove encryption keys from storage', {
           component: 'EncryptionService',
@@ -364,73 +359,6 @@ export class EncryptionService {
       }
     }
     dispatchEncryptionKeyChanged()
-  }
-
-  /**
-   * Add a decryption key to the fallback list without changing the primary key.
-   *
-   * This allows users to add old keys that can be used to decrypt historical
-   * chats without overwriting the current encryption key.
-   *
-   * @param keyString The key to add (must start with "key_" prefix)
-   * @throws Error if the key format is invalid
-   */
-  addDecryptionKey(keyString: string): void {
-    // Validate key format (throws if invalid)
-    this.getKeyBytes(keyString)
-
-    // Don't add if it's the current key
-    if (keyString === this.currentKeyString) {
-      logInfo('Key is already the primary encryption key', {
-        component: 'EncryptionService',
-        action: 'addDecryptionKey',
-      })
-      return
-    }
-
-    // Don't add duplicates
-    if (this.fallbackKeyStrings.includes(keyString)) {
-      logInfo('Key is already in fallback list', {
-        component: 'EncryptionService',
-        action: 'addDecryptionKey',
-      })
-      return
-    }
-
-    // Add to fallback list
-    this.fallbackKeyStrings.push(keyString)
-    this.saveKeyHistoryToStorage(this.fallbackKeyStrings)
-
-    logInfo('Added decryption key to fallback list', {
-      component: 'EncryptionService',
-      action: 'addDecryptionKey',
-      metadata: {
-        fallbackKeyCount: this.fallbackKeyStrings.length,
-      },
-    })
-
-    // Notify listeners that a new fallback key was added
-    // This allows triggering retry of failed decryptions
-    this.notifyFallbackKeyAdded()
-  }
-
-  /**
-   * Get the count of fallback decryption keys available.
-   */
-  getFallbackKeyCount(): number {
-    return this.fallbackKeyStrings.length
-  }
-
-  /**
-   * Drop every alternative (history) key from memory and from the
-   * persisted key-history bucket. Used by the Layer C cleanup once
-   * the legacy-blob migration loop reports `fullyMigrated`. Safe to
-   * call when there are no fallbacks — clears the localStorage
-   * entries without disturbing the primary CEK.
-   */
-  clearFallbackKeys(): void {
-    this.fallbackKeyStrings = []
-    this.saveKeyHistoryToStorage([])
   }
 
   /**
@@ -469,7 +397,6 @@ export class EncryptionService {
 
     if (addedNew) {
       this.saveKeyHistoryToStorage(this.fallbackKeyStrings)
-      this.notifyFallbackKeyAdded()
     }
   }
 
@@ -485,8 +412,7 @@ export class EncryptionService {
     this.getKeyBytes(primary)
     const previousKey =
       this.currentKeyString ??
-      localStorage.getItem(USER_ENCRYPTION_KEY) ??
-      localStorage.getItem(LEGACY_ENCRYPTION_KEY)
+      localStorage.getItem(workspaceStorageKey(USER_ENCRYPTION_KEY))
     const previousHistory = this.loadKeyHistoryFromStorage()
 
     const validAlternatives = Array.from(
@@ -507,12 +433,10 @@ export class EncryptionService {
       {
         primaryKey: primary,
         history: validAlternatives,
-        includeLegacyKey: true,
       },
       {
         previousKey,
         previousHistory,
-        includeLegacyKey: true,
       },
       {
         failurePrefix: 'Failed to persist encryption key bundle',
@@ -525,46 +449,14 @@ export class EncryptionService {
     dispatchEncryptionKeyChanged()
   }
 
-  /**
-   * Register a callback to be called when a fallback key is added.
-   * Returns an unsubscribe function.
-   */
-  onFallbackKeyAdded(callback: FallbackKeyAddedCallback): () => void {
-    this.fallbackKeyAddedCallbacks.add(callback)
-    return () => {
-      this.fallbackKeyAddedCallbacks.delete(callback)
-    }
-  }
-
-  /**
-   * Notify all registered callbacks that a fallback key was added.
-   */
-  private notifyFallbackKeyAdded(): void {
-    for (const callback of this.fallbackKeyAddedCallbacks) {
-      try {
-        callback()
-      } catch (error) {
-        logInfo('Fallback key callback error', {
-          component: 'EncryptionService',
-          action: 'notifyFallbackKeyAdded',
-          metadata: {
-            error: error instanceof Error ? error.message : String(error),
-          },
-        })
-      }
-    }
-  }
-
   private persistKeyState(
     nextState: {
       primaryKey: string
       history: string[]
-      includeLegacyKey: boolean
     },
     previousState: {
       previousKey: string | null
       previousHistory: string[]
-      includeLegacyKey: boolean
     },
     options: {
       failurePrefix: string
@@ -572,26 +464,20 @@ export class EncryptionService {
     },
   ): void {
     try {
-      localStorage.setItem(USER_ENCRYPTION_KEY, nextState.primaryKey)
-      if (nextState.includeLegacyKey) {
-        localStorage.setItem(LEGACY_ENCRYPTION_KEY, nextState.primaryKey)
-      }
+      localStorage.setItem(
+        workspaceStorageKey(USER_ENCRYPTION_KEY),
+        nextState.primaryKey,
+      )
       this.saveKeyHistoryToStorage(nextState.history)
     } catch (persistError) {
       try {
         if (previousState.previousKey) {
-          localStorage.setItem(USER_ENCRYPTION_KEY, previousState.previousKey)
-          if (previousState.includeLegacyKey) {
-            localStorage.setItem(
-              LEGACY_ENCRYPTION_KEY,
-              previousState.previousKey,
-            )
-          }
+          localStorage.setItem(
+            workspaceStorageKey(USER_ENCRYPTION_KEY),
+            previousState.previousKey,
+          )
         } else {
-          localStorage.removeItem(USER_ENCRYPTION_KEY)
-          if (previousState.includeLegacyKey) {
-            localStorage.removeItem(LEGACY_ENCRYPTION_KEY)
-          }
+          localStorage.removeItem(workspaceStorageKey(USER_ENCRYPTION_KEY))
         }
         this.saveKeyHistoryToStorage(previousState.previousHistory)
       } catch (rollbackError) {

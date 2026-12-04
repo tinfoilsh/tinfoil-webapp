@@ -1,42 +1,26 @@
 /**
  * Passkey Key Storage — enclave-backed.
  *
- * The legacy implementation talked to `/api/passkey-credentials/` and
- * persisted a JSONB array of credentials directly. After Phase 2 the
- * enclave is the source of truth: passkey bundles live under
- * `user_key_bundles` rows scoped to a single `user_keys.key_id`. We
- * preserve this module's public exports verbatim so the
- * `usePasskeyBackup` hook and recovery flows keep importing the same
- * names, but the internals route through the enclave's
+ * The enclave is the source of truth: passkey bundles live under
+ * `user_key_bundles` rows scoped to a single `user_keys.key_id`.
+ * Storage and recovery operations route through the enclave's
  * `key-current` / `register-key` / `add-bundle` / `remove-bundle`
  * wire.
  *
- * `KeyBundle.alternatives` is preserved end-to-end. The enclave treats
- * the bundle ciphertext as an opaque blob, so any legacy decryption
- * history the caller hands in survives unchanged. Alternatives are
- * dropped from the local model only after the client-side migration
- * loop has re-sealed every legacy row under the current primary CEK.
+ * Enclave bundles use the raw wrapped-CEK wire shape shared with iOS.
  *
- * The encrypt/decrypt primitives (`encryptKeyBundle`,
- * `decryptKeyBundle`) are pure client-side AES-256-GCM. Optimistic
- * concurrency is enforced by the enclave: register-key uses
- * `if_match='*'` for first-time writes and returns
- * EXISTING_DATA_UNDER_OTHER_KEY when a key already exists;
+ * Optimistic concurrency is enforced by the enclave: register-key uses
+ * `if_match='*'` for first-time writes and the harness returns
+ * KEY_MISMATCH when a key already exists;
  * add-bundle is idempotent per credential_id. The legacy
  * `sync_version` / `bundle_version` counters are synthesized from the
  * enclave's `bundle_version` so callers that read them keep working.
  */
 
-import { base64ToUint8Array, uint8ArrayToBase64 } from '@/utils/binary-codec'
+import { base64ToUint8Array } from '@/utils/binary-codec'
 import { logError, logInfo } from '@/utils/error-handling'
-import { requirePrimaryKeyB64 } from '../cloud/cek-encoding'
-import type { CloudKeyAuthorizationMode } from '../cloud/cloud-key-authorization'
+import type { PRFResult, WrappedKey } from '@tinfoilsh/passkey-kit'
 import { encryptionService } from '../encryption/encryption-service'
-import {
-  deriveKeyIdHex,
-  unwrapCekFromBundle,
-  wrapCekForCredential,
-} from '../sync-enclave/key-bundle'
 import {
   bytesToBase64,
   addBundle as enclaveAddBundle,
@@ -45,24 +29,37 @@ import {
   removeBundle as enclaveRemoveBundle,
   hexToB64,
   newIdempotencyKey,
-} from '../sync-enclave/sync-api'
-import { SyncEnclaveError } from '../sync-enclave/sync-enclave-client'
-import { IF_MATCH_SENTINELS, WIRE_CODES } from '../sync-enclave/wire-contract'
-import { fetchLegacyPasskeyCredentials } from './legacy-passkey-credentials'
+} from '../harness/keys'
+import { HarnessError } from '../harness/sse'
+import { requirePrimaryKeyB64 } from '../keys/cek-encoding'
+import type { CloudKeyAuthorizationMode } from '../keys/cloud-key-authorization'
+import { deriveTinfoilKeyIdHex } from '../keys/tinfoil-key-id'
+import { HARNESS_KEY_CODES, IF_MATCH_SENTINELS } from '../keys/wire-contract'
+import {
+  evaluateTinfoilCredential,
+  passkeyKeyManager,
+  tinfoilWrappedKeyFromEnclaveBundle,
+} from './kit'
 
 const AES_GCM_IV_BYTES = 12
+
+/** AES-GCM ciphertext bytes for one wrapped 32-byte key and its 16-byte tag. */
+export const TINFOIL_RAW_WRAPPED_KEY_CIPHERTEXT_BYTES = 48
 
 export interface KeyBundle {
   primary: string
   /**
-   * Decryption-only history retained for legacy v0/v1 rows. New
-   * bundles persist whatever the caller hands in (the enclave is a
-   * blob store at the bundle layer). Removed in Layer C of the
-   * sync-enclave refactor once the client-side migration loop has
-   * re-sealed every legacy row under `primary`.
+   * Decryption-only history retained for legacy v0/v1 rows. Registered
+   * bundles wrap only the current primary CEK; authorizing the key sends
+   * these to keysMigrateAll, which reseals the rows older keys sealed.
    */
   alternatives: string[]
   authorizationMode?: CloudKeyAuthorizationMode
+}
+
+export interface TinfoilWrappedKeyBundle {
+  primary: WrappedKey
+  alternatives: WrappedKey[]
 }
 
 export interface PasskeyCredentialEntry {
@@ -70,21 +67,9 @@ export interface PasskeyCredentialEntry {
   encrypted_keys: string
   iv: string
   created_at: string
-  version: number
   sync_version: number
   bundle_version?: number
-  /**
-   * Set on entries that came from the legacy
-   * `/api/passkey-credentials/` JSONB rather than the enclave's
-   * `user_key_bundles` table. Used by the recovery flow to know
-   * whether the unwrapped CEK needs to be promoted into a real
-   * `user_keys` row after unlock. Not persisted; populated only on
-   * the in-memory list returned by `loadPasskeyCredentials`.
-   */
-  source?: 'enclave' | 'legacy'
 }
-
-const CURRENT_CREDENTIAL_VERSION = 1
 
 export type PasskeyCredentialState = 'exists' | 'empty' | 'unknown'
 
@@ -100,16 +85,10 @@ export type PasskeyCredentialState = 'exists' | 'empty' | 'unknown'
  *  - `unknown`: enclave was unreachable; caller should leave state alone.
  */
 export type PasskeyDeviceState =
-  | 'this-device'
-  | 'other-device-only'
-  | 'empty'
-  | 'unknown'
+  'this-device' | 'other-device-only' | 'empty' | 'unknown'
 
 export interface StoreEncryptedKeysOptions {
-  expectedSyncVersion?: number | null
   knownBundleVersion?: number | null
-  incrementBundleVersion?: boolean
-  enforceRemoteBundleVersion?: boolean
 }
 
 export class PasskeyCredentialConflictError extends Error {
@@ -132,50 +111,60 @@ export class PasskeyCredentialConflictError extends Error {
 
 // --- Crypto primitives -----------------------------------------------------
 
-export async function encryptKeyBundle(
-  kek: CryptoKey,
-  keys: KeyBundle,
-): Promise<{ iv: string; data: string }> {
-  const iv = crypto.getRandomValues(new Uint8Array(AES_GCM_IV_BYTES))
-  const plaintext = new TextEncoder().encode(JSON.stringify(keys))
-  const ciphertext = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv },
-    kek,
-    plaintext,
-  )
+function validateKeyBundle(keys: KeyBundle): {
+  primary: Uint8Array
+  alternatives: Uint8Array[]
+} {
+  const primary = encryptionService.getAlternativeKeyBytes(keys.primary)
+  if (!primary) throw new Error('Passkey primary key is invalid')
+  const seen = new Set([keys.primary])
+  const alternatives = keys.alternatives.map((alternative) => {
+    if (seen.has(alternative)) {
+      throw new Error('Passkey key bundle contains duplicate alternatives')
+    }
+    seen.add(alternative)
+    const bytes = encryptionService.getAlternativeKeyBytes(alternative)
+    if (!bytes) throw new Error('Passkey alternative key is invalid')
+    return bytes
+  })
+  return { primary, alternatives }
+}
+
+export function tinfoilWrappedKeyBundleToEnclave(
+  wrappedKeys: TinfoilWrappedKeyBundle,
+): {
+  credentialId: string
+  kekIvHex: string
+  encryptedKeysHex: string
+} {
   return {
-    iv: uint8ArrayToBase64(iv),
-    data: uint8ArrayToBase64(new Uint8Array(ciphertext)),
+    credentialId: wrappedKeys.primary.credentialId,
+    kekIvHex: wrappedKeys.primary.kekIvHex,
+    encryptedKeysHex: wrappedKeys.primary.wrappedKeyHex,
   }
 }
 
-export async function decryptKeyBundle(
-  kek: CryptoKey,
-  encrypted: { iv: string; data: string },
-): Promise<KeyBundle> {
-  const iv = base64ToUint8Array(encrypted.iv)
-  const ciphertext = base64ToUint8Array(encrypted.data)
-  const plaintext = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: iv as BufferSource },
-    kek,
-    ciphertext as BufferSource,
-  )
-  const json = new TextDecoder().decode(plaintext)
-  const parsed = JSON.parse(json) as Partial<KeyBundle>
-  if (
-    typeof parsed.primary !== 'string' ||
-    !Array.isArray(parsed.alternatives) ||
-    (parsed.authorizationMode !== undefined &&
-      parsed.authorizationMode !== 'validated' &&
-      parsed.authorizationMode !== 'explicit_start_fresh')
-  ) {
-    throw new Error('Invalid key bundle structure')
+export async function wrapTinfoilKeyBundle(
+  primary: WrappedKey,
+  keys: KeyBundle,
+  prfResult?: PRFResult,
+): Promise<TinfoilWrappedKeyBundle | null> {
+  const keyBytes = validateKeyBundle(keys)
+  const alternatives: WrappedKey[] = []
+  for (const alternative of keyBytes.alternatives) {
+    const wrappedKey = prfResult
+      ? await passkeyKeyManager.wrapKeyWithPRFResult({
+          keyMaterial: alternative,
+          credentialId: primary.credentialId,
+          prfResult,
+        })
+      : await passkeyKeyManager.rewrapKeyFromCache({ key: alternative })
+    if (!wrappedKey || wrappedKey.credentialId !== primary.credentialId) {
+      return null
+    }
+    alternatives.push(wrappedKey)
   }
-  return {
-    primary: parsed.primary,
-    alternatives: parsed.alternatives,
-    authorizationMode: parsed.authorizationMode,
-  }
+  return { primary, alternatives }
 }
 
 // --- Wire reshape ----------------------------------------------------------
@@ -189,17 +178,14 @@ function reshapeBundleToEntry(bundle: {
 }): PasskeyCredentialEntry {
   const bundleVersion = bundle.bundle_version ?? 1
   // The enclave wire carries kek_iv / encrypted_keys as hex
-  // (matching BundleBody), but PasskeyCredentialEntry is the legacy
-  // base64-flavoured shape that decryptKeyBundle / use-passkey-backup
-  // consume. Convert at this boundary so the entry contract stays
-  // uniform with the values coming back from
-  // fetchLegacyPasskeyCredentials.
+  // (matching BundleBody), but PasskeyCredentialEntry is the
+  // base64-flavoured shape that use-passkey-backup consumes. Convert
+  // at this boundary.
   return {
     id: bundle.credential_id,
     iv: hexToB64(bundle.kek_iv),
     encrypted_keys: hexToB64(bundle.encrypted_keys),
     created_at: bundle.created_at ?? new Date(0).toISOString(),
-    version: CURRENT_CREDENTIAL_VERSION,
     sync_version: bundleVersion,
     bundle_version: bundleVersion,
   }
@@ -207,89 +193,14 @@ function reshapeBundleToEntry(bundle: {
 
 // --- Public API ------------------------------------------------------------
 
-export async function loadPasskeyCredentials(): Promise<
-  PasskeyCredentialEntry[]
-> {
-  try {
-    const resp = await enclaveKeyCurrent()
-    if (resp.key_id) {
-      const entries = Object.values(resp.bundles).map((bundle) => ({
-        ...reshapeBundleToEntry(bundle),
-        source: 'enclave' as const,
-      }))
-      if (entries.length > 0) return entries
-      // A registered key with zero bundles is an orphan: the enclave's
-      // migrate-all bootstrap stamps a current key before any passkey
-      // bundle is written, so a key_id can exist with no way to unlock
-      // it. Fall back to the legacy passkey so the user can still
-      // recover instead of being forced into manual key entry.
-      return await loadLegacyFallback()
-    }
-    return await loadLegacyFallback()
-  } catch (err) {
-    if (err instanceof SyncEnclaveError && err.status === 404) {
-      return loadLegacyFallback()
-    }
-    throw err
-  }
-}
-
-async function loadLegacyFallback(): Promise<PasskeyCredentialEntry[]> {
-  const legacy = await fetchLegacyPasskeyCredentials()
-  if (legacy.length === 0) return []
-  logInfo('falling back to legacy passkey credentials for recovery', {
-    component: 'PasskeyKeyStorage',
-    action: 'loadLegacyFallback',
-    metadata: { count: legacy.length },
-  })
-  return legacy.map((entry) => ({ ...entry, source: 'legacy' as const }))
-}
-
-/**
- * Candidate set for the recovery wizard. Unlike loadPasskeyCredentials
- * — which prefers enclave bundles and hides legacy credentials once any
- * bundle exists — this returns the UNION of the enclave bundles and the
- * user's legacy credentials (deduped by id, enclave winning conflicts).
- * That lets a device whose own pre-enclave passkey predates the v2 key
- * registry still be offered for recovery after another platform has
- * registered the key, so it can unlock the shared CEK and enroll itself.
- */
-export async function loadRecoveryCandidates(): Promise<
-  PasskeyCredentialEntry[]
-> {
-  let enclaveEntries: PasskeyCredentialEntry[] = []
-  try {
-    const resp = await enclaveKeyCurrent()
-    if (resp.key_id) {
-      enclaveEntries = Object.values(resp.bundles).map((bundle) => ({
-        ...reshapeBundleToEntry(bundle),
-        source: 'enclave' as const,
-      }))
-    }
-  } catch (err) {
-    if (!(err instanceof SyncEnclaveError) || err.status !== 404) throw err
-  }
-  const legacyEntries = await loadLegacyFallback()
-  const byId = new Map<string, PasskeyCredentialEntry>()
-  for (const entry of legacyEntries) byId.set(entry.id, entry)
-  for (const entry of enclaveEntries) byId.set(entry.id, entry)
-  return [...byId.values()]
-}
-
-/**
- * Legacy bulk-replace. The enclave wire doesn't expose a put-all
- * endpoint — bundles are added/removed individually — so this helper
- * is now a no-op kept only for source compatibility. Callers must
- * use `storeEncryptedKeys` and `deletePasskeyCredential`.
- */
-export async function savePasskeyCredentials(
-  _entries: PasskeyCredentialEntry[],
-): Promise<boolean> {
-  logInfo('savePasskeyCredentials is a no-op under the enclave wire', {
-    component: 'PasskeyKeyStorage',
-    action: 'savePasskeyCredentials',
-  })
-  return true
+export async function loadPasskeyCredentials(
+  options: {
+    signal?: AbortSignal
+  } = {},
+): Promise<PasskeyCredentialEntry[]> {
+  const resp = await enclaveKeyCurrent(options.signal)
+  if (!resp.key_id) return []
+  return Object.values(resp.bundles).map(reshapeBundleToEntry)
 }
 
 export async function deletePasskeyCredential(
@@ -297,14 +208,7 @@ export async function deletePasskeyCredential(
 ): Promise<boolean> {
   try {
     const resp = await enclaveKeyCurrent()
-    if (!resp.key_id || !resp.bundles[credentialId]) {
-      // No enclave bundle to remove. If the credential only exists in
-      // the read-only legacy table the client cannot delete it, so
-      // report failure instead of a false success that would leave the
-      // passkey able to unlock the user's data.
-      const legacy = await fetchLegacyPasskeyCredentials()
-      return !legacy.some((entry) => entry.id === credentialId)
-    }
+    if (!resp.key_id || !resp.bundles[credentialId]) return true
     await enclaveRemoveBundle({
       keyId: resp.key_id,
       keyB64: requirePrimaryKeyB64(),
@@ -317,15 +221,6 @@ export async function deletePasskeyCredential(
       component: 'PasskeyKeyStorage',
       action: 'deletePasskeyCredential',
     })
-    return false
-  }
-}
-
-export async function hasPasskeyCredentials(): Promise<boolean> {
-  try {
-    const entries = await loadPasskeyCredentials()
-    return entries.length > 0
-  } catch {
     return false
   }
 }
@@ -347,18 +242,16 @@ export async function getPasskeyCredentialState(): Promise<PasskeyCredentialStat
  * own bundle?". A user with an Apple passkey on a Mac and Windows
  * Hello on a PC should see "active" on each device and a
  * "set up passkey on this device" prompt when signing in on a new
- * machine.
+ * machine. A security key or phone counts on every browser it has
+ * unlocked, since the user carries it with them.
  */
 export async function getPasskeyDeviceState(
-  localCredentialId: string | null,
+  thisDeviceCredentialIds: string[],
 ): Promise<PasskeyDeviceState> {
   try {
     const entries = await loadPasskeyCredentials()
     if (entries.length === 0) return 'empty'
-    if (
-      localCredentialId &&
-      entries.some((entry) => entry.id === localCredentialId)
-    ) {
+    if (entries.some((entry) => thisDeviceCredentialIds.includes(entry.id))) {
       return 'this-device'
     }
     return 'other-device-only'
@@ -368,8 +261,8 @@ export async function getPasskeyDeviceState(
 }
 
 /**
- * Wrap the user's KeyBundle under a passkey-derived KEK and ship the
- * bundle to the enclave. Behavior mirrors the legacy contract the
+ * Persist the user's passkey-wrapped primary CEK in the enclave.
+ * Behavior mirrors the legacy contract the
  * hook expects:
  *
  *  - No remote key yet → register-key with initial_bundle.
@@ -379,32 +272,21 @@ export async function getPasskeyDeviceState(
  *    PasskeyCredentialConflictError so the hook routes the user to
  *    the recovery wizard instead of clobbering.
  *
- * The version-counter knobs in `StoreEncryptedKeysOptions` are
- * accepted for source compat; the enclave owns concurrency so there
- * is no client-side rev loop. The returned counters mirror what the
- * enclave reports for the freshly written bundle.
+ * The enclave owns concurrency so there is no client-side rev loop.
+ * The returned counters mirror what the enclave reports for the
+ * freshly written bundle.
  */
 export async function storeEncryptedKeys(
-  credentialId: string,
-  kek: CryptoKey,
+  wrappedKeys: TinfoilWrappedKeyBundle,
   keys: KeyBundle,
   options: StoreEncryptedKeysOptions = {},
 ): Promise<{ syncVersion: number; bundleVersion: number } | null> {
   try {
+    const credentialId = wrappedKeys.primary.credentialId
+    const primaryBytes = validateKeyBundle(keys).primary
+    const enclaveBundle = tinfoilWrappedKeyBundleToEnclave(wrappedKeys)
+    const localKeyId = await deriveTinfoilKeyIdHex(primaryBytes)
     const current = await enclaveKeyCurrent()
-    const primaryBytes = encryptionService.getAlternativeKeyBytes(keys.primary)
-    if (!primaryBytes) {
-      throw new Error('passkey-key-storage: primary key is not decodable')
-    }
-    const localKeyId = await deriveKeyIdHex(primaryBytes)
-    // Bundle the raw CEK bytes — same wire shape iOS and every other
-    // v2 client uses. The legacy `{primary, alternatives, ...}` JSON
-    // envelope is no longer written by anyone.
-    const wrapped = await wrapCekForCredential({
-      credentialId,
-      kek,
-      cek: primaryBytes,
-    })
 
     if (!current.key_id) {
       try {
@@ -427,14 +309,14 @@ export async function storeEncryptedKeys(
           idempotencyKey: newIdempotencyKey(),
           initialBundle: {
             credentialId,
-            kekIvHex: wrapped.kekIvHex,
-            encryptedKeysHex: wrapped.wrappedKeyHex,
+            kekIvHex: enclaveBundle.kekIvHex,
+            encryptedKeysHex: enclaveBundle.encryptedKeysHex,
           },
         })
       } catch (err) {
         if (
-          err instanceof SyncEnclaveError &&
-          err.code === WIRE_CODES.ExistingDataUnderOtherKey
+          err instanceof HarnessError &&
+          err.code === HARNESS_KEY_CODES.KeyMismatch
         ) {
           throw new PasskeyCredentialConflictError(
             'Remote key already exists under a different CEK; recover first.',
@@ -468,8 +350,8 @@ export async function storeEncryptedKeys(
           idempotencyKey: newIdempotencyKey(),
           initialBundle: {
             credentialId,
-            kekIvHex: wrapped.kekIvHex,
-            encryptedKeysHex: wrapped.wrappedKeyHex,
+            kekIvHex: enclaveBundle.kekIvHex,
+            encryptedKeysHex: enclaveBundle.encryptedKeysHex,
           },
         })
         const created = await enclaveKeyCurrent()
@@ -495,8 +377,8 @@ export async function storeEncryptedKeys(
       keyId: current.key_id,
       keyB64: bytesToBase64(primaryBytes),
       credentialId,
-      kekIvHex: wrapped.kekIvHex,
-      encryptedKeysHex: wrapped.wrappedKeyHex,
+      kekIvHex: enclaveBundle.kekIvHex,
+      encryptedKeysHex: enclaveBundle.encryptedKeysHex,
       idempotencyKey: newIdempotencyKey(),
     })
 
@@ -522,139 +404,137 @@ export async function storeEncryptedKeys(
   }
 }
 
-export async function retrieveEncryptedKeys(
-  credentialId: string,
-  kek: CryptoKey,
-): Promise<KeyBundle | null> {
+export interface RecoveredPasskeyKeyBundle {
+  keyBundle: KeyBundle
+  credentialId: string
+  syncVersion: number | null
+  bundleVersion: number
+  prfResult?: PRFResult
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
+    '',
+  )
+}
+
+type RecoveryCandidate = {
+  entry: PasskeyCredentialEntry
+  wrappedKey: WrappedKey
+}
+
+function parseRecoveryCandidate(
+  entry: PasskeyCredentialEntry,
+): RecoveryCandidate | null {
   try {
-    const lookup = await tryRetrieveFromEnclave(credentialId, kek)
-    if (lookup.bundle) return lookup.bundle
-    if (!lookup.currentKeyId) {
-      // No registered key at all — safe to revive any legacy bundle for
-      // this credential, since there is no current key_id to mismatch.
-      return await tryRetrieveFromLegacy(credentialId, kek)
+    const iv = base64ToUint8Array(entry.iv)
+    const encrypted = base64ToUint8Array(entry.encrypted_keys)
+    if (iv.length !== AES_GCM_IV_BYTES) return null
+
+    if (encrypted.length === TINFOIL_RAW_WRAPPED_KEY_CIPHERTEXT_BYTES) {
+      return {
+        entry,
+        wrappedKey: tinfoilWrappedKeyFromEnclaveBundle({
+          credentialId: entry.id,
+          kekIvHex: bytesToHex(iv),
+          wrappedKeyHex: bytesToHex(encrypted),
+        }),
+      }
     }
-    // A key is registered (even an orphan key with no bundles of its
-    // own). Revive the legacy bundle only when it wraps the SAME current
-    // CEK — i.e. a v1 user with the same passkey on another platform that
-    // hasn't been enrolled yet. A legacy bundle deriving a different
-    // key_id is a rotated-away CEK (e.g. left behind by a start_fresh)
-    // and must never be adopted as primary.
-    return await tryRetrieveFromLegacyIfCurrent(
-      credentialId,
-      kek,
-      lookup.currentKeyId,
-    )
-  } catch (err) {
-    logError('Failed to retrieve encrypted keys', err, {
-      component: 'PasskeyKeyStorage',
-      action: 'retrieveEncryptedKeys',
-    })
+    return null
+  } catch {
     return null
   }
 }
 
-interface EnclaveBundleLookup {
-  bundle: KeyBundle | null
-  currentKeyId: string | null
-}
-
-async function tryRetrieveFromEnclave(
-  credentialId: string,
-  kek: CryptoKey,
-): Promise<EnclaveBundleLookup> {
-  try {
-    const resp = await enclaveKeyCurrent()
-    if (!resp.key_id) {
-      return { bundle: null, currentKeyId: null }
-    }
-    const bundle = resp.bundles[credentialId]
-    if (!bundle) {
-      // This credential has no enclave bundle under the current key
-      // (including the orphan-key case where the key has no bundles at
-      // all). The caller verifies any legacy bundle still wraps the
-      // current key_id before reviving it, so a rotated-away CEK is
-      // never adopted.
-      return {
-        bundle: null,
-        currentKeyId: resp.key_id,
-      }
-    }
-    // Try the v2 raw-CEK shape first — what iOS and the modern
-    // webapp flow write. If that succeeds we synthesize the legacy
-    // {primary, alternatives:[]} envelope the hook still consumes.
-    try {
-      const cekBytes = await unwrapCekFromBundle(kek, {
-        kekIvHex: bundle.kek_iv,
-        wrappedKeyHex: bundle.encrypted_keys,
-      } as Parameters<typeof unwrapCekFromBundle>[1])
-      return {
-        bundle: {
-          primary: encryptionService.encodeKeyFromBytes(cekBytes),
-          alternatives: [],
-        },
-        currentKeyId: resp.key_id,
-      }
-    } catch {
-      // Pre-v2 webapp wrapped a JSON envelope. Keep the legacy decode
-      // as a fallback so users who registered on the old wire still
-      // unlock without re-enrolling.
-      const decrypted = await decryptKeyBundle(kek, {
-        iv: hexToB64(bundle.kek_iv),
-        data: hexToB64(bundle.encrypted_keys),
-      })
-      return {
-        bundle: decrypted,
-        currentKeyId: resp.key_id,
-      }
-    }
-  } catch (err) {
-    if (err instanceof SyncEnclaveError && err.status === 404) {
-      return { bundle: null, currentKeyId: null }
-    }
-    throw err
-  }
-}
-
-async function tryRetrieveFromLegacy(
-  credentialId: string,
-  kek: CryptoKey,
-): Promise<KeyBundle | null> {
-  const legacy = await fetchLegacyPasskeyCredentials()
-  const entry = legacy.find((e) => e.id === credentialId)
-  if (!entry) return null
-  return await decryptKeyBundle(kek, {
-    iv: entry.iv,
-    data: entry.encrypted_keys,
+async function recoverGenericCandidateFromManagerCache(
+  candidates: RecoveryCandidate[],
+): Promise<{
+  candidate: RecoveryCandidate
+  keyBundle: KeyBundle
+} | null> {
+  const recovered = await passkeyKeyManager.recoverKeyFromCache({
+    wrappedKeys: candidates.map((candidate) => candidate.wrappedKey),
   })
+  if (!recovered) return null
+  const candidate = candidates.find(
+    (item) => item.entry.id === recovered.credentialId,
+  )
+  if (!candidate) return null
+  return {
+    candidate,
+    keyBundle: {
+      primary: encryptionService.encodeKeyFromBytes(recovered.key),
+      alternatives: [],
+    },
+  }
 }
 
-/**
- * Revive a legacy bundle for a credential that has no enclave bundle,
- * but only when the CEK it unwraps matches the enclave's current
- * key_id. This is the multi-platform case: a v1 user with the same
- * passkey on another device, where the legacy bundle wraps the very
- * CEK already registered. A mismatch means the legacy bundle is a
- * rotated-away key and must not be adopted.
- */
-async function tryRetrieveFromLegacyIfCurrent(
-  credentialId: string,
-  kek: CryptoKey,
-  currentKeyId: string | null,
-): Promise<KeyBundle | null> {
-  if (!currentKeyId) return null
-  const bundle = await tryRetrieveFromLegacy(credentialId, kek)
-  if (!bundle) return null
-  const primaryBytes = encryptionService.getAlternativeKeyBytes(bundle.primary)
-  if (!primaryBytes) return null
-  const legacyKeyId = await deriveKeyIdHex(primaryBytes)
-  if (legacyKeyId !== currentKeyId) {
-    logInfo('skipping legacy passkey bundle for a rotated-away key', {
-      component: 'PasskeyKeyStorage',
-      action: 'retrieveEncryptedKeys',
-      metadata: { credentialId, legacyKeyId, currentKeyId },
-    })
-    return null
+export async function recoverPasskeyKeyBundle(
+  entries: PasskeyCredentialEntry[],
+  options: { cachedOnly?: boolean } = {},
+): Promise<RecoveredPasskeyKeyBundle | null> {
+  if (entries.length === 0) return null
+  const candidates = entries
+    .map(parseRecoveryCandidate)
+    .filter((candidate): candidate is RecoveryCandidate => candidate !== null)
+  if (candidates.length === 0) return null
+
+  if (options.cachedOnly) {
+    const generic = await recoverGenericCandidateFromManagerCache(candidates)
+    if (!generic) return null
+    return {
+      keyBundle: generic.keyBundle,
+      credentialId: generic.candidate.entry.id,
+      syncVersion: generic.candidate.entry.sync_version ?? null,
+      bundleVersion: generic.candidate.entry.bundle_version ?? 0,
+    }
   }
-  return bundle
+
+  const evaluated = await evaluateTinfoilCredential(
+    candidates.map((candidate) => candidate.entry.id),
+  )
+  if (!evaluated) return null
+  const credentialId = evaluated.credentialId
+  const prfResult = evaluated.prfResult
+  const candidate = candidates.find((item) => item.entry.id === credentialId)
+  if (!candidate) return null
+
+  let keyBundle: KeyBundle | null
+  try {
+    const key = await passkeyKeyManager.unwrapKeyWithPRFResult({
+      wrappedKey: candidate.wrappedKey,
+      prfResult,
+    })
+    keyBundle = {
+      primary: encryptionService.encodeKeyFromBytes(key),
+      alternatives: [],
+    }
+  } catch {
+    keyBundle = null
+  }
+  if (!keyBundle) return null
+  return {
+    keyBundle,
+    credentialId,
+    syncVersion: candidate.entry.sync_version ?? null,
+    bundleVersion: candidate.entry.bundle_version ?? 0,
+    prfResult,
+  }
+}
+
+export async function addWrappedKeyForCurrentKey(input: {
+  wrappedKeys: TinfoilWrappedKeyBundle
+  cek: Uint8Array
+  keyIdHex: string
+}): Promise<void> {
+  const envelope = tinfoilWrappedKeyBundleToEnclave(input.wrappedKeys)
+  await enclaveAddBundle({
+    keyId: input.keyIdHex,
+    keyB64: bytesToBase64(input.cek),
+    credentialId: envelope.credentialId,
+    kekIvHex: envelope.kekIvHex,
+    encryptedKeysHex: envelope.encryptedKeysHex,
+    idempotencyKey: newIdempotencyKey(),
+  })
 }
