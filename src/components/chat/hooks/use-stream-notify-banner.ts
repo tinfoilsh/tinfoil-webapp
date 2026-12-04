@@ -38,8 +38,10 @@ interface UseStreamNotifyBannerReturn {
  * chat input. The offer appears once a signed-in account's reply has
  * streamed for NOTIFY_BANNER_DELAY_MS, and clicking Notify registers this
  * browser for a push and asks the chat service to send one when the reply's
- * run ends. A temporary chat has no address a notification could open, so
- * it is not offered one.
+ * run ends. Only a chat the chat service stores is offered one: a temporary
+ * chat has no address a notification could open, and the chat service keeps
+ * a finished reply of a chat on this device for only half an hour for the
+ * device to collect, so a notification opened later would find no reply.
  *
  * Everything the banner shows belongs to one run: it goes when the run ends
  * or the view moves to another chat, and the next run is offered anew.
@@ -56,7 +58,9 @@ export function useStreamNotifyBanner({
 
   const userId = api.userId
   const runKey =
-    run && !chat.isTemporary ? `${run.threadId}:${run.runId}` : null
+    run && !chat.isTemporary && !chat.isLocalOnly
+      ? `${run.threadId}:${run.runId}`
+      : null
   const answer = runKey ? answers.get(runKey) : undefined
   const offerable =
     !!userId && pushNotificationsAvailable() && !pushPermissionDenied()
@@ -93,10 +97,7 @@ export function useStreamNotifyBanner({
     const outcome = notifyWhenReplyReady({
       userId,
       session: api.lifetime.signal,
-      path: getChatPath(threadId, {
-        isLocalOnly: chat.isLocalOnly,
-        projectId: chat.projectId,
-      }),
+      path: getChatPath(threadId, { projectId: chat.projectId }),
       notify: (tag) => notify(threadId, runId, tag),
     })
     answerRun(runKey, 'enabling')

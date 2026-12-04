@@ -55,7 +55,6 @@ resetChatStoresAroundEachTest()
 
 const DEVICES_URL = `${API_BASE_URL}/api/notifications/devices`
 const TAG_PATTERN = /^[A-Za-z0-9_-]{16,64}$/
-const RECORD_VERSION = 1
 const DELAY = CONSTANTS.NOTIFY_BANNER_DELAY_MS
 
 interface ChatOptions {
@@ -108,9 +107,7 @@ function scriptRuns() {
         type: 'RUN_FINISHED',
         threadId,
         runId,
-        metadata: input.local
-          ? { thread: { ...thread, recordVersion: RECORD_VERSION } }
-          : {},
+        metadata: {},
       },
     }
   })
@@ -279,6 +276,19 @@ describe('the offer to be notified of a reply', () => {
     expect(stateOf(result)).toBe('hidden')
   })
 
+  // The chat service keeps a finished reply of a chat on this device for
+  // only half an hour, so a notification opened later would find none.
+  it('is never made in a chat kept on this device', async () => {
+    installPushBrowser()
+    const { result, ask } = await openChat({ local: true })
+    expect(result.current.thread.chat.isLocalOnly).toBe(true)
+
+    await ask()
+    pass(DELAY * 2)
+
+    expect(stateOf(result)).toBe('hidden')
+  })
+
   it('stays dismissed for its run, and is made again for the next', async () => {
     installPushBrowser()
     const { result, ask, finish } = await openChat()
@@ -325,12 +335,11 @@ describe('the offer to be notified of a reply', () => {
 
 describe('accepting the offer', () => {
   it.each([
-    ['a chat the chat service stores', {}, { key: KEY }],
-    ['a chat in a project', { projectId: 'project-1' }, { key: KEY }],
-    ['a chat kept on this device', { local: true }, {}],
+    ['a chat the chat service stores', {}],
+    ['a chat in a project', { projectId: 'project-1' }],
   ] as const)(
     'asks about the run of %s and records the chat’s own address under the tag',
-    async (_name, chat, key) => {
+    async (_name, chat) => {
       const browser = installPushBrowser()
       const requests = controlplane()
       const { result, ask } = await openChat(chat)
@@ -364,13 +373,12 @@ describe('accepting the offer', () => {
       const [{ tag }] = notifyRequests()
       expect(tag).toMatch(TAG_PATTERN)
       expect(notifyRequests()).toStrictEqual([
-        { ...key, threadId, runId: run.runId, tag },
+        { key: KEY, threadId, runId: run.runId, tag },
       ])
       expect(await storedReplyTags()).toEqual([
         {
           tag,
           path: getChatPath(threadId, {
-            isLocalOnly: 'local' in chat,
             projectId: 'projectId' in chat ? chat.projectId : undefined,
           }),
           expiresAt: expect.any(Number),
