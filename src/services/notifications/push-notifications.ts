@@ -243,10 +243,11 @@ export async function unregisterPushDevice(
     })
     registered = null
   } catch (error) {
-    logError('Failed to unregister this browser for notifications', error, {
-      component: 'push-notifications',
-      action: 'unregisterPushDevice',
-    })
+    if (!session.aborted)
+      logError('Failed to unregister this browser for notifications', error, {
+        component: 'push-notifications',
+        action: 'unregisterPushDevice',
+      })
   }
 }
 
