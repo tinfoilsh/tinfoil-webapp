@@ -1,5 +1,5 @@
 /**
- * Service worker for stream-completion push notifications.
+ * Service worker for reply notifications.
  *
  * FCM delivers data-only messages, so this worker renders notifications
  * itself via the standard Web Push `push` event instead of importing the
@@ -7,93 +7,121 @@
  * FCM's getToken(), which binds the push subscription here.
  *
  * Payload data shape (set by the controlplane):
- *   { type: 'stream-finished', chatId, title, body, success }
+ *   { type: 'reply-ready', status, tag, title, body }
+ *
+ * The tag is an opaque value the page chose. Which chat it stands for is
+ * kept on this device by src/services/notifications/reply-tags.ts, whose
+ * database, store and record fields are named here as they are there.
  */
 
-/**
- * Validates the chat identifier used to build the deep-link path. The
- * security boundary is the URL shape, not the ID format: the allowed
- * charset admits exactly one path segment (optionally under `local/` for
- * local-only chats), so a forged payload cannot traverse (`../`), add query
- * strings or fragments, or steer navigation outside `/chat/`. Chat ID
- * formats vary across app versions and imports, so the exact shape is
- * deliberately not enforced here; an unknown ID lands on the harmless
- * "chat not found" view.
- */
-function sanitizedChatId(raw) {
-  if (typeof raw !== 'string') return null
-  const match = /^(local\/)?[0-9A-Za-z_-]{1,64}$/.exec(raw)
-  return match ? raw : null
+const REPLY_READY = 'reply-ready'
+const TAG_PATTERN = /^[A-Za-z0-9_-]{16,64}$/
+const REPLY_TAGS_DB = 'tinfoil-reply-notifications'
+const TAGS_STORE = 'tags'
+const HOME_PATH = '/'
+const FALLBACK_TITLE = 'Your reply is ready'
+const FALLBACK_FAILED_TITLE = 'Your reply could not be finished'
+const FALLBACK_BODY = 'Open Tinfoil Chat to see it.'
+
+function validTag(tag) {
+  return typeof tag === 'string' && TAG_PATTERN.test(tag) ? tag : null
 }
 
-/** True when a focused window is already showing the chat. */
-async function chatIsVisible(chatId) {
+function text(value, fallback) {
+  return typeof value === 'string' && value ? value : fallback
+}
+
+/**
+ * The in-app path the page recorded for a tag, or null when this browser
+ * holds none: the tag came from another profile, expired, or was cleared
+ * when its account signed out. The database is only read, never created, so
+ * the page still gets to create its store.
+ */
+function recordedPath(tag) {
+  return new Promise((resolve) => {
+    const request = indexedDB.open(REPLY_TAGS_DB)
+    request.onupgradeneeded = () => request.transaction.abort()
+    request.onerror = () => resolve(null)
+    request.onsuccess = () => {
+      const db = request.result
+      const done = (path) => {
+        db.close()
+        resolve(path)
+      }
+      if (!db.objectStoreNames.contains(TAGS_STORE)) return done(null)
+      const read = db.transaction(TAGS_STORE).objectStore(TAGS_STORE).get(tag)
+      read.onerror = () => done(null)
+      read.onsuccess = () => {
+        const record = read.result
+        const current =
+          record &&
+          typeof record.path === 'string' &&
+          record.path.startsWith('/') &&
+          !record.path.startsWith('//') &&
+          record.expiresAt > Date.now()
+        done(current ? record.path : null)
+      }
+    }
+  })
+}
+
+async function focusOrOpen(path) {
   const windows = await self.clients.matchAll({
     type: 'window',
     includeUncontrolled: true,
   })
-  return windows.some((client) => {
-    if (client.visibilityState !== 'visible' || !client.focused) return false
-    return new URL(client.url).pathname.endsWith(`/chat/${chatId}`)
-  })
+  const existing = windows.find(
+    (client) => new URL(client.url).pathname === path,
+  )
+  if (existing) {
+    await existing.focus()
+    return
+  }
+  await self.clients.openWindow(path)
 }
 
 self.addEventListener('push', (event) => {
-  if (!event.data) return
-
-  let payload
+  let data
   try {
-    payload = event.data.json()
+    data = event.data?.json()?.data
   } catch {
     return
   }
-  const data = payload?.data
-  if (data?.type !== 'stream-finished') return
-  const chatId = sanitizedChatId(data.chatId)
-  if (!chatId) return
+  // Browsers count a push that shows nothing as silent: Safari revokes the
+  // subscription and Chrome shows a notice of its own. So every reply-ready
+  // push shows a notification, also while its chat is on screen, and only a
+  // type this worker does not know is ignored.
+  if (data?.type !== REPLY_READY) return
 
+  const tag = validTag(data.tag)
   event.waitUntil(
-    (async () => {
-      // The user is already looking at this chat: the finished response is
-      // on screen, so an OS notification would only be noise.
-      if (await chatIsVisible(chatId)) return
-
-      await self.registration.showNotification(
-        data.title || 'Your response is ready',
-        {
-          body: data.body || '',
-          icon: '/android-chrome-192x192.png',
-          badge: '/favicon-32x32.png',
-          tag: `stream-finished-${chatId}`,
-          data: { chatId },
-        },
-      )
-    })(),
+    self.registration.showNotification(
+      text(
+        data.title,
+        data.status === 'failed' ? FALLBACK_FAILED_TITLE : FALLBACK_TITLE,
+      ),
+      {
+        body: text(data.body, FALLBACK_BODY),
+        icon: '/android-chrome-192x192.png',
+        badge: '/favicon-32x32.png',
+        tag: tag ? `${REPLY_READY}-${tag}` : REPLY_READY,
+        data: { tag },
+      },
+    ),
   )
 })
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
-  // Re-validated even though showNotification only stores sanitized IDs:
+  // Re-validated even though showNotification only stores valid tags:
   // notification data survives SW updates, so don't trust old payloads.
-  const chatId = sanitizedChatId(event.notification.data?.chatId)
-  if (!chatId) return
-
-  const chatPath = `/chat/${chatId}`
+  const tag = validTag(event.notification.data?.tag)
   event.waitUntil(
     (async () => {
-      const windows = await self.clients.matchAll({
-        type: 'window',
-        includeUncontrolled: true,
-      })
-      const existing = windows.find((client) =>
-        new URL(client.url).pathname.endsWith(chatPath),
-      )
-      if (existing) {
-        await existing.focus()
-        return
-      }
-      await self.clients.openWindow(chatPath)
+      // The destination is only ever a path this browser recorded itself,
+      // never one built from the push.
+      const path = tag ? await recordedPath(tag) : null
+      await focusOrOpen(path ?? HOME_PATH)
     })(),
   )
 })
