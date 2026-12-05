@@ -449,7 +449,7 @@ export function ChatListItem({
             />
             <button
               type="submit"
-              className="ml-auto flex-shrink-0 rounded p-1 text-link transition-colors hover:bg-brand-accent-light/10"
+              className="ml-auto flex-shrink-0 rounded p-1 text-link transition-colors hover:bg-primary/10"
               title="Save"
               aria-label="Save chat title"
             >

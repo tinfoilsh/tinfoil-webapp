@@ -2738,7 +2738,6 @@ export function ChatInterface({
               <RateLimitBanner
                 rateLimit={rateLimit}
                 onCheckAgain={checkQuota}
-                isDarkMode={isDarkMode}
                 className="hidden md:flex"
               />
             )}
@@ -2762,7 +2761,6 @@ export function ChatInterface({
                     <RateLimitBanner
                       rateLimit={rateLimit}
                       onCheckAgain={checkQuota}
-                      isDarkMode={isDarkMode}
                       className="w-auto px-0"
                     />
                   ) : undefined
@@ -3003,7 +3001,6 @@ export function ChatInterface({
                         <RateLimitBanner
                           rateLimit={rateLimit}
                           onCheckAgain={checkQuota}
-                          isDarkMode={isDarkMode}
                           className="mb-2 flex @3xl/conversation:hidden"
                           pillClassName="rounded-full border"
                         />
