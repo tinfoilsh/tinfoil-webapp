@@ -587,6 +587,7 @@ export function ChatPanel({
               hasMessages ? INPUT_MIN_HEIGHT : WELCOME_INPUT_MIN_HEIGHT
             }
             hasMessages={hasMessages}
+            stacked
             onPaste={(event) => {
               const images = [...event.clipboardData.files].filter(({ type }) =>
                 type.startsWith(IMAGE_TYPE_PREFIX),

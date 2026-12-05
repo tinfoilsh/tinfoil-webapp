@@ -111,6 +111,9 @@ export type ComposerProps = {
   // with the controls flanking the textarea; before it the composer keeps the
   // taller two-row layout.
   hasMessages?: boolean
+  // Keeps the two-row layout during a conversation too, for surfaces too
+  // narrow to give the textarea a row shared with the controls.
+  stacked?: boolean
   enterToNewline?: boolean
   // Edits the draft as a list on a key press, and says whether it did.
   onListKeyDown?: (e: KeyboardEvent<HTMLTextAreaElement>) => boolean
@@ -155,6 +158,7 @@ export function Composer({
   onFocus,
   inputMinHeight,
   hasMessages,
+  stacked = false,
   enterToNewline = false,
   onListKeyDown,
   onPaste,
@@ -389,7 +393,7 @@ export function Composer({
     }
   }, [])
 
-  const isCompact = Boolean(hasMessages)
+  const isCompact = Boolean(hasMessages) && !stacked
   const hasSubmittableContent = Boolean(input.trim()) || hasAttachedContent
   const showStopAction = busy && !hasSubmittableContent
   const hasFooterControls = Boolean(footerUsage || modelSelectorButton)
