@@ -29,6 +29,9 @@ try {
     } else {
       document.documentElement.classList.remove('dark')
     }
+    // The browser paints its canvas before the theme stylesheet is available.
+    var colorScheme = document.querySelector('meta[name="color-scheme"]')
+    if (colorScheme) colorScheme.content = theme
   })()
 } catch (_) {}
 
