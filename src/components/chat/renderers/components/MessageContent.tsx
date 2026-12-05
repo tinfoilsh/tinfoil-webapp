@@ -4,6 +4,7 @@ import {
   sanitizeUnsupportedMathBlocks,
 } from '@/utils/latex-processing'
 import { preprocessMarkdown } from '@/utils/markdown-preprocessing'
+import { rehypeStreamFade } from '@tinfoil/chat-ui/stream-fade'
 import { memo, useMemo } from 'react'
 import type { Components } from 'react-markdown'
 import { GeneratingTable } from './GeneratingTable'
@@ -57,7 +58,14 @@ export const MessageContent = memo(function MessageContent({
   citationUrlTitles,
   components = markdownComponents,
 }: MessageContentProps) {
-  const { remarkPlugins, rehypePlugins } = useMathPlugins()
+  const { remarkPlugins, rehypePlugins: mathRehypePlugins } = useMathPlugins()
+  const rehypePlugins = useMemo(
+    () =>
+      isStreaming
+        ? [...mathRehypePlugins, rehypeStreamFade]
+        : mathRehypePlugins,
+    [isStreaming, mathRehypePlugins],
+  )
   const sanitizedContent = useMemo(() => {
     const preprocessed = preprocessMarkdown(content)
     const processedContent = processLatexTags(preprocessed)

@@ -18,6 +18,7 @@ import {
 } from '@/services/harness/view-model'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi, type Mock } from 'vitest'
+import { replyText } from './reply-text'
 
 const model = {
   id: 'current-model',
@@ -84,14 +85,14 @@ describe('DefaultMessageRenderer streaming completion', () => {
     const tableScrollLeft = 120
     table.scrollLeft = tableScrollLeft
     const paragraph = screen.getByText(
-      'The response continues after the table.',
+      replyText('The response continues after the table.'),
     )
 
     rerender(view(false))
 
-    expect(screen.getByText('The response continues after the table.')).toBe(
-      paragraph,
-    )
+    expect(
+      screen.getByText(replyText('The response continues after the table.')),
+    ).toBe(paragraph)
     expect(
       screen.getByRole('group', {
         name: 'Table, scroll horizontally to see more',

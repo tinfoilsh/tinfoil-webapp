@@ -29,6 +29,7 @@ import {
 } from '../../services/harness/thread-fixture'
 import { refuseFetch } from './chat-interface-fixture'
 import { chatPage, errorHandling } from './chat-page-mocks'
+import { replyText } from './reply-text'
 
 const page = vi.hoisted(() => ({ toast: vi.fn() }))
 
@@ -259,7 +260,7 @@ it('lists a new stored chat before the server responds and updates it in place',
       delta: 'Here it is.',
     },
   )
-  await screen.findByText('Here it is.')
+  await screen.findByText(replyText('Here it is.'))
   const untitled = await row('Untitled')
   expect(untitled).toBe(pending)
   expect(untitled).toHaveAttribute('href', `/chat/${threadId}`)

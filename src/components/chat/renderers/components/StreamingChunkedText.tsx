@@ -420,23 +420,9 @@ export const StreamingChunkedText = memo(function StreamingChunkedText({
     [content, isStreaming],
   )
 
-  // If only one chunk and no code blocks or tables, render directly for efficiency
-  if (
-    chunks.length === 1 &&
-    !content.includes('```') &&
-    !content.includes('|')
-  ) {
-    return (
-      <MessageContent
-        content={content}
-        isDarkMode={isDarkMode}
-        isUser={isUser}
-        isStreaming={isStreaming}
-        citationUrlTitles={citationUrlTitles}
-      />
-    )
-  }
-
+  // A text of one chunk renders as the first of many does, so its words keep
+  // their elements when a code block or table splits it and do not fade in
+  // again.
   // Render chunks separately for interactivity
   return (
     <>
