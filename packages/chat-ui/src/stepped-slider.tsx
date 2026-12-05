@@ -52,7 +52,7 @@ export function SteppedSlider<T extends string>({
       <SliderPrimitive.Track className="relative h-full w-full grow overflow-hidden rounded-full bg-content-muted/20">
         <SliderPrimitive.Range
           className={cn(
-            'absolute h-full rounded-full bg-tinfoil-oak',
+            'absolute h-full rounded-full bg-primary',
             index === lastIndex && 'stepped-slider-max-fill',
           )}
           style={{
@@ -68,7 +68,7 @@ export function SteppedSlider<T extends string>({
               key={step.id}
               className={cn(
                 'h-1 w-1 shrink-0 rounded-full',
-                i <= index ? 'bg-brand-dark/70' : 'bg-content-muted/40',
+                i <= index ? 'bg-primary-foreground/70' : 'bg-content-muted/40',
               )}
             />
           ))}

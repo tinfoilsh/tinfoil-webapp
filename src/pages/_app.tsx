@@ -1,4 +1,5 @@
 import { AuthCleanupHandler } from '@/components/auth-cleanup-handler'
+import { useAccentSync } from '@/components/chat/hooks/use-accent'
 import { useChatFontSync } from '@/components/chat/hooks/use-chat-font'
 import { useChatTextSizeSync } from '@/components/chat/hooks/use-chat-text-size'
 import { SignoutProgressOverlay } from '@/components/signout-progress-overlay'
@@ -223,6 +224,7 @@ const Toaster = dynamic(
 export default function App({ Component, pageProps, router }: AppProps) {
   useChatFontSync()
   useChatTextSizeSync()
+  useAccentSync()
   // Pages that never use the chat service, including the not-found page an
   // unknown path shows. The dev pages stay off it so their stubbed flows
   // cannot change the account's session.

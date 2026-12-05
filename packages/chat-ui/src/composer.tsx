@@ -72,7 +72,7 @@ export function SendButton({
       id="send-button"
       type="button"
       className={cn(
-        'group flex h-10 w-10 items-center justify-center rounded-site-control bg-tinfoil-oak text-brand-dark transition-colors hover:bg-tinfoil-oak-hover disabled:opacity-50 md:h-8 md:w-8',
+        'group flex h-10 w-10 items-center justify-center rounded-site-control bg-primary text-primary-foreground transition-colors hover:bg-primary-hover disabled:opacity-50 md:h-8 md:w-8',
         className,
       )}
       style={{ WebkitTapHighlightColor: 'transparent' }}

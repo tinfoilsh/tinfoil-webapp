@@ -76,6 +76,8 @@ import {
 import { useAuth, useUser } from '@clerk/react'
 import { Dialog } from '@headlessui/react'
 import { ArrowUpTrayIcon } from '@heroicons/react/24/outline'
+import { DEFAULT_ACCENT, normalizeAccent } from '@tinfoil/chat-ui/accent'
+import { AccentPicker } from '@tinfoil/chat-ui/accent-picker'
 import { ToggleSwitch } from '@tinfoil/chat-ui/toggle-switch'
 import {
   TfBoxCheckmark,
@@ -943,6 +945,13 @@ export function SettingsModal({
     'system',
   )
   const chatFont = normalizeChatFont(chatFontSetting)
+
+  const [accentSetting, setAccent] = useProfileSetting<string>(
+    'accent',
+    DEFAULT_ACCENT,
+  )
+  const accent = normalizeAccent(accentSetting)
+  const accentLabelId = useId()
 
   // The conversation's text size is kept on this device, not in the profile.
   const chatTextSize = useChatTextSize()
@@ -2080,7 +2089,7 @@ ${encryptionKey.replace('key_', '')}
                     type="button"
                     onClick={handleSavePersonalization}
                     disabled={profileLocked}
-                    className="rounded-lg bg-tinfoil-oak px-3 py-1 text-sm font-medium text-brand-dark transition-colors hover:bg-tinfoil-oak-hover disabled:cursor-not-allowed disabled:opacity-50"
+                    className="rounded-lg bg-primary px-3 py-1 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     Save
                   </button>
@@ -2110,7 +2119,7 @@ ${encryptionKey.replace('key_', '')}
                 className={cn(
                   'flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors',
                   activeTab === item.id
-                    ? 'bg-primary text-primary-foreground'
+                    ? 'bg-primary text-primary-foreground ring-1 ring-inset ring-highlight hover:bg-primary-hover'
                     : 'text-content-secondary hover:bg-surface-chat/50',
                 )}
               >
@@ -2122,7 +2131,7 @@ ${encryptionKey.replace('key_', '')}
                 {item.label}
                 {item.id === 'cloud-sync' && keyLocked && (
                   <span
-                    className="h-2 w-2 shrink-0 rounded-full bg-orange-500"
+                    className="h-2 w-2 shrink-0 rounded-full bg-highlight"
                     title="Cloud sync needs attention"
                     aria-hidden="true"
                   />
@@ -2151,7 +2160,7 @@ ${encryptionKey.replace('key_', '')}
                 className={cn(
                   'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
                   activeTab === item.id
-                    ? 'bg-primary text-primary-foreground'
+                    ? 'bg-primary text-primary-foreground ring-1 ring-inset ring-highlight hover:bg-primary-hover'
                     : 'text-content-secondary hover:bg-surface-chat/50',
                 )}
               >
@@ -2163,7 +2172,7 @@ ${encryptionKey.replace('key_', '')}
                 {item.label}
                 {item.id === 'cloud-sync' && keyLocked && (
                   <span
-                    className="h-2 w-2 shrink-0 rounded-full bg-orange-500"
+                    className="h-2 w-2 shrink-0 rounded-full bg-highlight"
                     title="Cloud sync needs attention"
                     aria-hidden="true"
                   />
@@ -2187,7 +2196,7 @@ ${encryptionKey.replace('key_', '')}
                   <button
                     onClick={handleSavePersonalization}
                     disabled={profileLocked}
-                    className="rounded-lg bg-tinfoil-oak px-4 py-1.5 text-sm font-medium text-brand-dark transition-colors hover:bg-tinfoil-oak-hover disabled:cursor-not-allowed disabled:opacity-50"
+                    className="rounded-lg bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     Save
                   </button>
@@ -2207,7 +2216,7 @@ ${encryptionKey.replace('key_', '')}
           <div className="relative flex-1 overflow-y-auto p-6">
             <TextureGrid />
             {profileLocked && (
-              <p className="relative z-10 mb-6 rounded-lg border border-orange-500/30 bg-orange-500/10 p-4 font-aeonik-fono text-xs text-content-secondary">
+              <p className="relative z-10 mb-6 rounded-lg border border-highlight/30 bg-primary/10 p-4 font-aeonik-fono text-xs text-content-secondary">
                 Unlock your encryption key in Cloud Sync to change these
                 settings.
               </p>
@@ -2262,7 +2271,7 @@ ${encryptionKey.replace('key_', '')}
                             className={cn(
                               'flex flex-col items-center gap-1 rounded-lg border p-3 transition-all',
                               themeMode === theme.id
-                                ? 'border-yellow-700 bg-primary/20 dark:border-primary'
+                                ? 'border-highlight bg-primary/20'
                                 : 'border-border-subtle hover:border-border-strong',
                             )}
                           >
@@ -2276,6 +2285,30 @@ ${encryptionKey.replace('key_', '')}
                           </button>
                         ))}
                       </div>
+                    </div>
+                    <div
+                      className={cn(
+                        'rounded-lg border border-border-subtle p-4',
+                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                      )}
+                    >
+                      <div className="mb-3">
+                        <div
+                          id={accentLabelId}
+                          className="font-aeonik text-sm font-medium text-content-primary"
+                        >
+                          Accent color
+                        </div>
+                        <div className="font-aeonik-fono text-xs text-content-muted">
+                          Choose the color of buttons, selections and highlights
+                        </div>
+                      </div>
+                      <AccentPicker
+                        name={accentLabelId}
+                        aria-labelledby={accentLabelId}
+                        value={accent}
+                        onChange={setAccent}
+                      />
                     </div>
                     <div
                       className={cn(
@@ -2396,7 +2429,7 @@ ${encryptionKey.replace('key_', '')}
                             className={cn(
                               'flex flex-col items-center gap-1 rounded-lg border p-2 transition-all',
                               chatFont === font.id
-                                ? 'border-yellow-700 bg-primary/20 dark:border-primary'
+                                ? 'border-highlight bg-primary/20'
                                 : 'border-border-subtle hover:border-border-strong',
                             )}
                           >
@@ -2445,7 +2478,7 @@ ${encryptionKey.replace('key_', '')}
                               'flex h-12 cursor-pointer items-center justify-center rounded-lg border text-content-primary transition-all has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
                               size.sampleClass,
                               chatTextSize === size.id
-                                ? 'border-yellow-700 bg-primary/20 dark:border-primary'
+                                ? 'border-highlight bg-primary/20'
                                 : 'border-border-subtle hover:border-border-strong',
                             )}
                           >
@@ -2492,7 +2525,7 @@ ${encryptionKey.replace('key_', '')}
                             className={cn(
                               'cursor-pointer rounded-lg border px-2 py-1.5 text-center text-xs text-content-primary transition-all has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
                               readAloudSpeed === speed
-                                ? 'border-yellow-700 bg-primary/20 dark:border-primary'
+                                ? 'border-highlight bg-primary/20'
                                 : 'border-border-subtle hover:border-border-strong',
                             )}
                           >
@@ -3569,8 +3602,8 @@ ${encryptionKey.replace('key_', '')}
                             />
                           </div>
                           {localChatsEnabled && (
-                            <div className="rounded-md border border-orange-500/30 bg-orange-500/10 px-3 py-2">
-                              <p className="text-xs font-medium text-orange-500">
+                            <div className="rounded-md border border-highlight/30 bg-primary/10 px-3 py-2">
+                              <p className="text-xs font-medium text-highlight">
                                 Local chats will be permanently erased when you
                                 sign out. Treat local chats as temporary.
                               </p>
@@ -4238,7 +4271,7 @@ ${encryptionKey.replace('key_', '')}
                               }}
                               disabled={upgradeLoading}
                               className={cn(
-                                'mt-4 w-full rounded-md bg-tinfoil-oak px-4 py-3 text-sm font-medium text-brand-dark transition-all hover:bg-tinfoil-oak-hover',
+                                'mt-4 w-full rounded-md bg-primary px-4 py-3 text-sm font-medium text-primary-foreground transition-all hover:bg-primary-hover',
                                 upgradeLoading &&
                                   'cursor-not-allowed opacity-70',
                               )}
@@ -4354,7 +4387,7 @@ ${encryptionKey.replace('key_', '')}
                         </p>
                         <Link
                           href="/signin"
-                          className="mt-4 flex w-full items-center justify-center gap-2 rounded-md bg-tinfoil-oak px-4 py-2.5 text-sm font-medium text-brand-dark transition-all hover:bg-tinfoil-oak-hover"
+                          className="mt-4 flex w-full items-center justify-center gap-2 rounded-md bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-all hover:bg-primary-hover"
                         >
                           <TfSignIn className="h-4 w-4" aria-hidden="true" />
                           Sign in or sign up
@@ -4425,7 +4458,7 @@ ${encryptionKey.replace('key_', '')}
                     ? 'All local data will be cleared. You can recover your cloud chats by signing back in.'
                     : 'All local data will be cleared. You will need your encryption key to recover your cloud chats.'}
               </p>
-              <p className="font-medium text-orange-500">
+              <p className="font-medium text-highlight">
                 Your local chats will be deleted forever.
               </p>
             </div>

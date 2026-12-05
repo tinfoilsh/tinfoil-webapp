@@ -50,6 +50,20 @@ try {
 
 try {
   ;(function () {
+    var accent = localStorage.getItem('tinfoil-settings-accent')
+    if (
+      accent === 'oak' ||
+      accent === 'teal' ||
+      accent === 'twilight' ||
+      accent === 'neutral'
+    ) {
+      document.documentElement.setAttribute('data-accent', accent)
+    }
+  })()
+} catch (_) {}
+
+try {
+  ;(function () {
     var size = localStorage.getItem('tinfoil-settings-chat-text-size')
     if (
       size === 'small' ||

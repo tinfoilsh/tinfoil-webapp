@@ -11,7 +11,7 @@ import { ChatPanel } from '../../panel/chat-panel'
 import { Logo } from '../../ui/logo'
 import { SignInSetup } from '../../ui/sign-in-setup'
 import '../../ui/styles'
-import { useDarkMode } from '../../ui/theme'
+import { useAccent, useDarkMode } from '../../ui/theme'
 import { useWebSession } from '../../ui/web-session'
 import { sessionToken } from '../../web-session'
 
@@ -78,6 +78,7 @@ function SignedInApp({ isDarkMode }: { isDarkMode: boolean }) {
 
 function App() {
   const isDarkMode = useDarkMode()
+  useAccent()
   if (!CLERK_PUBLISHABLE_KEY || !CLERK_FRONTEND_API)
     return (
       <Notice isDarkMode={isDarkMode}>

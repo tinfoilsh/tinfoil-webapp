@@ -47,7 +47,6 @@ describe('RateLimitBanner', () => {
     render(
       <RateLimitBanner
         rateLimit={{ kind: 'free_daily', maxRequests: 10, remaining: 1 }}
-        isDarkMode={false}
       />,
     )
     const status = screen.getByRole('status')
@@ -65,7 +64,6 @@ describe('RateLimitBanner', () => {
           kind: 'free_daily',
         }}
         onCheckAgain={vi.fn()}
-        isDarkMode={false}
       />,
     )
     const status = screen.getByRole('status')
@@ -94,7 +92,6 @@ describe('RateLimitBanner', () => {
             resetsAt,
             kind: 'hourly',
           }}
-          isDarkMode={false}
         />,
       )
       expect(screen.getByRole('status')).toHaveTextContent(text)
@@ -117,7 +114,6 @@ describe('hourly limit recheck', () => {
     return shouldShowRateLimitBanner(rateLimit) ? (
       <RateLimitBanner
         rateLimit={rateLimit}
-        isDarkMode={false}
         onCheckAgain={() => harnessAPI().refresh()}
       />
     ) : null

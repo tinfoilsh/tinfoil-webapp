@@ -61,9 +61,9 @@ info:
       written, reads one without a version as an older client kept it, and
       refuses any other with RECORD_UNSUPPORTED. It knows versions 1 and 2;
       version 2 adds compaction markers to chats and is otherwise version 1.
-      A version 2 profile row may also hold readAloudSpeed, which a harness
-      that does not name it keeps, as it keeps any profile member it does not
-      name; the next version names it. A version 2 chat's reply may also hold
+      A version 2 profile row may also hold readAloudSpeed and accent, which a
+      harness that does not name them keeps, as it keeps any profile member it
+      does not name; the next version names them. A version 2 chat's reply may also hold
       research, which a harness that does not name it leaves out when it
       writes the chat back, reading the reply with its steps; the next
       version names it. A version 2 chat's attachment may also hold
@@ -801,6 +801,7 @@ paths:
                   properties:
                     themeMode: {type: string, enum: [light, dark, system]}
                     chatFont: {type: string, enum: [system, serif, mono, dyslexic, hyperlegible, book, code]}
+                    accent: {type: string, enum: [blue, oak, teal, twilight, neutral]}
                     language: {type: string}
                     nickname: {type: string}
                     profession: {type: string}
@@ -3060,6 +3061,11 @@ components:
           anyOf:
             - {type: string, enum: [system, serif, mono, dyslexic, hyperlegible, book, code]}
             - {type: string}
+        accent:
+          description: The color of the clients' actions, selections and highlights. A client applies its own default for a value it does not know, and keeps the value.
+          anyOf:
+            - {type: string, enum: [blue, oak, teal, twilight, neutral]}
+            - {type: string}
         language: {type: string}
         nickname: {type: string}
         profession: {type: string}
@@ -3099,6 +3105,11 @@ components:
           description: A client applies its own default for a value it does not know, and keeps the value.
           anyOf:
             - {type: string, enum: [system, serif, mono, dyslexic, hyperlegible, book, code]}
+            - {type: string}
+        accent:
+          description: The color of the clients' actions, selections and highlights. A client applies its own default for a value it does not know, and keeps the value.
+          anyOf:
+            - {type: string, enum: [blue, oak, teal, twilight, neutral]}
             - {type: string}
         language: {type: string}
         nickname: {type: string}

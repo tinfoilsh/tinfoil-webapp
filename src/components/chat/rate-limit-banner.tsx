@@ -10,7 +10,6 @@ const RATE_LIMIT_WARNING_THRESHOLD = 3
 
 interface RateLimitBannerProps {
   rateLimit: RateLimitInfo & { remaining: number }
-  isDarkMode: boolean
   /** Tailwind classes applied to the outer wrapper (positioning, visibility). */
   className?: string
   /** Tailwind classes applied to the inner pill (e.g. corner radius). */
@@ -40,7 +39,6 @@ function formatResetTime(resetsAt?: string): string | null {
 
 export function RateLimitBanner({
   rateLimit,
-  isDarkMode,
   className,
   pillClassName,
   onCheckAgain,
@@ -77,10 +75,7 @@ export function RateLimitBanner({
         role="status"
         aria-live={exhausted ? 'assertive' : 'polite'}
         className={cn(
-          'pointer-events-auto flex items-center gap-2 rounded-b-xl border-x border-b px-4 py-1.5 transition-colors',
-          isDarkMode
-            ? 'border-amber-500/30 bg-amber-950/20 text-amber-400'
-            : 'border-amber-300 bg-amber-50 text-amber-600',
+          'pointer-events-auto flex items-center gap-2 rounded-b-xl border-x border-b border-highlight/30 bg-primary/10 px-4 py-1.5 text-highlight transition-colors',
           pillClassName,
         )}
       >

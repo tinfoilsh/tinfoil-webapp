@@ -1,10 +1,12 @@
 import { logError } from '@tinfoil/chat-client/logging'
 import { DEFAULT_EFFORT } from '@tinfoil/chat-client/models'
+import { normalizeAccent } from '@tinfoil/chat-ui/accent'
+import { AccentPicker } from '@tinfoil/chat-ui/accent-picker'
 import { TextureGrid } from '@tinfoil/chat-ui/texture-grid'
 import { ToggleSwitch } from '@tinfoil/chat-ui/toggle-switch'
 import { UserAvatar, type AvatarUser } from '@tinfoil/chat-ui/user-avatar'
 import { cn } from '@tinfoil/chat-ui/utils'
-import { TfLightning } from '@tinfoilsh/tinfoil-icons'
+import { TfLightning, TfSunLightMode } from '@tinfoilsh/tinfoil-icons'
 import {
   TfCpuSmileAnimated,
   TfExternalLinkAnimated,
@@ -15,6 +17,7 @@ import {
 } from '@tinfoilsh/tinfoil-icons/animated'
 import {
   useEffect,
+  useId,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -23,6 +26,7 @@ import { WEB_SIGN_IN_URL } from '../config'
 import { turnModel } from '../model-choice'
 import {
   catalog,
+  chosenAccent,
   chosenAutoLevel,
   chosenEffort,
   chosenModel,
@@ -34,11 +38,12 @@ import { Logo } from '../ui/logo'
 import { requestMicrophone, useMicrophonePermission } from '../ui/microphone'
 import { ModelPicker } from '../ui/model-picker'
 import { SignInSetup } from '../ui/sign-in-setup'
-import { useDarkMode } from '../ui/theme'
+import { useAccent, useDarkMode } from '../ui/theme'
 
 const SECTIONS = [
   { id: 'account', label: 'Account', icon: TfPersonAnimated },
   { id: 'model', label: 'Model', icon: TfCpuSmileAnimated },
+  { id: 'appearance', label: 'Appearance', icon: TfSunLightMode },
   { id: 'permissions', label: 'Permissions', icon: TfShieldCheckAnimated },
   { id: 'privacy', label: 'Privacy', icon: TfLockLockedAnimated },
   { id: 'shortcuts', label: 'Shortcuts', icon: TfLightning },
@@ -52,7 +57,7 @@ const SHORTCUTS_URL = 'chrome://extensions/shortcuts'
 // Where Chrome keeps what the extension is allowed, the microphone included.
 const SITE_SETTINGS_URL = `chrome://settings/content/siteDetails?site=${encodeURIComponent(`chrome-extension://${chrome.runtime.id}`)}`
 const ACTION_CLASS_NAME =
-  'flex-none rounded-lg bg-tinfoil-oak px-4 py-1.5 text-sm font-medium text-brand-dark transition-colors hover:bg-tinfoil-oak-hover disabled:cursor-not-allowed disabled:opacity-50'
+  'flex-none rounded-lg bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50'
 // The command Chrome gives every extension for its toolbar button, which has
 // no description of its own.
 const COMMAND_LABELS: Record<string, string> = {
@@ -213,6 +218,35 @@ function ModelSection({ isDarkMode }: { isDarkMode: boolean }) {
             Open the Tinfoil side panel to load the models you can choose from.
           </p>
         )}
+      </div>
+    </Group>
+  )
+}
+
+function AppearanceSection() {
+  const [accent, setAccent] = useSetting(chosenAccent)
+  const labelId = useId()
+  if (accent === undefined) return null
+  return (
+    <Group title="Appearance">
+      <div className={CARD_CLASS_NAME}>
+        <div className="mb-3">
+          <div
+            id={labelId}
+            className="font-aeonik text-sm font-medium text-content-primary"
+          >
+            Accent color
+          </div>
+          <div className={DETAIL_CLASS_NAME}>
+            Choose the color of buttons, selections and highlights
+          </div>
+        </div>
+        <AccentPicker
+          name={labelId}
+          aria-labelledby={labelId}
+          value={normalizeAccent(accent)}
+          onChange={setAccent}
+        />
       </div>
     </Group>
   )
@@ -435,6 +469,7 @@ function ShortcutsSection() {
 
 export function SettingsPage({ account }: { account: Account }) {
   const isDarkMode = useDarkMode()
+  useAccent()
   const section = useSection()
   const signedIn = typeof account === 'object' ? account : undefined
   return (
@@ -481,6 +516,7 @@ export function SettingsPage({ account }: { account: Account }) {
           <main className="relative z-10 min-w-0 max-w-3xl space-y-6">
             {section.id === 'account' && <AccountSection account={account} />}
             {section.id === 'model' && <ModelSection isDarkMode={isDarkMode} />}
+            {section.id === 'appearance' && <AppearanceSection />}
             {section.id === 'permissions' && <PermissionsSection />}
             {section.id === 'privacy' && <PrivacySection />}
             {section.id === 'shortcuts' && <ShortcutsSection />}

@@ -1,7 +1,16 @@
 # Colors
 
-Use Pale Oak (`#E6CCA8`) with Midnight Petrol (`#05252E`) text for primary
-actions and CTAs. Keep Twilight purple (`#6B5B95`) for secondary accents and Deep Teal
+Actions, selections, and highlights follow the accent color the user chooses
+in Settings → General → Appearance. The presets are listed in
+`packages/chat-ui/src/accent.ts` and defined in `src/styles/tailwind.css`;
+each must pass WCAG AA in both themes. Never hard-code these colors: use
+`primary`, `primary-foreground`, `primary-hover`, and `primary-active` for
+buttons, selected tabs (with a `highlight` border), and other filled
+controls, and `highlight` for accent text, icons, borders, notices, and
+status indicators. The default accent is blue: Steel Mist (`#A8C7D1`) with
+Midnight Petrol (`#05252E`) text, with Deep Teal (`#004444`) highlights in
+light mode and Steel Mist in dark mode. Keep Twilight purple (`#6B5B95`,
+light `#A89ACB` on dark surfaces) for secondary accents and Deep Teal
 (`#004444`) for branding. Links and focus indicators use the theme-aware `link`
 and `ring` tokens so they remain readable on light surfaces. Match the
 websites' surface roles: Bone (`#F9F8F6`) for `surface-canvas`, white for

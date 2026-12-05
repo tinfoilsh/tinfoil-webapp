@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./accent": "./src/accent.ts",
+    "./accent-picker": "./src/accent-picker.tsx",
     "./button": "./src/button.tsx",
     "./chat-row": "./src/chat-row.ts",
     "./composer": "./src/composer.tsx",

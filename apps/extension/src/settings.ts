@@ -3,6 +3,7 @@ import {
   DEFAULT_EFFORT,
   type ReasoningEffort,
 } from '@tinfoil/chat-client/models'
+import { DEFAULT_ACCENT, type Accent } from '@tinfoil/chat-ui/accent'
 import { useEffect, useState } from 'react'
 import { storage, type WxtStorageItem } from 'wxt/utils/storage'
 import type { Catalog } from './model-choice'
@@ -26,6 +27,11 @@ export const chosenAutoLevel = storage.defineItem<string | null>(
   'local:autoIntelligence',
   { fallback: null },
 )
+
+// The color of the extension's actions, selections and highlights.
+export const chosenAccent = storage.defineItem<Accent>('local:accent', {
+  fallback: DEFAULT_ACCENT,
+})
 
 // What the chat service last offered, which the settings page chooses from
 // while no side panel is open, and whether the open panel has verified the
