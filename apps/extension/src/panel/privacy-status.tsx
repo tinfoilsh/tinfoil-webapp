@@ -38,9 +38,20 @@ function statusOf({ verified, verification, error }: View): PrivacyStatus {
   return verification || error ? 'failed' : 'verifying'
 }
 
+// The verification center being opened, which a click meanwhile waits for
+// rather than opening a second window.
+let opening: Promise<void> | undefined
+
+function openVerificationCenter(): Promise<void> {
+  opening ??= openWindow().finally(() => {
+    opening = undefined
+  })
+  return opening
+}
+
 // Opens the verification center in a window of its own, or brings forward
 // the one already open.
-async function openVerificationCenter() {
+async function openWindow() {
   const url = chrome.runtime.getURL(VERIFICATION_PATH)
   const [open] = await chrome.runtime.getContexts({
     contextTypes: [chrome.runtime.ContextType.TAB],

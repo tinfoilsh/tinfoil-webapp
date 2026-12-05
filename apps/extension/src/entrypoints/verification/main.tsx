@@ -25,7 +25,8 @@ function show(
 
 // The verification center, showing what the side panel's verification of
 // the chat service established, or where it was rejected. The center shows
-// that it is verifying until the panel has verified the service.
+// that it is verifying until a panel first verifies the service, and then
+// the latest verification until another replaces it.
 function VerificationWindow() {
   const isDarkMode = useDarkMode()
   const [established] = useSetting(verification)
