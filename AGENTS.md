@@ -7,9 +7,9 @@ each must pass WCAG AA in both themes. Never hard-code these colors: use
 `primary`, `primary-foreground`, `primary-hover`, and `primary-active` for
 buttons, selected tabs (with a `highlight` border), and other filled
 controls, and `highlight` for accent text, icons, borders, notices, and
-status indicators. The default accent is blue: Steel Mist (`#A8C7D1`) with
-Midnight Petrol (`#05252E`) text, with Deep Teal (`#004444`) highlights in
-light mode and Steel Mist in dark mode. Keep Twilight purple (`#6B5B95`,
+status indicators. The default accent is teal: Deep Teal (`#004444`) with
+Bone (`#F9F8F6`) text in light mode, and light teal (`#7FB5B4`) with Midnight
+Petrol (`#05252E`) text in dark mode, which are also its highlights. Keep Twilight purple (`#6B5B95`,
 light `#A89ACB` on dark surfaces) for secondary accents and Deep Teal
 (`#004444`) for branding. Links and focus indicators use the theme-aware `link`
 and `ring` tokens so they remain readable on light surfaces. Match the

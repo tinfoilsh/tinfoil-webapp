@@ -52,28 +52,31 @@ test('an accent chosen in settings colors the settings page in both color scheme
       .filter({ has: settings.getByRole('radio', { name, exact: true }) })
   // The settings page marks its current section with the accent's fill.
   const current = settings.getByRole('link', { name: 'Appearance' })
-  await expect(accents.getByRole('radio', { name: 'Blue' })).toBeChecked()
-  await expect.poll(() => fill(current)).toBe(await fill(swatch('Blue')))
-
-  await swatch('Teal').click()
-
   await expect(accents.getByRole('radio', { name: 'Teal' })).toBeChecked()
-  await expect(settings.locator('html')).toHaveAttribute('data-accent', 'teal')
   await expect.poll(() => fill(current)).toBe(await fill(swatch('Teal')))
-  expect(await fill(swatch('Teal'))).not.toBe(await fill(swatch('Blue')))
+
+  await swatch('Twilight').click()
+
+  await expect(accents.getByRole('radio', { name: 'Twilight' })).toBeChecked()
+  await expect(settings.locator('html')).toHaveAttribute(
+    'data-accent',
+    'twilight',
+  )
+  await expect.poll(() => fill(current)).toBe(await fill(swatch('Twilight')))
+  expect(await fill(swatch('Twilight'))).not.toBe(await fill(swatch('Teal')))
 
   const panel = await context.newPage()
   await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`)
-  await expect(panel.locator('html')).toHaveAttribute('data-accent', 'teal')
+  await expect(panel.locator('html')).toHaveAttribute('data-accent', 'twilight')
 
   const light = {
-    teal: await fill(swatch('Teal')),
+    twilight: await fill(swatch('Twilight')),
     neutral: await fill(swatch('Neutral')),
   }
   await settings.emulateMedia({ colorScheme: 'dark' })
   await expect(settings.locator('html')).toHaveClass(/\bdark\b/)
 
-  expect(await fill(swatch('Teal'))).not.toBe(light.teal)
+  expect(await fill(swatch('Twilight'))).not.toBe(light.twilight)
   expect(await fill(swatch('Neutral'))).not.toBe(light.neutral)
-  await expect.poll(() => fill(current)).toBe(await fill(swatch('Teal')))
+  await expect.poll(() => fill(current)).toBe(await fill(swatch('Twilight')))
 })

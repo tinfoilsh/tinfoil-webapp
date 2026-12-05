@@ -83,12 +83,12 @@ describe.each(THEMES)('accent presets in the %s theme', (theme) => {
     },
   )
 
-  it('gives every preset buttons of their own color, and a page without one the blue preset', async () => {
+  it('gives every preset buttons of their own color, and a page without one the teal preset', async () => {
     const chosen = await Promise.all(ACCENTS.map(({ id }) => tokens(theme, id)))
 
     expect(new Set(chosen.map(({ primary }) => primary)).size).toBe(
       ACCENTS.length,
     )
-    expect(await tokens(theme)).toEqual(await tokens(theme, 'blue'))
+    expect(await tokens(theme)).toEqual(await tokens(theme, 'teal'))
   })
 })

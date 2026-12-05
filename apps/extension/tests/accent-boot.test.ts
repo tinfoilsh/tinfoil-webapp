@@ -25,14 +25,14 @@ function bootAttributes(kept: string | null) {
   return attributes
 }
 
-test.each(['oak', 'teal', 'twilight', 'neutral'])(
+test.each(['blue', 'oak', 'twilight', 'neutral'])(
   'a page opens in the kept accent before it paints (%s)',
   (accent) => {
     expect(bootAttributes(accent).get('data-accent')).toBe(accent)
   },
 )
 
-test.each([null, 'blue', 'orange'])(
+test.each([null, 'teal', 'orange'])(
   'a page opens in the default accent when "%s" is kept',
   (kept) => {
     expect(bootAttributes(kept).size).toBe(0)

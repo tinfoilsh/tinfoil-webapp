@@ -140,7 +140,7 @@ describe('the chat font', () => {
 })
 
 describe('the accent', () => {
-  it.each(['oak', 'teal', 'twilight', 'neutral'])(
+  it.each(['blue', 'oak', 'twilight', 'neutral'])(
     'is applied from this device before the first paint (%s)',
     (accent) => {
       const attributes = bootAttributes({ [SETTINGS_ACCENT]: accent })
@@ -149,8 +149,8 @@ describe('the accent', () => {
     },
   )
 
-  it.each(['blue', 'orange'])(
-    'leaves the page blue before the first paint for a saved "%s"',
+  it.each(['teal', 'orange'])(
+    'leaves the page teal before the first paint for a saved "%s"',
     (accent) => {
       const attributes = bootAttributes({
         [SETTINGS_CHAT_FONT]: 'serif',
@@ -171,21 +171,21 @@ describe('the accent', () => {
     renderHook(() => useAccentSync())
     expect(document.documentElement).toHaveAttribute('data-accent', 'neutral')
 
-    act(() => publish({ profile: { accent: 'teal' }, profileReady: true }))
+    act(() => publish({ profile: { accent: 'oak' }, profileReady: true }))
 
-    expect(document.documentElement).toHaveAttribute('data-accent', 'teal')
-    expect(localStorage.getItem(SETTINGS_ACCENT)).toBe('teal')
+    expect(document.documentElement).toHaveAttribute('data-accent', 'oak')
+    expect(localStorage.getItem(SETTINGS_ACCENT)).toBe('oak')
   })
 
-  it('is blue for an accent this client does not know, which the settings keep', () => {
+  it('is teal for an accent this client does not know, which the settings keep', () => {
     publish({ profile: { accent: 'oak' }, profileReady: true })
     renderHook(() => useAccentSync())
     expect(document.documentElement).toHaveAttribute('data-accent', 'oak')
 
     act(() => publish({ profile: { accent: 'orange' }, profileReady: true }))
 
-    expect(document.documentElement).toHaveAttribute('data-accent', 'blue')
-    expect(localStorage.getItem(SETTINGS_ACCENT)).toBe('blue')
+    expect(document.documentElement).toHaveAttribute('data-accent', 'teal')
+    expect(localStorage.getItem(SETTINGS_ACCENT)).toBe('teal')
     expect(getView().profile).toEqual({ accent: 'orange' })
   })
 })
