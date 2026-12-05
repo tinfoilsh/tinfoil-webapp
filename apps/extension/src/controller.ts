@@ -99,8 +99,9 @@ export class TaskController {
     preview: string
     resolve: (allow: boolean) => void
   }
-  // The task waits for the user to let Tinfoil use their browser.
-  private consent?: { resolve: (allow: boolean) => void }
+  // The task waits for the user to let Tinfoil use their browser, until the
+  // first answer they give is kept.
+  private consent?: { resolve: (allow: boolean) => void; answered?: boolean }
   private disposed = false
   private reconnecting = false
   private generation = 0
@@ -295,7 +296,14 @@ export class TaskController {
         const consent = this.consent
         if (!consent)
           throw new Error('Tinfoil is no longer asking to use your browser.')
-        if (command.allow) await this.settings.allowBrowser()
+        if (consent.answered) return
+        consent.answered = true
+        try {
+          if (command.allow) await this.settings.allowBrowser()
+        } catch (cause) {
+          consent.answered = false
+          throw cause
+        }
         // The task may have been stopped while the answer was kept.
         if (this.consent !== consent) return
         this.consent = undefined
