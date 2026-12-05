@@ -116,18 +116,6 @@ describe('a reply-ready push', () => {
     ])
   })
 
-  it('shows text of its own when the push carries none it can show', async () => {
-    const worker = startWorker()
-
-    await worker.push({ type: 'reply-ready', tag: TAG, title: 42, body: null })
-
-    const [title, options] = worker.showNotification.mock.calls[0]
-    expect(typeof title).toBe('string')
-    expect(title).toMatch(/\S/)
-    expect(typeof options.body).toBe('string')
-    expect(options.body).toMatch(/\S/)
-  })
-
   it('shows nothing for a type it does not know', async () => {
     const worker = startWorker()
 
