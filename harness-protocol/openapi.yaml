@@ -801,6 +801,7 @@ paths:
                   properties:
                     themeMode: {type: string, enum: [light, dark, system]}
                     chatFont: {type: string, enum: [system, serif, mono, dyslexic, hyperlegible, book, code]}
+                    accent: {type: string, enum: [blue, oak, teal, twilight, neutral]}
                     language: {type: string}
                     nickname: {type: string}
                     profession: {type: string}
@@ -3060,6 +3061,11 @@ components:
           anyOf:
             - {type: string, enum: [system, serif, mono, dyslexic, hyperlegible, book, code]}
             - {type: string}
+        accent:
+          description: The color of the clients' actions, selections and highlights. A client applies its own default for a value it does not know, and keeps the value.
+          anyOf:
+            - {type: string, enum: [blue, oak, teal, twilight, neutral]}
+            - {type: string}
         language: {type: string}
         nickname: {type: string}
         profession: {type: string}
@@ -3099,6 +3105,11 @@ components:
           description: A client applies its own default for a value it does not know, and keeps the value.
           anyOf:
             - {type: string, enum: [system, serif, mono, dyslexic, hyperlegible, book, code]}
+            - {type: string}
+        accent:
+          description: The color of the clients' actions, selections and highlights. A client applies its own default for a value it does not know, and keeps the value.
+          anyOf:
+            - {type: string, enum: [blue, oak, teal, twilight, neutral]}
             - {type: string}
         language: {type: string}
         nickname: {type: string}

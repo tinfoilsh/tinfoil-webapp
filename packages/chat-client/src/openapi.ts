@@ -2382,6 +2382,8 @@ export interface components {
             | 'code'
           )
         | string
+      /** @description The color of the clients' actions, selections and highlights. A client applies its own default for a value it does not know, and keeps the value. */
+      accent?: ('blue' | 'oak' | 'teal' | 'twilight' | 'neutral') | string
       language?: string
       nickname?: string
       profession?: string
@@ -2427,6 +2429,8 @@ export interface components {
             | 'code'
           )
         | string
+      /** @description The color of the clients' actions, selections and highlights. A client applies its own default for a value it does not know, and keeps the value. */
+      accent?: ('blue' | 'oak' | 'teal' | 'twilight' | 'neutral') | string
       language?: string
       nickname?: string
       profession?: string
@@ -3512,6 +3516,8 @@ export interface operations {
               | 'hyperlegible'
               | 'book'
               | 'code'
+            /** @enum {string} */
+            accent?: 'blue' | 'oak' | 'teal' | 'twilight' | 'neutral'
             language?: string
             nickname?: string
             profession?: string
