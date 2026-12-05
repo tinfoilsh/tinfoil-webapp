@@ -1,3 +1,4 @@
+import { useAccentSync } from '@/components/chat/hooks/use-accent'
 import { useChatFontSync } from '@/components/chat/hooks/use-chat-font'
 import {
   CHAT_TEXT_SIZES,
@@ -5,6 +6,7 @@ import {
 } from '@/components/chat/hooks/use-chat-text-size'
 import { useUIState } from '@/components/chat/hooks/use-ui-state'
 import {
+  SETTINGS_ACCENT,
   SETTINGS_CHAT_FONT,
   SETTINGS_CHAT_TEXT_SIZE,
   SETTINGS_THEME_MODE,
@@ -39,6 +41,7 @@ function bootAttributes(saved: Record<string, string>) {
 }
 
 beforeEach(() => {
+  document.documentElement.removeAttribute('data-accent')
   document.documentElement.removeAttribute('data-chat-font')
   document.documentElement.removeAttribute('data-chat-text-size')
   document.documentElement.removeAttribute('data-theme')
@@ -133,6 +136,57 @@ describe('the chat font', () => {
     expect(document.documentElement).toHaveAttribute('data-chat-font', 'system')
     expect(localStorage.getItem(SETTINGS_CHAT_FONT)).toBe('system')
     expect(getView().profile).toEqual({ chatFont: 'comic' })
+  })
+})
+
+describe('the accent', () => {
+  it.each(['oak', 'teal', 'twilight', 'neutral'])(
+    'is applied from this device before the first paint (%s)',
+    (accent) => {
+      const attributes = bootAttributes({ [SETTINGS_ACCENT]: accent })
+
+      expect(attributes.get('data-accent')).toBe(accent)
+    },
+  )
+
+  it.each(['blue', 'orange'])(
+    'leaves the page blue before the first paint for a saved "%s"',
+    (accent) => {
+      const attributes = bootAttributes({
+        [SETTINGS_CHAT_FONT]: 'serif',
+        [SETTINGS_ACCENT]: accent,
+      })
+
+      expect([...attributes.keys()].sort()).toEqual([
+        'data-chat-font',
+        'data-theme',
+      ])
+    },
+  )
+
+  it('stays the one this device saved until the settings load, then is saved', () => {
+    document.documentElement.setAttribute('data-accent', 'neutral')
+    publish({ profile: {}, profileReady: false })
+
+    renderHook(() => useAccentSync())
+    expect(document.documentElement).toHaveAttribute('data-accent', 'neutral')
+
+    act(() => publish({ profile: { accent: 'teal' }, profileReady: true }))
+
+    expect(document.documentElement).toHaveAttribute('data-accent', 'teal')
+    expect(localStorage.getItem(SETTINGS_ACCENT)).toBe('teal')
+  })
+
+  it('is blue for an accent this client does not know, which the settings keep', () => {
+    publish({ profile: { accent: 'oak' }, profileReady: true })
+    renderHook(() => useAccentSync())
+    expect(document.documentElement).toHaveAttribute('data-accent', 'oak')
+
+    act(() => publish({ profile: { accent: 'orange' }, profileReady: true }))
+
+    expect(document.documentElement).toHaveAttribute('data-accent', 'blue')
+    expect(localStorage.getItem(SETTINGS_ACCENT)).toBe('blue')
+    expect(getView().profile).toEqual({ accent: 'orange' })
   })
 })
 

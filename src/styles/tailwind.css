@@ -96,11 +96,6 @@
     --card-foreground: var(--content-primary);
     --popover: var(--surface-card);
     --popover-foreground: var(--content-primary);
-    --primary: var(--color-accent-light);
-    --primary-foreground: var(--color-brand-dark);
-    --primary-hover: var(--color-accent-light-darker);
-    --primary-active: var(--color-accent-light-darker);
-    --highlight: var(--color-accent-dark);
     --link: var(--color-accent-dark);
     --secondary: var(--surface-sidebar-button);
     --secondary-foreground: var(--content-primary);
@@ -161,11 +156,6 @@
     --card-foreground: var(--content-primary);
     --popover: var(--surface-card);
     --popover-foreground: var(--content-primary);
-    --primary: var(--color-accent-light);
-    --primary-foreground: var(--color-brand-dark);
-    --primary-hover: var(--color-accent-light-darker);
-    --primary-active: var(--color-accent-light-darker);
-    --highlight: var(--color-accent-light);
     --link: 257 32% 70%;
     --secondary: var(--surface-sidebar-button);
     --secondary-foreground: var(--content-primary);
@@ -183,6 +173,88 @@
     --chart-3: var(--color-accent-light);
     --chart-4: 280 65% 60%;
     --chart-5: 340 75% 55%;
+  }
+
+  /* Accent presets: the color of actions and selections (primary) and of
+     accent text, icons and indicators (highlight). A preset applies to the
+     element that names it in data-accent and everything inside it, so a
+     swatch shows its own preset in the current theme. The chosen accent is
+     named on <html> before first paint (see public/js/boot.js) and kept in
+     sync by useAccentSync; without one the page is blue. The ids are those
+     of packages/chat-ui/src/accent.ts. */
+  :root,
+  [data-accent='blue'] {
+    --primary: var(--color-accent-light);
+    --primary-foreground: var(--color-brand-dark);
+    --primary-hover: var(--color-accent-light-darker);
+    --primary-active: var(--color-accent-light-darker);
+    --highlight: var(--color-accent-dark);
+  }
+  [data-theme='dark'],
+  .dark,
+  :is(.dark, [data-theme='dark'])[data-accent='blue'],
+  :is(.dark, [data-theme='dark']) [data-accent='blue'] {
+    --highlight: var(--color-accent-light);
+  }
+
+  [data-accent='oak'] {
+    --primary: 34.8 55.4% 78%;
+    --primary-foreground: var(--color-brand-dark);
+    --primary-hover: 34.8 54.4% 70.8%;
+    --primary-active: 34.2 50.8% 64.1%;
+    --highlight: 34.7 45.2% 32.9%;
+  }
+  :is(.dark, [data-theme='dark'])[data-accent='oak'],
+  :is(.dark, [data-theme='dark']) [data-accent='oak'] {
+    --highlight: 34.8 55.4% 78%;
+  }
+
+  [data-accent='teal'] {
+    --primary: var(--color-accent-dark);
+    --primary-foreground: var(--color-brand-light);
+    --primary-hover: 180 100% 16.7%;
+    --primary-active: var(--color-accent-dark-darker);
+    --highlight: var(--color-accent-dark);
+  }
+  :is(.dark, [data-theme='dark'])[data-accent='teal'],
+  :is(.dark, [data-theme='dark']) [data-accent='teal'] {
+    --primary: 178.9 26.7% 60.4%;
+    --primary-foreground: var(--color-brand-dark);
+    --primary-hover: 178.9 24.7% 54.7%;
+    --primary-active: 178.9 22.5% 49.6%;
+    --highlight: 178.9 26.7% 60.4%;
+  }
+
+  [data-accent='twilight'] {
+    --primary: 256.6 24.2% 47.1%;
+    --primary-foreground: var(--color-brand-light);
+    --primary-hover: 257.3 24.3% 42%;
+    --primary-active: 257 25% 36.1%;
+    --highlight: 256.6 24.2% 47.1%;
+  }
+  :is(.dark, [data-theme='dark'])[data-accent='twilight'],
+  :is(.dark, [data-theme='dark']) [data-accent='twilight'] {
+    --primary: 257.1 32% 70%;
+    --primary-foreground: var(--color-brand-dark);
+    --primary-hover: 257 29.3% 64.5%;
+    --primary-active: 257 29.3% 64.5%;
+    --highlight: 257.1 32% 70%;
+  }
+
+  [data-accent='neutral'] {
+    --primary: var(--color-brand-dark);
+    --primary-foreground: var(--color-brand-light);
+    --primary-hover: 193.1 77.5% 13.9%;
+    --primary-active: 193.5 83.8% 7.3%;
+    --highlight: var(--color-brand-dark);
+  }
+  :is(.dark, [data-theme='dark'])[data-accent='neutral'],
+  :is(.dark, [data-theme='dark']) [data-accent='neutral'] {
+    --primary: var(--color-brand-light);
+    --primary-foreground: var(--color-brand-dark);
+    --primary-hover: 180 15.4% 94.9%;
+    --primary-active: 220 13% 91%;
+    --highlight: var(--color-brand-light);
   }
 }
 

@@ -1,8 +1,10 @@
+import { useAccentSync } from '@/components/chat/hooks/use-accent'
 import { useChatFontSync } from '@/components/chat/hooks/use-chat-font'
 import { useChatTextSizeSync } from '@/components/chat/hooks/use-chat-text-size'
 import { SettingsModal } from '@/components/chat/settings-modal'
 import { API_BASE_URL } from '@/config'
 import {
+  SETTINGS_ACCENT,
   SETTINGS_CHAT_FONT,
   SETTINGS_CHAT_TEXT_SIZE,
   SETTINGS_CLOUD_SYNC_ENABLED,
@@ -187,6 +189,41 @@ describe('settings opening', () => {
       expect(localStorage.getItem(SETTINGS_CHAT_FONT)).toBe(font)
     },
   )
+
+  it('keeps the accent chosen in settings in the profile and colors the page with it', async () => {
+    signIn({ cloud: true })
+    client.post.mockImplementation(async (path: string, input) => {
+      if (path !== '/v1/profile/update')
+        throw new Error(`Unexpected harness request: ${path}`)
+      return { ...(input as { patch: object }).patch }
+    })
+    onTestFinished(() =>
+      document.documentElement.removeAttribute('data-accent'),
+    )
+    // The app applies the profile's accent around every page.
+    function App() {
+      useAccentSync()
+      return <Harness initialTab="general" />
+    }
+    render(<App />)
+    const accents = screen.getByRole('radiogroup', { name: 'Accent color' })
+    expect(within(accents).getByRole('radio', { name: 'Blue' })).toBeChecked()
+    expect(document.documentElement).toHaveAttribute('data-accent', 'blue')
+
+    fireEvent.click(within(accents).getByRole('radio', { name: 'Teal' }))
+
+    await waitFor(() =>
+      expect(document.documentElement).toHaveAttribute('data-accent', 'teal'),
+    )
+    expect(within(accents).getByRole('radio', { name: 'Teal' })).toBeChecked()
+    expect(client.post).toHaveBeenCalledExactlyOnceWith(
+      '/v1/profile/update',
+      { key: KEY, patch: { accent: 'teal' } },
+      expect.any(AbortSignal),
+    )
+    expect(getView().profile.accent).toBe('teal')
+    expect(localStorage.getItem(SETTINGS_ACCENT)).toBe('teal')
+  })
 
   it('keeps the read aloud speed chosen in settings in the profile', async () => {
     signIn({ cloud: true })
