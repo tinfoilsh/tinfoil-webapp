@@ -8,14 +8,15 @@ try {
     var theme
 
     // If no themeMode, check 'tinfoil-settings-theme'
-    if (!themeMode) {
+    if (!['dark', 'light', 'system'].includes(themeMode)) {
       var legacyTheme = localStorage.getItem('tinfoil-settings-theme')
-      if (legacyTheme === 'dark' || legacyTheme === 'light') {
-        themeMode = legacyTheme
-      }
+      themeMode =
+        legacyTheme === 'dark' || legacyTheme === 'light'
+          ? legacyTheme
+          : 'system'
     }
 
-    if (themeMode === 'system' || !themeMode) {
+    if (themeMode === 'system') {
       theme = window.matchMedia('(prefers-color-scheme: dark)').matches
         ? 'dark'
         : 'light'
@@ -29,6 +30,9 @@ try {
     } else {
       document.documentElement.classList.remove('dark')
     }
+    // The browser paints its canvas before the theme stylesheet is available.
+    var colorScheme = document.querySelector('meta[name="color-scheme"]')
+    if (colorScheme) colorScheme.content = theme
   })()
 } catch (_) {}
 

@@ -118,7 +118,11 @@ export function LogoLoading({
   onFinished?: () => void
 }) {
   return (
-    <div className="app-shell flex overflow-hidden bg-surface-chat-background">
+    // The stylesheet's flex display reveals the lock once it can be centered.
+    <div
+      hidden
+      className="app-shell flex overflow-hidden bg-surface-chat-background"
+    >
       <div className="flex flex-1 items-center justify-center">
         <LockAnimation
           key={isLoading ? 'loading' : 'ready'}

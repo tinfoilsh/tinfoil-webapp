@@ -2,6 +2,21 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Full-viewport app shell; --app-height is set before first paint by
+   public/js/boot.js. A class rather than inline styles so the prerendered
+   HTML needs no style-src 'unsafe-inline'. iOS does not resize the page for
+   the on-screen keyboard: it slides the visible part down the page to show
+   the focused field, and --app-top moves the shell down with it. */
+.app-shell {
+  position: fixed;
+  top: var(--app-top, 0px);
+  left: 0;
+  right: 0;
+  height: var(--app-height, 100dvh);
+  max-height: var(--app-height, 100dvh);
+  overscroll-behavior: none;
+}
+
 @keyframes loading-lock-ring-gap {
   from {
     stroke-dashoffset: 0;
