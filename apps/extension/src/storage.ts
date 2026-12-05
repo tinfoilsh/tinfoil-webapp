@@ -44,6 +44,9 @@ export interface Task {
   captures?: string[]
   // The messages waiting for the reply, in the order they were sent.
   queue?: QueuedMessage[]
+  // The messages that resumed the task, which tell the model how to go on
+  // and which the chat does not show.
+  resumes?: string[]
   receipt?: {
     runId: string
     instance: string

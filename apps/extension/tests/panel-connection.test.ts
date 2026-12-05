@@ -229,6 +229,7 @@ test('a connection the worker closed is made again, and what waited on the old o
       effort: 'low',
       captures: [],
       queue: [],
+      resumes: [],
     },
   }
   answer({ type: 'state', view })

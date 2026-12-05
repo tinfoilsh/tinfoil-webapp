@@ -77,6 +77,7 @@ const FOLLOW_THRESHOLD_PX = 80
 const HEADER_BUTTON_CLASS_NAME =
   'flex items-center justify-center rounded-lg border border-transparent bg-surface-chat-background p-2.5 text-content-secondary transition-all duration-200 hover:border-border-subtle hover:bg-surface-chat hover:text-content-primary'
 const NO_CAPTURES: string[] = []
+const NO_RESUMES: string[] = []
 // The panel reads the pictures a chat keeps of its browser actions where the
 // worker put them, on this device.
 let kept: TaskStore | undefined
@@ -454,6 +455,7 @@ export function ChatPanel({
           <CapturesProvider value={captures}>
             <Conversation
               messages={messages}
+              hidden={task?.resumes ?? NO_RESUMES}
               busy={busy}
               isDarkMode={isDarkMode}
             />

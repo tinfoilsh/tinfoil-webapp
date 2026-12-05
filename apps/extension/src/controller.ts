@@ -199,6 +199,7 @@ export class TaskController {
         autoIntelligence: task.autoIntelligence,
         captures: task.captures ?? [],
         queue: task.queue ?? [],
+        resumes: task.resumes ?? [],
         error:
           task.error ||
           (this.reconnecting
@@ -257,7 +258,9 @@ export class TaskController {
         const queued = this.queued(command.id)
         await this.stopActive()
         this.checkGeneration(generation)
-        await this.begin(sendOf(queued), generation, queued.content, queued.id)
+        await this.begin(sendOf(queued), generation, queued.content, {
+          queued: queued.id,
+        })
         return
       }
       case 'removeQueued': {
@@ -295,6 +298,7 @@ export class TaskController {
             },
             generation,
             this.task.lastPrompt,
+            { resumes: true },
           )
         return
       case 'stop':
@@ -391,7 +395,9 @@ export class TaskController {
         task.phase !== 'completed'
       )
         return
-      await this.begin(sendOf(next), generation, next.content, next.id)
+      await this.begin(sendOf(next), generation, next.content, {
+        queued: next.id,
+      })
     })
     this.transitions = pending.catch(() => undefined)
     void pending.catch((cause) => {
@@ -428,7 +434,7 @@ export class TaskController {
     input: Send,
     generation: number,
     lastPrompt: string,
-    queued?: string,
+    { queued, resumes = false }: { queued?: string; resumes?: boolean } = {},
   ) {
     this.checkGeneration(generation)
     if (!this.session || !this.verified) {
@@ -519,6 +525,8 @@ export class TaskController {
       ],
     }
     if (queued) task.queue = task.queue?.filter(({ id }) => id !== queued)
+    // The chat service keeps the message under the turn's id.
+    if (resumes) task.resumes = [...(task.resumes ?? []), turn.clientRequestId]
     this.task = task
     this.launch(task, turn)
   }
