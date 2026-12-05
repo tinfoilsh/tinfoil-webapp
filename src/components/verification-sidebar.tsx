@@ -1,8 +1,6 @@
-import {
-  verificationDocument as readVerificationDocument,
-  type VerificationDocument,
-} from '@/services/harness/attestation'
+import { verificationDocument as readVerificationDocument } from '@/services/harness/attestation'
 import { logError } from '@/utils/error-handling'
+import type { VerificationDocument } from '@tinfoil/chat-client/verification-document'
 import { TfBoxX } from '@tinfoilsh/tinfoil-icons'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CONSTANTS } from './chat/constants'
