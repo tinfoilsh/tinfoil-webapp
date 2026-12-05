@@ -60,9 +60,10 @@ export function MoreMenu({ buttonClassName }: { buttonClassName: string }) {
     const items = [
       ...(menu.current?.querySelectorAll<HTMLElement>(ITEM_SELECTOR) ?? []),
     ]
+    const wanted = focusOnOpen.current
     const target =
-      items.find((item) => item.dataset.item === focusOnOpen.current) ??
-      items.find((item) => item.getAttribute('aria-checked') === 'true') ??
+      (wanted && items.find((item) => item.dataset.item === wanted)) ||
+      items.find((item) => item.getAttribute('aria-checked') === 'true') ||
       items[0]
     target?.focus()
     target?.scrollIntoView({ block: 'nearest' })
@@ -87,6 +88,8 @@ export function MoreMenu({ buttonClassName }: { buttonClassName: string }) {
     else if (event.key === 'ArrowUp') move(current - 1)
     else if (event.key === 'Home') move(0)
     else if (event.key === 'End') move(items.length - 1)
+    // Tab leaves the menu, going on from its button.
+    else if (event.key === 'Tab') close(true)
     else if (
       event.key === 'Escape' ||
       (event.key === 'ArrowLeft' && page === 'language')
