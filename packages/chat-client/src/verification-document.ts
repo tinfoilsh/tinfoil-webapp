@@ -5,6 +5,7 @@ import {
   type StepJSON,
   type VerificationReport,
 } from 'tinfoil'
+import type { HarnessClient } from './client'
 
 // The state of one step as the verification center shows it.
 interface StepState {
@@ -60,7 +61,7 @@ const STEP_LAYERS = {
 // The report of a verification that rejected the enclave's document, which
 // shows the step that failed and what the steps before it established.
 // Undefined for any other failure, such as a connection that dropped.
-export function rejectedReport(cause: unknown): VerificationReport | undefined {
+function rejectedReport(cause: unknown): VerificationReport | undefined {
   const error = findTinfoilError(cause)
   if (error?.category !== 'attestation') return
   for (let next: unknown = error.cause; next;) {
@@ -97,7 +98,7 @@ function stateOf(step: StepJSON | undefined): StepState {
 // fingerprint is of those. A rejected report shows what the steps before
 // the failure established, and the keys only of a verification that passed,
 // since a rejected document's keys are only what it claims.
-export function documentOf(
+function documentOf(
   enclaveHost: string,
   report: VerificationReport,
 ): VerificationDocument {
@@ -155,5 +156,21 @@ export function documentOf(
       compareMeasurements: stateOf(step(STEP_LAYERS.compareMeasurements)),
       ...(other ? { otherError: stateOf(other) } : {}),
     },
+  }
+}
+
+// Verifies the chat service through a client, documenting for the
+// verification center what the verification proved, or where the verifier
+// rejected it along with the rejection. Any other failure, such as a
+// connection that dropped, rejects, so that the caller can try again.
+export async function verifyAndDocument(
+  client: Pick<HarnessClient, 'enclave' | 'verify'>,
+): Promise<{ document: VerificationDocument; rejection?: unknown }> {
+  try {
+    return { document: documentOf(client.enclave, await client.verify()) }
+  } catch (cause) {
+    const rejected = rejectedReport(cause)
+    if (!rejected) throw cause
+    return { document: documentOf(client.enclave, rejected), rejection: cause }
   }
 }

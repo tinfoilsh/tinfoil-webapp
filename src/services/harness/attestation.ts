@@ -1,9 +1,7 @@
 import {
-  documentOf,
-  rejectedReport,
+  verifyAndDocument,
   type VerificationDocument,
 } from '@tinfoil/chat-client/verification-document'
-import type { VerificationReport } from 'tinfoil'
 import type { Verification } from './client'
 import { harnessAPI } from './runtime'
 
@@ -28,14 +26,5 @@ export function watchChatService(listener: (verified: boolean) => void) {
 // where one that the verifier rejected failed. Any other failure, such as a
 // connection that dropped, rejects, so that the caller can try again.
 export async function verificationDocument(): Promise<VerificationDocument> {
-  const { client } = harnessAPI()
-  let report: VerificationReport
-  try {
-    report = await client.verify()
-  } catch (cause) {
-    const rejected = rejectedReport(cause)
-    if (!rejected) throw cause
-    report = rejected
-  }
-  return documentOf(client.enclave, report)
+  return (await verifyAndDocument(harnessAPI().client)).document
 }

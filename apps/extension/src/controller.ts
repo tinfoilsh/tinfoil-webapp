@@ -17,8 +17,7 @@ import type {
   Turn,
 } from '@tinfoil/chat-client/types'
 import {
-  documentOf,
-  rejectedReport,
+  verifyAndDocument,
   type VerificationDocument,
 } from '@tinfoil/chat-client/verification-document'
 import { BrowserDriver } from './browser/driver'
@@ -172,14 +171,10 @@ export class TaskController {
   // established, or where the verifier rejected it, for the verification
   // center to show.
   private async verify() {
-    try {
-      const report = await this.client.verify()
-      this.verification = documentOf(this.client.enclave, report)
-    } catch (cause) {
-      const rejected = rejectedReport(cause)
-      this.verification = rejected && documentOf(this.client.enclave, rejected)
-      throw cause
-    }
+    this.verification = undefined
+    const { document, rejection } = await verifyAndDocument(this.client)
+    this.verification = document
+    if (rejection) throw rejection
     this.verified = true
   }
 

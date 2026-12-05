@@ -9,7 +9,6 @@ import type {
   ThreadMessage,
   Turn,
 } from '@tinfoil/chat-client/types'
-import { documentOf } from '@tinfoil/chat-client/verification-document'
 import 'fake-indexeddb/auto'
 import { AttestationError, VerificationError } from 'tinfoil'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -478,7 +477,11 @@ test('the view shows what verifying the chat service established, or where the v
   await verified.controller.initialize()
   const opened = await verified.until((view) => !!view.session)
   expect(opened.verified).toBe(true)
-  expect(opened.verification).toEqual(documentOf(client.enclave, VERIFICATION))
+  expect(opened.verification).toMatchObject({
+    enclaveHost: client.enclave,
+    releaseDigest: VERIFICATION.toJSON().verified_facts!.code_digest,
+    securityVerified: true,
+  })
 
   const refused = setup()
   client.verify.mockRejectedValue(
