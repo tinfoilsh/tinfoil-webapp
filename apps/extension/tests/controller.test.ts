@@ -1,6 +1,7 @@
 import type { HarnessClient } from '@tinfoil/chat-client/client'
 import type { HarnessRoute } from '@tinfoil/chat-client/protocol'
 import { initialChat } from '@tinfoil/chat-client/reducer'
+import { SYSTEM_RESPONSE_LANGUAGE } from '@tinfoil/chat-client/response-language'
 import type {
   BrowserToolRequest,
   Frame,
@@ -35,7 +36,12 @@ function setup(offered: Session = session) {
   const views: View[] = []
   const observers = new Set<(view: View) => void>()
   let actions = 0
+  let browserAllowed = true
+  let allowBrowser = async () => {
+    browserAllowed = true
+  }
   let reviewActions: boolean | Error = false
+  let replyLanguage = SYSTEM_RESPONSE_LANGUAGE
   const browser = {
     execute: async () => ({ text: `Saved ${++actions}` }),
     describe: async () => 'Click Save on the selected tab',
@@ -50,9 +56,14 @@ function setup(offered: Session = session) {
       views.push(structuredClone(view))
       for (const observe of observers) observe(view)
     },
-    async () => {
-      if (reviewActions instanceof Error) throw reviewActions
-      return reviewActions
+    {
+      browserAllowed: async () => browserAllowed,
+      allowBrowser: () => allowBrowser(),
+      reviewActions: async () => {
+        if (reviewActions instanceof Error) throw reviewActions
+        return reviewActions
+      },
+      replyLanguage: async () => replyLanguage,
     },
     () => browser,
   )
@@ -78,11 +89,22 @@ function setup(offered: Session = session) {
   return {
     store,
     controller,
+    views,
     until,
     browser,
     actions: () => actions,
+    browserAllowed: () => browserAllowed,
+    setBrowserAllowed: (value: boolean) => {
+      browserAllowed = value
+    },
+    setAllowBrowser: (allow: () => Promise<void>) => {
+      allowBrowser = allow
+    },
     setReviewActions: (value: boolean | Error) => {
       reviewActions = value
+    },
+    setReplyLanguage: (value: string) => {
+      replyLanguage = value
     },
   }
 }
@@ -637,6 +659,128 @@ test('actions run unreviewed until review is turned on, and a waiting action sta
   ).toEqual(['first', 'second', 'third'])
 })
 
+test('the browser is used once the user allows it, and from then on without asking', async () => {
+  const {
+    controller,
+    views,
+    until,
+    actions,
+    browserAllowed,
+    setBrowserAllowed,
+  } = setup()
+  setBrowserAllowed(false)
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    yield started(turn)
+    yield browserRequest(turn)
+    yield ended(turn)
+  })
+  answerPosts({
+    '/v1/threads/browser/result': () => ({ accepted: true }),
+  })
+  await controller.initialize()
+  await controller.command(send)
+  const asking = await until((view) => !!view.askingConsent)
+  expect(asking.task?.phase).toBe('review')
+  expect(actions()).toBe(0)
+
+  await controller.command({ kind: 'consent', allow: true })
+  const done = await until((view) => view.task?.phase === 'completed')
+  expect(done.askingConsent).toBe(false)
+  expect(browserAllowed()).toBe(true)
+  expect(actions()).toBe(1)
+
+  const seen = views.length
+  await controller.command(send)
+  await until((view) => actions() === 2 && view.task?.phase === 'completed')
+  expect(views.slice(seen).some((view) => view.askingConsent)).toBe(false)
+})
+
+test('the first answer to the browser question is the one kept, though a later one arrives while it is saved', async () => {
+  const {
+    controller,
+    until,
+    actions,
+    browserAllowed,
+    setBrowserAllowed,
+    setAllowBrowser,
+  } = setup()
+  setBrowserAllowed(false)
+  const saving = Promise.withResolvers<void>()
+  setAllowBrowser(async () => {
+    await saving.promise
+    setBrowserAllowed(true)
+  })
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    yield started(turn)
+    yield browserRequest(turn)
+    yield ended(turn)
+  })
+  answerPosts({
+    '/v1/threads/browser/result': () => ({ accepted: true }),
+  })
+  await controller.initialize()
+  await controller.command(send)
+  await until((view) => !!view.askingConsent)
+  const allowing = controller.command({ kind: 'consent', allow: true })
+  await controller.command({ kind: 'consent', allow: false })
+  saving.resolve()
+  await allowing
+  await until((view) => view.task?.phase === 'completed')
+  expect(browserAllowed()).toBe(true)
+  expect(actions()).toBe(1)
+})
+
+test('a run the user refuses the browser to tells the model, acts nowhere, and does not ask again', async () => {
+  const {
+    controller,
+    views,
+    until,
+    actions,
+    browserAllowed,
+    setBrowserAllowed,
+  } = setup()
+  setBrowserAllowed(false)
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    yield started(turn)
+    yield browserRequest(turn, 'first')
+    yield browserRequest(turn, 'second')
+    yield ended(turn)
+  })
+  answerPosts({
+    '/v1/threads/browser/result': () => ({ accepted: true }),
+  })
+  await controller.initialize()
+  await controller.command(send)
+  await until((view) => !!view.askingConsent)
+  await controller.command({ kind: 'consent', allow: false })
+  await until((view) => view.task?.phase === 'completed')
+  expect(actions()).toBe(0)
+  expect(browserAllowed()).toBe(false)
+  const answers = client.post.mock.calls
+    .filter(([path]) => path === '/v1/threads/browser/result')
+    .map(([, input]) => {
+      const { executionId, result } = input as {
+        executionId: string
+        result: { text: string }
+      }
+      return { executionId, answer: JSON.parse(result.text) }
+    })
+  expect(answers).toEqual([
+    {
+      executionId: 'first',
+      answer: expect.objectContaining({ error: 'BROWSER_NOT_ALLOWED' }),
+    },
+    {
+      executionId: 'second',
+      answer: expect.objectContaining({ error: 'BROWSER_NOT_ALLOWED' }),
+    },
+  ])
+  const asks = views.filter(
+    (view, index) => view.askingConsent && !views[index - 1]?.askingConsent,
+  )
+  expect(asks).toHaveLength(1)
+})
+
 test('a review setting that cannot be read stops the task before it acts', async () => {
   const { controller, until, actions, setReviewActions } = setup()
   setReviewActions(new Error('Storage unavailable'))
@@ -686,6 +830,28 @@ test('a turn on Auto works at a level the session offers, its default when none 
   await controller.command({ ...send, autoIntelligence: 'low' })
   await settled(3)
   expect(sent[2].options).not.toHaveProperty('autoIntelligence')
+})
+
+test('each turn asks for replies in the language chosen when it is sent', async () => {
+  const { controller, until, setReplyLanguage } = setup()
+  const sent: Turn[] = []
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    sent.push(turn)
+    yield started(turn)
+    yield ended(turn)
+  })
+  const settled = (count: number) =>
+    until((view) => sent.length === count && view.task?.phase === 'completed')
+  await controller.initialize()
+  await controller.command(send)
+  await settled(1)
+  setReplyLanguage('French')
+  await controller.command(send)
+  await settled(2)
+  expect(sent.map(({ profile }) => profile)).toEqual([
+    { language: SYSTEM_RESPONSE_LANGUAGE },
+    { language: 'French' },
+  ])
 })
 
 test('stopping during review prevents execution and collects the canceled thread', async () => {

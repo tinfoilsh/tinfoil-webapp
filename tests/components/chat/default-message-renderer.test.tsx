@@ -28,6 +28,7 @@ const model = {
   badges: [],
   reasoning: null,
   deprecated: false,
+  multimodal: false,
 } satisfies BaseModel
 
 const Renderer = DefaultMessageRenderer.render

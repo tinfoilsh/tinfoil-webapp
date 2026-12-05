@@ -47,6 +47,8 @@ interface StepHeaderProps {
   isRunning: boolean
   // What a running step leads with in place of the progress indicator.
   runningIcon?: ReactNode
+  // What the step leads with once it is no longer running.
+  icon?: ReactNode
   // When the step started, in epoch milliseconds.
   startedAt?: number
   isExpanded: boolean
@@ -65,6 +67,7 @@ export function StepHeader({
   extra,
   isRunning,
   runningIcon,
+  icon,
   startedAt,
   isExpanded,
   onToggle,
@@ -73,6 +76,9 @@ export function StepHeader({
   labelClassName = 'text-content-primary/50',
 }: StepHeaderProps) {
   const canExpand = detailsId !== undefined
+  const leading = isRunning
+    ? (runningIcon ?? <LoadingDots size="small" />)
+    : icon
   return (
     <button
       type="button"
@@ -87,9 +93,9 @@ export function StepHeader({
           : 'cursor-default',
       )}
     >
-      {isRunning && (
+      {leading && (
         <span className="flex h-6 shrink-0 items-center" aria-hidden="true">
-          {runningIcon ?? <LoadingDots size="small" />}
+          {leading}
         </span>
       )}
       <span className={cn('min-w-0', truncate && 'truncate', labelClassName)}>

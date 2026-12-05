@@ -31,6 +31,7 @@ const MODELS: BaseModel[] = [
     badges: [],
     reasoning: null,
     deprecated: false,
+    multimodal: true,
     auto: true,
   },
   {
@@ -42,6 +43,7 @@ const MODELS: BaseModel[] = [
     badges: [],
     reasoning: null,
     deprecated: false,
+    multimodal: false,
   },
 ]
 const SAVED = {

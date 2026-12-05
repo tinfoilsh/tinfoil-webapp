@@ -22,6 +22,7 @@ const MODEL: BaseModel = {
   badges: [],
   reasoning: null,
   deprecated: false,
+  multimodal: false,
 }
 const EXPERIMENTAL = {
   kind: 'experimental' as const,

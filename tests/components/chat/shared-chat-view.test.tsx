@@ -29,6 +29,7 @@ const model: BaseModel = {
   badges: [],
   reasoning: null,
   deprecated: false,
+  multimodal: false,
 }
 
 beforeAll(() => initializeRenderers())

@@ -3,10 +3,18 @@ import {
   DEFAULT_EFFORT,
   type ReasoningEffort,
 } from '@tinfoil/chat-client/models'
+import { SYSTEM_RESPONSE_LANGUAGE } from '@tinfoil/chat-client/response-language'
 import { DEFAULT_ACCENT, type Accent } from '@tinfoil/chat-ui/accent'
 import { useEffect, useState } from 'react'
 import { storage, type WxtStorageItem } from 'wxt/utils/storage'
 import type { Catalog } from './model-choice'
+
+// Whether the user let Tinfoil read their tabs and act in them. A task asks
+// before it first uses the browser while they have not.
+export const browserAllowed = storage.defineItem<boolean>(
+  'local:browserAllowed',
+  { fallback: false },
+)
 
 // Whether an action that changes a page waits for the user's approval.
 export const reviewActions = storage.defineItem<boolean>(
@@ -27,6 +35,12 @@ export const chosenAutoLevel = storage.defineItem<string | null>(
   'local:autoIntelligence',
   { fallback: null },
 )
+
+// The language replies are written in. The browser's language applies while
+// it is the system's.
+export const replyLanguage = storage.defineItem<string>('local:language', {
+  fallback: SYSTEM_RESPONSE_LANGUAGE,
+})
 
 // The color of the extension's actions, selections and highlights.
 export const chosenAccent = storage.defineItem<Accent>('local:accent', {

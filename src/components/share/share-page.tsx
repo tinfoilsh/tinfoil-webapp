@@ -31,6 +31,7 @@ const SHARED_CHAT_MODEL: BaseModel = {
   badges: [],
   reasoning: null,
   deprecated: false,
+  multimodal: false,
 }
 // The status with which the sync service refuses to decrypt a share.
 const SHARE_DECRYPT_REFUSED_STATUS = 400

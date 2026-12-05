@@ -1321,6 +1321,8 @@ export interface components {
         defaultEnabled: boolean
       } | null
       deprecated: boolean
+      /** @description The model reads images. Auto does: the router gives a turn that carries images to a model that reads them. */
+      multimodal: boolean
       /** @description The entry that has the router choose a model for each turn. */
       auto?: boolean
     }

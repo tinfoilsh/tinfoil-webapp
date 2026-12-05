@@ -46,6 +46,8 @@ export const commandSchema = z
       executionId: z.string(),
       allow: z.boolean(),
     }),
+    // Whether Tinfoil may use the browser, as the task asked.
+    z.object({ kind: z.literal('consent'), allow: z.boolean() }),
     z.object({ kind: z.literal('select'), id: z.string() }),
     z.object({ kind: z.literal('new') }),
     z.object({ kind: z.literal('delete'), id: z.string() }),
@@ -82,6 +84,8 @@ export interface View {
     queue: QueuedMessage[]
   }
   pending?: BrowserToolRequest & { preview: string }
+  // The task waits for the user to let Tinfoil use their browser.
+  askingConsent?: boolean
   error?: string
 }
 

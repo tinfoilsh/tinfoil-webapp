@@ -1,4 +1,5 @@
 import type { HarnessClient } from '@tinfoil/chat-client/client'
+import { SYSTEM_RESPONSE_LANGUAGE } from '@tinfoil/chat-client/response-language'
 import type { Frame, Session, Turn } from '@tinfoil/chat-client/types'
 import 'fake-indexeddb/auto'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -52,7 +53,12 @@ function setup() {
         owner,
         store,
         publish,
-        async () => false,
+        {
+          browserAllowed: async () => true,
+          allowBrowser: async () => {},
+          reviewActions: async () => false,
+          replyLanguage: async () => SYSTEM_RESPONSE_LANGUAGE,
+        },
         () => ({
           execute: async () => ({ text: 'Saved' }),
           describe: async () => 'Click Save',
