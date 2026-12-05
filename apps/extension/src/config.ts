@@ -11,11 +11,7 @@ export const WEB_SIGN_IN_URL = new URL(
 ).href
 export const PANEL_PORT = 'tinfoil-panel'
 export const PANEL_PATH = 'sidepanel.html'
-export const VERIFICATION_PATH = 'verification.html'
 export const VERIFICATION_CENTER_URL = 'https://verification-center.tinfoil.sh'
-// The size of the window the verification center opens in.
-export const VERIFICATION_WINDOW_WIDTH_PX = 420
-export const VERIFICATION_WINDOW_HEIGHT_PX = 760
 export const TOKEN_TIMEOUT_MS = 30_000
 export const PANEL_HEARTBEAT_MS = 20_000
 // The waits before the panel connects again to a worker whose connections

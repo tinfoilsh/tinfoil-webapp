@@ -57,6 +57,7 @@ import {
 } from './draft-images'
 import { MoreMenu } from './more-menu'
 import { PrivacyStatus } from './privacy-status'
+import { VerificationCenter } from './verification-center'
 
 const SUGGESTIONS = [
   'Summarize the current page',
@@ -223,6 +224,7 @@ export function ChatPanel({
   const [autoLevel, setAutoLevel] = useSetting(chosenAutoLevel)
   const [lastOffered] = useSetting(catalog)
   const [chatsOpen, setChatsOpen] = useState(false)
+  const [verificationOpen, setVerificationOpen] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const composerRef = useRef<ComposerHandle>(null)
   const scroll = useRef<HTMLDivElement>(null)
@@ -390,7 +392,7 @@ export function ChatPanel({
       <header className="flex flex-none items-center justify-between gap-2 border-b border-border-subtle bg-surface-chat-background px-4 py-2.5">
         <div className="flex min-w-0 flex-col items-start gap-1">
           <Logo className="h-6 w-auto" dark={isDarkMode} />
-          <PrivacyStatus view={view} />
+          <PrivacyStatus view={view} onOpen={() => setVerificationOpen(true)} />
         </div>
         <div className="flex flex-none items-center gap-2">
           <button
@@ -415,6 +417,13 @@ export function ChatPanel({
           <MoreMenu buttonClassName={HEADER_BUTTON_CLASS_NAME} />
         </div>
       </header>
+
+      <VerificationCenter
+        isOpen={verificationOpen}
+        onClose={() => setVerificationOpen(false)}
+        verification={view.verification}
+        isDarkMode={isDarkMode}
+      />
 
       <ChatsModal
         isOpen={chatsOpen}
