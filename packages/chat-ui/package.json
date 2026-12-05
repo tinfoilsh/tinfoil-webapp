@@ -34,6 +34,7 @@
     "./toggle-switch": "./src/toggle-switch.tsx",
     "./tooltip": "./src/tooltip.tsx",
     "./use-dictation": "./src/use-dictation.ts",
+    "./use-smooth-text": "./src/use-smooth-text.ts",
     "./user-avatar": "./src/user-avatar.tsx",
     "./utils": "./src/utils.ts",
     "./WorkStep": "./src/WorkStep.tsx"

@@ -1,3 +1,4 @@
+import { useSmoothText } from '@tinfoil/chat-ui/use-smooth-text'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { GeneratingTable } from './GeneratingTable'
 import { MessageContent } from './MessageContent'
@@ -412,12 +413,16 @@ export const StreamingChunkedText = memo(function StreamingChunkedText({
   content,
   isDarkMode,
   isUser = false,
-  isStreaming = false,
+  isStreaming: isContentStreaming = false,
   citationUrlTitles,
 }: StreamingChunkedTextProps) {
+  const { text, streaming: isStreaming } = useSmoothText(
+    content,
+    isContentStreaming,
+  )
   const chunks = useMemo(
-    () => splitIntoChunks(content, isStreaming),
-    [content, isStreaming],
+    () => splitIntoChunks(text, isStreaming),
+    [text, isStreaming],
   )
 
   // A text of one chunk renders as the first of many does, so its words keep
