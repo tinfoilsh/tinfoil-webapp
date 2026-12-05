@@ -33,7 +33,7 @@ import { CapturesProvider, useStoredCaptures } from '../captures'
 import { MAX_PROMPT_CHARS } from '../config'
 import { Conversation } from '../message-view'
 import type { Command, View } from '../messages'
-import { turnModel } from '../model-choice'
+import { browserModels, turnModel } from '../model-choice'
 import { PanelConnection } from '../panel-connection'
 import {
   catalog,
@@ -548,7 +548,7 @@ export function ChatPanel({
             <div className="mb-2 flex justify-end px-3">
               <ModelPicker
                 subtle
-                models={offered.models}
+                models={browserModels(offered)}
                 autoLevels={offered.auto.levels}
                 selectedModel={turn.model}
                 onSelect={setModel}

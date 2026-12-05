@@ -1,7 +1,7 @@
 import type { Session } from '@tinfoil/chat-client/types'
 import { expect, test } from 'vitest'
 import { DEFAULT_MODEL } from '../src/config'
-import { turnModel, type Catalog } from '../src/model-choice'
+import { browserModels, turnModel, type Catalog } from '../src/model-choice'
 
 const SERVICE_DEFAULT = 'service-default'
 const CHOSEN = 'chosen-model'
@@ -19,6 +19,7 @@ function offering(
       badges: [],
       reasoning: { toggle: false, effort: true, defaultEnabled: true },
       deprecated: false,
+      multimodal: true,
       ...model,
     })) as Catalog['models'],
     auto: {
@@ -59,6 +60,27 @@ test('a turn runs on the chosen model only while the service offers it', () => {
     model: SERVICE_DEFAULT,
   })
   expect(turnModel(null, { model: CHOSEN })).toEqual({ model: DEFAULT_MODEL })
+})
+
+test('only a model that reads images is offered for tasks or runs one', () => {
+  const offered = offering(
+    { id: AUTO, auto: true },
+    { id: CHOSEN, multimodal: false },
+    { id: SERVICE_DEFAULT },
+  )
+  expect(browserModels(offered).map(({ id }) => id)).toEqual([
+    AUTO,
+    SERVICE_DEFAULT,
+  ])
+  // A model chosen before it was known not to read images gives way to the
+  // extension's default.
+  expect(turnModel(offered, { model: CHOSEN })).toEqual({
+    model: AUTO,
+    autoIntelligence: 'balanced',
+  })
+  expect(turnModel(offered, { model: SERVICE_DEFAULT })).toEqual({
+    model: SERVICE_DEFAULT,
+  })
 })
 
 test('Auto works at the chosen level while the service offers it, and at its default otherwise', () => {

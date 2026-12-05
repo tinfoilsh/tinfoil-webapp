@@ -23,7 +23,7 @@ import {
   type ReactNode,
 } from 'react'
 import { WEB_SIGN_IN_URL } from '../config'
-import { turnModel } from '../model-choice'
+import { browserModels, turnModel } from '../model-choice'
 import {
   browserAllowed,
   catalog,
@@ -204,7 +204,7 @@ function ModelSection({ isDarkMode }: { isDarkMode: boolean }) {
             detail="Answers your messages and works in your tabs, from the next message you send."
           >
             <ModelPicker
-              models={offered.models}
+              models={browserModels(offered)}
               autoLevels={offered.auto.levels}
               selectedModel={turn.model}
               onSelect={setModel}
