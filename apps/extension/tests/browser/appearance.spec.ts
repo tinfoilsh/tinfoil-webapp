@@ -40,7 +40,7 @@ test.afterAll(async () => {
 const fill = (locator: Locator) =>
   locator.evaluate((element) => getComputedStyle(element).backgroundColor)
 
-test('an accent chosen in settings colors every page of the extension in both color schemes', async () => {
+test('an accent chosen in settings colors the settings page in both color schemes and opens the side panel in it', async () => {
   const settings = await context.newPage()
   await settings.goto(
     `chrome-extension://${extensionId}/options.html#appearance`,

@@ -1,6 +1,7 @@
 import { normalizeAccent } from '@tinfoil/chat-ui/accent'
 import { useLayoutEffect, useSyncExternalStore } from 'react'
 import { chosenAccent, useSetting } from '../settings'
+import { ACCENT_CACHE_KEY } from './accent-cache'
 
 const DARK_SCHEME = '(prefers-color-scheme: dark)'
 
@@ -31,6 +32,12 @@ export function useAccent() {
   const [accent] = useSetting(chosenAccent)
   useLayoutEffect(() => {
     if (accent === undefined) return
-    document.documentElement.dataset.accent = normalizeAccent(accent)
+    const chosen = normalizeAccent(accent)
+    document.documentElement.dataset.accent = chosen
+    try {
+      localStorage.setItem(ACCENT_CACHE_KEY, chosen)
+    } catch {
+      // Storage can be blocked; the next page opens in the default first.
+    }
   }, [accent])
 }
