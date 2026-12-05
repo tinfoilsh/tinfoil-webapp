@@ -432,6 +432,9 @@ it('lists the first page again while older chats are indexed, in place of what i
     'Trip itineraryHosted preview · Weekend plans · 3d ago',
     'Packing listMarkdown artifact · Weekend plans · 3d ago',
   ])
+  expect(within(dialog).getByRole('status')).toHaveTextContent(
+    'Finding artifacts in older chats…',
+  )
   expect(
     within(dialog).queryByRole('button', { name: 'Load more' }),
   ).not.toBeInTheDocument()
@@ -451,6 +454,7 @@ it('lists the first page again while older chats are indexed, in place of what i
     'Response chartHTML artifact · Survey results · 3d ago',
     'Trip itineraryHosted preview · Weekend plans · 3d ago',
   ])
+  expect(within(dialog).queryByRole('status')).toBeNull()
   expect(
     within(dialog).getByRole('button', { name: 'Load more' }),
   ).toBeInTheDocument()
@@ -478,6 +482,7 @@ it('keeps the artifacts shown when listing them again fails, and reads the list 
   expect(rows()).toEqual([
     'Trip itineraryHosted preview · Weekend plans · 3d ago',
   ])
+  expect(within(dialog).queryByRole('status')).toBeNull()
   expect(
     within(dialog).queryByRole('button', { name: 'Load more' }),
   ).not.toBeInTheDocument()
@@ -498,11 +503,15 @@ it('keeps the artifacts shown when listing them again fails, and reads the list 
   ])
 })
 
-it('stops listing the artifacts again once the list is closed', async () => {
+it('says it is still finding artifacts before any are listed, and stops once the list is closed', async () => {
   const relisted = deferred<ArtifactPage>()
   answerListings(listing([], { indexing: true }), relisted.promise)
   render(page())
   const dialog = await openAllArtifacts()
+  expect(
+    await within(dialog).findByText('Finding artifacts in older chats…'),
+  ).toBeInTheDocument()
+  expect(within(dialog).queryByText('No artifacts yet.')).toBeNull()
   await waitFor(() =>
     expect(requested('/v1/artifacts/list')).toEqual([
       { key: KEY },
