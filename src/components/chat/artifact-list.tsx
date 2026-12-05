@@ -118,7 +118,7 @@ export function ArtifactList({
       </p>
     )
 
-  const listFailed = !!error && artifacts.length === 0 && !hasMore
+  const listFailed = !!error && !hasMore
 
   return (
     <div>

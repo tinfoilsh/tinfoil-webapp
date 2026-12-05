@@ -3,8 +3,8 @@ import type { HarnessAPI } from './runtime'
 import type { Artifact, ArtifactPage, OpenedArtifact } from './types'
 
 // The artifacts the replies in the account's stored chats drew, which the
-// harness reads from the chats themselves. It lists none of a chat kept on
-// this device.
+// harness keeps beside each chat. It lists none of a chat kept on this
+// device.
 
 // What tells one artifact from another: its chat, the reply that drew it and
 // the call it was drawn with.
@@ -15,9 +15,11 @@ export const artifactKey = ({
 }: Pick<Artifact, 'threadId' | 'messageId' | 'toolCallId'>) =>
   JSON.stringify([threadId, messageId, toolCallId])
 
-// A page of the artifacts of every stored chat, or of a project's chats: the
-// chats in the order the chat list shows them, each chat's artifacts newest
-// first. The page after the last has an empty cursor.
+// A page of the artifacts of every stored chat, or of a project's chats,
+// newest first by when their reply was written. The page after the last has
+// an empty cursor. While the page says it is indexing, the harness is still
+// finding the artifacts of chats stored before it kept them beside each
+// chat, and the first page listed again shows more of them.
 export const listArtifacts = (
   api: HarnessAPI,
   { projectId, cursor }: { projectId?: string; cursor?: string },
@@ -29,9 +31,8 @@ export const listArtifacts = (
     { signal },
   )
 
-// The pages read so far with another after them. The harness may list a chat
-// again on a later page when the chat list files it again between the two,
-// so an artifact already read is left out.
+// The pages read so far with another after them. The list can change between
+// two pages, so an artifact already read is left out.
 export function withArtifactPage(
   read: readonly Artifact[],
   page: readonly Artifact[],

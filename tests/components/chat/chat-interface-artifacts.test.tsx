@@ -2,7 +2,12 @@ import { ChatInterface } from '@/components/chat/chat-interface'
 import { ProjectProvider } from '@/components/project/project-provider'
 import { UI_SIDEBAR_OPEN } from '@/constants/storage-keys'
 import { HarnessError } from '@/services/harness/sse'
-import type { Artifact, Thread, ThreadSummary } from '@/services/harness/types'
+import type {
+  Artifact,
+  ArtifactPage,
+  Thread,
+  ThreadSummary,
+} from '@/services/harness/types'
 import {
   act,
   fireEvent,
@@ -116,6 +121,12 @@ const chart = artifact(survey, 'call_chart', {
   sourceType: 'html',
 })
 const findings = artifact(survey, 'call_findings', { title: 'Findings' })
+// A page of artifacts as the harness lists it: the last, with every older
+// chat's artifacts found, unless told otherwise.
+const listing = (
+  artifacts: Artifact[],
+  { nextCursor = '', indexing = false }: Partial<ArtifactPage> = {},
+): ArtifactPage => ({ artifacts, nextCursor, indexing })
 // A Markdown source whose only heading names it in the artifact sidebar.
 const markdownSource = (heading: string) => ({
   type: 'markdown',
@@ -139,6 +150,16 @@ function deferred<T>() {
     resolve = done
   })
   return { promise, resolve }
+}
+
+// Answers each listing of artifacts with the next of answers, and refuses
+// any listing after them.
+function answerListings(...answers: (ArtifactPage | Promise<ArtifactPage>)[]) {
+  routes['/v1/artifacts/list'] = () => {
+    const answer = answers.shift()
+    if (!answer) throw new Error('Unexpected artifact listing')
+    return answer
+  }
 }
 
 // Signs in to a harness that lists artifacts unless told it does not.
@@ -193,12 +214,11 @@ beforeEach(() => {
 })
 
 it('lists the artifacts of every stored chat a page at a time, each once', async () => {
-  // The harness lists a chat again when the chat list files it again
-  // between two pages.
+  // The list can change between two pages.
   routes['/v1/artifacts/list'] = ({ cursor }) =>
     cursor === 'page-2'
-      ? { artifacts: [packing, chart], nextCursor: '' }
-      : { artifacts: [itinerary, packing], nextCursor: 'page-2' }
+      ? listing([packing, chart])
+      : listing([itinerary, packing], { nextCursor: 'page-2' })
   render(page())
 
   const dialog = await openAllArtifacts()
@@ -228,10 +248,7 @@ it('lists the artifacts of every stored chat a page at a time, each once', async
 })
 
 it('opens an artifact from the list in the artifact sidebar, leaving the open chat', async () => {
-  routes['/v1/artifacts/list'] = () => ({
-    artifacts: [packing],
-    nextCursor: '',
-  })
+  routes['/v1/artifacts/list'] = () => listing([packing])
   routes['/v1/artifacts/get'] = () =>
     opened(packing, markdownSource('Pack light'))
   render(page())
@@ -257,10 +274,7 @@ it('opens an artifact from the list in the artifact sidebar, leaving the open ch
 })
 
 it('opens only the artifact asked for last', async () => {
-  routes['/v1/artifacts/list'] = () => ({
-    artifacts: [budget, packing],
-    nextCursor: '',
-  })
+  routes['/v1/artifacts/list'] = () => listing([budget, packing])
   const first = deferred<unknown>()
   const second = deferred<unknown>()
   routes['/v1/artifacts/get'] = ({ toolCallId }) =>
@@ -285,10 +299,7 @@ it('opens only the artifact asked for last', async () => {
 })
 
 it("opens an artifact's chat from the list", async () => {
-  routes['/v1/artifacts/list'] = () => ({
-    artifacts: [itinerary],
-    nextCursor: '',
-  })
+  routes['/v1/artifacts/list'] = () => listing([itinerary])
   const stored: Thread = {
     ...weekend,
     presetId: null,
@@ -328,7 +339,7 @@ it('keeps an artifact it cannot draw in the list, and opens no sidebar for it', 
     title: 'Floor plan',
     sourceType: 'cad',
   })
-  routes['/v1/artifacts/list'] = () => ({ artifacts: [model], nextCursor: '' })
+  routes['/v1/artifacts/list'] = () => listing([model])
   routes['/v1/artifacts/get'] = () =>
     opened(model, { type: 'cad', cad: 'SOLID' })
   render(page())
@@ -362,7 +373,7 @@ it('says why the list could not be read, and reads it again when asked', async (
     'The chats could not be read',
   )
 
-  routes['/v1/artifacts/list'] = () => ({ artifacts: [], nextCursor: '' })
+  routes['/v1/artifacts/list'] = () => listing([])
   fireEvent.click(within(dialog).getByRole('button', { name: 'Try again' }))
 
   expect(
@@ -375,14 +386,14 @@ it('says why the list could not be read, and reads it again when asked', async (
 it('keeps the pages read when a later one fails, and offers it again', async () => {
   let refuse = true
   routes['/v1/artifacts/list'] = ({ cursor }) => {
-    if (!cursor) return { artifacts: [itinerary], nextCursor: 'page-2' }
+    if (!cursor) return listing([itinerary], { nextCursor: 'page-2' })
     if (refuse)
       throw new HarnessError({
         code: 'UPSTREAM_REFUSED',
         action: 'retry',
         message: 'The chats could not be read',
       })
-    return { artifacts: [chart], nextCursor: '' }
+    return listing([chart])
   }
   render(page())
   const dialog = await openAllArtifacts()
@@ -407,11 +418,113 @@ it('keeps the pages read when a later one fails, and offers it again', async () 
   ])
 })
 
+it('lists the first page again while older chats are indexed, in place of what it showed', async () => {
+  const relisted = deferred<ArtifactPage>()
+  answerListings(
+    listing([itinerary, packing], { nextCursor: 'page-2', indexing: true }),
+    relisted.promise,
+  )
+  render(page())
+  const dialog = await openAllArtifacts()
+
+  await within(dialog).findByText('Trip itinerary')
+  expect(rows()).toEqual([
+    'Trip itineraryHosted preview · Weekend plans · 3d ago',
+    'Packing listMarkdown artifact · Weekend plans · 3d ago',
+  ])
+  expect(
+    within(dialog).queryByRole('button', { name: 'Load more' }),
+  ).not.toBeInTheDocument()
+  await waitFor(() =>
+    expect(requested('/v1/artifacts/list')).toEqual([
+      { key: KEY },
+      { key: KEY },
+    ]),
+  )
+
+  await act(async () =>
+    relisted.resolve(listing([chart, itinerary], { nextCursor: 'page-2' })),
+  )
+
+  await within(dialog).findByText('Response chart')
+  expect(rows()).toEqual([
+    'Response chartHTML artifact · Survey results · 3d ago',
+    'Trip itineraryHosted preview · Weekend plans · 3d ago',
+  ])
+  expect(
+    within(dialog).getByRole('button', { name: 'Load more' }),
+  ).toBeInTheDocument()
+  expect(requested('/v1/artifacts/list')).toEqual([{ key: KEY }, { key: KEY }])
+})
+
+it('keeps the artifacts shown when listing them again fails, and reads the list again when asked', async () => {
+  let refuse = true
+  routes['/v1/artifacts/list'] = () => {
+    if (requested('/v1/artifacts/list').length === 1)
+      return listing([itinerary], { nextCursor: 'page-2', indexing: true })
+    if (refuse)
+      throw new HarnessError({
+        code: 'UPSTREAM_REFUSED',
+        action: 'retry',
+        message: 'The chats could not be read',
+      })
+    return listing([chart, itinerary])
+  }
+  render(page())
+  const dialog = await openAllArtifacts()
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    'The chats could not be read',
+  )
+  expect(rows()).toEqual([
+    'Trip itineraryHosted preview · Weekend plans · 3d ago',
+  ])
+  expect(
+    within(dialog).queryByRole('button', { name: 'Load more' }),
+  ).not.toBeInTheDocument()
+
+  refuse = false
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Try again' }))
+
+  await within(dialog).findByText('Response chart')
+  expect(rows()).toEqual([
+    'Response chartHTML artifact · Survey results · 3d ago',
+    'Trip itineraryHosted preview · Weekend plans · 3d ago',
+  ])
+  expect(within(dialog).queryByRole('alert')).toBeNull()
+  expect(requested('/v1/artifacts/list')).toEqual([
+    { key: KEY },
+    { key: KEY },
+    { key: KEY },
+  ])
+})
+
+it('stops listing the artifacts again once the list is closed', async () => {
+  const relisted = deferred<ArtifactPage>()
+  answerListings(listing([], { indexing: true }), relisted.promise)
+  render(page())
+  const dialog = await openAllArtifacts()
+  await waitFor(() =>
+    expect(requested('/v1/artifacts/list')).toEqual([
+      { key: KEY },
+      { key: KEY },
+    ]),
+  )
+
+  fireEvent.click(
+    within(dialog).getByRole('button', { name: 'Close artifacts' }),
+  )
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog', { name: 'Artifacts' })).toBeNull(),
+  )
+  await act(async () =>
+    relisted.resolve(listing([itinerary], { indexing: true })),
+  )
+
+  expect(requested('/v1/artifacts/list')).toEqual([{ key: KEY }, { key: KEY }])
+})
+
 it("lists a project's artifacts in the project's sidebar", async () => {
-  routes['/v1/artifacts/list'] = () => ({
-    artifacts: [findings],
-    nextCursor: '',
-  })
+  routes['/v1/artifacts/list'] = () => listing([findings])
   routes['/v1/artifacts/get'] = () =>
     opened(findings, markdownSource('Most agree'))
   render(page(project.id))
