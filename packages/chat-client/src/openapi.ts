@@ -790,7 +790,7 @@ export interface paths {
     put?: never
     /**
      * List artifacts
-     * @description Lists a page of the artifacts the replies in the account's stored chats drew, or with projectId in that project's chats: each render_artifact_preview call whose arguments a client draws, in a message the chat shows. The chats come in the order the chat list shows them, and each chat's artifacts newest first. They are read from the chats, so a chat deleted, moved or changed takes its artifacts with it, and a chat the list files again between pages may be listed twice. The list holds no artifact's source, which /v1/artifacts/get returns. Device chats are not listed.
+     * @description Lists a page of the artifacts the replies in the account's stored chats drew, or with projectId in that project's chats: each render_artifact_preview call whose arguments a client draws, in a message the chat shows, at most the newest 200 of a chat. They come newest first, by when their reply was written. Each write of a chat keeps its artifacts in step, so a chat deleted, moved or changed takes its artifacts with it. A chat stored before its artifacts were kept apart is read the first time a listing finds it, a few at a time: while indexing is true, more remain, and a client lists again from the first page to show them. The list holds no artifact's source, which /v1/artifacts/get returns. Device chats are not listed.
      */
     post: operations['artifactsList']
     delete?: never
@@ -3885,6 +3885,8 @@ export interface operations {
             artifacts: components['schemas']['Artifact'][]
             /** @description Empty on the last page. */
             nextCursor: string
+            /** @description True while chats stored before their artifacts were kept apart remain to be read after this listing read some. A listing that could read none says false. */
+            indexing: boolean
           }
         }
       }
