@@ -9,6 +9,7 @@ import {
   SETTINGS_ACCENT,
   SETTINGS_CHAT_FONT,
   SETTINGS_CHAT_TEXT_SIZE,
+  SETTINGS_THEME,
   SETTINGS_THEME_MODE,
 } from '@/constants/storage-keys'
 import { getView, publish } from '@/services/harness/runtime'
@@ -23,13 +24,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 function bootAttributes(
   saved: Record<string, string>,
   page = document.implementation.createHTMLDocument(),
+  prefersDark = false,
 ) {
   runInNewContext(
     readFileSync(resolve(process.cwd(), 'public/js/boot.js'), 'utf8'),
     {
       localStorage: { getItem: (key: string) => saved[key] ?? null },
       document: page,
-      window: { matchMedia: () => ({ matches: false }), innerHeight: 800 },
+      window: {
+        matchMedia: () => ({ matches: prefersDark }),
+        innerHeight: 800,
+      },
     },
   )
   return new Map(
@@ -48,17 +53,29 @@ beforeEach(() => {
 })
 
 describe('the theme', () => {
-  it('gives the browser the saved dark scheme before styles load on a light device', () => {
-    const page = document.implementation.createHTMLDocument()
-    const scheme = page.createElement('meta')
-    scheme.name = 'color-scheme'
-    scheme.content = 'light dark'
-    page.head.append(scheme)
+  it.each([
+    { mode: 'dark', legacy: '', prefersDark: false, expected: 'dark' },
+    { mode: 'sepia', legacy: 'dark', prefersDark: false, expected: 'dark' },
+    { mode: 'sepia', legacy: '', prefersDark: true, expected: 'dark' },
+  ])(
+    'paints $expected with saved mode "$mode", legacy theme "$legacy", and device dark mode $prefersDark',
+    ({ mode, legacy, prefersDark, expected }) => {
+      const page = document.implementation.createHTMLDocument()
+      const scheme = page.createElement('meta')
+      scheme.name = 'color-scheme'
+      scheme.content = 'light dark'
+      page.head.append(scheme)
 
-    bootAttributes({ [SETTINGS_THEME_MODE]: 'dark' }, page)
+      const attributes = bootAttributes(
+        { [SETTINGS_THEME_MODE]: mode, [SETTINGS_THEME]: legacy },
+        page,
+        prefersDark,
+      )
 
-    expect(scheme.content).toBe('dark')
-  })
+      expect(scheme.content).toBe(expected)
+      expect(attributes.get('data-theme')).toBe(expected)
+    },
+  )
 
   it('stays the one this device saved until the settings load', () => {
     localStorage.setItem(SETTINGS_THEME_MODE, 'dark')
