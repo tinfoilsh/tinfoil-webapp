@@ -1,4 +1,6 @@
+import { normalizeAccent } from '@tinfoil/chat-ui/accent'
 import { useLayoutEffect, useSyncExternalStore } from 'react'
+import { chosenAccent, useSetting } from '../settings'
 
 const DARK_SCHEME = '(prefers-color-scheme: dark)'
 
@@ -21,4 +23,14 @@ export function useDarkMode(): boolean {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
   }, [dark])
   return dark
+}
+
+// The accent the user chose, which the page follows as it changes on any
+// page of the extension. The web app's styles read it from the document.
+export function useAccent() {
+  const [accent] = useSetting(chosenAccent)
+  useLayoutEffect(() => {
+    if (accent === undefined) return
+    document.documentElement.dataset.accent = normalizeAccent(accent)
+  }, [accent])
 }
