@@ -66,10 +66,21 @@ type CreateBrowser = (
 
 // The user's settings, read as a task needs them.
 export interface TaskSettings {
+  // Whether the user let Tinfoil use their browser, and letting it.
+  browserAllowed: () => Promise<boolean>
+  allowBrowser: () => Promise<void>
   // Whether an action that changes a page waits for the user's approval.
   reviewActions: () => Promise<boolean>
   // The language replies are written in.
   replyLanguage: () => Promise<string>
+}
+
+// What the model is told of a browser action the user did not let Tinfoil
+// take.
+const BROWSER_REFUSED = {
+  error: 'BROWSER_NOT_ALLOWED',
+  message:
+    'The user did not allow Tinfoil to use their browser. Continue without it.',
 }
 
 export class TaskController {
@@ -77,12 +88,19 @@ export class TaskController {
   private task?: Task
   private verified = false
   private error?: string
-  private active?: { abort: AbortController; done: Promise<void> }
+  private active?: {
+    abort: AbortController
+    done: Promise<void>
+    // The user refused the browser to the run, which is not asked again.
+    refused?: boolean
+  }
   private review?: {
     request: BrowserToolRequest
     preview: string
     resolve: (allow: boolean) => void
   }
+  // The task waits for the user to let Tinfoil use their browser.
+  private consent?: { resolve: (allow: boolean) => void }
   private disposed = false
   private reconnecting = false
   private generation = 0
@@ -174,6 +192,7 @@ export class TaskController {
         ...this.review.request,
         preview: this.review.preview,
       },
+      askingConsent: this.consent !== undefined,
     })
   }
 
@@ -191,7 +210,8 @@ export class TaskController {
   command(command: Command): Promise<void> {
     if (command.kind === 'stop') return this.stop()
     const generation = this.generation
-    if (command.kind === 'review') return this.handle(command, generation)
+    if (command.kind === 'review' || command.kind === 'consent')
+      return this.handle(command, generation)
     const pending = this.transitions.then(() =>
       this.handle(command, generation),
     )
@@ -271,6 +291,19 @@ export class TaskController {
         if (this.task) this.task.phase = 'running'
         await this.emit()
         return
+      case 'consent': {
+        const consent = this.consent
+        if (!consent)
+          throw new Error('Tinfoil is no longer asking to use your browser.')
+        if (command.allow) await this.settings.allowBrowser()
+        // The task may have been stopped while the answer was kept.
+        if (this.consent !== consent) return
+        this.consent = undefined
+        consent.resolve(command.allow)
+        if (this.task) this.task.phase = 'running'
+        await this.emit()
+        return
+      }
       case 'new':
       case 'select':
       case 'delete':
@@ -480,6 +513,7 @@ export class TaskController {
     this.active = active
     active.done = this.run(task, signal, turn).finally(async () => {
       this.review = undefined
+      this.consent = undefined
       if (this.active === active) this.active = undefined
       await this.save(task)
     })
@@ -641,30 +675,25 @@ export class TaskController {
       receipt.runId,
       request.executionId,
     )
+    const allowed = !!previous || (await this.browserAllowed(task, signal))
     if (
       !previous &&
+      allowed &&
       changesPage(request.operation) &&
       (await this.reviewRequired())
     ) {
       const preview = await driver.describe(request.operation)
       signal.throwIfAborted()
-      const allow = await new Promise<boolean>((resolve, reject) => {
-        const aborted = () => {
+      const allow = await this.untilAnswered(
+        task,
+        signal,
+        (resolve) => {
+          this.review = { request, preview, resolve }
+        },
+        () => {
           this.review = undefined
-          reject(signal.reason)
-        }
-        signal.addEventListener('abort', aborted, { once: true })
-        this.review = {
-          request,
-          preview,
-          resolve: (value) => {
-            signal.removeEventListener('abort', aborted)
-            resolve(value)
-          },
-        }
-        task.phase = 'review'
-        void this.emit()
-      })
+        },
+      )
       if (!allow)
         throw new BrowserError(
           'USER_REFUSED',
@@ -678,6 +707,7 @@ export class TaskController {
       request.executionId,
       async (): Promise<BrowserResult> => {
         signal.throwIfAborted()
+        if (!allowed) return { text: JSON.stringify(BROWSER_REFUSED) }
         try {
           return await driver.execute(request.operation)
         } catch (cause) {
@@ -724,6 +754,64 @@ export class TaskController {
     } catch (cause) {
       logError('Unable to keep a capture', cause)
     }
+  }
+
+  // Whether the user lets Tinfoil use their browser, asked of them until they
+  // allow it. A run they refuse it to is not asked again, and nothing runs
+  // in the browser because the answer could not be read.
+  private async browserAllowed(
+    task: Task,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const active = this.active
+    if (active?.refused) return false
+    let allowed: boolean
+    try {
+      allowed = await this.settings.browserAllowed()
+    } catch (cause) {
+      throw new BrowserError(
+        'SETTINGS_UNAVAILABLE',
+        'Whether Tinfoil may use your browser could not be read, so the task was stopped before acting.',
+        { cause },
+      )
+    }
+    if (allowed) return true
+    signal.throwIfAborted()
+    const allow = await this.untilAnswered(
+      task,
+      signal,
+      (resolve) => {
+        this.consent = { resolve }
+      },
+      () => {
+        this.consent = undefined
+      },
+    )
+    if (!allow && active) active.refused = true
+    return allow
+  }
+
+  // Holds the task until the user answers what it asks them, which the
+  // panel shows meanwhile. Stopping the task withdraws the question.
+  private untilAnswered(
+    task: Task,
+    signal: AbortSignal,
+    ask: (answer: (allow: boolean) => void) => void,
+    withdraw: () => void,
+  ): Promise<boolean> {
+    return new Promise<boolean>((resolve, reject) => {
+      const aborted = () => {
+        withdraw()
+        reject(signal.reason)
+      }
+      signal.addEventListener('abort', aborted, { once: true })
+      ask((allow) => {
+        signal.removeEventListener('abort', aborted)
+        resolve(allow)
+      })
+      task.phase = 'review'
+      void this.emit()
+    })
   }
 
   // Whether the user asked to approve actions. An action does not run

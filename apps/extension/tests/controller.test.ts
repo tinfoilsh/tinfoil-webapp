@@ -36,6 +36,7 @@ function setup(offered: Session = session) {
   const views: View[] = []
   const observers = new Set<(view: View) => void>()
   let actions = 0
+  let browserAllowed = true
   let reviewActions: boolean | Error = false
   let replyLanguage = SYSTEM_RESPONSE_LANGUAGE
   const browser = {
@@ -53,6 +54,10 @@ function setup(offered: Session = session) {
       for (const observe of observers) observe(view)
     },
     {
+      browserAllowed: async () => browserAllowed,
+      allowBrowser: async () => {
+        browserAllowed = true
+      },
       reviewActions: async () => {
         if (reviewActions instanceof Error) throw reviewActions
         return reviewActions
@@ -83,9 +88,14 @@ function setup(offered: Session = session) {
   return {
     store,
     controller,
+    views,
     until,
     browser,
     actions: () => actions,
+    browserAllowed: () => browserAllowed,
+    setBrowserAllowed: (value: boolean) => {
+      browserAllowed = value
+    },
     setReviewActions: (value: boolean | Error) => {
       reviewActions = value
     },
@@ -643,6 +653,93 @@ test('actions run unreviewed until review is turned on, and a waiting action sta
       .filter(([path]) => path === '/v1/threads/browser/result')
       .map(([, input]) => (input as { executionId: string }).executionId),
   ).toEqual(['first', 'second', 'third'])
+})
+
+test('the browser is used once the user allows it, and from then on without asking', async () => {
+  const {
+    controller,
+    views,
+    until,
+    actions,
+    browserAllowed,
+    setBrowserAllowed,
+  } = setup()
+  setBrowserAllowed(false)
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    yield started(turn)
+    yield browserRequest(turn)
+    yield ended(turn)
+  })
+  answerPosts({
+    '/v1/threads/browser/result': () => ({ accepted: true }),
+  })
+  await controller.initialize()
+  await controller.command(send)
+  const asking = await until((view) => !!view.askingConsent)
+  expect(asking.task?.phase).toBe('review')
+  expect(actions()).toBe(0)
+
+  await controller.command({ kind: 'consent', allow: true })
+  const done = await until((view) => view.task?.phase === 'completed')
+  expect(done.askingConsent).toBe(false)
+  expect(browserAllowed()).toBe(true)
+  expect(actions()).toBe(1)
+
+  const seen = views.length
+  await controller.command(send)
+  await until((view) => actions() === 2 && view.task?.phase === 'completed')
+  expect(views.slice(seen).some((view) => view.askingConsent)).toBe(false)
+})
+
+test('a run the user refuses the browser to tells the model, acts nowhere, and does not ask again', async () => {
+  const {
+    controller,
+    views,
+    until,
+    actions,
+    browserAllowed,
+    setBrowserAllowed,
+  } = setup()
+  setBrowserAllowed(false)
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    yield started(turn)
+    yield browserRequest(turn, 'first')
+    yield browserRequest(turn, 'second')
+    yield ended(turn)
+  })
+  answerPosts({
+    '/v1/threads/browser/result': () => ({ accepted: true }),
+  })
+  await controller.initialize()
+  await controller.command(send)
+  await until((view) => !!view.askingConsent)
+  await controller.command({ kind: 'consent', allow: false })
+  await until((view) => view.task?.phase === 'completed')
+  expect(actions()).toBe(0)
+  expect(browserAllowed()).toBe(false)
+  const answers = client.post.mock.calls
+    .filter(([path]) => path === '/v1/threads/browser/result')
+    .map(([, input]) => {
+      const { executionId, result } = input as {
+        executionId: string
+        result: { text: string }
+      }
+      return { executionId, answer: JSON.parse(result.text) }
+    })
+  expect(answers).toEqual([
+    {
+      executionId: 'first',
+      answer: expect.objectContaining({ error: 'BROWSER_NOT_ALLOWED' }),
+    },
+    {
+      executionId: 'second',
+      answer: expect.objectContaining({ error: 'BROWSER_NOT_ALLOWED' }),
+    },
+  ])
+  const asks = views.filter(
+    (view, index) => view.askingConsent && !views[index - 1]?.askingConsent,
+  )
+  expect(asks).toHaveLength(1)
 })
 
 test('a review setting that cannot be read stops the task before it acts', async () => {

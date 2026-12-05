@@ -54,6 +54,8 @@ function setup() {
         store,
         publish,
         {
+          browserAllowed: async () => true,
+          allowBrowser: async () => {},
           reviewActions: async () => false,
           replyLanguage: async () => SYSTEM_RESPONSE_LANGUAGE,
         },

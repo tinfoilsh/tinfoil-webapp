@@ -43,6 +43,7 @@ import {
   useSetting,
 } from '../settings'
 import { TaskStore } from '../storage'
+import { ChromeLogo } from '../ui/chrome-logo'
 import { Logo } from '../ui/logo'
 import { MICROPHONE_SETTINGS_URL, microphonePermission } from '../ui/microphone'
 import { ModelPicker } from '../ui/model-picker'
@@ -78,6 +79,7 @@ const NO_CAPTURES: string[] = []
 // worker put them, on this device.
 let kept: TaskStore | undefined
 const keptStore = () => (kept ??= new TaskStore())
+const CONSENT_BUTTON_CLASS_NAME = 'h-10 w-full rounded-full'
 const NOTICE_BUTTON_CLASS_NAME =
   'flex h-9 shrink-0 items-center gap-1 self-start whitespace-nowrap rounded-site-control border border-red-300 px-3 text-xs font-medium transition-colors hover:bg-red-500/10 dark:border-red-500/40 dark:hover:bg-red-500/20'
 
@@ -101,6 +103,63 @@ function ProblemNotice({
   )
 }
 
+// A question Tinfoil asks before it acts in the browser, under Chrome's name.
+function BrowserCard({
+  label,
+  children,
+}: {
+  label: string
+  children: ReactNode
+}) {
+  return (
+    <section
+      aria-label={label}
+      className="mb-2 rounded-2xl border border-border-subtle bg-surface-chat p-4 shadow-sm"
+    >
+      <div className="flex items-center gap-2 text-sm text-content-secondary">
+        <ChromeLogo />
+        Chrome
+      </div>
+      {children}
+    </section>
+  )
+}
+
+// Asks the user to let Tinfoil use their browser, which it then does until
+// they take that back in settings.
+function ConsentCard({ onAnswer }: { onAnswer: (allow: boolean) => void }) {
+  return (
+    <BrowserCard label="Allow browser access">
+      <p
+        role="alert"
+        className="mt-3 font-aeonik text-base font-medium text-content-primary"
+      >
+        Allow Tinfoil to use your Chrome?
+      </p>
+      <p className="mt-1 text-sm leading-relaxed text-content-secondary">
+        Tinfoil can read your open tabs and take actions in them to help
+        complete your tasks.
+      </p>
+      <div className="mt-4 flex flex-col gap-2">
+        <Button
+          variant="outline"
+          className={CONSENT_BUTTON_CLASS_NAME}
+          onClick={() => onAnswer(false)}
+        >
+          Deny
+        </Button>
+        <Button
+          variant="solid"
+          className={CONSENT_BUTTON_CLASS_NAME}
+          onClick={() => onAnswer(true)}
+        >
+          Allow
+        </Button>
+      </div>
+    </BrowserCard>
+  )
+}
+
 // A browser action waiting for the user to allow it.
 function ReviewCard({
   pending,
@@ -112,11 +171,8 @@ function ReviewCard({
   const [isExpanded, setIsExpanded] = useState(false)
   const detailsId = useId()
   return (
-    <section
-      aria-label="Review browser action"
-      className="mb-2 rounded-2xl border border-border-subtle bg-surface-chat px-3 py-2.5 shadow-sm"
-    >
-      <p role="alert" className="text-sm font-medium text-content-primary">
+    <BrowserCard label="Review browser action">
+      <p role="alert" className="mt-3 text-sm font-medium text-content-primary">
         {pending.preview}
       </p>
       <StepHeader
@@ -139,7 +195,7 @@ function ReviewCard({
           Decline
         </Button>
       </div>
-    </section>
+    </BrowserCard>
   )
 }
 
@@ -274,7 +330,13 @@ export function ChatPanel({
   useEffect(() => {
     const element = scroll.current
     if (following.current && element) element.scrollTop = element.scrollHeight
-  }, [task?.state.messages, task?.phase, view.pending, problem])
+  }, [
+    task?.state.messages,
+    task?.phase,
+    view.pending,
+    view.askingConsent,
+    problem,
+  ])
 
   const command = async (value: Command) => {
     setError('')
@@ -447,6 +509,11 @@ export function ChatPanel({
                   </button>
                 )
               }
+            />
+          )}
+          {view.askingConsent && (
+            <ConsentCard
+              onAnswer={(allow) => void command({ kind: 'consent', allow })}
             />
           )}
           {view.pending && (

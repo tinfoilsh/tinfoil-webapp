@@ -10,6 +10,7 @@ import {
 import { TaskController } from '../controller'
 import { PanelHost } from '../panel-host'
 import {
+  browserAllowed,
   catalog,
   privacyVerified,
   replyLanguage,
@@ -27,6 +28,8 @@ export default defineBackground(() => {
         store,
         publish,
         {
+          browserAllowed: () => browserAllowed.getValue(),
+          allowBrowser: () => browserAllowed.setValue(true),
           reviewActions: () => reviewActions.getValue(),
           replyLanguage: () => replyLanguage.getValue(),
         },

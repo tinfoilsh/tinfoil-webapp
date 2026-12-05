@@ -25,6 +25,7 @@ import {
 import { WEB_SIGN_IN_URL } from '../config'
 import { turnModel } from '../model-choice'
 import {
+  browserAllowed,
   catalog,
   chosenAccent,
   chosenAutoLevel,
@@ -50,6 +51,7 @@ const SECTIONS = [
 ] as const
 type SectionId = (typeof SECTIONS)[number]['id']
 
+const BROWSER_ALLOWED_LABEL = 'Allow Tinfoil to use Chrome'
 const REVIEW_ACTIONS_LABEL = 'Review actions before execution'
 const ACCOUNT_AVATAR_SIZE_PX = 48
 const NAV_AVATAR_SIZE_PX = 20
@@ -311,10 +313,24 @@ function MicrophoneSetting() {
 }
 
 function PermissionsSection() {
+  const [allowed, setAllowed] = useSetting(browserAllowed)
   const [review, setReview] = useSetting(reviewActions)
   return (
     <>
       <Group title="Browser actions">
+        <div className={CARD_CLASS_NAME}>
+          <Setting
+            label={BROWSER_ALLOWED_LABEL}
+            detail="Tinfoil reads your open tabs and acts in them to complete your tasks. When off, it asks the next time it needs them."
+          >
+            <ToggleSwitch
+              aria-label={BROWSER_ALLOWED_LABEL}
+              checked={allowed ?? false}
+              disabled={allowed === undefined}
+              onChange={setAllowed}
+            />
+          </Setting>
+        </div>
         <div className={CARD_CLASS_NAME}>
           <Setting
             label={REVIEW_ACTIONS_LABEL}
