@@ -35,20 +35,24 @@ function offering(
 test('a turn runs on the chosen model only while the service offers it', () => {
   const all = offering(
     { id: CHOSEN },
-    { id: DEFAULT_MODEL },
+    { id: AUTO, auto: true },
     { id: SERVICE_DEFAULT },
   )
   expect(turnModel(all, { model: CHOSEN })).toEqual({ model: CHOSEN })
-  expect(turnModel(all, { model: null })).toEqual({ model: DEFAULT_MODEL })
+  expect(turnModel(all, { model: null })).toEqual({
+    model: AUTO,
+    autoIntelligence: 'balanced',
+  })
 
   // A model the service has withdrawn or retired gives way to the
   // extension's default, and that to the service's.
   expect(turnModel(all, { model: 'withdrawn' })).toEqual({
-    model: DEFAULT_MODEL,
+    model: AUTO,
+    autoIntelligence: 'balanced',
   })
   const retired = offering(
     { id: CHOSEN, deprecated: true },
-    { id: DEFAULT_MODEL, deprecated: true },
+    { id: AUTO, auto: true, deprecated: true },
     { id: SERVICE_DEFAULT },
   )
   expect(turnModel(retired, { model: CHOSEN })).toEqual({
@@ -58,7 +62,7 @@ test('a turn runs on the chosen model only while the service offers it', () => {
 })
 
 test('Auto works at the chosen level while the service offers it, and at its default otherwise', () => {
-  const all = offering({ id: AUTO, auto: true }, { id: DEFAULT_MODEL })
+  const all = offering({ id: AUTO, auto: true }, { id: CHOSEN })
   expect(turnModel(all, { model: AUTO, autoLevel: 'fast' })).toEqual({
     model: AUTO,
     autoIntelligence: 'fast',
@@ -72,7 +76,7 @@ test('Auto works at the chosen level while the service offers it, and at its def
     autoIntelligence: 'balanced',
   })
   // A level kept from when Auto was chosen is not sent with another model.
-  expect(turnModel(all, { model: DEFAULT_MODEL, autoLevel: 'fast' })).toEqual({
-    model: DEFAULT_MODEL,
+  expect(turnModel(all, { model: CHOSEN, autoLevel: 'fast' })).toEqual({
+    model: CHOSEN,
   })
 })
