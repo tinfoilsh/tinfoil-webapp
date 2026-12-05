@@ -15,7 +15,7 @@ import { useDictation } from '@tinfoil/chat-ui/use-dictation'
 import { StepDetails, StepHeader } from '@tinfoil/chat-ui/WorkStep'
 import { TfAttachment } from '@tinfoilsh/tinfoil-icons'
 import {
-  TfChat2Animated,
+  TfHistoryAnimated,
   TfPlusAnimated,
   TfRefreshTwoArrowsAnimated,
 } from '@tinfoilsh/tinfoil-icons/animated'
@@ -400,7 +400,7 @@ export function ChatPanel({
             aria-haspopup="dialog"
             onClick={() => setChatsOpen(true)}
           >
-            <TfChat2Animated className="h-4 w-4" aria-hidden="true" />
+            <TfHistoryAnimated className="h-4 w-4" aria-hidden="true" />
           </button>
           <button
             type="button"

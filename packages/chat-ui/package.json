@@ -48,7 +48,7 @@
     "@radix-ui/react-slot": "^1.1.1",
     "@radix-ui/react-tooltip": "^1.2.0",
     "@tinfoil/chat-client": "*",
-    "@tinfoilsh/tinfoil-icons": "^2.6.0",
+    "@tinfoilsh/tinfoil-icons": "^2.11.0",
     "@types/mdast": "^4.0.4",
     "boring-avatars": "^2.0.4",
     "class-variance-authority": "^0.7.1",
