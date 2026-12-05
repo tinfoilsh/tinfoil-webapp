@@ -1,6 +1,5 @@
 import { resetRendererRegistry } from '@/components/chat/renderers'
 import {
-  AUTH_ACCOUNT_RESET_FAILED,
   AUTH_ACCOUNT_RESET_SIGNAL,
   AUTH_ACTIVE_USER_ID,
   CLOUD_PROFILE_CACHE_PREFIX,
@@ -18,11 +17,7 @@ import { getView, harnessAPI, publish } from '@/services/harness/runtime'
 import { SPEECH } from '@/services/speech/constants'
 import { speechPlayer } from '@/services/speech/player'
 import { deletedChatsTracker } from '@/services/storage/deleted-chats-tracker'
-import {
-  DB_NAME,
-  IndexedDBStorage,
-  indexedDBStorage,
-} from '@/services/storage/indexed-db'
+import { DB_NAME, IndexedDBStorage } from '@/services/storage/indexed-db'
 import {
   enterWorkspace,
   workspaceDatabaseName,
@@ -35,12 +30,16 @@ import {
   getEncryptionKeys,
   performSignoutCleanup,
   performUserSwitchCleanup,
-  retryFailedStorageCleanup,
 } from '@/utils/signout-cleanup'
 import { IDBKeyRange as FakeIDBKeyRange, IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { client, signIn } from '../harness-fixture'
 import { controlledSpeech, FakeAudioContext } from '../services/speech/fixtures'
+import {
+  holdStorageReset,
+  seedLocalChat,
+  storedChatIds,
+} from './signout-cleanup-fixture'
 
 const speechMocks = vi.hoisted(() => ({
   AudioContext: vi.fn(),
@@ -60,40 +59,6 @@ vi.mock('@/utils/error-handling', () => ({
 }))
 
 const ACCOUNT_KEY = `key_${'ar'.repeat(32)}`
-
-// Local chats are written through a separate connection, as another page
-// load would; the cleanup clears them through the app's own store.
-async function seedLocalChat(id: string): Promise<void> {
-  await new IndexedDBStorage().saveChat({
-    id,
-    title: 'Private local chat',
-    messages: [
-      {
-        role: 'user',
-        content: 'Only on this device',
-        timestamp: new Date('2026-01-01T00:00:00.000Z'),
-      },
-    ],
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-    isLocalOnly: true,
-  })
-}
-
-const storedChatIds = () => new IndexedDBStorage().getAllChatIds()
-
-function holdStorageReset() {
-  let finish!: () => void
-  let fail!: (error: unknown) => void
-  const held = new Promise<void>((resolve, reject) => {
-    finish = resolve
-    fail = reject
-  })
-  const reset = vi
-    .spyOn(indexedDBStorage, 'resetForAccountChange')
-    .mockReturnValue(held)
-  return { reset, finish, fail }
-}
 
 // Every way this device is cleared of an account: signing out, signing out
 // while the account's encryption key is kept, and another account signing in.
@@ -354,37 +319,6 @@ describe('performUserSwitchCleanup', () => {
 
     await expect(cleanup).rejects.toBe(failure)
     expect(localStorage.getItem(AUTH_ACTIVE_USER_ID)).toBe('user_old')
-  })
-})
-
-describe('retryFailedStorageCleanup', () => {
-  it('clears the local chats and the retry flag without signaling other tabs', async () => {
-    await seedLocalChat('stale-local')
-    sessionStorage.setItem(AUTH_ACCOUNT_RESET_FAILED, 'true')
-    const setItem = vi.spyOn(localStorage, 'setItem')
-
-    await retryFailedStorageCleanup()
-
-    expect(await storedChatIds()).toEqual([])
-    expect(sessionStorage.getItem(AUTH_ACCOUNT_RESET_FAILED)).toBeNull()
-    expect(setItem).not.toHaveBeenCalledWith(
-      AUTH_ACCOUNT_RESET_SIGNAL,
-      expect.anything(),
-    )
-  })
-
-  it('keeps the retry flag when the local chats cannot be cleared', async () => {
-    const storage = holdStorageReset()
-    const failure = new Error(
-      'Timed out resetting IndexedDB for account change',
-    )
-    sessionStorage.setItem(AUTH_ACCOUNT_RESET_FAILED, 'true')
-
-    const retry = retryFailedStorageCleanup()
-    storage.fail(failure)
-
-    await expect(retry).rejects.toBe(failure)
-    expect(sessionStorage.getItem(AUTH_ACCOUNT_RESET_FAILED)).toBe('true')
   })
 })
 
