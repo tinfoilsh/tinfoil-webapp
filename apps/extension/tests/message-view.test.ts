@@ -11,7 +11,7 @@ import type { Frame, Message } from '@tinfoil/chat-client/types'
 import { createElement } from 'react'
 import { afterEach, expect, test } from 'vitest'
 import recorded from '../../../harness-protocol/fixtures/browser.json'
-import { CapturesProvider } from '../src/captures'
+import { CapturesProvider, JPEG_SOURCE_PREFIX } from '../src/captures'
 import { Conversation, MessageView } from '../src/message-view'
 
 afterEach(cleanup)
@@ -199,8 +199,8 @@ test('a step shows the picture it took of the page, and a run of steps its lates
     ),
   )
   const sources = (within: Element) =>
-    [...within.querySelectorAll('img')].map((image) =>
-      image.getAttribute('src'),
+    [...within.querySelectorAll(`img[src^="${JPEG_SOURCE_PREFIX}"]`)].map(
+      (image) => image.getAttribute('src'),
     )
   const [run, ...steps] = screen.getAllByRole('button')
   expect(steps).toHaveLength(3)

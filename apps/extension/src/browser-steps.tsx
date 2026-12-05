@@ -4,6 +4,7 @@ import { StepDetails, StepHeader } from '@tinfoil/chat-ui/WorkStep'
 import { useId, useState, type ReactNode } from 'react'
 import { actionSchema } from './browser/schema'
 import { useCaptures } from './captures'
+import { ChromeLogo } from './ui/chrome-logo'
 
 export const BROWSER_TOOL = 'browser_action'
 
@@ -193,6 +194,8 @@ export function BrowserStep({
   const view = describeBrowserStep(block.arguments)
   const failure = browserStepFailure(block.result)
   const hasResult = block.result !== undefined && !failure
+  // A step of a group leaves the browser's logo to the group's header.
+  const marked = !inGroup
   return (
     <div>
       <StepHeader
@@ -206,6 +209,8 @@ export function BrowserStep({
         }
         extra={capture && <CaptureThumbnail src={capture} />}
         isRunning={running}
+        runningIcon={marked ? <ChromeLogo active /> : undefined}
+        icon={marked ? <ChromeLogo /> : undefined}
         startedAt={block.startedAt}
         isExpanded={isExpanded}
         onToggle={() => setIsExpanded((value) => !value)}
@@ -297,6 +302,7 @@ export function WorkSteps({
   const starts = blocks.flatMap(({ block }) =>
     block.startedAt === undefined ? [] : [block.startedAt],
   )
+  const browsed = blocks.some(({ block }) => block.type === 'tool_call')
   return (
     <div>
       <StepHeader
@@ -311,6 +317,8 @@ export function WorkSteps({
           latest && <CaptureThumbnail src={latest} more={pictures.length - 1} />
         }
         isRunning={isActive}
+        runningIcon={browsed ? <ChromeLogo active /> : undefined}
+        icon={browsed ? <ChromeLogo /> : undefined}
         startedAt={starts.length > 0 ? Math.min(...starts) : undefined}
         isExpanded={isExpanded}
         onToggle={() => setIsExpanded((value) => !value)}
