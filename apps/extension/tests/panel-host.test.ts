@@ -36,7 +36,7 @@ function setup() {
     service: FakeClient & { dispose: ReturnType<typeof vi.fn> }
     getToken: (options?: { skipCache?: boolean }) => Promise<string | null>
   }[] = []
-  const shared: Pick<View, 'session' | 'verified' | 'verification'>[] = []
+  const shared: Pick<View, 'session' | 'verified'>[] = []
   const controllers: TaskController[] = []
   const host = new PanelHost(
     (owner, getToken, publish) => {
@@ -241,10 +241,7 @@ test('chats stay open, and their reply goes on, until the last of their panels c
   const done = await second.until((view) => view.task?.phase === 'completed')
   expect(done.task?.error).toBeUndefined()
   expect(opened[0].service.dispose).not.toHaveBeenCalled()
-  expect(shared.at(-1)).toMatchObject({
-    verified: true,
-    verification: { securityVerified: true },
-  })
+  expect(shared.at(-1)).toMatchObject({ verified: true })
 
   second.leave()
   await vi.waitFor(() => expect(opened[0].service.dispose).toHaveBeenCalled())

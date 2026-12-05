@@ -86,11 +86,8 @@ export class PanelHost {
       getToken: GetToken,
       publish: (view: View) => void,
     ) => TaskController,
-    // Writes what the settings page and the verification center show of an
-    // account's session.
-    private readonly share: (
-      view: Pick<View, 'session' | 'verified' | 'verification'>,
-    ) => void,
+    // Writes what the settings page shows of an account's session.
+    private readonly share: (view: Pick<View, 'session' | 'verified'>) => void,
   ) {}
 
   private close(leaving: TaskController) {
@@ -111,11 +108,10 @@ export class PanelHost {
   // another account has open.
   private begin(owner: string, panel: Panel, shown?: string) {
     const previous = this.current
-    // What the settings page and the verification center show of the
-    // account's session: the models it offers and whether and how the
-    // service was verified, written as they change.
+    // What the settings page shows of the account's session: the models it
+    // offers and whether the service was verified, written as they change.
     // The first is always written, over what the tasks open before left.
-    let shared: Pick<View, 'session' | 'verified' | 'verification'> | undefined
+    let shared: Pick<View, 'session' | 'verified'> | undefined
     const show = (view: View) => {
       account.view = view
       for (const showing of account.panels)
@@ -147,15 +143,10 @@ export class PanelHost {
             !account.panels.size ||
             (shared &&
               view.session === shared.session &&
-              view.verified === shared.verified &&
-              view.verification === shared.verification)
+              view.verified === shared.verified)
           )
             return
-          shared = {
-            session: view.session,
-            verified: view.verified,
-            verification: view.verification,
-          }
+          shared = { session: view.session, verified: view.verified }
           this.share(shared)
         },
       ),

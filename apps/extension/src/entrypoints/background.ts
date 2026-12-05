@@ -15,7 +15,6 @@ import {
   privacyVerified,
   replyLanguage,
   reviewActions,
-  verification,
 } from '../settings'
 import { TaskStore } from '../storage'
 
@@ -35,10 +34,9 @@ export default defineBackground(() => {
           replyLanguage: () => replyLanguage.getValue(),
         },
       ),
-    ({ session, verified, verification: established }) =>
+    ({ session, verified }) =>
       void Promise.all([
         privacyVerified.setValue(verified),
-        verification.setValue(established ?? null),
         ...(session
           ? [
               catalog.setValue({
@@ -81,10 +79,9 @@ export default defineBackground(() => {
       .catch((cause) => logError('Unable to restrict extension storage', cause))
   })
   // No panel has verified the service for a worker that is starting.
-  void Promise.all([
-    privacyVerified.setValue(false),
-    verification.setValue(null),
-  ]).catch((cause) => logError('Unable to share the session', cause))
+  void privacyVerified
+    .setValue(false)
+    .catch((cause) => logError('Unable to share the session', cause))
   chrome.commands.onCommand.addListener((command) => {
     if (command === 'stop-task') panels.stop()
   })
