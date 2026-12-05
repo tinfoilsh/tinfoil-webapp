@@ -11,12 +11,15 @@ import {
   encryptionService,
 } from '@/services/encryption/encryption-service'
 import { useReloadHold } from '@/services/reload-when-updated'
+import { workspaceStorageKey } from '@/services/workspaces'
 import { uint8ArrayToBase64 } from '@/utils/binary-codec'
 import { logError } from '@/utils/error-handling'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { chatActions } from './chat-actions'
 import { useChatList } from './chat-list'
+import { useChatOrder } from './chat-order'
 import { chatTurns } from './chat-turns'
+import { uploadsAsImage } from './composer'
 import { deviceThreads, storeCutOff, storeRun } from './device-threads'
 import { localThreadStore, memoryThreadStore } from './local-threads'
 import { OpenAttachments } from './open-attachments'
@@ -59,6 +62,7 @@ import {
   compactedView,
   compactionViews,
   lastActive,
+  listedTime,
   messageView,
   queuedAttachmentViews,
   shownMessages,
@@ -112,7 +116,7 @@ export function useThread(
       controller: new RunController(
         api,
         {},
-        `harness-run:${api.userId ?? 'anonymous'}`,
+        workspaceStorageKey(`harness-run:${api.userId ?? 'anonymous'}`),
       ),
       attachments: new OpenAttachments(),
       moving: new Map<string, Promise<unknown>>(),
@@ -188,11 +192,13 @@ export function useThread(
     () => localThreadStore(api.userId ? 'device' : 'tab'),
     [api.userId],
   )
+  const { order } = useChatOrder()
   const list = useChatList({
     api,
     cloud,
     keyReady,
     projectId,
+    order,
     device,
     revision: chatRevision,
   })
@@ -636,11 +642,34 @@ export function useThread(
   }, [reset, clearCloud, open, controller])
   // Converts a file into the descriptor the turn that uses it sends. An
   // image's descriptor carries the copy the harness gives models; the file
-  // itself is kept apart, to show and download.
-  async function upload(file: File): Promise<AttachmentDescriptor> {
+  // itself is kept apart, to show and download. The harness keeps the file a
+  // stored chat attaches as it was uploaded, which the unlocked content key
+  // lets it, and the descriptor names where.
+  async function upload(
+    file: File,
+    signal?: AbortSignal,
+  ): Promise<AttachmentDescriptor> {
+    if (
+      cloud &&
+      !onDevice(open.get()) &&
+      !keyReady &&
+      session?.features.imageOriginals
+    ) {
+      throw new HarnessError({
+        code: ERROR_CODES.keyRequired,
+        action: ERROR_ACTIONS.unlock,
+        message:
+          'Unlock cloud sync before attaching a file so its original can be kept.',
+      })
+    }
+    const keepsOriginal =
+      !onDevice(open.get()) &&
+      keyReady &&
+      (session?.features.imageOriginals === true ||
+        !uploadsAsImage(file, session?.composer.attachments))
     const { attachment } = await api.upload<{
       attachment: AttachmentDescriptor
-    }>(ROUTES.attachmentUpload, file, {}, { keyless: true })
+    }>(ROUTES.attachmentUpload, file, {}, { keyless: !keepsOriginal, signal })
     if (attachment.kind === 'image')
       attachments.originals.set(attachment.id, {
         base64: uint8ArrayToBase64(new Uint8Array(await file.arrayBuffer())),
@@ -839,10 +868,12 @@ export function useThread(
         pendingSave: unsaved === id,
         projectId: isLocalChat ? undefined : (projectId ?? undefined),
       })
+    const listedAt = listedTime(order)
     return listed
       .map((chat) => recent(liveRun(chat)))
-      .sort((a, b) => lastActive(b) - lastActive(a))
+      .sort((a, b) => listedAt(b) - listedAt(a))
   }, [
+    order,
     listsCloud,
     cloudListed,
     pinnedListed,
@@ -964,6 +995,16 @@ export function useThread(
     running,
     // The user stopped the reply, which has not ended yet.
     stopping: isStopping(state),
+    // The run streaming the open chat's reply, once it started and until it
+    // ends or the user stops it. A compaction streams no reply.
+    replyRun:
+      id &&
+      state.runId &&
+      state.status === 'streaming' &&
+      !state.stopping &&
+      !compacting
+        ? { threadId: id, runId: state.runId }
+        : null,
     // The harness stores the open chat as it shows: it opened from the
     // harness, or its last run ended once the harness saved it.
     synced:
@@ -1059,6 +1100,10 @@ export function useThread(
     upload,
     loadImage: (attachment: UIAttachment, signal?: AbortSignal) =>
       openStore().image(open.get().id, attachment, signal),
+    // The file an attachment of the open chat was uploaded as, which the
+    // harness keeps for the chats it stores.
+    originalFile: (attachment: UIAttachment): Promise<Blob> =>
+      openStore().original(open.get().id, attachment),
     // The audio of a message of the open chat, read aloud by the harness.
     async speak(messageId: string, signal: AbortSignal): Promise<Response> {
       const threadId = open.get().id

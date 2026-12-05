@@ -10,6 +10,11 @@ import {
 } from '@/services/storage/indexed-db'
 import { sessionChatStorage } from '@/services/storage/session-storage'
 import { logError } from '@/utils/error-handling'
+import {
+  heldImages,
+  withHeldImages,
+  type ImagesById,
+} from '@tinfoil/chat-client/held-images'
 import { COMPACTION_ROLE, ERROR_ACTIONS, ERROR_CODES, ROUTES } from './protocol'
 import { harnessAPI } from './runtime'
 import { HarnessError } from './sse'
@@ -19,6 +24,7 @@ import type {
   StoredThread,
   Thread,
   ThreadMessage,
+  ThreadSort,
   ThreadSummary,
 } from './types'
 
@@ -32,7 +38,9 @@ import type {
 export type Originals = ReadonlyMap<string, AttachmentOriginal>
 
 export interface LocalThreadStore {
-  list(): Promise<ThreadSummary[]>
+  // The chats newest first, by their latest activity unless `sort` names
+  // their creation.
+  list(sort?: ThreadSort): Promise<ThreadSummary[]>
   get(id: string): Promise<StoredThread | null>
   // Reads, changes, and writes one thread at a time, so concurrent runs of
   // the same chat cannot lose each other's messages. Returning null skips
@@ -50,6 +58,9 @@ export interface LocalThreadStore {
   originals(id: string, attachmentIds: readonly string[]): Promise<Originals>
   delete(id: string): Promise<void>
   deleteAll(): Promise<number>
+  // Deletes every chat but the favorites, and returns the ids of the
+  // favorites it kept.
+  deleteAllButFavorites(): Promise<string[]>
 }
 
 // Rows the browser writes hold a thread under this marker, which tells them
@@ -212,18 +223,6 @@ export function localDocumentText(attachment: AttachmentDescriptor): string {
     .join('\n\n')
 }
 
-// The images of an attachment the harness may leave out of a thread: an
-// image's bytes, and a document's page images by page.
-interface HeldImages {
-  base64?: string
-  pageImages?: string[]
-}
-
-export type ImagesById = Map<string, HeldImages>
-
-const carriesBytes = (attachment: AttachmentDescriptor) =>
-  !!attachment.base64 || !!attachment.pages?.some((page) => page.image)
-
 function withoutBytes(attachment: AttachmentDescriptor): AttachmentDescriptor {
   const { base64: _, ...rest } = attachment
   return attachment.pages
@@ -232,61 +231,6 @@ function withoutBytes(attachment: AttachmentDescriptor): AttachmentDescriptor {
         pages: attachment.pages.map((page) => ({ ...page, image: '' })),
       }
     : rest
-}
-
-// Records the images of attachments, by attachment id.
-export function holdImages(
-  attachments: readonly AttachmentDescriptor[],
-  held: ImagesById = new Map(),
-): ImagesById {
-  for (const attachment of attachments) {
-    if (!carriesBytes(attachment)) continue
-    held.set(attachment.id, {
-      ...(attachment.base64 ? { base64: attachment.base64 } : {}),
-      ...(attachment.pages?.some((page) => page.image)
-        ? { pageImages: attachment.pages.map((page) => page.image) }
-        : {}),
-    })
-  }
-  return held
-}
-
-export function heldImages(messages: readonly ThreadMessage[]): ImagesById {
-  const held: ImagesById = new Map()
-  for (const message of messages) holdImages(message.attachments ?? [], held)
-  return held
-}
-
-// Puts back the images the browser holds where a thread lacks them.
-export function withHeldImages(
-  messages: readonly ThreadMessage[],
-  held: ReadonlyMap<string, HeldImages>,
-): ThreadMessage[] {
-  return messages.map((message) =>
-    message.attachments?.some((attachment) => held.has(attachment.id))
-      ? {
-          ...message,
-          attachments: message.attachments.map((attachment) => {
-            const kept = held.get(attachment.id)
-            if (!kept) return attachment
-            const { base64, pageImages } = kept
-            return {
-              ...attachment,
-              ...(base64 && !attachment.base64 ? { base64 } : {}),
-              ...(pageImages && attachment.pages
-                ? {
-                    pages: attachment.pages.map((page, index) =>
-                      pageImages[index] && !page.image
-                        ? { ...page, image: pageImages[index] }
-                        : page,
-                    ),
-                  }
-                : {}),
-            }
-          }),
-        }
-      : message,
-  )
 }
 
 // The copy of a thread a share carries. A share holds image thumbnails and
@@ -743,6 +687,18 @@ function createStore(
       if (deleted) deletedChatsTracker.markAsDeleted(id)
       else deletedChatsTracker.removeDeletion(id)
   }
+  // Deletes one chat, marked deleted first so a run that ends after it
+  // cannot write it back. Callers serialize it with the chat's other writes.
+  const remove = async (id: string) => {
+    markDeleted([id], true)
+    try {
+      await backend.remove(id)
+    } catch (error) {
+      markDeleted([id], false)
+      throw error
+    }
+    unreadable.delete(id)
+  }
   // Rows the previous client wrote are listed as they are and rewritten as
   // threads one at a time in the background; a chat opened first is
   // rewritten at once. A row the harness refuses, or this device cannot
@@ -837,7 +793,7 @@ function createStore(
     return row && isThreadRow(row) ? threadOf(row) : null
   }
   return {
-    async list() {
+    async list(sort) {
       const rows = (await backend.summaries()).filter(
         ({ row }) => !isDeleted(str(row.id)),
       )
@@ -856,6 +812,10 @@ function createStore(
             action: 'upgradeOldRows',
           }),
         )
+      // A chat stored without its creation time is placed by its latest
+      // activity.
+      const listedAt = ({ createdAt, activityAt }: ThreadSummary) =>
+        Date.parse(sort === 'created' ? createdAt || activityAt : activityAt)
       return rows
         .map(({ row, messageCount }) =>
           isThreadRow(row)
@@ -869,7 +829,7 @@ function createStore(
               )
             : legacySummary(row, messageCount),
         )
-        .sort((a, b) => Date.parse(b.activityAt!) - Date.parse(a.activityAt!))
+        .sort((a, b) => listedAt(b) - listedAt(a))
     },
     async get(id) {
       if (isDeleted(id)) return null
@@ -904,14 +864,7 @@ function createStore(
     },
     delete(id) {
       return serialize(id, async () => {
-        markDeleted([id], true)
-        try {
-          await backend.remove(id)
-        } catch (error) {
-          markDeleted([id], false)
-          throw error
-        }
-        unreadable.delete(id)
+        await remove(id)
         emit({ reason: 'delete', ids: [id] })
       })
     },
@@ -927,6 +880,28 @@ function createStore(
       unreadable.clear()
       emit({ reason: 'delete-all' })
       return ids.length
+    },
+    async deleteAllButFavorites() {
+      const favorites = new Set(
+        (await backend.summaries())
+          .filter(
+            ({ row }) => isThreadRow(row) && obj(row.thread).pinned === true,
+          )
+          .map(({ row }) => str(row.id)),
+      )
+      const deleted: string[] = []
+      try {
+        for (const id of await backend.ids()) {
+          if (favorites.has(id)) continue
+          await serialize(id, async () => {
+            await remove(id)
+            deleted.push(id)
+          })
+        }
+      } finally {
+        if (deleted.length) emit({ reason: 'delete', ids: deleted })
+      }
+      return [...favorites]
     },
   }
 }

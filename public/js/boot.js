@@ -35,8 +35,29 @@ try {
 try {
   ;(function () {
     var font = localStorage.getItem('tinfoil-settings-chat-font')
-    if (font === 'serif' || font === 'mono' || font === 'dyslexic') {
+    if (
+      font === 'serif' ||
+      font === 'book' ||
+      font === 'mono' ||
+      font === 'code' ||
+      font === 'hyperlegible' ||
+      font === 'dyslexic'
+    ) {
       document.documentElement.setAttribute('data-chat-font', font)
+    }
+  })()
+} catch (_) {}
+
+try {
+  ;(function () {
+    var size = localStorage.getItem('tinfoil-settings-chat-text-size')
+    if (
+      size === 'small' ||
+      size === 'large' ||
+      size === 'x-large' ||
+      size === 'xx-large'
+    ) {
+      document.documentElement.setAttribute('data-chat-text-size', size)
     }
   })()
 } catch (_) {}

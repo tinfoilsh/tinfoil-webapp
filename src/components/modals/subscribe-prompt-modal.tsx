@@ -1,5 +1,6 @@
 import { Modal, ModalDescription, ModalTitle } from '@/components/ui/modal'
 import { useUpgradeToPro } from '@/hooks/use-upgrade-to-pro'
+import { useCurrentWorkspace } from '@/services/workspaces'
 import { postAuthRedirectTarget } from '@/utils/redirect-url'
 import Link from 'next/link'
 import { useRouter } from 'next/router'
@@ -17,12 +18,14 @@ export function SubscribePromptModal({
 }: SubscribePromptModalProps) {
   const { startUpgrade, upgradeLoading, upgradeError } = useUpgradeToPro()
   const router = useRouter()
+  // An organization's workspace has the plan its organization provides.
+  const workspace = useCurrentWorkspace()
   // Send users back to where they hit the limit after they authenticate,
   // instead of dropping them on the home screen.
   const signInHref = `/signin?redirect_url=${postAuthRedirectTarget(router.asPath)}`
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose}>
+    <Modal isOpen={isOpen && !workspace} onClose={onClose}>
       <ModalTitle className="mt-2 text-balance px-8 text-center text-xl font-bold">
         No more free requests
       </ModalTitle>

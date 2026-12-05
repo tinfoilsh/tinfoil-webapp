@@ -1,14 +1,16 @@
 import { SETTINGS_LOCAL_ONLY_MODE_ENABLED } from '@/constants/storage-keys'
+import { workspaceStorageKey } from '@/services/workspaces'
 import {
   isLocalOnlyModeEnabled,
   LOCAL_ONLY_MODE_CHANGED_EVENT,
 } from '@/utils/cloud-sync-settings'
 import { useSyncExternalStore } from 'react'
 
-function subscribeTo(key: string, event: string) {
+export function subscribeTo(key: string, event: string) {
   return (listener: () => void) => {
     const storage = (change: StorageEvent) => {
-      if (change.key === key || change.key === null) listener()
+      if (change.key === workspaceStorageKey(key) || change.key === null)
+        listener()
     }
     window.addEventListener(event, listener)
     window.addEventListener('storage', storage)

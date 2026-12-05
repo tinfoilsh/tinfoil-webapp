@@ -11,8 +11,9 @@ import { DEFAULT_CHAT_TITLE, PLACEHOLDER_CHAT_TITLE } from '@/constants/chat'
 import { CHAT_END, COMPACTION_ROLE, WIDGET_PREFIX } from './protocol'
 import type {
   QueueItem,
+  ThreadSort,
   ThreadSummary,
-  AttachmentDescriptor as WireAttachment,
+  MessageAttachment as WireAttachment,
   TimelineBlock as WireBlock,
   Message as WireMessage,
 } from './types'
@@ -172,18 +173,23 @@ function toolBlock(block: WireBlock, streaming: boolean): TimelineBlock | null {
   }
 }
 
-export function attachmentView(
-  a: Pick<
-    WireAttachment,
-    | 'id'
-    | 'kind'
-    | 'fileName'
-    | 'mimeType'
-    | 'size'
-    | 'textContent'
-    | 'thumbnail'
-  >,
-): Attachment {
+// What a view shows of an attachment, which a stored chat's, a device chat's
+// and a share's attachments all hold.
+type ViewedAttachment = Pick<
+  WireAttachment,
+  | 'id'
+  | 'kind'
+  | 'fileName'
+  | 'mimeType'
+  | 'size'
+  | 'textContent'
+  | 'thumbnail'
+  | 'hasOriginal'
+  | 'originalFileName'
+  | 'originalMimeType'
+>
+
+export function attachmentView(a: ViewedAttachment): Attachment {
   return {
     id: a.id,
     type: a.kind === 'image' ? 'image' : 'document',
@@ -192,6 +198,9 @@ export function attachmentView(
     fileSize: a.size,
     textContent: a.textContent,
     thumbnailBase64: a.thumbnail ?? undefined,
+    ...(a.hasOriginal ? { hasOriginal: true } : {}),
+    ...(a.originalFileName ? { originalFileName: a.originalFileName } : {}),
+    ...(a.originalMimeType ? { originalMimeType: a.originalMimeType } : {}),
   }
 }
 // A queued turn's attachments that can be shown. One the chat already holds
@@ -289,7 +298,9 @@ export function compactable(
 // A message as the view shows it, with the latest summary of each thinking
 // block's reasoning.
 export function messageView(
-  message: ShownMessage,
+  message: Omit<ShownMessage, 'attachments'> & {
+    attachments?: ViewedAttachment[]
+  },
   streaming = false,
   summaries: Readonly<Record<string, string>> = {},
 ): Message {
@@ -355,6 +366,13 @@ export const lastActive = (
   chat.activityAt
     ? Date.parse(chat.activityAt)
     : (chat.createdAt?.getTime() ?? 0)
+// When a chat was created, by which lists in the created order place it. A
+// chat stored without its creation time is placed by its latest activity.
+const createdTime = (chat: Pick<Chat, 'activityAt' | 'createdAt'>): number =>
+  chat.createdAt?.getTime() ?? lastActive(chat)
+// The time by which a list in an order places each chat, the newest first.
+export const listedTime = (order: ThreadSort) =>
+  order === 'created' ? createdTime : lastActive
 
 export function threadView(
   thread: ThreadSummary,

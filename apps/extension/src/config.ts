@@ -1,0 +1,39 @@
+export const HARNESS_URL =
+  import.meta.env.WXT_HARNESS_URL || 'https://chat-api.tinfoil.sh'
+export const CONTROLPLANE_URL =
+  import.meta.env.WXT_CONTROLPLANE_URL || 'https://api.tinfoil.sh'
+export const CLERK_PUBLISHABLE_KEY =
+  import.meta.env.WXT_CLERK_PUBLISHABLE_KEY || ''
+export const CLERK_FRONTEND_API = import.meta.env.WXT_CLERK_FRONTEND_API || ''
+export const WEB_SIGN_IN_URL = new URL(
+  '/signin',
+  import.meta.env.WXT_WEBAPP_URL || 'https://chat.tinfoil.sh',
+).href
+export const PANEL_PORT = 'tinfoil-panel'
+export const PANEL_PATH = 'sidepanel.html'
+export const TOKEN_TIMEOUT_MS = 30_000
+export const PANEL_HEARTBEAT_MS = 20_000
+// The waits before the panel connects again to a worker whose connections
+// keep closing soon after they are made.
+export const PANEL_RECONNECT_DELAYS_MS = [0, 500, 2_000, 5_000]
+// How long a connection lasts for the worker behind it to count as running.
+export const PANEL_SETTLED_MS = 10_000
+export const TASK_TIMEOUT_MS = 20 * 60_000
+export const DEFAULT_MODEL = 'kimi-k3-1-pro'
+export const RECONNECT_DELAYS_MS = [0, 1_000, 2_000, 4_000, 8_000, 15_000]
+export const MAX_PROMPT_CHARS = 30_000
+// The longest recording the panel hands the worker to transcribe, in the
+// base64 it travels as: several times what a stretch of dictation comes to.
+export const MAX_RECORDING_CHARS = 12_000_000
+// The largest file the panel hands the worker to upload, in the base64 it
+// travels as: that of the largest file the chat service takes, 33 MiB, with
+// room to spare.
+export const MAX_UPLOAD_CHARS = 48_000_000
+export const MAX_FILE_NAME_CHARS = 255
+export const MAX_MESSAGE_IMAGES = 10
+
+export function randomSecret(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('')
+}

@@ -2,6 +2,7 @@ import {
   AUTH_ACTIVE_USER_ID,
   CLOUD_PROFILE_CACHE_PREFIX,
 } from '@/constants/storage-keys'
+import { workspaceStorageKey } from '@/services/workspaces'
 import { logError } from '@/utils/error-handling'
 import type { Profile } from './runtime'
 
@@ -9,7 +10,7 @@ import type { Profile } from './runtime'
 // the account active on this device reads or writes its copy.
 
 const cacheKey = (userId: string) =>
-  `${CLOUD_PROFILE_CACHE_PREFIX}:${encodeURIComponent(userId)}`
+  `${workspaceStorageKey(CLOUD_PROFILE_CACHE_PREFIX)}:${encodeURIComponent(userId)}`
 
 const isActive = (userId: string | null): userId is string =>
   !!userId && localStorage.getItem(AUTH_ACTIVE_USER_ID) === userId

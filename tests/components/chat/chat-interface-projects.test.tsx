@@ -25,7 +25,7 @@ import {
   it,
   vi,
 } from 'vitest'
-import { client, KEY, signIn } from '../../harness-fixture'
+import { client, KEY, signIn, testSession } from '../../harness-fixture'
 import {
   resetChatStoresAroundEachTest,
   storedThread,
@@ -183,6 +183,14 @@ const listPage = (threads: ThreadSummary[]) => ({
 
 // The harness's answer to each route a test expects, by path.
 let routes: Record<string, (input: Record<string, unknown>) => unknown>
+const answerRoutes = () =>
+  client.post.mockImplementation(
+    async (path: string, input: Record<string, unknown>) => {
+      const route = routes[path]
+      if (!route) throw new Error(`Unexpected request: ${path}`)
+      return route(input)
+    },
+  )
 const requested = (path: string) =>
   client.post.mock.calls
     .filter(([called]) => called === path)
@@ -284,13 +292,7 @@ beforeEach(() => {
     '/v1/threads/list': (input) =>
       listPage(input.projectId ? [projectChat] : [mainChat, projectChat]),
   }
-  client.post.mockImplementation(
-    async (path: string, input: Record<string, unknown>) => {
-      const route = routes[path]
-      if (!route) throw new Error(`Unexpected request: ${path}`)
-      return route(input)
-    },
-  )
+  answerRoutes()
 })
 
 it("shows a project route's project loading until the content key opens it", async () => {
@@ -404,6 +406,220 @@ it('returns a document whose removal fails', async () => {
   expect(requested('/v1/projects/get')).toHaveLength(1)
 })
 
+// The files the page saves to the device, by the name and bytes of each.
+function captureSavedFiles() {
+  const saved: { name: string; blob: Blob }[] = []
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+    saved.push({ name: '', blob: blob as Blob })
+    return `blob:saved-${saved.length}`
+  })
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    saved[saved.length - 1].name = this.download
+  })
+  return saved
+}
+
+it("downloads a document's uploaded file under the document's name and type", async () => {
+  const report = {
+    ...projectDocument('doc-report', 'report.pdf'),
+    contentType: 'application/pdf',
+    hasFile: true,
+  }
+  routes['/v1/projects/get'] = () => ({
+    ...structuredClone(project),
+    documents: [report],
+  })
+  client.download.mockResolvedValue(
+    new Blob(['%PDF-1.7'], { type: 'application/octet-stream' }),
+  )
+  const saved = captureSavedFiles()
+  render(projectView())
+  await openDocuments()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Download report.pdf' }))
+
+  await waitFor(() => expect(saved).toHaveLength(1))
+  expect(client.download).toHaveBeenCalledExactlyOnceWith(
+    '/v1/projects/documents/download',
+    { key: KEY, projectId: project.id, documentId: report.id },
+    expect.any(AbortSignal),
+  )
+  expect(saved[0].name).toBe('report.pdf')
+  expect(saved[0].blob.type).toBe('application/pdf')
+  expect(await saved[0].blob.text()).toBe('%PDF-1.7')
+  expect(page.toast).not.toHaveBeenCalled()
+})
+
+it.each([
+  { filename: 'notes.md', savedAs: 'notes.md', type: 'text/markdown' },
+  { filename: 'TODO.TXT', savedAs: 'TODO.TXT', type: 'text/plain' },
+  { filename: 'report.pdf', savedAs: 'report.pdf.md', type: 'text/markdown' },
+])(
+  'saves the text of $filename, whose file is not kept, as $savedAs',
+  async ({ filename, savedAs, type }) => {
+    const textOnly = projectDocument('doc-text', filename)
+    routes['/v1/projects/get'] = () => ({
+      ...structuredClone(project),
+      documents: [textOnly],
+    })
+    const saved = captureSavedFiles()
+    render(projectView())
+    await openDocuments()
+
+    fireEvent.click(
+      screen.getByRole('button', { name: `Download ${filename}` }),
+    )
+
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0].name).toBe(savedAs)
+    expect(saved[0].blob.type).toBe(`${type};charset=utf-8`)
+    expect(await saved[0].blob.text()).toBe(textOnly.content)
+    expect(client.download).not.toHaveBeenCalled()
+  },
+)
+
+it('says so when a document cannot be downloaded', async () => {
+  routes['/v1/projects/get'] = () => ({
+    ...structuredClone(project),
+    documents: [{ ...notes, hasFile: true }],
+  })
+  client.download.mockRejectedValue(
+    new HarnessError({
+      code: 'THREAD_NOT_FOUND',
+      action: 'stop',
+      message: 'The document has no file',
+    }),
+  )
+  const saved = captureSavedFiles()
+  render(projectView())
+  await openDocuments()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Download notes.md' }))
+
+  await waitFor(() =>
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'Failed to download document',
+      description: 'The document could not be downloaded. Please try again.',
+      variant: 'destructive',
+    }),
+  )
+  expect(saved).toEqual([])
+})
+
+// Signs in to a harness that replaces a project document an upload names.
+function signInWithDocumentVersions() {
+  signIn({
+    cloud: true,
+    session: {
+      ...testSession,
+      features: { ...testSession.features, documentVersions: true },
+    },
+  })
+  answerRoutes()
+}
+
+// Picks a file in the picker the page opens next, as the user would.
+function pickWhenAsked(file: File) {
+  vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (
+    this: HTMLInputElement,
+  ) {
+    fireEvent.change(this, { target: { files: [file] } })
+  })
+}
+
+it('replaces a document with the file picked for it, as a new version', async () => {
+  signInWithDocumentVersions()
+  routes['/v1/projects/get'] = () => ({
+    ...structuredClone(project),
+    documents: [notes, plan],
+  })
+  const held = holdUploads()
+  render(projectView())
+  await openDocuments()
+  const revised = new File(['# Revised'], 'notes-v2.md', {
+    type: 'text/markdown',
+  })
+  pickWhenAsked(revised)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Replace notes.md' }))
+
+  await waitFor(() => expect(client.upload).toHaveBeenCalledOnce())
+  const [path, file, fields, signal] = client.upload.mock.calls[0]
+  expect(path).toBe('/v1/projects/documents/upload')
+  expect(file).toBe(revised)
+  // The harness reads the ids before the file, so the form names them first.
+  expect(Object.entries(fields)).toEqual([
+    ['key', KEY],
+    ['projectId', project.id],
+    ['documentId', notes.id],
+  ])
+  expect(signal).toBeInstanceOf(AbortSignal)
+  expect(screen.getByText('Uploading...')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Remove notes.md' })).toBeEnabled()
+
+  const replaced = { ...notes, filename: revised.name, content: '# Revised' }
+  routes['/v1/projects/get'] = () => ({
+    ...structuredClone(project),
+    documents: [replaced, plan],
+  })
+  await act(async () => held.get(revised.name)!.resolve(replaced))
+
+  expect(
+    await screen.findByRole('button', { name: 'Replace notes-v2.md' }),
+  ).toBeEnabled()
+  expect(
+    screen.queryByRole('button', { name: 'Replace notes.md' }),
+  ).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Replace plan.md' })).toBeEnabled()
+  expect(screen.queryByText('Uploading...')).not.toBeInTheDocument()
+  expect(requested('/v1/projects/get')).toHaveLength(2)
+  expect(page.toast).not.toHaveBeenCalled()
+})
+
+it("refuses a replacement over the session's limit before uploading it", async () => {
+  signInWithDocumentVersions()
+  routes['/v1/projects/get'] = () => ({
+    ...structuredClone(project),
+    documents: [notes],
+  })
+  render(projectView())
+  await openDocuments()
+  // The session takes project documents up to 500 bytes.
+  pickWhenAsked(new File([new Uint8Array(501)], 'notes.md'))
+
+  fireEvent.click(screen.getByRole('button', { name: 'Replace notes.md' }))
+
+  await waitFor(() =>
+    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'Upload failed',
+      description: 'Text file exceeds the limit of 500 B.',
+      variant: 'destructive',
+    }),
+  )
+  expect(client.upload).not.toHaveBeenCalled()
+  expect(screen.queryByText('Uploading...')).not.toBeInTheDocument()
+  expect(requested('/v1/projects/get')).toHaveLength(1)
+})
+
+it('offers no replacement from a harness that only adds documents', async () => {
+  routes['/v1/projects/get'] = () => ({
+    ...structuredClone(project),
+    documents: [notes],
+  })
+  render(projectView())
+  await openDocuments()
+
+  expect(
+    screen.getByRole('button', { name: 'Download notes.md' }),
+  ).toBeEnabled()
+  expect(
+    screen.queryByRole('button', { name: 'Replace notes.md' }),
+  ).not.toBeInTheDocument()
+})
+
 it('opens the project list in the chat sidebar after leaving a project', async () => {
   render(projectView())
   await screen.findByRole('heading', { name: project.name })
@@ -418,6 +634,61 @@ it('opens the project list in the chat sidebar after leaving a project', async (
   ).toBeInTheDocument()
   expect(
     await screen.findByRole('link', { name: new RegExp(`^${project.name}`) }),
+  ).toBeInTheDocument()
+})
+
+it('lists the projects by their latest activity, counting chats active since they were listed', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-25T13:00:00Z') })
+  // As the harness lists them, the last active first. Planning comes from
+  // a harness that does not say when a project was last active.
+  const taxes = {
+    ...project,
+    id: 'project-taxes',
+    name: 'Taxes',
+    updatedAt: '2026-01-01T13:00:00Z',
+    activityAt: '2026-10-24T13:00:00Z',
+  }
+  const planningListed = { ...planning, updatedAt: '2026-10-22T13:00:00Z' }
+  const research = { ...project, activityAt: '2026-10-01T13:00:00Z' }
+  routes['/v1/projects/list'] = () => ({
+    projects: [taxes, planningListed, research],
+    nextCursor: null,
+  })
+  // A chat of Research was active after the projects were listed.
+  routes['/v1/threads/list'] = () =>
+    listPage([mainChat, { ...projectChat, activityAt: '2026-10-25T12:00:00Z' }])
+  const listedProjects = () =>
+    screen
+      .getAllByRole('link')
+      .filter((link) =>
+        /^\/project\/[^/]+$/.test(link.getAttribute('href') ?? ''),
+      )
+      .map((link) => link.textContent)
+  render(routeView({}))
+
+  const projectsSection = await screen.findByRole('button', {
+    name: 'Projects',
+  })
+  if (projectsSection.getAttribute('aria-expanded') !== 'true')
+    fireEvent.click(projectsSection)
+  await waitFor(() =>
+    expect(listedProjects()).toEqual([
+      'ResearchUpdated 1h ago',
+      'TaxesUpdated 1d ago',
+      'PlanningUpdated 3d ago',
+    ]),
+  )
+})
+
+it("dates an open project by its chats' latest activity", async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-25T13:00:00Z') })
+  routes['/v1/threads/list'] = () =>
+    listPage([{ ...projectChat, activityAt: '2026-10-25T12:00:00Z' }])
+  render(projectView())
+
+  const heading = await screen.findByRole('heading', { name: project.name })
+  expect(
+    await within(heading.parentElement!).findByText('Updated 1h ago'),
   ).toBeInTheDocument()
 })
 
@@ -874,6 +1145,66 @@ it('shows a project chat still replying as generating its response', async () =>
   expect(within(row).getByText('Generating response')).toBeInTheDocument()
 })
 
+it("orders a project's chats by when each was created from its Sort chats menu", async () => {
+  signIn({
+    cloud: true,
+    session: {
+      ...testSession,
+      features: { ...testSession.features, threadSort: true },
+    },
+  })
+  answerRoutes()
+  // The chat created first is the one last active.
+  const early = {
+    ...projectChat,
+    id: 'early-chat',
+    createdAt: '2026-10-18T12:00:00Z',
+    activityAt: '2026-10-22T12:00:00Z',
+  }
+  const late = {
+    ...projectChat,
+    id: 'late-chat',
+    createdAt: '2026-10-20T12:00:00Z',
+    activityAt: '2026-10-20T12:00:00Z',
+  }
+  routes['/v1/threads/list'] = (input) =>
+    listPage(input.sort === 'created' ? [late, early] : [early, late])
+  const listedOrder = () =>
+    screen
+      .getAllByRole('link')
+      .map((link) => link.getAttribute('href'))
+      .filter((href) => href?.includes('/chat/'))
+  render(projectView())
+  await waitFor(() =>
+    expect(listedOrder()).toEqual([
+      `/project/${project.id}/chat/early-chat`,
+      `/project/${project.id}/chat/late-chat`,
+    ]),
+  )
+
+  fireEvent.click(screen.getByRole('button', { name: 'Sort chats' }))
+  fireEvent.click(
+    within(await screen.findByRole('menu', { name: 'Sort chats' })).getByRole(
+      'menuitemradio',
+      { name: 'Date created' },
+    ),
+  )
+  await waitFor(() =>
+    expect(listedOrder()).toEqual([
+      `/project/${project.id}/chat/late-chat`,
+      `/project/${project.id}/chat/early-chat`,
+    ]),
+  )
+  expect(
+    requested('/v1/threads/list').map((input) =>
+      JSON.parse(JSON.stringify(input)),
+    ),
+  ).toEqual([
+    { key: KEY, projectId: project.id, limit: 100 },
+    { key: KEY, projectId: project.id, limit: 100, sort: 'created' },
+  ])
+})
+
 it('leaves the address of a linked project that fails to open, listing every chat again', async () => {
   routes['/v1/projects/get'] = () => {
     throw new HarnessError(
@@ -935,14 +1266,10 @@ it('keeps a chat outside every project open when all projects are deleted', asyn
   fireEvent.click(
     within(settings).getByRole('button', { name: 'Delete all projects' }),
   )
-  fireEvent.change(
-    within(settings).getByPlaceholderText('delete all projects'),
-    { target: { value: 'delete all projects' } },
-  )
   fireEvent.click(
-    within(settings).getByRole('button', {
-      name: 'Yes, delete all my projects',
-    }),
+    within(
+      await screen.findByRole('dialog', { name: 'Delete all projects?' }),
+    ).getByRole('button', { name: 'Delete' }),
   )
 
   await waitFor(() =>

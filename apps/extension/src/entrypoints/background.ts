@@ -1,0 +1,92 @@
+import { HarnessClient } from '@tinfoil/chat-client/client'
+import { logError } from '@tinfoil/chat-client/logging'
+import { defineBackground } from 'wxt/utils/define-background'
+import {
+  CONTROLPLANE_URL,
+  HARNESS_URL,
+  PANEL_PATH,
+  PANEL_PORT,
+} from '../config'
+import { TaskController } from '../controller'
+import { PanelHost } from '../panel-host'
+import { catalog, privacyVerified, reviewActions } from '../settings'
+import { TaskStore } from '../storage'
+
+export default defineBackground(() => {
+  const store = new TaskStore()
+  const panels = new PanelHost(
+    (owner, getToken, publish) =>
+      new TaskController(
+        new HarnessClient(HARNESS_URL, getToken, undefined, CONTROLPLANE_URL),
+        owner,
+        store,
+        publish,
+        () => reviewActions.getValue(),
+      ),
+    ({ session, verified }) =>
+      void Promise.all([
+        privacyVerified.setValue(verified),
+        ...(session
+          ? [
+              catalog.setValue({
+                models: session.models,
+                auto: session.auto,
+                defaultModel: session.defaultModel,
+              }),
+            ]
+          : []),
+      ]).catch((cause) => logError('Unable to share the session', cause)),
+  )
+  // Each tab owns its panel, so Chrome hides it when another tab is selected.
+  void Promise.all([
+    chrome.sidePanel.setOptions({ enabled: false }),
+    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }),
+  ]).catch((cause) =>
+    logError('Unable to configure tab-specific panels', cause),
+  )
+  chrome.action.onClicked.addListener((tab) => {
+    const tabId = tab.id
+    if (tabId === undefined) return
+    // Chrome toggles enabled panels itself. A tab without one needs both
+    // requests issued in the click's user gesture, without awaiting either.
+    void Promise.all([
+      chrome.sidePanel.setOptions({ tabId, path: PANEL_PATH, enabled: true }),
+      chrome.sidePanel.open({ tabId }),
+    ]).catch((cause) => logError('Unable to open side panel', cause))
+  })
+  // A closed tab-specific entry must not reappear when another tab opens
+  // the same extension's panel. Switching tabs only hides it, without closing.
+  chrome.sidePanel.onClosed.addListener(({ tabId }) => {
+    if (tabId === undefined) return
+    void chrome.sidePanel
+      .setOptions({ tabId, enabled: false })
+      .catch((cause) => logError('Unable to disable closed side panel', cause))
+  })
+  chrome.runtime.onInstalled.addListener(() => {
+    void chrome.storage.local
+      .setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })
+      .catch((cause) => logError('Unable to restrict extension storage', cause))
+  })
+  // No panel has verified the service for a worker that is starting.
+  void privacyVerified
+    .setValue(false)
+    .catch((cause) => logError('Unable to share the session', cause))
+  chrome.commands.onCommand.addListener((command) => {
+    if (command === 'stop-task') panels.stop()
+  })
+  chrome.runtime.onConnect.addListener((port) => {
+    const sender = port.sender
+    const url = new URL(sender?.url || 'about:blank')
+    if (
+      port.name !== PANEL_PORT ||
+      sender?.id !== chrome.runtime.id ||
+      url.protocol !== 'chrome-extension:' ||
+      url.hostname !== chrome.runtime.id ||
+      url.pathname !== `/${PANEL_PATH}`
+    ) {
+      port.disconnect()
+      return
+    }
+    panels.connect(port)
+  })
+})

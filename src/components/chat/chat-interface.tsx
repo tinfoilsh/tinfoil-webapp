@@ -27,12 +27,14 @@ import { AnimatePresence, motion } from 'framer-motion'
 import Link from 'next/link'
 import { PiSpinner } from 'react-icons/pi'
 
+import { useStreamNotifyBanner } from '@/components/chat/hooks/use-stream-notify-banner'
 import {
   RateLimitBanner,
   shouldShowRateLimitBanner,
 } from '@/components/chat/rate-limit-banner'
 import { SafeguardFlagBanner } from '@/components/chat/safeguard-flag-banner'
 import { StreamErrorBanner } from '@/components/chat/stream-error-banner'
+import { StreamNotifyBanner } from '@/components/chat/stream-notify-banner'
 import { classifyCloudKeySetupError } from '@/components/modals/cloud-sync-setup-mode'
 import {
   ProjectModeIndicator,
@@ -110,7 +112,11 @@ import { QuoteSelectionPopover } from './quote-selection-popover'
 import { initializeRenderers } from './renderers/client'
 import type { ProcessedDocument } from './renderers/types'
 import type { SettingsTab } from './settings-modal'
-import { SIDEBAR_PANEL_ID } from './sidebar-layout'
+import {
+  SIDEBAR_COLLAPSED_OFFSET_PX,
+  SIDEBAR_OPEN_OFFSET_PX,
+  SIDEBAR_PANEL_ID,
+} from './sidebar-layout'
 import type { Chat } from './types'
 import { uploadErrorMessage } from './upload-error'
 import {
@@ -164,7 +170,10 @@ const OnboardingView = dynamic(
   { ssr: false },
 )
 
-import { verifyChatService } from '@/services/harness/attestation'
+import {
+  verifyChatService,
+  watchChatService,
+} from '@/services/harness/attestation'
 import { ERROR_CODES } from '@/services/harness/protocol'
 import { reportProfileError, useHarness } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
@@ -261,6 +270,15 @@ export function ChatInterface({
     model: chatModel,
     presetId: activePresetId,
   } = thread
+  const {
+    bannerState: notifyBannerState,
+    requestNotification,
+    dismissBanner: dismissNotifyBanner,
+  } = useStreamNotifyBanner({
+    chat: currentChat,
+    run: thread.replyRun,
+    notify: thread.notifyWhenDone,
+  })
   // A selected chat owns its URL change until the router finishes.
   const selectionNavigation = useRef<symbol | null>(null)
   useEffect(() => {
@@ -337,7 +355,9 @@ export function ChatInterface({
             thread.errorDetail?.code === ERROR_CODES.keyMismatch
           ? 'wrong-key'
           : thread.notFound
-            ? 'not-found'
+            ? isAuthLoaded && !isSignedIn
+              ? 'not-kept'
+              : 'not-found'
             : thread.loadFailed &&
                 thread.errorDetail?.code === ERROR_CODES.localChatUnreadable
               ? 'unreadable'
@@ -560,6 +580,12 @@ export function ChatInterface({
   const canFork =
     !!currentChat.id && !currentChat.isTemporary && !currentChat.isBlankChat
   const canShare = !currentChat.isTemporary && currentChat.messages.length > 0
+  // The header renames the chats the sidebar does, once their store holds
+  // them. A temporary chat is titled as one, whatever it is named.
+  const canRename =
+    !currentChat.isBlankChat &&
+    !currentChat.isTemporary &&
+    !currentChat.pendingSave
   const canChat = thread.canSend && !historyProblem
   const reloadChats = () => thread.refresh()
   const loadEarlierMessages = () =>
@@ -848,6 +874,7 @@ export function ChatInterface({
     retryToolCall,
     loadImage: thread.loadImage,
     loadDocumentText: thread.documentText,
+    loadOriginalFile: thread.originalFile,
     speak: thread.speak,
   })
   // The harness ends the turns queued behind a reply it stops, so with a
@@ -944,7 +971,9 @@ export function ChatInterface({
       toast({
         title: 'Failed to move chat to local',
         description: isAttachmentsUnavailable(error)
-          ? 'Some attachments in this chat could not be downloaded. Check your connection and try again.'
+          ? error instanceof HarnessError && error.detail.action === 'stop'
+            ? error.message
+            : 'Some attachments in this chat could not be downloaded. Check your connection and try again.'
           : 'Please try again.',
         variant: 'destructive',
       })
@@ -1282,14 +1311,19 @@ export function ChatInterface({
     // Only a newly flagged chat is stopped.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentChatIsFlagged, currentChat.id])
+  // The uploads under way, by the file the composer shows for each, which
+  // removing the file ends.
+  const uploadsRef = useRef(new Map<string, AbortController>())
   async function processFileForChat(file: File) {
     const localId = crypto.randomUUID()
+    const upload = new AbortController()
+    uploadsRef.current.set(localId, upload)
     setProcessedDocuments((previous) => [
       ...previous,
       { id: localId, name: file.name, time: new Date(), isUploading: true },
     ])
     try {
-      const descriptor = await thread.upload(file)
+      const descriptor = await thread.upload(file, upload.signal)
       setProcessedDocuments((previous) =>
         previous.map((d) =>
           d.id === localId
@@ -1333,6 +1367,8 @@ export function ChatInterface({
         variant: 'destructive',
         position: 'top-right',
       })
+    } finally {
+      uploadsRef.current.delete(localId)
     }
   }
   // A file added in a project, or one still loading, is offered to it.
@@ -1418,13 +1454,18 @@ export function ChatInterface({
     setIsSidebarOpen(true)
     await Promise.all(pending.files.map(addFileToProject))
   }
-  const removeDocument = (id: string) =>
+  const removeDocument = (id: string) => {
+    uploadsRef.current.get(id)?.abort()
     setProcessedDocuments((previous) => previous.filter((d) => d.id !== id))
+  }
   useEffect(() => {
     initializeRenderers()
     void verifyChatService()
       .then(() => setVerificationStatus('verified'))
       .catch(() => setVerificationStatus('failed'))
+    return watchChatService((verified) =>
+      setVerificationStatus(verified ? 'verified' : 'failed'),
+    )
   }, [api])
   const {
     passkeyActive,
@@ -1522,6 +1563,7 @@ export function ChatInterface({
     if (cloudSyncEnabled || !initialChatId || isLocalChatUrl) return
     setInput('')
     setQuote(null)
+    for (const upload of uploadsRef.current.values()) upload.abort()
     setProcessedDocuments([])
     void router.replace('/', undefined, { shallow: true })
     // Only a change of the storage mode moves the view.
@@ -1851,7 +1893,19 @@ export function ChatInterface({
     setThinkingEnabled,
     setAutoIntelligence,
     compact: compactChat,
+    requestNotification,
+    dismissNotifyBanner,
   })
+  const notifyBanner = useMemo(
+    () => (
+      <StreamNotifyBanner
+        bannerState={notifyBannerState}
+        onNotify={composerActions.requestNotification}
+        onDismiss={composerActions.dismissNotifyBanner}
+      />
+    ),
+    [notifyBannerState, composerActions],
+  )
   const composerHeader = useMemo(
     () =>
       // With a preset active, the preset tab attached to the input card
@@ -2262,9 +2316,9 @@ export function ChatInterface({
                 return isSidebarOpen ? '-9999px' : '0px'
               }
               if (isSidebarOpen) {
-                return `${CONSTANTS.CHAT_SIDEBAR_WIDTH_PX}px`
+                return `${SIDEBAR_OPEN_OFFSET_PX}px`
               }
-              return `${CONSTANTS.CHAT_SIDEBAR_COLLAPSED_WIDTH_PX}px`
+              return `${SIDEBAR_COLLAPSED_OFFSET_PX}px`
             })(),
           }}
         >
@@ -2647,9 +2701,9 @@ export function ChatInterface({
           left:
             windowWidth >= CONSTANTS.MOBILE_BREAKPOINT
               ? isSidebarOpen
-                ? `${CONSTANTS.CHAT_SIDEBAR_WIDTH_PX}px`
+                ? `${SIDEBAR_OPEN_OFFSET_PX}px`
                 : windowWidth >= CONSTANTS.SINGLE_SIDEBAR_BREAKPOINT
-                  ? `${CONSTANTS.CHAT_SIDEBAR_COLLAPSED_WIDTH_PX}px`
+                  ? `${SIDEBAR_COLLAPSED_OFFSET_PX}px`
                   : '0'
               : '0',
           top: 0,
@@ -2696,6 +2750,11 @@ export function ChatInterface({
                 isLoading={showChatLoading}
                 isUnavailable={!!historyProblem}
                 isSynced={thread.synced}
+                onRename={
+                  canRename
+                    ? (title) => updateChatTitle(currentChat.id, title)
+                    : undefined
+                }
                 actions={topControls}
                 leadingAction={sidebarToggle}
                 notice={
@@ -2839,6 +2898,7 @@ export function ChatInterface({
                       onRetryToolCall={messageActions.retryToolCall}
                       loadImage={messageActions.loadImage}
                       loadDocumentText={messageActions.loadDocumentText}
+                      loadOriginalFile={messageActions.loadOriginalFile}
                       speak={messageActions.speak}
                       questions={questionAnswering}
                       imagesUnsaved={!isSignedIn && !isTemporaryMode}
@@ -2994,6 +3054,8 @@ export function ChatInterface({
                         onOpenPromptLibrary={composerActions.openPromptLibrary}
                         onClearPromptPreset={composerActions.clearPromptPreset}
                         mobileHeader={composerHeader}
+                        banner={notifyBanner}
+                        hideTabs={notifyBannerState !== 'hidden'}
                         hasMessages={showChatHeader}
                         modelSelectorButton={modelSelectorButton}
                         webSearchEnabled={effectiveWebSearchEnabled}

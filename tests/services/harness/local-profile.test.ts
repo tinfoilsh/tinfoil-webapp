@@ -1,5 +1,6 @@
 import {
   SETTINGS_CHAT_FONT,
+  SETTINGS_CHAT_TEXT_SIZE,
   SETTINGS_CLOUD_SYNC_ENABLED,
   SETTINGS_REASONING_EFFORT,
   SETTINGS_THEME_MODE,
@@ -36,6 +37,8 @@ describe('loadLocalProfile', () => {
     localStorage.setItem(SETTINGS_WEB_SEARCH_AVAILABLE, 'false')
     localStorage.setItem(SETTINGS_THEME_MODE, 'dark')
     localStorage.setItem(SETTINGS_CHAT_FONT, 'comic')
+    // Chosen per device, so it stays out of the profile.
+    localStorage.setItem(SETTINGS_CHAT_TEXT_SIZE, 'large')
     localStorage.setItem(USER_PREFS_DEFAULT_PROMPT_PRESET_ID, 'p1')
     localStorage.setItem(
       USER_PREFS_CUSTOM_PROMPT_PRESETS,

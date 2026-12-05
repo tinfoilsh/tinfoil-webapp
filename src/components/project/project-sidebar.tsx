@@ -1,7 +1,9 @@
 'use client'
 
+import { ArtifactList } from '@/components/chat/artifact-list'
 import { ChatList, type ChatItemData } from '@/components/chat/chat-list'
 import { updatedLabel } from '@/components/chat/chat-list-utils'
+import { ChatOrderMenu } from '@/components/chat/chat-order-menu'
 import {
   FilePreview,
   imageDataUrl,
@@ -20,7 +22,7 @@ import { TypingAnimation } from '@/components/chat/typing-animation'
 import { uploadErrorMessage } from '@/components/chat/upload-error'
 import { useFavoriteDropTarget } from '@/components/chat/use-favorite-drop-target'
 import { Link } from '@/components/link'
-import { SidebarPatternEdge } from '@/components/ui/sidebar-pattern-edge'
+import { projectsByActivity } from '@/components/project/project-activity'
 import { cn } from '@/components/ui/utils'
 import {
   getProjectColor,
@@ -33,10 +35,11 @@ import {
   UI_SIDEBAR_FAVORITES_EXPANDED,
 } from '@/constants/storage-keys'
 import { toast } from '@/hooks/use-toast'
+import { useChatOrder } from '@/services/harness/chat-order'
 import { acceptOf } from '@/services/harness/composer'
 import { useHarness } from '@/services/harness/provider'
-import { lastActive } from '@/services/harness/view-model'
-import type { Project } from '@/types/project'
+import { listedTime } from '@/services/harness/view-model'
+import type { Project, ProjectDocument } from '@/types/project'
 import { logError } from '@/utils/error-handling'
 import { formatFileSize } from '@/utils/format-file-size'
 import {
@@ -44,12 +47,16 @@ import {
   getNewChatPath,
   isPlainPrimaryClick,
 } from '@/utils/navigation'
+import { saveDownload } from '@/utils/save-download'
 import { useAuth } from '@clerk/react'
 import { NoSymbolIcon } from '@heroicons/react/24/outline'
 import {
   TfBoxCheckmark,
   TfDocument,
   TfDocumentPlus,
+  TfDocumentWithCode,
+  TfDownload,
+  TfRefreshTwoArrows,
   TfSetting,
   TfTrash,
 } from '@tinfoilsh/tinfoil-icons'
@@ -74,6 +81,8 @@ const MOBILE_BREAKPOINT = 1024
 const FAVORITES_PANEL_ID = 'project-sidebar-favorites-panel'
 const SECTION_HEADER_CLASS_NAME =
   'relative z-10 mx-2 flex w-[calc(100%-1rem)] items-center justify-between rounded-lg border bg-surface-sidebar px-4 py-3 text-sm text-content-secondary transition-colors hover:border-border-subtle hover:text-content-primary'
+const DOCUMENT_ACTION_CLASS_NAME =
+  'rounded p-0.5 text-content-muted transition-colors hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50'
 
 interface ProjectChat {
   id: string
@@ -247,7 +256,8 @@ export const ProjectSidebar = memo(function ProjectSidebar({
   onLoadMore,
 }: ProjectSidebarProps) {
   const { isSignedIn } = useAuth()
-  const { cloud: cloudSyncEnabled, keyLocked, session } = useHarness()
+  const { cloud: cloudSyncEnabled, keyLocked, keyReady, session } = useHarness()
+  const { order: chatOrder, offered: chatOrderOffered } = useChatOrder()
   const {
     draggingChatId,
     draggingChatSource,
@@ -257,6 +267,8 @@ export const ProjectSidebar = memo(function ProjectSidebar({
   const {
     projectDocuments,
     uploadDocument,
+    replaceDocument,
+    downloadDocument,
     removeDocument,
     updateProject,
     deleteProject,
@@ -269,6 +281,7 @@ export const ProjectSidebar = memo(function ProjectSidebar({
   const [isFavoritesExpanded, setIsFavoritesExpanded] = useState(false)
   const hasLoadedFavoritesExpandedRef = useRef(false)
   const [documentsExpanded, setDocumentsExpanded] = useState(false)
+  const [artifactsExpanded, setArtifactsExpanded] = useState(false)
 
   const [editedName, setEditedName] = useState(project?.name ?? '')
   const [editedDescription, setEditedDescription] = useState(
@@ -301,6 +314,9 @@ export const ProjectSidebar = memo(function ProjectSidebar({
   const skipNextAnimationRef = useRef(false)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const replacementInputRef = useRef<HTMLInputElement>(null)
+  // The document the next file picked replaces.
+  const replacedDocumentIdRef = useRef<string | null>(null)
   const favoritesSectionRef = useRef<HTMLElement>(null)
   const exitHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [isExitButtonDragHover, setIsExitButtonDragHover] = useState(false)
@@ -468,12 +484,10 @@ export const ProjectSidebar = memo(function ProjectSidebar({
     }
   }, [project, onDeleteProjectChats, onNewChat])
 
-  const handleFileUpload = useCallback(
-    async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const files = e.target.files
-      if (!files || files.length === 0) return
-
-      const fileArray = Array.from(files)
+  // Uploads files as the project's documents, or as the new version of the
+  // document one replaces.
+  const uploadFiles = useCallback(
+    async (fileArray: File[], replacedDocumentId?: string) => {
       const uploadIds = fileArray.map(() => crypto.randomUUID())
 
       fileArray.forEach((file, i) => {
@@ -487,7 +501,9 @@ export const ProjectSidebar = memo(function ProjectSidebar({
       await Promise.all(
         fileArray.map(async (file, index) => {
           try {
-            await uploadDocument(file, '')
+            if (replacedDocumentId)
+              await replaceDocument(replacedDocumentId, file)
+            else await uploadDocument(file, '')
           } catch (cause) {
             toast({
               title: 'Upload failed',
@@ -502,10 +518,39 @@ export const ProjectSidebar = memo(function ProjectSidebar({
           }
         }),
       )
+    },
+    [uploadDocument, replaceDocument, addUploadingFile, removeUploadingFile],
+  )
+
+  const handleFileUpload = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = e.target.files
+      if (!files || files.length === 0) return
+
+      await uploadFiles(Array.from(files))
 
       e.target.value = ''
     },
-    [uploadDocument, addUploadingFile, removeUploadingFile],
+    [uploadFiles],
+  )
+
+  const handleReplaceDocument = useCallback((docId: string) => {
+    replacedDocumentIdRef.current = docId
+    replacementInputRef.current?.click()
+  }, [])
+
+  const handleReplacementPicked = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0]
+      const replacedDocumentId = replacedDocumentIdRef.current
+      replacedDocumentIdRef.current = null
+      if (!file || !replacedDocumentId) return
+
+      await uploadFiles([file], replacedDocumentId)
+
+      e.target.value = ''
+    },
+    [uploadFiles],
   )
 
   const handleChatSelect = useCallback(
@@ -543,6 +588,23 @@ export const ProjectSidebar = memo(function ProjectSidebar({
     [removeDocument],
   )
 
+  const handleDownloadDocument = useCallback(
+    async (doc: ProjectDocument) => {
+      try {
+        const file = await downloadDocument(doc)
+        saveDownload(file, file.name)
+      } catch {
+        toast({
+          title: 'Failed to download document',
+          description:
+            'The document could not be downloaded. Please try again.',
+          variant: 'destructive',
+        })
+      }
+    },
+    [downloadDocument],
+  )
+
   const handleDeleteChat = useCallback(
     (chatId: string) => {
       if (deleteChat) {
@@ -560,9 +622,11 @@ export const ProjectSidebar = memo(function ProjectSidebar({
     : false
 
   // Convert chatsProp to ChatItemData format and sort by latest activity.
+  // In the created order, each chat is placed by when it was created.
+  const listedAt = listedTime(chatOrder)
   const projectChats: ChatItemData[] = (chatsProp || [])
     .filter((c) => !c.isBlankChat)
-    .sort((a, b) => lastActive(b) - lastActive(a))
+    .sort((a, b) => listedAt(b) - listedAt(a))
     .map((c) => ({
       id: c.id,
       title: c.title,
@@ -572,6 +636,10 @@ export const ProjectSidebar = memo(function ProjectSidebar({
       activeRun: c.activeRun,
       flagged: c.flagged,
     }))
+
+  const projectLastActiveAt = project
+    ? projectsByActivity([project], chatsProp ?? [])[0].activityAt
+    : undefined
 
   const resolvedFavoriteChats = favoriteChats.filter(isResolvedFavoriteChat)
 
@@ -608,7 +676,7 @@ export const ProjectSidebar = memo(function ProjectSidebar({
       {!isMobile && (
         <SidebarRail
           isOpen={isOpen}
-          tintStyle={sidebarTintStyle}
+          style={sidebarTintStyle}
           aria-label="Project navigation"
         >
           {/* Folder icon - shows expand icon on hover */}
@@ -699,7 +767,6 @@ export const ProjectSidebar = memo(function ProjectSidebar({
         style={sidebarTintStyle}
         onDismiss={() => setIsOpen(false)}
       >
-        <SidebarPatternEdge isDarkMode={isDarkMode} />
         {/* Header: the editable project title takes the logo's slot */}
         <div className="flex h-16 flex-none items-center justify-between gap-2 border-b border-border-subtle px-4 py-3">
           <div className="flex min-w-0 flex-1 flex-col">
@@ -767,9 +834,9 @@ export const ProjectSidebar = memo(function ProjectSidebar({
                     />
                   </button>
                 </h2>
-                {updatedLabel(project.updatedAt) && (
+                {updatedLabel(projectLastActiveAt) && (
                   <p className="truncate font-aeonik-fono text-xs leading-4 text-content-muted">
-                    {updatedLabel(project.updatedAt)}
+                    {updatedLabel(projectLastActiveAt)}
                   </p>
                 )}
               </>
@@ -1257,6 +1324,14 @@ export const ProjectSidebar = memo(function ProjectSidebar({
               disabled={contextLoading}
               accept={acceptOf(session?.composer.projectDocuments)}
             />
+            <input
+              ref={replacementInputRef}
+              type="file"
+              className="hidden"
+              onChange={handleReplacementPicked}
+              disabled={contextLoading}
+              accept={acceptOf(session?.composer.projectDocuments)}
+            />
 
             <AnimatePresence initial={false}>
               {documentsExpanded && !isLoading && (
@@ -1380,6 +1455,32 @@ export const ProjectSidebar = memo(function ProjectSidebar({
                             </div>
                             <button
                               type="button"
+                              onClick={() => handleDownloadDocument(doc)}
+                              disabled={!doc.hasFile && !doc.content}
+                              aria-label={`Download ${doc.filename || 'unavailable document'}`}
+                              className={DOCUMENT_ACTION_CLASS_NAME}
+                            >
+                              <TfDownload
+                                className="h-3 w-3"
+                                aria-hidden="true"
+                              />
+                            </button>
+                            {session?.features.documentVersions && (
+                              <button
+                                type="button"
+                                onClick={() => handleReplaceDocument(doc.id)}
+                                disabled={contextLoading}
+                                aria-label={`Replace ${doc.filename || 'unavailable document'}`}
+                                className={DOCUMENT_ACTION_CLASS_NAME}
+                              >
+                                <TfRefreshTwoArrows
+                                  className="h-3 w-3"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            )}
+                            <button
+                              type="button"
                               onClick={() => handleRemoveDocument(doc.id)}
                               disabled={contextLoading}
                               aria-label={`Remove ${doc.filename || 'unavailable document'}`}
@@ -1404,6 +1505,68 @@ export const ProjectSidebar = memo(function ProjectSidebar({
             </AnimatePresence>
           </div>
 
+          {/* Artifacts Section */}
+          {session?.features.artifacts && cloudSyncEnabled && keyReady && (
+            <div className="relative z-10 mt-2 flex-none">
+              <button
+                type="button"
+                aria-expanded={artifactsExpanded && !isLoading}
+                onClick={() =>
+                  !isLoading && setArtifactsExpanded(!artifactsExpanded)
+                }
+                disabled={isLoading}
+                className={cn(
+                  SECTION_HEADER_CLASS_NAME,
+                  artifactsExpanded && !isLoading
+                    ? 'border-border-subtle'
+                    : 'border-transparent',
+                  isLoading
+                    ? 'cursor-default opacity-50'
+                    : 'text-content-secondary hover:text-content-primary',
+                )}
+              >
+                <span className="flex items-center gap-2">
+                  <TfDocumentWithCode className="h-4 w-4" aria-hidden="true" />
+                  <span className="font-aeonik font-medium">Artifacts</span>
+                </span>
+                {artifactsExpanded && !isLoading ? (
+                  <TfChevronDownAnimated
+                    className="h-4 w-4"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <TfChevronRightAnimated
+                    className="h-4 w-4"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+
+              <AnimatePresence initial={false}>
+                {artifactsExpanded && !isLoading && project && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.2, ease: 'easeInOut' }}
+                    className={cn(
+                      '-mt-3 overflow-hidden rounded-t-lg pt-3',
+                      expandedPanelClass,
+                    )}
+                  >
+                    <div className="px-2 py-3">
+                      <ArtifactList
+                        key={project.id}
+                        projectId={project.id}
+                        onOpenChat={handleChatSelect}
+                      />
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          )}
+
           {/* Chat History Header */}
           <section className="relative z-10 mt-2 flex min-h-48 flex-1 flex-col">
             <div className="relative z-10 mx-2 flex-none rounded-lg border border-border-subtle bg-surface-sidebar px-4 py-3">
@@ -1411,6 +1574,12 @@ export const ProjectSidebar = memo(function ProjectSidebar({
                 <TfChat2Animated className="h-4 w-4" aria-hidden="true" />
                 <span>Project Chats</span>
               </h3>
+              {chatOrderOffered && (
+                <ChatOrderMenu
+                  order={chatOrder}
+                  className="absolute right-2 top-1/2 -translate-y-1/2"
+                />
+              )}
             </div>
             <div
               className={cn(

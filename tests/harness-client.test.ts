@@ -3,6 +3,7 @@ import { HarnessClient, REQUEST_TIMEOUT_MS } from '@/services/harness/client'
 import {
   CHAT_END,
   INFERENCE_KEY_HEADER,
+  WORKSPACE_HEADER,
   type HarnessRoute,
 } from '@/services/harness/protocol'
 import {
@@ -1146,6 +1147,38 @@ describe('attested harness transport', () => {
   beforeEach(() => {
     stubChatAccess()
   })
+  it('disposal aborts a request already sent through the attested transport', async () => {
+    const secure = transport()
+    let sent!: () => void
+    const started = new Promise<void>((resolve) => {
+      sent = resolve
+    })
+    secure.fetch.mockImplementation(
+      (_url, options: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = options.signal!
+          signal.addEventListener('abort', () => reject(signal.reason), {
+            once: true,
+          })
+          sent()
+        }),
+    )
+    const client = new HarnessClient(
+      'https://harness.example',
+      async () => 'session',
+      async () => secure,
+    )
+    const pending = client
+      .post('/v1/session', {})
+      .catch((error: unknown) => error)
+    await started
+    client.dispose()
+    expect(await pending).toMatchObject({ name: 'AbortError' })
+    await expect(client.post('/v1/session', {})).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    expect(secure.fetch).toHaveBeenCalledTimes(1)
+  })
   // The harness's refusal of an expired Clerk session.
   const expiredSession = () =>
     Response.json(
@@ -1503,6 +1536,11 @@ describe('attested harness transport', () => {
       ),
     ).toEqual(['RUN_STARTED', 'RUN_FINISHED'])
     await client.post('/v1/threads/cancel', { threadId: 't', runId: 'r' })
+    await client.post('/v1/threads/notify', {
+      threadId: 't',
+      runId: 'r',
+      tag: 'tag-0123456789abcdef',
+    })
     await client.post('/v1/threads/queue/send', { threadId: 't', queueId: 'q' })
     await client.post('/v1/threads/queue/remove', {
       threadId: 't',
@@ -1528,6 +1566,7 @@ describe('attested harness transport', () => {
     ).toEqual([
       ['/v1/threads/turn', null],
       ['/v1/threads/cancel', 'instance-1'],
+      ['/v1/threads/notify', 'instance-1'],
       ['/v1/threads/queue/send', 'instance-1'],
       ['/v1/threads/queue/remove', 'instance-1'],
       ['/v1/threads/cancel', null],
@@ -1659,6 +1698,44 @@ describe('attested harness transport', () => {
       runId: 'r',
     })
   })
+  // The harness reads an upload's fields as it reaches them, and refuses a
+  // file that comes before the ids it is filed under.
+  it("sends an upload's fields before its file, in the order given", async () => {
+    const secure = transport()
+    const client = new HarnessClient(
+      'https://harness.example',
+      async () => 'clerk',
+      async () => secure,
+    )
+    secure.fetch.mockResolvedValueOnce(new Response('{"id":"doc-notes"}'))
+
+    await client.upload(
+      '/v1/projects/documents/upload',
+      new File(['model preview'], 'preview.jpg'),
+      {
+        key: 'Y29udGVudC1rZXk=',
+        projectId: 'project-one',
+        documentId: 'doc-notes',
+      },
+      undefined,
+      new File(['source photo'], 'original.png'),
+    )
+
+    const form = secure.fetch.mock.calls[0][1].body as FormData
+    expect(
+      [...form.entries()].map(([name, value]) => [
+        name,
+        value instanceof File ? value.name : value,
+      ]),
+    ).toEqual([
+      ['key', 'Y29udGVudC1rZXk='],
+      ['projectId', 'project-one'],
+      ['documentId', 'doc-notes'],
+      ['file', 'preview.jpg'],
+      ['original', 'original.png'],
+    ])
+    expect(await (form.get('original') as File).text()).toBe('source photo')
+  })
   it('verifies the enclave of the chat service against the release of the harness', async () => {
     const secure = transport()
     secure.fetch.mockImplementation(async () => new Response('{"ok":true}'))
@@ -1674,12 +1751,58 @@ describe('attested harness transport', () => {
 
     expect(create).toHaveBeenCalledExactlyOnceWith(
       'harness.example:8443',
-      'tinfoilsh/confidential-tinfoil-harness',
-      { signal: expect.any(AbortSignal) },
+      { kind: 'repoPin', repo: 'tinfoilsh/confidential-tinfoil-harness' },
+      {
+        signal: expect.any(AbortSignal),
+        onVerificationAttempt: expect.any(Function),
+      },
     )
     expect(secure.fetch.mock.calls.map(([url]) => url)).toEqual([
       'https://harness.example:8443/v1/session',
       'https://harness.example:8443/v1/session',
+    ])
+  })
+  it('tells its watchers of every attempt to verify the enclave, the failed first one included', async () => {
+    const secure = transport()
+    secure.fetch.mockImplementation(async () => new Response('{"ok":true}'))
+    const report = { steps: [] }
+    const rejected = new Error('Attestation failed')
+    const connect = vi
+      .fn<
+        (
+          signal: AbortSignal,
+          onVerificationAttempt: (host: string, attempt: unknown) => void,
+        ) => Promise<ReturnType<typeof transport>>
+      >()
+      .mockImplementationOnce(async (_signal, onVerificationAttempt) => {
+        onVerificationAttempt('harness.example', { error: rejected })
+        throw rejected
+      })
+      .mockImplementationOnce(async (_signal, onVerificationAttempt) => {
+        onVerificationAttempt('harness.example', { report })
+        return secure
+      })
+    const client = new HarnessClient(
+      'https://harness.example',
+      async () => 'clerk',
+      connect as never,
+    )
+    const watcher = vi.fn()
+    const stop = client.watchVerification(watcher)
+
+    await expect(client.post('/v1/session', {})).rejects.toBe(rejected)
+    await client.post('/v1/session', {})
+    // The connection tells the client of the attempts it makes later, as
+    // when it verifies the enclave again; a watcher that stopped is not told.
+    const later = connect.mock.calls[1][1]
+    later('harness.example', { error: rejected })
+    stop()
+    later('harness.example', { report })
+
+    expect(watcher.mock.calls).toEqual([
+      [{ error: rejected }],
+      [{ report }],
+      [{ error: rejected }],
     ])
   })
   it('abandons an attestation that stalls and verifies the enclave again', async () => {
@@ -2326,4 +2449,437 @@ describe('chat access a signed-in client mints', () => {
       }
     },
   )
+})
+
+describe("an organization workspace's requests", () => {
+  const CONTROLPLANE = API_BASE_URL || 'https://api.tinfoil.sh'
+  const ORG = 'org_acme'
+  const expiresAt = () => new Date(Date.now() + 15 * 60_000).toISOString()
+  const session = (org?: string) => ({
+    user: { id: 'user_alice', anonymous: false, ...(org ? { org } : {}) },
+  })
+  // Each request the harness received: its route, workspace and chat access.
+  const sent = (secure: ReturnType<typeof transport>) =>
+    secure.fetch.mock.calls.map((call) => {
+      const headers = new Headers(call[1].headers)
+      return [
+        String(call[0]),
+        headers.get(WORKSPACE_HEADER),
+        headers.get(INFERENCE_KEY_HEADER),
+      ]
+    })
+  const connect = (secure: ReturnType<typeof transport>) => {
+    const client = new HarnessClient(
+      'https://harness.example',
+      async () => 'clerk',
+      async () => secure,
+      ORG,
+    )
+    const onSeatLost = vi.fn()
+    client.onSeatLost = onSeatLost
+    return { client, onSeatLost }
+  }
+
+  it("sends each request with the workspace and its organization's chat token, once the session names it", async () => {
+    const controlplane = vi.fn<typeof fetch>(async () =>
+      Response.json({ key: 'org-token', expires_at: expiresAt() }),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    const secure = transport()
+    secure.fetch.mockImplementation(async (url: string) =>
+      Response.json(url.endsWith('/v1/session') ? session(ORG) : { ok: true }),
+    )
+    const { client } = connect(secure)
+    await expect(client.post('/v1/threads/list', {})).resolves.toEqual({
+      ok: true,
+    })
+    expect(controlplane.mock.calls.map((call) => String(call[0]))).toEqual([
+      `${CONTROLPLANE}/api/chat/token?org_id=${ORG}`,
+    ])
+    expect(sent(secure)).toEqual([
+      ['https://harness.example/v1/session', ORG, 'org-token'],
+      ['https://harness.example/v1/threads/list', ORG, 'org-token'],
+    ])
+  })
+
+  it("sends every kind of request with the workspace and its organization's chat token", async () => {
+    stubChatAccess('org-token')
+    const secure = transport()
+    secure.fetch.mockImplementation(async (url: string) =>
+      url.endsWith('/v1/session')
+        ? Response.json(session(ORG))
+        : url.endsWith('/v1/threads/follow')
+          ? new Response('data: {"type":"RUN_FINISHED"}\n\n', {
+              headers: { 'Content-Type': 'text/event-stream' },
+            })
+          : Response.json({}),
+    )
+    const { client } = connect(secure)
+    await client.post('/v1/threads/list', {})
+    await client.upload(
+      '/v1/attachments/upload',
+      new File(['notes'], 'notes.txt'),
+      {},
+    )
+    await client.stream('/v1/speech', {})
+    await client.download('/v1/export', {})
+    await client.multipart('/v1/import', new FormData())
+    const followed: Frame[] = []
+    for await (const frame of client.events('/v1/threads/follow', {
+      threadId: 'chat',
+      runId: 'run',
+    }))
+      followed.push(frame)
+
+    expect(followed.map(({ event }) => event.type)).toEqual(['RUN_FINISHED'])
+    expect(
+      sent(secure).map(([url]) =>
+        String(url).replace('https://harness.example', ''),
+      ),
+    ).toEqual([
+      '/v1/session',
+      '/v1/threads/list',
+      '/v1/attachments/upload',
+      '/v1/speech',
+      '/v1/export',
+      '/v1/import',
+      '/v1/threads/follow',
+    ])
+    expect(
+      sent(secure).filter(([, org, key]) => org !== ORG || key !== 'org-token'),
+    ).toEqual([])
+  })
+
+  it('leaves the workspace when its seat is gone, without falling back to the free key', async () => {
+    const controlplane = vi.fn<typeof fetch>(async () =>
+      Response.json(
+        { error: 'No active seat', code: 'CHAT_SEAT_REQUIRED' },
+        { status: 402 },
+      ),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    const secure = transport()
+    const { client, onSeatLost } = connect(secure)
+    await expect(client.post('/v1/session', {})).rejects.toMatchObject({
+      code: 'SEAT_REQUIRED',
+      detail: { action: 'stop' },
+    })
+    expect(controlplane.mock.calls.map((call) => String(call[0]))).toEqual([
+      `${CONTROLPLANE}/api/chat/token?org_id=${ORG}`,
+    ])
+    expect(secure.fetch).not.toHaveBeenCalled()
+    expect(onSeatLost).toHaveBeenCalledOnce()
+  })
+
+  it('sends nothing while the control plane refuses the chat access, which a personal request would go without', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => new Response('{}', { status: 503 })),
+    )
+    const secure = transport()
+    const { client, onSeatLost } = connect(secure)
+    await expect(client.post('/v1/session', {})).rejects.toMatchObject({
+      status: 503,
+    })
+    expect(secure.fetch).not.toHaveBeenCalled()
+    expect(onSeatLost).not.toHaveBeenCalled()
+  })
+
+  it('sends no request of the workspace when the session does not name it', async () => {
+    stubChatAccess('org-token')
+    const secure = transport()
+    secure.fetch.mockImplementation(async (url: string) =>
+      Response.json(url.endsWith('/v1/session') ? session() : { ok: true }),
+    )
+    const { client } = connect(secure)
+    await expect(client.post('/v1/session', {})).rejects.toMatchObject({
+      code: 'WORKSPACE_UNCONFIRMED',
+    })
+    await expect(client.post('/v1/threads/list', {})).rejects.toMatchObject({
+      code: 'WORKSPACE_UNCONFIRMED',
+    })
+    expect(sent(secure)).toEqual([
+      ['https://harness.example/v1/session', ORG, 'org-token'],
+    ])
+  })
+
+  it('leaves the workspace when the harness refuses its seat', async () => {
+    stubChatAccess('org-token')
+    const secure = transport()
+    secure.fetch.mockImplementation(async (url: string) =>
+      url.endsWith('/v1/session')
+        ? Response.json(session(ORG))
+        : Response.json(
+            {
+              error: {
+                code: 'SEAT_REQUIRED',
+                message: 'No active seat',
+                action: 'stop',
+              },
+            },
+            { status: 403, headers: SEALED },
+          ),
+    )
+    const { client, onSeatLost } = connect(secure)
+    await client.post('/v1/session', {})
+    expect(onSeatLost).not.toHaveBeenCalled()
+    await expect(client.post('/v1/threads/list', {})).rejects.toMatchObject({
+      code: 'SEAT_REQUIRED',
+    })
+    expect(onSeatLost).toHaveBeenCalledOnce()
+  })
+
+  it("keeps sending the workspace's last token while the hourly cap refuses a new one, and fails model work with the cap", async () => {
+    const resetsAt = new Date(Date.now() + 30 * 60_000).toISOString()
+    const controlplane = vi.fn<typeof fetch>(async () =>
+      Response.json(
+        {
+          error: 'You have reached your hourly usage limit.',
+          code: 'HOURLY_LIMIT_REACHED',
+          resets_at: resetsAt,
+        },
+        { status: 429 },
+      ),
+    )
+    // The first token is due for renewal at once.
+    controlplane.mockImplementationOnce(async () =>
+      Response.json({
+        key: 'org-token',
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    const secure = transport()
+    secure.fetch.mockImplementation(async (url: string) =>
+      url.endsWith('/v1/session')
+        ? Response.json(session(ORG))
+        : url.endsWith('/v1/threads/turn')
+          ? Response.json(
+              {
+                error: {
+                  code: 'CREDENTIAL_REQUIRED',
+                  message: 'Chat access expired',
+                  action: 'reauthenticate',
+                },
+              },
+              { status: 401, headers: SEALED },
+            )
+          : Response.json({ ok: true }),
+    )
+    const { client, onSeatLost } = connect(secure)
+    await client.post('/v1/session', {})
+
+    await expect(client.post('/v1/threads/list', {})).resolves.toEqual({
+      ok: true,
+    })
+    await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    // A turn refused the last token, which still reads the workspace.
+    await expect(client.post('/v1/threads/list', {})).resolves.toEqual({
+      ok: true,
+    })
+    expect(
+      sent(secure).every(([, org, key]) => org === ORG && key === 'org-token'),
+    ).toBe(true)
+    expect(sent(secure).map(([url]) => url)).toEqual([
+      'https://harness.example/v1/session',
+      'https://harness.example/v1/threads/list',
+      'https://harness.example/v1/threads/turn',
+      'https://harness.example/v1/threads/turn',
+      'https://harness.example/v1/threads/list',
+    ])
+    expect(onSeatLost).not.toHaveBeenCalled()
+  })
+
+  it('sends a request whose token mint a renewal replaced with the renewed token', async () => {
+    const controlplane = vi.fn<typeof fetch>(async () =>
+      Response.json({
+        key: 'org-token',
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    const secure = transport()
+    secure.fetch.mockImplementation(async (url: string) =>
+      Response.json(url.endsWith('/v1/session') ? session(ORG) : { ok: true }),
+    )
+    const { client } = connect(secure)
+    await client.post('/v1/session', {})
+
+    // The first token is due for renewal, so the request mints another.
+    let answerMint: ((response: Response) => void) | undefined
+    controlplane.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          answerMint = resolve
+        }),
+    )
+    const list = client.post('/v1/threads/list', {})
+    await vi.waitFor(() => expect(answerMint).toBeDefined())
+    controlplane.mockImplementationOnce(async () =>
+      Response.json({ key: 'renewed-token', expires_at: expiresAt() }),
+    )
+    await client.renewCredential()
+    answerMint!(
+      Response.json({ key: 'replaced-token', expires_at: expiresAt() }),
+    )
+
+    await expect(list).resolves.toEqual({ ok: true })
+    expect(sent(secure)).toEqual([
+      ['https://harness.example/v1/session', ORG, 'org-token'],
+      ['https://harness.example/v1/threads/list', ORG, 'renewed-token'],
+    ])
+  })
+
+  it("forgets the workspace's last token once the account is suspended", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const controlplane = vi.fn<typeof fetch>(async () =>
+        Response.json({
+          key: 'org-token',
+          expires_at: new Date(Date.now() + 60_000).toISOString(),
+        }),
+      )
+      vi.stubGlobal('fetch', controlplane)
+      const secure = transport()
+      secure.fetch.mockImplementation(async (url: string) =>
+        Response.json(url.endsWith('/v1/session') ? session(ORG) : {}),
+      )
+      const { client } = connect(secure)
+      await client.post('/v1/session', {})
+
+      controlplane.mockImplementation(
+        async () => new Response('{}', { status: 403 }),
+      )
+      await expect(client.post('/v1/threads/list', {})).rejects.toMatchObject({
+        status: 403,
+      })
+      // Once the suspension's refusal lapses, the control plane cannot be
+      // reached.
+      vi.advanceTimersByTime(60_000)
+      controlplane.mockImplementation(
+        async () => new Response('{}', { status: 503 }),
+      )
+      await expect(client.post('/v1/threads/list', {})).rejects.toMatchObject({
+        status: 503,
+      })
+      expect(sent(secure).map(([url]) => url)).toEqual([
+        'https://harness.example/v1/session',
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('sends nothing at the hourly cap before the workspace was given any token', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () =>
+        Response.json(
+          { error: 'Capped', code: 'HOURLY_LIMIT_REACHED' },
+          { status: 429 },
+        ),
+      ),
+    )
+    const secure = transport()
+    const { client } = connect(secure)
+    await expect(client.post('/v1/session', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    expect(secure.fetch).not.toHaveBeenCalled()
+  })
+
+  it("does not send the workspace's last token once its seat is gone", async () => {
+    const controlplane = vi.fn<typeof fetch>(async () =>
+      Response.json(
+        { error: 'No active seat', code: 'CHAT_SEAT_REQUIRED' },
+        { status: 402 },
+      ),
+    )
+    controlplane.mockImplementationOnce(async () =>
+      Response.json({
+        key: 'org-token',
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    const secure = transport()
+    secure.fetch.mockImplementation(async () => Response.json(session(ORG)))
+    const { client, onSeatLost } = connect(secure)
+    await client.post('/v1/session', {})
+
+    await expect(client.post('/v1/threads/list', {})).rejects.toMatchObject({
+      code: 'SEAT_REQUIRED',
+    })
+    expect(sent(secure).map(([url]) => url)).toEqual([
+      'https://harness.example/v1/session',
+    ])
+    expect(onSeatLost).toHaveBeenCalledOnce()
+  })
+
+  it('stops waiting for the workspace to be confirmed once a request is aborted', async () => {
+    stubChatAccess('org-token')
+    const secure = transport()
+    secure.fetch.mockImplementation(() => new Promise<Response>(() => {}))
+    const { client } = connect(secure)
+    const request = new AbortController()
+
+    const listed = client.post('/v1/threads/list', {}, request.signal)
+    request.abort()
+
+    await expect(listed).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it("reads another workspace's registry over the same verified connection", async () => {
+    stubChatAccess('token')
+    const secure = transport()
+    secure.fetch.mockImplementation(async (url: string, init: RequestInit) =>
+      Response.json(
+        url.endsWith('/v1/session')
+          ? session(
+              new Headers(init.headers).get(WORKSPACE_HEADER) ?? undefined,
+            )
+          : { key_id: null, bundles: {} },
+      ),
+    )
+    const connection = vi.fn(async () => secure)
+    const client = new HarnessClient(
+      'https://harness.example',
+      async () => 'clerk',
+      connection,
+      ORG,
+    )
+    await client.post('/v1/session', {})
+
+    const personal = client.forWorkspace(null)
+    await personal.post('/v1/keys/current', {})
+    personal.dispose()
+
+    expect(connection).toHaveBeenCalledOnce()
+    expect(sent(secure).map(([url, org]) => [url, org])).toEqual([
+      ['https://harness.example/v1/session', ORG],
+      ['https://harness.example/v1/keys/current', null],
+    ])
+  })
+})
+
+describe("a personal workspace's session", () => {
+  it('is refused when it names an organization', async () => {
+    stubChatAccess('token')
+    const secure = transport()
+    secure.fetch.mockImplementation(async () =>
+      Response.json({
+        user: { id: 'user_alice', anonymous: false, org: 'org_acme' },
+      }),
+    )
+    const client = new HarnessClient(
+      'https://harness.example',
+      async () => 'clerk',
+      async () => secure,
+    )
+    await expect(client.post('/v1/session', {})).rejects.toMatchObject({
+      code: 'WORKSPACE_UNCONFIRMED',
+    })
+  })
 })

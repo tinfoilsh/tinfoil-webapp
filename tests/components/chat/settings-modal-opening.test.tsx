@@ -1,12 +1,19 @@
+import { useChatFontSync } from '@/components/chat/hooks/use-chat-font'
+import { useChatTextSizeSync } from '@/components/chat/hooks/use-chat-text-size'
 import { SettingsModal } from '@/components/chat/settings-modal'
+import { API_BASE_URL } from '@/config'
 import {
+  SETTINGS_CHAT_FONT,
+  SETTINGS_CHAT_TEXT_SIZE,
   SETTINGS_CLOUD_SYNC_ENABLED,
   SETTINGS_CLOUD_SYNC_EXPLICITLY_DISABLED,
   SETTINGS_LOCAL_ONLY_MODE_ENABLED,
   USER_PREFS_LOCAL_PROFILE,
 } from '@/constants/storage-keys'
+import { authTokenManager } from '@/services/auth'
 import { getView, harnessAPI, publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
+import { enterWorkspace } from '@/services/workspaces'
 import {
   act,
   fireEvent,
@@ -16,8 +23,13 @@ import {
   within,
 } from '@testing-library/react'
 import { useState } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { client, KEY, signIn, testSession } from '../../harness-fixture'
+import {
+  FCM_TOKEN,
+  held,
+  installPushBrowser,
+} from '../../services/notifications/push-fixture'
 
 const authState = vi.hoisted(() => ({ isSignedIn: false }))
 const toasts = vi.hoisted(() => vi.fn())
@@ -39,6 +51,21 @@ vi.mock('@clerk/react', () => ({
     user: authState.isSignedIn ? { id: 'settings-user' } : null,
   }),
 }))
+
+vi.mock('@/config', async (original) => {
+  const { FIREBASE_CONFIG, FIREBASE_VAPID_KEY } =
+    await import('../../services/notifications/push-fixture')
+  return {
+    ...(await original<typeof import('@/config')>()),
+    FIREBASE_CONFIG,
+    FIREBASE_VAPID_KEY,
+  }
+})
+vi.mock('firebase/app', () => ({ initializeApp: () => ({ name: 'app' }) }))
+vi.mock(
+  'firebase/messaging',
+  async () => (await import('../../services/notifications/push-fixture')).fcm,
+)
 
 vi.mock('@/services/passkey', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/passkey')>()),
@@ -78,6 +105,7 @@ describe('settings opening', () => {
     authState.isSignedIn = false
     toasts.mockReset()
     signOut.mockReset().mockResolvedValue(undefined)
+    document.documentElement.removeAttribute('data-chat-font')
   })
 
   it("lets a signed-out visitor delete, import and export this browser's chats but not reach account data", () => {
@@ -118,6 +146,48 @@ describe('settings opening', () => {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
   })
 
+  it.each([
+    { label: 'Book', font: 'book' },
+    { label: 'Code', font: 'code' },
+    { label: 'High legibility', font: 'hyperlegible' },
+  ])(
+    'keeps the $label chat font chosen in settings in the profile and shows chats in it',
+    async ({ label, font }) => {
+      signIn({ cloud: true })
+      client.post.mockImplementation(async (path: string, input) => {
+        if (path !== '/v1/profile/update')
+          throw new Error(`Unexpected harness request: ${path}`)
+        return { ...(input as { patch: object }).patch }
+      })
+      // The app applies the profile's font around every page.
+      function App() {
+        useChatFontSync()
+        return <Harness initialTab="chat" />
+      }
+      render(<App />)
+      expect(document.documentElement).toHaveAttribute(
+        'data-chat-font',
+        'system',
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: `Aa ${label}` }))
+
+      await waitFor(() =>
+        expect(document.documentElement).toHaveAttribute(
+          'data-chat-font',
+          font,
+        ),
+      )
+      expect(client.post).toHaveBeenCalledExactlyOnceWith(
+        '/v1/profile/update',
+        { key: KEY, patch: { chatFont: font } },
+        expect.any(AbortSignal),
+      )
+      expect(getView().profile.chatFont).toBe(font)
+      expect(localStorage.getItem(SETTINGS_CHAT_FONT)).toBe(font)
+    },
+  )
+
   it('keeps the read aloud speed chosen in settings in the profile', async () => {
     signIn({ cloud: true })
     client.post.mockImplementation(async (path: string, input) => {
@@ -140,6 +210,43 @@ describe('settings opening', () => {
       expect.any(AbortSignal),
     )
     expect(getView().profile.readAloudSpeed).toBe(1.5)
+  })
+
+  it('keeps the text size chosen in settings on this device, out of the profile', async () => {
+    signIn({ cloud: true })
+    onTestFinished(() =>
+      document.documentElement.removeAttribute('data-chat-text-size'),
+    )
+    // The app applies the saved size to the page around every route.
+    function Page() {
+      useChatTextSizeSync()
+      return <Harness initialTab="chat" />
+    }
+    render(<Page />)
+    const sizes = screen.getByRole('radiogroup', { name: 'Text size' })
+    expect(within(sizes).getByRole('radio', { name: 'Default' })).toBeChecked()
+    expect(document.documentElement).not.toHaveAttribute('data-chat-text-size')
+
+    fireEvent.click(within(sizes).getByRole('radio', { name: 'Largest' }))
+
+    expect(within(sizes).getByRole('radio', { name: 'Largest' })).toBeChecked()
+    expect(
+      within(sizes).getByRole('radio', { name: 'Default' }),
+    ).not.toBeChecked()
+    expect(document.documentElement).toHaveAttribute(
+      'data-chat-text-size',
+      'xx-large',
+    )
+    expect(localStorage.getItem(SETTINGS_CHAT_TEXT_SIZE)).toBe('xx-large')
+
+    fireEvent.click(within(sizes).getByRole('radio', { name: 'Default' }))
+
+    expect(within(sizes).getByRole('radio', { name: 'Default' })).toBeChecked()
+    expect(document.documentElement).not.toHaveAttribute('data-chat-text-size')
+    expect(localStorage.getItem(SETTINGS_CHAT_TEXT_SIZE)).toBe('default')
+    expect(getView().profile).toEqual({})
+    await act(async () => {})
+    expect(client.post).not.toHaveBeenCalled()
   })
 
   it('requires confirmation before signing out with device chats', async () => {
@@ -174,6 +281,45 @@ describe('settings opening', () => {
     await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1))
   })
 
+  it('removes this browser from the account’s notification devices before signing out ends its credentials', async () => {
+    authState.isSignedIn = true
+    signIn({ cloud: false })
+    authTokenManager.initialize(async () => 'alice-token')
+    onTestFinished(() => authTokenManager.reset())
+    installPushBrowser({ permission: 'granted', registered: true })
+    const answer = held<Response>()
+    const controlplane = vi.fn(
+      (_url: string, _init: RequestInit) => answer.promise,
+    )
+    vi.stubGlobal('fetch', controlplane)
+    render(<Harness initialTab="account" isSignedIn />)
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    fireEvent.click(
+      within(await screen.findByRole('dialog', { name: 'Sign Out' })).getByRole(
+        'button',
+        { name: 'Sign Out' },
+      ),
+    )
+
+    await waitFor(() => expect(controlplane).toHaveBeenCalledOnce())
+    const [url, init] = controlplane.mock.calls[0]
+    expect([
+      url,
+      init.method,
+      (init.headers as Record<string, string>).Authorization,
+      init.body,
+    ]).toEqual([
+      `${API_BASE_URL}/api/notifications/devices`,
+      'DELETE',
+      'Bearer alice-token',
+      JSON.stringify({ token: FCM_TOKEN }),
+    ])
+    expect(signOut).not.toHaveBeenCalled()
+
+    await act(async () => answer.resolve(new Response(null, { status: 204 })))
+    await waitFor(() => expect(signOut).toHaveBeenCalledOnce())
+  })
+
   it.each([
     [false, false, 'All local data will be cleared.'],
     [
@@ -205,6 +351,30 @@ describe('settings opening', () => {
       expect(
         within(dialog).getByText('Your local chats will be deleted forever.'),
       ).toBeInTheDocument()
+    },
+  )
+
+  it.each([
+    [null, 'You have access to all premium features', true],
+    [
+      { org: 'org_acme', name: 'Acme' },
+      'Plan provided by Acme. Seats are managed by its admins.',
+      false,
+    ],
+  ])(
+    'offers billing only for a plan the user pays for (workspace: %o)',
+    (workspace, plan, billing) => {
+      authState.isSignedIn = true
+      enterWorkspace(workspace && { ...workspace, userId: 'settings-user' })
+      signIn({ cloud: true })
+      render(<Harness initialTab="account" isSignedIn isPremium />)
+      expect(screen.getByText(plan)).toBeInTheDocument()
+      expect(
+        screen.queryAllByRole('button', { name: /Manage Billing/ }),
+      ).toHaveLength(billing ? 1 : 0)
+      expect(
+        screen.queryByRole('button', { name: 'Subscribe to Premium' }),
+      ).not.toBeInTheDocument()
     },
   )
 
@@ -381,15 +551,18 @@ describe('settings opening', () => {
       fireEvent.click(
         screen.getByRole('button', { name: 'Delete all saved chats' }),
       )
-      fireEvent.change(screen.getByPlaceholderText('delete all chats'), {
-        target: { value: 'delete all chats' },
-      })
       fireEvent.click(
-        screen.getByRole('button', { name: 'Yes, delete all my chats' }),
+        within(
+          await screen.findByRole('dialog', {
+            name: 'Delete all saved chats?',
+          }),
+        ).getByRole('button', { name: 'Delete' }),
       )
 
       await waitFor(() => expect(onAllChatsDeleted).toHaveBeenCalledOnce())
-      expect(onDeleteAllChats).toHaveBeenCalledOnce()
+      expect(onDeleteAllChats).toHaveBeenCalledExactlyOnceWith({
+        keepFavorites: false,
+      })
       expect(toasts).toHaveBeenCalledExactlyOnceWith({
         title: 'All chats deleted',
         description: 'Removed all chats from this device.',

@@ -2,17 +2,19 @@ import type { Attachment as UIAttachment } from '@/components/chat/types'
 import { speechSpeed } from '@/services/speech/speed'
 import { logError } from '@/utils/error-handling'
 import {
-  afterEarlier,
-  fromLatestCompaction,
   heldImages,
   holdImages,
+  withHeldImages,
+} from '@tinfoil/chat-client/held-images'
+import {
+  afterEarlier,
+  fromLatestCompaction,
   isThread,
   localDocumentText,
   localSummary,
   localThreadView,
   newThread,
   shareThread,
-  withHeldImages,
   type LocalThreadStore,
 } from './local-threads'
 import { imageBlob, uploaded, type OpenAttachments } from './open-attachments'
@@ -503,6 +505,10 @@ export function deviceThreads({
         attachments.images.get(attachment.id)
       if (!image) throw notOnDevice('image')
       return imageBlob(image)
+    },
+    // A chat on this device keeps no file as it was uploaded.
+    async original() {
+      throw notOnDevice('file')
     },
   }
 }

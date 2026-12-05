@@ -13,6 +13,7 @@ import type {
 } from '@/services/harness/types'
 import { indexedDBStorage } from '@/services/storage/indexed-db'
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -629,6 +630,123 @@ it('titles a temporary chat as one, though the harness named it, and keeps the b
   expect(document.title).toBe('Tinfoil Chat')
 })
 
+// The open chat's title in the header, and the button that renames it.
+const headerTitle = () =>
+  within(screen.getByRole('banner')).getByRole('heading', { level: 1 })
+const renameButton = () => within(headerTitle()).queryByRole('button')
+
+it('renames the open chat from its header before the chat service answers', async () => {
+  signIn({ cloud: true })
+  const stored = {
+    ...TRIP,
+    messageCount: TRIP.messages.length,
+    hasOlder: false,
+  }
+  const { messages: _messages, hasOlder: _hasOlder, ...summary } = stored
+  const updates: unknown[] = []
+  let answer!: (renamed: unknown) => void
+  answerChatPage({
+    '/v1/threads/get': () => stored,
+    '/v1/threads/update': (input) => {
+      updates.push(input)
+      return new Promise((resolve) => {
+        answer = resolve
+      })
+    },
+  })
+  render(view({ initialChatId: TRIP.id }))
+  await screen.findByText('Where should we go?')
+
+  fireEvent.click(renameButton()!)
+  const field = within(headerTitle()).getByRole('textbox', {
+    name: 'Chat title',
+  })
+  fireEvent.change(field, { target: { value: 'Summer trip' } })
+  fireEvent.keyDown(field, { key: 'Enter' })
+
+  expect(headerTitle()).toHaveTextContent('Summer trip')
+  expect(updates).toEqual([{ key: KEY, id: TRIP.id, title: 'Summer trip' }])
+  await act(async () =>
+    answer({ ...summary, title: 'Summer trip', titleState: 'manual' }),
+  )
+  expect(headerTitle()).toHaveTextContent('Summer trip')
+})
+
+it('offers no rename in the header of a temporary chat until it is saved', async () => {
+  signIn()
+  scriptDeviceRuns('Trip ideas')
+  render(view())
+  fireEvent.click(await screen.findByRole('button', { name: 'Temporary chat' }))
+  await send('Plan a trip')
+  await shownReply('Noted')
+  expect(headerTitle()).toHaveTextContent('Temporary Chat')
+  expect(renameButton()).not.toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save chat' }))
+
+  await waitFor(() => expect(renameButton()).toHaveTextContent('Trip ideas'))
+})
+
+it('offers no rename in the header of a new chat until the chat service stores it', async () => {
+  signIn({ cloud: true })
+  answerChatPage({})
+  let start!: () => void
+  const starting = new Promise<void>((resolve) => {
+    start = resolve
+  })
+  client.events.mockImplementation(async function* (
+    _path: string,
+    input: Turn,
+  ): AsyncGenerator<Frame> {
+    await starting
+    const threadId = input.threadId!
+    const { messages: _messages, ...summary } = storedThread(threadId)
+    const startedAt = '2026-10-22T12:00:00Z'
+    yield {
+      id: 0,
+      event: {
+        type: 'RUN_STARTED',
+        threadId,
+        runId: 'run',
+        instance: 'instance-1',
+      },
+    }
+    yield {
+      id: 1,
+      event: {
+        type: 'STATE_SNAPSHOT',
+        snapshot: {
+          thread: {
+            ...summary,
+            createdAt: startedAt,
+            updatedAt: startedAt,
+            activityAt: startedAt,
+            projectId: null,
+            activeRun: null,
+            contextUsage: null,
+            messageCount: 1,
+          },
+          queue: [],
+          rateLimit: { kind: null },
+        },
+      },
+    }
+    yield {
+      id: 2,
+      event: { type: 'RUN_FINISHED', threadId, runId: 'run', metadata: {} },
+    }
+  })
+  render(view())
+  await send('Plan a trip')
+  await waitFor(() => expect(client.events).toHaveBeenCalledOnce())
+  expect(headerTitle()).toHaveTextContent('Untitled')
+  expect(renameButton()).not.toBeInTheDocument()
+
+  start()
+
+  await waitFor(() => expect(renameButton()).toHaveTextContent('Untitled'))
+})
+
 it.each([
   ['missing', 'Chat not found'],
   ['unreachable', "Couldn't load chat"],
@@ -708,6 +826,42 @@ it.each([
     expect(chatPage.router.push).not.toHaveBeenCalled()
   },
 )
+
+it('tells a signed-out visitor whose browser restarted that the tab no longer keeps the chat', async () => {
+  chatPage.auth = { isLoaded: true, isSignedIn: false, userId: null }
+  signIn({ userId: null })
+  await localThreadStore('tab').add(TRIP)
+  const route = { initialChatId: TRIP.id, isLocalChatUrl: true }
+  const { unmount } = render(view(route))
+  await screen.findByText('Where should we go?')
+
+  // A restarted browser reopens the tab at its address with an empty
+  // session storage.
+  unmount()
+  sessionStorage.clear()
+  signIn({ userId: null })
+  render(view(route))
+
+  await screen.findByRole('heading', { name: 'Chat no longer available' })
+  const status = within(
+    screen.getByRole('region', { name: 'Chat history unavailable' }),
+  )
+  expect(status.getByRole('alert')).toHaveTextContent(
+    'Sign in to keep your chats.',
+  )
+  expect(status.getByRole('link', { name: 'Sign in' })).toHaveAttribute(
+    'href',
+    '/signin',
+  )
+
+  fireEvent.click(status.getByRole('button', { name: 'Start new chat' }))
+
+  expect(chatPage.router.replace).toHaveBeenCalledExactlyOnceWith(
+    '/',
+    undefined,
+    { shallow: true },
+  )
+})
 
 it('explains an old chat on this device that could not be opened, and keeps it listed', async () => {
   signIn()

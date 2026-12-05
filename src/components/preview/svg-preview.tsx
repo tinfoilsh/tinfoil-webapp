@@ -11,7 +11,7 @@ export function SvgPreview({ code, className }: SvgPreviewProps) {
     USE_PROFILES: { svg: true, svgFilters: true },
     ADD_TAGS: ['style'],
     RETURN_DOM_FRAGMENT: true,
-  }).querySelector('svg')
+  })?.querySelector('svg')
 
   if (!svg) return null
   const svgDocument = svg.ownerDocument.implementation.createDocument(null, '')

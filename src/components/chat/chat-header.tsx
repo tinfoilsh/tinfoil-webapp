@@ -2,8 +2,11 @@
 
 import { TfCloud, TfFloppyDisk } from '@tinfoilsh/tinfoil-icons'
 import { TfGhost2Animated } from '@tinfoilsh/tinfoil-icons/animated'
+import { useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { cn } from '../ui/utils'
 import { formatRelativeTime } from './chat-list-utils'
+import { isImeComposition } from './keyboard-utils'
 import type { Chat } from './types'
 
 const INITIAL_TURN_MESSAGE_COUNT = 2
@@ -16,6 +19,8 @@ interface ChatHeaderProps {
   isUnavailable?: boolean
   /** The harness has saved the chat as it shows. */
   isSynced?: boolean
+  /** Renames the chat. Without it the title cannot be edited. */
+  onRename?: (title: string) => void
   /** Action buttons rendered at the trailing edge of the header. */
   actions: React.ReactNode
   leadingAction?: React.ReactNode
@@ -39,18 +44,84 @@ const toDate = (value?: Date | string): Date | null => {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
+// The chat's title, which a click or the keyboard opens as a field to
+// rename the chat.
+function EditableTitle({
+  title,
+  onRename,
+}: {
+  title: string
+  onRename: (title: string) => void
+}) {
+  // The title the field opened on and what it holds since, while it shows.
+  const [edit, setEdit] = useState<{ from: string; draft: string } | null>(null)
+  const titleButton = useRef<HTMLButtonElement>(null)
+
+  if (!edit) {
+    return (
+      <button
+        ref={titleButton}
+        type="button"
+        title="Rename chat"
+        onClick={() => setEdit({ from: title, draft: title })}
+        className="-mx-1 block max-w-full cursor-text rounded px-1 text-left transition-colors hover:bg-surface-chat focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="block truncate">{title}</span>
+      </button>
+    )
+  }
+
+  // A field left empty or as it opened saves nothing, so a title the chat
+  // was given meanwhile stays.
+  const save = () => {
+    const renamed = edit.draft.trim()
+    if (renamed && renamed !== edit.from.trim()) onRename(renamed)
+  }
+  // Leaving the field from the keyboard returns the focus to the title.
+  const leave = () => {
+    flushSync(() => setEdit(null))
+    titleButton.current?.focus()
+  }
+
+  return (
+    <input
+      aria-label="Chat title"
+      className="-mx-1 block h-5 w-full rounded bg-surface-chat px-1 focus:outline-none focus:ring-2 focus:ring-ring"
+      value={edit.draft}
+      onChange={(event) => setEdit({ ...edit, draft: event.target.value })}
+      onFocus={(event) => event.currentTarget.select()}
+      onBlur={() => {
+        save()
+        setEdit(null)
+      }}
+      onKeyDown={(event) => {
+        if (isImeComposition(event)) return
+        if (event.key !== 'Enter' && event.key !== 'Escape') return
+        // The key ends here, so that Enter does not go on to press the
+        // title as it takes the focus.
+        event.preventDefault()
+        if (event.key === 'Enter') save()
+        leave()
+      }}
+      autoFocus
+    />
+  )
+}
+
 export function ChatHeader({
   chat,
   isStreaming,
   isLoading = false,
   isUnavailable = false,
   isSynced = false,
+  onRename,
   actions,
   leadingAction,
   notice,
   className,
 }: ChatHeaderProps) {
   const storageStatus = resolveStorageStatus(chat, isSynced)
+  const rename = isLoading ? undefined : onRename
 
   const createdAt = toDate(chat.createdAt)
   // "Updated" is the last conversation activity, the same time the chat
@@ -127,8 +198,11 @@ export function ChatHeader({
         {!isUnavailable && (
           <div className="min-w-0 flex-1">
             <h1
-              className="truncate font-aeonik text-sm font-medium text-content-primary"
-              title={isLoading ? undefined : chat.title}
+              className={cn(
+                'font-aeonik text-sm font-medium text-content-primary',
+                !rename && 'truncate',
+              )}
+              title={isLoading || rename ? undefined : chat.title}
             >
               {isLoading ? (
                 <>
@@ -138,6 +212,13 @@ export function ChatHeader({
                     className="my-1 block h-3 w-40 max-w-full animate-pulse rounded bg-surface-chat"
                   />
                 </>
+              ) : rename ? (
+                // A title being edited does not carry over to another chat.
+                <EditableTitle
+                  key={chat.id}
+                  title={chat.title}
+                  onRename={rename}
+                />
               ) : (
                 chat.title
               )}

@@ -21,7 +21,7 @@ import {
 } from '@/services/keys/cloud-key-preflight'
 import {
   addWrappedKeyForCurrentKey,
-  createAndWrapTinfoilKey,
+  choosePasskey,
   deletePasskeyCredential,
   getPasskeyCredentialState,
   getPasskeyDeviceState,
@@ -33,9 +33,12 @@ import {
   PrfNotSupportedError,
   recoverPasskeyKeyBundle,
   storeEncryptedKeys,
+  wrapKeyWithTinfoilPasskey,
   wrapTinfoilKeyBundle,
+  type PasskeyChoice,
 } from '@/services/passkey'
 import { isPrfSupported } from '@/services/passkey/prf-support'
+import { workspaceStorageKey } from '@/services/workspaces'
 import { setCloudSyncEnabled } from '@/utils/cloud-sync-settings'
 import { logError, logInfo } from '@/utils/error-handling'
 import type { useUser } from '@clerk/react'
@@ -124,12 +127,35 @@ export interface UsePasskeyBackupOptions {
 
 const SYNC_CHECK_INTERVAL_MS = 30_000
 
+interface ChoiceRef {
+  current: Promise<PasskeyChoice> | null
+}
+
+// Chooses the passkey the next backup wraps its key with, unless it is
+// chosen already.
+function preparePasskeyChoice(ref: ChoiceRef): Promise<PasskeyChoice> {
+  if (!ref.current) {
+    const choice = choosePasskey()
+    // A choice that failed fails the backup that takes it.
+    choice.catch(() => {})
+    ref.current = choice
+  }
+  return ref.current
+}
+
+// A backup takes the choice made for it, and the next one chooses again.
+function takePasskeyChoice(ref: ChoiceRef): Promise<PasskeyChoice> {
+  const choice = preparePasskeyChoice(ref)
+  ref.current = null
+  return choice
+}
+
 /**
  * Read the locally remembered sync_version for a credential ID.
  */
 function getLocalSyncVersion(credentialId: string): number | null {
   try {
-    const raw = localStorage.getItem(PASSKEY_SYNC_VERSION)
+    const raw = localStorage.getItem(workspaceStorageKey(PASSKEY_SYNC_VERSION))
     if (!raw) return null
     const map = JSON.parse(raw) as Record<string, number>
     return map[credentialId] ?? null
@@ -144,12 +170,15 @@ function getLocalSyncVersion(credentialId: string): number | null {
 function setLocalSyncVersion(credentialId: string, version: number): void {
   try {
     let map: Record<string, number> = {}
-    const raw = localStorage.getItem(PASSKEY_SYNC_VERSION)
+    const raw = localStorage.getItem(workspaceStorageKey(PASSKEY_SYNC_VERSION))
     if (raw) {
       map = JSON.parse(raw) as Record<string, number>
     }
     map[credentialId] = version
-    localStorage.setItem(PASSKEY_SYNC_VERSION, JSON.stringify(map))
+    localStorage.setItem(
+      workspaceStorageKey(PASSKEY_SYNC_VERSION),
+      JSON.stringify(map),
+    )
   } catch {
     // best-effort
   }
@@ -157,7 +186,9 @@ function setLocalSyncVersion(credentialId: string, version: number): void {
 
 function getLocalBundleVersion(): number | null {
   try {
-    const raw = localStorage.getItem(PASSKEY_BUNDLE_VERSION)
+    const raw = localStorage.getItem(
+      workspaceStorageKey(PASSKEY_BUNDLE_VERSION),
+    )
     if (!raw) return null
     const parsed = Number.parseInt(raw, 10)
     return Number.isFinite(parsed) ? parsed : null
@@ -168,7 +199,10 @@ function getLocalBundleVersion(): number | null {
 
 function setLocalBundleVersion(version: number): void {
   try {
-    localStorage.setItem(PASSKEY_BUNDLE_VERSION, String(version))
+    localStorage.setItem(
+      workspaceStorageKey(PASSKEY_BUNDLE_VERSION),
+      String(version),
+    )
   } catch {
     // best-effort
   }
@@ -190,21 +224,21 @@ function createStorageFlag(
   return {
     isSet: () => {
       try {
-        return getStorage().getItem(key) === 'true'
+        return getStorage().getItem(workspaceStorageKey(key)) === 'true'
       } catch {
         return false
       }
     },
     set: () => {
       try {
-        getStorage().setItem(key, 'true')
+        getStorage().setItem(workspaceStorageKey(key), 'true')
       } catch {
         // best-effort
       }
     },
     clear: () => {
       try {
-        getStorage().removeItem(key)
+        getStorage().removeItem(workspaceStorageKey(key))
       } catch {
         // best-effort
       }
@@ -272,6 +306,10 @@ export function usePasskeyBackup({
   const initializedPasskeySnapshotRef =
     useRef<PasskeyInitializationSnapshot | null>(null)
   const previousUserIdRef = useRef<string | null | undefined>(undefined)
+  // The passkey the next backup wraps its key with, chosen while the user
+  // can start one: choosing reads the key registries, and the passkey prompt
+  // must follow the user's click without waiting on the network.
+  const passkeyChoiceRef = useRef<Promise<PasskeyChoice> | null>(null)
 
   // Cleanup on unmount
   useEffect(() => {
@@ -304,6 +342,7 @@ export function usePasskeyBackup({
       setupWarningDismissedFlag.clear()
       manualRecoveryDismissedFlag.clear()
       backupWarningDismissedFlag.clear()
+      passkeyChoiceRef.current = null
       if (isMountedRef.current) {
         setState({
           passkeyActive: false,
@@ -355,20 +394,25 @@ export function usePasskeyBackup({
       knownBundleVersion?: number | null
     },
   ): Promise<StoredPasskeyBackup | null> => {
+    const choice = await takePasskeyChoice(passkeyChoiceRef)
     const primaryBytes = encryptionService.getAlternativeKeyBytes(keys.primary)
     if (!primaryBytes) return null
-    const passkeyResult = await createAndWrapTinfoilKey({
-      user: {
-        id: new TextEncoder().encode(userInfo.userId),
-        name: userInfo.userName,
-        displayName: userInfo.displayName,
+    const passkeyResult = await wrapKeyWithTinfoilPasskey(
+      {
+        user: {
+          id: new TextEncoder().encode(userInfo.userId),
+          name: userInfo.userName,
+          displayName: userInfo.displayName,
+        },
+        key: primaryBytes,
       },
-      key: primaryBytes,
-    })
+      choice,
+    )
     if (!passkeyResult) return null
     const wrappedKeys = await wrapTinfoilKeyBundle(
       passkeyResult.wrappedKey,
       keys,
+      passkeyResult.prfResult,
     )
     if (!wrappedKeys) return null
 
@@ -376,7 +420,7 @@ export function usePasskeyBackup({
       knownBundleVersion: options?.knownBundleVersion,
     })
     if (!result) return null
-    localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+    passkeyBackedUpFlag.set()
     setLocalSyncVersion(passkeyResult.credentialId, result.syncVersion)
     setLocalBundleVersion(result.bundleVersion)
     return {
@@ -452,7 +496,7 @@ export function usePasskeyBackup({
     bundleVersion: number
   }): void => {
     setCloudSyncEnabled(true)
-    localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+    passkeyBackedUpFlag.set()
     if (recovery.syncVersion !== null) {
       setLocalSyncVersion(recovery.credentialId, recovery.syncVersion)
     }
@@ -475,7 +519,7 @@ export function usePasskeyBackup({
    */
   const applyNewPasskeyKey = (): void => {
     setCloudSyncEnabled(true)
-    localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+    passkeyBackedUpFlag.set()
 
     if (isMountedRef.current) {
       setState((prev) => ({
@@ -990,7 +1034,7 @@ export function usePasskeyBackup({
         if (deviceState === 'this-device') {
           // This device already has its own bundle — show green badge,
           // hide every flavour of setup button.
-          localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+          passkeyBackedUpFlag.set()
           if (isMountedRef.current) {
             setState((prev) => ({
               ...prev,
@@ -1148,6 +1192,19 @@ export function usePasskeyBackup({
       }
     }
   }, [encryptionKey])
+
+  // The passkey a backup would use is chosen once the user can start one.
+  const backupOffered =
+    !!isSignedIn &&
+    (state.passkeySetupAvailable ||
+      state.passkeyAddDeviceAvailable ||
+      state.passkeyFirstTimePromptAvailable ||
+      state.passkeySetupFailed ||
+      state.passkeyRecoveryNeeded ||
+      state.manualRecoveryNeeded)
+  useEffect(() => {
+    if (backupOffered) void preparePasskeyChoice(passkeyChoiceRef)
+  }, [backupOffered])
 
   // --- Periodic sync_version check ---
   useEffect(() => {
@@ -1574,7 +1631,7 @@ export function usePasskeyBackup({
     }
 
     if (deviceState === 'this-device') {
-      localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+      passkeyBackedUpFlag.set()
       setState((prev) => ({
         ...prev,
         passkeyActive: true,
@@ -1642,18 +1699,22 @@ export function usePasskeyBackup({
 
     passkeyFlowInProgressRef.current = true
     try {
-      const created = await createAndWrapTinfoilKey({
-        user: {
-          id: new TextEncoder().encode(userInfo.userId),
-          name: userInfo.userName,
-          displayName: userInfo.displayName,
+      const created = await wrapKeyWithTinfoilPasskey(
+        {
+          user: {
+            id: new TextEncoder().encode(userInfo.userId),
+            name: userInfo.userName,
+            displayName: userInfo.displayName,
+          },
+          key: cekBytes,
         },
-        key: cekBytes,
-      })
+        await takePasskeyChoice(passkeyChoiceRef),
+      )
       if (!created) return false
       const wrappedKeys = await wrapTinfoilKeyBundle(
         created.wrappedKey,
         keyBundle,
+        created.prfResult,
       )
       if (!wrappedKeys) return false
       await addWrappedKeyForCurrentKey({
@@ -1662,7 +1723,7 @@ export function usePasskeyBackup({
         keyIdHex,
       })
 
-      localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+      passkeyBackedUpFlag.set()
       if (isMountedRef.current) {
         setState((prev) => ({
           ...prev,

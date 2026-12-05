@@ -1,10 +1,21 @@
+const defaultTheme = require('tailwindcss/defaultTheme')
 const { radius } = require('./src/lib/radius')
 const TINFOIL_TWILIGHT_RGB = '107 91 149'
+// The factor of the conversation's text size setting (see globals.css). It is
+// only set inside the conversation and the composer, so a length multiplied
+// by it keeps its size everywhere else.
+const CHAT_TEXT_SCALE = 'var(--chat-text-scale, 1)'
+const scaleWithChatText = (length) => `calc(${length} * ${CHAT_TEXT_SCALE})`
+// A unitless line height already follows its font size.
+const isUnitless = (value) => !Number.isNaN(Number(value))
 
 /** @type {import('tailwindcss').Config} */
 module.exports = {
   darkMode: ['class'],
-  content: ['./src/**/*.{js,ts,jsx,tsx,mdx}'],
+  content: [
+    './src/**/*.{js,ts,jsx,tsx,mdx}',
+    './packages/chat-ui/src/**/*.{ts,tsx}',
+  ],
   theme: {
     extend: {
       fontFamily: {
@@ -37,11 +48,47 @@ module.exports = {
         ],
         opendyslexic: ['var(--font-opendyslexic)', 'sans-serif'],
         lora: ['var(--font-lora)', 'serif'],
+        'atkinson-hyperlegible-next': [
+          'var(--font-atkinson-hyperlegible-next)',
+          'sans-serif',
+        ],
+        literata: ['var(--font-literata)', 'serif'],
+        openmono: ['var(--font-openmono)', 'monospace'],
         // User-selected chat font, resolved via the data-chat-font attribute
         // on <html> (see globals.css)
         chat: ['var(--font-chat)'],
         mono: ['ui-monospace', 'SFMono-Regular', 'Consolas', 'monospace'],
       },
+      // Tailwind's own sizes times the conversation's text size, so that
+      // every text utility inside the conversation follows the setting
+      // without the components that use them knowing about it.
+      fontSize: {
+        ...Object.fromEntries(
+          Object.entries(defaultTheme.fontSize).map(
+            ([name, [size, { lineHeight }]]) => [
+              name,
+              [
+                scaleWithChatText(size),
+                {
+                  lineHeight: isUnitless(lineHeight)
+                    ? lineHeight
+                    : scaleWithChatText(lineHeight),
+                },
+              ],
+            ],
+          ),
+        ),
+        // Tailwind's scale continued below xs (11px and 10px), for the small
+        // labels inside the conversation. They set no line height, so a
+        // label keeps the one of the text around it.
+        '2xs': scaleWithChatText('0.6875rem'),
+        '3xs': scaleWithChatText('0.625rem'),
+      },
+      // prose-sm sets a size of its own instead of a text utility's; the
+      // sizes inside prose are relative to it.
+      typography: ({ theme }) => ({
+        sm: { css: { fontSize: theme('fontSize.sm')[0] } },
+      }),
       borderRadius: {
         '3xl': '1.125rem',
         '4xl': '0.75rem',
@@ -208,6 +255,23 @@ module.exports = {
 // Add custom styles to base layer
 const plugin = require('tailwindcss/plugin')
 module.exports.plugins.push(
+  plugin(function ({ addBase, addUtilities, e, theme }) {
+    addBase({
+      '*, ::before, ::after': { cornerShape: 'squircle' },
+      ':where(input[type="radio"], [class~="cl-avatarBox"], [class~="cl-avatarImage"], [class~="cl-spinner"])':
+        {
+          cornerShape: 'round',
+        },
+    })
+    addUtilities(
+      Object.fromEntries(
+        Object.keys(theme('borderRadius')).map((name) => [
+          name === 'DEFAULT' ? '.rounded' : `.rounded-${e(name)}`,
+          { cornerShape: name === 'full' ? 'round' : 'squircle' },
+        ]),
+      ),
+    )
+  }),
   plugin(function ({ addUtilities }) {
     addUtilities({
       '.no-scrollbar': {

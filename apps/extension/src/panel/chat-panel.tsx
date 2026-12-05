@@ -1,0 +1,609 @@
+import { useUser } from '@clerk/chrome-extension'
+import { acceptOf } from '@tinfoil/chat-client/composer'
+import { Dictation } from '@tinfoil/chat-client/dictation'
+import { logError } from '@tinfoil/chat-client/logging'
+import { DEFAULT_EFFORT } from '@tinfoil/chat-client/models'
+import { unanswered } from '@tinfoil/chat-client/protocol'
+import { Button } from '@tinfoil/chat-ui/button'
+import { Composer, type ComposerHandle } from '@tinfoil/chat-ui/composer'
+import { DictationButton } from '@tinfoil/chat-ui/dictation-button'
+import { DictationNotice } from '@tinfoil/chat-ui/dictation-notice'
+import { timeOfDayGreeting } from '@tinfoil/chat-ui/greeting'
+import { MessageQueue } from '@tinfoil/chat-ui/message-queue'
+import { RecordingWaveform } from '@tinfoil/chat-ui/recording-waveform'
+import { useDictation } from '@tinfoil/chat-ui/use-dictation'
+import { StepDetails, StepHeader } from '@tinfoil/chat-ui/WorkStep'
+import { TfAttachment, TfSetting } from '@tinfoilsh/tinfoil-icons'
+import {
+  TfChat2Animated,
+  TfPlusAnimated,
+  TfRefreshTwoArrowsAnimated,
+} from '@tinfoilsh/tinfoil-icons/animated'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
+import { CapturesProvider, useStoredCaptures } from '../captures'
+import { MAX_PROMPT_CHARS } from '../config'
+import { Conversation } from '../message-view'
+import type { Command, View } from '../messages'
+import { turnModel } from '../model-choice'
+import { PanelConnection } from '../panel-connection'
+import {
+  catalog,
+  chosenAutoLevel,
+  chosenEffort,
+  chosenModel,
+  useSetting,
+} from '../settings'
+import { TaskStore } from '../storage'
+import { Logo } from '../ui/logo'
+import { MICROPHONE_SETTINGS_URL, microphonePermission } from '../ui/microphone'
+import { ModelPicker } from '../ui/model-picker'
+import { ChatsModal } from './chats-modal'
+import {
+  DraftImages,
+  DropOverlay,
+  imageGroupsOf,
+  useDraftImages,
+  useFileDrop,
+} from './draft-images'
+
+const SUGGESTIONS = [
+  'Summarize the current page',
+  'Compare these tabs and make a table',
+  'Help me fill out this form',
+]
+// The chat a draft is dictated in before it has been sent as a task.
+const NEW_CHAT_ID = 'new'
+const MICROPHONE_NEEDED =
+  'Allow microphone access in settings, then start recording again.'
+const IMAGE_TYPE_PREFIX = 'image/'
+const INPUT_MIN_HEIGHT = '28px'
+const WELCOME_INPUT_MIN_HEIGHT = '36px'
+// How close to its end the conversation is scrolled for it to follow a reply
+// as it grows.
+const FOLLOW_THRESHOLD_PX = 80
+const HEADER_BUTTON_CLASS_NAME =
+  'flex items-center justify-center rounded-lg border border-transparent bg-surface-chat-background p-2.5 text-content-secondary transition-all duration-200 hover:border-border-subtle hover:bg-surface-chat hover:text-content-primary'
+const NO_CAPTURES: string[] = []
+// The panel reads the pictures a chat keeps of its browser actions where the
+// worker put them, on this device.
+let kept: TaskStore | undefined
+const keptStore = () => (kept ??= new TaskStore())
+const NOTICE_BUTTON_CLASS_NAME =
+  'flex h-9 shrink-0 items-center gap-1 self-start whitespace-nowrap rounded-site-control border border-red-300 px-3 text-xs font-medium transition-colors hover:bg-red-500/10 dark:border-red-500/40 dark:hover:bg-red-500/20'
+
+// What stopped the chat, above the composer, and how to go on from it.
+function ProblemNotice({
+  message,
+  action,
+}: {
+  message: string
+  action?: ReactNode
+}) {
+  return (
+    <div className="mb-2 overflow-hidden rounded-2xl border border-red-300 bg-red-50 text-red-700 shadow-sm transition-colors dark:border-red-500/40 dark:bg-red-950/60 dark:text-red-200">
+      <div className="flex flex-col gap-2 px-3 py-2.5">
+        <p role="alert" className="min-w-0 flex-1 text-sm">
+          {message}
+        </p>
+        {action}
+      </div>
+    </div>
+  )
+}
+
+// A browser action waiting for the user to allow it.
+function ReviewCard({
+  pending,
+  onReview,
+}: {
+  pending: NonNullable<View['pending']>
+  onReview: (allow: boolean) => void
+}) {
+  const [isExpanded, setIsExpanded] = useState(false)
+  const detailsId = useId()
+  return (
+    <section
+      aria-label="Review browser action"
+      className="mb-2 rounded-2xl border border-border-subtle bg-surface-chat px-3 py-2.5 shadow-sm"
+    >
+      <p role="alert" className="text-sm font-medium text-content-primary">
+        {pending.preview}
+      </p>
+      <StepHeader
+        label={<span className="font-medium">Details</span>}
+        isRunning={false}
+        isExpanded={isExpanded}
+        onToggle={() => setIsExpanded((value) => !value)}
+        detailsId={detailsId}
+      />
+      <StepDetails id={detailsId} isExpanded={isExpanded}>
+        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-content-primary/70">
+          {JSON.stringify(pending.operation, null, 2)}
+        </pre>
+      </StepDetails>
+      <div className="mt-2 flex items-center gap-2">
+        <Button variant="solid" size="sm" onClick={() => onReview(true)}>
+          Allow
+        </Button>
+        <Button variant="outline" size="sm" onClick={() => onReview(false)}>
+          Decline
+        </Button>
+      </div>
+    </section>
+  )
+}
+
+export function ChatPanel({
+  owner,
+  getToken,
+  isDarkMode,
+}: {
+  owner: string
+  getToken: (options?: { skipCache?: boolean }) => Promise<string | null>
+  isDarkMode: boolean
+}) {
+  const connection = useMemo(
+    () => new PanelConnection(owner, getToken),
+    [owner, getToken],
+  )
+  const view = useSyncExternalStore(connection.subscribe, connection.snapshot)
+  const { user } = useUser()
+  const [input, setInput] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState('')
+  const [model, setModel] = useSetting(chosenModel)
+  const [effort, setEffort] = useSetting(chosenEffort)
+  const [autoLevel, setAutoLevel] = useSetting(chosenAutoLevel)
+  const [lastOffered] = useSetting(catalog)
+  const [chatsOpen, setChatsOpen] = useState(false)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const composerRef = useRef<ComposerHandle>(null)
+  const scroll = useRef<HTMLDivElement>(null)
+  const following = useRef(true)
+  const task = view.task
+  const messages = task?.state.messages ?? []
+  const hasMessages = messages.length > 0
+  const busy = !!task && ['running', 'review'].includes(task.phase)
+  const problem = error || view.error || task?.error
+  // Before the session is known, the models are those the service last
+  // offered, which a turn is checked against again.
+  const offered = view.session ?? lastOffered
+  const turn = turnModel(offered, { model, autoLevel })
+  const captures = useStoredCaptures(
+    keptStore(),
+    owner,
+    task?.id,
+    task?.captures ?? NO_CAPTURES,
+  )
+
+  useEffect(() => connection.connect(), [connection])
+
+  // Dictation is transcribed by the worker, over the connection it verified,
+  // and ends with the panel.
+  // Why a recording was last not transcribed, which is said once one is
+  // given up on, so that the user can put it right.
+  const transcriptionFailure = useRef('')
+  const dictation = useMemo(
+    () =>
+      new Dictation(async (audio, signal) => {
+        try {
+          return await connection.transcribe(audio, signal)
+        } catch (cause) {
+          if (cause instanceof DOMException && cause.name === 'TimeoutError')
+            transcriptionFailure.current = unanswered().message
+          else if (
+            cause instanceof Error &&
+            !(cause instanceof DOMException && cause.name === 'AbortError')
+          )
+            transcriptionFailure.current = cause.message
+          throw cause
+        }
+      }),
+    [connection],
+  )
+  useEffect(() => () => dictation.reset(), [dictation])
+  // Chrome asks for the microphone in a tab, never in a side panel, so a
+  // panel that was not given it sends the user to settings to give it.
+  const needMicrophone = useCallback(() => {
+    setError(MICROPHONE_NEEDED)
+    chrome.tabs
+      .create({ url: MICROPHONE_SETTINGS_URL })
+      .catch((cause) => logError('Unable to open settings', cause))
+  }, [])
+  const recordingFailed = useCallback(
+    (cause: unknown) => {
+      if (cause instanceof DOMException && cause.name === 'NotAllowedError')
+        needMicrophone()
+      else
+        setError(
+          cause instanceof Error ? cause.message : 'Could not start recording.',
+        )
+    },
+    [needMicrophone],
+  )
+  const speech = useDictation({
+    dictation,
+    chatId: task?.id ?? NEW_CHAT_ID,
+    input,
+    setInput,
+    composer: composerRef,
+    segmentSeconds: view.session?.composer.dictationSegmentSeconds,
+    persist: false,
+    onError: recordingFailed,
+  })
+  const startRecording = async () => {
+    setError('')
+    let permission: PermissionState
+    try {
+      permission = await microphonePermission()
+    } catch (cause) {
+      logError('Unable to read microphone permission', cause)
+      // The microphone itself says whether it may be opened.
+      permission = 'granted'
+    }
+    if (permission === 'granted') await speech.start()
+    else needMicrophone()
+  }
+  const imageGroups = useMemo(
+    () => imageGroupsOf(view.session?.composer.attachments),
+    [view.session],
+  )
+  const drafted = useDraftImages(
+    (file) => connection.upload(file),
+    imageGroups,
+    setError,
+  )
+  const drop = useFileDrop(drafted.add)
+  const picker = useRef<HTMLInputElement>(null)
+  const recordingStream = speech.isRecording ? speech.state.stream : null
+  const abandonedRecordings = speech.state.failed
+  useEffect(() => {
+    if (abandonedRecordings > 0 && transcriptionFailure.current)
+      setError(transcriptionFailure.current)
+  }, [abandonedRecordings])
+  useEffect(() => {
+    const element = scroll.current
+    if (following.current && element) element.scrollTop = element.scrollHeight
+  }, [task?.state.messages, task?.phase, view.pending, problem])
+
+  const command = async (value: Command) => {
+    setError('')
+    try {
+      await connection.command(value)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The command failed.')
+    }
+  }
+  const submit = async (draft = input) => {
+    const content = draft.trim()
+    const attached = drafted.images.filter(({ image }) => image)
+    if ((!content && !attached.length) || sending) return
+    if (content.length > MAX_PROMPT_CHARS) {
+      setError(
+        `Shorten the message to ${MAX_PROMPT_CHARS.toLocaleString()} characters to send it.`,
+      )
+      return
+    }
+    setSending(true)
+    setError('')
+    try {
+      await connection.command({
+        kind: 'send',
+        content,
+        ...(attached.length
+          ? { attachments: attached.flatMap(({ image }) => image ?? []) }
+          : {}),
+        effort: effort ?? DEFAULT_EFFORT,
+        ...turn,
+      })
+      setInput('')
+      drafted.take(attached)
+      following.current = true
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : 'Could not send the message.',
+      )
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <div
+      className="flex h-dvh flex-col bg-surface-chat-background text-content-primary"
+      {...drop.handlers}
+    >
+      {drop.dragging && imageGroups.length > 0 && <DropOverlay />}
+      <header className="flex flex-none items-center justify-between gap-2 border-b border-border-subtle bg-surface-chat-background px-4 py-2.5">
+        <Logo className="h-6 w-auto" dark={isDarkMode} />
+        <div className="flex flex-none items-center gap-2">
+          <button
+            type="button"
+            className={HEADER_BUTTON_CLASS_NAME}
+            aria-label="New chat"
+            title="New chat"
+            onClick={() => void command({ kind: 'new' })}
+          >
+            <TfPlusAnimated className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className={HEADER_BUTTON_CLASS_NAME}
+            aria-label="Chats"
+            title="Chats"
+            aria-haspopup="dialog"
+            onClick={() => setChatsOpen(true)}
+          >
+            <TfChat2Animated className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className={HEADER_BUTTON_CLASS_NAME}
+            aria-label="Settings"
+            title="Settings"
+            onClick={() => {
+              chrome.runtime
+                .openOptionsPage()
+                .catch((cause) => logError('Unable to open settings', cause))
+            }}
+          >
+            <TfSetting className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      </header>
+
+      <ChatsModal
+        isOpen={chatsOpen}
+        onClose={() => setChatsOpen(false)}
+        chats={view.tasks}
+        currentId={task?.id}
+        runningId={task?.phase === 'running' ? task.id : undefined}
+        onSelect={(id) => {
+          void command({ kind: 'select', id })
+          setChatsOpen(false)
+        }}
+        onDelete={(id) => void command({ kind: 'delete', id })}
+        isDarkMode={isDarkMode}
+      />
+
+      <div
+        ref={scroll}
+        data-scroll-container="main"
+        role="main"
+        aria-label="Conversation"
+        className="relative z-0 min-h-0 flex-1 overflow-y-auto bg-surface-chat-background"
+        onScroll={() => {
+          const element = scroll.current
+          if (element)
+            following.current =
+              element.scrollHeight - element.scrollTop - element.clientHeight <
+              FOLLOW_THRESHOLD_PX
+        }}
+      >
+        {hasMessages ? (
+          <CapturesProvider value={captures}>
+            <Conversation
+              messages={messages}
+              busy={busy}
+              isDarkMode={isDarkMode}
+            />
+          </CapturesProvider>
+        ) : (
+          <div className="flex min-h-full w-full flex-col items-center justify-center px-8 py-10">
+            <h1 className="text-center text-2xl font-medium tracking-tight text-content-primary">
+              {user?.firstName ? timeOfDayGreeting(user.firstName) : 'Tinfoil'}
+            </h1>
+            <p className="mt-3 text-balance text-center text-sm leading-relaxed text-content-secondary">
+              Ask about a page, or let Tinfoil get something done in your open
+              tabs.
+            </p>
+            <div className="mt-8 flex w-full max-w-sm flex-col gap-2">
+              {SUGGESTIONS.map((text) => (
+                <button
+                  type="button"
+                  key={text}
+                  onClick={() => void submit(text)}
+                  className="inline-flex w-full items-center justify-center rounded-lg border border-border-subtle bg-surface-chat-background px-3 py-2.5 text-sm text-content-secondary transition-colors hover:bg-surface-chat hover:text-content-primary"
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div
+        data-chat-input-area
+        className="relative z-10 min-w-0 flex-none px-4 pb-4"
+      >
+        {/* The conversation fades out where it scrolls under the composer. */}
+        {hasMessages && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-full h-8 bg-gradient-to-t from-surface-chat-background to-transparent"
+          />
+        )}
+        <form
+          onSubmit={(event) => {
+            event.preventDefault()
+            void submit()
+          }}
+          className="mx-auto max-w-3xl px-1"
+        >
+          {problem && (
+            <ProblemNotice
+              message={problem}
+              action={
+                task?.phase === 'interrupted' && (
+                  <button
+                    type="button"
+                    className={NOTICE_BUTTON_CLASS_NAME}
+                    onClick={() => void command({ kind: 'resume' })}
+                  >
+                    <TfRefreshTwoArrowsAnimated
+                      className="h-3.5 w-3.5"
+                      aria-hidden="true"
+                    />
+                    Resume task
+                  </button>
+                )
+              }
+            />
+          )}
+          {view.pending && (
+            <ReviewCard
+              pending={view.pending}
+              onReview={(allow) =>
+                void command({
+                  kind: 'review',
+                  executionId: view.pending!.executionId,
+                  allow,
+                })
+              }
+            />
+          )}
+          <MessageQueue
+            queue={(task?.queue ?? []).map(({ id, content, attachments }) => ({
+              id,
+              text: content,
+              // The chat service draws an image's thumbnail as a JPEG, which
+              // the queue shows when no type is named.
+              attachments: attachments?.map((attachment) => ({
+                id: attachment.id,
+                type: attachment.kind,
+                fileName: attachment.fileName,
+                thumbnailBase64: attachment.thumbnail,
+              })),
+            }))}
+            onSend={(id) => void command({ kind: 'sendQueued', id })}
+            onRemove={(id) => void command({ kind: 'removeQueued', id })}
+          />
+          {offered && (
+            <div className="mb-2 flex justify-end px-3">
+              <ModelPicker
+                subtle
+                models={offered.models}
+                autoLevels={offered.auto.levels}
+                selectedModel={turn.model}
+                onSelect={setModel}
+                reasoningEffort={effort ?? DEFAULT_EFFORT}
+                onEffortChange={setEffort}
+                autoIntelligence={turn.autoIntelligence ?? offered.auto.default}
+                onAutoIntelligenceChange={setAutoLevel}
+                isDarkMode={isDarkMode}
+              />
+            </div>
+          )}
+          <Composer
+            ref={composerRef}
+            input={input}
+            setInput={setInput}
+            onSubmit={() => void submit()}
+            busy={busy}
+            onCancel={() => void command({ kind: 'stop' })}
+            cancelOnEscape={busy}
+            inputRef={inputRef}
+            inputMinHeight={
+              hasMessages ? INPUT_MIN_HEIGHT : WELCOME_INPUT_MIN_HEIGHT
+            }
+            hasMessages={hasMessages}
+            onPaste={(event) => {
+              const images = [...event.clipboardData.files].filter(({ type }) =>
+                type.startsWith(IMAGE_TYPE_PREFIX),
+              )
+              if (!images.length) return
+              event.preventDefault()
+              drafted.add(images)
+            }}
+            hasAttachedContent={drafted.images.some(({ image }) => image)}
+            locked={sending || speech.isRecording || speech.isTranscribing}
+            // While recording an empty draft, the textarea is hidden behind
+            // the live waveform. Nonempty drafts stay visible above it.
+            textareaHidden={Boolean(recordingStream && !input.trim())}
+            belowTextarea={
+              recordingStream && (
+                <RecordingWaveform
+                  stream={recordingStream}
+                  className="w-full"
+                  style={{
+                    minHeight: hasMessages
+                      ? INPUT_MIN_HEIGHT
+                      : WELCOME_INPUT_MIN_HEIGHT,
+                  }}
+                />
+              )
+            }
+            attachments={
+              <>
+                <DraftImages
+                  images={drafted.images}
+                  onRemove={drafted.remove}
+                />
+                <DictationNotice
+                  retrying={speech.state.retrying}
+                  failed={speech.state.failed}
+                  onRetry={() => {
+                    setError('')
+                    dictation.retry()
+                  }}
+                  onDiscard={() => {
+                    setError('')
+                    dictation.discard()
+                  }}
+                  className="mb-3"
+                />
+              </>
+            }
+            status={speech.announcement}
+            leadingControls={
+              imageGroups.length > 0 && (
+                <>
+                  <input
+                    ref={picker}
+                    type="file"
+                    accept={acceptOf(imageGroups)}
+                    multiple
+                    hidden
+                    onChange={(event) => {
+                      const files = [...(event.target.files ?? [])]
+                      event.target.value = ''
+                      drafted.add(files)
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => picker.current?.click()}
+                    aria-label="Add images"
+                    title="Add images"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-content-secondary transition-colors hover:bg-surface-chat-background hover:text-content-primary"
+                  >
+                    <TfAttachment className="h-5 w-5" aria-hidden="true" />
+                  </button>
+                </>
+              )
+            }
+            trailingControls={
+              view.session?.features.transcription && (
+                <DictationButton
+                  status={speech.state.status}
+                  onStart={() => void startRecording()}
+                  onStop={speech.stop}
+                />
+              )
+            }
+          />
+        </form>
+      </div>
+    </div>
+  )
+}

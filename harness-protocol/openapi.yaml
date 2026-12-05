@@ -13,7 +13,8 @@ info:
     `free_` key for a signed-out caller, or a `tk_` API key, whose holder is
     served as a signed-out caller is and pays for the chat's web search as an
     API request's caller does), `X-Tinfoil-Inference-Key` the
-    chat access the client minted, and `Accept-Language` the caller's
+    chat access the client minted, `X-Tinfoil-Workspace` the organization
+    workspace a signed-in caller acts in, and `Accept-Language` the caller's
     languages. A request about a run names the instance holding it and, when
     following it, the last event the client applied. Everything else,
     including the account's content key when a route needs it, is in the
@@ -65,7 +66,13 @@ info:
       name; the next version names it. A version 2 chat's reply may also hold
       research, which a harness that does not name it leaves out when it
       writes the chat back, reading the reply with its steps; the next
-      version names it.
+      version names it. A version 2 chat's attachment may also hold
+      original, where the file it was uploaded as is kept, which a harness
+      that does not name it leaves out when it writes the chat back; the
+      next version names it. A version 2 project document row may also hold
+      file, where the uploaded file is kept, which a harness that does not
+      name it leaves out when it writes the row back; the next version
+      names it.
       A harness reads a version before it writes it. A member of a stored row it
       does not name is read past, since other clients of the same rows write
       members of their own; the harness leaves such members out when it
@@ -100,6 +107,9 @@ security:
   - identity: []
     chatAccess: []
   - identity: []
+  - identity: []
+    chatAccess: []
+    workspace: []
 
 tags:
   - name: session
@@ -114,6 +124,8 @@ tags:
     description: The account's settings.
   - name: projects
     description: Projects and their documents.
+  - name: artifacts
+    description: The artifacts the chats' replies drew.
   - name: keys
     description: The account's content key and its passkey bundles, as the control plane keeps them.
   - name: attachments
@@ -210,6 +222,39 @@ paths:
         "200": {$ref: "#/components/responses/RunEvents"}
         default: {$ref: "#/components/responses/Error"}
 
+  /v1/threads/browser/result:
+    post:
+      operationId: browserResult
+      summary: Return a browser action's result
+      tags: [runs]
+      description: |
+        The executor of a local browser turn returns one result for the pending
+        executionId, authenticated by the turn's private executor token. An
+        identical retry is accepted while the run is live; a conflicting or
+        unknown execution is refused. The client journals intent before acting
+        and the result before sending it. Replaying an event must never repeat
+        an action. An uncertain outcome requires observing the page and user
+        intervention, rather than replay. Screenshots reach the model during
+        this run only; events and the returned thread carry the text alone.
+      parameters:
+        - {$ref: "#/components/parameters/HarnessInstance"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BrowserResultInput"}
+      responses:
+        "200":
+          description: The result was accepted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accepted]
+                properties:
+                  accepted: {const: true}
+        default: {$ref: "#/components/responses/Error"}
+
   /v1/threads/follow:
     post:
       operationId: follow
@@ -240,6 +285,22 @@ paths:
         content:
           application/json:
             schema: {$ref: "#/components/schemas/RunRequest"}
+      responses:
+        "200": {$ref: "#/components/responses/Empty"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/threads/notify:
+    post:
+      operationId: notify
+      summary: Ask to be notified when a run ends
+      description: Has the control plane notify the caller once the run ends, with a push to each browser they registered with it. The harness tells the control plane only who the caller is, the tag, and whether the run completed or failed, which is whether it ended with RUN_FINISHED or RUN_ERROR; nothing else of the run or its chat leaves the enclave for the notification, and the client keeps which chat a tag stands for on its own device. Only a signed-in caller may ask. A run asked about again is notified under the latest tag alone. A turn still queued may be asked about by its queueId; it is notified once its run ends, and as failed when it cannot start. A run that is stopped, a turn removed from the queue, and a run whose chat is deleted before it ends notify nobody. A notification is sent at most once, so one the control plane could not be told of is lost. A run that is ending is refused with RUN_IN_FLIGHT, and one that has ended with RUN_NOT_FOUND, as cancel refuses them; its client needs no notification.
+      tags: [runs]
+      parameters: [{$ref: "#/components/parameters/HarnessInstance"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NotifyInput"}
       responses:
         "200": {$ref: "#/components/responses/Empty"}
         default: {$ref: "#/components/responses/Error"}
@@ -291,9 +352,10 @@ paths:
                 cursor: {type: string}
                 projectId: {type: string}
                 limit: {type: integer}
+                sort: {type: string, enum: [activity, created], description: "The order of the page, newest first: by each chat's latest activity, as without it, or by when each chat was created. A cursor continues only the order it was returned for. A client sends it only while the session's features.threadSort is true."}
       responses:
         "200":
-          description: A page of the account's stored chats, newest first, and its pinned chats.
+          description: A page of the account's stored chats, newest first by their latest activity or, when sort asks, by when they were created, and its pinned chats.
           content:
             application/json:
               schema:
@@ -302,7 +364,7 @@ paths:
                 properties:
                   threads: {type: array, items: {$ref: "#/components/schemas/ThreadSummary"}}
                   nextCursor: {type: string, description: "Empty on the last page."}
-                  pinned: {type: array, items: {$ref: "#/components/schemas/ThreadSummary"}}
+                  pinned: {type: [array, "null"], items: {$ref: "#/components/schemas/ThreadSummary"}, description: "The account's pinned chats, with the first page. Null on a page a cursor continues."}
         default: {$ref: "#/components/responses/Error"}
 
   /v1/threads/search:
@@ -527,7 +589,9 @@ paths:
               properties:
                 key: {type: string, description: "The account's content key, base64. Absent for device chats and signed-out callers."}
                 projectId: {type: [string, "null"]}
-                local: {type: boolean, description: "The client deleted every device chat. Their running replies stop and the harness drops the replies it keeps of them; nothing stored changes. The count is of the chats it held anything of."}
+                local: {type: boolean, description: "The client deleted every device chat, but those keep names. Their running replies stop and the harness drops the replies it keeps of them; nothing stored changes. The count is of the chats it held anything of."}
+                keepPinned: {type: boolean, description: "The chats the account's favorites name are kept, and stay favorites; the count leaves them out. Favorites that cannot be read refuse the request, and no chat is deleted. Refused with local, since a device keeps which of its chats are favorites. A client sends it only while the session's features.keepPinned is true; a harness without that feature deletes the favorites too."}
+                keep: {type: array, items: {$ref: "#/components/schemas/Identifier"}, description: "With local, the device chats the client kept, as its favorites: their replies go on. Refused without local. A client sends it only while the session's features.keepPinned is true."}
       responses:
         "200": {$ref: "#/components/responses/Deleted"}
         default: {$ref: "#/components/responses/Error"}
@@ -537,7 +601,7 @@ paths:
       operationId: transcript
       summary: Read a stored chat to move it to the device
       tags: [threads]
-      description: A stored chat as a device keeps it, for moving it to the device.
+      description: A stored chat as a device keeps it, for moving it to the device. A chat with uploaded originals is refused with ATTACHMENTS_UNAVAILABLE and action stop, since the device transfer cannot preserve those files.
       requestBody:
         required: true
         content:
@@ -683,7 +747,7 @@ paths:
       operationId: shareOpen
       summary: Open a shared chat
       tags: [shares]
-      security: [{}, {identity: []}]
+      security: [{}, {identity: []}, {identity: [], chatAccess: [], workspace: []}]
       requestBody:
         required: true
         content:
@@ -736,7 +800,7 @@ paths:
                   type: object
                   properties:
                     themeMode: {type: string, enum: [light, dark, system]}
-                    chatFont: {type: string, enum: [system, serif, mono, dyslexic]}
+                    chatFont: {type: string, enum: [system, serif, mono, dyslexic, hyperlegible, book, code]}
                     language: {type: string}
                     nickname: {type: string}
                     profession: {type: string}
@@ -837,14 +901,14 @@ paths:
                 limit: {type: integer}
       responses:
         "200":
-          description: A page of the account's projects.
+          description: A page of the account's projects, newest first by their latest activity, when each project or one of its chats was last active.
           content:
             application/json:
               schema:
                 type: object
                 required: [projects, nextCursor]
                 properties:
-                  projects: {type: array, items: {$ref: "#/components/schemas/Project"}}
+                  projects: {type: array, items: {$ref: "#/components/schemas/ListedProject"}}
                   nextCursor: {type: string, description: "Empty on the last page."}
         default: {$ref: "#/components/responses/Error"}
 
@@ -954,8 +1018,16 @@ paths:
   /v1/projects/documents/upload:
     post:
       operationId: projectDocumentUpload
-      summary: Add a document to a project
+      summary: Add a document to a project, or replace one
       tags: [projects]
+      description: >-
+        Reads a file's text into a document of the project, and keeps the
+        file itself, which /v1/projects/documents/download returns. A HEIC
+        or HEIF photo is kept as the JPEG it converts to, named with the
+        extension .jpg. With
+        documentId, the upload is a new version of that document: it keeps
+        the document's id and createdAt, and takes the new file's name, type,
+        size and text. The key, projectId and documentId come before the file.
       requestBody:
         required: true
         content:
@@ -965,7 +1037,9 @@ paths:
               required: [file, projectId]
               properties:
                 file: {type: string, contentMediaType: application/octet-stream}
+                original: {type: string, contentMediaType: application/octet-stream, description: "When imageOriginals is offered and file is a converted image, the picked photo with its original filename, after file. Limited to the image group's maxBytes. One in HEIC or HEIF format is dropped, and file is kept in its place."}
                 projectId: {type: string}
+                documentId: {type: string, description: "The document the upload replaces. Absent for a new document."}
                 key: {type: string, description: "The account's content key, base64."}
       responses:
         "200":
@@ -973,6 +1047,35 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/ProjectDocument"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/projects/documents/download:
+    post:
+      operationId: projectDocumentDownload
+      summary: Download a document's file
+      tags: [projects]
+      description: >-
+        Returns the file a document was read from, as it was uploaded. The
+        client names and types it from the document. A document without
+        hasFile, stored before files were kept, is refused with
+        THREAD_NOT_FOUND.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, projectId, documentId]
+              properties:
+                key: {type: string, description: "The account's content key, base64."}
+                projectId: {$ref: "#/components/schemas/Identifier"}
+                documentId: {$ref: "#/components/schemas/Identifier"}
+      responses:
+        "200":
+          description: The document's file.
+          content:
+            application/octet-stream:
+              schema: {type: string, contentMediaType: application/octet-stream}
         default: {$ref: "#/components/responses/Error"}
 
   /v1/projects/documents/delete:
@@ -993,6 +1096,79 @@ paths:
                 documentId: {$ref: "#/components/schemas/Identifier"}
       responses:
         "200": {$ref: "#/components/responses/Empty"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/artifacts/list:
+    post:
+      operationId: artifactsList
+      summary: List artifacts
+      tags: [artifacts]
+      description: >-
+        Lists a page of the artifacts the replies in the account's stored
+        chats drew, or with projectId in that project's chats: each
+        render_artifact_preview call whose arguments a client draws, in a
+        message the chat shows. The chats come in the order the chat list
+        shows them, and each chat's artifacts newest first. They are read
+        from the chats, so a chat deleted, moved or changed takes its
+        artifacts with it, and a chat the list files again between pages may
+        be listed twice. The list holds no artifact's source, which
+        /v1/artifacts/get returns. Device chats are not listed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key]
+              properties:
+                key: {type: string, description: "The account's content key, base64."}
+                projectId: {$ref: "#/components/schemas/Identifier"}
+                cursor: {type: string}
+      responses:
+        "200":
+          description: A page of artifacts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [artifacts, nextCursor]
+                properties:
+                  artifacts: {type: array, items: {$ref: "#/components/schemas/Artifact"}}
+                  nextCursor: {type: string, description: "Empty on the last page."}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/artifacts/get:
+    post:
+      operationId: artifactGet
+      summary: Open an artifact
+      tags: [artifacts]
+      description: >-
+        Returns an artifact of a stored chat, named by its reply and call, with
+        the arguments the reply drew it with, which a client draws as it draws
+        the call in the chat.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, threadId, messageId, toolCallId]
+              properties:
+                key: {type: string, description: "The account's content key, base64."}
+                threadId: {$ref: "#/components/schemas/Identifier"}
+                messageId: {$ref: "#/components/schemas/Identifier"}
+                toolCallId: {type: string}
+      responses:
+        "200":
+          description: The artifact and its arguments.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [artifact, arguments]
+                properties:
+                  artifact: {$ref: "#/components/schemas/Artifact"}
+                  arguments: {type: string, description: "The call's arguments as JSON, as the chat's timeline holds them."}
         default: {$ref: "#/components/responses/Error"}
 
   /v1/keys/current:
@@ -1121,7 +1297,17 @@ paths:
       operationId: attachmentUpload
       summary: Convert a file into an attachment
       tags: [attachments]
-      description: Converts a file into the attachment a turn sends. The harness keeps nothing of it.
+      description: >-
+        Converts a file into the attachment a turn sends. For a stored chat,
+        the client sends the content key, and the harness keeps the file as
+        it was uploaded, which the attachment's original names. A HEIC or
+        HEIF photo is kept as the JPEG it converts to, which the attachment
+        names with the extension .jpg. The turn
+        that attaches it sends the original back, and its chat keeps the file
+        while it names the attachment. Staged files become eligible for cleanup
+        after one hour; if the original is no longer available, attach the file
+        again. Without the key, as for a device
+        chat or a signed-out caller, the harness keeps nothing of the file.
       requestBody:
         required: true
         content:
@@ -1131,6 +1317,8 @@ paths:
               required: [file]
               properties:
                 file: {type: string, contentMediaType: application/octet-stream}
+                original: {type: string, contentMediaType: application/octet-stream, description: "When imageOriginals is offered and a signed-in, keyed upload sends a converted image, the picked photo with its original filename, after file. Limited to the image group's maxBytes. One in HEIC or HEIF format is dropped, and file is kept in its place."}
+                key: {type: string, description: "The account's content key, base64. Only for a stored chat."}
       responses:
         "200":
           description: The attachment.
@@ -1163,7 +1351,7 @@ paths:
       summary: Download a shared chat's attachment
       tags: [attachments]
       description: Reads an attachment of a shared chat with the key the share names.
-      security: [{}, {identity: []}]
+      security: [{}, {identity: []}, {identity: [], chatAccess: [], workspace: []}]
       requestBody:
         required: true
         content:
@@ -1404,7 +1592,15 @@ components:
       type: apiKey
       in: header
       name: X-Tinfoil-Inference-Key
-      description: The chat access the client minted from the control plane, which the harness checks against the identity before it reads the body. A run started with a subscriber's chat token outlasts it. The harness has the control plane renew the token for as long as the run lasts, so a client mints chat access for the requests it sends and never for a run in progress.
+      description: The chat access the client minted from the control plane, which the harness checks against the identity before it reads the body. In an organization's workspace every request carries it, as workspace describes. A run started with a subscriber's chat token outlasts it, as does a reply read aloud. The harness has the control plane renew the token for as long as the run or the reading lasts, so a client mints chat access for the requests it sends and never for a run or a reading in progress.
+    workspace:
+      type: apiKey
+      in: header
+      name: X-Tinfoil-Workspace
+      description: |
+        The Clerk organization id of the workspace a signed-in caller acts in, where the organization gave them a Tinfoil Chat seat. Without it the caller acts in their personal workspace. Each workspace is an account of its own: its stored chats, projects, profile, attachments, search, content key and runs are its alone, and a request in one never reaches another's. The session names the workspace it serves in user.org, which a client checks before it shows the workspace's data.
+
+        A value that does not match ^org_[A-Za-z0-9]{1,60}$, the header sent more than once, or the header beside a free_ key or an API key is refused with BAD_REQUEST. Every request in a workspace, on any route, carries in X-Tinfoil-Inference-Key a chat token the control plane minted for the caller in that workspace's organization. A request without one, or with a free key, the personal token or a token minted for another workspace, is refused with CREDENTIAL_REQUIRED before its body is read, and the client mints the workspace's token again; so is a workspace's token in the personal workspace. The token may have expired on a request that needs no chat access of its own, such as one that reads the workspace's chats or opens the session, so a client its hourly cap keeps from minting another still reads the workspace with its last one; a turn, an upload, a transcription, a reading aloud and an image, favicon or link preview need one that has not expired, as they do in the personal workspace. Once the workspace's seat is no longer active, a request that reaches what the control plane keeps for the workspace, its stored chats, projects, profile, keys, attachments, search index, shares and deep research count, is refused with SEAT_REQUIRED, and a run or a reading aloud whose chat access the control plane will not renew ends with it; its action is stop: the client leaves the workspace. A request that reaches none of these, such as one that opens the session, follows, stops or queues behind a run, opens a share link or fetches an image, favicon or link preview, is not refused for the seat.
   responses:
 
     Error:
@@ -1604,6 +1800,7 @@ components:
             - ATTACHMENT_UNSUPPORTED
             - ATTACHMENTS_UNAVAILABLE
             - BAD_REQUEST
+            - BROWSER_TIMEOUT
             - CHAT_FLAGGED
             - COMPACTION_FAILED
             - CONTEXT_TOO_LARGE
@@ -1630,6 +1827,7 @@ components:
             - RUN_LOG_FULL
             - RUN_NOT_FOUND
             - SEARCH_INDEX_FAILED
+            - SEAT_REQUIRED
             - SERVICE_BUSY
             - SYNC_OUTCOME_UNKNOWN
             - TEMP_SPACE_BUSY
@@ -1660,6 +1858,7 @@ components:
           properties:
             id: {type: string, description: "Empty for a signed-out caller."}
             anonymous: {type: boolean}
+            org: {type: string, description: "The organization whose workspace the session serves, as X-Tinfoil-Workspace named it. Absent in the personal workspace."}
         rateLimit: {$ref: "#/components/schemas/RateLimit"}
         models: {type: array, items: {$ref: "#/components/schemas/SessionModel"}}
         auto:
@@ -1683,7 +1882,7 @@ components:
         composer: {$ref: "#/components/schemas/Composer"}
         presets: {type: array, items: {$ref: "#/components/schemas/Preset"}}
         features:
-          description: Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes.
+          description: Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names.
           type: object
           additionalProperties: {type: boolean}
 
@@ -1811,8 +2010,79 @@ components:
         toolCallId: {type: string, description: "The widget call a retryToolCall regenerates."}
         attachments: {type: array, items: {$ref: "#/components/schemas/SentAttachment"}}
         widgets: {type: array, items: {type: string}, description: "The widgets this client renders."}
+        browser: {$ref: "#/components/schemas/BrowserAccess"}
         compactLatest: {type: boolean, description: "A compact turn, or a retry that compacts again, summarizes the chat's latest exchange too, as COMPACTION_START describes. It is refused on any other kind. A client sends it only while the session's features.compactLatest is true, and when it shows a compaction marker at the end of a chat."}
         options: {$ref: "#/components/schemas/TurnOptions"}
+
+    BrowserAccess:
+      description: |
+        Available only when features.browserTools is true, on local send turns
+        without research. The client controls selected tabs and supplies a new
+        executor identity and secret for each turn. The token is sent only in
+        sealed bodies, never in prompts, events or persistent chat records.
+        Browser actions run sequentially, as many as the turn's task takes
+        within the run's time. Only the first browser action of each model
+        response runs: the harness drops the others, and sends no event for
+        them. Each waits at
+        most five minutes for its executor; a timeout ends the run with
+        BROWSER_TIMEOUT and leaves later actions unexecuted. Clients cancel a run when they
+        relinquish browser control, and stop local dispatch immediately.
+      type: object
+      required: [executorId, token]
+      properties:
+        executorId: {type: string, format: uuid}
+        token: {type: string, pattern: "^[0-9a-f]{64}$"}
+
+    BrowserAction:
+      description: Arguments validated against the model-facing browser tool schema. The executor additionally validates selected tabs, URL schemes, current references, and action permissions before dispatch.
+      type: object
+      required: [action]
+      properties:
+        action: {type: string, enum: [tabs, read, screenshot, click, hover, fill, select, press, scroll, navigate, back, forward, open, switch, close, wait]}
+        tabId: {type: integer}
+        ref: {type: string}
+        text: {type: string}
+        url: {type: string}
+        key: {type: string, enum: [Enter, Tab, Escape, ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Backspace]}
+        direction: {type: string, enum: [up, down]}
+        screenshotId: {type: string, description: "The fresh screenshot whose pixels a coordinate action uses."}
+        x: {type: number, minimum: 0}
+        y: {type: number, minimum: 0}
+
+    BrowserResult:
+      type: object
+      required: [text]
+      properties:
+        text: {type: string, maxLength: 65536, description: "Page data or a structured action error. Limited to 64 KiB UTF-8."}
+        image: {type: string, maxLength: 2097152, description: "Optional base64 JPEG viewport, at most 4 million pixels. Read only by vision models."}
+
+    BrowserResultInput:
+      type: object
+      required: [threadId, runId, executorId, token, executionId, result]
+      properties:
+        threadId: {$ref: "#/components/schemas/Identifier"}
+        runId: {type: string}
+        executorId: {type: string}
+        token: {type: string}
+        executionId: {type: string}
+        result: {$ref: "#/components/schemas/BrowserResult"}
+
+    BrowserToolRequestEvent:
+      description: |
+        A complete, validated browser operation ready for the selected executor.
+        Only this event authorizes dispatch, never partial TOOL_CALL_ARGS.
+        executionId identifies the operation across stream reconnections.
+        Every replay is reconciled against the executor's local journal.
+      type: object
+      required: [type, executionId, toolCallId, executorId, expiresAt, operation]
+      properties:
+        type: {const: BROWSER_TOOL_REQUEST}
+        timestamp: {$ref: "#/components/schemas/Timestamp"}
+        expiresAt: {type: string, format: date-time, description: "The executor refuses dispatch after this deadline, including after a delayed review or stream replay."}
+        executionId: {type: string}
+        toolCallId: {type: string}
+        executorId: {type: string}
+        operation: {$ref: "#/components/schemas/BrowserAction"}
 
     TurnOptions:
       type: object
@@ -1877,6 +2147,7 @@ components:
         description: {type: string}
         pages: {type: array, items: {$ref: "#/components/schemas/DocumentPage"}}
         base64: {type: string}
+        original: {$ref: "#/components/schemas/OriginalFile"}
 
     FollowInput:
       type: object
@@ -1896,6 +2167,16 @@ components:
         runId: {type: string}
         queueId: {type: string}
 
+    NotifyInput:
+      description: A run, or a turn queued behind one, whose end its caller asks to be notified of.
+      type: object
+      required: [threadId, runId, tag]
+      properties:
+        key: {type: string, description: "The account's content key, base64. Absent for device chats."}
+        threadId: {$ref: "#/components/schemas/Identifier"}
+        runId: {type: string, description: "The run, or the queueId of a turn still queued."}
+        tag: {type: string, pattern: "^[A-Za-z0-9_-]{16,64}$", description: "An opaque value the client chose, which the notification carries. The client keeps which chat it stands for on its own device."}
+
     HarnessEvent:
       description: One event of a run.
       oneOf:
@@ -1910,6 +2191,7 @@ components:
         - {$ref: "#/components/schemas/ToolCallArgsEvent"}
         - {$ref: "#/components/schemas/ToolCallEndEvent"}
         - {$ref: "#/components/schemas/ToolCallResultEvent"}
+        - {$ref: "#/components/schemas/BrowserToolRequestEvent"}
         - {$ref: "#/components/schemas/ActivitySnapshotEvent"}
         - {$ref: "#/components/schemas/ActivityDeltaEvent"}
         - {$ref: "#/components/schemas/CompactionStartEvent"}
@@ -1930,6 +2212,7 @@ components:
           TOOL_CALL_ARGS: "#/components/schemas/ToolCallArgsEvent"
           TOOL_CALL_END: "#/components/schemas/ToolCallEndEvent"
           TOOL_CALL_RESULT: "#/components/schemas/ToolCallResultEvent"
+          BROWSER_TOOL_REQUEST: "#/components/schemas/BrowserToolRequestEvent"
           ACTIVITY_SNAPSHOT: "#/components/schemas/ActivitySnapshotEvent"
           ACTIVITY_DELTA: "#/components/schemas/ActivityDeltaEvent"
           COMPACTION_START: "#/components/schemas/CompactionStartEvent"
@@ -2528,6 +2811,9 @@ components:
         thumbnail: {type: string}
         textContent: {type: string}
         description: {type: string}
+        hasOriginal: {type: boolean, description: "Whether the file is kept as it was uploaded, which /v1/attachments/get returns with original. Absent for an attachment stored before files were kept."}
+        originalFileName: {type: string, description: "Download name when the original differs from the preview."}
+        originalMimeType: {type: string, description: "Download type when the original differs from the preview."}
 
     Attachment:
       description: An attachment as an upload returns it and a device chat keeps it.
@@ -2545,6 +2831,18 @@ components:
         pages: {type: array, items: {$ref: "#/components/schemas/DocumentPage"}}
         base64: {type: string, description: "The copy of an image models read."}
         originalBase64: {type: string, description: "An imported image's original, only in an import's lines. A client keeps it apart from the chat."}
+        original: {$ref: "#/components/schemas/OriginalFile"}
+
+    OriginalFile:
+      description: Where an upload kept the file as it was uploaded. A turn sends it back as the upload returned it.
+      type: object
+      required: [id, encryptionKey, storageThreadId]
+      properties:
+        id: {type: string}
+        encryptionKey: {type: string}
+        storageThreadId: {type: string}
+        fileName: {type: string}
+        mimeType: {type: string}
 
     DocumentPage:
       type: object
@@ -2718,6 +3016,16 @@ components:
                     textContent: {type: string}
                     description: {type: string}
                     attKey: {type: [string, "null"]}
+                    hasOriginal: {type: boolean}
+                    originalFileName: {type: string}
+                    originalMimeType: {type: string}
+                    original:
+                      description: The file as it was uploaded, which /v1/attachments/get-public returns with original.
+                      type: object
+                      required: [id, attKey]
+                      properties:
+                        id: {type: string}
+                        attKey: {type: string}
 
     AttachmentRequest:
       description: An attachment of a stored chat, or one a share names by the key its link carries.
@@ -2734,6 +3042,7 @@ components:
         mimeType: {type: string}
         textContent: {type: string}
         pages: {type: array, items: {$ref: "#/components/schemas/DocumentPage"}}
+        original: {type: boolean, description: "Asks for the file as it was uploaded: of the attachment a stored chat names by id, or, for a share, the original that id and attKey name."}
 
     # --- Profile --------------------------------------------------------------
 
@@ -2749,7 +3058,7 @@ components:
         chatFont:
           description: A client applies its own default for a value it does not know, and keeps the value.
           anyOf:
-            - {type: string, enum: [system, serif, mono, dyslexic]}
+            - {type: string, enum: [system, serif, mono, dyslexic, hyperlegible, book, code]}
             - {type: string}
         language: {type: string}
         nickname: {type: string}
@@ -2789,7 +3098,7 @@ components:
         chatFont:
           description: A client applies its own default for a value it does not know, and keeps the value.
           anyOf:
-            - {type: string, enum: [system, serif, mono, dyslexic]}
+            - {type: string, enum: [system, serif, mono, dyslexic, hyperlegible, book, code]}
             - {type: string}
         language: {type: string}
         nickname: {type: string}
@@ -2865,6 +3174,22 @@ components:
         createdAt: {$ref: "#/components/schemas/Timestamp"}
         updatedAt: {$ref: "#/components/schemas/Timestamp"}
 
+    ListedProject:
+      description: A project as a list shows it.
+      type: object
+      required: [id, name, description, systemInstructions, color, activityAt]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        description: {type: string}
+        systemInstructions: {type: string}
+        color: {type: [string, "null"]}
+        createdAt: {$ref: "#/components/schemas/Timestamp"}
+        updatedAt: {$ref: "#/components/schemas/Timestamp"}
+        activityAt:
+          description: When the project or one of its chats was last active, by which the list is ordered, newest first.
+          $ref: "#/components/schemas/Timestamp"
+
     ProjectDocument:
       description: A document's extracted text, which every chat of its project reads.
       type: object
@@ -2877,8 +3202,27 @@ components:
         sizeBytes: {type: integer}
         content: {type: string}
         thumbnailBase64: {type: string}
+        hasFile: {type: boolean, description: "Whether the uploaded file is kept, which /v1/projects/documents/download returns. A document stored before files were kept, or restored from a backup, has only its text."}
         createdAt: {$ref: "#/components/schemas/Timestamp"}
         updatedAt: {$ref: "#/components/schemas/Timestamp"}
+
+    Artifact:
+      description: An artifact a reply in a stored chat drew, without its source.
+      type: object
+      required: [threadId, threadTitle, projectId, messageId, toolCallId, title, sourceType, createdAt]
+      properties:
+        threadId: {type: string}
+        threadTitle: {type: string}
+        projectId: {type: [string, "null"], description: "The project the chat is in."}
+        messageId: {type: string, description: "The reply that drew it."}
+        toolCallId: {type: string, description: "The call that drew it, as the reply's timeline names it."}
+        title: {type: string, description: "Empty when the call gave none."}
+        sourceType:
+          description: The kind of source the artifact shows. A client shows one of a kind it does not know as a generic artifact.
+          anyOf:
+            - {type: string, enum: [url, html, markdown]}
+            - {type: string}
+        createdAt: {type: string, description: "When the reply was written, as the message records it."}
 
     # --- Keys -----------------------------------------------------------------
 
