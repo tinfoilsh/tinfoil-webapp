@@ -5,6 +5,7 @@ import type {
   HarnessErrorBody,
   Session,
 } from '@tinfoil/chat-client/types'
+import type { VerificationDocument } from '@tinfoil/chat-client/verification-document'
 import { z } from 'zod'
 import {
   MAX_FILE_NAME_CHARS,
@@ -68,6 +69,9 @@ export type Command = z.infer<typeof commandSchema>
 export interface View {
   session?: Session
   verified: boolean
+  // What verifying the chat service established, or where it was rejected,
+  // as the verification center shows it.
+  verification?: VerificationDocument
   tasks: { id: string; title: string; updatedAt: number }[]
   task?: {
     id: string

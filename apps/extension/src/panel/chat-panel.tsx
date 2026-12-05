@@ -56,6 +56,7 @@ import {
   useFileDrop,
 } from './draft-images'
 import { MoreMenu } from './more-menu'
+import { PrivacyStatus } from './privacy-status'
 
 const SUGGESTIONS = [
   'Summarize the current page',
@@ -387,7 +388,10 @@ export function ChatPanel({
     >
       {drop.dragging && imageGroups.length > 0 && <DropOverlay />}
       <header className="flex flex-none items-center justify-between gap-2 border-b border-border-subtle bg-surface-chat-background px-4 py-2.5">
-        <Logo className="h-6 w-auto" dark={isDarkMode} />
+        <div className="flex min-w-0 flex-col items-start gap-1">
+          <Logo className="h-6 w-auto" dark={isDarkMode} />
+          <PrivacyStatus view={view} />
+        </div>
         <div className="flex flex-none items-center gap-2">
           <button
             type="button"
