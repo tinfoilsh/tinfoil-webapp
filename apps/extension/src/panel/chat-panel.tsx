@@ -390,10 +390,7 @@ export function ChatPanel({
     >
       {drop.dragging && imageGroups.length > 0 && <DropOverlay />}
       <header className="flex flex-none items-center justify-between gap-2 border-b border-border-subtle bg-surface-chat-background px-4 py-2.5">
-        <div className="flex min-w-0 flex-col items-start gap-1">
-          <Logo className="h-6 w-auto" dark={isDarkMode} />
-          <PrivacyStatus view={view} onOpen={() => setVerificationOpen(true)} />
-        </div>
+        <Logo className="h-6 w-auto" dark={isDarkMode} />
         <div className="flex flex-none items-center gap-2">
           <button
             type="button"
@@ -557,8 +554,12 @@ export function ChatPanel({
             onSend={(id) => void command({ kind: 'sendQueued', id })}
             onRemove={(id) => void command({ kind: 'removeQueued', id })}
           />
-          {offered && (
-            <div className="mb-2 flex justify-end px-3">
+          <div className="mb-2 flex items-center justify-between gap-2 px-3">
+            <PrivacyStatus
+              view={view}
+              onOpen={() => setVerificationOpen(true)}
+            />
+            {offered && (
               <ModelPicker
                 subtle
                 models={browserModels(offered)}
@@ -571,8 +572,8 @@ export function ChatPanel({
                 onAutoIntelligenceChange={setAutoLevel}
                 isDarkMode={isDarkMode}
               />
-            </div>
-          )}
+            )}
+          </div>
           <Composer
             ref={composerRef}
             input={input}

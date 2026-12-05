@@ -49,7 +49,7 @@ export function PrivacyStatus({
       aria-haspopup="dialog"
       onClick={onOpen}
       className={cn(
-        'flex items-center gap-1 rounded text-xs underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'flex items-center gap-1 rounded text-xs font-medium underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         className,
       )}
     >
