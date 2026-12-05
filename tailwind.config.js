@@ -241,6 +241,7 @@ module.exports = {
         scroll: 'scroll 12s linear infinite',
         shimmer: 'shimmer 3s ease-in-out infinite',
         fadeIn: 'fadeIn 1s ease-in-out forwards',
+        'stream-fade': 'fadeIn 400ms ease-out both',
         'spring-horizontal': 'spring-horizontal 0.5s ease-in-out infinite',
       },
     },

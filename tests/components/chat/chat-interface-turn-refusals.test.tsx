@@ -14,6 +14,7 @@ import {
 } from '../../harness-fixture'
 import { refuseFetch } from './chat-interface-fixture'
 import { chatPage, errorHandling } from './chat-page-mocks'
+import { replyText } from './reply-text'
 
 vi.mock('@clerk/react', async () => (await import('./chat-page-mocks')).clerk)
 vi.mock('next/router', async () => (await import('./chat-page-mocks')).router)
@@ -202,7 +203,7 @@ describe('a turn the harness refuses', () => {
       await held
     })
     render(<ChatInterface initialChatId={THREAD_ID} />)
-    await screen.findByText('Hello there')
+    await screen.findByText(replyText('Hello there'))
     await waitFor(() =>
       expect(client.events).toHaveBeenCalledWith(
         '/v1/threads/follow',
@@ -290,7 +291,7 @@ describe('a turn the harness refuses', () => {
       await held
     })
     render(<ChatInterface initialChatId={THREAD_ID} />)
-    await screen.findByText('Hello there')
+    await screen.findByText(replyText('Hello there'))
     await waitFor(() =>
       expect(client.events).toHaveBeenCalledWith(
         '/v1/threads/follow',
@@ -409,7 +410,7 @@ describe('a turn the harness refuses', () => {
         throw refusal
       })
       render(<ChatInterface initialChatId={THREAD_ID} />)
-      await screen.findByText('Hello there')
+      await screen.findByText(replyText('Hello there'))
       await waitFor(() =>
         expect(client.events).toHaveBeenCalledWith(
           '/v1/threads/follow',
@@ -446,7 +447,7 @@ describe('a turn the harness refuses', () => {
       ).toBeInTheDocument()
       await act(async () => release())
       expect(
-        await screen.findByText('Hello there and more'),
+        await screen.findByText(replyText('Hello there and more')),
       ).toBeInTheDocument()
       expect(
         screen.getByRole('button', { name: 'Stop generation' }),
