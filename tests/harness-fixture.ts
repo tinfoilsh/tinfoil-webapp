@@ -35,6 +35,7 @@ export const testSession: Session = {
       badges: [],
       reasoning: null,
       deprecated: false,
+      multimodal: true,
       auto: true,
     },
     {
@@ -46,6 +47,7 @@ export const testSession: Session = {
       badges: [],
       reasoning: null,
       deprecated: false,
+      multimodal: false,
     },
   ],
   auto: {

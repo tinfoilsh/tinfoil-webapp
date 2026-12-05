@@ -53,6 +53,7 @@ const session: Session = {
       badges: [],
       reasoning: null,
       deprecated: false,
+      multimodal: false,
     },
   ],
 }

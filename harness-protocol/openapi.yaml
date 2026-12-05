@@ -1889,7 +1889,7 @@ components:
 
     SessionModel:
       type: object
-      required: [id, label, shortLabel, icon, description, badges, reasoning, deprecated]
+      required: [id, label, shortLabel, icon, description, badges, reasoning, deprecated, multimodal]
       properties:
         id: {type: string}
         label: {type: string}
@@ -1917,6 +1917,7 @@ components:
             effort: {type: boolean}
             defaultEnabled: {type: boolean}
         deprecated: {type: boolean}
+        multimodal: {type: boolean, description: "The model reads images. Auto does: the router gives a turn that carries images to a model that reads them."}
         auto: {type: boolean, description: "The entry that has the router choose a model for each turn."}
 
     Preset:
