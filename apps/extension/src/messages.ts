@@ -86,6 +86,8 @@ export interface View {
     // the id of the tool call each answered.
     captures: string[]
     queue: QueuedMessage[]
+    // The messages that resumed the task, which the chat does not show.
+    resumes: string[]
   }
   pending?: BrowserToolRequest & { preview: string }
   // The task waits for the user to let Tinfoil use their browser.

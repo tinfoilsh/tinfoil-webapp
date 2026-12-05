@@ -311,7 +311,12 @@ test('a chat waits visibly for its reply until the first of it arrives', () => {
     createdAt: '2026-11-13T00:00:00Z',
   }
   const conversation = (messages: Message[], busy: boolean) =>
-    createElement(Conversation, { messages, busy, isDarkMode: false })
+    createElement(Conversation, {
+      messages,
+      hidden: [],
+      busy,
+      isDarkMode: false,
+    })
   const waiting = () =>
     screen.queryByRole('status', { name: 'Waiting for response' })
   // A question that has not been sent to a run, or whose run was stopped,
@@ -326,5 +331,41 @@ test('a chat waits visibly for its reply until the first of it arrives', () => {
   expect(waiting()).not.toBeInTheDocument()
   expect(
     screen.getByRole('status', { name: 'Streaming response' }),
+  ).toBeVisible()
+})
+
+test('a hidden message does not show, and its reply is still waited for', () => {
+  const question: Message = {
+    id: 'question',
+    role: 'user',
+    content: 'Sign up for the newsletter',
+    createdAt: '2026-11-13T00:00:00Z',
+  }
+  const stopped: Message = {
+    ...REPLY,
+    content: 'I opened the signup page.',
+    isInterrupted: true,
+  }
+  const resume: Message = {
+    id: 'resume',
+    role: 'user',
+    content: 'Continue my previous task.',
+    createdAt: '2026-11-13T00:01:00Z',
+  }
+  render(
+    createElement(Conversation, {
+      messages: [question, stopped, resume],
+      hidden: [resume.id],
+      busy: true,
+      isDarkMode: false,
+    }),
+  )
+  expect(screen.getByText(question.content!)).toBeVisible()
+  expect(screen.queryByText(resume.content!)).not.toBeInTheDocument()
+  // The reply before it stays as it ended, while the run answers the
+  // hidden message.
+  expect(screen.getByText('Response stopped')).toBeVisible()
+  expect(
+    screen.getByRole('status', { name: 'Waiting for response' }),
   ).toBeVisible()
 })

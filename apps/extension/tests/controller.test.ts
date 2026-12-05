@@ -970,6 +970,38 @@ test('resuming repeatedly preserves the original task instead of nesting instruc
   )
 })
 
+test('the message that resumes a task is sent but kept from the chat', async () => {
+  const { controller, until, views, store } = setup()
+  const sent: Turn[] = []
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    sent.push(turn)
+    yield started(turn)
+    yield ended(turn, true)
+  })
+  await controller.initialize()
+  await controller.command(send)
+  await until((view) => sent.length === 1 && view.task?.phase === 'interrupted')
+  await controller.command({ kind: 'resume' })
+  await until((view) => sent.length === 2 && view.task?.phase === 'interrupted')
+  const resume = sent[1]
+  expect(resume.content).toContain('Original request: Save the form')
+  // The message is kept from the chat from the moment it shows in it.
+  const resuming = views.find((view) =>
+    view.task?.state.messages.some(({ id }) => id === resume.clientRequestId),
+  )
+  expect(resuming?.task?.resumes).toEqual([resume.clientRequestId])
+  const [summary] = await store.list('alice')
+  expect((await store.get('alice', summary.id))?.resumes).toEqual([
+    resume.clientRequestId,
+  ])
+  // A message the user sends after it shows.
+  await controller.command(send)
+  const after = await until(
+    (view) => sent.length === 3 && view.task?.phase === 'interrupted',
+  )
+  expect(after.task?.resumes).toEqual([resume.clientRequestId])
+})
+
 test('stop cancels a send queued behind initialization', async () => {
   const { controller } = setup()
   let ready!: () => void
