@@ -45,6 +45,13 @@ export function useSmoothText(
 ): { text: string; streaming: boolean } {
   const [paced, setPaced] = useState(streaming)
   const [shown, setShown] = useState(text.length)
+  const [previous, setPrevious] = useState(text)
+  if (text !== previous) {
+    setPrevious(text)
+    // A change that does not go on from the text, while it no longer
+    // streams, is an edit rather than the rest of the stream.
+    if (!streaming && paced && !text.startsWith(previous)) setPaced(false)
+  }
   if (streaming && !paced) setPaced(true)
   if (!streaming && paced && shown >= text.length) setPaced(false)
   if (!streaming && !paced && shown !== text.length) setShown(text.length)

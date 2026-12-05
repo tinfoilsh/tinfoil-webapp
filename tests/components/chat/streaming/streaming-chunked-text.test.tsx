@@ -98,6 +98,20 @@ describe('StreamingChunkedText', () => {
     expect(container.textContent).toBe('Hello there, continued')
   })
 
+  it('shows an edit at once while the end of a stream still shows', () => {
+    const { container, rerender } = render(view('Hello', true))
+
+    rerender(view('Hello there, the rest of the reply.', false))
+    draw()
+    expect(container.textContent).not.toBe(
+      'Hello there, the rest of the reply.',
+    )
+
+    rerender(view('Goodbye, an edited reply.', false))
+    expect(container.textContent).toBe('Goodbye, an edited reply.')
+    expect(frames.size).toBe(0)
+  })
+
   it('fades in only the words new to an update, also once a code block splits the text', () => {
     const { rerender } = render(view('Hello there', true))
     const hello = screen.getByText('Hello')
