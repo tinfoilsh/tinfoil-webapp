@@ -6,8 +6,8 @@ try {
   ;(function () {
     var accent = localStorage.getItem('tinfoil-accent')
     if (
+      accent === 'blue' ||
       accent === 'oak' ||
-      accent === 'teal' ||
       accent === 'twilight' ||
       accent === 'neutral'
     ) {

@@ -180,9 +180,27 @@
      element that names it in data-accent and everything inside it, so a
      swatch shows its own preset in the current theme. The chosen accent is
      named on <html> before first paint (see public/js/boot.js) and kept in
-     sync by useAccentSync; without one the page is blue. The ids are those
+     sync by useAccentSync; without one the page is teal. The ids are those
      of packages/chat-ui/src/accent.ts. */
   :root,
+  [data-accent='teal'] {
+    --primary: var(--color-accent-dark);
+    --primary-foreground: var(--color-brand-light);
+    --primary-hover: 180 100% 16.7%;
+    --primary-active: var(--color-accent-dark-darker);
+    --highlight: var(--color-accent-dark);
+  }
+  [data-theme='dark'],
+  .dark,
+  :is(.dark, [data-theme='dark'])[data-accent='teal'],
+  :is(.dark, [data-theme='dark']) [data-accent='teal'] {
+    --primary: 178.9 26.7% 60.4%;
+    --primary-foreground: var(--color-brand-dark);
+    --primary-hover: 178.9 24.7% 54.7%;
+    --primary-active: 178.9 22.5% 49.6%;
+    --highlight: 178.9 26.7% 60.4%;
+  }
+
   [data-accent='blue'] {
     --primary: var(--color-accent-light);
     --primary-foreground: var(--color-brand-dark);
@@ -190,8 +208,6 @@
     --primary-active: var(--color-accent-light-darker);
     --highlight: var(--color-accent-dark);
   }
-  [data-theme='dark'],
-  .dark,
   :is(.dark, [data-theme='dark'])[data-accent='blue'],
   :is(.dark, [data-theme='dark']) [data-accent='blue'] {
     --highlight: var(--color-accent-light);
@@ -207,22 +223,6 @@
   :is(.dark, [data-theme='dark'])[data-accent='oak'],
   :is(.dark, [data-theme='dark']) [data-accent='oak'] {
     --highlight: 34.8 55.4% 78%;
-  }
-
-  [data-accent='teal'] {
-    --primary: var(--color-accent-dark);
-    --primary-foreground: var(--color-brand-light);
-    --primary-hover: 180 100% 16.7%;
-    --primary-active: var(--color-accent-dark-darker);
-    --highlight: var(--color-accent-dark);
-  }
-  :is(.dark, [data-theme='dark'])[data-accent='teal'],
-  :is(.dark, [data-theme='dark']) [data-accent='teal'] {
-    --primary: 178.9 26.7% 60.4%;
-    --primary-foreground: var(--color-brand-dark);
-    --primary-hover: 178.9 24.7% 54.7%;
-    --primary-active: 178.9 22.5% 49.6%;
-    --highlight: 178.9 26.7% 60.4%;
   }
 
   [data-accent='twilight'] {

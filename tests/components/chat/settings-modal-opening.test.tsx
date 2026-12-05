@@ -207,22 +207,27 @@ describe('settings opening', () => {
     }
     render(<App />)
     const accents = screen.getByRole('radiogroup', { name: 'Accent color' })
-    expect(within(accents).getByRole('radio', { name: 'Blue' })).toBeChecked()
-    expect(document.documentElement).toHaveAttribute('data-accent', 'blue')
+    expect(within(accents).getByRole('radio', { name: 'Teal' })).toBeChecked()
+    expect(document.documentElement).toHaveAttribute('data-accent', 'teal')
 
-    fireEvent.click(within(accents).getByRole('radio', { name: 'Teal' }))
+    fireEvent.click(within(accents).getByRole('radio', { name: 'Twilight' }))
 
     await waitFor(() =>
-      expect(document.documentElement).toHaveAttribute('data-accent', 'teal'),
+      expect(document.documentElement).toHaveAttribute(
+        'data-accent',
+        'twilight',
+      ),
     )
-    expect(within(accents).getByRole('radio', { name: 'Teal' })).toBeChecked()
+    expect(
+      within(accents).getByRole('radio', { name: 'Twilight' }),
+    ).toBeChecked()
     expect(client.post).toHaveBeenCalledExactlyOnceWith(
       '/v1/profile/update',
-      { key: KEY, patch: { accent: 'teal' } },
+      { key: KEY, patch: { accent: 'twilight' } },
       expect.any(AbortSignal),
     )
-    expect(getView().profile.accent).toBe('teal')
-    expect(localStorage.getItem(SETTINGS_ACCENT)).toBe('teal')
+    expect(getView().profile.accent).toBe('twilight')
+    expect(localStorage.getItem(SETTINGS_ACCENT)).toBe('twilight')
   })
 
   it('keeps the read aloud speed chosen in settings in the profile', async () => {

@@ -13,7 +13,7 @@ export const ACCENTS = [
 
 export type Accent = (typeof ACCENTS)[number]['id']
 
-export const DEFAULT_ACCENT: Accent = 'blue'
+export const DEFAULT_ACCENT: Accent = 'teal'
 
 // A value this client does not know shows the default accent.
 export const normalizeAccent = (value: unknown): Accent =>
