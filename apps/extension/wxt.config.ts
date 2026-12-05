@@ -8,12 +8,21 @@ const LOCAL_WEBAPP_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 const MODEL_ICONS = 'model-icons'
 // The logo on a tile of its own, which shows on a toolbar of any color.
 const ICON_SIZES = [16, 32, 48, 128]
+// Whether this builds the package uploaded to the Chrome Web Store, as
+// `npm run zip` does.
+const WEB_STORE_PACKAGE = process.env.WEB_STORE_PACKAGE === 'true'
 
 export default defineConfig({
   srcDir: 'src',
   modules: ['@wxt-dev/module-react'],
   imports: false,
   webExt: { disabled: true },
+  // The store's package is built beside the unpacked extension rather than
+  // over it, as their manifests differ.
+  outDirTemplate: WEB_STORE_PACKAGE
+    ? '{{browser}}-mv{{manifestVersion}}-store'
+    : undefined,
+  zip: { name: 'tinfoil' },
   hooks: {
     'build:publicAssets'(wxt, files) {
       const webPublic = path.resolve(wxt.config.root, '../../public')
@@ -39,6 +48,18 @@ export default defineConfig({
     },
   },
   manifest: () => {
+    // Built without the sign-in it uses, the extension opens on setup
+    // instructions, which nobody installing it from the store can follow.
+    if (
+      WEB_STORE_PACKAGE &&
+      !(
+        process.env.WXT_CLERK_PUBLISHABLE_KEY &&
+        process.env.WXT_CLERK_FRONTEND_API
+      )
+    )
+      throw new Error(
+        'The Web Store package needs WXT_CLERK_PUBLISHABLE_KEY and WXT_CLERK_FRONTEND_API',
+      )
     const origins = new Set(['https://*.tinfoil.sh/*'])
     for (const value of [
       process.env.WXT_CLERK_FRONTEND_API,
@@ -68,7 +89,13 @@ export default defineConfig({
       description:
         'Private chat and browser actions with attested Tinfoil models.',
       minimum_chrome_version: '142',
-      key: process.env.WXT_EXTENSION_PUBLIC_KEY || DEVELOPMENT_PUBLIC_KEY,
+      // An unpacked extension takes its ID from its key. The Web Store gives
+      // each item its ID, and refuses a new one whose package names a key.
+      ...(WEB_STORE_PACKAGE
+        ? {}
+        : {
+            key: process.env.WXT_EXTENSION_PUBLIC_KEY || DEVELOPMENT_PUBLIC_KEY,
+          }),
       permissions: [
         'cookies',
         'debugger',

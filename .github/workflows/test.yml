@@ -65,3 +65,20 @@ jobs:
           path: apps/extension/.output/chrome-mv3/
           if-no-files-found: error
           include-hidden-files: true
+      - name: Package the extension for the Chrome Web Store
+        if: vars.EXTENSION_CLERK_PUBLISHABLE_KEY != ''
+        run: |
+          npm run zip:extension
+          unzip -p apps/extension/.output/*.zip manifest.json | jq --exit-status 'has("key") | not'
+        env:
+          WXT_CLERK_PUBLISHABLE_KEY: ${{ vars.EXTENSION_CLERK_PUBLISHABLE_KEY }}
+          WXT_CLERK_FRONTEND_API: ${{ vars.EXTENSION_CLERK_FRONTEND_API }}
+          WXT_WEBAPP_URL: ${{ vars.EXTENSION_WEBAPP_URL }}
+          WXT_HARNESS_URL: ${{ vars.EXTENSION_HARNESS_URL }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: vars.EXTENSION_CLERK_PUBLISHABLE_KEY != ''
+        with:
+          name: tinfoil-browser-chrome-store
+          path: apps/extension/.output/*.zip
+          if-no-files-found: error
+          include-hidden-files: true

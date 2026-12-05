@@ -62,6 +62,14 @@ for size in 16 32 48 128; do rsvg-convert -w $size -h $size apps/extension/asset
 
 The production-mode folder is `apps/extension/.output/chrome-mv3`. Reload its extension card after rebuilding. CI publishes that folder as the `tinfoil-browser-chrome` artifact; its public configuration comes from the `EXTENSION_CLERK_PUBLISHABLE_KEY`, `EXTENSION_CLERK_FRONTEND_API`, `EXTENSION_WEBAPP_URL`, and `EXTENSION_HARNESS_URL` repository variables.
 
+Package the extension for the Chrome Web Store with its production configuration in `apps/extension/.env`:
+
+```bash
+npm run zip:extension
+```
+
+This writes `apps/extension/.output/tinfoil-<version>-chrome.zip`, which CI publishes as the `tinfoil-browser-chrome-store` artifact when the repository variables above are set. The package's manifest has no `key`, because the store gives each item its ID. The store accepts a version once, so raise `version` in `apps/extension/package.json` for every upload. Once the item exists, copy its public key from **View public key** on the dashboard's Package tab, without its line breaks, into `WXT_EXTENSION_PUBLIC_KEY` and the `EXTENSION_PUBLIC_KEY` repository variable, and register the item's ID with Clerk, so that unpacked builds run under the store's ID.
+
 ## Releases
 
 Start from a clean `main` with an authenticated GitHub CLI (`gh auth status`).
