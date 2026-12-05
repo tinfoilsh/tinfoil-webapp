@@ -1,7 +1,4 @@
-import {
-  TINFOIL_ACCENT_LIGHT,
-  TINFOIL_ACCENT_LIGHT_DARKER,
-} from '@/theme/colors'
+import { TINFOIL_ACCENT_LIGHT } from '@/theme/colors'
 import type { JSX } from 'react'
 import {
   Bar,
@@ -29,7 +26,7 @@ const DEFAULT_PIE_COLORS = [
   '#8b5cf6',
   '#ec4899',
   '#06b6d4',
-  TINFOIL_ACCENT_LIGHT_DARKER,
+  '#64748b',
 ]
 
 const DEFAULT_SERIES_COLOR = '#3b82f6'

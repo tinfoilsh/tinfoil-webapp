@@ -88,7 +88,7 @@ ${key.replace('key_', '')}
                 disabled={downloaded}
                 className={`flex w-full items-center justify-center gap-2 rounded-lg border px-4 py-3 text-sm font-medium transition-all ${
                   downloaded
-                    ? 'cursor-not-allowed border-brand-accent-dark/40 bg-brand-accent-dark/10 text-brand-accent-dark dark:border-brand-accent-light/40 dark:bg-brand-accent-light/10 dark:text-brand-accent-light'
+                    ? 'cursor-not-allowed border-highlight/40 bg-highlight/10 text-highlight'
                     : 'border-primary/40 bg-primary text-primary-foreground hover:bg-primary-hover'
                 }`}
               >

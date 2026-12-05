@@ -1,7 +1,7 @@
 # Colors
 
 Actions, selections, and highlights follow the accent color the user chooses
-in Settings → Appearance. The presets are listed in
+in Settings → General → Appearance. The presets are listed in
 `packages/chat-ui/src/accent.ts` and defined in `src/styles/tailwind.css`;
 each must pass WCAG AA in both themes. Never hard-code these colors: use
 `primary`, `primary-foreground`, `primary-hover`, and `primary-active` for

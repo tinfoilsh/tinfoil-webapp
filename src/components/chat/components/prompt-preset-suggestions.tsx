@@ -42,7 +42,7 @@ export function PromptPresetSuggestions({
             className={cn(
               pillBase,
               isActive
-                ? 'border-primary bg-primary text-primary-foreground'
+                ? 'border-highlight bg-primary text-primary-foreground'
                 : 'border-border-subtle bg-surface-chat-background text-content-secondary hover:bg-surface-chat hover:text-content-primary',
             )}
           >
