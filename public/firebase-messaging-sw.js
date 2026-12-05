@@ -19,16 +19,9 @@ const TAG_PATTERN = /^[A-Za-z0-9_-]{16,64}$/
 const REPLY_TAGS_DB = 'tinfoil-reply-notifications'
 const TAGS_STORE = 'tags'
 const HOME_PATH = '/'
-const FALLBACK_TITLE = 'Your reply is ready'
-const FALLBACK_FAILED_TITLE = 'Your reply could not be finished'
-const FALLBACK_BODY = 'Open Tinfoil Chat to see it.'
 
 function validTag(tag) {
   return typeof tag === 'string' && TAG_PATTERN.test(tag) ? tag : null
-}
-
-function text(value, fallback) {
-  return typeof value === 'string' && value ? value : fallback
 }
 
 /**
@@ -95,19 +88,13 @@ self.addEventListener('push', (event) => {
 
   const tag = validTag(data.tag)
   event.waitUntil(
-    self.registration.showNotification(
-      text(
-        data.title,
-        data.status === 'failed' ? FALLBACK_FAILED_TITLE : FALLBACK_TITLE,
-      ),
-      {
-        body: text(data.body, FALLBACK_BODY),
-        icon: '/android-chrome-192x192.png',
-        badge: '/favicon-32x32.png',
-        tag: tag ? `${REPLY_READY}-${tag}` : REPLY_READY,
-        data: { tag },
-      },
-    ),
+    self.registration.showNotification(data.title, {
+      body: data.body,
+      icon: '/android-chrome-192x192.png',
+      badge: '/favicon-32x32.png',
+      tag: tag ? `${REPLY_READY}-${tag}` : REPLY_READY,
+      data: { tag },
+    }),
   )
 })
 
