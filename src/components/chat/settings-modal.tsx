@@ -66,16 +66,16 @@ import {
   type PersonalizationSettings,
 } from '@/utils/personalization-settings'
 import {
-  RESPONSE_LANGUAGES,
-  SYSTEM_RESPONSE_LANGUAGE,
-} from '@/utils/response-language'
-import {
   hideSignoutProgress,
   showSignoutProgress,
 } from '@/utils/signout-progress'
 import { useAuth, useUser } from '@clerk/react'
 import { Dialog } from '@headlessui/react'
 import { ArrowUpTrayIcon } from '@heroicons/react/24/outline'
+import {
+  RESPONSE_LANGUAGES,
+  SYSTEM_RESPONSE_LANGUAGE,
+} from '@tinfoil/chat-client/response-language'
 import { DEFAULT_ACCENT, normalizeAccent } from '@tinfoil/chat-ui/accent'
 import { AccentPicker } from '@tinfoil/chat-ui/accent-picker'
 import { ToggleSwitch } from '@tinfoil/chat-ui/toggle-switch'
