@@ -4,6 +4,7 @@ import {
   type ReasoningEffort,
 } from '@tinfoil/chat-client/models'
 import { SYSTEM_RESPONSE_LANGUAGE } from '@tinfoil/chat-client/response-language'
+import type { VerificationDocument } from '@tinfoil/chat-client/verification-document'
 import { DEFAULT_ACCENT, type Accent } from '@tinfoil/chat-ui/accent'
 import { useEffect, useState } from 'react'
 import { storage, type WxtStorageItem } from 'wxt/utils/storage'
@@ -56,6 +57,12 @@ export const catalog = storage.defineItem<Catalog | null>('local:catalog', {
 export const privacyVerified = storage.defineItem<boolean>(
   'session:privacyVerified',
   { fallback: false },
+)
+// What the open panel's verification of the service established, which the
+// verification center shows.
+export const verification = storage.defineItem<VerificationDocument | null>(
+  'session:verification',
+  { fallback: null },
 )
 
 // A setting as the extension stores it, kept current as any page changes it.

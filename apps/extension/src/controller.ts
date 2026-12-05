@@ -16,6 +16,11 @@ import type {
   Session,
   Turn,
 } from '@tinfoil/chat-client/types'
+import {
+  documentOf,
+  rejectedReport,
+  type VerificationDocument,
+} from '@tinfoil/chat-client/verification-document'
 import { BrowserDriver } from './browser/driver'
 import {
   BrowserError,
@@ -87,6 +92,7 @@ export class TaskController {
   private session?: Session
   private task?: Task
   private verified = false
+  private verification?: VerificationDocument
   private error?: string
   private active?: {
     abort: AbortController
@@ -154,13 +160,27 @@ export class TaskController {
       this.session = await this.client.post<Session>(ROUTES.session, {})
       if (this.session.user.id !== this.owner || this.session.user.anonymous)
         throw new Error('Sign in again to open your chats.')
-      await this.client.verify()
-      this.verified = true
+      await this.verify()
     } catch (cause) {
       this.session = undefined
       this.error = errorText(cause)
     }
     await this.emit()
+  }
+
+  // Verifies the chat service's enclave, keeping what the verification
+  // established, or where the verifier rejected it, for the verification
+  // center to show.
+  private async verify() {
+    try {
+      const report = await this.client.verify()
+      this.verification = documentOf(this.client.enclave, report)
+    } catch (cause) {
+      const rejected = rejectedReport(cause)
+      this.verification = rejected && documentOf(this.client.enclave, rejected)
+      throw cause
+    }
+    this.verified = true
   }
 
   private async emit() {
@@ -169,6 +189,7 @@ export class TaskController {
     this.publish({
       session: this.session,
       verified: this.verified,
+      verification: this.verification,
       error: this.error,
       tasks: [...this.summaries.values()].sort(
         (a, b) => b.updatedAt - a.updatedAt,
@@ -419,8 +440,7 @@ export class TaskController {
       this.session = await this.client.post<Session>(ROUTES.session, {})
       if (this.session.user.id !== this.owner || this.session.user.anonymous)
         throw new Error('Sign in again to continue.')
-      await this.client.verify()
-      this.verified = true
+      await this.verify()
     }
     this.checkGeneration(generation)
     this.error = undefined

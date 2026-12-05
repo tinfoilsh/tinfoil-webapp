@@ -9,9 +9,17 @@ import type {
   ThreadMessage,
   Turn,
 } from '@tinfoil/chat-client/types'
+import { documentOf } from '@tinfoil/chat-client/verification-document'
 import 'fake-indexeddb/auto'
+import { AttestationError, VerificationError } from 'tinfoil'
 import { afterEach, expect, test, vi } from 'vitest'
-import { client, signIn, testSession } from '../../../tests/harness-fixture'
+import {
+  client,
+  fakeReport,
+  signIn,
+  testSession,
+  VERIFICATION,
+} from '../../../tests/harness-fixture'
 import { storedThread } from '../../../tests/services/harness/thread-fixture'
 import { BrowserError, outcomeUnknown } from '../src/browser/errors'
 import { TaskController } from '../src/controller'
@@ -463,6 +471,46 @@ test('a panel opens on a new chat, and one that lost its connection goes on in t
   await again.controller.initialize(undefined, 'older')
   const resumed = await again.until((view) => !!view.session)
   expect(resumed.task).toMatchObject({ id: 'older', title: 'Older' })
+})
+
+test('the view shows what verifying the chat service established, or where the verifier rejected it', async () => {
+  const verified = setup()
+  await verified.controller.initialize()
+  const opened = await verified.until((view) => !!view.session)
+  expect(opened.verified).toBe(true)
+  expect(opened.verification).toEqual(documentOf(client.enclave, VERIFICATION))
+
+  const refused = setup()
+  client.verify.mockRejectedValue(
+    new AttestationError('launch mismatch', {
+      cause: new VerificationError('launch mismatch', {
+        layer: 'policy',
+        report: fakeReport({
+          schema_version: 1,
+          steps: [
+            { layer: 'envelope', status: 'passed' },
+            { layer: 'provenance', status: 'passed' },
+            { layer: 'quote', status: 'passed' },
+            { layer: 'policy', status: 'failed', message: 'launch mismatch' },
+          ],
+          metadata: {
+            verified_at: '2026-04-01T09:00:00Z',
+            host: 'harness.example',
+          },
+        }),
+      }),
+    }),
+  )
+  await refused.controller.initialize()
+  const failed = await refused.until((view) => !!view.error)
+  expect(failed.verified).toBe(false)
+  expect(failed.verification).toMatchObject({
+    securityVerified: false,
+    steps: {
+      verifyEnclave: { status: 'success' },
+      compareMeasurements: { status: 'failed', error: 'launch mismatch' },
+    },
+  })
 })
 
 test('every turn offers the browser to the model and answers what it asks of it', async () => {
