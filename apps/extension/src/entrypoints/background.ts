@@ -9,7 +9,12 @@ import {
 } from '../config'
 import { TaskController } from '../controller'
 import { PanelHost } from '../panel-host'
-import { catalog, privacyVerified, reviewActions } from '../settings'
+import {
+  catalog,
+  privacyVerified,
+  replyLanguage,
+  reviewActions,
+} from '../settings'
 import { TaskStore } from '../storage'
 
 export default defineBackground(() => {
@@ -21,7 +26,10 @@ export default defineBackground(() => {
         owner,
         store,
         publish,
-        () => reviewActions.getValue(),
+        {
+          reviewActions: () => reviewActions.getValue(),
+          replyLanguage: () => replyLanguage.getValue(),
+        },
       ),
     ({ session, verified }) =>
       void Promise.all([

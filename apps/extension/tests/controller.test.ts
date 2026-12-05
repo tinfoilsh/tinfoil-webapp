@@ -1,6 +1,7 @@
 import type { HarnessClient } from '@tinfoil/chat-client/client'
 import type { HarnessRoute } from '@tinfoil/chat-client/protocol'
 import { initialChat } from '@tinfoil/chat-client/reducer'
+import { SYSTEM_RESPONSE_LANGUAGE } from '@tinfoil/chat-client/response-language'
 import type {
   BrowserToolRequest,
   Frame,
@@ -36,6 +37,7 @@ function setup(offered: Session = session) {
   const observers = new Set<(view: View) => void>()
   let actions = 0
   let reviewActions: boolean | Error = false
+  let replyLanguage = SYSTEM_RESPONSE_LANGUAGE
   const browser = {
     execute: async () => ({ text: `Saved ${++actions}` }),
     describe: async () => 'Click Save on the selected tab',
@@ -50,9 +52,12 @@ function setup(offered: Session = session) {
       views.push(structuredClone(view))
       for (const observe of observers) observe(view)
     },
-    async () => {
-      if (reviewActions instanceof Error) throw reviewActions
-      return reviewActions
+    {
+      reviewActions: async () => {
+        if (reviewActions instanceof Error) throw reviewActions
+        return reviewActions
+      },
+      replyLanguage: async () => replyLanguage,
     },
     () => browser,
   )
@@ -83,6 +88,9 @@ function setup(offered: Session = session) {
     actions: () => actions,
     setReviewActions: (value: boolean | Error) => {
       reviewActions = value
+    },
+    setReplyLanguage: (value: string) => {
+      replyLanguage = value
     },
   }
 }
@@ -686,6 +694,28 @@ test('a turn on Auto works at a level the session offers, its default when none 
   await controller.command({ ...send, autoIntelligence: 'low' })
   await settled(3)
   expect(sent[2].options).not.toHaveProperty('autoIntelligence')
+})
+
+test('each turn asks for replies in the language chosen when it is sent', async () => {
+  const { controller, until, setReplyLanguage } = setup()
+  const sent: Turn[] = []
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    sent.push(turn)
+    yield started(turn)
+    yield ended(turn)
+  })
+  const settled = (count: number) =>
+    until((view) => sent.length === count && view.task?.phase === 'completed')
+  await controller.initialize()
+  await controller.command(send)
+  await settled(1)
+  setReplyLanguage('French')
+  await controller.command(send)
+  await settled(2)
+  expect(sent.map(({ profile }) => profile)).toEqual([
+    { language: SYSTEM_RESPONSE_LANGUAGE },
+    { language: 'French' },
+  ])
 })
 
 test('stopping during review prevents execution and collects the canceled thread', async () => {

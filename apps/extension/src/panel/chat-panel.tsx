@@ -13,7 +13,7 @@ import { MessageQueue } from '@tinfoil/chat-ui/message-queue'
 import { RecordingWaveform } from '@tinfoil/chat-ui/recording-waveform'
 import { useDictation } from '@tinfoil/chat-ui/use-dictation'
 import { StepDetails, StepHeader } from '@tinfoil/chat-ui/WorkStep'
-import { TfAttachment, TfSetting } from '@tinfoilsh/tinfoil-icons'
+import { TfAttachment } from '@tinfoilsh/tinfoil-icons'
 import {
   TfChat2Animated,
   TfPlusAnimated,
@@ -54,6 +54,7 @@ import {
   useDraftImages,
   useFileDrop,
 } from './draft-images'
+import { MoreMenu } from './more-menu'
 
 const SUGGESTIONS = [
   'Summarize the current page',
@@ -329,15 +330,6 @@ export function ChatPanel({
           <button
             type="button"
             className={HEADER_BUTTON_CLASS_NAME}
-            aria-label="New chat"
-            title="New chat"
-            onClick={() => void command({ kind: 'new' })}
-          >
-            <TfPlusAnimated className="h-4 w-4" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className={HEADER_BUTTON_CLASS_NAME}
             aria-label="Chats"
             title="Chats"
             aria-haspopup="dialog"
@@ -348,16 +340,13 @@ export function ChatPanel({
           <button
             type="button"
             className={HEADER_BUTTON_CLASS_NAME}
-            aria-label="Settings"
-            title="Settings"
-            onClick={() => {
-              chrome.runtime
-                .openOptionsPage()
-                .catch((cause) => logError('Unable to open settings', cause))
-            }}
+            aria-label="New chat"
+            title="New chat"
+            onClick={() => void command({ kind: 'new' })}
           >
-            <TfSetting className="h-4 w-4" aria-hidden="true" />
+            <TfPlusAnimated className="h-4 w-4" aria-hidden="true" />
           </button>
+          <MoreMenu buttonClassName={HEADER_BUTTON_CLASS_NAME} />
         </div>
       </header>
 

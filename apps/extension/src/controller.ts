@@ -64,6 +64,14 @@ type CreateBrowser = (
   interrupted: (message: string) => void,
 ) => BrowserExecutor
 
+// The user's settings, read as a task needs them.
+export interface TaskSettings {
+  // Whether an action that changes a page waits for the user's approval.
+  reviewActions: () => Promise<boolean>
+  // The language replies are written in.
+  replyLanguage: () => Promise<string>
+}
+
 export class TaskController {
   private session?: Session
   private task?: Task
@@ -86,8 +94,7 @@ export class TaskController {
     private readonly owner: string,
     private readonly store: TaskStore,
     private readonly publish: (view: View) => void,
-    // Whether an action that changes a page waits for the user's approval.
-    private readonly reviewActions: () => Promise<boolean>,
+    private readonly settings: TaskSettings,
     private readonly createBrowser: CreateBrowser = (signal, interrupted) =>
       new BrowserDriver(signal, interrupted),
   ) {}
@@ -396,6 +403,7 @@ export class TaskController {
         effort: 'medium',
       } satisfies Task)
     const held = await this.store.images(this.owner, task.id)
+    const language = await this.settings.replyLanguage()
     this.checkGeneration(generation)
     task.lastPrompt = lastPrompt
     task.model = input.model
@@ -425,7 +433,7 @@ export class TaskController {
             },
           }
         : {}),
-      profile: {},
+      profile: { language },
       widgets: [],
       options: {
         model: input.model,
@@ -722,7 +730,7 @@ export class TaskController {
   // unreviewed because the answer could not be read.
   private async reviewRequired(): Promise<boolean> {
     try {
-      return await this.reviewActions()
+      return await this.settings.reviewActions()
     } catch (cause) {
       throw new BrowserError(
         'SETTINGS_UNAVAILABLE',
