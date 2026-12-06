@@ -36,6 +36,7 @@ import {
   type QuestionAnswering,
 } from './genui/questions-context'
 import type { ReasoningEffort } from './hooks/use-reasoning-effort'
+import type { SuggestedQuestion } from './hooks/use-suggested-questions'
 import { ImageGalleryProvider } from './image-gallery-context'
 import { MessageRendererHost } from './message-renderer-host'
 import { PrintableChat } from './PrintableChat'
@@ -128,6 +129,11 @@ type ChatMessagesProps = {
   activePromptPreset?: PromptPreset | null
   onOpenPromptLibrary?: () => void
   onSelectPromptPreset?: (presetId: string | null) => void
+  // Questions the welcome screen offers to send as the first message, while
+  // the composer holds no draft.
+  suggestedQuestions?: readonly SuggestedQuestion[]
+  onAskSuggestedQuestion?: (question: string) => void
+  hasDraft?: boolean
   // Shown above the welcome screen's composer, as an error from a send.
   composerNotice?: React.ReactNode
   quote?: string | null
@@ -353,6 +359,9 @@ export function ChatMessages({
   activePromptPreset,
   onOpenPromptLibrary,
   onSelectPromptPreset,
+  suggestedQuestions,
+  onAskSuggestedQuestion,
+  hasDraft,
   composerNotice,
   quote,
   onClearQuote,
@@ -547,6 +556,9 @@ export function ChatMessages({
         activePromptPreset={activePromptPreset}
         onOpenPromptLibrary={onOpenPromptLibrary}
         onSelectPromptPreset={onSelectPromptPreset}
+        suggestedQuestions={suggestedQuestions}
+        onAskSuggestedQuestion={readOnly ? undefined : onAskSuggestedQuestion}
+        hasDraft={hasDraft}
         composerNotice={composerNotice}
         quote={quote}
         onClearQuote={onClearQuote}
