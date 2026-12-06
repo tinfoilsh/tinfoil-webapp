@@ -542,10 +542,7 @@ describe('the prompt library', () => {
     })
 
     await waitFor(() =>
-      expect(result.current.favoritePresets.map((p) => p.id)).toEqual([
-        RESEARCH.id,
-        QUIET.id,
-      ]),
+      expect(result.current.favoritePresetIds).toEqual([RESEARCH.id, QUIET.id]),
     )
     expect(profileUpdates()).toEqual([
       { key: KEY, addFavoritePromptPresetIds: [RESEARCH.id] },
@@ -566,7 +563,9 @@ describe('the prompt library', () => {
     act(() => result.current.toggleFavorite(QUIET.id))
 
     await waitFor(() => expect(result.current.isFavorite(QUIET.id)).toBe(true))
-    expect(result.current.favoritePresets.map((p) => p.id)).toEqual([
+    expect(result.current.favoritePresetIds).toEqual([
+      'user:gone',
+      'builtin:gone',
       RESEARCH.id,
       QUIET.id,
     ])
