@@ -1,5 +1,6 @@
 import { cn } from '@/components/ui/utils'
 import { PiSquaresFour } from 'react-icons/pi'
+import { CONSTANTS } from '../constants'
 import type { SuggestedQuestion } from '../hooks/use-suggested-questions'
 
 const chipClassName =
@@ -53,7 +54,7 @@ export function SuggestedQuestions({
           className={chipClassName}
         >
           <PiSquaresFour className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Prompts</span>
+          <span>{CONSTANTS.PROMPT_LIBRARY_LABEL}</span>
         </button>
       )}
     </div>

@@ -2048,7 +2048,7 @@ ${encryptionKey.replace('key_', '')}
     },
     {
       id: 'prompts' as const,
-      label: 'Prompts',
+      label: CONSTANTS.PROMPT_LIBRARY_LABEL,
       icon: TfToolsAnimated,
     },
     ...(isSignedIn
@@ -3020,7 +3020,7 @@ ${encryptionKey.replace('key_', '')}
 
                   <div className="space-y-3">
                     <h3 className="font-aeonik text-sm font-medium text-content-secondary">
-                      Prompt Library
+                      {CONSTANTS.PROMPT_LIBRARY_LABEL}
                     </h3>
                     <button
                       type="button"
