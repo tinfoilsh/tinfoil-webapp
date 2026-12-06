@@ -45,8 +45,6 @@ import { validateCurrentPrimaryKey } from '@/services/keys/cloud-key-preflight'
 import {
   pushNotificationsAvailable,
   pushPermissionDenied,
-  pushPermissionGranted,
-  requestPushPermission,
   unregisterPushDevice,
 } from '@/services/notifications/push-notifications'
 import {
@@ -124,14 +122,7 @@ import {
 } from '@tinfoilsh/tinfoil-icons/animated'
 import { AnimatePresence, motion } from 'framer-motion'
 import Link from 'next/link'
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useReducer,
-  useRef,
-  useState,
-} from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { BsQrCode } from 'react-icons/bs'
 import { PiSpinner } from 'react-icons/pi'
 import QRCode from 'react-qr-code'
@@ -146,6 +137,7 @@ import {
 } from './cloud-sync-health-card'
 import { ConfirmedDeleteButton } from './confirmed-delete-button'
 import { CONSTANTS } from './constants'
+import { useAlwaysNotify } from './hooks/use-always-notify'
 import { normalizeChatFont, type ChatFont } from './hooks/use-chat-font'
 import {
   CHAT_TEXT_SIZES,
@@ -939,26 +931,7 @@ export function SettingsModal({
   )
 
   const alwaysNotifyOffered = useSessionFeature(ALWAYS_NOTIFY_FEATURE)
-  const [alwaysNotify, setAlwaysNotify] = useProfileSetting(
-    'alwaysNotifyEnabled',
-    false,
-  )
-  // The browser's permission is read as settings render, and changes
-  // without a render, so answering the prompt renders them again.
-  const [, permissionAnswered] = useReducer((answers: number) => answers + 1, 0)
-  // Turning it on asks this browser for permission, which only a click can.
-  const handleAlwaysNotifyChange = (enabled: boolean) => {
-    if (enabled && !pushPermissionGranted())
-      void requestPushPermission()
-        .then(permissionAnswered)
-        .catch((error) =>
-          logError('Failed to ask for notification permission', error, {
-            component: 'SettingsModal',
-            action: 'handleAlwaysNotifyChange',
-          }),
-        )
-    setAlwaysNotify(enabled)
-  }
+  const [alwaysNotify, handleAlwaysNotifyChange] = useAlwaysNotify()
 
   const [pixelateSidebarChatTitles, setPixelateSidebarChatTitles] =
     useProfileSetting('pixelateSidebarChatTitlesEnabled', false)
