@@ -120,7 +120,14 @@ import {
 } from '@tinfoilsh/tinfoil-icons/animated'
 import { AnimatePresence, motion } from 'framer-motion'
 import Link from 'next/link'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useReducer,
+  useRef,
+  useState,
+} from 'react'
 import { BsQrCode } from 'react-icons/bs'
 import { PiSpinner } from 'react-icons/pi'
 import QRCode from 'react-qr-code'
@@ -931,14 +938,14 @@ export function SettingsModal({
     'alwaysNotifyEnabled',
     false,
   )
-  // Kept in state: the browser's permission changes without a render.
-  const [notificationsBlocked, setNotificationsBlocked] =
-    useState(pushPermissionDenied)
+  // The browser's permission is read as settings render, and changes
+  // without a render, so answering the prompt renders them again.
+  const [, permissionAnswered] = useReducer((answers: number) => answers + 1, 0)
   // Turning it on asks this browser for permission, which only a click can.
   const handleAlwaysNotifyChange = (enabled: boolean) => {
     if (enabled && !pushPermissionGranted())
       void requestPushPermission()
-        .then(() => setNotificationsBlocked(pushPermissionDenied()))
+        .then(permissionAnswered)
         .catch((error) =>
           logError('Failed to ask for notification permission', error, {
             component: 'SettingsModal',
@@ -2649,7 +2656,7 @@ ${encryptionKey.replace('key_', '')}
                               without being asked each time, on each of your
                               devices that allows notifications.
                             </div>
-                            {alwaysNotify && notificationsBlocked && (
+                            {alwaysNotify && pushPermissionDenied() && (
                               <div className="mt-1 font-aeonik-fono text-xs text-highlight">
                                 This browser blocks notifications from Tinfoil.
                               </div>

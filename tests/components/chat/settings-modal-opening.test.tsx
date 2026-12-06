@@ -274,13 +274,13 @@ describe('settings opening', () => {
     expect(getView().profile.alwaysNotifyEnabled).toBe(true)
   })
 
-  it('says so as soon as this browser refuses permission for always being notified', async () => {
+  it('says whether this browser blocks notifications as it answers and as settings open again', async () => {
     const browser = installPushBrowser()
     const answered = held<NotificationPermission>()
     browser.requestPermission.mockReturnValue(answered.promise)
     signIn({ cloud: true })
     answerProfileUpdates()
-    render(<Harness initialTab="chat" isSignedIn />)
+    const { rerender } = render(<Harness initialTab="chat" isSignedIn />)
     const alwaysNotify = screen.getByRole('checkbox', {
       name: 'Always notify me',
     })
@@ -293,8 +293,13 @@ describe('settings opening', () => {
 
     browser.state.permission = 'denied'
     await act(async () => answered.resolve('denied'))
-
     expect(await screen.findByText(blocked)).toBeInTheDocument()
+
+    // The user allows notifications in the browser's settings meanwhile.
+    browser.state.permission = 'granted'
+    rerender(<Harness initialTab="chat" isSignedIn isOpen={false} />)
+    rerender(<Harness initialTab="chat" isSignedIn />)
+    expect(screen.queryByText(blocked)).toBeNull()
   })
 
   it('keeps the text size chosen in settings on this device, out of the profile', async () => {
