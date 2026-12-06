@@ -8,6 +8,7 @@ import { useRateLimit } from '@/hooks/use-rate-limit'
 import { useSafeguardsReset } from '@/hooks/use-safeguards'
 import { useSubscriptionStatus } from '@/hooks/use-subscription-status'
 import { toast } from '@/hooks/use-toast'
+import { useWorkspaceChoice } from '@/hooks/use-workspace-choice'
 import { logError } from '@/utils/error-handling'
 import { useAuth, useUser } from '@clerk/react'
 import {
@@ -62,6 +63,7 @@ import { useRouter } from 'next/router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { SubscribePromptModal } from '../modals/subscribe-prompt-modal'
+import { WorkspaceChoiceModal } from '../modals/workspace-choice-modal'
 import { UrlHashMessageHandler } from '../url-hash-message-handler'
 import { UrlHashSettingsHandler } from '../url-hash-settings-handler'
 import { ArtifactSidebar } from './artifact-sidebar'
@@ -462,12 +464,21 @@ export function ChatInterface({
   const [quote, setQuote] = useState<string | null>(null)
   // A reload loses the message being written: its text, quote and files.
   useReloadHold(!!input.trim() || !!quote || processedDocuments.length > 0)
+  const workspaceChoice = useWorkspaceChoice(
+    isSignedIn && !suppressIntroModals ? user?.id : undefined,
+  )
   // Onboarding is shown to signed-in users once their profile has loaded,
   // unless the account completed it on any device. A refused key keeps the
   // profile from loading, so the account and this device decide then.
+  // Onboarding, and the passkey prompts after it, wait for the choice of
+  // workspace, which may load the page into another.
   const { showOnboarding, isOnboardingReady, dismissOnboarding } =
     useOnboarding({
-      isAuthLoaded: isAuthLoaded && !!session && (profileReady || keyLocked),
+      isAuthLoaded:
+        isAuthLoaded &&
+        !!session &&
+        (profileReady || keyLocked) &&
+        !workspaceChoice.isPending,
       isSignedIn,
       userId: user?.id,
       hasCompletedOnboarding:
@@ -3211,6 +3222,13 @@ export function ChatInterface({
           />
         )}
       </AnimatePresence>
+
+      <WorkspaceChoiceModal
+        isOpen={workspaceChoice.isAsking}
+        workspaces={workspaceChoice.offered}
+        onChoose={workspaceChoice.choose}
+        onDismiss={workspaceChoice.dismiss}
+      />
 
       <SubscribePromptModal
         isOpen={isSubscribePromptOpen}

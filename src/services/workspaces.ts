@@ -113,6 +113,33 @@ export function selectedWorkspace(userId: string): OrgWorkspace | null {
   )
 }
 
+// Whether a user chose a workspace on this device, the personal one included.
+export function hasChosenWorkspace(userId: string): boolean {
+  return readSelection(localStorage, WORKSPACE_LAST_USED, userId) !== undefined
+}
+
+function recordSelection(userId: string, workspace: OrgWorkspace | null) {
+  const selection = JSON.stringify({ userId, workspace })
+  localStorage.setItem(WORKSPACE_LAST_USED, selection)
+  sessionStorage.setItem(WORKSPACE_SELECTED, selection)
+}
+
+// Records the workspace this page serves as the one the user chose, which
+// the tabs the user opens next open in too.
+export function keepChosenWorkspace(
+  userId: string,
+  workspace: OrgWorkspace | null,
+) {
+  try {
+    recordSelection(userId, workspace)
+  } catch (error) {
+    logError('Failed to record the chosen workspace', error, {
+      component: 'workspaces',
+      action: 'keepChosenWorkspace',
+    })
+  }
+}
+
 // Keeps this tab in the workspace it opened, whichever another tab opens
 // next.
 export function keepWorkspaceInTab(
@@ -136,10 +163,8 @@ export function switchWorkspace(
   userId: string,
   workspace: OrgWorkspace | null,
 ) {
-  const selection = JSON.stringify({ userId, workspace })
   try {
-    localStorage.setItem(WORKSPACE_LAST_USED, selection)
-    sessionStorage.setItem(WORKSPACE_SELECTED, selection)
+    recordSelection(userId, workspace)
   } catch (error) {
     logError('Failed to switch workspaces', error, {
       component: 'workspaces',
