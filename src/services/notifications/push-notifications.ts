@@ -108,16 +108,17 @@ interface ReplyNotificationRequest {
   // The in-app path of the reply's chat, which its notification opens.
   path: string
   // Asks the chat service to notify the account under a tag once the reply's
-  // run ends, and says whether it will.
-  notify(tag: string): Promise<boolean>
+  // run ends, on the device the FCM token names alone, and says whether it
+  // will.
+  notify(tag: string, device: string): Promise<boolean>
 }
 
 /**
  * Has this browser notified when a reply is ready: asks for notification
  * permission, mints an FCM registration token bound to our push service
  * worker, registers it with the controlplane under the signed-in user, and
- * asks the chat service to notify under a tag that only this browser can
- * tell the chat of. Must be called from the click itself.
+ * asks the chat service to notify this browser alone under a tag that only
+ * this browser can tell the chat of. Must be called from the click itself.
  *
  * Nothing is registered or asked, and nothing is reported as set up, once
  * the account's session has ended.
@@ -158,7 +159,7 @@ export async function notifyWhenReplyReady({
     tag = crypto.randomUUID()
     await rememberReplyTag(tag, path)
     session.throwIfAborted()
-    const pending = await notify(tag)
+    const pending = await notify(tag, token)
     session.throwIfAborted()
     if (pending) return 'confirmed'
     await forgetReplyTag(tag)

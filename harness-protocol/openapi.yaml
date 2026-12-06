@@ -61,9 +61,10 @@ info:
       written, reads one without a version as an older client kept it, and
       refuses any other with RECORD_UNSUPPORTED. It knows versions 1 and 2;
       version 2 adds compaction markers to chats and is otherwise version 1.
-      A version 2 profile row may also hold readAloudSpeed and accent, which a
-      harness that does not name them keeps, as it keeps any profile member it
-      does not name; the next version names them. A version 2 chat's reply may also hold
+      A version 2 profile row may also hold readAloudSpeed, accent and
+      alwaysNotifyEnabled, which a harness that does not name them keeps, as
+      it keeps any profile member it does not name; the next version names
+      them. A version 2 chat's reply may also hold
       research, which a harness that does not name it leaves out when it
       writes the chat back, reading the reply with its steps; the next
       version names it. A version 2 chat's attachment may also hold
@@ -297,7 +298,7 @@ paths:
     post:
       operationId: notify
       summary: Ask to be notified when a run ends
-      description: Has the control plane notify the caller once the run ends, with a push to each browser they registered with it. The harness tells the control plane only who the caller is, the tag, and whether the run completed or failed, which is whether it ended with RUN_FINISHED or RUN_ERROR; nothing else of the run or its chat leaves the enclave for the notification, and the client keeps which chat a tag stands for on its own device. Only a signed-in caller may ask. A run asked about again is notified under the latest tag alone. A turn still queued may be asked about by its queueId; it is notified once its run ends, and as failed when it cannot start. A run that is stopped, a turn removed from the queue, and a run whose chat is deleted before it ends notify nobody. A notification is sent at most once, so one the control plane could not be told of is lost. A run that is ending is refused with RUN_IN_FLIGHT, and one that has ended with RUN_NOT_FOUND, as cancel refuses them; its client needs no notification.
+      description: Has the control plane notify the caller once the run ends, with a push to the device the request names, or to each device they registered with it when it names none. The harness tells the control plane only who the caller is, the tag, the device, and whether the run completed or failed, which is whether it ended with RUN_FINISHED or RUN_ERROR; nothing else of the run or its chat leaves the enclave for the notification, and the client keeps which chat a tag stands for on its own device. Only a signed-in caller may ask. A run asked about again is notified under the latest tag alone, on the device the latest request names. A turn still queued may be asked about by its queueId; it is notified once its run ends, and as failed when it cannot start. A run that is stopped, a turn removed from the queue, and a run whose chat is deleted before it ends notify nobody. A notification is sent at most once, so one the control plane could not be told of is lost. A run that is ending is refused with RUN_IN_FLIGHT, and one that has ended with RUN_NOT_FOUND, as cancel refuses them; its client needs no notification.
       tags: [runs]
       parameters: [{$ref: "#/components/parameters/HarnessInstance"}]
       requestBody:
@@ -828,6 +829,7 @@ paths:
                     pixelateSidebarChatTitlesEnabled: {type: boolean}
                     browserTabChatTitleEnabled: {type: boolean}
                     enterToNewlineEnabled: {type: boolean}
+                    alwaysNotifyEnabled: {type: boolean}
                     readAloudSpeed: {type: number, minimum: 0.5, maximum: 2}
                     hasSeenOnboarding: {type: boolean}
                     hasSeenWebSearchIntro: {type: boolean}
@@ -2233,6 +2235,7 @@ components:
         threadId: {$ref: "#/components/schemas/Identifier"}
         runId: {type: string, description: "The run, or the queueId of a turn still queued."}
         tag: {type: string, pattern: "^[A-Za-z0-9_-]{16,64}$", description: "An opaque value the client chose, which the notification carries. The client keeps which chat it stands for on its own device."}
+        device: {type: string, pattern: "^[!-~]+$", maxLength: 2048, description: "The push token the device that asks registered with the control plane, which alone is notified. Without it, every device the caller registered is."}
 
     HarnessEvent:
       description: One event of a run.
@@ -3144,6 +3147,7 @@ components:
         pixelateSidebarChatTitlesEnabled: {type: boolean}
         browserTabChatTitleEnabled: {type: boolean}
         enterToNewlineEnabled: {type: boolean}
+        alwaysNotifyEnabled: {type: boolean, description: "Whether a client asks to be notified of every reply still running after a short wait, instead of offering to each time. A client asks only on a device that may show notifications."}
         readAloudSpeed: {type: number, minimum: 0.5, maximum: 2, description: "How fast replies are read aloud, as the speed a speech request sends."}
         hasSeenOnboarding: {type: boolean}
         hasSeenWebSearchIntro: {type: boolean}
@@ -3189,6 +3193,7 @@ components:
         pixelateSidebarChatTitlesEnabled: {type: boolean}
         browserTabChatTitleEnabled: {type: boolean}
         enterToNewlineEnabled: {type: boolean}
+        alwaysNotifyEnabled: {type: boolean, description: "Whether a client asks to be notified of every reply still running after a short wait, instead of offering to each time. A client asks only on a device that may show notifications."}
         readAloudSpeed: {type: number, minimum: 0.5, maximum: 2, description: "How fast replies are read aloud, as the speed a speech request sends."}
         hasSeenOnboarding: {type: boolean}
         hasSeenWebSearchIntro: {type: boolean}

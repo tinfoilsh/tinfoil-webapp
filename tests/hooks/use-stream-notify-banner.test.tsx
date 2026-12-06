@@ -373,7 +373,7 @@ describe('accepting the offer', () => {
       const [{ tag }] = notifyRequests()
       expect(tag).toMatch(TAG_PATTERN)
       expect(notifyRequests()).toStrictEqual([
-        { key: KEY, threadId, runId: run.runId, tag },
+        { key: KEY, threadId, runId: run.runId, tag, device: FCM_TOKEN },
       ])
       expect(await storedReplyTags()).toEqual([
         {

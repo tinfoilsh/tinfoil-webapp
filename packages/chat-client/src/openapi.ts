@@ -176,7 +176,7 @@ export interface paths {
     put?: never
     /**
      * Ask to be notified when a run ends
-     * @description Has the control plane notify the caller once the run ends, with a push to each browser they registered with it. The harness tells the control plane only who the caller is, the tag, and whether the run completed or failed, which is whether it ended with RUN_FINISHED or RUN_ERROR; nothing else of the run or its chat leaves the enclave for the notification, and the client keeps which chat a tag stands for on its own device. Only a signed-in caller may ask. A run asked about again is notified under the latest tag alone. A turn still queued may be asked about by its queueId; it is notified once its run ends, and as failed when it cannot start. A run that is stopped, a turn removed from the queue, and a run whose chat is deleted before it ends notify nobody. A notification is sent at most once, so one the control plane could not be told of is lost. A run that is ending is refused with RUN_IN_FLIGHT, and one that has ended with RUN_NOT_FOUND, as cancel refuses them; its client needs no notification.
+     * @description Has the control plane notify the caller once the run ends, with a push to the device the request names, or to each device they registered with it when it names none. The harness tells the control plane only who the caller is, the tag, the device, and whether the run completed or failed, which is whether it ended with RUN_FINISHED or RUN_ERROR; nothing else of the run or its chat leaves the enclave for the notification, and the client keeps which chat a tag stands for on its own device. Only a signed-in caller may ask. A run asked about again is notified under the latest tag alone, on the device the latest request names. A turn still queued may be asked about by its queueId; it is notified once its run ends, and as failed when it cannot start. A run that is stopped, a turn removed from the queue, and a run whose chat is deleted before it ends notify nobody. A notification is sent at most once, so one the control plane could not be told of is lost. A run that is ending is refused with RUN_IN_FLIGHT, and one that has ended with RUN_NOT_FOUND, as cancel refuses them; its client needs no notification.
      */
     post: operations['notify']
     delete?: never
@@ -1618,6 +1618,8 @@ export interface components {
       runId: string
       /** @description An opaque value the client chose, which the notification carries. The client keeps which chat it stands for on its own device. */
       tag: string
+      /** @description The push token the device that asks registered with the control plane, which alone is notified. Without it, every device the caller registered is. */
+      device?: string
     }
     /** @description One event of a run. */
     HarnessEvent:
@@ -2428,6 +2430,8 @@ export interface components {
       pixelateSidebarChatTitlesEnabled?: boolean
       browserTabChatTitleEnabled?: boolean
       enterToNewlineEnabled?: boolean
+      /** @description Whether a client asks to be notified of every reply still running after a short wait, instead of offering to each time. A client asks only on a device that may show notifications. */
+      alwaysNotifyEnabled?: boolean
       /** @description How fast replies are read aloud, as the speed a speech request sends. */
       readAloudSpeed?: number
       hasSeenOnboarding?: boolean
@@ -2475,6 +2479,8 @@ export interface components {
       pixelateSidebarChatTitlesEnabled?: boolean
       browserTabChatTitleEnabled?: boolean
       enterToNewlineEnabled?: boolean
+      /** @description Whether a client asks to be notified of every reply still running after a short wait, instead of offering to each time. A client asks only on a device that may show notifications. */
+      alwaysNotifyEnabled?: boolean
       /** @description How fast replies are read aloud, as the speed a speech request sends. */
       readAloudSpeed?: number
       hasSeenOnboarding?: boolean
@@ -3565,6 +3571,7 @@ export interface operations {
             pixelateSidebarChatTitlesEnabled?: boolean
             browserTabChatTitleEnabled?: boolean
             enterToNewlineEnabled?: boolean
+            alwaysNotifyEnabled?: boolean
             readAloudSpeed?: number
             hasSeenOnboarding?: boolean
             hasSeenWebSearchIntro?: boolean

@@ -21,10 +21,15 @@ interface UseStreamNotifyBannerArgs {
   /** The run streaming the open chat's reply, while one is. */
   run: { threadId: string; runId: string } | null
   /**
-   * Asks the chat service to notify the account once a run ends, and says
-   * whether it will.
+   * Asks the chat service to notify the account, on the device the push
+   * token names, once a run ends, and says whether it will.
    */
-  notify: (threadId: string, runId: string, tag: string) => Promise<boolean>
+  notify: (
+    threadId: string,
+    runId: string,
+    tag: string,
+    device: string,
+  ) => Promise<boolean>
 }
 
 interface UseStreamNotifyBannerReturn {
@@ -98,7 +103,7 @@ export function useStreamNotifyBanner({
       userId,
       session: api.lifetime.signal,
       path: getChatPath(threadId, { projectId: chat.projectId }),
-      notify: (tag) => notify(threadId, runId, tag),
+      notify: (tag, device) => notify(threadId, runId, tag, device),
     })
     answerRun(runKey, 'enabling')
     // A run that is ending needs no notification: its reply is about to show.
