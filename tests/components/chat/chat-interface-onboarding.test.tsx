@@ -322,8 +322,13 @@ describe('choosing a workspace', () => {
         ),
     ],
     [
-      'closing the question',
-      (page: HTMLElement) => fireEvent.keyDown(page, { key: 'Escape' }),
+      'continuing in the current workspace',
+      (page: HTMLElement) =>
+        fireEvent.click(
+          within(page).getByRole('button', {
+            name: 'Continue in current workspace',
+          }),
+        ),
     ],
   ])(
     'asks before onboarding and keeps the open workspace on %s',
@@ -356,6 +361,9 @@ describe('choosing a workspace', () => {
       ).not.toBeInTheDocument()
       expect(onboarding()).not.toBeInTheDocument()
 
+      fireEvent.keyDown(page, { key: 'Escape' })
+      expect(question()).toBe(page)
+      expect(localStorage.getItem(WORKSPACE_LAST_USED)).toBeNull()
       expect(
         screen.queryByRole('textbox', { name: 'Message' }),
       ).not.toBeInTheDocument()
@@ -403,6 +411,21 @@ describe('choosing a workspace', () => {
     render(view())
     await waitFor(() => expect(question() ?? onboarding()).not.toBeNull())
     expect(question() !== null).toBe(asked)
+  })
+
+  it('offers a workspace on returning home from a new chat that skipped the choice', async () => {
+    listSeats([{ ...ACME, active: true }])
+    signIn({ profile: {} })
+    const { rerender } = render(
+      <ProjectProvider>
+        <ChatInterface suppressIntroModals />
+      </ProjectProvider>,
+    )
+    await screen.findByRole('textbox', { name: 'Message' })
+    expect(question()).not.toBeInTheDocument()
+
+    rerender(view())
+    await screen.findByRole('main', { name: 'Choose a workspace' })
   })
 
   it('loads the page into the organization workspace chosen, before any first-run prompt', async () => {

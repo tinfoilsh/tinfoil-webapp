@@ -289,6 +289,8 @@ export function ChatInterface({
   })
   // A selected chat owns its URL change until the router finishes.
   const selectionNavigation = useRef<symbol | null>(null)
+  const [workspaceChoiceSkippedForChat, setWorkspaceChoiceSkippedForChat] =
+    useState<string>()
   useEffect(() => {
     if (
       selectionNavigation.current ||
@@ -304,10 +306,12 @@ export function ChatInterface({
       isLocalOnly: currentChat.isLocalOnly,
       projectId: currentChat.projectId,
     })
-    if (window.location.pathname !== path)
+    if (window.location.pathname !== path) {
+      if (suppressIntroModals) setWorkspaceChoiceSkippedForChat(currentChat.id)
       void router
         .replace(path, undefined, { shallow: true })
         .catch(thread.report)
+    }
   }, [
     isChatHydrating,
     thread.loadFailed,
@@ -317,6 +321,7 @@ export function ChatInterface({
     currentChat.pendingSave,
     currentChat.projectId,
     initialChatId,
+    suppressIntroModals,
     router,
     thread.report,
   ])
@@ -470,9 +475,10 @@ export function ChatInterface({
   useReloadHold(hasDraft)
   // A chat opened through /newchat keeps its workspace when its first
   // message gives it a permanent URL.
-  const [skipInitialWorkspaceChoice] = useState(suppressIntroModals)
   const workspaceChoice = useWorkspaceChoice(
-    isSignedIn && !suppressIntroModals && !skipInitialWorkspaceChoice
+    isSignedIn &&
+      !suppressIntroModals &&
+      !(initialChatId && initialChatId === workspaceChoiceSkippedForChat)
       ? user?.id
       : undefined,
   )

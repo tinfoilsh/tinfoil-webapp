@@ -25,9 +25,6 @@ export function WorkspaceChoiceScreen({
     <main
       aria-labelledby="workspace-heading"
       className="app-shell flex flex-col items-center overflow-y-auto bg-surface-chat-background px-6 py-16 font-aeonik"
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') onDismiss()
-      }}
     >
       <Head>
         <title>Choose a workspace · Tinfoil Chat</title>
