@@ -790,7 +790,7 @@ export interface paths {
     put?: never
     /**
      * List artifacts
-     * @description Lists a page of the artifacts the replies in the account's stored chats drew, or with projectId in that project's chats: each render_artifact_preview call whose arguments a client draws, in a message the chat shows, at most the newest 200 of a chat. They come newest first, by when their reply was written. Each write of a chat keeps its artifacts in step, so a chat deleted, moved or changed takes its artifacts with it. A chat stored before its artifacts were kept apart is read the first time a listing finds it, a few at a time: while indexing is true, more remain, and a client lists again from the first page to show them. The list holds no artifact's source, which /v1/artifacts/get returns. Device chats are not listed.
+     * @description Lists a page of the account's artifacts, or with projectId those with a version drawn in that project's chats, the last changed first. Each is listed as its latest version: the reply, chat and time of the render_artifact_preview call that last drew it. Chats keep the versions their replies drew, at most the newest 200 of a chat, so a chat deleted takes its versions with it, and an artifact with them all is gone. A chat stored before its artifacts were kept apart is read the first time a listing finds it, a few at a time: while indexing is true, more remain, and a client lists again from the first page to show them. The list holds no artifact's source, which /v1/artifacts/get returns. Device chats are not listed.
      */
     post: operations['artifactsList']
     delete?: never
@@ -810,9 +810,29 @@ export interface paths {
     put?: never
     /**
      * Open an artifact
-     * @description Returns an artifact of a stored chat, named by its reply and call, with the arguments the reply drew it with, which a client draws as it draws the call in the chat.
+     * @description Returns an artifact's latest version, named by artifactId, or the version a reply of a stored chat drew, named by its chat, reply and call, with the arguments it was drawn with, which a client draws as it draws the call in the chat. Name either artifactId alone, or threadId, messageId and toolCallId.
      */
     post: operations['artifactGet']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/artifacts/thread': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Follow a chat's artifacts
+     * @description Returns the versions a stored chat's replies drew: each by its reply and call, with the artifact it is a version of, and that artifact's latest version when another version is, in this chat or another. A client shows such a call as the artifact's latest version, and opens it with /v1/artifacts/get by artifactId. A call this list does not name is shown as drawn. The result of a render_artifact_preview call a stored chat's reply draws names its artifact as {"artifactId": "..."}.
+     */
+    post: operations['artifactsThread']
     delete?: never
     options?: never
     head?: never
@@ -1298,7 +1318,7 @@ export interface components {
       profileDefaults: components['schemas']['Profile']
       composer: components['schemas']['Composer']
       presets: components['schemas']['Preset'][]
-      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. */
+      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. */
       features: {
         [key: string]: boolean
       }
@@ -2524,8 +2544,11 @@ export interface components {
       createdAt?: components['schemas']['Timestamp']
       updatedAt?: components['schemas']['Timestamp']
     }
-    /** @description An artifact a reply in a stored chat drew, without its source. */
+    /** @description A version of an artifact, which a reply in a stored chat drew, without its source. */
     Artifact: {
+      /** @description The artifact this is a version of, which every version of it names. */
+      artifactId: string
+      /** @description The chat the version is in. */
       threadId: string
       threadTitle: string
       /** @description The project the chat is in. */
@@ -3905,14 +3928,16 @@ export interface operations {
         'application/json': {
           /** @description The account's content key, base64. */
           key: string
-          threadId: components['schemas']['Identifier']
-          messageId: components['schemas']['Identifier']
-          toolCallId: string
+          /** @description The artifact whose latest version is returned. */
+          artifactId?: string
+          threadId?: components['schemas']['Identifier']
+          messageId?: components['schemas']['Identifier']
+          toolCallId?: string
         }
       }
     }
     responses: {
-      /** @description The artifact and its arguments. */
+      /** @description The version and its arguments. */
       200: {
         headers: {
           [name: string]: unknown
@@ -3922,6 +3947,46 @@ export interface operations {
             artifact: components['schemas']['Artifact']
             /** @description The call's arguments as JSON, as the chat's timeline holds them. */
             arguments: string
+          }
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  artifactsThread: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description The account's content key, base64. */
+          key: string
+          threadId: components['schemas']['Identifier']
+        }
+      }
+    }
+    responses: {
+      /** @description The chat's versions. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': {
+            artifacts: {
+              /** @description The reply that drew this version. */
+              messageId: string
+              /** @description The call that drew it, as the reply's timeline names it. */
+              toolCallId: string
+              /** @description The artifact it is a version of. */
+              artifactId: string
+              /** @description The artifact's latest version, when it is not this one. */
+              latest?: components['schemas']['Artifact']
+            }[]
           }
         }
       }

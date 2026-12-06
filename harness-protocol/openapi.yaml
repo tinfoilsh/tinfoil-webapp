@@ -125,7 +125,11 @@ tags:
   - name: projects
     description: Projects and their documents.
   - name: artifacts
-    description: The artifacts the chats' replies drew.
+    description: >-
+      The artifacts the chats' replies drew. An artifact lives apart from the
+      chats: each render_artifact_preview call a stored chat's reply draws is
+      a version of one, a new one unless its arguments name an artifactId, and
+      an artifact shows its latest version wherever it was drawn.
   - name: keys
     description: The account's content key and its passkey bundles, as the control plane keeps them.
   - name: attachments
@@ -1105,17 +1109,17 @@ paths:
       summary: List artifacts
       tags: [artifacts]
       description: >-
-        Lists a page of the artifacts the replies in the account's stored
-        chats drew, or with projectId in that project's chats: each
-        render_artifact_preview call whose arguments a client draws, in a
-        message the chat shows, at most the newest 200 of a chat. They come
-        newest first, by when their reply was written. Each write of a chat
-        keeps its artifacts in step, so a chat deleted, moved or changed takes
-        its artifacts with it. A chat stored before its artifacts were kept
-        apart is read the first time a listing finds it, a few at a time:
-        while indexing is true, more remain, and a client lists again from
-        the first page to show them. The list holds no artifact's source,
-        which /v1/artifacts/get returns. Device chats are not listed.
+        Lists a page of the account's artifacts, or with projectId those with
+        a version drawn in that project's chats, the last changed first. Each
+        is listed as its latest version: the reply, chat and time of the
+        render_artifact_preview call that last drew it. Chats keep the
+        versions their replies drew, at most the newest 200 of a chat, so a
+        chat deleted takes its versions with it, and an artifact with them all
+        is gone. A chat stored before its artifacts were kept apart is read
+        the first time a listing finds it, a few at a time: while indexing is
+        true, more remain, and a client lists again from the first page to
+        show them. The list holds no artifact's source, which
+        /v1/artifacts/get returns. Device chats are not listed.
       requestBody:
         required: true
         content:
@@ -1147,24 +1151,27 @@ paths:
       summary: Open an artifact
       tags: [artifacts]
       description: >-
-        Returns an artifact of a stored chat, named by its reply and call, with
-        the arguments the reply drew it with, which a client draws as it draws
-        the call in the chat.
+        Returns an artifact's latest version, named by artifactId, or the
+        version a reply of a stored chat drew, named by its chat, reply and
+        call, with the arguments it was drawn with, which a client draws as
+        it draws the call in the chat. Name either artifactId alone, or
+        threadId, messageId and toolCallId.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [key, threadId, messageId, toolCallId]
+              required: [key]
               properties:
                 key: {type: string, description: "The account's content key, base64."}
+                artifactId: {type: string, description: "The artifact whose latest version is returned."}
                 threadId: {$ref: "#/components/schemas/Identifier"}
                 messageId: {$ref: "#/components/schemas/Identifier"}
                 toolCallId: {type: string}
       responses:
         "200":
-          description: The artifact and its arguments.
+          description: The version and its arguments.
           content:
             application/json:
               schema:
@@ -1173,6 +1180,51 @@ paths:
                 properties:
                   artifact: {$ref: "#/components/schemas/Artifact"}
                   arguments: {type: string, description: "The call's arguments as JSON, as the chat's timeline holds them."}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/artifacts/thread:
+    post:
+      operationId: artifactsThread
+      summary: Follow a chat's artifacts
+      tags: [artifacts]
+      description: >-
+        Returns the versions a stored chat's replies drew: each by its reply
+        and call, with the artifact it is a version of, and that artifact's
+        latest version when another version is, in this chat or another. A
+        client shows such a call as the artifact's latest version, and opens
+        it with /v1/artifacts/get by artifactId. A call this list does not
+        name is shown as drawn. The result of a render_artifact_preview call
+        a stored chat's reply draws names its artifact as
+        {"artifactId": "..."}.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, threadId]
+              properties:
+                key: {type: string, description: "The account's content key, base64."}
+                threadId: {$ref: "#/components/schemas/Identifier"}
+      responses:
+        "200":
+          description: The chat's versions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [artifacts]
+                properties:
+                  artifacts:
+                    type: array
+                    items:
+                      type: object
+                      required: [messageId, toolCallId, artifactId]
+                      properties:
+                        messageId: {type: string, description: "The reply that drew this version."}
+                        toolCallId: {type: string, description: "The call that drew it, as the reply's timeline names it."}
+                        artifactId: {type: string, description: "The artifact it is a version of."}
+                        latest: {$ref: "#/components/schemas/Artifact", description: "The artifact's latest version, when it is not this one."}
         default: {$ref: "#/components/responses/Error"}
 
   /v1/keys/current:
@@ -1886,7 +1938,7 @@ components:
         composer: {$ref: "#/components/schemas/Composer"}
         presets: {type: array, items: {$ref: "#/components/schemas/Preset"}}
         features:
-          description: Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names.
+          description: Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names.
           type: object
           additionalProperties: {type: boolean}
 
@@ -3222,11 +3274,12 @@ components:
         updatedAt: {$ref: "#/components/schemas/Timestamp"}
 
     Artifact:
-      description: An artifact a reply in a stored chat drew, without its source.
+      description: A version of an artifact, which a reply in a stored chat drew, without its source.
       type: object
-      required: [threadId, threadTitle, projectId, messageId, toolCallId, title, sourceType, createdAt]
+      required: [artifactId, threadId, threadTitle, projectId, messageId, toolCallId, title, sourceType, createdAt]
       properties:
-        threadId: {type: string}
+        artifactId: {type: string, description: "The artifact this is a version of, which every version of it names."}
+        threadId: {type: string, description: "The chat the version is in."}
         threadTitle: {type: string}
         projectId: {type: [string, "null"], description: "The project the chat is in."}
         messageId: {type: string, description: "The reply that drew it."}

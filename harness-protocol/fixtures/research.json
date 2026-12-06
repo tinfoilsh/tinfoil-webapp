@@ -48,9 +48,9 @@
             "webSearchEnabled": false,
             "pinned": false,
             "contextUsage": {
-              "usedTokens": 743,
+              "usedTokens": 840,
               "limitTokens": 6553,
-              "percentage": 11.338318327483595
+              "percentage": 12.818556386387915
             },
             "activeRun": {
               "runId": "00000000000000000000000000000002",
@@ -275,7 +275,9 @@
         "messageId": "msg_00000000000000000000000000000008",
         "toolCallId": "a1",
         "role": "tool",
-        "content": "[rendered for the user]"
+        "content": {
+          "artifactId": "0000000000000001"
+        }
       }
     },
     {
@@ -306,9 +308,9 @@
             "webSearchEnabled": false,
             "pinned": false,
             "contextUsage": {
-              "usedTokens": 743,
+              "usedTokens": 840,
               "limitTokens": 6553,
-              "percentage": 11.338318327483595
+              "percentage": 12.818556386387915
             },
             "activeRun": null,
             "messageCount": 2
@@ -462,7 +464,9 @@
             "id": "a1",
             "name": "render_artifact_preview",
             "progress": [],
-            "result": "[rendered for the user]",
+            "result": {
+              "artifactId": "0000000000000001"
+            },
             "toolCallId": "a1",
             "type": "tool_call"
           },
