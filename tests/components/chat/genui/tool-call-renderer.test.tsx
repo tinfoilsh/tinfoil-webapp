@@ -275,6 +275,11 @@ describe('GenUIToolCallRenderer', () => {
     render_recipe_card: { title: 'Soup' },
     render_message_compose: { variants: [{ label: 'Short', body: 'Hi' }] },
     render_sports_data: { kind: 'standings' },
+    render_weather: {
+      location: 'Oslo',
+      unit: 'celsius',
+      current: { temperature: -3, condition: 'Fog', icon: 'fog' },
+    },
     render_map: { locations: [{ name: 'Paris' }] },
     render_questions: {
       questions: [
@@ -309,6 +314,7 @@ describe('GenUIToolCallRenderer', () => {
     render_link_preview: 'Example',
     render_recipe_card: 'Soup',
     render_message_compose: 'Hi',
+    render_weather: 'Oslo',
     render_questions: 'Ready?',
   }
 

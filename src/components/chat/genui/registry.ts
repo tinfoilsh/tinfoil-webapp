@@ -11,6 +11,7 @@ import { widget as RecipeCard } from './widgets/RecipeCard'
 import { widget as SportsData } from './widgets/SportsData'
 import { widget as StatCards } from './widgets/StatCards'
 import { widget as Timeline } from './widgets/Timeline'
+import { widget as Weather } from './widgets/Weather'
 
 /**
  * Full widget list. Order affects nothing functionally but influences the
@@ -28,6 +29,7 @@ export const GENUI_WIDGETS: GenUIWidget[] = [
   RecipeCard,
   MessageCompose,
   SportsData,
+  Weather,
   Map,
   Questions,
 ]

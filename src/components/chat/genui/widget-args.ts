@@ -272,6 +272,122 @@ export interface RenderSportsDataArgs {
   }[]
 }
 
+export interface RenderWeatherArgs {
+  /**
+   * The place, e.g. "San Francisco, CA"
+   */
+  location: string
+  /**
+   * The unit of every temperature: the one the user asked for or used, otherwise the one customary where they are
+   */
+  unit: 'celsius' | 'fahrenheit'
+  current: {
+    temperature: number
+    /**
+     * e.g. "Partly cloudy"
+     */
+    condition: string
+    icon:
+      | 'clear'
+      | 'partly_cloudy'
+      | 'cloudy'
+      | 'rain'
+      | 'drizzle'
+      | 'thunderstorm'
+      | 'snow'
+      | 'sleet'
+      | 'fog'
+      | 'wind'
+    /**
+     * false at night, for a moon instead of a sun. Defaults to true.
+     */
+    isDay?: boolean
+    feelsLike?: number
+    /**
+     * Relative humidity in percent
+     */
+    humidity?: number
+    windSpeed?: number
+    /**
+     * e.g. "mph", "km/h"
+     */
+    windUnit?: string
+    /**
+     * Chance of rain or snow in percent
+     */
+    precipitationChance?: number
+  }
+  /**
+   * Today's high
+   */
+  high?: number
+  /**
+   * Today's low
+   */
+  low?: number
+  /**
+   * The next hours, in order, at most 12
+   *
+   * @maxItems 12
+   */
+  hourly?: {
+    /**
+     * e.g. "3 PM"
+     */
+    time: string
+    temperature: number
+    icon:
+      | 'clear'
+      | 'partly_cloudy'
+      | 'cloudy'
+      | 'rain'
+      | 'drizzle'
+      | 'thunderstorm'
+      | 'snow'
+      | 'sleet'
+      | 'fog'
+      | 'wind'
+    /**
+     * false at night. Defaults to true.
+     */
+    isDay?: boolean
+    precipitationChance?: number
+  }[]
+  /**
+   * The coming days, in order, at most 7
+   *
+   * @maxItems 7
+   */
+  daily?: {
+    /**
+     * e.g. "Mon"
+     */
+    day: string
+    high: number
+    low: number
+    icon:
+      | 'clear'
+      | 'partly_cloudy'
+      | 'cloudy'
+      | 'rain'
+      | 'drizzle'
+      | 'thunderstorm'
+      | 'snow'
+      | 'sleet'
+      | 'fog'
+      | 'wind'
+    precipitationChance?: number
+  }[]
+  /**
+   * When the source last updated the data, as it states it, e.g. "Updated 2:15 PM"
+   */
+  asOf?: string
+  /**
+   * The site the data came from, e.g. "weather.gov"
+   */
+  source?: string
+}
+
 export interface RenderMapArgs {
   title?: string
   /**
@@ -361,6 +477,7 @@ export interface WidgetArgs {
   render_recipe_card: RenderRecipeCardArgs
   render_message_compose: RenderMessageComposeArgs
   render_sports_data: RenderSportsDataArgs
+  render_weather: RenderWeatherArgs
   render_map: RenderMapArgs
   render_questions: RenderQuestionsArgs
 }
