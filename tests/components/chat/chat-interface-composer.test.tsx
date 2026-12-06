@@ -1299,9 +1299,9 @@ it('opens the prompt library from the new chat screen', async () => {
   signIn()
   render(view())
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Prompts' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Prompt library' }))
 
   expect(
-    await screen.findByRole('dialog', { name: 'Prompt Library' }),
+    await screen.findByRole('dialog', { name: 'Prompt library' }),
   ).toBeVisible()
 })

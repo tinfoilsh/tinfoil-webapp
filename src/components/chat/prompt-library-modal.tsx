@@ -347,7 +347,7 @@ export function PromptLibraryModal({
                     aria-hidden="true"
                   />
                   <DialogPrimitive.Title className="truncate text-base font-semibold text-content-primary md:text-lg">
-                    Prompt Library
+                    {CONSTANTS.PROMPT_LIBRARY_LABEL}
                   </DialogPrimitive.Title>
                 </div>
                 <button
