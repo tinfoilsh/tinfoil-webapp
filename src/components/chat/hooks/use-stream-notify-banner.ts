@@ -1,4 +1,9 @@
-import { useHarness, useProfileSetting } from '@/services/harness/provider'
+import { ALWAYS_NOTIFY_FEATURE } from '@/services/harness/protocol'
+import {
+  useHarness,
+  useProfileSetting,
+  useSessionFeature,
+} from '@/services/harness/provider'
 import {
   notifyWhenReplyReady,
   notifyWhenReplyReadyIfPermitted,
@@ -79,6 +84,9 @@ export function useStreamNotifyBanner({
   const answer = runKey ? answers.get(runKey) : undefined
   const offerable =
     !!userId && pushNotificationsAvailable() && !pushPermissionDenied()
+  // A harness that cannot keep the setting does not offer the switch that
+  // would turn it off, so the setting is followed only where it can.
+  const alwaysNotifyOffered = useSessionFeature(ALWAYS_NOTIFY_FEATURE)
   const [alwaysNotify] = useProfileSetting('alwaysNotifyEnabled', false)
 
   // A run's offer stays closed once it is, also when a setup the user
@@ -107,7 +115,11 @@ export function useStreamNotifyBanner({
     setWaited(key)
     // Permission is read as the run is set up: a prompt answered since this
     // rendered changes no state.
-    const automatic = offerable && alwaysNotify && pushPermissionGranted()
+    const automatic =
+      offerable &&
+      alwaysNotifyOffered &&
+      alwaysNotify &&
+      pushPermissionGranted()
     if (!automatic || !run || !userId || key !== runKey || answers.has(key))
       return
     answerRun(key, 'automatic')

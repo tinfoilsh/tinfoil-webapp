@@ -12,7 +12,13 @@ import { clearReplyTags } from '@/services/notifications/reply-tags'
 import { getChatPath } from '@/utils/navigation'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { client, fakeTimeouts, KEY, signIn } from '../harness-fixture'
+import {
+  client,
+  fakeTimeouts,
+  KEY,
+  signIn,
+  testSession,
+} from '../harness-fixture'
 import {
   resetChatStoresAroundEachTest,
   storedThread,
@@ -147,12 +153,14 @@ async function settled(condition: () => boolean) {
 async function openChat({
   userId = 'alice' as string | null,
   profile = {},
+  session = testSession,
   ...chat
 }: ChatOptions & {
   userId?: string | null
   profile?: Record<string, unknown>
+  session?: typeof testSession
 } = {}) {
-  signIn({ userId, cloud: !!userId, profile })
+  signIn({ userId, cloud: !!userId, profile, session })
   if (userId) authTokenManager.initialize(async () => `${userId}-token`)
   answerNotify = async () => ({})
   client.post.mockImplementation(async (path: string) => {
@@ -506,7 +514,13 @@ describe('accepting the offer', () => {
 })
 
 describe('an account that always asks to be notified', () => {
-  const alwaysNotify = { profile: { alwaysNotifyEnabled: true } }
+  const alwaysNotify = {
+    profile: { alwaysNotifyEnabled: true },
+    session: {
+      ...testSession,
+      features: { ...testSession.features, alwaysNotify: true },
+    },
+  }
 
   it('has this browser notified of each run once it has waited, without an offer or a prompt', async () => {
     const browser = installPushBrowser({ permission: 'granted' })
@@ -562,13 +576,27 @@ describe('an account that always asks to be notified', () => {
   it('leaves the offer of a run made before the switch was turned on', async () => {
     installPushBrowser({ permission: 'granted' })
     controlplane()
-    const { result, ask } = await openChat()
+    const { result, ask } = await openChat({ session: alwaysNotify.session })
     await ask()
     pass(DELAY)
     expect(stateOf(result)).toBe('offer')
 
     act(() => publish({ profile: { alwaysNotifyEnabled: true } }))
     pass(DELAY * 2)
+
+    expect(stateOf(result)).toBe('offer')
+    expect(notifyRequests()).toEqual([])
+  })
+
+  // A harness that cannot keep the setting does not offer the switch that
+  // would turn it off, so a setting left on is not followed there.
+  it('is offered as any other by a harness that cannot keep the setting', async () => {
+    installPushBrowser({ permission: 'granted' })
+    controlplane()
+    const { result, ask } = await openChat({ profile: alwaysNotify.profile })
+    await ask()
+
+    pass(DELAY)
 
     expect(stateOf(result)).toBe('offer')
     expect(notifyRequests()).toEqual([])
