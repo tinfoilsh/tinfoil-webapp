@@ -1,11 +1,13 @@
-import { useHarness } from '@/services/harness/provider'
+import { useHarness, useProfileSetting } from '@/services/harness/provider'
 import {
   notifyWhenReplyReady,
+  notifyWhenReplyReadyIfPermitted,
   pushNotificationsAvailable,
   pushPermissionDenied,
+  pushPermissionGranted,
 } from '@/services/notifications/push-notifications'
 import { getChatPath } from '@/utils/navigation'
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import { CONSTANTS } from '../constants'
 import type { Chat } from '../types'
 
@@ -50,6 +52,11 @@ interface UseStreamNotifyBannerReturn {
  *
  * Everything the banner shows belongs to one run: it goes when the run ends
  * or the view moves to another chat, and the next run is offered anew.
+ *
+ * An account that always asks to be notified is not offered: once a run has
+ * streamed for the delay, this browser is set up for it on its own, where it
+ * may already show notifications. A browser that may not yet is offered as
+ * before, since only a click can ask for permission.
  */
 export function useStreamNotifyBanner({
   chat,
@@ -69,6 +76,8 @@ export function useStreamNotifyBanner({
   const answer = runKey ? answers.get(runKey) : undefined
   const offerable =
     !!userId && pushNotificationsAvailable() && !pushPermissionDenied()
+  const [alwaysNotify] = useProfileSetting('alwaysNotifyEnabled', false)
+  const automatic = offerable && alwaysNotify && pushPermissionGranted()
 
   // A run's offer stays closed once it is, also when a setup the user
   // dismissed ends afterwards.
@@ -77,10 +86,33 @@ export function useStreamNotifyBanner({
       current.get(key) === 'closed' ? current : new Map(current).set(key, next),
     )
 
+  // The request a run's notification is set up with, which tells the chat
+  // service to notify this browser alone.
+  const replyNotification = (
+    target: { threadId: string; runId: string },
+    account: string,
+  ) => ({
+    userId: account,
+    session: api.lifetime.signal,
+    path: getChatPath(target.threadId, { projectId: chat.projectId }),
+    notify: (tag: string, device: string) =>
+      notify(target.threadId, target.runId, tag, device),
+  })
+
+  // A run that has streamed for the delay is offered, or this browser is set
+  // up for it when the account always asks to be notified.
+  const onWaited = useEffectEvent((key: string) => {
+    setWaited(key)
+    if (!automatic || !run || !userId || key !== runKey || answers.has(key))
+      return
+    answerRun(key, 'closed')
+    void notifyWhenReplyReadyIfPermitted(replyNotification(run, userId))
+  })
+
   useEffect(() => {
     if (!runKey || !offerable) return
     const timer = window.setTimeout(
-      () => setWaited(runKey),
+      () => onWaited(runKey),
       CONSTANTS.NOTIFY_BANNER_DELAY_MS,
     )
     return () => window.clearTimeout(timer)
@@ -97,14 +129,8 @@ export function useStreamNotifyBanner({
 
   const requestNotification = () => {
     if (!run || !runKey || !userId) return
-    const { threadId, runId } = run
     // Called within the click, which the permission prompt needs.
-    const outcome = notifyWhenReplyReady({
-      userId,
-      session: api.lifetime.signal,
-      path: getChatPath(threadId, { projectId: chat.projectId }),
-      notify: (tag, device) => notify(threadId, runId, tag, device),
-    })
+    const outcome = notifyWhenReplyReady(replyNotification(run, userId))
     answerRun(runKey, 'enabling')
     // A run that is ending needs no notification: its reply is about to show.
     void outcome.then((result) =>
@@ -122,7 +148,7 @@ export function useStreamNotifyBanner({
       ? answer === 'closed'
         ? 'hidden'
         : answer
-      : offerable && waited === runKey
+      : offerable && !automatic && waited === runKey
         ? 'offer'
         : 'hidden'
 

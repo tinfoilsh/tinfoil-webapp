@@ -145,9 +145,13 @@ async function settled(condition: () => boolean) {
 // Timeouts are faked from here on, so the banner's waits pass when told.
 async function openChat({
   userId = 'alice' as string | null,
+  profile = {},
   ...chat
-}: ChatOptions & { userId?: string | null } = {}) {
-  signIn({ userId, cloud: !!userId })
+}: ChatOptions & {
+  userId?: string | null
+  profile?: Record<string, unknown>
+} = {}) {
+  signIn({ userId, cloud: !!userId, profile })
   if (userId) authTokenManager.initialize(async () => `${userId}-token`)
   answerNotify = async () => ({})
   client.post.mockImplementation(async (path: string) => {
@@ -497,5 +501,57 @@ describe('accepting the offer', () => {
     expect(stateOf(result)).toBe('hidden')
     expect(notifyRequests()).toHaveLength(1)
     expect(await storedReplyTags()).toEqual([])
+  })
+})
+
+describe('an account that always asks to be notified', () => {
+  const alwaysNotify = { profile: { alwaysNotifyEnabled: true } }
+
+  it('has this browser notified of each run once it has waited, without an offer or a prompt', async () => {
+    const browser = installPushBrowser({ permission: 'granted' })
+    const requests = controlplane()
+    const { result, ask, finish } = await openChat(alwaysNotify)
+    const first = await ask()
+    const threadId = result.current.thread.chat.id
+    pass(DELAY - 1)
+    expect(notifyRequests()).toEqual([])
+
+    pass(1)
+    await settled(() => notifyRequests().length === 1)
+    expect(stateOf(result)).toBe('hidden')
+    expect(browser.requestPermission).not.toHaveBeenCalled()
+    expect(requests).toHaveBeenCalledOnce()
+    const [{ tag }] = notifyRequests()
+    expect(notifyRequests()).toStrictEqual([
+      { key: KEY, threadId, runId: first.runId, tag, device: FCM_TOKEN },
+    ])
+    expect(await storedReplyTags()).toEqual([
+      { tag, path: getChatPath(threadId), expiresAt: expect.any(Number) },
+    ])
+
+    pass(DELAY * 2)
+    expect(notifyRequests()).toHaveLength(1)
+    await finish(first)
+    const second = await ask()
+    pass(DELAY)
+    await settled(() => notifyRequests().length === 2)
+    expect(notifyRequests()[1]).toEqual(
+      expect.objectContaining({ runId: second.runId, device: FCM_TOKEN }),
+    )
+    expect(stateOf(result)).toBe('hidden')
+  })
+
+  // Only a click can ask for permission, so a browser that has not given it
+  // is offered as any other.
+  it('is offered in a browser that has not yet allowed notifications', async () => {
+    installPushBrowser()
+    controlplane()
+    const { result, ask } = await openChat(alwaysNotify)
+    await ask()
+
+    pass(DELAY)
+
+    expect(stateOf(result)).toBe('offer')
+    expect(notifyRequests()).toEqual([])
   })
 })

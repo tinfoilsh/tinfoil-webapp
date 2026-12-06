@@ -42,6 +42,20 @@ export function pushPermissionDenied(): boolean {
   )
 }
 
+export function pushPermissionGranted(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    'Notification' in window &&
+    Notification.permission === 'granted'
+  )
+}
+
+// Asks for permission to show notifications, in the click that turns them
+// on, and says whether this browser may show them.
+export async function requestPushPermission(): Promise<boolean> {
+  return (await Notification.requestPermission()) === 'granted'
+}
+
 // The Firebase SDK, loaded when this browser registers or revokes rather
 // than with the page.
 async function firebaseMessaging() {
@@ -123,17 +137,32 @@ interface ReplyNotificationRequest {
  * Nothing is registered or asked, and nothing is reported as set up, once
  * the account's session has ended.
  */
-export async function notifyWhenReplyReady({
-  userId,
-  session,
-  path,
-  notify,
-}: ReplyNotificationRequest): Promise<ReplyNotification> {
+export function notifyWhenReplyReady(
+  request: ReplyNotificationRequest,
+): Promise<ReplyNotification> {
+  return setUpReplyNotification(request, () => Notification.requestPermission())
+}
+
+/**
+ * Has this browser notified when a reply is ready as notifyWhenReplyReady
+ * does, but without asking for permission, so it needs no click: a browser
+ * that has not given permission is not set up.
+ */
+export function notifyWhenReplyReadyIfPermitted(
+  request: ReplyNotificationRequest,
+): Promise<ReplyNotification> {
+  return setUpReplyNotification(request, async () => Notification.permission)
+}
+
+async function setUpReplyNotification(
+  { userId, session, path, notify }: ReplyNotificationRequest,
+  permit: () => Promise<NotificationPermission>,
+): Promise<ReplyNotification> {
   let tag: string | undefined
   try {
     // Asked before anything is awaited: Safari shows the prompt only during
     // the user's click.
-    const permission = await Notification.requestPermission()
+    const permission = await permit()
     session.throwIfAborted()
     if (permission !== 'granted') return 'failed'
 

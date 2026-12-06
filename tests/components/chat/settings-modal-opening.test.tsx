@@ -254,6 +254,33 @@ describe('settings opening', () => {
     expect(getView().profile.readAloudSpeed).toBe(1.5)
   })
 
+  it('keeps always being notified in the profile, asking this browser for permission as it is turned on', async () => {
+    const browser = installPushBrowser()
+    signIn({ cloud: true })
+    client.post.mockImplementation(async (path: string, input) => {
+      if (path !== '/v1/profile/update')
+        throw new Error(`Unexpected harness request: ${path}`)
+      return { ...(input as { patch: object }).patch }
+    })
+    render(<Harness initialTab="chat" isSignedIn />)
+    const alwaysNotify = screen.getByRole('checkbox', {
+      name: 'Always notify me',
+    })
+    expect(alwaysNotify).not.toBeChecked()
+
+    fireEvent.click(alwaysNotify)
+
+    // Only the click can open the prompt.
+    expect(browser.requestPermission).toHaveBeenCalledOnce()
+    await waitFor(() => expect(alwaysNotify).toBeChecked())
+    expect(client.post).toHaveBeenCalledExactlyOnceWith(
+      '/v1/profile/update',
+      { key: KEY, patch: { alwaysNotifyEnabled: true } },
+      expect.any(AbortSignal),
+    )
+    expect(getView().profile.alwaysNotifyEnabled).toBe(true)
+  })
+
   it('keeps the text size chosen in settings on this device, out of the profile', async () => {
     signIn({ cloud: true })
     onTestFinished(() =>
