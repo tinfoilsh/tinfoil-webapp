@@ -82,7 +82,7 @@ import {
 } from './chat-scroll'
 import { ChatSidebar } from './chat-sidebar'
 import { CompactedNotice, CompactionStatus } from './compaction-status'
-import { PromptPresetSuggestions } from './components/prompt-preset-suggestions'
+import { SuggestedQuestions } from './components/suggested-questions'
 import { CONSTANTS } from './constants'
 import { DragProvider } from './drag-context'
 import { canRequestChatPin } from './favorite-view'
@@ -106,6 +106,7 @@ import {
 } from './hooks/use-reasoning-effort'
 import { useSidebarChat } from './hooks/use-sidebar-chat'
 import { useStableHandlers } from './hooks/use-stable-handlers'
+import { useSuggestedQuestions } from './hooks/use-suggested-questions'
 import { MessageQueue } from './message-queue'
 import { ModelSelector } from './model-selector'
 import { ModelSelectorTriggerLabel } from './model-selector-trigger-label'
@@ -273,6 +274,7 @@ export function ChatInterface({
     model: chatModel,
     presetId: activePresetId,
   } = thread
+  const suggestedQuestions = useSuggestedQuestions(currentChat.id)
   const {
     bannerState: notifyBannerState,
     requestNotification,
@@ -461,8 +463,9 @@ export function ChatInterface({
     ProcessedDocument[]
   >([])
   const [quote, setQuote] = useState<string | null>(null)
+  const hasDraft = !!input.trim() || !!quote || processedDocuments.length > 0
   // A reload loses the message being written: its text, quote and files.
-  useReloadHold(!!input.trim() || !!quote || processedDocuments.length > 0)
+  useReloadHold(hasDraft)
   // Onboarding is shown to signed-in users once their profile has loaded,
   // unless the account completed it on any device. A refused key keeps the
   // profile from loading, so the account and this device decide then.
@@ -736,14 +739,14 @@ export function ChatInterface({
   }
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault()
-    if (currentChatIsFlagged) return
-    submitComposer()
+    submitComposer(input)
   }
-  const submitComposer = () => {
+  const submitComposer = (draft: string) => {
+    if (currentChatIsFlagged) return
     // Files still uploading stay in the composer for the next message; files
     // the harness cannot read are cleared with it.
     const uploaded = processedDocuments.filter((d) => d.descriptor)
-    const text = input.trim()
+    const text = draft.trim()
     if (isChatHydrating || (!text && !quote?.trim() && !uploaded.length)) return
     const result = handleQuery(text, {
       quote: quote ?? undefined,
@@ -1897,13 +1900,14 @@ export function ChatInterface({
   // reply, as what it is given keeps its identity.
   const composerActions = useStableHandlers({
     submit: handleSubmit,
+    // A suggested question is sent as if typed into the empty composer.
+    askQuestion: submitComposer,
     cancelGeneration: cancelGenerationAndResumeQueue,
     focusInput: handleInputFocusWithRateLimitCheck,
     uploadFile: handleFileUpload,
     removeDocument,
     clearQuote: () => setQuote(null),
     openPromptLibrary: handleOpenPromptLibrary,
-    setActivePreset: handleSetActivePreset,
     clearPromptPreset: () => handleSetActivePreset(null),
     toggleWebSearch: handleWebSearchToggle,
     toggleResearch: handleResearchToggle,
@@ -1930,19 +1934,27 @@ export function ChatInterface({
   )
   const composerHeader = useMemo(
     () =>
-      // With a preset active, the preset tab attached to the input card
-      // already opens the library; the mobile Prompts button would collide
-      // with it.
-      !showChatHeader && !activePreset ? (
-        <div className="mb-3 md:hidden">
-          <PromptPresetSuggestions
-            activePreset={activePreset}
-            onSetActive={composerActions.setActivePreset}
-            onOpenLibrary={composerActions.openPromptLibrary}
-          />
-        </div>
+      !showChatHeader && !hasDraft ? (
+        <SuggestedQuestions
+          questions={suggestedQuestions}
+          onAsk={composerActions.askQuestion}
+          // With a preset active, the preset tab attached to the input card
+          // already opens the library; the mobile Prompts button would collide
+          // with it.
+          onOpenLibrary={
+            activePreset ? undefined : composerActions.openPromptLibrary
+          }
+          // Stands clear of the preset tab, which juts out above the card.
+          className={cn('md:hidden', activePreset ? 'mb-8' : 'mb-3')}
+        />
       ) : undefined,
-    [showChatHeader, activePreset, composerActions],
+    [
+      showChatHeader,
+      hasDraft,
+      activePreset,
+      suggestedQuestions,
+      composerActions,
+    ],
   )
   const modelSelectorButton = useMemo(
     () =>
@@ -2952,6 +2964,9 @@ export function ChatInterface({
                       activePromptPreset={activePreset}
                       onOpenPromptLibrary={handleOpenPromptLibrary}
                       onSelectPromptPreset={handleSetActivePreset}
+                      suggestedQuestions={suggestedQuestions}
+                      onAskSuggestedQuestion={composerActions.askQuestion}
+                      hasDraft={hasDraft}
                       composerNotice={
                         showKeyErrorOnWelcome ? streamErrorBanner : undefined
                       }
