@@ -2,8 +2,13 @@
 
 import { DEFAULT_CHAT_TITLE } from '@/constants/chat'
 import { useArtifacts } from '@/hooks/use-artifacts'
-import { artifactKey, getArtifact } from '@/services/harness/artifacts'
-import { useHarness } from '@/services/harness/provider'
+import {
+  artifactKey,
+  getArtifact,
+  listedVersion,
+} from '@/services/harness/artifacts'
+import { ARTIFACT_VERSIONS_FEATURE } from '@/services/harness/protocol'
+import { useHarness, useSessionFeature } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
 import type { Artifact } from '@/services/harness/types'
 import { logError } from '@/utils/error-handling'
@@ -28,6 +33,7 @@ const UNTITLED_ARTIFACT = 'Untitled artifact'
 const OPEN_FAILED = 'This artifact could not be opened.'
 const NOT_PREVIEWABLE =
   'This artifact cannot be previewed here. Open its chat to see it.'
+const FINDING_OLDER_ARTIFACTS = 'Finding artifacts in older chats…'
 
 // The icon of each kind of source this client knows.
 const SOURCE_ICONS: Record<string, IconType> = {
@@ -63,8 +69,17 @@ export function ArtifactList({
   onOpenArtifact,
 }: ArtifactListProps) {
   const { api } = useHarness()
-  const { artifacts, loading, error, hasMore, loadingMore, loadMore, retry } =
-    useArtifacts(projectId)
+  const versions = useSessionFeature(ARTIFACT_VERSIONS_FEATURE)
+  const {
+    artifacts,
+    loading,
+    error,
+    indexing,
+    hasMore,
+    loadingMore,
+    loadMore,
+    retry,
+  } = useArtifacts(projectId, versions)
   // The artifact being opened, and the one that could not be.
   const [opening, setOpening] = useState<string | null>(null)
   const [unopened, setUnopened] = useState<{
@@ -76,14 +91,18 @@ export function ArtifactList({
   useEffect(() => () => request.current?.abort(), [api, projectId])
 
   const open = async (artifact: Artifact) => {
-    const key = artifactKey(artifact)
+    const key = artifactKey(artifact, versions)
     request.current?.abort()
     const controller = new AbortController()
     request.current = controller
     setOpening(key)
     setUnopened(null)
     try {
-      const opened = await getArtifact(api, artifact, controller.signal)
+      const opened = await getArtifact(
+        api,
+        listedVersion(artifact, versions),
+        controller.signal,
+      )
       if (controller.signal.aborted) return
       const preview = artifactPreviewFromArguments(opened.arguments)
       if (!preview) {
@@ -118,14 +137,14 @@ export function ArtifactList({
       </p>
     )
 
-  const listFailed = !!error && artifacts.length === 0 && !hasMore
+  const listFailed = !!error && !hasMore
 
   return (
     <div>
       {artifacts.length > 0 && (
         <ul className="space-y-1">
           {artifacts.map((artifact) => {
-            const key = artifactKey(artifact)
+            const key = artifactKey(artifact, versions)
             const Icon = Object.hasOwn(SOURCE_ICONS, artifact.sourceType)
               ? SOURCE_ICONS[artifact.sourceType]
               : TfDocumentWithCode
@@ -189,9 +208,18 @@ export function ArtifactList({
           })}
         </ul>
       )}
-      {artifacts.length === 0 && !hasMore && !error && (
+      {artifacts.length === 0 && !hasMore && !error && !indexing && (
         <p className="px-3 py-4 text-center text-sm text-content-muted">
           No artifacts yet.
+        </p>
+      )}
+      {indexing && (
+        <p
+          role="status"
+          className="flex items-center justify-center gap-2 px-3 py-2 text-xs text-content-muted"
+        >
+          <PiSpinner className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          {FINDING_OLDER_ARTIFACTS}
         </p>
       )}
       {error && (

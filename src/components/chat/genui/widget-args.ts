@@ -127,6 +127,10 @@ export interface RenderArtifactPreviewArgs {
    * Optional small footnote text
    */
   footer?: string
+  /**
+   * Omit to create a new artifact. To revise an existing artifact, from this chat or another, pass its id (each artifact's result names it, and find_artifacts lists the user's artifacts) and the complete new content: the artifact then shows this version wherever it appears.
+   */
+  artifactId?: string
 }
 
 /**

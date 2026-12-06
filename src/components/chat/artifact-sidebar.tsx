@@ -9,6 +9,7 @@
  */
 import {
   ArtifactPreviewPanel,
+  LATEST_VERSION_FAILED,
   type ArtifactPreviewSidebarDetail,
 } from '@/components/chat/genui/widgets/ArtifactPreview'
 import { cn } from '@/components/ui/utils'
@@ -21,12 +22,19 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from 'react'
+import { PiSpinner } from 'react-icons/pi'
 import { CONSTANTS } from './constants'
+
+const LOADING_LATEST_VERSION = 'Loading the latest version…'
 
 type ArtifactSidebarProps = {
   isOpen: boolean
   onClose: () => void
   artifact: ArtifactPreviewSidebarDetail | null
+  // The artifact's latest version is loading, in place of the one shown.
+  loading?: boolean
+  // The latest version could not load, so the version a card drew shows.
+  latestFailed?: boolean
   isDarkMode: boolean
   width: number
   onWidthChange: (width: number) => void
@@ -37,6 +45,8 @@ export function ArtifactSidebar({
   isOpen,
   onClose,
   artifact,
+  loading = false,
+  latestFailed = false,
   isDarkMode,
   width,
   onWidthChange,
@@ -180,16 +190,34 @@ export function ArtifactSidebar({
         </div>
 
         <div className="flex min-h-0 flex-1">
-          {artifact ? (
-            <ArtifactPreviewPanel
-              title={artifact.title}
-              description={artifact.description}
-              source={artifact.source}
-              footer={artifact.footer}
-              isDarkMode={isDarkMode}
-              className="w-full"
-              layout="sidebar"
-            />
+          {loading ? (
+            <p
+              role="status"
+              className="flex flex-1 items-center justify-center gap-2 px-6 text-sm text-content-muted"
+            >
+              <PiSpinner className="h-4 w-4 animate-spin" aria-hidden="true" />
+              {LOADING_LATEST_VERSION}
+            </p>
+          ) : artifact ? (
+            <div className="flex min-h-0 w-full flex-col">
+              {latestFailed && (
+                <p
+                  role="alert"
+                  className="flex-shrink-0 border-b border-border-subtle px-4 py-2 text-xs text-content-muted"
+                >
+                  {LATEST_VERSION_FAILED}
+                </p>
+              )}
+              <ArtifactPreviewPanel
+                title={artifact.title}
+                description={artifact.description}
+                source={artifact.source}
+                footer={artifact.footer}
+                isDarkMode={isDarkMode}
+                className="min-h-0 w-full flex-1"
+                layout="sidebar"
+              />
+            </div>
           ) : (
             <div className="flex flex-1 items-center justify-center px-6 text-center">
               <p className="text-sm text-content-secondary">

@@ -21,6 +21,7 @@ import { useChatOrder } from './chat-order'
 import { chatTurns } from './chat-turns'
 import { uploadsAsImage } from './composer'
 import { deviceThreads, storeCutOff, storeRun } from './device-threads'
+import { drawsArtifact, FollowedArtifacts } from './followed-artifacts'
 import { localThreadStore, memoryThreadStore } from './local-threads'
 import { OpenAttachments } from './open-attachments'
 import {
@@ -30,7 +31,12 @@ import {
   type OpenChatResult,
   type PresetChoice,
 } from './open-chat'
-import { ERROR_ACTIONS, ERROR_CODES, ROUTES } from './protocol'
+import {
+  ARTIFACT_VERSIONS_FEATURE,
+  ERROR_ACTIONS,
+  ERROR_CODES,
+  ROUTES,
+} from './protocol'
 import { useHarness } from './provider'
 import {
   AnswerSaves,
@@ -126,6 +132,10 @@ export function useThread(
   )
   // The answers picked in questions widgets that are not saved yet.
   const [answers] = useState(() => new AnswerSaves())
+  // The latest versions of the artifacts each stored chat drew.
+  const [followed] = useState(() => new FollowedArtifacts(api))
+  // How many times the open chat was read again as its revision changed.
+  const [rereads, setRereads] = useState(0)
   // The view of each message, kept until the message, whether it streams,
   // the reasoning summaries, why its reply stopped or whether it researches
   // change, so a message that did not change keeps its view.
@@ -539,6 +549,7 @@ export function useThread(
         ...(compacted ? { compacted } : {}),
       })
       refreshedChat.current = { id, revision: chatRevision }
+      setRereads((count) => count + 1)
       patch({
         model: thread.model,
         chosenPresetId: thread.presetId ?? null,
@@ -629,6 +640,7 @@ export function useThread(
       if (nextKey === currentKey) return
       currentKey = nextKey
       clearCloud()
+      followed.clear()
       if (onDevice(open.get())) return
       reset()
       opened.current = null
@@ -639,7 +651,7 @@ export function useThread(
       window.removeEventListener(ENCRYPTION_KEY_CHANGED_EVENT, clear)
       reset()
     }
-  }, [reset, clearCloud, open, controller])
+  }, [reset, clearCloud, followed, open, controller])
   // Converts a file into the descriptor the turn that uses it sends. An
   // image's descriptor carries the copy the harness gives models; the file
   // itself is kept apart, to show and download. The harness keeps the file a
@@ -716,6 +728,21 @@ export function useThread(
   // A compaction the user asked for runs without a reply of its own.
   const compacting = running && !!state.compactTurn
   const isLocalChat = local && !temporary
+  // The open stored chat follows the artifacts its replies drew to their
+  // latest versions, which the harness reads as the chat shows, once a run
+  // of it ends, and once the chat is read again.
+  const followedChat =
+    session?.features[ARTIFACT_VERSIONS_FEATURE] === true &&
+    !!id &&
+    !onDevice(openState) &&
+    keyReady
+      ? id
+      : null
+  const drawn = useMemo(() => drawsArtifact(state.messages), [state.messages])
+  useEffect(() => {
+    if (followedChat && drawn && !running) void followed.read(followedChat)
+  }, [followed, followedChat, drawn, running, rereads])
+  const followedChats = useStore(followed.chats)
   const shownList = shownMessages(state.messages)
   // A reply the user stopped shows as stopped at once, before the harness
   // ends it: the reply, or the message it had not begun answering.
@@ -1044,6 +1071,9 @@ export function useThread(
     // what its questions last sent the model of each widget's answers.
     answerSaves: (id && answerSaves[id]) || NO_ANSWER_SAVES,
     sentAnswers: sent,
+    // The versions the open stored chat's replies drew, by drawing, as the
+    // harness last followed them to their latest versions.
+    artifactVersions: followedChat ? followedChats[followedChat] : undefined,
     queue,
     contextUsage: summary?.contextUsage ?? undefined,
     error: failure?.message || state.error?.message || '',

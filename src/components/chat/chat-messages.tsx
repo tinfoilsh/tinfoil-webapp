@@ -28,6 +28,10 @@ import {
   type LoadOriginalFile,
 } from './document-text-context'
 import {
+  ArtifactVersionsContext,
+  type ArtifactVersions,
+} from './genui/artifact-versions-context'
+import {
   QuestionsContext,
   type QuestionAnswering,
 } from './genui/questions-context'
@@ -100,6 +104,9 @@ type ChatMessagesProps = {
   // What the chat's questions widgets can do; without it they take no
   // answers.
   questions?: QuestionAnswering
+  // The versions the chat's artifact cards follow; without them each card
+  // shows the version it drew.
+  artifactVersions?: ArtifactVersions
   // The chat keeps its images only while the page is open.
   imagesUnsaved?: boolean
   // Messages before those shown: how many, and loading them, which resolves
@@ -327,6 +334,7 @@ export function ChatMessages({
   loadOriginalFile,
   speak,
   questions,
+  artifactVersions,
   imagesUnsaved = false,
   earlierMessageCount = 0,
   loadEarlierMessages,
@@ -601,42 +609,46 @@ export function ChatMessages({
             )}
             <UnsavedImagesProvider value={imagesUnsaved}>
               <QuestionsContext.Provider value={questions ?? null}>
-                {messages.map((message, index) => {
-                  const compaction = message.id
-                    ? compactions[message.id]
-                    : undefined
-                  return (
-                    <React.Fragment key={message.id ?? `${chatId}-${index}`}>
-                      {compaction && (
-                        <CompactionMarker
-                          id={compaction.id}
-                          isRunning={compaction.isRunning}
-                          summary={compaction.summary}
-                          messageCount={compaction.messageCount}
-                          startedAt={compaction.startedAt}
-                          outOfContext={index < contextStart}
-                        />
-                      )}
-                      <ChatMessage
-                        message={message}
-                        messageIndex={index}
-                        model={currentModel}
-                        isDarkMode={isDarkMode}
-                        isLastMessage={index === messages.length - 1}
-                        isStreaming={
-                          index === messages.length - 1 && isStreamingResponse
-                        }
-                        activeArtifactToolCallId={getMessageActiveArtifactToolCallId(
-                          message,
-                          activeArtifactToolCallId,
+                <ArtifactVersionsContext.Provider
+                  value={artifactVersions ?? null}
+                >
+                  {messages.map((message, index) => {
+                    const compaction = message.id
+                      ? compactions[message.id]
+                      : undefined
+                    return (
+                      <React.Fragment key={message.id ?? `${chatId}-${index}`}>
+                        {compaction && (
+                          <CompactionMarker
+                            id={compaction.id}
+                            isRunning={compaction.isRunning}
+                            summary={compaction.summary}
+                            messageCount={compaction.messageCount}
+                            startedAt={compaction.startedAt}
+                            outOfContext={index < contextStart}
+                          />
                         )}
-                        hideActions={readOnly}
-                        outOfContext={index < contextStart}
-                        {...messageActions}
-                      />
-                    </React.Fragment>
-                  )
-                })}
+                        <ChatMessage
+                          message={message}
+                          messageIndex={index}
+                          model={currentModel}
+                          isDarkMode={isDarkMode}
+                          isLastMessage={index === messages.length - 1}
+                          isStreaming={
+                            index === messages.length - 1 && isStreamingResponse
+                          }
+                          activeArtifactToolCallId={getMessageActiveArtifactToolCallId(
+                            message,
+                            activeArtifactToolCallId,
+                          )}
+                          hideActions={readOnly}
+                          outOfContext={index < contextStart}
+                          {...messageActions}
+                        />
+                      </React.Fragment>
+                    )
+                  })}
+                </ArtifactVersionsContext.Provider>
               </QuestionsContext.Provider>
             </UnsavedImagesProvider>
             {endCompaction && (

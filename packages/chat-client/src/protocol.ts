@@ -57,6 +57,7 @@ export const ROUTES = {
   projectDocumentDelete: '/v1/projects/documents/delete',
   artifactsList: '/v1/artifacts/list',
   artifactGet: '/v1/artifacts/get',
+  artifactsThread: '/v1/artifacts/thread',
   favicon: '/v1/metadata/favicon',
   remoteImage: '/v1/metadata/image',
   linkMetadata: '/v1/metadata/link',
@@ -87,6 +88,10 @@ export const PARTIAL_THREAD_FEATURE = 'partialThread'
 // The session feature under which deleting every chat can keep the
 // favorites; a harness without it deletes them too.
 export const KEEP_PINNED_FEATURE = 'keepPinned'
+// The session feature under which artifacts live apart from the chats that
+// drew them: each is named by an artifactId, and a chat's drawings follow it
+// to its latest version.
+export const ARTIFACT_VERSIONS_FEATURE = 'artifactVersions'
 
 // A run's stream: a turn starts one, and following one replays it.
 export type RunRoute = typeof ROUTES.turn | typeof ROUTES.follow

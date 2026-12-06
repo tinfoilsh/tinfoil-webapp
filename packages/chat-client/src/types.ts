@@ -156,11 +156,17 @@ export type SharedThread = Schemas['SharedThread']
 // A project's document as the harness stores it.
 export type StoredProjectDocument = Schemas['ProjectDocument']
 
-// An artifact a reply in a stored chat drew, as a list names it, without its
-// source; a page of them; and one opened, with the arguments its reply drew
-// it with.
+// A version of an artifact, which a reply in a stored chat drew, as a list
+// names it, without its source; a page of them; and one opened, with the
+// arguments its reply drew it with.
 export type Artifact = Schemas['Artifact']
 export type ArtifactPage =
   operations['artifactsList']['responses'][200]['content']['application/json']
 export type OpenedArtifact =
   operations['artifactGet']['responses'][200]['content']['application/json']
+// The versions a stored chat's replies drew, and one of them, with the
+// artifact it is a version of and that artifact's latest version when
+// another is newer.
+export type ThreadArtifacts =
+  operations['artifactsThread']['responses'][200]['content']['application/json']
+export type ThreadArtifact = ThreadArtifacts['artifacts'][number]
