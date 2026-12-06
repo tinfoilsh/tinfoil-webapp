@@ -102,6 +102,15 @@ function Harness(props: Partial<Parameters<typeof SettingsModal>[0]> = {}) {
   )
 }
 
+// Answers each profile update as the harness does, with the fields saved.
+function answerProfileUpdates() {
+  client.post.mockImplementation(async (path: string, input) => {
+    if (path !== '/v1/profile/update')
+      throw new Error(`Unexpected harness request: ${path}`)
+    return { ...(input as { patch: object }).patch }
+  })
+}
+
 describe('settings opening', () => {
   beforeEach(() => {
     authState.isSignedIn = false
@@ -156,11 +165,7 @@ describe('settings opening', () => {
     'keeps the $label chat font chosen in settings in the profile and shows chats in it',
     async ({ label, font }) => {
       signIn({ cloud: true })
-      client.post.mockImplementation(async (path: string, input) => {
-        if (path !== '/v1/profile/update')
-          throw new Error(`Unexpected harness request: ${path}`)
-        return { ...(input as { patch: object }).patch }
-      })
+      answerProfileUpdates()
       // The app applies the profile's font around every page.
       function App() {
         useChatFontSync()
@@ -192,11 +197,7 @@ describe('settings opening', () => {
 
   it('keeps the accent chosen in settings in the profile and colors the page with it', async () => {
     signIn({ cloud: true })
-    client.post.mockImplementation(async (path: string, input) => {
-      if (path !== '/v1/profile/update')
-        throw new Error(`Unexpected harness request: ${path}`)
-      return { ...(input as { patch: object }).patch }
-    })
+    answerProfileUpdates()
     onTestFinished(() =>
       document.documentElement.removeAttribute('data-accent'),
     )
@@ -232,11 +233,7 @@ describe('settings opening', () => {
 
   it('keeps the read aloud speed chosen in settings in the profile', async () => {
     signIn({ cloud: true })
-    client.post.mockImplementation(async (path: string, input) => {
-      if (path !== '/v1/profile/update')
-        throw new Error(`Unexpected harness request: ${path}`)
-      return { ...(input as { patch: object }).patch }
-    })
+    answerProfileUpdates()
     render(<Harness initialTab="chat" />)
     const speeds = screen.getByRole('radiogroup', { name: 'Read aloud speed' })
     expect(within(speeds).getByRole('radio', { name: '1×' })).toBeChecked()
@@ -257,11 +254,7 @@ describe('settings opening', () => {
   it('keeps always being notified in the profile, asking this browser for permission as it is turned on', async () => {
     const browser = installPushBrowser()
     signIn({ cloud: true })
-    client.post.mockImplementation(async (path: string, input) => {
-      if (path !== '/v1/profile/update')
-        throw new Error(`Unexpected harness request: ${path}`)
-      return { ...(input as { patch: object }).patch }
-    })
+    answerProfileUpdates()
     render(<Harness initialTab="chat" isSignedIn />)
     const alwaysNotify = screen.getByRole('checkbox', {
       name: 'Always notify me',
