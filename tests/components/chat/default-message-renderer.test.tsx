@@ -1143,6 +1143,9 @@ describe('DefaultMessageRenderer work traces', () => {
   it('drops a refused widget call once the reply draws that widget again', () => {
     const failure = "Couldn't display artifact preview"
     const accepted = '[rendered for the user]'
+    // The harness answers an artifact a stored chat draws with the artifact
+    // it is a version of.
+    const drawn = { artifactId: '0000000000000001' }
     const artifactCall = (
       id: string,
       args: unknown,
@@ -1200,7 +1203,7 @@ describe('DefaultMessageRenderer work traces', () => {
 
     // An artifact drawn before the refused call is not its retry.
     const { rerender } = render(
-      view(reply(artifactCall('call-0', playbook, accepted), refused), false),
+      view(reply(artifactCall('call-0', playbook, drawn), refused), false),
     )
     expect(screen.getByText(failure)).toBeInTheDocument()
 
@@ -1226,7 +1229,7 @@ describe('DefaultMessageRenderer work traces', () => {
 
     rerender(
       view(
-        reply(refused, compose, artifactCall('call-3', playbook, accepted)),
+        reply(refused, compose, artifactCall('call-3', playbook, drawn)),
         false,
       ),
     )
