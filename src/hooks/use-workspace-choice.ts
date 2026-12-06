@@ -67,8 +67,10 @@ export function useWorkspaceChoice(userId: string | undefined) {
       setChoice({ ...own, step: 'settled' })
       return
     }
-    setChoice({ ...own, step: 'leaving' })
-    switchWorkspace(userId, chosen)
+    setChoice({
+      ...own,
+      step: switchWorkspace(userId, chosen) ? 'leaving' : 'settled',
+    })
   }
 
   return {

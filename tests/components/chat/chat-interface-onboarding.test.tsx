@@ -425,30 +425,46 @@ describe('choosing a workspace', () => {
     expect(passkeyStart.initialized).toBe(false)
   })
 
-  it('keeps the open workspace when the device cannot record the choice', async () => {
-    const setItem = localStorage.setItem.bind(localStorage)
-    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
-      if (key === WORKSPACE_LAST_USED)
-        throw new DOMException('Storage is full', 'QuotaExceededError')
-      setItem(key, value)
-    })
-    listSeats([{ ...ACME, active: true }])
-    signIn({ profile: {} })
-    errorHandling.logError.mockClear()
-    render(view())
-    const dialog = await screen.findByRole('dialog', {
-      name: 'Choose a workspace',
-    })
-
-    fireEvent.click(within(dialog).getByRole('button', { name: /^Personal/ }))
-
-    await screen.findByRole('heading', { name: 'Why Tinfoil Chat' })
-    expect(errorHandling.logError).toHaveBeenCalledExactlyOnceWith(
+  it.each([
+    [
+      'the open workspace',
+      /^Personal/,
       'Failed to record the chosen workspace',
-      expect.objectContaining({ name: 'QuotaExceededError' }),
-      { component: 'workspaces', action: 'keepChosenWorkspace' },
-    )
-    expect(localStorage.getItem(WORKSPACE_LAST_USED)).toBeNull()
-    expect(window.location.assign).not.toHaveBeenCalled()
-  })
+      'keepChosenWorkspace',
+    ],
+    [
+      'another workspace',
+      /^Acme/,
+      'Failed to switch workspaces',
+      'switchWorkspace',
+    ],
+  ])(
+    'keeps the open workspace when the device cannot record the choice of %s',
+    async (_, button, message, action) => {
+      const setItem = localStorage.setItem.bind(localStorage)
+      vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+        if (key === WORKSPACE_LAST_USED)
+          throw new DOMException('Storage is full', 'QuotaExceededError')
+        setItem(key, value)
+      })
+      listSeats([{ ...ACME, active: true }])
+      signIn({ profile: {} })
+      errorHandling.logError.mockClear()
+      render(view())
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Choose a workspace',
+      })
+
+      fireEvent.click(within(dialog).getByRole('button', { name: button }))
+
+      await screen.findByRole('heading', { name: 'Why Tinfoil Chat' })
+      expect(errorHandling.logError).toHaveBeenCalledExactlyOnceWith(
+        message,
+        expect.objectContaining({ name: 'QuotaExceededError' }),
+        { component: 'workspaces', action },
+      )
+      expect(localStorage.getItem(WORKSPACE_LAST_USED)).toBeNull()
+      expect(window.location.assign).not.toHaveBeenCalled()
+    },
+  )
 })

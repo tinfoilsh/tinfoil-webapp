@@ -158,11 +158,12 @@ export function keepWorkspaceInTab(
 
 // Opens a workspace in this tab, and in the tabs the user opens next, by
 // loading the home page into it. Every workspace keeps its data on the
-// device.
+// device. Returns whether the page is loading it: a choice the device cannot
+// record leaves the page in the workspace it serves.
 export function switchWorkspace(
   userId: string,
   workspace: OrgWorkspace | null,
-) {
+): boolean {
   try {
     recordSelection(userId, workspace)
   } catch (error) {
@@ -170,12 +171,13 @@ export function switchWorkspace(
       component: 'workspaces',
       action: 'switchWorkspace',
     })
-    return
+    return false
   }
   // A page load, not a route change: what the page holds in memory belongs
   // to the workspace it leaves.
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
   window.location.assign(WORKSPACE_HOME_PATH)
+  return true
 }
 
 // Leaves an organization's workspace whose seat is gone for the personal
