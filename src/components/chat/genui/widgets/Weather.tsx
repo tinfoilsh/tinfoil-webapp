@@ -139,7 +139,7 @@ function rangeFill(
   ceiling: number,
 ): { left: number; width: number } {
   const span = ceiling - floor
-  if (span <= 0) return { left: 0, width: FULL_RANGE_PERCENT }
+  if (span <= 0) return { left: 0, width: MIN_RANGE_FILL_PERCENT }
   const low = Math.min(day.low, day.high)
   const high = Math.max(day.low, day.high)
   const width = Math.max(
