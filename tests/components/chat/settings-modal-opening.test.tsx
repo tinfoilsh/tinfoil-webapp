@@ -102,6 +102,21 @@ function Harness(props: Partial<Parameters<typeof SettingsModal>[0]> = {}) {
   )
 }
 
+// A session from a harness that keeps always being notified with the profile.
+const alwaysNotifySession = {
+  ...testSession,
+  features: { ...testSession.features, alwaysNotify: true },
+}
+
+// Answers each profile update as the harness does, with the fields saved.
+function answerProfileUpdates() {
+  client.post.mockImplementation(async (path: string, input) => {
+    if (path !== '/v1/profile/update')
+      throw new Error(`Unexpected harness request: ${path}`)
+    return { ...(input as { patch: object }).patch }
+  })
+}
+
 describe('settings opening', () => {
   beforeEach(() => {
     authState.isSignedIn = false
@@ -156,11 +171,7 @@ describe('settings opening', () => {
     'keeps the $label chat font chosen in settings in the profile and shows chats in it',
     async ({ label, font }) => {
       signIn({ cloud: true })
-      client.post.mockImplementation(async (path: string, input) => {
-        if (path !== '/v1/profile/update')
-          throw new Error(`Unexpected harness request: ${path}`)
-        return { ...(input as { patch: object }).patch }
-      })
+      answerProfileUpdates()
       // The app applies the profile's font around every page.
       function App() {
         useChatFontSync()
@@ -192,11 +203,7 @@ describe('settings opening', () => {
 
   it('keeps the accent chosen in settings in the profile and colors the page with it', async () => {
     signIn({ cloud: true })
-    client.post.mockImplementation(async (path: string, input) => {
-      if (path !== '/v1/profile/update')
-        throw new Error(`Unexpected harness request: ${path}`)
-      return { ...(input as { patch: object }).patch }
-    })
+    answerProfileUpdates()
     onTestFinished(() =>
       document.documentElement.removeAttribute('data-accent'),
     )
@@ -232,11 +239,7 @@ describe('settings opening', () => {
 
   it('keeps the read aloud speed chosen in settings in the profile', async () => {
     signIn({ cloud: true })
-    client.post.mockImplementation(async (path: string, input) => {
-      if (path !== '/v1/profile/update')
-        throw new Error(`Unexpected harness request: ${path}`)
-      return { ...(input as { patch: object }).patch }
-    })
+    answerProfileUpdates()
     render(<Harness initialTab="chat" />)
     const speeds = screen.getByRole('radiogroup', { name: 'Read aloud speed' })
     expect(within(speeds).getByRole('radio', { name: '1×' })).toBeChecked()
@@ -252,6 +255,70 @@ describe('settings opening', () => {
       expect.any(AbortSignal),
     )
     expect(getView().profile.readAloudSpeed).toBe(1.5)
+  })
+
+  it('does not offer always being notified with a harness that cannot keep it', () => {
+    installPushBrowser()
+    signIn({ cloud: true })
+    render(<Harness initialTab="chat" isSignedIn />)
+
+    expect(
+      screen.getByRole('checkbox', { name: 'Press Enter for new line' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('checkbox', { name: 'Always notify me' }),
+    ).toBeNull()
+  })
+
+  it('keeps always being notified in the profile, asking this browser for permission as it is turned on', async () => {
+    const browser = installPushBrowser()
+    signIn({ cloud: true, session: alwaysNotifySession })
+    answerProfileUpdates()
+    render(<Harness initialTab="chat" isSignedIn />)
+    const alwaysNotify = screen.getByRole('checkbox', {
+      name: 'Always notify me',
+    })
+    expect(alwaysNotify).not.toBeChecked()
+
+    fireEvent.click(alwaysNotify)
+
+    // Only the click can open the prompt.
+    expect(browser.requestPermission).toHaveBeenCalledOnce()
+    await waitFor(() => expect(alwaysNotify).toBeChecked())
+    expect(client.post).toHaveBeenCalledExactlyOnceWith(
+      '/v1/profile/update',
+      { key: KEY, patch: { alwaysNotifyEnabled: true } },
+      expect.any(AbortSignal),
+    )
+    expect(getView().profile.alwaysNotifyEnabled).toBe(true)
+  })
+
+  it('says whether this browser blocks notifications as it answers and as settings open again', async () => {
+    const browser = installPushBrowser()
+    const answered = held<NotificationPermission>()
+    browser.requestPermission.mockReturnValue(answered.promise)
+    signIn({ cloud: true, session: alwaysNotifySession })
+    answerProfileUpdates()
+    const { rerender } = render(<Harness initialTab="chat" isSignedIn />)
+    const alwaysNotify = screen.getByRole('checkbox', {
+      name: 'Always notify me',
+    })
+    const blocked = 'This browser blocks notifications from Tinfoil.'
+
+    fireEvent.click(alwaysNotify)
+    // The setting is saved while the prompt still waits for the user.
+    await waitFor(() => expect(alwaysNotify).toBeChecked())
+    expect(screen.queryByText(blocked)).toBeNull()
+
+    browser.state.permission = 'denied'
+    await act(async () => answered.resolve('denied'))
+    expect(await screen.findByText(blocked)).toBeInTheDocument()
+
+    // The user allows notifications in the browser's settings meanwhile.
+    browser.state.permission = 'granted'
+    rerender(<Harness initialTab="chat" isSignedIn isOpen={false} />)
+    rerender(<Harness initialTab="chat" isSignedIn />)
+    expect(screen.queryByText(blocked)).toBeNull()
   })
 
   it('keeps the text size chosen in settings on this device, out of the profile', async () => {

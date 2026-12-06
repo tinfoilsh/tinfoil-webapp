@@ -42,6 +42,20 @@ export function pushPermissionDenied(): boolean {
   )
 }
 
+export function pushPermissionGranted(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    'Notification' in window &&
+    Notification.permission === 'granted'
+  )
+}
+
+// Asks for permission to show notifications, in the click that turns them
+// on, and says whether this browser may show them.
+export async function requestPushPermission(): Promise<boolean> {
+  return (await Notification.requestPermission()) === 'granted'
+}
+
 // The Firebase SDK, loaded when this browser registers or revokes rather
 // than with the page.
 async function firebaseMessaging() {
@@ -108,31 +122,57 @@ interface ReplyNotificationRequest {
   // The in-app path of the reply's chat, which its notification opens.
   path: string
   // Asks the chat service to notify the account under a tag once the reply's
-  // run ends, and says whether it will.
-  notify(tag: string): Promise<boolean>
+  // run ends, on the device the FCM token names alone, and says whether it
+  // will.
+  notify(tag: string, device: string): Promise<boolean>
 }
 
 /**
  * Has this browser notified when a reply is ready: asks for notification
  * permission, mints an FCM registration token bound to our push service
  * worker, registers it with the controlplane under the signed-in user, and
- * asks the chat service to notify under a tag that only this browser can
- * tell the chat of. Must be called from the click itself.
+ * asks the chat service to notify this browser alone under a tag that only
+ * this browser can tell the chat of. Must be called from the click itself.
  *
  * Nothing is registered or asked, and nothing is reported as set up, once
  * the account's session has ended.
  */
-export async function notifyWhenReplyReady({
-  userId,
-  session,
-  path,
-  notify,
-}: ReplyNotificationRequest): Promise<ReplyNotification> {
+export function notifyWhenReplyReady(
+  request: ReplyNotificationRequest,
+): Promise<ReplyNotification> {
+  return setUpReplyNotification(
+    request,
+    () => Notification.requestPermission(),
+    'notifyWhenReplyReady',
+  )
+}
+
+/**
+ * Has this browser notified when a reply is ready as notifyWhenReplyReady
+ * does, but without asking for permission, so it needs no click: a browser
+ * that has not given permission is not set up.
+ */
+export function notifyWhenReplyReadyIfPermitted(
+  request: ReplyNotificationRequest,
+): Promise<ReplyNotification> {
+  return setUpReplyNotification(
+    request,
+    async () => Notification.permission,
+    'notifyWhenReplyReadyIfPermitted',
+  )
+}
+
+async function setUpReplyNotification(
+  { userId, session, path, notify }: ReplyNotificationRequest,
+  permit: () => Promise<NotificationPermission>,
+  // The function that asked, which a failure is logged under.
+  action: string,
+): Promise<ReplyNotification> {
   let tag: string | undefined
   try {
     // Asked before anything is awaited: Safari shows the prompt only during
     // the user's click.
-    const permission = await Notification.requestPermission()
+    const permission = await permit()
     session.throwIfAborted()
     if (permission !== 'granted') return 'failed'
 
@@ -158,7 +198,7 @@ export async function notifyWhenReplyReady({
     tag = crypto.randomUUID()
     await rememberReplyTag(tag, path)
     session.throwIfAborted()
-    const pending = await notify(tag)
+    const pending = await notify(tag, token)
     session.throwIfAborted()
     if (pending) return 'confirmed'
     await forgetReplyTag(tag)
@@ -167,7 +207,7 @@ export async function notifyWhenReplyReady({
     if (!session.aborted)
       logError('Failed to set up a reply notification', error, {
         component: 'push-notifications',
-        action: 'notifyWhenReplyReady',
+        action,
       })
     // No push will carry the tag, so the browser keeps no record of it.
     if (tag) await forgetReplyTag(tag).catch(() => {})

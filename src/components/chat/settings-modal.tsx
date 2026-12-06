@@ -27,7 +27,11 @@ import {
   describeImportFailure,
 } from '@/services/harness/import-failure-copy'
 import { deleteAllProjects } from '@/services/harness/projects'
-import { ERROR_CODES, KEEP_PINNED_FEATURE } from '@/services/harness/protocol'
+import {
+  ALWAYS_NOTIFY_FEATURE,
+  ERROR_CODES,
+  KEEP_PINNED_FEATURE,
+} from '@/services/harness/protocol'
 import {
   reportProfileError,
   useHarness,
@@ -38,7 +42,13 @@ import { reportHarnessError } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import { useLocalChatsSetting } from '@/services/harness/storage-mode'
 import { validateCurrentPrimaryKey } from '@/services/keys/cloud-key-preflight'
-import { unregisterPushDevice } from '@/services/notifications/push-notifications'
+import {
+  pushNotificationsAvailable,
+  pushPermissionDenied,
+  pushPermissionGranted,
+  requestPushPermission,
+  unregisterPushDevice,
+} from '@/services/notifications/push-notifications'
 import {
   deletePasskeyCredential,
   getLocalPasskeyCredentialId,
@@ -114,7 +124,14 @@ import {
 } from '@tinfoilsh/tinfoil-icons/animated'
 import { AnimatePresence, motion } from 'framer-motion'
 import Link from 'next/link'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useReducer,
+  useRef,
+  useState,
+} from 'react'
 import { BsQrCode } from 'react-icons/bs'
 import { PiSpinner } from 'react-icons/pi'
 import QRCode from 'react-qr-code'
@@ -920,6 +937,28 @@ export function SettingsModal({
     'enterToNewlineEnabled',
     false,
   )
+
+  const alwaysNotifyOffered = useSessionFeature(ALWAYS_NOTIFY_FEATURE)
+  const [alwaysNotify, setAlwaysNotify] = useProfileSetting(
+    'alwaysNotifyEnabled',
+    false,
+  )
+  // The browser's permission is read as settings render, and changes
+  // without a render, so answering the prompt renders them again.
+  const [, permissionAnswered] = useReducer((answers: number) => answers + 1, 0)
+  // Turning it on asks this browser for permission, which only a click can.
+  const handleAlwaysNotifyChange = (enabled: boolean) => {
+    if (enabled && !pushPermissionGranted())
+      void requestPushPermission()
+        .then(permissionAnswered)
+        .catch((error) =>
+          logError('Failed to ask for notification permission', error, {
+            component: 'SettingsModal',
+            action: 'handleAlwaysNotifyChange',
+          }),
+        )
+    setAlwaysNotify(enabled)
+  }
 
   const [pixelateSidebarChatTitles, setPixelateSidebarChatTitles] =
     useProfileSetting('pixelateSidebarChatTitlesEnabled', false)
@@ -2604,6 +2643,41 @@ ${encryptionKey.replace('key_', '')}
                         />
                       </div>
                     </div>
+                    {/* Always notify */}
+                    {isSignedIn &&
+                      alwaysNotifyOffered &&
+                      pushNotificationsAvailable() && (
+                        <div
+                          className={cn(
+                            'rounded-lg border border-border-subtle p-4',
+                            isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                          )}
+                        >
+                          <div className="flex items-start justify-between">
+                            <div className="mr-3 flex-1">
+                              <div className="font-aeonik text-sm font-medium text-content-primary">
+                                Always notify me
+                              </div>
+                              <div className="font-aeonik-fono text-xs text-content-muted">
+                                Get a notification when a reply takes a while,
+                                without being asked each time, on each of your
+                                devices that allows notifications.
+                              </div>
+                              {alwaysNotify && pushPermissionDenied() && (
+                                <div className="mt-1 font-aeonik-fono text-xs text-highlight">
+                                  This browser blocks notifications from
+                                  Tinfoil.
+                                </div>
+                              )}
+                            </div>
+                            <ToggleSwitch
+                              aria-label="Always notify me"
+                              checked={alwaysNotify}
+                              onChange={handleAlwaysNotifyChange}
+                            />
+                          </div>
+                        </div>
+                      )}
                   </div>
 
                   {/* Advanced Settings */}

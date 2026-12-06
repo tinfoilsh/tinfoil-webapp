@@ -92,6 +92,9 @@ export const KEEP_PINNED_FEATURE = 'keepPinned'
 // drew them: each is named by an artifactId, and a chat's drawings follow it
 // to its latest version.
 export const ARTIFACT_VERSIONS_FEATURE = 'artifactVersions'
+// The session feature under which the profile keeps alwaysNotifyEnabled; a
+// harness without it refuses a profile change that names it.
+export const ALWAYS_NOTIFY_FEATURE = 'alwaysNotify'
 
 // A run's stream: a turn starts one, and following one replays it.
 export type RunRoute = typeof ROUTES.turn | typeof ROUTES.follow

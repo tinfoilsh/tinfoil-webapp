@@ -11,6 +11,7 @@ resetChatStoresAroundEachTest()
 
 const RUN_ID = 'run-1'
 const TAG = '0f8fad5b-d9cb-469f-a165-70867728950e'
+const DEVICE = 'fcm-token-of-this-browser'
 
 function gate() {
   let resolve!: () => void
@@ -147,11 +148,11 @@ describe('asking to be notified when a run ends', () => {
     const { threadId, runId } = result.current.replyRun!
 
     await expect(
-      result.current.notifyWhenDone(threadId, runId, TAG),
+      result.current.notifyWhenDone(threadId, runId, TAG, DEVICE),
     ).resolves.toBe(true)
 
     expect(notifyRequests()).toStrictEqual([
-      { key: KEY, threadId, runId: RUN_ID, tag: TAG },
+      { key: KEY, threadId, runId: RUN_ID, tag: TAG, device: DEVICE },
     ])
   })
 
@@ -172,7 +173,7 @@ describe('asking to be notified when a run ends', () => {
       const { threadId, runId } = result.current.replyRun!
 
       await expect(
-        result.current.notifyWhenDone(threadId, runId, TAG),
+        result.current.notifyWhenDone(threadId, runId, TAG, DEVICE),
       ).resolves.toBe(false)
     },
   )
@@ -194,7 +195,7 @@ describe('asking to be notified when a run ends', () => {
     const { threadId, runId } = result.current.replyRun!
 
     await expect(
-      result.current.notifyWhenDone(threadId, runId, TAG),
+      result.current.notifyWhenDone(threadId, runId, TAG, DEVICE),
     ).rejects.toBe(refusal)
   })
 })

@@ -3,6 +3,7 @@ import { useStreamNotifyBanner } from '@/components/chat/hooks/use-stream-notify
 import { API_BASE_URL } from '@/config'
 import { authTokenManager } from '@/services/auth'
 import { localSummary } from '@/services/harness/local-threads'
+import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import type { Frame, Turn } from '@/services/harness/types'
 import { useThread } from '@/services/harness/use-thread'
@@ -11,7 +12,13 @@ import { clearReplyTags } from '@/services/notifications/reply-tags'
 import { getChatPath } from '@/utils/navigation'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { client, fakeTimeouts, KEY, signIn } from '../harness-fixture'
+import {
+  client,
+  fakeTimeouts,
+  KEY,
+  signIn,
+  testSession,
+} from '../harness-fixture'
 import {
   resetChatStoresAroundEachTest,
   storedThread,
@@ -145,9 +152,15 @@ async function settled(condition: () => boolean) {
 // Timeouts are faked from here on, so the banner's waits pass when told.
 async function openChat({
   userId = 'alice' as string | null,
+  profile = {},
+  session = testSession,
   ...chat
-}: ChatOptions & { userId?: string | null } = {}) {
-  signIn({ userId, cloud: !!userId })
+}: ChatOptions & {
+  userId?: string | null
+  profile?: Record<string, unknown>
+  session?: typeof testSession
+} = {}) {
+  signIn({ userId, cloud: !!userId, profile, session })
   if (userId) authTokenManager.initialize(async () => `${userId}-token`)
   answerNotify = async () => ({})
   client.post.mockImplementation(async (path: string) => {
@@ -373,7 +386,7 @@ describe('accepting the offer', () => {
       const [{ tag }] = notifyRequests()
       expect(tag).toMatch(TAG_PATTERN)
       expect(notifyRequests()).toStrictEqual([
-        { key: KEY, threadId, runId: run.runId, tag },
+        { key: KEY, threadId, runId: run.runId, tag, device: FCM_TOKEN },
       ])
       expect(await storedReplyTags()).toEqual([
         {
@@ -497,5 +510,109 @@ describe('accepting the offer', () => {
     expect(stateOf(result)).toBe('hidden')
     expect(notifyRequests()).toHaveLength(1)
     expect(await storedReplyTags()).toEqual([])
+  })
+})
+
+describe('an account that always asks to be notified', () => {
+  const alwaysNotify = {
+    profile: { alwaysNotifyEnabled: true },
+    session: {
+      ...testSession,
+      features: { ...testSession.features, alwaysNotify: true },
+    },
+  }
+
+  it('has this browser notified of each run once it has waited, without an offer or a prompt', async () => {
+    const browser = installPushBrowser({ permission: 'granted' })
+    const requests = controlplane()
+    const { result, ask, finish } = await openChat(alwaysNotify)
+    const first = await ask()
+    const threadId = result.current.thread.chat.id
+    pass(DELAY - 1)
+    expect(notifyRequests()).toEqual([])
+
+    pass(1)
+    await settled(() => notifyRequests().length === 1)
+    expect(stateOf(result)).toBe('hidden')
+    expect(browser.requestPermission).not.toHaveBeenCalled()
+    expect(requests).toHaveBeenCalledOnce()
+    const [{ tag }] = notifyRequests()
+    expect(notifyRequests()).toStrictEqual([
+      { key: KEY, threadId, runId: first.runId, tag, device: FCM_TOKEN },
+    ])
+    expect(await storedReplyTags()).toEqual([
+      { tag, path: getChatPath(threadId), expiresAt: expect.any(Number) },
+    ])
+
+    pass(DELAY * 2)
+    expect(notifyRequests()).toHaveLength(1)
+    await finish(first)
+    const second = await ask()
+    pass(DELAY)
+    await settled(() => notifyRequests().length === 2)
+    expect(notifyRequests()[1]).toEqual(
+      expect.objectContaining({ runId: second.runId, device: FCM_TOKEN }),
+    )
+    expect(stateOf(result)).toBe('hidden')
+  })
+
+  it('says so when this browser could not be set up, then leaves the run', async () => {
+    installPushBrowser({ permission: 'granted' })
+    controlplane(503)
+    const { result, ask } = await openChat(alwaysNotify)
+    await ask()
+
+    pass(DELAY)
+    await settled(() => stateOf(result) !== 'hidden')
+
+    expect(stateOf(result)).toBe('failed')
+    expect(notifyRequests()).toEqual([])
+    pass(CONSTANTS.NOTIFY_BANNER_CONFIRMATION_MS)
+    expect(stateOf(result)).toBe('hidden')
+  })
+
+  // A run offered before the switch was turned on keeps its offer, which is
+  // all that can still set it up.
+  it('leaves the offer of a run made before the switch was turned on', async () => {
+    installPushBrowser({ permission: 'granted' })
+    controlplane()
+    const { result, ask } = await openChat({ session: alwaysNotify.session })
+    await ask()
+    pass(DELAY)
+    expect(stateOf(result)).toBe('offer')
+
+    act(() => publish({ profile: { alwaysNotifyEnabled: true } }))
+    pass(DELAY * 2)
+
+    expect(stateOf(result)).toBe('offer')
+    expect(notifyRequests()).toEqual([])
+  })
+
+  // A harness that cannot keep the setting does not offer the switch that
+  // would turn it off, so a setting left on is not followed there.
+  it('is offered as any other by a harness that cannot keep the setting', async () => {
+    installPushBrowser({ permission: 'granted' })
+    controlplane()
+    const { result, ask } = await openChat({ profile: alwaysNotify.profile })
+    await ask()
+
+    pass(DELAY)
+
+    expect(stateOf(result)).toBe('offer')
+    expect(notifyRequests()).toEqual([])
+  })
+
+  // Only a click can ask for permission, so a browser that has not given it
+  // is offered as any other.
+  it('is offered in a browser that has not yet allowed notifications', async () => {
+    installPushBrowser()
+    controlplane()
+    const { result, ask } = await openChat(alwaysNotify)
+    await ask()
+
+    pass(DELAY)
+
+    expect(stateOf(result)).toBe('offer')
+    expect(notifyRequests()).toEqual([])
   })
 })

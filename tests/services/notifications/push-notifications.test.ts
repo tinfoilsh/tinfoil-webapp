@@ -67,7 +67,7 @@ const devicesRequests = (requests: ReturnType<typeof controlplane>) =>
 function ask(
   overrides: Partial<Parameters<typeof notifyWhenReplyReady>[0]> = {},
 ) {
-  const notify = vi.fn(async (_tag: string) => true)
+  const notify = vi.fn(async (_tag: string, _device: string) => true)
   const outcome = notifyWhenReplyReady({
     userId: 'alice',
     session: new AbortController().signal,
@@ -141,8 +141,10 @@ describe('asking to be notified of a reply', () => {
         body: { token: FCM_TOKEN },
       },
     ])
-    const [[tag]] = notify.mock.calls
+    const [[tag, device]] = notify.mock.calls
     expect(tag).toMatch(TAG_PATTERN)
+    // The chat service is asked to notify this browser alone.
+    expect(device).toBe(FCM_TOKEN)
     expect(await storedReplyTags()).toEqual([
       { tag, path: CHAT_PATH, expiresAt: asked + REPLY_TAG_RETENTION_MS },
     ])
@@ -242,7 +244,7 @@ describe('asking to be notified of a reply', () => {
       installPushBrowser()
       controlplane()
       let recorded: unknown[] = []
-      const notify = vi.fn(async (_tag: string) => {
+      const notify = vi.fn(async (_tag: string, _device: string) => {
         recorded = await storedReplyTags()
         return answer()
       })
