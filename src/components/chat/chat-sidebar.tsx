@@ -855,8 +855,10 @@ export const ChatSidebar = memo(function ChatSidebar({
             )}
           </div>
 
-          {/* Settings button, pinned to the bottom of the rail */}
-          <div className="mt-auto flex flex-col items-center px-2 pb-2">
+          {/* Settings button, pinned to the bottom of the rail. Centered in a
+              square as wide as the rail, so it sits as far from the rail's
+              bottom as from its sides. */}
+          <div className="mt-auto flex aspect-square w-full items-center justify-center">
             <div className="group relative">
               <button
                 onClick={() => onSettingsClick?.()}
