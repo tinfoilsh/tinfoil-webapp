@@ -63,7 +63,7 @@ import { useRouter } from 'next/router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { SubscribePromptModal } from '../modals/subscribe-prompt-modal'
-import { WorkspaceChoiceModal } from '../modals/workspace-choice-modal'
+import { WorkspaceChoiceScreen } from '../onboarding/workspace-choice-screen'
 import { UrlHashMessageHandler } from '../url-hash-message-handler'
 import { UrlHashSettingsHandler } from '../url-hash-settings-handler'
 import { ArtifactSidebar } from './artifact-sidebar'
@@ -289,6 +289,8 @@ export function ChatInterface({
   })
   // A selected chat owns its URL change until the router finishes.
   const selectionNavigation = useRef<symbol | null>(null)
+  const [workspaceChoiceSkippedForChat, setWorkspaceChoiceSkippedForChat] =
+    useState<string>()
   useEffect(() => {
     if (
       selectionNavigation.current ||
@@ -304,10 +306,12 @@ export function ChatInterface({
       isLocalOnly: currentChat.isLocalOnly,
       projectId: currentChat.projectId,
     })
-    if (window.location.pathname !== path)
+    if (window.location.pathname !== path) {
+      if (suppressIntroModals) setWorkspaceChoiceSkippedForChat(currentChat.id)
       void router
         .replace(path, undefined, { shallow: true })
         .catch(thread.report)
+    }
   }, [
     isChatHydrating,
     thread.loadFailed,
@@ -317,6 +321,7 @@ export function ChatInterface({
     currentChat.pendingSave,
     currentChat.projectId,
     initialChatId,
+    suppressIntroModals,
     router,
     thread.report,
   ])
@@ -468,8 +473,14 @@ export function ChatInterface({
   const hasDraft = !!input.trim() || !!quote || processedDocuments.length > 0
   // A reload loses the message being written: its text, quote and files.
   useReloadHold(hasDraft)
+  // A chat opened through /newchat keeps its workspace when its first
+  // message gives it a permanent URL.
   const workspaceChoice = useWorkspaceChoice(
-    isSignedIn && !suppressIntroModals ? user?.id : undefined,
+    isSignedIn &&
+      !suppressIntroModals &&
+      !(initialChatId && initialChatId === workspaceChoiceSkippedForChat)
+      ? user?.id
+      : undefined,
   )
   // Onboarding is shown to signed-in users once their profile has loaded,
   // unless the account completed it on any device. A refused key keeps the
@@ -921,7 +932,7 @@ export function ChatInterface({
   const stopReply = useRef(cancelGenerationAndResumeQueue)
   stopReply.current = cancelGenerationAndResumeQueue
   useEffect(() => {
-    if (loadingState !== 'loading') return
+    if (loadingState !== 'loading' || workspaceChoice.isPending) return
     const stopWithEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing)
         return
@@ -936,7 +947,7 @@ export function ChatInterface({
     }
     window.addEventListener('keydown', stopWithEscape)
     return () => window.removeEventListener('keydown', stopWithEscape)
-  }, [loadingState])
+  }, [loadingState, workspaceChoice.isPending])
   const queuedMessages = thread.queue
   const removeQueuedMessage = (id: string) => {
     void thread.removeQueued(id).catch(thread.report)
@@ -1641,6 +1652,7 @@ export function ChatInterface({
   createNewChatRef.current = createNewChat
   // Keyboard shortcuts
   useEffect(() => {
+    if (workspaceChoice.isPending) return
     const handleKeyDown = (e: KeyboardEvent) => {
       // Cmd+. (or Ctrl+.) to toggle sidebar
       if ((e.metaKey || e.ctrlKey) && e.key === '.') {
@@ -1682,6 +1694,7 @@ export function ChatInterface({
     hasCurrentMessages,
     isSearchModalOpen,
     handleOpenSearchModal,
+    workspaceChoice.isPending,
   ])
 
   // iOS Safari keyboard fix: keep a CSS var in sync with the *visual* viewport height.
@@ -2089,6 +2102,22 @@ export function ChatInterface({
       </PageNotice>
     )
   }
+
+  if (workspaceChoice.isAsking)
+    return (
+      <WorkspaceChoiceScreen
+        workspaces={workspaceChoice.offered}
+        onChoose={workspaceChoice.choose}
+        onDismiss={workspaceChoice.dismiss}
+      />
+    )
+
+  if (workspaceChoice.isPending)
+    return (
+      <div role="status" aria-label="Loading workspace">
+        <LogoLoading />
+      </div>
+    )
 
   if (!session || !logoAnimDone) {
     return (
@@ -3240,13 +3269,6 @@ export function ChatInterface({
           />
         )}
       </AnimatePresence>
-
-      <WorkspaceChoiceModal
-        isOpen={workspaceChoice.isAsking}
-        workspaces={workspaceChoice.offered}
-        onChoose={workspaceChoice.choose}
-        onDismiss={workspaceChoice.dismiss}
-      />
 
       <SubscribePromptModal
         isOpen={isSubscribePromptOpen}

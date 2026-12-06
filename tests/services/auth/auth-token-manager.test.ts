@@ -56,6 +56,16 @@ describe('AuthTokenManager', () => {
     await expect(read).rejects.toBeInstanceOf(AuthTokenUnavailableError)
   })
 
+  it('preserves the timeout when a caller stops waiting for a token', async () => {
+    const manager = new AuthTokenManager()
+    manager.initialize(() => deferred<string>().promise)
+    const controller = new AbortController()
+    const token = manager.getValidToken(controller.signal)
+    const timeout = new DOMException('Token lookup timed out', 'TimeoutError')
+    controller.abort(timeout)
+    await expect(token).rejects.toBe(timeout)
+  })
+
   it('cancels a hanging authentication read with the caller signal', async () => {
     const manager = new AuthTokenManager()
     manager.initialize(vi.fn(() => new Promise<string | null>(() => {})))

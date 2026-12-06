@@ -177,10 +177,11 @@ it.each(['/', '/newchat'])(
     chatPage.router.query = {}
     chatPage.router.replace.mockClear()
     rerender(<HomePage />)
+    const composer = await screen.findByRole('textbox', { name: /message/i })
     expect(
       screen.queryByRole('article', { name: 'You said' }),
     ).not.toBeInTheDocument()
-    expect(screen.getByRole('textbox', { name: /message/i })).toHaveValue('')
+    expect(composer).toHaveValue('')
     expect(chatPage.router.replace).not.toHaveBeenCalled()
   },
 )

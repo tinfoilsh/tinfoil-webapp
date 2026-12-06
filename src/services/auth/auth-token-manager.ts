@@ -48,6 +48,7 @@ export class AuthTokenManager {
     try {
       token = await settleWithAbortSignal(getToken(), signal)
     } catch (error) {
+      signal?.throwIfAborted()
       throw new AuthTokenUnavailableError('unavailable', { cause: error })
     }
     if (generation !== this.generation) {
