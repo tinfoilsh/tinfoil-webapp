@@ -27,6 +27,10 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { cn } from '@/components/ui/utils'
+import { getArtifact } from '@/services/harness/artifacts'
+import { drawingKey } from '@/services/harness/followed-artifacts'
+import type { HarnessAPI } from '@/services/harness/runtime'
+import { logError, logWarning } from '@/utils/error-handling'
 import { sanitizeUrl } from '@braintree/sanitize-url'
 import { TfDownload, TfEye, type IconType } from '@tinfoilsh/tinfoil-icons'
 import {
@@ -34,11 +38,26 @@ import {
   TfExternalLinkAnimated,
 } from '@tinfoilsh/tinfoil-icons/animated'
 import { FileText } from 'lucide-react'
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { ArtifactVersionsContext } from '../artifact-versions-context'
 import { defineGenUIWidget } from '../types'
 import type { RenderArtifactPreviewArgs } from '../widget-args'
 
 export const OPEN_ARTIFACT_PREVIEW_EVENT = 'openArtifactPreviewSidebar'
+
+export const LATEST_VERSION_FAILED = "Couldn't load the latest version."
+// What a card whose artifact changed since it was drawn says of where.
+const UPDATED_LATER_IN_CHAT = 'Updated later in this chat'
+const UNTITLED_CHAT = 'New chat'
+const editedIn = (chatTitle: string) => `Edited in “${chatTitle}”`
 
 export type ArtifactSource = RenderArtifactPreviewArgs['source']
 
@@ -49,8 +68,15 @@ export interface ArtifactPreviewSidebarDetail {
   footer?: string
 }
 
-export interface ArtifactPreviewSidebarEventDetail {
+// What a card or list opens in the sidebar: the version it drew, and, when
+// the artifact changed since, the artifact whose latest version the sidebar
+// shows in its place.
+export interface OpenedArtifactPreview {
   artifact: ArtifactPreviewSidebarDetail
+  latestArtifactId?: string
+}
+
+export interface ArtifactPreviewSidebarEventDetail extends OpenedArtifactPreview {
   action: 'open' | 'toggle'
   toolCallId?: string
 }
@@ -59,13 +85,19 @@ export function openArtifactPreviewSidebar(
   detail: ArtifactPreviewSidebarDetail,
   action: ArtifactPreviewSidebarEventDetail['action'] = 'toggle',
   toolCallId?: string,
+  latestArtifactId?: string,
 ): void {
   if (typeof window === 'undefined') return
   window.dispatchEvent(
     new CustomEvent<ArtifactPreviewSidebarEventDetail>(
       OPEN_ARTIFACT_PREVIEW_EVENT,
       {
-        detail: { artifact: detail, action, toolCallId },
+        detail: {
+          artifact: detail,
+          action,
+          toolCallId,
+          ...(latestArtifactId ? { latestArtifactId } : {}),
+        },
       },
     ),
   )
@@ -87,19 +119,24 @@ export function artifactDetailsEqual(
   return sourceToCopyString(a.source) === sourceToCopyString(b.source)
 }
 
+// Whether what a card or list opens is what the sidebar shows: the same
+// call's version, followed to the same artifact's latest version or not. A
+// card that follows its artifact is told from one that shows its own
+// version, so the toggle closes only the card the sidebar highlights.
 export function artifactPreviewTargetsEqual(
-  currentArtifact: ArtifactPreviewSidebarDetail,
+  current: OpenedArtifactPreview,
   currentToolCallId: string | null,
-  incomingArtifact: ArtifactPreviewSidebarDetail,
+  incoming: OpenedArtifactPreview,
   incomingToolCallId?: string,
 ): boolean {
+  if (current.latestArtifactId !== incoming.latestArtifactId) return false
   if (currentToolCallId && incomingToolCallId) {
     return (
       currentToolCallId === incomingToolCallId &&
-      artifactDetailsEqual(currentArtifact, incomingArtifact)
+      artifactDetailsEqual(current.artifact, incoming.artifact)
     )
   }
-  return artifactDetailsEqual(currentArtifact, incomingArtifact)
+  return artifactDetailsEqual(current.artifact, incoming.artifact)
 }
 
 /**
@@ -173,6 +210,17 @@ export function artifactPreviewFromArguments(
   const { title, description, source, footer } =
     parsed as unknown as RenderArtifactPreviewArgs
   return { title, description, source, footer }
+}
+
+// An artifact's latest version, as the sidebar draws it, or nothing when
+// the sidebar cannot draw it.
+export async function loadLatestArtifact(
+  api: HarnessAPI,
+  artifactId: string,
+  signal?: AbortSignal,
+): Promise<ArtifactPreviewSidebarDetail | null> {
+  const opened = await getArtifact(api, { artifactId }, signal)
+  return artifactPreviewFromArguments(opened.arguments)
 }
 
 function sourceToCopyString(source: ArtifactSource): string {
@@ -535,19 +583,68 @@ function ArtifactPreviewInlineCard({
   footer,
   isSelected = false,
   shouldAutoOpen,
+  isStreaming,
   toolCallId,
+  messageId,
 }: RenderArtifactPreviewArgs & {
   isSelected?: boolean
   shouldAutoOpen?: boolean
+  isStreaming?: boolean
   toolCallId?: string
+  messageId?: string
 }) {
   const hasAutoOpenedRef = useRef(false)
   const detail = useMemo<ArtifactPreviewSidebarDetail>(
     () => ({ title, description, source, footer }),
     [description, footer, source, title],
   )
-  const displayTitle = title ?? getSourceLabel(source)
-  const subtitle = description ?? getSourceLabel(source)
+  const versions = useContext(ArtifactVersionsContext)
+  // A card drawn before its artifact changed shows the artifact's latest
+  // version. A card of a reply that streams shows what it draws.
+  const drawing =
+    !isStreaming && versions && messageId && toolCallId
+      ? versions.drawings[drawingKey(messageId, toolCallId)]
+      : undefined
+  const latest = drawing?.latest
+  const followedArtifactId = latest && drawing.artifactId
+  const displayTitle = latest
+    ? latest.title || artifactSourceLabel(latest.sourceType)
+    : (title ?? getSourceLabel(source))
+  const subtitle = latest
+    ? latest.threadId === versions?.threadId
+      ? UPDATED_LATER_IN_CHAT
+      : editedIn(latest.threadTitle || UNTITLED_CHAT)
+    : (description ?? getSourceLabel(source))
+  const [downloading, setDownloading] = useState(false)
+  const [latestFailed, setLatestFailed] = useState(false)
+
+  const download = async () => {
+    if (!followedArtifactId || !versions) {
+      downloadArtifact(source, title)
+      return
+    }
+    setDownloading(true)
+    setLatestFailed(false)
+    try {
+      const shown = await versions.loadLatest(followedArtifactId)
+      if (shown) downloadArtifact(shown.source, shown.title)
+      else {
+        logWarning('The latest version of an artifact cannot be drawn', {
+          component: 'ArtifactPreviewInlineCard',
+          action: 'download',
+        })
+        setLatestFailed(true)
+      }
+    } catch (cause) {
+      logError('Failed to load the latest version of an artifact', cause, {
+        component: 'ArtifactPreviewInlineCard',
+        action: 'download',
+      })
+      setLatestFailed(true)
+    } finally {
+      setDownloading(false)
+    }
+  }
 
   useEffect(() => {
     if (
@@ -562,57 +659,75 @@ function ArtifactPreviewInlineCard({
   }, [detail, shouldAutoOpen, toolCallId])
 
   return (
-    <div
-      className={cn(
-        'my-3 flex w-full items-center rounded-lg border bg-surface-card text-left transition-colors',
-        isSelected
-          ? 'border-highlight bg-primary/20'
-          : 'border-border-subtle hover:bg-surface-chat-background',
+    <>
+      <div
+        className={cn(
+          'my-3 flex w-full items-center rounded-lg border bg-surface-card text-left transition-colors',
+          isSelected
+            ? 'border-highlight bg-primary/20'
+            : 'border-border-subtle hover:bg-surface-chat-background',
+        )}
+      >
+        <button
+          type="button"
+          onClick={() =>
+            openArtifactPreviewSidebar(
+              detail,
+              'toggle',
+              toolCallId,
+              followedArtifactId,
+            )
+          }
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-4 self-stretch px-4 py-4 text-left"
+          aria-pressed={isSelected}
+        >
+          <FileText
+            className={cn(
+              'h-6 w-6 flex-shrink-0',
+              isSelected ? 'text-highlight' : 'text-content-muted',
+            )}
+            aria-hidden
+          />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-sm font-medium text-content-primary">
+              {displayTitle}
+            </span>
+            <span className="whitespace-pre-wrap break-words text-xs leading-relaxed text-content-muted">
+              {subtitle}
+            </span>
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => void download()}
+          disabled={downloading}
+          aria-busy={downloading || undefined}
+          className="mr-4 inline-flex flex-shrink-0 items-center gap-1.5 rounded-md border border-border-subtle bg-surface-chat-background px-3 py-1.5 text-xs font-medium text-content-primary transition-colors hover:bg-surface-card disabled:opacity-60"
+          aria-label="Download artifact"
+        >
+          <TfDownload className="h-3.5 w-3.5" />
+          Download
+        </button>
+      </div>
+      {latestFailed && (
+        <p role="alert" className="-mt-2 mb-3 px-1 text-xs text-content-muted">
+          {LATEST_VERSION_FAILED}
+        </p>
       )}
-    >
-      <button
-        type="button"
-        onClick={() => openArtifactPreviewSidebar(detail, 'toggle', toolCallId)}
-        className="flex min-w-0 flex-1 cursor-pointer items-center gap-4 self-stretch px-4 py-4 text-left"
-        aria-pressed={isSelected}
-      >
-        <FileText
-          className={cn(
-            'h-6 w-6 flex-shrink-0',
-            isSelected ? 'text-highlight' : 'text-content-muted',
-          )}
-          aria-hidden
-        />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-sm font-medium text-content-primary">
-            {displayTitle}
-          </span>
-          <span className="whitespace-pre-wrap break-words text-xs leading-relaxed text-content-muted">
-            {subtitle}
-          </span>
-        </span>
-      </button>
-      <button
-        type="button"
-        onClick={() => downloadArtifact(source, title)}
-        className="mr-4 inline-flex flex-shrink-0 items-center gap-1.5 rounded-md border border-border-subtle bg-surface-chat-background px-3 py-1.5 text-xs font-medium text-content-primary transition-colors hover:bg-surface-card"
-        aria-label="Download artifact"
-      >
-        <TfDownload className="h-3.5 w-3.5" />
-        Download
-      </button>
-    </div>
+    </>
   )
 }
 
 export const widget = defineGenUIWidget({
   name: 'render_artifact_preview',
-  render: (args, { isActive, isStreaming, toolCallId }) => (
+  render: (args, { isActive, isStreaming, toolCallId, messageId }) => (
     <ArtifactPreviewInlineCard
       {...args}
       isSelected={isActive}
       shouldAutoOpen={isStreaming}
+      isStreaming={isStreaming}
       toolCallId={toolCallId}
+      messageId={messageId}
     />
   ),
 })

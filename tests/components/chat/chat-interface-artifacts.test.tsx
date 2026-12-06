@@ -1,12 +1,19 @@
 import { ChatInterface } from '@/components/chat/chat-interface'
 import { ProjectProvider } from '@/components/project/project-provider'
 import { UI_SIDEBAR_OPEN } from '@/constants/storage-keys'
+import { localThreadStore } from '@/services/harness/local-threads'
+import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import type {
   Artifact,
   ArtifactPage,
+  Frame,
+  StoredThread,
   Thread,
+  ThreadArtifact,
   ThreadSummary,
+  TimelineBlock,
+  Turn,
 } from '@/services/harness/types'
 import {
   act,
@@ -624,3 +631,332 @@ it.each([
     expect(requested('/v1/artifacts/list')).toEqual([])
   },
 )
+
+// The reply in the weekend chat that draws artifacts, and a question before
+// it.
+const REPLY_ID = 'weekend-reply'
+type StoredMessage = StoredThread['messages'][number]
+const question: StoredMessage = {
+  id: 'weekend-question',
+  role: 'user',
+  createdAt: '2026-04-01T09:00:00Z',
+  content: 'What should we bring?',
+}
+// A render_artifact_preview call the harness accepted, as a stored chat's
+// timeline holds it.
+const drawing = (
+  toolCallId: string,
+  artifactId: string,
+  args: { title: string; description: string; heading: string },
+): TimelineBlock => ({
+  id: toolCallId,
+  type: 'tool_call',
+  toolCallId,
+  name: 'render_artifact_preview',
+  arguments: JSON.stringify({
+    title: args.title,
+    description: args.description,
+    source: markdownSource(args.heading),
+  }),
+  complete: true,
+  result: { artifactId },
+})
+const packingDrawn = drawing('call_packing', packing.artifactId, {
+  title: 'Packing list',
+  description: 'What to bring',
+  heading: 'Pack light',
+})
+// The weekend chat's reply, of these blocks.
+const weekendReply = (...timeline: TimelineBlock[]): StoredMessage => ({
+  id: REPLY_ID,
+  role: 'assistant',
+  createdAt: '2026-04-01T09:00:01Z',
+  content: '',
+  timeline: [
+    { id: 'plan', type: 'content', content: 'Here is the plan.' },
+    ...timeline,
+  ],
+})
+// The weekend chat as the harness stores it, with a reply of these blocks.
+const weekendChat = (...timeline: TimelineBlock[]): Thread => ({
+  ...weekend,
+  presetId: null,
+  hasOlder: false,
+  messages: [question, weekendReply(...timeline)],
+})
+// A version the weekend chat's reply drew, as /v1/artifacts/thread names it.
+const version = (
+  toolCallId: string,
+  artifactId: string,
+  latest?: Artifact,
+): ThreadArtifact => ({
+  messageId: REPLY_ID,
+  toolCallId,
+  artifactId,
+  ...(latest ? { latest } : {}),
+})
+// The packing list as a reply of the survey chat revised it.
+const packingForTwo = artifact(survey, 'call_repack', packing.artifactId, {
+  messageId: 'survey-reply',
+  title: 'Packing list for two',
+})
+
+const chatView = (chatId: string, { local = false } = {}) => (
+  <ProjectProvider initialProjectId={null}>
+    <ChatInterface
+      initialChatId={chatId}
+      isLocalChatUrl={local}
+      suppressIntroModals
+    />
+  </ProjectProvider>
+)
+
+const artifactCard = (name: string | RegExp) =>
+  screen.findByRole('button', { name, pressed: false })
+
+it('shows a card as the version another chat revised it to, and opens and downloads that version', async () => {
+  signInTo({ artifactVersions: true })
+  routes['/v1/threads/get'] = () => weekendChat(packingDrawn)
+  routes['/v1/artifacts/thread'] = () => ({
+    artifacts: [version('call_packing', packing.artifactId, packingForTwo)],
+  })
+  const latest = deferred<unknown>()
+  routes['/v1/artifacts/get'] = () => latest.promise
+  render(chatView(weekend.id))
+
+  const card = await artifactCard(/^Packing list for two/)
+  expect(card).toHaveTextContent(
+    'Packing list for twoEdited in “Survey results”',
+  )
+  expect(requested('/v1/artifacts/thread')).toEqual([
+    { key: KEY, threadId: weekend.id },
+  ])
+
+  fireEvent.click(card)
+
+  expect(
+    await screen.findByText('Loading the latest version…'),
+  ).toBeInTheDocument()
+  await act(async () =>
+    latest.resolve(opened(packingForTwo, markdownSource('Pack for two'))),
+  )
+  expect(
+    await screen.findByRole('heading', { name: 'Pack for two' }),
+  ).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'Pack light' })).toBeNull()
+  expect(requested('/v1/artifacts/get')).toEqual([
+    { key: KEY, artifactId: packing.artifactId },
+  ])
+
+  const saved: { name: string; blob: Blob }[] = []
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+    saved.push({ name: '', blob: blob as Blob })
+    return 'blob:saved'
+  })
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    saved[saved.length - 1].name = this.download
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Download artifact' }))
+
+  await waitFor(() => expect(saved).toHaveLength(1))
+  expect(saved[0].name).toBe('Packing-list-for-two.md')
+  expect(await saved[0].blob.text()).toBe('# Pack for two')
+  expect(requested('/v1/artifacts/get')).toEqual([
+    { key: KEY, artifactId: packing.artifactId },
+    { key: KEY, artifactId: packing.artifactId },
+  ])
+})
+
+it('shows a card revised later in its own chat as that version, and leaves the latest card as drawn', async () => {
+  signInTo({ artifactVersions: true })
+  const repacked = artifact(weekend, 'call_repack', packing.artifactId, {
+    messageId: REPLY_ID,
+    title: 'Packing list for two',
+  })
+  routes['/v1/threads/get'] = () =>
+    weekendChat(
+      packingDrawn,
+      drawing('call_repack', packing.artifactId, {
+        title: 'Packing list for two',
+        description: 'For both of us',
+        heading: 'Pack for two',
+      }),
+    )
+  routes['/v1/artifacts/thread'] = () => ({
+    artifacts: [
+      version('call_packing', packing.artifactId, repacked),
+      version('call_repack', packing.artifactId),
+    ],
+  })
+  routes['/v1/artifacts/get'] = () =>
+    opened(repacked, markdownSource('Pack for two'))
+  render(chatView(weekend.id))
+
+  const revisedCard = await artifactCard(/Updated later in this chat/)
+  const latestCard = screen.getByRole('button', { name: /For both of us/ })
+  expect(revisedCard).toHaveTextContent(
+    'Packing list for twoUpdated later in this chat',
+  )
+  expect(latestCard).toHaveTextContent('Packing list for twoFor both of us')
+
+  // The revised card opens the latest version, and closes it again.
+  fireEvent.click(revisedCard)
+  expect(
+    await screen.findByRole('heading', { name: 'Pack for two' }),
+  ).toBeInTheDocument()
+  expect(revisedCard).toHaveAttribute('aria-pressed', 'true')
+  expect(latestCard).toHaveAttribute('aria-pressed', 'false')
+  fireEvent.click(revisedCard)
+  expect(revisedCard).toHaveAttribute('aria-pressed', 'false')
+
+  // The latest card opens what it drew, as any card does.
+  fireEvent.click(latestCard)
+  expect(latestCard).toHaveAttribute('aria-pressed', 'true')
+  expect(revisedCard).toHaveAttribute('aria-pressed', 'false')
+  expect(
+    screen.getByRole('heading', { name: 'Pack for two' }),
+  ).toBeInTheDocument()
+  expect(requested('/v1/artifacts/get')).toEqual([
+    { key: KEY, artifactId: packing.artifactId },
+  ])
+})
+
+it('shows the version a card drew, and says so, when its latest version cannot load', async () => {
+  signInTo({ artifactVersions: true })
+  routes['/v1/threads/get'] = () => weekendChat(packingDrawn)
+  routes['/v1/artifacts/thread'] = () => ({
+    artifacts: [version('call_packing', packing.artifactId, packingForTwo)],
+  })
+  routes['/v1/artifacts/get'] = () => {
+    throw new HarnessError({
+      code: 'UPSTREAM_REFUSED',
+      action: 'retry',
+      message: 'The artifact could not be read',
+    })
+  }
+  render(chatView(weekend.id))
+
+  fireEvent.click(await artifactCard(/^Packing list for two/))
+
+  expect(
+    await screen.findByText("Couldn't load the latest version."),
+  ).toBeInTheDocument()
+  expect(
+    screen.getByRole('heading', { name: 'Pack light' }),
+  ).toBeInTheDocument()
+  expect(requested('/v1/artifacts/get')).toEqual([
+    { key: KEY, artifactId: packing.artifactId },
+  ])
+})
+
+it("follows no chat's artifacts from a harness that keeps no versions", async () => {
+  routes['/v1/threads/get'] = () => weekendChat(packingDrawn)
+  render(chatView(weekend.id))
+
+  expect(await artifactCard(/^Packing list/)).toHaveTextContent(
+    'Packing listWhat to bring',
+  )
+  expect(requested('/v1/artifacts/thread')).toEqual([])
+})
+
+it('follows no artifacts of a chat kept on this device', async () => {
+  signInTo({ artifactVersions: true })
+  const kept = storedThread('kept-chat', {
+    title: 'Kept plans',
+    titleState: 'generated',
+    messages: [question, weekendReply(packingDrawn)],
+  })
+  await localThreadStore('device').add(kept)
+  render(chatView(kept.id, { local: true }))
+
+  expect(await artifactCard(/^Packing list/)).toHaveTextContent(
+    'Packing listWhat to bring',
+  )
+  expect(requested('/v1/artifacts/thread')).toEqual([])
+})
+
+it("reads a chat's artifacts again once a run of it ends, and once the chat is read again", async () => {
+  signInTo({ artifactVersions: true })
+  routes['/v1/threads/get'] = () => weekendChat(packingDrawn)
+  const followed: ThreadArtifact[][] = [
+    [version('call_packing', packing.artifactId)],
+    [version('call_packing', packing.artifactId, packingForTwo)],
+    [
+      version('call_packing', packing.artifactId, {
+        ...packingForTwo,
+        title: 'Packing list for three',
+      }),
+    ],
+  ]
+  routes['/v1/artifacts/thread'] = () => {
+    const artifacts = followed.shift()
+    if (!artifacts) throw new Error('Unexpected artifact read')
+    return { artifacts }
+  }
+  const finished = deferred<void>()
+  client.events.mockImplementationOnce(async function* (
+    _path: string,
+    input: Turn,
+  ): AsyncGenerator<Frame> {
+    yield {
+      id: 0,
+      event: {
+        type: 'RUN_STARTED',
+        runId: 'run-1',
+        threadId: input.threadId!,
+        instance: 'instance-1',
+      },
+    }
+    yield {
+      id: 1,
+      event: {
+        type: 'TEXT_MESSAGE_CHUNK',
+        messageId: 'weekend-answer',
+        role: 'assistant',
+        delta: 'Bring a second towel.',
+      },
+    }
+    await finished.promise
+    yield {
+      id: 2,
+      event: {
+        type: 'RUN_FINISHED',
+        runId: 'run-1',
+        threadId: input.threadId!,
+        metadata: {},
+      },
+    }
+  })
+  render(chatView(weekend.id))
+  expect(await artifactCard(/^Packing list/)).toHaveTextContent(
+    'Packing listWhat to bring',
+  )
+
+  fireEvent.change(screen.getByRole('textbox', { name: /message/i }), {
+    target: { value: 'We are two now' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  await waitFor(() =>
+    expect(screen.getByRole('log', { name: 'Conversation' })).toHaveTextContent(
+      'Bring a second towel.',
+    ),
+  )
+  expect(requested('/v1/artifacts/thread')).toHaveLength(1)
+  await act(async () => finished.resolve())
+
+  expect(await artifactCard(/^Packing list for two/)).toHaveTextContent(
+    'Packing list for twoEdited in “Survey results”',
+  )
+
+  await act(async () => publish({ chatRevision: 'revised' }))
+
+  expect(await artifactCard(/^Packing list for three/)).toBeInTheDocument()
+  expect(requested('/v1/artifacts/thread')).toEqual([
+    { key: KEY, threadId: weekend.id },
+    { key: KEY, threadId: weekend.id },
+    { key: KEY, threadId: weekend.id },
+  ])
+})

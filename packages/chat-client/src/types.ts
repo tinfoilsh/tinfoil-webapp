@@ -164,3 +164,9 @@ export type ArtifactPage =
   operations['artifactsList']['responses'][200]['content']['application/json']
 export type OpenedArtifact =
   operations['artifactGet']['responses'][200]['content']['application/json']
+// The versions a stored chat's replies drew, and one of them, with the
+// artifact it is a version of and that artifact's latest version when
+// another is newer.
+export type ThreadArtifacts =
+  operations['artifactsThread']['responses'][200]['content']['application/json']
+export type ThreadArtifact = ThreadArtifacts['artifacts'][number]

@@ -87,15 +87,18 @@ import { CONSTANTS } from './constants'
 import { DragProvider } from './drag-context'
 import { canRequestChatPin } from './favorite-view'
 import { ForkOverlay } from './fork-overlay'
+import { type ArtifactVersions } from './genui/artifact-versions-context'
 import { type QuestionAnswering } from './genui/questions-context'
 import { ArtifactRetryError } from './genui/retry'
 import {
   artifactPreviewTargetsEqual,
+  loadLatestArtifact,
   OPEN_ARTIFACT_PREVIEW_EVENT,
-  type ArtifactPreviewSidebarDetail,
   type ArtifactPreviewSidebarEventDetail,
+  type OpenedArtifactPreview,
 } from './genui/widgets/ArtifactPreview'
 import { useAutoIntelligence } from './hooks/use-auto-intelligence'
+import { useOpenedArtifact } from './hooks/use-opened-artifact'
 import { usePromptLibrary } from './hooks/use-prompt-library'
 import {
   useReasoningEffort,
@@ -501,7 +504,8 @@ export function ChatInterface({
     CONSTANTS.ASK_SIDEBAR_WIDTH_PX,
   )
   const [artifactPreview, setArtifactPreview] =
-    useState<ArtifactPreviewSidebarDetail | null>(null)
+    useState<OpenedArtifactPreview | null>(null)
+  const openedArtifact = useOpenedArtifact(artifactPreview)
   const [activeArtifactToolCallId, setActiveArtifactToolCallId] = useState<
     string | null
   >(null)
@@ -808,6 +812,17 @@ export function ChatInterface({
       submit: () => questionActions.current.submit(),
     }),
     [canAnswer, canSubmitAnswers, thread.answerSaves, thread.sentAnswers],
+  )
+  const artifactVersions = useMemo<ArtifactVersions | undefined>(
+    () =>
+      thread.artifactVersions && currentChat.id
+        ? {
+            threadId: currentChat.id,
+            drawings: thread.artifactVersions,
+            loadLatest: (artifactId) => loadLatestArtifact(api, artifactId),
+          }
+        : undefined,
+    [thread.artifactVersions, currentChat.id, api],
   )
   // Message actions wait for the reply in progress, as on main.
   const deleteMessage = (index: number) => {
@@ -1722,7 +1737,11 @@ export function ChatInterface({
       event: CustomEvent<ArtifactPreviewSidebarEventDetail>,
     ) => {
       if (!event.detail) return
-      const { action, artifact, toolCallId } = event.detail
+      const { action, artifact, toolCallId, latestArtifactId } = event.detail
+      const opened: OpenedArtifactPreview = {
+        artifact,
+        ...(latestArtifactId ? { latestArtifactId } : {}),
+      }
       // Toggle: clicking the inline card while its artifact is already open
       // closes the sidebar instead of re-opening it.
       const sameArtifact =
@@ -1731,14 +1750,14 @@ export function ChatInterface({
         artifactPreviewTargetsEqual(
           artifactPreview,
           activeArtifactToolCallId,
-          artifact,
+          opened,
           toolCallId,
         )
       if (action === 'toggle' && sameArtifact) {
         setIsArtifactSidebarOpen(false)
         return
       }
-      setArtifactPreview(artifact)
+      setArtifactPreview(opened)
       setActiveArtifactToolCallId(toolCallId ?? null)
       setIsArtifactSidebarOpen(true)
       setIsVerifierSidebarOpen(false)
@@ -2548,7 +2567,9 @@ export function ChatInterface({
       <ArtifactSidebar
         isOpen={isArtifactSidebarOpen}
         onClose={() => setIsArtifactSidebarOpen(false)}
-        artifact={artifactPreview}
+        artifact={openedArtifact.artifact}
+        loading={openedArtifact.loading}
+        latestFailed={openedArtifact.latestFailed}
         isDarkMode={isDarkMode}
         width={artifactSidebarWidth}
         onWidthChange={setArtifactSidebarWidth}
@@ -2899,6 +2920,7 @@ export function ChatInterface({
                       loadOriginalFile={messageActions.loadOriginalFile}
                       speak={messageActions.speak}
                       questions={questionAnswering}
+                      artifactVersions={artifactVersions}
                       imagesUnsaved={!isSignedIn && !isTemporaryMode}
                       earlierMessageCount={Math.max(
                         0,

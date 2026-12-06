@@ -189,25 +189,34 @@ describe('GenUIToolCallRenderer', () => {
   it('distinguishes identical artifacts by tool call', () => {
     expect(
       artifactPreviewTargetsEqual(
-        artifact,
+        { artifact },
         'artifact-1',
-        artifact,
+        { artifact },
         'artifact-2',
       ),
     ).toBe(false)
     expect(
       artifactPreviewTargetsEqual(
-        artifact,
+        { artifact },
         'artifact-1',
-        artifact,
+        { artifact },
         'artifact-1',
       ),
     ).toBe(true)
     expect(
       artifactPreviewTargetsEqual(
-        artifact,
+        { artifact },
         'artifact-1',
-        { ...artifact, description: 'Updated description' },
+        { artifact: { ...artifact, description: 'Updated description' } },
+        'artifact-1',
+      ),
+    ).toBe(false)
+    // The same card, once it follows its artifact to a later version.
+    expect(
+      artifactPreviewTargetsEqual(
+        { artifact },
+        'artifact-1',
+        { artifact, latestArtifactId: '0000000000000001' },
         'artifact-1',
       ),
     ).toBe(false)

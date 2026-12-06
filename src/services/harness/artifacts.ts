@@ -1,6 +1,11 @@
 import { ROUTES } from './protocol'
 import type { HarnessAPI } from './runtime'
-import type { Artifact, ArtifactPage, OpenedArtifact } from './types'
+import type {
+  Artifact,
+  ArtifactPage,
+  OpenedArtifact,
+  ThreadArtifacts,
+} from './types'
 
 // The artifacts the replies in the account's stored chats drew. Where the
 // harness offers artifact versions, an artifact lives apart from the chats:
@@ -75,3 +80,11 @@ export const listedVersion = (
   { artifactId, threadId, messageId, toolCallId }: Artifact,
   versions: boolean,
 ) => (versions ? { artifactId } : { threadId, messageId, toolCallId })
+
+// The versions a stored chat's replies drew, each with the artifact it is a
+// version of and that artifact's latest version when another is newer.
+export const listThreadArtifacts = (
+  api: HarnessAPI,
+  threadId: string,
+  signal?: AbortSignal,
+) => api.post<ThreadArtifacts>(ROUTES.artifactsThread, { threadId }, { signal })

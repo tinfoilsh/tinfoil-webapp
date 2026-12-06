@@ -57,6 +57,7 @@ export const ROUTES = {
   projectDocumentDelete: '/v1/projects/documents/delete',
   artifactsList: '/v1/artifacts/list',
   artifactGet: '/v1/artifacts/get',
+  artifactsThread: '/v1/artifacts/thread',
   favicon: '/v1/metadata/favicon',
   remoteImage: '/v1/metadata/image',
   linkMetadata: '/v1/metadata/link',
