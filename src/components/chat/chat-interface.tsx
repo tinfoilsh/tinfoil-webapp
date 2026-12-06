@@ -276,6 +276,7 @@ export function ChatInterface({
   const {
     bannerState: notifyBannerState,
     requestNotification,
+    enableAlwaysNotify,
     dismissBanner: dismissNotifyBanner,
   } = useStreamNotifyBanner({
     chat: currentChat,
@@ -1913,6 +1914,7 @@ export function ChatInterface({
     setAutoIntelligence,
     compact: compactChat,
     requestNotification,
+    enableAlwaysNotify,
     dismissNotifyBanner,
   })
   const notifyBanner = useMemo(
@@ -1920,6 +1922,7 @@ export function ChatInterface({
       <StreamNotifyBanner
         bannerState={notifyBannerState}
         onNotify={composerActions.requestNotification}
+        onNotifyAlways={composerActions.enableAlwaysNotify}
         onDismiss={composerActions.dismissNotifyBanner}
       />
     ),

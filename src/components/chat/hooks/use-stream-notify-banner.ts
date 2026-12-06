@@ -1,9 +1,5 @@
 import { ALWAYS_NOTIFY_FEATURE } from '@/services/harness/protocol'
-import {
-  useHarness,
-  useProfileSetting,
-  useSessionFeature,
-} from '@/services/harness/provider'
+import { useHarness, useSessionFeature } from '@/services/harness/provider'
 import {
   notifyWhenReplyReady,
   notifyWhenReplyReadyIfPermitted,
@@ -15,15 +11,19 @@ import { getChatPath } from '@/utils/navigation'
 import { useEffect, useEffectEvent, useState } from 'react'
 import { CONSTANTS } from '../constants'
 import type { Chat } from '../types'
+import { useAlwaysNotify } from './use-always-notify'
 
+// 'offerAlways' is a confirmation that also offers to always notify.
 export type NotifyBannerState =
-  'hidden' | 'offer' | 'enabling' | 'confirmed' | 'failed'
+  'hidden' | 'offer' | 'enabling' | 'confirmed' | 'offerAlways' | 'failed'
 
 // What became of a run's offer once the user answered it. A run answered
 // is not offered again, whatever the answer came to. A run set up without an
 // offer is 'automatic' until its setup ends.
 type Answer =
-  Exclude<NotifyBannerState, 'hidden' | 'offer'> | 'closed' | 'automatic'
+  | Exclude<NotifyBannerState, 'hidden' | 'offer' | 'offerAlways'>
+  | 'closed'
+  | 'automatic'
 
 interface UseStreamNotifyBannerArgs {
   chat: Pick<Chat, 'isLocalOnly' | 'isTemporary' | 'projectId'>
@@ -44,6 +44,7 @@ interface UseStreamNotifyBannerArgs {
 interface UseStreamNotifyBannerReturn {
   bannerState: NotifyBannerState
   requestNotification: () => void
+  enableAlwaysNotify: () => void
   dismissBanner: () => void
 }
 
@@ -65,6 +66,10 @@ interface UseStreamNotifyBannerReturn {
  * may already show notifications, and only a setup that fails shows. A
  * browser that may not yet is offered as before, since only a click can ask
  * for permission, and so is a run offered before the switch was turned on.
+ *
+ * Where the switch is offered and off, the confirmation of a click on Notify
+ * also offers to always notify, and stays until it is answered. Once the
+ * switch is on, it confirms for a while as any other.
  */
 export function useStreamNotifyBanner({
   chat,
@@ -87,7 +92,9 @@ export function useStreamNotifyBanner({
   // A harness that cannot keep the setting does not offer the switch that
   // would turn it off, so the setting is followed only where it can.
   const alwaysNotifyOffered = useSessionFeature(ALWAYS_NOTIFY_FEATURE)
-  const [alwaysNotify] = useProfileSetting('alwaysNotifyEnabled', false)
+  const [alwaysNotify, setAlwaysNotify] = useAlwaysNotify()
+  const offersAlways =
+    answer === 'confirmed' && !!userId && alwaysNotifyOffered && !alwaysNotify
 
   // A run's offer stays closed once it is, also when a setup the user
   // dismissed ends afterwards.
@@ -138,13 +145,18 @@ export function useStreamNotifyBanner({
   }, [runKey, offerable])
 
   useEffect(() => {
-    if (!runKey || (answer !== 'confirmed' && answer !== 'failed')) return
+    if (
+      !runKey ||
+      offersAlways ||
+      (answer !== 'confirmed' && answer !== 'failed')
+    )
+      return
     const timer = window.setTimeout(
       () => answerRun(runKey, 'closed'),
       CONSTANTS.NOTIFY_BANNER_CONFIRMATION_MS,
     )
     return () => window.clearTimeout(timer)
-  }, [runKey, answer])
+  }, [runKey, answer, offersAlways])
 
   const requestNotification = () => {
     if (!run || !runKey || !userId) return
@@ -157,6 +169,8 @@ export function useStreamNotifyBanner({
     )
   }
 
+  const enableAlwaysNotify = () => setAlwaysNotify(true)
+
   const dismissBanner = () => {
     if (runKey) answerRun(runKey, 'closed')
   }
@@ -166,10 +180,12 @@ export function useStreamNotifyBanner({
     : answer
       ? answer === 'closed' || answer === 'automatic'
         ? 'hidden'
-        : answer
+        : offersAlways
+          ? 'offerAlways'
+          : answer
       : offerable && waited === runKey
         ? 'offer'
         : 'hidden'
 
-  return { bannerState, requestNotification, dismissBanner }
+  return { bannerState, requestNotification, enableAlwaysNotify, dismissBanner }
 }
