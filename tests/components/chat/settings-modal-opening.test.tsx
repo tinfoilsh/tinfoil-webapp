@@ -102,6 +102,12 @@ function Harness(props: Partial<Parameters<typeof SettingsModal>[0]> = {}) {
   )
 }
 
+// A session from a harness that keeps always being notified with the profile.
+const alwaysNotifySession = {
+  ...testSession,
+  features: { ...testSession.features, alwaysNotify: true },
+}
+
 // Answers each profile update as the harness does, with the fields saved.
 function answerProfileUpdates() {
   client.post.mockImplementation(async (path: string, input) => {
@@ -251,9 +257,22 @@ describe('settings opening', () => {
     expect(getView().profile.readAloudSpeed).toBe(1.5)
   })
 
+  it('does not offer always being notified with a harness that cannot keep it', () => {
+    installPushBrowser()
+    signIn({ cloud: true })
+    render(<Harness initialTab="chat" isSignedIn />)
+
+    expect(
+      screen.getByRole('checkbox', { name: 'Press Enter for new line' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('checkbox', { name: 'Always notify me' }),
+    ).toBeNull()
+  })
+
   it('keeps always being notified in the profile, asking this browser for permission as it is turned on', async () => {
     const browser = installPushBrowser()
-    signIn({ cloud: true })
+    signIn({ cloud: true, session: alwaysNotifySession })
     answerProfileUpdates()
     render(<Harness initialTab="chat" isSignedIn />)
     const alwaysNotify = screen.getByRole('checkbox', {
@@ -278,7 +297,7 @@ describe('settings opening', () => {
     const browser = installPushBrowser()
     const answered = held<NotificationPermission>()
     browser.requestPermission.mockReturnValue(answered.promise)
-    signIn({ cloud: true })
+    signIn({ cloud: true, session: alwaysNotifySession })
     answerProfileUpdates()
     const { rerender } = render(<Harness initialTab="chat" isSignedIn />)
     const alwaysNotify = screen.getByRole('checkbox', {

@@ -27,7 +27,11 @@ import {
   describeImportFailure,
 } from '@/services/harness/import-failure-copy'
 import { deleteAllProjects } from '@/services/harness/projects'
-import { ERROR_CODES, KEEP_PINNED_FEATURE } from '@/services/harness/protocol'
+import {
+  ALWAYS_NOTIFY_FEATURE,
+  ERROR_CODES,
+  KEEP_PINNED_FEATURE,
+} from '@/services/harness/protocol'
 import {
   reportProfileError,
   useHarness,
@@ -934,6 +938,7 @@ export function SettingsModal({
     false,
   )
 
+  const alwaysNotifyOffered = useSessionFeature(ALWAYS_NOTIFY_FEATURE)
   const [alwaysNotify, setAlwaysNotify] = useProfileSetting(
     'alwaysNotifyEnabled',
     false,
@@ -2639,37 +2644,40 @@ ${encryptionKey.replace('key_', '')}
                       </div>
                     </div>
                     {/* Always notify */}
-                    {isSignedIn && pushNotificationsAvailable() && (
-                      <div
-                        className={cn(
-                          'rounded-lg border border-border-subtle p-4',
-                          isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-                        )}
-                      >
-                        <div className="flex items-start justify-between">
-                          <div className="mr-3 flex-1">
-                            <div className="font-aeonik text-sm font-medium text-content-primary">
-                              Always notify me
-                            </div>
-                            <div className="font-aeonik-fono text-xs text-content-muted">
-                              Get a notification when a reply takes a while,
-                              without being asked each time, on each of your
-                              devices that allows notifications.
-                            </div>
-                            {alwaysNotify && pushPermissionDenied() && (
-                              <div className="mt-1 font-aeonik-fono text-xs text-highlight">
-                                This browser blocks notifications from Tinfoil.
+                    {isSignedIn &&
+                      alwaysNotifyOffered &&
+                      pushNotificationsAvailable() && (
+                        <div
+                          className={cn(
+                            'rounded-lg border border-border-subtle p-4',
+                            isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                          )}
+                        >
+                          <div className="flex items-start justify-between">
+                            <div className="mr-3 flex-1">
+                              <div className="font-aeonik text-sm font-medium text-content-primary">
+                                Always notify me
                               </div>
-                            )}
+                              <div className="font-aeonik-fono text-xs text-content-muted">
+                                Get a notification when a reply takes a while,
+                                without being asked each time, on each of your
+                                devices that allows notifications.
+                              </div>
+                              {alwaysNotify && pushPermissionDenied() && (
+                                <div className="mt-1 font-aeonik-fono text-xs text-highlight">
+                                  This browser blocks notifications from
+                                  Tinfoil.
+                                </div>
+                              )}
+                            </div>
+                            <ToggleSwitch
+                              aria-label="Always notify me"
+                              checked={alwaysNotify}
+                              onChange={handleAlwaysNotifyChange}
+                            />
                           </div>
-                          <ToggleSwitch
-                            aria-label="Always notify me"
-                            checked={alwaysNotify}
-                            onChange={handleAlwaysNotifyChange}
-                          />
                         </div>
-                      </div>
-                    )}
+                      )}
                   </div>
 
                   {/* Advanced Settings */}
