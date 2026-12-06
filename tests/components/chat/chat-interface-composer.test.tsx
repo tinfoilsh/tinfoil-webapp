@@ -1188,3 +1188,120 @@ it.each([
     expect(client.upload).not.toHaveBeenCalled()
   },
 )
+
+// The questions the new chat screen suggests, in order.
+async function suggestedQuestions() {
+  const list = await screen.findByRole('list', { name: 'Suggested questions' })
+  return within(list)
+    .getAllByRole('button')
+    .map((question) => question.textContent)
+}
+
+it('suggests three different questions for each new chat, the same while it stays open', async () => {
+  signIn()
+  answerTurns()
+  // Every draw lands at the end of what is left to pick from, which gives
+  // three different questions only if none is picked twice.
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0.99)
+  const { rerender } = render(view())
+  const firstChatQuestions = [
+    'Can you help me find a bug in my code?',
+    "What's the weather near me today?",
+    'What do you recommend I do on my trip?',
+  ]
+  expect(await suggestedQuestions()).toEqual(firstChatQuestions)
+
+  // A new pick from here on differs from the first chat's.
+  random.mockReturnValue(0)
+  const composer = screen.getByRole('textbox', { name: 'Message' })
+  fireEvent.change(composer, { target: { value: 'My own question' } })
+  expect(
+    screen.queryByRole('list', { name: 'Suggested questions' }),
+  ).not.toBeInTheDocument()
+  fireEvent.change(composer, { target: { value: '' } })
+  rerender(view())
+  expect(await suggestedQuestions()).toEqual(firstChatQuestions)
+
+  await send('My own question')
+  expect(
+    await screen.findByRole('article', { name: 'Al said' }),
+  ).toHaveTextContent('The answer is here.')
+  fireEvent.click(screen.getAllByRole('link', { name: 'New chat' })[0])
+  expect(await suggestedQuestions()).toEqual([
+    "What's the weather near me today?",
+    'What do you recommend I do on my trip?',
+    "What can I cook with what's in my fridge?",
+  ])
+})
+
+it('sends a suggested question as the composer sends the same words typed', async () => {
+  signIn()
+  answerTurns()
+  vi.spyOn(Math, 'random').mockReturnValue(0)
+  render(view())
+  const question = "What's the weather near me today?"
+  await send(question)
+  expect(
+    await screen.findByRole('article', { name: 'Al said' }),
+  ).toHaveTextContent('The answer is here.')
+  fireEvent.click(screen.getAllByRole('link', { name: 'New chat' })[0])
+
+  const list = await screen.findByRole('list', { name: 'Suggested questions' })
+  fireEvent.click(within(list).getByRole('button', { name: question }))
+
+  await waitFor(() => expect(sentTurns()).toHaveLength(2))
+  const [typed, suggested] = sentTurns()
+  expect(suggested.threadId).not.toBe(typed.threadId)
+  const {
+    threadId: _typedThread,
+    clientRequestId: _typedRequest,
+    ...typedTurn
+  } = typed
+  const {
+    threadId: _suggestedThread,
+    clientRequestId: _suggestedRequest,
+    ...suggestedTurn
+  } = suggested
+  expect(suggestedTurn).toEqual(typedTurn)
+  expect(
+    await screen.findByRole('article', { name: 'You said' }),
+  ).toHaveTextContent(question)
+})
+
+it('asks a free account out of daily requests to subscribe instead of sending a suggested question', async () => {
+  signIn()
+  answerTurns()
+  publish({ rateLimit: { kind: 'free_daily', maxRequests: 10, remaining: 0 } })
+  vi.spyOn(Math, 'random').mockReturnValue(0)
+  render(view())
+  const composer = await screen.findByRole('textbox', { name: 'Message' })
+  const prompt = () =>
+    screen.queryByRole('dialog', { name: 'No more free requests' })
+  fireEvent.blur(composer)
+  fireEvent.focus(composer)
+  expect(
+    await screen.findByRole('dialog', { name: 'No more free requests' }),
+  ).toBeVisible()
+  fireEvent.click(within(prompt()!).getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(prompt()).not.toBeInTheDocument())
+
+  fireEvent.click(
+    screen.getByRole('button', { name: "What's the weather near me today?" }),
+  )
+
+  expect(
+    await screen.findByRole('dialog', { name: 'No more free requests' }),
+  ).toBeVisible()
+  expect(client.events).not.toHaveBeenCalled()
+})
+
+it('opens the prompt library from the new chat screen', async () => {
+  signIn()
+  render(view())
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Prompts' }))
+
+  expect(
+    await screen.findByRole('dialog', { name: 'Prompt Library' }),
+  ).toBeVisible()
+})
