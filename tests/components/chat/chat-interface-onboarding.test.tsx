@@ -309,21 +309,21 @@ describe('choosing a workspace', () => {
   }
 
   const question = () =>
-    screen.queryByRole('dialog', { name: 'Choose a workspace' })
+    screen.queryByRole('main', { name: 'Choose a workspace' })
   const onboarding = () =>
     screen.queryByRole('heading', { name: 'Why Tinfoil Chat' })
 
   it.each([
     [
       'choosing it',
-      (dialog: HTMLElement) =>
+      (page: HTMLElement) =>
         fireEvent.click(
-          within(dialog).getByRole('button', { name: /^Personal/ }),
+          within(page).getByRole('button', { name: /^Personal/ }),
         ),
     ],
     [
       'closing the question',
-      (dialog: HTMLElement) => fireEvent.keyDown(dialog, { key: 'Escape' }),
+      (page: HTMLElement) => fireEvent.keyDown(page, { key: 'Escape' }),
     ],
   ])(
     'asks before onboarding and keeps the open workspace on %s',
@@ -340,23 +340,26 @@ describe('choosing a workspace', () => {
       )
       signIn({ profile: {} })
       render(view())
-      await settle()
+      await screen.findByRole('status', { name: 'Loading workspace' })
       expect(onboarding()).not.toBeInTheDocument()
-      expect(passkeyStart.initialized).toBe(false)
+      expect(passkeyStart.initialized).toBeUndefined()
 
       await act(async () => answer())
-      const dialog = await screen.findByRole('dialog', {
+      const page = await screen.findByRole('main', {
         name: 'Choose a workspace',
       })
       expect(
-        within(dialog).getByRole('button', { name: /^Acme/ }),
+        within(page).getByRole('button', { name: /^Acme/ }),
       ).toBeInTheDocument()
       expect(
-        within(dialog).queryByRole('button', { name: /^Lapsed/ }),
+        within(page).queryByRole('button', { name: /^Lapsed/ }),
       ).not.toBeInTheDocument()
       expect(onboarding()).not.toBeInTheDocument()
 
-      keep(dialog)
+      expect(
+        screen.queryByRole('textbox', { name: 'Message' }),
+      ).not.toBeInTheDocument()
+      keep(page)
 
       await screen.findByRole('heading', { name: 'Why Tinfoil Chat' })
       await waitFor(() => expect(question()).not.toBeInTheDocument())
@@ -406,11 +409,11 @@ describe('choosing a workspace', () => {
     listSeats([{ ...ACME, active: true }])
     signIn({ profile: {} })
     render(view())
-    const dialog = await screen.findByRole('dialog', {
+    const page = await screen.findByRole('main', {
       name: 'Choose a workspace',
     })
 
-    fireEvent.click(within(dialog).getByRole('button', { name: /^Acme/ }))
+    fireEvent.click(within(page).getByRole('button', { name: /^Acme/ }))
 
     expect(window.location.assign).toHaveBeenCalledExactlyOnceWith('/')
     expect(localStorage.getItem(WORKSPACE_LAST_USED)).toBe(
@@ -420,9 +423,9 @@ describe('choosing a workspace', () => {
       selection('alice', ACME),
     )
     await waitFor(() => expect(question()).not.toBeInTheDocument())
-    await settle()
+    await screen.findByRole('status', { name: 'Loading workspace' })
     expect(onboarding()).not.toBeInTheDocument()
-    expect(passkeyStart.initialized).toBe(false)
+    expect(passkeyStart.initialized).toBeUndefined()
   })
 
   it.each([
@@ -451,11 +454,11 @@ describe('choosing a workspace', () => {
       signIn({ profile: {} })
       errorHandling.logError.mockClear()
       render(view())
-      const dialog = await screen.findByRole('dialog', {
+      const page = await screen.findByRole('main', {
         name: 'Choose a workspace',
       })
 
-      fireEvent.click(within(dialog).getByRole('button', { name: button }))
+      fireEvent.click(within(page).getByRole('button', { name: button }))
 
       await screen.findByRole('heading', { name: 'Why Tinfoil Chat' })
       expect(errorHandling.logError).toHaveBeenCalledExactlyOnceWith(

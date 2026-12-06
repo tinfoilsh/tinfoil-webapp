@@ -63,7 +63,7 @@ import { useRouter } from 'next/router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { SubscribePromptModal } from '../modals/subscribe-prompt-modal'
-import { WorkspaceChoiceModal } from '../modals/workspace-choice-modal'
+import { WorkspaceChoiceScreen } from '../onboarding/workspace-choice-screen'
 import { UrlHashMessageHandler } from '../url-hash-message-handler'
 import { UrlHashSettingsHandler } from '../url-hash-settings-handler'
 import { ArtifactSidebar } from './artifact-sidebar'
@@ -213,7 +213,30 @@ type ChatInterfaceProps = {
   suppressIntroModals?: boolean
   inputMinHeight?: string
 }
-export function ChatInterface({
+export function ChatInterface(props: ChatInterfaceProps) {
+  const { userId } = useAuth()
+  const workspaceChoice = useWorkspaceChoice(
+    props.suppressIntroModals ? undefined : (userId ?? undefined),
+  )
+
+  if (workspaceChoice.isAsking)
+    return (
+      <WorkspaceChoiceScreen
+        workspaces={workspaceChoice.offered}
+        onChoose={workspaceChoice.choose}
+        onDismiss={workspaceChoice.dismiss}
+      />
+    )
+  if (workspaceChoice.isPending)
+    return (
+      <div role="status" aria-label="Loading workspace">
+        <LogoLoading />
+      </div>
+    )
+  return <WorkspaceChat {...props} />
+}
+
+function WorkspaceChat({
   initialChatId,
   initialProjectId,
   isLocalChatUrl = false,
@@ -468,9 +491,6 @@ export function ChatInterface({
   const hasDraft = !!input.trim() || !!quote || processedDocuments.length > 0
   // A reload loses the message being written: its text, quote and files.
   useReloadHold(hasDraft)
-  const workspaceChoice = useWorkspaceChoice(
-    isSignedIn && !suppressIntroModals ? user?.id : undefined,
-  )
   // Onboarding is shown to signed-in users once their profile has loaded,
   // unless the account completed it on any device. A refused key keeps the
   // profile from loading, so the account and this device decide then.
@@ -478,11 +498,7 @@ export function ChatInterface({
   // workspace, which may load the page into another.
   const { showOnboarding, isOnboardingReady, dismissOnboarding } =
     useOnboarding({
-      isAuthLoaded:
-        isAuthLoaded &&
-        !!session &&
-        (profileReady || keyLocked) &&
-        !workspaceChoice.isPending,
+      isAuthLoaded: isAuthLoaded && !!session && (profileReady || keyLocked),
       isSignedIn,
       userId: user?.id,
       hasCompletedOnboarding:
@@ -3240,13 +3256,6 @@ export function ChatInterface({
           />
         )}
       </AnimatePresence>
-
-      <WorkspaceChoiceModal
-        isOpen={workspaceChoice.isAsking}
-        workspaces={workspaceChoice.offered}
-        onChoose={workspaceChoice.choose}
-        onDismiss={workspaceChoice.dismiss}
-      />
 
       <SubscribePromptModal
         isOpen={isSubscribePromptOpen}

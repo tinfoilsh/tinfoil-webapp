@@ -231,6 +231,7 @@ function rememberWorkspaceOnDevice(workspace: DeviceWorkspace) {
 // --- The workspaces the user holds a seat in ---------------------------------
 
 const WORKSPACES_PATH = '/api/chat/workspaces'
+const WORKSPACE_LIST_TIMEOUT_MS = 8_000
 
 // A workspace the control plane lists: one where the user was given a seat.
 // An inactive seat does not open the workspace.
@@ -259,8 +260,10 @@ let pending: Promise<ChatWorkspace[]> | null = null
 let generation = 0
 
 async function fetchWorkspaces(): Promise<ChatWorkspace[]> {
-  const token = await authTokenManager.getValidToken()
+  const signal = AbortSignal.timeout(WORKSPACE_LIST_TIMEOUT_MS)
+  const token = await authTokenManager.getValidToken(signal)
   const response = await fetch(new URL(WORKSPACES_PATH, API_BASE_URL), {
+    signal,
     headers: { Authorization: `Bearer ${token}` },
     cache: 'no-store',
     credentials: 'omit',
