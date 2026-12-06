@@ -66,7 +66,7 @@ export function StreamNotifyBanner({
             role="status"
             className="rounded-t-3xl border border-b-0 border-border-subtle bg-surface-chat-background md:rounded-t-4xl"
           >
-            <div className="flex items-center gap-2 px-4 py-2 md:px-6">
+            <div className="flex items-center gap-2 py-2 pl-4 pr-2 md:pl-6">
               <p className="min-w-0 flex-1 text-sm text-content-secondary">
                 {bannerMessage(bannerState)}
               </p>
@@ -106,7 +106,7 @@ export function StreamNotifyBanner({
                   type="button"
                   onClick={onDismiss}
                   aria-label="Dismiss"
-                  className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full text-content-secondary transition-colors hover:bg-surface-chat hover:text-content-primary"
+                  className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-content-secondary transition-colors hover:bg-surface-chat hover:text-content-primary"
                 >
                   <TfBoxX className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
