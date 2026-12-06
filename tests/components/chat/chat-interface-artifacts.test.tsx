@@ -94,12 +94,14 @@ const summary = (
 const weekend = summary('weekend-chat', 'Weekend plans', null)
 const survey = summary('survey-chat', 'Survey results', project.id)
 
-// An artifact as the harness lists it, drawn three days ago.
+// An artifact's version as the harness lists it, drawn three days ago.
 const artifact = (
   thread: ThreadSummary,
   toolCallId: string,
+  artifactId: string,
   fields: Partial<Artifact> = {},
 ): Artifact => ({
+  artifactId,
   threadId: thread.id,
   threadTitle: thread.title,
   projectId: thread.projectId,
@@ -110,17 +112,23 @@ const artifact = (
   createdAt: new Date(Date.now() - 3 * MS_PER_DAY).toISOString(),
   ...fields,
 })
-const itinerary = artifact(weekend, 'call_itinerary', {
+const itinerary = artifact(weekend, 'call_itinerary', '00000000000000a1', {
   title: 'Trip itinerary',
   sourceType: 'url',
 })
-const packing = artifact(weekend, 'call_packing', { title: 'Packing list' })
-const budget = artifact(weekend, 'call_budget', { title: 'Trip budget' })
-const chart = artifact(survey, 'call_chart', {
+const packing = artifact(weekend, 'call_packing', '00000000000000a2', {
+  title: 'Packing list',
+})
+const budget = artifact(weekend, 'call_budget', '00000000000000a3', {
+  title: 'Trip budget',
+})
+const chart = artifact(survey, 'call_chart', '00000000000000a4', {
   title: 'Response chart',
   sourceType: 'html',
 })
-const findings = artifact(survey, 'call_findings', { title: 'Findings' })
+const findings = artifact(survey, 'call_findings', '00000000000000a5', {
+  title: 'Findings',
+})
 // A page of artifacts as the harness lists it: the last, with every older
 // chat's artifacts found, unless told otherwise.
 const listing = (
@@ -162,13 +170,17 @@ function answerListings(...answers: (ArtifactPage | Promise<ArtifactPage>)[]) {
   }
 }
 
-// Signs in to a harness that lists artifacts unless told it does not.
-function signInTo({ artifacts = true }: { artifacts?: boolean } = {}) {
+// Signs in to a harness that lists artifacts unless told it does not, and
+// keeps them apart from the chats as versions only when told it does.
+function signInTo({
+  artifacts = true,
+  artifactVersions = false,
+}: { artifacts?: boolean; artifactVersions?: boolean } = {}) {
   signIn({
     cloud: true,
     session: {
       ...testSession,
-      features: { ...testSession.features, artifacts },
+      features: { ...testSession.features, artifacts, artifactVersions },
     },
   })
   client.post.mockImplementation(
@@ -245,6 +257,42 @@ it('lists the artifacts of every stored chat a page at a time, each once', async
   expect(
     within(dialog).queryByRole('button', { name: 'Load more' }),
   ).not.toBeInTheDocument()
+})
+
+it('lists each artifact once by its id, and opens its latest version, from a harness that keeps versions', async () => {
+  signInTo({ artifactVersions: true })
+  // Another chat's reply revised the packing list between the two pages.
+  const revisedPacking = artifact(survey, 'call_repack', packing.artifactId, {
+    messageId: 'survey-chat-later-reply',
+    title: 'Packing list',
+  })
+  routes['/v1/artifacts/list'] = ({ cursor }) =>
+    cursor === 'page-2'
+      ? listing([revisedPacking, chart])
+      : listing([itinerary, packing], { nextCursor: 'page-2' })
+  routes['/v1/artifacts/get'] = () =>
+    opened(revisedPacking, markdownSource('Pack lighter'))
+  render(page())
+  const dialog = await openAllArtifacts()
+  fireEvent.click(
+    await within(dialog).findByRole('button', { name: 'Load more' }),
+  )
+
+  await within(dialog).findByText('Response chart')
+  expect(rows()).toEqual([
+    'Trip itineraryHosted preview · Weekend plans · 3d ago',
+    'Packing listMarkdown artifact · Weekend plans · 3d ago',
+    'Response chartHTML artifact · Survey results · 3d ago',
+  ])
+
+  fireEvent.click(within(dialog).getByText('Packing list'))
+
+  expect(
+    await screen.findByRole('heading', { name: 'Pack lighter' }),
+  ).toBeInTheDocument()
+  expect(requested('/v1/artifacts/get')).toEqual([
+    { key: KEY, artifactId: packing.artifactId },
+  ])
 })
 
 it('opens an artifact from the list in the artifact sidebar, leaving the open chat', async () => {
@@ -335,7 +383,7 @@ it("opens an artifact's chat from the list", async () => {
 })
 
 it('keeps an artifact it cannot draw in the list, and opens no sidebar for it', async () => {
-  const model = artifact(weekend, 'call_model', {
+  const model = artifact(weekend, 'call_model', '00000000000000a6', {
     title: 'Floor plan',
     sourceType: 'cad',
   })

@@ -8,9 +8,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 const LIST_FAILED = 'The artifacts could not be loaded.'
 
 // The artifacts of the account's stored chats, or of a project's chats, a
-// page at a time. The list is read as it is shown, and again when the
-// project it lists changes.
-export function useArtifacts(projectId?: string) {
+// page at a time, each once: by its artifactId where the harness offers
+// versions. The list is read as it is shown, and again when the project it
+// lists changes.
+export function useArtifacts(projectId: string | undefined, versions: boolean) {
   const { api } = useHarness()
   // The pages read so far, the cursor of the page after them, and whether
   // the harness was still finding the artifacts of older chats when it
@@ -51,7 +52,7 @@ export function useArtifacts(projectId?: string) {
         page = await listArtifacts(api, { projectId }, signal)
         if (signal.aborted) return
         setListed({
-          artifacts: withArtifactPage([], page.artifacts),
+          artifacts: withArtifactPage([], page.artifacts, versions),
           nextCursor: page.nextCursor,
           indexing: page.indexing,
         })
@@ -61,7 +62,7 @@ export function useArtifacts(projectId?: string) {
       if (!signal.aborted) failed(cause)
     })
     return () => controller.abort()
-  }, [api, projectId, retries, failed])
+  }, [api, projectId, versions, retries, failed])
 
   // A page after the first is offered only once the first stops changing.
   const nextCursor = listed?.indexing ? undefined : listed?.nextCursor
@@ -83,7 +84,11 @@ export function useArtifacts(projectId?: string) {
         (read) =>
           read && {
             ...read,
-            artifacts: withArtifactPage(read.artifacts, page.artifacts),
+            artifacts: withArtifactPage(
+              read.artifacts,
+              page.artifacts,
+              versions,
+            ),
             nextCursor: page.nextCursor,
           },
       )
@@ -92,7 +97,7 @@ export function useArtifacts(projectId?: string) {
     } finally {
       if (!signal.aborted) setLoadingMore(false)
     }
-  }, [api, projectId, nextCursor, loadingMore, failed])
+  }, [api, projectId, versions, nextCursor, loadingMore, failed])
 
   return {
     artifacts: listed?.artifacts ?? [],

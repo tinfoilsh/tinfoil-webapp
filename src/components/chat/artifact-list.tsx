@@ -2,8 +2,13 @@
 
 import { DEFAULT_CHAT_TITLE } from '@/constants/chat'
 import { useArtifacts } from '@/hooks/use-artifacts'
-import { artifactKey, getArtifact } from '@/services/harness/artifacts'
-import { useHarness } from '@/services/harness/provider'
+import {
+  artifactKey,
+  getArtifact,
+  listedVersion,
+} from '@/services/harness/artifacts'
+import { ARTIFACT_VERSIONS_FEATURE } from '@/services/harness/protocol'
+import { useHarness, useSessionFeature } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
 import type { Artifact } from '@/services/harness/types'
 import { logError } from '@/utils/error-handling'
@@ -64,6 +69,7 @@ export function ArtifactList({
   onOpenArtifact,
 }: ArtifactListProps) {
   const { api } = useHarness()
+  const versions = useSessionFeature(ARTIFACT_VERSIONS_FEATURE)
   const {
     artifacts,
     loading,
@@ -73,7 +79,7 @@ export function ArtifactList({
     loadingMore,
     loadMore,
     retry,
-  } = useArtifacts(projectId)
+  } = useArtifacts(projectId, versions)
   // The artifact being opened, and the one that could not be.
   const [opening, setOpening] = useState<string | null>(null)
   const [unopened, setUnopened] = useState<{
@@ -85,14 +91,18 @@ export function ArtifactList({
   useEffect(() => () => request.current?.abort(), [api, projectId])
 
   const open = async (artifact: Artifact) => {
-    const key = artifactKey(artifact)
+    const key = artifactKey(artifact, versions)
     request.current?.abort()
     const controller = new AbortController()
     request.current = controller
     setOpening(key)
     setUnopened(null)
     try {
-      const opened = await getArtifact(api, artifact, controller.signal)
+      const opened = await getArtifact(
+        api,
+        listedVersion(artifact, versions),
+        controller.signal,
+      )
       if (controller.signal.aborted) return
       const preview = artifactPreviewFromArguments(opened.arguments)
       if (!preview) {
@@ -134,7 +144,7 @@ export function ArtifactList({
       {artifacts.length > 0 && (
         <ul className="space-y-1">
           {artifacts.map((artifact) => {
-            const key = artifactKey(artifact)
+            const key = artifactKey(artifact, versions)
             const Icon = Object.hasOwn(SOURCE_ICONS, artifact.sourceType)
               ? SOURCE_ICONS[artifact.sourceType]
               : TfDocumentWithCode
