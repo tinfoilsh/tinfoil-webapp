@@ -628,8 +628,12 @@ describe('deleting all chats from the Data tab', () => {
     renderData({ onDeleteAllChats })
 
     await deleteAll()
-    await waitFor(() => expect(onDeleteAllChats).toHaveBeenCalledOnce())
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Keep favorites' }))
+    const keepFavorites = screen.getByRole('checkbox', {
+      name: 'Keep favorites',
+    })
+    // The box ignores clicks until the deletion finishes.
+    await waitFor(() => expect(keepFavorites).toBeEnabled())
+    fireEvent.click(keepFavorites)
     await deleteAll()
 
     await waitFor(() => expect(onDeleteAllChats).toHaveBeenCalledTimes(2))
