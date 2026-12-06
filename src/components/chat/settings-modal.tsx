@@ -931,15 +931,20 @@ export function SettingsModal({
     'alwaysNotifyEnabled',
     false,
   )
+  // Kept in state: the browser's permission changes without a render.
+  const [notificationsBlocked, setNotificationsBlocked] =
+    useState(pushPermissionDenied)
   // Turning it on asks this browser for permission, which only a click can.
   const handleAlwaysNotifyChange = (enabled: boolean) => {
     if (enabled && !pushPermissionGranted())
-      void requestPushPermission().catch((error) =>
-        logError('Failed to ask for notification permission', error, {
-          component: 'SettingsModal',
-          action: 'handleAlwaysNotifyChange',
-        }),
-      )
+      void requestPushPermission()
+        .then(() => setNotificationsBlocked(pushPermissionDenied()))
+        .catch((error) =>
+          logError('Failed to ask for notification permission', error, {
+            component: 'SettingsModal',
+            action: 'handleAlwaysNotifyChange',
+          }),
+        )
     setAlwaysNotify(enabled)
   }
 
@@ -2644,7 +2649,7 @@ ${encryptionKey.replace('key_', '')}
                               without being asked each time, on each of your
                               devices that allows notifications.
                             </div>
-                            {alwaysNotify && pushPermissionDenied() && (
+                            {alwaysNotify && notificationsBlocked && (
                               <div className="mt-1 font-aeonik-fono text-xs text-highlight">
                                 This browser blocks notifications from Tinfoil.
                               </div>

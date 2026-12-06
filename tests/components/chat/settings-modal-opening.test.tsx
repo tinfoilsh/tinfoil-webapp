@@ -274,6 +274,29 @@ describe('settings opening', () => {
     expect(getView().profile.alwaysNotifyEnabled).toBe(true)
   })
 
+  it('says so as soon as this browser refuses permission for always being notified', async () => {
+    const browser = installPushBrowser()
+    const answered = held<NotificationPermission>()
+    browser.requestPermission.mockReturnValue(answered.promise)
+    signIn({ cloud: true })
+    answerProfileUpdates()
+    render(<Harness initialTab="chat" isSignedIn />)
+    const alwaysNotify = screen.getByRole('checkbox', {
+      name: 'Always notify me',
+    })
+    const blocked = 'This browser blocks notifications from Tinfoil.'
+
+    fireEvent.click(alwaysNotify)
+    // The setting is saved while the prompt still waits for the user.
+    await waitFor(() => expect(alwaysNotify).toBeChecked())
+    expect(screen.queryByText(blocked)).toBeNull()
+
+    browser.state.permission = 'denied'
+    await act(async () => answered.resolve('denied'))
+
+    expect(await screen.findByText(blocked)).toBeInTheDocument()
+  })
+
   it('keeps the text size chosen in settings on this device, out of the profile', async () => {
     signIn({ cloud: true })
     onTestFinished(() =>
