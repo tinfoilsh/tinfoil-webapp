@@ -15,8 +15,10 @@ export type NotifyBannerState =
   'hidden' | 'offer' | 'enabling' | 'confirmed' | 'failed'
 
 // What became of a run's offer once the user answered it. A run answered
-// is not offered again, whatever the answer came to.
-type Answer = Exclude<NotifyBannerState, 'hidden' | 'offer'> | 'closed'
+// is not offered again, whatever the answer came to. A run set up without an
+// offer is 'automatic' until its setup ends.
+type Answer =
+  Exclude<NotifyBannerState, 'hidden' | 'offer'> | 'closed' | 'automatic'
 
 interface UseStreamNotifyBannerArgs {
   chat: Pick<Chat, 'isLocalOnly' | 'isTemporary' | 'projectId'>
@@ -55,8 +57,9 @@ interface UseStreamNotifyBannerReturn {
  *
  * An account that always asks to be notified is not offered: once a run has
  * streamed for the delay, this browser is set up for it on its own, where it
- * may already show notifications. A browser that may not yet is offered as
- * before, since only a click can ask for permission.
+ * may already show notifications, and only a setup that fails shows. A
+ * browser that may not yet is offered as before, since only a click can ask
+ * for permission, and so is a run offered before the switch was turned on.
  */
 export function useStreamNotifyBanner({
   chat,
@@ -77,7 +80,6 @@ export function useStreamNotifyBanner({
   const offerable =
     !!userId && pushNotificationsAvailable() && !pushPermissionDenied()
   const [alwaysNotify] = useProfileSetting('alwaysNotifyEnabled', false)
-  const automatic = offerable && alwaysNotify && pushPermissionGranted()
 
   // A run's offer stays closed once it is, also when a setup the user
   // dismissed ends afterwards.
@@ -103,10 +105,15 @@ export function useStreamNotifyBanner({
   // up for it when the account always asks to be notified.
   const onWaited = useEffectEvent((key: string) => {
     setWaited(key)
+    // Permission is read as the run is set up: a prompt answered since this
+    // rendered changes no state.
+    const automatic = offerable && alwaysNotify && pushPermissionGranted()
     if (!automatic || !run || !userId || key !== runKey || answers.has(key))
       return
-    answerRun(key, 'closed')
-    void notifyWhenReplyReadyIfPermitted(replyNotification(run, userId))
+    answerRun(key, 'automatic')
+    void notifyWhenReplyReadyIfPermitted(replyNotification(run, userId)).then(
+      (result) => answerRun(key, result === 'failed' ? 'failed' : 'closed'),
+    )
   })
 
   useEffect(() => {
@@ -145,10 +152,10 @@ export function useStreamNotifyBanner({
   const bannerState: NotifyBannerState = !runKey
     ? 'hidden'
     : answer
-      ? answer === 'closed'
+      ? answer === 'closed' || answer === 'automatic'
         ? 'hidden'
         : answer
-      : offerable && !automatic && waited === runKey
+      : offerable && waited === runKey
         ? 'offer'
         : 'hidden'
 

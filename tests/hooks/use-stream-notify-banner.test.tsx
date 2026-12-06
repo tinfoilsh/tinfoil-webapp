@@ -3,6 +3,7 @@ import { useStreamNotifyBanner } from '@/components/chat/hooks/use-stream-notify
 import { API_BASE_URL } from '@/config'
 import { authTokenManager } from '@/services/auth'
 import { localSummary } from '@/services/harness/local-threads'
+import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import type { Frame, Turn } from '@/services/harness/types'
 import { useThread } from '@/services/harness/use-thread'
@@ -539,6 +540,38 @@ describe('an account that always asks to be notified', () => {
       expect.objectContaining({ runId: second.runId, device: FCM_TOKEN }),
     )
     expect(stateOf(result)).toBe('hidden')
+  })
+
+  it('says so when this browser could not be set up, then leaves the run', async () => {
+    installPushBrowser({ permission: 'granted' })
+    controlplane(503)
+    const { result, ask } = await openChat(alwaysNotify)
+    await ask()
+
+    pass(DELAY)
+    await settled(() => stateOf(result) !== 'hidden')
+
+    expect(stateOf(result)).toBe('failed')
+    expect(notifyRequests()).toEqual([])
+    pass(CONSTANTS.NOTIFY_BANNER_CONFIRMATION_MS)
+    expect(stateOf(result)).toBe('hidden')
+  })
+
+  // A run offered before the switch was turned on keeps its offer, which is
+  // all that can still set it up.
+  it('leaves the offer of a run made before the switch was turned on', async () => {
+    installPushBrowser({ permission: 'granted' })
+    controlplane()
+    const { result, ask } = await openChat()
+    await ask()
+    pass(DELAY)
+    expect(stateOf(result)).toBe('offer')
+
+    act(() => publish({ profile: { alwaysNotifyEnabled: true } }))
+    pass(DELAY * 2)
+
+    expect(stateOf(result)).toBe('offer')
+    expect(notifyRequests()).toEqual([])
   })
 
   // Only a click can ask for permission, so a browser that has not given it

@@ -140,7 +140,11 @@ interface ReplyNotificationRequest {
 export function notifyWhenReplyReady(
   request: ReplyNotificationRequest,
 ): Promise<ReplyNotification> {
-  return setUpReplyNotification(request, () => Notification.requestPermission())
+  return setUpReplyNotification(
+    request,
+    () => Notification.requestPermission(),
+    'notifyWhenReplyReady',
+  )
 }
 
 /**
@@ -151,12 +155,18 @@ export function notifyWhenReplyReady(
 export function notifyWhenReplyReadyIfPermitted(
   request: ReplyNotificationRequest,
 ): Promise<ReplyNotification> {
-  return setUpReplyNotification(request, async () => Notification.permission)
+  return setUpReplyNotification(
+    request,
+    async () => Notification.permission,
+    'notifyWhenReplyReadyIfPermitted',
+  )
 }
 
 async function setUpReplyNotification(
   { userId, session, path, notify }: ReplyNotificationRequest,
   permit: () => Promise<NotificationPermission>,
+  // The function that asked, which a failure is logged under.
+  action: string,
 ): Promise<ReplyNotification> {
   let tag: string | undefined
   try {
@@ -197,7 +207,7 @@ async function setUpReplyNotification(
     if (!session.aborted)
       logError('Failed to set up a reply notification', error, {
         component: 'push-notifications',
-        action: 'notifyWhenReplyReady',
+        action,
       })
     // No push will carry the tag, so the browser keeps no record of it.
     if (tag) await forgetReplyTag(tag).catch(() => {})
