@@ -113,6 +113,33 @@ export function selectedWorkspace(userId: string): OrgWorkspace | null {
   )
 }
 
+// Whether a user chose a workspace on this device, the personal one included.
+export function hasChosenWorkspace(userId: string): boolean {
+  return readSelection(localStorage, WORKSPACE_LAST_USED, userId) !== undefined
+}
+
+function recordSelection(userId: string, workspace: OrgWorkspace | null) {
+  const selection = JSON.stringify({ userId, workspace })
+  localStorage.setItem(WORKSPACE_LAST_USED, selection)
+  sessionStorage.setItem(WORKSPACE_SELECTED, selection)
+}
+
+// Records the workspace this page serves as the one the user chose, which
+// the tabs the user opens next open in too.
+export function keepChosenWorkspace(
+  userId: string,
+  workspace: OrgWorkspace | null,
+) {
+  try {
+    recordSelection(userId, workspace)
+  } catch (error) {
+    logError('Failed to record the chosen workspace', error, {
+      component: 'workspaces',
+      action: 'keepChosenWorkspace',
+    })
+  }
+}
+
 // Keeps this tab in the workspace it opened, whichever another tab opens
 // next.
 export function keepWorkspaceInTab(
@@ -131,26 +158,26 @@ export function keepWorkspaceInTab(
 
 // Opens a workspace in this tab, and in the tabs the user opens next, by
 // loading the home page into it. Every workspace keeps its data on the
-// device.
+// device. Returns whether the page is loading it: a choice the device cannot
+// record leaves the page in the workspace it serves.
 export function switchWorkspace(
   userId: string,
   workspace: OrgWorkspace | null,
-) {
-  const selection = JSON.stringify({ userId, workspace })
+): boolean {
   try {
-    localStorage.setItem(WORKSPACE_LAST_USED, selection)
-    sessionStorage.setItem(WORKSPACE_SELECTED, selection)
+    recordSelection(userId, workspace)
   } catch (error) {
     logError('Failed to switch workspaces', error, {
       component: 'workspaces',
       action: 'switchWorkspace',
     })
-    return
+    return false
   }
   // A page load, not a route change: what the page holds in memory belongs
   // to the workspace it leaves.
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
   window.location.assign(WORKSPACE_HOME_PATH)
+  return true
 }
 
 // Leaves an organization's workspace whose seat is gone for the personal
