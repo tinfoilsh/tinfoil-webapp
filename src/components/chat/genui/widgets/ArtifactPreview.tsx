@@ -27,6 +27,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { cn } from '@/components/ui/utils'
+import { DEFAULT_CHAT_TITLE } from '@/constants/chat'
 import { getArtifact } from '@/services/harness/artifacts'
 import { drawingKey } from '@/services/harness/followed-artifacts'
 import type { HarnessAPI } from '@/services/harness/runtime'
@@ -56,7 +57,6 @@ export const OPEN_ARTIFACT_PREVIEW_EVENT = 'openArtifactPreviewSidebar'
 export const LATEST_VERSION_FAILED = "Couldn't load the latest version."
 // What a card whose artifact changed since it was drawn says of where.
 const UPDATED_LATER_IN_CHAT = 'Updated later in this chat'
-const UNTITLED_CHAT = 'New chat'
 const editedIn = (chatTitle: string) => `Edited in “${chatTitle}”`
 
 export type ArtifactSource = RenderArtifactPreviewArgs['source']
@@ -613,7 +613,7 @@ function ArtifactPreviewInlineCard({
   const subtitle = latest
     ? latest.threadId === versions?.threadId
       ? UPDATED_LATER_IN_CHAT
-      : editedIn(latest.threadTitle || UNTITLED_CHAT)
+      : editedIn(latest.threadTitle || DEFAULT_CHAT_TITLE)
     : (description ?? getSourceLabel(source))
   const [downloading, setDownloading] = useState(false)
   const [latestFailed, setLatestFailed] = useState(false)
