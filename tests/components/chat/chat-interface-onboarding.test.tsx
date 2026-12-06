@@ -342,7 +342,7 @@ describe('choosing a workspace', () => {
       render(view())
       await screen.findByRole('status', { name: 'Loading workspace' })
       expect(onboarding()).not.toBeInTheDocument()
-      expect(passkeyStart.initialized).toBeUndefined()
+      expect(passkeyStart.initialized).toBe(false)
 
       await act(async () => answer())
       const page = await screen.findByRole('main', {
@@ -425,7 +425,7 @@ describe('choosing a workspace', () => {
     await waitFor(() => expect(question()).not.toBeInTheDocument())
     await screen.findByRole('status', { name: 'Loading workspace' })
     expect(onboarding()).not.toBeInTheDocument()
-    expect(passkeyStart.initialized).toBeUndefined()
+    expect(passkeyStart.initialized).toBe(false)
   })
 
   it.each([

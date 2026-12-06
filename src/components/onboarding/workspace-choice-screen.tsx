@@ -24,7 +24,7 @@ export function WorkspaceChoiceScreen({
   return (
     <main
       aria-labelledby="workspace-heading"
-      className="flex min-h-dvh items-center justify-center bg-surface-chat-background px-6 py-16 font-aeonik"
+      className="app-shell flex flex-col items-center overflow-y-auto bg-surface-chat-background px-6 py-16 font-aeonik"
       onKeyDown={(event) => {
         if (event.key === 'Escape') onDismiss()
       }}
@@ -32,7 +32,7 @@ export function WorkspaceChoiceScreen({
       <Head>
         <title>Choose a workspace · Tinfoil Chat</title>
       </Head>
-      <div className="w-full max-w-sm">
+      <div className="my-auto w-full max-w-sm">
         <Logo className="mx-auto mb-10 h-9 w-auto dark:hidden" />
         <Logo dark className="mx-auto mb-10 hidden h-9 w-auto dark:block" />
         <h1

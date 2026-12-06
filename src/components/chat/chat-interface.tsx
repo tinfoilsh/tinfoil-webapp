@@ -213,30 +213,7 @@ type ChatInterfaceProps = {
   suppressIntroModals?: boolean
   inputMinHeight?: string
 }
-export function ChatInterface(props: ChatInterfaceProps) {
-  const { userId } = useAuth()
-  const workspaceChoice = useWorkspaceChoice(
-    props.suppressIntroModals ? undefined : (userId ?? undefined),
-  )
-
-  if (workspaceChoice.isAsking)
-    return (
-      <WorkspaceChoiceScreen
-        workspaces={workspaceChoice.offered}
-        onChoose={workspaceChoice.choose}
-        onDismiss={workspaceChoice.dismiss}
-      />
-    )
-  if (workspaceChoice.isPending)
-    return (
-      <div role="status" aria-label="Loading workspace">
-        <LogoLoading />
-      </div>
-    )
-  return <WorkspaceChat {...props} />
-}
-
-function WorkspaceChat({
+export function ChatInterface({
   initialChatId,
   initialProjectId,
   isLocalChatUrl = false,
@@ -491,6 +468,14 @@ function WorkspaceChat({
   const hasDraft = !!input.trim() || !!quote || processedDocuments.length > 0
   // A reload loses the message being written: its text, quote and files.
   useReloadHold(hasDraft)
+  // A chat opened through /newchat keeps its workspace when its first
+  // message gives it a permanent URL.
+  const [skipInitialWorkspaceChoice] = useState(suppressIntroModals)
+  const workspaceChoice = useWorkspaceChoice(
+    isSignedIn && !suppressIntroModals && !skipInitialWorkspaceChoice
+      ? user?.id
+      : undefined,
+  )
   // Onboarding is shown to signed-in users once their profile has loaded,
   // unless the account completed it on any device. A refused key keeps the
   // profile from loading, so the account and this device decide then.
@@ -498,7 +483,11 @@ function WorkspaceChat({
   // workspace, which may load the page into another.
   const { showOnboarding, isOnboardingReady, dismissOnboarding } =
     useOnboarding({
-      isAuthLoaded: isAuthLoaded && !!session && (profileReady || keyLocked),
+      isAuthLoaded:
+        isAuthLoaded &&
+        !!session &&
+        (profileReady || keyLocked) &&
+        !workspaceChoice.isPending,
       isSignedIn,
       userId: user?.id,
       hasCompletedOnboarding:
@@ -937,7 +926,7 @@ function WorkspaceChat({
   const stopReply = useRef(cancelGenerationAndResumeQueue)
   stopReply.current = cancelGenerationAndResumeQueue
   useEffect(() => {
-    if (loadingState !== 'loading') return
+    if (loadingState !== 'loading' || workspaceChoice.isPending) return
     const stopWithEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing)
         return
@@ -952,7 +941,7 @@ function WorkspaceChat({
     }
     window.addEventListener('keydown', stopWithEscape)
     return () => window.removeEventListener('keydown', stopWithEscape)
-  }, [loadingState])
+  }, [loadingState, workspaceChoice.isPending])
   const queuedMessages = thread.queue
   const removeQueuedMessage = (id: string) => {
     void thread.removeQueued(id).catch(thread.report)
@@ -1657,6 +1646,7 @@ function WorkspaceChat({
   createNewChatRef.current = createNewChat
   // Keyboard shortcuts
   useEffect(() => {
+    if (workspaceChoice.isPending) return
     const handleKeyDown = (e: KeyboardEvent) => {
       // Cmd+. (or Ctrl+.) to toggle sidebar
       if ((e.metaKey || e.ctrlKey) && e.key === '.') {
@@ -1698,6 +1688,7 @@ function WorkspaceChat({
     hasCurrentMessages,
     isSearchModalOpen,
     handleOpenSearchModal,
+    workspaceChoice.isPending,
   ])
 
   // iOS Safari keyboard fix: keep a CSS var in sync with the *visual* viewport height.
@@ -2105,6 +2096,22 @@ function WorkspaceChat({
       </PageNotice>
     )
   }
+
+  if (workspaceChoice.isAsking)
+    return (
+      <WorkspaceChoiceScreen
+        workspaces={workspaceChoice.offered}
+        onChoose={workspaceChoice.choose}
+        onDismiss={workspaceChoice.dismiss}
+      />
+    )
+
+  if (workspaceChoice.isPending)
+    return (
+      <div role="status" aria-label="Loading workspace">
+        <LogoLoading />
+      </div>
+    )
 
   if (!session || !logoAnimDone) {
     return (
