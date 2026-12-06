@@ -3,7 +3,7 @@ import { useStreamNotifyBanner } from '@/components/chat/hooks/use-stream-notify
 import { API_BASE_URL } from '@/config'
 import { authTokenManager } from '@/services/auth'
 import { localSummary } from '@/services/harness/local-threads'
-import { publish } from '@/services/harness/runtime'
+import { getView, publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import type { Frame, Turn } from '@/services/harness/types'
 import { useThread } from '@/services/harness/use-thread'
@@ -163,9 +163,11 @@ async function openChat({
   signIn({ userId, cloud: !!userId, profile, session })
   if (userId) authTokenManager.initialize(async () => `${userId}-token`)
   answerNotify = async () => ({})
-  client.post.mockImplementation(async (path: string) => {
+  client.post.mockImplementation(async (path: string, input) => {
     if (path === '/v1/threads/notify') return answerNotify()
     if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+    if (path === '/v1/profile/update')
+      return { ...(input as { patch: object }).patch }
     throw new Error(`Unexpected ${path}`)
   })
   const runs = scriptRuns()
@@ -513,13 +515,89 @@ describe('accepting the offer', () => {
   })
 })
 
+// A session from a harness that keeps always being notified with the profile.
+const alwaysNotifySession = {
+  ...testSession,
+  features: { ...testSession.features, alwaysNotify: true },
+}
+
+describe('the offer to always be notified once a reply will be', () => {
+  const profileUpdates = () =>
+    client.post.mock.calls
+      .filter(([path]) => path === '/v1/profile/update')
+      .map(([, input]) => input)
+
+  it('stays until answered, then turns the setting on and confirms for a while', async () => {
+    const browser = installPushBrowser()
+    controlplane()
+    const { result, ask, finish } = await openChat({
+      session: alwaysNotifySession,
+    })
+    const first = await ask()
+    pass(DELAY)
+    await clickNotify(result)
+    expect(stateOf(result)).toBe('offerAlways')
+    pass(CONSTANTS.NOTIFY_BANNER_CONFIRMATION_MS * 2)
+    expect(stateOf(result)).toBe('offerAlways')
+
+    act(() => result.current.banner.enableAlwaysNotify())
+
+    expect(stateOf(result)).toBe('confirmed')
+    await settled(() => profileUpdates().length === 1)
+    expect(profileUpdates()).toStrictEqual([
+      { key: KEY, patch: { alwaysNotifyEnabled: true } },
+    ])
+    expect(getView().profile.alwaysNotifyEnabled).toBe(true)
+    // Notify already had this browser allowed to show notifications.
+    expect(browser.requestPermission).toHaveBeenCalledOnce()
+    pass(CONSTANTS.NOTIFY_BANNER_CONFIRMATION_MS - 1)
+    expect(stateOf(result)).toBe('confirmed')
+    pass(1)
+    expect(stateOf(result)).toBe('hidden')
+
+    // The next run is set up without an offer.
+    await finish(first)
+    const second = await ask()
+    pass(DELAY)
+    await settled(() => notifyRequests().length === 2)
+    expect(notifyRequests()[1]).toEqual(
+      expect.objectContaining({ runId: second.runId, device: FCM_TOKEN }),
+    )
+    expect(stateOf(result)).toBe('hidden')
+  })
+
+  it.each([
+    ['a harness that cannot keep the setting', {}],
+    [
+      'an account that always asks already',
+      {
+        session: alwaysNotifySession,
+        profile: { alwaysNotifyEnabled: true },
+      },
+    ],
+  ])('is not made by %s', async (_name, account) => {
+    // A browser that has not yet allowed notifications is offered Notify
+    // even where the account always asks.
+    installPushBrowser()
+    controlplane()
+    const { result, ask } = await openChat(account)
+    await ask()
+    pass(DELAY)
+    expect(stateOf(result)).toBe('offer')
+
+    await clickNotify(result)
+
+    expect(stateOf(result)).toBe('confirmed')
+    pass(CONSTANTS.NOTIFY_BANNER_CONFIRMATION_MS)
+    expect(stateOf(result)).toBe('hidden')
+    expect(profileUpdates()).toEqual([])
+  })
+})
+
 describe('an account that always asks to be notified', () => {
   const alwaysNotify = {
     profile: { alwaysNotifyEnabled: true },
-    session: {
-      ...testSession,
-      features: { ...testSession.features, alwaysNotify: true },
-    },
+    session: alwaysNotifySession,
   }
 
   it('has this browser notified of each run once it has waited, without an offer or a prompt', async () => {

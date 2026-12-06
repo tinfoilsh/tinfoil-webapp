@@ -9,6 +9,7 @@ import type { NotifyBannerState } from './hooks/use-stream-notify-banner'
 interface StreamNotifyBannerProps {
   bannerState: NotifyBannerState
   onNotify: () => void
+  onNotifyAlways: () => void
   onDismiss: () => void
 }
 
@@ -16,6 +17,8 @@ function bannerMessage(state: NotifyBannerState): string {
   switch (state) {
     case 'confirmed':
       return "You'll be notified when the reply is ready."
+    case 'offerAlways':
+      return "You'll be notified when the reply is ready. Would you like to always be notified?"
     case 'failed':
       return "Notifications couldn't be enabled in this browser."
     default:
@@ -32,6 +35,7 @@ function bannerMessage(state: NotifyBannerState): string {
 export function StreamNotifyBanner({
   bannerState,
   onNotify,
+  onNotifyAlways,
   onDismiss,
 }: StreamNotifyBannerProps) {
   const prefersReducedMotion = useReducedMotion()
@@ -87,6 +91,15 @@ export function StreamNotifyBanner({
                         />
                       </span>
                     )}
+                  </button>
+                )}
+                {bannerState === 'offerAlways' && (
+                  <button
+                    type="button"
+                    onClick={onNotifyAlways}
+                    className="rounded-lg bg-primary px-3 py-1 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
+                  >
+                    Notify always
                   </button>
                 )}
                 <button
