@@ -145,7 +145,7 @@ function view() {
   )
 }
 
-// Lets the page settle: its effects, and a lazily shown onboarding.
+// Lets the page settle its effects.
 async function settle() {
   await screen.findByRole('textbox', { name: 'Message' })
   for (let i = 0; i < 3; i++)
@@ -164,6 +164,14 @@ it.each([
   signIn({ profile: {} })
   render(view())
   await settle()
+  // React reveals the lazily loaded onboarding a moment after its fallback,
+  // so the page has decided once onboarding shows or passkey prompts start.
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('heading', { name: 'Why Tinfoil Chat' }) ??
+        passkeyStart.initialized,
+    ).toBeTruthy(),
+  )
   expect(
     screen.queryByRole('heading', { name: 'Why Tinfoil Chat' }) !== null,
   ).toBe(shown)
