@@ -112,7 +112,8 @@ export type ComposerProps = {
   // taller two-row layout.
   hasMessages?: boolean
   // Keeps the two-row layout during a conversation too, for surfaces too
-  // narrow to give the textarea a row shared with the controls.
+  // narrow to give the textarea a row shared with the controls, or controls
+  // too wide to share one.
   stacked?: boolean
   enterToNewline?: boolean
   // Edits the draft as a list on a key press, and says whether it did.

@@ -377,6 +377,8 @@ export const ChatInput = memo(function ChatInput({
     processedDocuments?.some((doc) => isDocumentSubmittable(doc)),
   )
 
+  const showResearchChip = Boolean(researchEnabled && onResearchToggle)
+
   return (
     <Composer
       ref={composerRef}
@@ -390,6 +392,9 @@ export const ChatInput = memo(function ChatInput({
       onFocus={handleInputFocus}
       inputMinHeight={inputMinHeight}
       hasMessages={hasMessages}
+      // The deep research chip is too wide to sit beside the text, so the
+      // controls keep their own row below it.
+      stacked={showResearchChip}
       enterToNewline={enterToNewline}
       onListKeyDown={handleListKeyDown}
       onPaste={handlePaste}
@@ -787,7 +792,7 @@ export const ChatInput = memo(function ChatInput({
               </>
             )}
           </div>
-          {researchEnabled && onResearchToggle && (
+          {showResearchChip && (
             <button
               type="button"
               onClick={onResearchToggle}
