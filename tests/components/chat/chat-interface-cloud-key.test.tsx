@@ -121,10 +121,11 @@ beforeAll(() => {
 afterAll(() => {
   MotionGlobalConfig.skipAnimations = false
 })
-// The lazy settings modal loads before the tests, so opening it is not timed
-// with loading its module.
+// The lazy settings and cloud sync setup modals load before the tests, so
+// opening them is not timed with loading their modules.
 beforeAll(async () => {
   await import('@/components/chat/settings-modal')
+  await import('@/components/modals/cloud-sync-setup-modal')
 })
 beforeEach(() => {
   const setAttribute = HTMLIFrameElement.prototype.setAttribute
