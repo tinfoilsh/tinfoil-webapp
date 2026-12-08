@@ -1,9 +1,11 @@
+import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
 import { HarnessClient } from '@tinfoil/chat-client/client'
 import { withHeldImages } from '@tinfoil/chat-client/held-images'
 import { logError } from '@tinfoil/chat-client/logging'
 import {
   ERROR_ACTIONS,
   ERROR_CODES,
+  QUOTA_KINDS,
   ROUTES,
 } from '@tinfoil/chat-client/protocol'
 import {
@@ -17,6 +19,7 @@ import type {
   BrowserResult,
   BrowserToolRequest,
   Frame,
+  HarnessErrorBody,
   Session,
   TerminalEvent,
   Turn,
@@ -143,6 +146,7 @@ export class TaskController {
   private generation = 0
   private transitions: Promise<void> = Promise.resolve()
   private readonly summaries = new Map<string, View['tasks'][number]>()
+  private credits?: ChatCredits
 
   constructor(
     private readonly client: HarnessClient,
@@ -152,7 +156,12 @@ export class TaskController {
     private readonly settings: TaskSettings,
     private readonly createBrowser: CreateBrowser = (signal, interrupted) =>
       new BrowserDriver(signal, interrupted),
-  ) {}
+  ) {
+    client.onCredits = (credits) => {
+      this.credits = credits ?? undefined
+      void this.emit()
+    }
+  }
 
   // Opens on a new chat, or on the chat a panel that lost its connection was
   // showing, for it to go on in.
@@ -258,6 +267,7 @@ export class TaskController {
         queue: task.queue ?? [],
         resumes: task.resumes ?? [],
         error: task.error,
+        quota: this.quotaOf(task),
         notice: this.reconnecting
           ? RECONNECTING
           : this.resuming
@@ -269,7 +279,28 @@ export class TaskController {
         preview: this.review.preview,
       },
       askingConsent: this.consent !== undefined,
+      credits: this.credits,
     })
+  }
+
+  // Keeps which quota stopped a task's run, as the chat service named it,
+  // for as long as the task shows the error it left.
+  private noteQuota(
+    task: Task,
+    detail: Pick<HarnessErrorBody, 'code' | 'kind' | 'message'>,
+  ) {
+    if (
+      detail.code === ERROR_CODES.quotaExhausted &&
+      detail.kind &&
+      task.error === detail.message
+    )
+      task.stoppedBy = { error: detail.message, kind: detail.kind }
+  }
+
+  private quotaOf(task: Task): string | undefined {
+    return task.stoppedBy && task.stoppedBy.error === task.error
+      ? task.stoppedBy.kind
+      : undefined
   }
 
   private async save(task: Task) {
@@ -382,6 +413,18 @@ export class TaskController {
         consent.resolve(command.allow)
         if (this.task) this.task.phase = 'running'
         await this.emit()
+        return
+      }
+      case 'acceptCredits': {
+        await this.client.acceptCredits()
+        this.checkGeneration(generation)
+        // The task the hourly limit stopped goes on.
+        const task = this.task
+        if (
+          task?.phase === 'interrupted' &&
+          this.quotaOf(task) === QUOTA_KINDS.hourly
+        )
+          await this.handle({ kind: 'resume' }, generation)
         return
       }
       case 'new':
@@ -751,6 +794,7 @@ export class TaskController {
           : going.aborted
             ? STOPPED
             : errorText(cause)
+      if (cause instanceof HarnessError) this.noteQuota(task, cause.detail)
       await driver.dispose()
       if (task.receipt) {
         ending = (await this.cancelAndCollect(task)) ?? ending
@@ -780,8 +824,10 @@ export class TaskController {
         event.type === 'RUN_ERROR' || event.metadata?.cancelled
           ? 'interrupted'
           : 'completed'
-      if (event.type === 'RUN_ERROR') task.error = event.message
-      else if (!event.metadata?.cancelled) task.error = undefined
+      if (event.type === 'RUN_ERROR') {
+        task.error = event.message
+        this.noteQuota(task, event)
+      } else if (!event.metadata?.cancelled) task.error = undefined
       task.receipt = undefined
       return event
     }

@@ -217,7 +217,7 @@ function browserRequest(turn: Turn, executionId = 'execution'): Frame {
 // A run the chat service failed.
 function failed(
   turn: Turn,
-  failure: { code: string; action: string; retryAfter?: number },
+  failure: { code: string; action: string; retryAfter?: number; kind?: string },
 ): Frame {
   return {
     id: 2,
@@ -238,6 +238,7 @@ function failingRuns(
     code: string
     action: string
     retryAfter?: number
+    kind?: string
     acts?: boolean
   }[]
 ) {
@@ -262,6 +263,11 @@ function failingRuns(
 }
 const MODEL_UNAVAILABLE = { code: 'MODEL_UNAVAILABLE', action: 'retry' }
 const BROWSER_TIMEOUT = { code: 'BROWSER_TIMEOUT', action: 'stop' }
+const HOURLY_QUOTA = {
+  code: 'QUOTA_EXHAUSTED',
+  action: 'wait',
+  kind: 'hourly',
+}
 // How long a task waits to take itself up again from a failure the chat
 // service says may not happen again.
 const RESUME_DELAY_MS = 2_000
@@ -1279,6 +1285,84 @@ test.each([
   // Nothing waits to take the task up again.
   expect(vi.getTimerCount()).toBe(0)
   expect(turns).toHaveLength(1)
+})
+
+test('a task the hourly limit stops is offered API credits, and goes on once the user accepts them', async () => {
+  const { controller, until } = setup()
+  const resetsAt = Date.now() + 30 * 60_000
+  const turns = failingRuns(HOURLY_QUOTA)
+  await controller.initialize()
+  await controller.command(send)
+  await until((view) => view.task?.phase === 'interrupted')
+  // The chat access minted once the run stopped comes with an offer.
+  client.onCredits?.({ mode: 'offered', until: resetsAt })
+  const offered = await until((view) => view.credits?.mode === 'offered')
+  expect(offered.task).toMatchObject({
+    phase: 'interrupted',
+    error: 'The chat service says QUOTA_EXHAUSTED',
+    quota: 'hourly',
+  })
+
+  client.acceptCredits.mockImplementation(async () =>
+    client.onCredits?.({ mode: 'credits', until: resetsAt }),
+  )
+  await controller.command({ kind: 'acceptCredits' })
+  const resumed = await until((view) => view.task?.phase === 'completed')
+  expect(client.acceptCredits).toHaveBeenCalledOnce()
+  expect(turns).toHaveLength(2)
+  expect(turns[1].content).toContain('Original request: Save the form')
+  expect(resumed.credits).toEqual({ mode: 'credits', until: resetsAt })
+  expect(resumed.task?.quota).toBeUndefined()
+})
+
+test('a task the hourly limit stopped is still known as such once another stops, and once the worker starts again', async () => {
+  const { controller, until, store } = setup()
+  failingRuns(HOURLY_QUOTA, HOURLY_QUOTA)
+  await controller.initialize()
+  await controller.command(send)
+  const first = await until((view) => view.task?.phase === 'interrupted')
+  const firstId = first.task!.id
+  await controller.command({ kind: 'new' })
+  await controller.command(send)
+  await until(
+    (view) => view.task?.phase === 'interrupted' && view.task.id !== firstId,
+  )
+  await controller.command({ kind: 'select', id: firstId })
+  const selected = await until((view) => view.task?.id === firstId)
+  expect(selected.task?.quota).toBe('hourly')
+
+  // The worker starts again on the chat the panel showed.
+  const again = setup()
+  await again.store.put((await store.get('alice', firstId))!)
+  await again.controller.initialize(undefined, firstId)
+  const reopened = await again.until(
+    (view) => !!view.session && view.task?.id === firstId,
+  )
+  expect(reopened.task).toMatchObject({
+    phase: 'interrupted',
+    quota: 'hourly',
+  })
+})
+
+test('a task stopped once the API credits run out says so only while it shows that error', async () => {
+  const { controller, until } = setup()
+  const turns = failingRuns(
+    { code: 'QUOTA_EXHAUSTED', action: 'stop', kind: 'credits' },
+    { code: 'CHAT_FLAGGED', action: 'stop' },
+  )
+  await controller.initialize()
+  await controller.command(send)
+  const stopped = await until((view) => view.task?.phase === 'interrupted')
+  expect(stopped.task?.quota).toBe('credits')
+
+  await controller.command({ kind: 'resume' })
+  const flagged = await until(
+    (view) =>
+      view.task?.phase === 'interrupted' &&
+      view.task.error === 'The chat service says CHAT_FLAGGED',
+  )
+  expect(turns).toHaveLength(2)
+  expect(flagged.task?.quota).toBeUndefined()
 })
 
 test('a run that ended waiting for the browser is taken up again at once', async () => {

@@ -97,6 +97,47 @@ describe('RateLimitBanner', () => {
       expect(screen.getByRole('status')).toHaveTextContent(text)
     },
   )
+
+  it.each([
+    {
+      kind: 'hourly',
+      reason: 'insufficient_credits',
+      note: 'Add API credits to keep chatting now.',
+      linked: true,
+    },
+    {
+      kind: 'hourly',
+      reason: 'spend_limit',
+      note: 'Your API spend limit has been reached.',
+      linked: false,
+    },
+    { kind: 'hourly', reason: 'restricted', note: null, linked: false },
+    {
+      kind: 'free_daily',
+      reason: 'insufficient_credits',
+      note: null,
+      linked: false,
+    },
+  ] as const)(
+    'says what the user can do about a $kind limit the owner cannot pay past ($reason)',
+    ({ kind, reason, note, linked }) => {
+      render(
+        <RateLimitBanner
+          rateLimit={{ kind, maxRequests: 3, remaining: 0, resetsAt: RESET_AT }}
+          credits={{ mode: 'unavailable', reason }}
+        />,
+      )
+      const status = screen.getByRole('status')
+      if (note) expect(status).toHaveTextContent(note)
+      else expect(status).not.toHaveTextContent(/API (credits|spend)/)
+      if (linked)
+        expect(screen.getByRole('link', { name: note })).toHaveAttribute(
+          'href',
+          'https://dash.tinfoil.sh/?tab=billing#credits',
+        )
+      else expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    },
+  )
 })
 
 describe('hourly limit recheck', () => {

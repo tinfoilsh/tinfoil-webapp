@@ -22,12 +22,46 @@ const HOURLY_LIMIT_CODE = 'HOURLY_LIMIT_REACHED'
 const ACCOUNT_PROVISIONING_CODE = 'ACCOUNT_PROVISIONING'
 // The organization whose workspace's chat access is minted.
 const ORG_PARAM = 'org_id'
+// Allows chat access paid with the workspace owner's API credits at the
+// hourly limit. The control plane names the billing of the access it gives.
+const BILLING_PARAM = 'billing'
+const CREDITS_BILLING = 'credits'
 const MS_PER_SECOND = 1000
+// The longest wait a timer keeps; one set for longer fires at once.
+const MAX_TIMER_MS = 2 ** 31 - 1
+
+// Why the workspace's owner cannot pay for chat with API credits now.
+export type CreditsReason =
+  'insufficient_credits' | 'spend_limit' | 'inactive' | 'restricted'
+const CREDITS_REASONS: ReadonlySet<string> = new Set<CreditsReason>([
+  'insufficient_credits',
+  'spend_limit',
+  'inactive',
+  'restricted',
+])
+// A reason this client does not know reads as API billing that is not active.
+const UNKNOWN_CREDITS_REASON: CreditsReason = 'inactive'
+
+// Paying for chat with the workspace owner's API credits past the hourly
+// limit, as the control plane last reported it, with the time the limit
+// resets in milliseconds. There is none while the workspace's access is
+// included, or where the control plane offers no credits.
+export type ChatCredits =
+  // The owner can pay until the limit resets, once the user agrees to.
+  | { mode: 'offered'; until: number; balanceDollars?: number }
+  // The owner cannot pay now.
+  | { mode: 'unavailable'; reason: CreditsReason }
+  // The access held is paid with the owner's credits until the limit resets.
+  | { mode: 'credits'; until: number; balanceDollars?: number }
+export type CreditsOffer = Extract<ChatCredits, { mode: 'offered' }>
 
 interface Credential {
   key: string
   expiresAt: number
   kind: 'hourly' | 'free_daily'
+  // Access paid with API credits goes with new requests only until the
+  // hourly limit it was given at resets.
+  creditsUntil?: number
 }
 
 type Value = Record<string, unknown>
@@ -72,6 +106,35 @@ function rateLimitOf(value: unknown, kind: 'hourly' | 'free_daily'): RateLimit {
   return limit
 }
 
+// The owner's prepaid balance a control plane answer reports. An invoiced
+// owner has none.
+function balanceOf(credits: unknown): { balanceDollars?: number } {
+  const balance = num(obj(credits).balance_dollars)
+  return balance === undefined ? {} : { balanceDollars: balance }
+}
+
+// What a refusal at the hourly limit says of paying with API credits. One
+// that says nothing of them comes from a control plane that offers none. An
+// offer lasts until the limit resets, so one that names no later reset is
+// none.
+function creditsAtLimit(value: unknown, resetsAt: string): ChatCredits | null {
+  if (!value || typeof value !== 'object') return null
+  const credits = value as Value
+  if (credits.available === true) {
+    const until = Date.parse(resetsAt)
+    return until > Date.now()
+      ? { mode: 'offered', until, ...balanceOf(credits) }
+      : null
+  }
+  const reason = str(credits.reason)
+  return {
+    mode: 'unavailable',
+    reason: CREDITS_REASONS.has(reason)
+      ? (reason as CreditsReason)
+      : UNKNOWN_CREDITS_REASON,
+  }
+}
+
 // The chat access a signed-in account's harness requests carry: a
 // subscriber's chat token, or the account's free key. The browser mints it
 // from the control plane, as each account's own client, and the harness
@@ -88,6 +151,13 @@ export class ChatCredentialCache {
   private readonly lifetime = new AbortController()
   // The chat token the workspace was last given in this page.
   private latest?: string
+  // The user agreed to pay with the owner's API credits at the hourly limit
+  // until then. It is kept in this client's memory alone.
+  private consentUntil = 0
+  // What the control plane last said of paying with API credits, which ends
+  // once the hourly limit it was said of resets.
+  private credits: ChatCredits | null = null
+  private creditsTimer?: ReturnType<typeof setTimeout>
 
   constructor(
     private readonly onRateLimit: (rateLimit: RateLimit) => void,
@@ -95,6 +165,9 @@ export class ChatCredentialCache {
     // The organization whose workspace the access is for, or null for the
     // account's personal workspace.
     private readonly org: string | null = null,
+    private readonly onCredits: (
+      credits: ChatCredits | null,
+    ) => void = () => {},
   ) {}
 
   async get(
@@ -107,6 +180,7 @@ export class ChatCredentialCache {
     if (
       !refresh &&
       this.cached &&
+      !this.lapsed(this.cached) &&
       this.cached.expiresAt - RENEW_BEFORE_EXPIRY_MS > Date.now()
     )
       return this.cached.key
@@ -170,14 +244,71 @@ export class ChatCredentialCache {
         (cause.status === undefined ||
           cause.status >= SERVER_ERROR_STATUS ||
           cause.code === ERROR_CODES.rateLimited))
-    return transient && this.cached && this.cached.expiresAt > Date.now()
+    return transient &&
+      this.cached &&
+      !this.lapsed(this.cached) &&
+      this.cached.expiresAt > Date.now()
       ? this.cached.key
       : undefined
   }
 
-  private invalidatePending() {
+  // Access paid with API credits is not sent with new requests once the
+  // hourly limit it was given at resets: they go back to included access.
+  private lapsed(credential: Credential) {
+    return (
+      credential.creditsUntil !== undefined &&
+      credential.creditsUntil <= Date.now()
+    )
+  }
+
+  // Records that the user agreed to pay with the owner's API credits until
+  // the hourly limit the control plane offered them at resets. Access is
+  // then minted with them once the limit is reached.
+  consent() {
+    if (this.credits?.mode === 'offered' && this.credits.until > Date.now())
+      this.consentUntil = this.credits.until
+  }
+
+  // The owner's API credits can no longer pay, which ends the user's
+  // agreement to pay with them and the access they paid for.
+  creditsRanOut() {
+    this.consentUntil = 0
+    if (this.cached?.creditsUntil !== undefined) this.cached = undefined
+    this.supersedePending()
+    this.report(null)
+  }
+
+  // Forgets access the harness stopped at the hourly limit, which the
+  // control plane no longer renews. A refusal is kept.
+  expire() {
+    this.cached = undefined
+    this.supersedePending()
+  }
+
+  private report(credits: ChatCredits | null) {
+    clearTimeout(this.creditsTimer)
+    this.credits = credits
+    this.onCredits(credits)
+    if (!credits || credits.mode === 'unavailable') return
+    const wait = credits.until - Date.now()
+    if (wait <= MAX_TIMER_MS)
+      this.creditsTimer = setTimeout(
+        () => {
+          if (this.credits === credits) this.report(null)
+        },
+        Math.max(0, wait),
+      )
+  }
+
+  // A mint in flight was asked before what ended the access, so its answer
+  // is not kept, and the next request asks again.
+  private supersedePending() {
     this.generation++
     this.pending = undefined
+  }
+
+  private invalidatePending() {
+    this.supersedePending()
     this.refused = undefined
   }
 
@@ -196,6 +327,7 @@ export class ChatCredentialCache {
 
   dispose() {
     this.lifetime.abort()
+    clearTimeout(this.creditsTimer)
     this.reset()
   }
 
@@ -234,10 +366,13 @@ export class ChatCredentialCache {
   }
 
   private async mint(session: string, generation: number): Promise<Credential> {
+    const params = new URLSearchParams()
+    if (this.org) params.set(ORG_PARAM, this.org)
+    if (this.consentUntil > Date.now())
+      params.set(BILLING_PARAM, CREDITS_BILLING)
+    const query = params.toString()
     let response = await this.request(
-      this.org
-        ? `/api/chat/token?${new URLSearchParams({ [ORG_PARAM]: this.org })}`
-        : '/api/chat/token',
+      query ? `/api/chat/token?${query}` : '/api/chat/token',
       session,
     )
     this.checkGeneration(generation)
@@ -282,9 +417,29 @@ export class ChatCredentialCache {
     this.onRateLimit(
       value.rate_limit ? rateLimitOf(value.rate_limit, kind) : { kind: null },
     )
+    // Access billed to the owner's API credits lasts until the hourly limit
+    // resets; any other is included access.
+    const creditsUntil =
+      kind === 'hourly' && str(value.billing) === CREDITS_BILLING
+        ? Date.parse(str(obj(value.rate_limit).resets_at)) || this.consentUntil
+        : undefined
     this.refused = undefined
-    this.cached = { key: str(value.key), expiresAt, kind }
-    if (kind === 'hourly') this.latest = this.cached.key
+    this.cached = {
+      key: str(value.key),
+      expiresAt,
+      kind,
+      ...(creditsUntil === undefined ? {} : { creditsUntil }),
+    }
+    // Access paid with API credits is never sent in place of access the
+    // control plane refuses later: it could pay for work past the reset or
+    // once the credits ran out.
+    if (kind === 'hourly' && creditsUntil === undefined)
+      this.latest = this.cached.key
+    this.report(
+      creditsUntil === undefined
+        ? null
+        : { mode: 'credits', until: creditsUntil, ...balanceOf(value.credits) },
+    )
     return this.cached
   }
 
@@ -314,6 +469,7 @@ export class ChatCredentialCache {
         ...(resetsAt ? { resetsAt } : {}),
       }
       this.onRateLimit(rateLimit)
+      this.report(creditsAtLimit(value.credits, resetsAt))
       error = new HarnessError(
         {
           code: ERROR_CODES.quotaExhausted,

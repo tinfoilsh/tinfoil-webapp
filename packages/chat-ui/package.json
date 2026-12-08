@@ -6,6 +6,7 @@
   "exports": {
     "./accent": "./src/accent.ts",
     "./accent-picker": "./src/accent-picker.tsx",
+    "./api-credits": "./src/api-credits.ts",
     "./button": "./src/button.tsx",
     "./chat-row": "./src/chat-row.ts",
     "./composer": "./src/composer.tsx",

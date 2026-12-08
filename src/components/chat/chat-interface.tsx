@@ -4,7 +4,7 @@ import { REQUEST_UPGRADE_EVENT } from '@/constants/chat-events'
 import { UI_EXPAND_PROJECT_DOCUMENTS } from '@/constants/storage-keys'
 import { useOnboarding } from '@/hooks/use-onboarding'
 import { useProjects } from '@/hooks/use-projects'
-import { useRateLimit } from '@/hooks/use-rate-limit'
+import { useChatCredits, useRateLimit } from '@/hooks/use-rate-limit'
 import { useSafeguardsReset } from '@/hooks/use-safeguards'
 import { useSubscriptionStatus } from '@/hooks/use-subscription-status'
 import { toast } from '@/hooks/use-toast'
@@ -28,8 +28,10 @@ import { AnimatePresence, motion } from 'framer-motion'
 import Link from 'next/link'
 import { PiSpinner } from 'react-icons/pi'
 
+import { ApiCreditsConfirmation } from '@/components/chat/api-credits-confirmation'
 import { useStreamNotifyBanner } from '@/components/chat/hooks/use-stream-notify-banner'
 import {
+  ApiCreditsIndicator,
   RateLimitBanner,
   shouldShowRateLimitBanner,
 } from '@/components/chat/rate-limit-banner'
@@ -180,7 +182,7 @@ import {
   verifyChatService,
   watchChatService,
 } from '@/services/harness/attestation'
-import { ERROR_CODES } from '@/services/harness/protocol'
+import { ERROR_CODES, QUOTA_KINDS } from '@/services/harness/protocol'
 import { reportProfileError, useHarness } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
 import { createStore, useStore } from '@/services/harness/store'
@@ -421,6 +423,14 @@ export function ChatInterface({
     : null
   // A capped subscriber's cap may lift before it resets.
   const checkQuota = () => api.refresh({ credentials: true })
+  const credits = useChatCredits()
+  // The user is asked to accept the offer of API credits until this reset,
+  // as long as the control plane still makes it.
+  const [creditsAsked, setCreditsAsked] = useState<number | null>(null)
+  const creditsOffer =
+    credits?.mode === 'offered' && credits.until === creditsAsked
+      ? credits
+      : null
   const dismissStreamError = thread.dismissError
   const { isLoading: isSubscriptionLoading, chat_subscription_active } =
     useSubscriptionStatus()
@@ -843,6 +853,32 @@ export function ChatInterface({
   const retryLastMessage = () => {
     if (generationBlocked) return
     void thread.retry({ options }).catch(thread.report)
+  }
+  // Once the API credits are accepted, the send the hourly limit refused
+  // goes again.
+  const acceptCredits = async () => {
+    setCreditsAsked(null)
+    try {
+      await api.acceptCredits()
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === 'AbortError') return
+      logError('Failed to keep chatting with API credits', cause, {
+        component: 'ChatInterface',
+        action: 'acceptCredits',
+      })
+      toast({
+        title: 'Failed to keep chatting with API credits',
+        description:
+          cause instanceof HarnessError ? cause.message : 'Please try again.',
+        variant: 'destructive',
+      })
+      return
+    }
+    if (
+      streamError?.code === ERROR_CODES.quotaExhausted &&
+      streamError.kind === QUOTA_KINDS.hourly
+    )
+      retryLastMessage()
   }
   const compactChat = () => {
     if (generationBlocked) return
@@ -2287,6 +2323,28 @@ export function ChatInterface({
   }
 
   const showChatLoading = isChatHydrating && !historyProblem
+  // The hourly limit, or the API credits that pay past it in its place.
+  const quotaNotice = (className: string, pillClassName?: string) =>
+    credits?.mode === 'credits' ? (
+      <ApiCreditsIndicator
+        until={credits.until}
+        className={className}
+        pillClassName={pillClassName}
+      />
+    ) : shouldShowRateLimitBanner(rateLimit) ? (
+      <RateLimitBanner
+        rateLimit={rateLimit}
+        onCheckAgain={checkQuota}
+        credits={credits}
+        onUseCredits={
+          credits?.mode === 'offered'
+            ? () => setCreditsAsked(credits.until)
+            : undefined
+        }
+        className={className}
+        pillClassName={pillClassName}
+      />
+    ) : null
   // A chat whose history could not open explains why in its place.
   const streamErrorBanner = streamError && !historyProblem && (
     <StreamErrorBanner
@@ -2996,13 +3054,7 @@ export function ChatInterface({
             {showEmptyChatGrid && <GridTexture />}
             {/* Rate Limit Banner (desktop) — on mobile this renders as a
                 floating pill above the chat input instead. */}
-            {!hasVisibleChatHeader && shouldShowRateLimitBanner(rateLimit) && (
-              <RateLimitBanner
-                rateLimit={rateLimit}
-                onCheckAgain={checkQuota}
-                className="hidden md:flex"
-              />
-            )}
+            {!hasVisibleChatHeader && quotaNotice('hidden md:flex')}
 
             {hasVisibleChatHeader && (
               <ChatHeader
@@ -3018,15 +3070,7 @@ export function ChatInterface({
                 }
                 actions={topControls}
                 leadingAction={sidebarToggle}
-                notice={
-                  shouldShowRateLimitBanner(rateLimit) ? (
-                    <RateLimitBanner
-                      rateLimit={rateLimit}
-                      onCheckAgain={checkQuota}
-                      className="w-auto px-0"
-                    />
-                  ) : undefined
-                }
+                notice={quotaNotice('w-auto px-0')}
                 className="relative z-30"
               />
             )}
@@ -3266,13 +3310,9 @@ export function ChatInterface({
                       onSubmit={handleSubmit}
                       className="pointer-events-auto relative z-10 mx-auto max-w-3xl px-1 @3xl/conversation:px-8"
                     >
-                      {shouldShowRateLimitBanner(rateLimit) && (
-                        <RateLimitBanner
-                          rateLimit={rateLimit}
-                          onCheckAgain={checkQuota}
-                          className="mb-2 flex @3xl/conversation:hidden"
-                          pillClassName="rounded-full border"
-                        />
+                      {quotaNotice(
+                        'mb-2 flex @3xl/conversation:hidden',
+                        'rounded-full border',
                       )}
                       {streamErrorBanner}
                       {isCompacting ? (
@@ -3457,6 +3497,11 @@ export function ChatInterface({
         isOpen={isSubscribePromptOpen}
         onClose={handleCloseSubscribePrompt}
         isSignedIn={!!isSignedIn}
+      />
+      <ApiCreditsConfirmation
+        offer={creditsOffer}
+        onConfirm={() => void acceptCredits()}
+        onCancel={() => setCreditsAsked(null)}
       />
     </div>
   )

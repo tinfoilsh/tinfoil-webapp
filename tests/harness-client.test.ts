@@ -23,8 +23,9 @@ import type {
   TerminalEvent,
   TimelineBlock,
 } from '@/services/harness/types'
+import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
 import { EnclaveHTTPClient } from 'tinfoil'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { fakeTimeouts, SEALED, stubChatAccess } from './harness-fixture'
 
 vi.mock('tinfoil', () => ({ EnclaveHTTPClient: { create: vi.fn() } }))
@@ -2558,6 +2559,328 @@ describe('chat access a signed-in client mints', () => {
       }
     },
   )
+})
+
+describe('chat paid with API credits past the hourly limit', () => {
+  const MINUTE_MS = 60_000
+  const BALANCE_DOLLARS = 12.34
+  const exhausted = {
+    max_output_tokens: 100,
+    output_tokens_used: 100,
+    output_tokens_remaining: 0,
+  }
+  // The control plane's refusal at the hourly limit, with what it says of
+  // paying with API credits where it offers them.
+  const capped = (resetsAt: number, credits?: object) =>
+    Response.json(
+      {
+        error: 'You have reached your hourly usage limit.',
+        code: 'HOURLY_LIMIT_REACHED',
+        resets_at: new Date(resetsAt).toISOString(),
+        rate_limit: exhausted,
+        ...(credits ? { credits } : {}),
+      },
+      { status: 429 },
+    )
+  // Chat access the control plane gives, billed to the owner's API credits
+  // where it says so. It lasts longer than the hourly limit has left.
+  const granted = (key: string, resetsAt: number, billing?: string) =>
+    Response.json({
+      key,
+      expires_at: new Date(Date.now() + 10 * MINUTE_MS).toISOString(),
+      is_free_tier: false,
+      rate_limit: { ...exhausted, resets_at: new Date(resetsAt).toISOString() },
+      ...(billing
+        ? {
+            billing,
+            credits: { available: true, balance_dollars: BALANCE_DOLLARS },
+          }
+        : {}),
+    })
+  // The query each mint of chat access asked the control plane with.
+  const mints = (controlplane: ReturnType<typeof vi.fn<typeof fetch>>) =>
+    controlplane.mock.calls.map(([url]) => new URL(String(url)).search)
+  // What each request to the harness carried as its chat access.
+  const access = (secure: ReturnType<typeof transport>) =>
+    secure.fetch.mock.calls.map((call) =>
+      new Headers(call[1].headers).get(INFERENCE_KEY_HEADER),
+    )
+  // A harness that takes a turn only with chat access.
+  const harness = () => {
+    const secure = transport()
+    secure.fetch.mockImplementation(async (_url: string, init: RequestInit) =>
+      new Headers(init.headers).has(INFERENCE_KEY_HEADER)
+        ? Response.json({ ok: true })
+        : Response.json(
+            {
+              error: {
+                code: 'CREDENTIAL_REQUIRED',
+                message: 'Chat access expired',
+                action: 'reauthenticate',
+              },
+            },
+            { status: 401, headers: SEALED },
+          ),
+    )
+    return secure
+  }
+  const connect = (secure: ReturnType<typeof transport>) => {
+    const client = new HarnessClient(
+      'https://harness.example',
+      async () => 'clerk',
+      async () => secure,
+    )
+    const reported: (ChatCredits | null)[] = []
+    client.onCredits = (credits) => reported.push(credits)
+    onTestFinished(() => client.dispose())
+    return { client, reported }
+  }
+
+  it('pays with API credits only once the offer is accepted, and not past the reset', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const resetsAt = Date.now() + 3 * MINUTE_MS
+    const controlplane = vi.fn<typeof fetch>(async () =>
+      capped(resetsAt, { available: true, balance_dollars: BALANCE_DOLLARS }),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    const secure = harness()
+    const { client, reported } = connect(secure)
+    await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+      detail: { kind: 'hourly' },
+    })
+    expect(reported).toEqual([
+      { mode: 'offered', until: resetsAt, balanceDollars: BALANCE_DOLLARS },
+    ])
+
+    controlplane.mockImplementation(async () =>
+      granted('credits-token', resetsAt, 'credits'),
+    )
+    await client.acceptCredits()
+    await client.post('/v1/threads/turn', {})
+    expect(mints(controlplane)).toEqual(['', '?billing=credits'])
+    expect(reported.at(-1)).toEqual({
+      mode: 'credits',
+      until: resetsAt,
+      balanceDollars: BALANCE_DOLLARS,
+    })
+    expect(access(secure)).toEqual([null, null, 'credits-token'])
+
+    // The token outlives the hourly limit, whose reset sends new requests
+    // back to the subscription.
+    controlplane.mockImplementation(async () =>
+      granted('included-token', resetsAt + 60 * MINUTE_MS),
+    )
+    vi.advanceTimersByTime(resetsAt - Date.now())
+    expect(reported.at(-1)).toBeNull()
+    await client.post('/v1/threads/turn', {})
+    expect(mints(controlplane)).toEqual(['', '?billing=credits', ''])
+    expect(access(secure).at(-1)).toBe('included-token')
+  })
+
+  it('goes back to included access whenever the control plane gives it, while credits are allowed', async () => {
+    const resetsAt = Date.now() + 30 * MINUTE_MS
+    const controlplane = vi.fn<typeof fetch>(async () =>
+      capped(resetsAt, { available: true }),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    const secure = harness()
+    const { client, reported } = connect(secure)
+    await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    // An invoiced owner has no balance to show.
+    expect(reported).toEqual([{ mode: 'offered', until: resetsAt }])
+    controlplane.mockImplementation(async () =>
+      granted('credits-token', resetsAt, 'credits'),
+    )
+    await client.acceptCredits()
+    expect(reported.at(-1)).toMatchObject({ mode: 'credits' })
+
+    // The hourly limit lifted early.
+    controlplane.mockImplementation(async () =>
+      granted('included-token', resetsAt),
+    )
+    await client.renewCredential()
+    await client.post('/v1/threads/turn', {})
+    expect(mints(controlplane)).toEqual([
+      '',
+      '?billing=credits',
+      '?billing=credits',
+    ])
+    expect(reported.at(-1)).toBeNull()
+    expect(access(secure).at(-1)).toBe('included-token')
+  })
+
+  it('offers nothing and never asks for credits where the control plane offers none', async () => {
+    const resetsAt = Date.now() + 30 * MINUTE_MS
+    const controlplane = vi.fn<typeof fetch>(async () => capped(resetsAt))
+    vi.stubGlobal('fetch', controlplane)
+    const { client, reported } = connect(harness())
+    await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    await expect(client.acceptCredits()).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    expect(mints(controlplane)).toEqual(['', ''])
+    expect(reported).toEqual([null, null])
+  })
+
+  it('asks again once a run stops at the hourly limit, keeping no answer to a mint that was in flight', async () => {
+    const resetsAt = Date.now() + 30 * MINUTE_MS
+    let release!: (response: Response) => void
+    const held = new Promise<Response>((resolve) => {
+      release = resolve
+    })
+    let minting!: () => void
+    const inFlight = new Promise<void>((resolve) => {
+      minting = resolve
+    })
+    const controlplane = vi
+      .fn<typeof fetch>()
+      // Access due for renewal at once.
+      .mockImplementationOnce(async () =>
+        Response.json({
+          key: 'short-token',
+          expires_at: new Date(Date.now() + MINUTE_MS).toISOString(),
+        }),
+      )
+      .mockImplementationOnce(() => {
+        minting()
+        return held
+      })
+      .mockImplementation(async () => capped(resetsAt, { available: true }))
+    vi.stubGlobal('fetch', controlplane)
+    let stop!: () => void
+    const stopped = new Promise<void>((resolve) => {
+      stop = resolve
+    })
+    const secure = transport()
+    secure.fetch.mockImplementation(async (url: string, init: RequestInit) => {
+      if (url.endsWith('/v1/threads/follow'))
+        return new Response(
+          new ReadableStream({
+            async start(controller) {
+              await stopped
+              controller.enqueue(
+                new TextEncoder().encode(
+                  `id: 1\ndata: ${JSON.stringify({ type: 'RUN_ERROR', threadId: 't', runId: 'r', message: 'Quota', code: 'QUOTA_EXHAUSTED', kind: 'hourly', action: 'wait' })}\n\n`,
+                ),
+              )
+              controller.close()
+            },
+          }),
+          { headers: { 'Content-Type': 'text/event-stream' } },
+        )
+      return url.endsWith('/v1/threads/turn') &&
+        !new Headers(init.headers).has(INFERENCE_KEY_HEADER)
+        ? Response.json(
+            {
+              error: {
+                code: 'CREDENTIAL_REQUIRED',
+                message: 'Chat access expired',
+                action: 'reauthenticate',
+              },
+            },
+            { status: 401, headers: SEALED },
+          )
+        : Response.json({ ok: true })
+    })
+    const { client, reported } = connect(secure)
+    const following = (async () => {
+      for await (const _frame of client.events('/v1/threads/follow', {
+        threadId: 't',
+        runId: 'r',
+      }));
+    })()
+    await vi.waitFor(() => expect(secure.fetch).toHaveBeenCalledOnce())
+    const listing = client.post('/v1/threads/list', {})
+    await inFlight
+    try {
+      stop()
+      await following
+      await vi.waitFor(() =>
+        expect(reported).toEqual([null, { mode: 'offered', until: resetsAt }]),
+      )
+    } finally {
+      release(granted('stale-token', resetsAt))
+    }
+    await listing
+    await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    expect(mints(controlplane)).toEqual(['', '', ''])
+    expect(access(secure)).not.toContain('stale-token')
+  })
+
+  it('asks for an offer once a run stops at the hourly limit, and ends the agreement once credits run out', async () => {
+    const resetsAt = Date.now() + 30 * MINUTE_MS
+    const controlplane = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(async () => granted('chat-token', resetsAt))
+      .mockImplementation(async () => capped(resetsAt, { available: true }))
+    vi.stubGlobal('fetch', controlplane)
+    let failure = { code: 'QUOTA_EXHAUSTED', kind: 'hourly', action: 'wait' }
+    const secure = transport()
+    secure.fetch.mockImplementation(
+      async () =>
+        new Response(
+          stream(
+            `id: 1\ndata: ${JSON.stringify({ type: 'RUN_ERROR', threadId: 't', runId: 'r', message: 'Quota', ...failure })}\n\n`,
+          ),
+          { headers: { 'Content-Type': 'text/event-stream' } },
+        ),
+    )
+    const { client, reported } = connect(secure)
+    const follow = async () => {
+      for await (const _frame of client.events('/v1/threads/follow', {
+        threadId: 't',
+        runId: 'r',
+      }));
+    }
+    await follow()
+    await vi.waitFor(() =>
+      expect(reported).toEqual([null, { mode: 'offered', until: resetsAt }]),
+    )
+    expect(mints(controlplane)).toEqual(['', ''])
+
+    controlplane.mockImplementation(async () =>
+      granted('credits-token', resetsAt, 'credits'),
+    )
+    await client.acceptCredits()
+    failure = { code: 'QUOTA_EXHAUSTED', kind: 'credits', action: 'stop' }
+    // The control plane cannot be reached as the credits run out, which
+    // still ends their use.
+    controlplane.mockImplementation(async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    await follow()
+    await vi.waitFor(() => expect(controlplane).toHaveBeenCalledTimes(4))
+    expect(reported.at(-1)).toBeNull()
+
+    controlplane.mockImplementation(async () =>
+      capped(resetsAt, { available: false, reason: 'not_yet_known' }),
+    )
+    await expect(client.renewCredential()).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    expect(reported.at(-1)).toEqual({ mode: 'unavailable', reason: 'inactive' })
+    expect(mints(controlplane)).toEqual(['', '', '?billing=credits', '', ''])
+    // An import at the limit shows the subscription with the included
+    // token, never the one the credits paid for.
+    const archive = new FormData()
+    archive.append('file', new Blob(['{}']), 'conversations.json')
+    await client.multipart('/v1/import', archive)
+    expect(access(secure)).toEqual([
+      'chat-token',
+      'credits-token',
+      'chat-token',
+    ])
+  })
 })
 
 describe("an organization workspace's requests", () => {

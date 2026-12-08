@@ -1,3 +1,4 @@
+import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
 import type { ChatState } from '@tinfoil/chat-client/reducer'
 import type {
   AttachmentDescriptor,
@@ -55,6 +56,8 @@ export const commandSchema = z
     // A message waiting for the reply goes now, stopping the reply.
     z.object({ kind: z.literal('sendQueued'), id: z.string() }),
     z.object({ kind: z.literal('removeQueued'), id: z.string() }),
+    // The user accepted the API credits offered at the hourly limit.
+    z.object({ kind: z.literal('acceptCredits') }),
   ])
   // A message holds text, images, or both.
   .refine(
@@ -82,6 +85,9 @@ export interface View {
     effort: 'low' | 'medium' | 'high'
     autoIntelligence?: string
     error?: string
+    // The quota whose end left the task its error, as the chat service names
+    // it: the hourly limit, or the API credits that paid past it.
+    quota?: string
     // A setback the task is getting over by itself, for as long as it is.
     notice?: string
     // The browser actions whose picture of the page this device keeps, by
@@ -94,6 +100,9 @@ export interface View {
   pending?: BrowserToolRequest & { preview: string }
   // The task waits for the user to let Tinfoil use their browser.
   askingConsent?: boolean
+  // Paying for chat with API credits past the hourly limit, as the control
+  // plane last reported it.
+  credits?: ChatCredits
   error?: string
 }
 

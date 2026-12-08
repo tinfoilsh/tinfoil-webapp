@@ -1,9 +1,22 @@
 import { useUser } from '@clerk/chrome-extension'
+import type { CreditsOffer } from '@tinfoil/chat-client/chat-credential'
 import { acceptOf } from '@tinfoil/chat-client/composer'
 import { Dictation } from '@tinfoil/chat-client/dictation'
 import { logError } from '@tinfoil/chat-client/logging'
 import { DEFAULT_EFFORT } from '@tinfoil/chat-client/models'
-import { unanswered } from '@tinfoil/chat-client/protocol'
+import { QUOTA_KINDS, unanswered } from '@tinfoil/chat-client/protocol'
+import {
+  ADD_API_CREDITS,
+  API_CREDITS_RAN_OUT,
+  API_CREDITS_RAN_OUT_SUGGESTION,
+  API_CREDITS_TITLE,
+  API_CREDITS_URL,
+  apiCreditsIndicator,
+  apiCreditsTerms,
+  creditsUnavailableNote,
+  DECLINE_API_CREDITS,
+  USE_API_CREDITS,
+} from '@tinfoil/chat-ui/api-credits'
 import { Button } from '@tinfoil/chat-ui/button'
 import { Composer, type ComposerHandle } from '@tinfoil/chat-ui/composer'
 import { DictationButton } from '@tinfoil/chat-ui/dictation-button'
@@ -91,7 +104,7 @@ function ProblemNotice({
   message,
   action,
 }: {
-  message: string
+  message: ReactNode
   action?: ReactNode
 }) {
   return (
@@ -163,6 +176,49 @@ function ConsentCard({ onAnswer }: { onAnswer: (allow: boolean) => void }) {
   )
 }
 
+// Asks the user to keep chatting with the API credits offered at the hourly
+// limit, which their own API account pays.
+function CreditsCard({
+  offer,
+  onAnswer,
+}: {
+  offer: CreditsOffer
+  onAnswer: (accept: boolean) => void
+}) {
+  return (
+    <section
+      aria-label={API_CREDITS_TITLE}
+      className="mb-2 rounded-2xl border border-border-subtle bg-surface-chat p-4 shadow-sm"
+    >
+      <p
+        role="alert"
+        className="font-aeonik text-base font-medium text-content-primary"
+      >
+        {API_CREDITS_TITLE}
+      </p>
+      <p className="mt-1 text-sm leading-relaxed text-content-secondary">
+        {apiCreditsTerms(offer, null)}
+      </p>
+      <div className="mt-4 flex flex-col gap-2">
+        <Button
+          variant="outline"
+          className={CONSENT_BUTTON_CLASS_NAME}
+          onClick={() => onAnswer(false)}
+        >
+          {DECLINE_API_CREDITS}
+        </Button>
+        <Button
+          variant="solid"
+          className={CONSENT_BUTTON_CLASS_NAME}
+          onClick={() => onAnswer(true)}
+        >
+          {USE_API_CREDITS}
+        </Button>
+      </div>
+    </section>
+  )
+}
+
 // A browser action waiting for the user to allow it.
 function ReviewCard({
   pending,
@@ -226,6 +282,9 @@ export function ChatPanel({
   const [lastOffered] = useSetting(catalog)
   const [chatsOpen, setChatsOpen] = useState(false)
   const [verificationOpen, setVerificationOpen] = useState(false)
+  // The user is asked to accept the offer of API credits until this reset,
+  // as long as the control plane still makes it.
+  const [creditsAsked, setCreditsAsked] = useState<number | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const composerRef = useRef<ComposerHandle>(null)
   const scroll = useRef<HTMLDivElement>(null)
@@ -235,6 +294,23 @@ export function ChatPanel({
   const hasMessages = messages.length > 0
   const busy = !!task && ['running', 'review'].includes(task.phase)
   const problem = error || view.error || task?.error
+  // The quota whose end left the task the error shown, and what the control
+  // plane says of paying with API credits past the hourly limit.
+  const quota = problem === task?.error ? task?.quota : undefined
+  const credits = view.credits
+  const creditsRanOut = quota === QUOTA_KINDS.credits
+  const offer =
+    quota === QUOTA_KINDS.hourly && credits?.mode === 'offered'
+      ? credits
+      : undefined
+  const creditsNote =
+    quota === QUOTA_KINDS.hourly && credits?.mode === 'unavailable'
+      ? creditsUnavailableNote(credits.reason)
+      : undefined
+  const creditsOffer =
+    credits?.mode === 'offered' && credits.until === creditsAsked
+      ? credits
+      : undefined
   // Before the session is known, the models are those the service last
   // offered, which a turn is checked against again.
   const offered = view.session ?? lastOffered
@@ -505,21 +581,64 @@ export function ChatPanel({
         >
           {problem && (
             <ProblemNotice
-              message={problem}
-              action={
-                task?.phase === 'interrupted' && (
-                  <button
-                    type="button"
-                    className={NOTICE_BUTTON_CLASS_NAME}
-                    onClick={() => void command({ kind: 'resume' })}
-                  >
-                    <TfRefreshTwoArrowsAnimated
-                      className="h-3.5 w-3.5"
-                      aria-hidden="true"
-                    />
-                    Resume task
-                  </button>
+              message={
+                creditsRanOut ? (
+                  `${API_CREDITS_RAN_OUT}. ${API_CREDITS_RAN_OUT_SUGGESTION}`
+                ) : creditsNote ? (
+                  <>
+                    {problem}{' '}
+                    {creditsNote.href ? (
+                      <a
+                        href={creditsNote.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-link underline underline-offset-2"
+                      >
+                        {creditsNote.text}
+                      </a>
+                    ) : (
+                      creditsNote.text
+                    )}
+                  </>
+                ) : (
+                  problem
                 )
+              }
+              action={
+                <>
+                  {task?.phase === 'interrupted' && (
+                    <button
+                      type="button"
+                      className={NOTICE_BUTTON_CLASS_NAME}
+                      onClick={() => void command({ kind: 'resume' })}
+                    >
+                      <TfRefreshTwoArrowsAnimated
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
+                      Resume task
+                    </button>
+                  )}
+                  {offer && (
+                    <button
+                      type="button"
+                      className={NOTICE_BUTTON_CLASS_NAME}
+                      onClick={() => setCreditsAsked(offer.until)}
+                    >
+                      {USE_API_CREDITS}
+                    </button>
+                  )}
+                  {creditsRanOut && (
+                    <a
+                      href={API_CREDITS_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={NOTICE_BUTTON_CLASS_NAME}
+                    >
+                      {ADD_API_CREDITS}
+                    </a>
+                  )}
+                </>
               }
             />
           )}
@@ -531,9 +650,26 @@ export function ChatPanel({
               {task.notice}
             </p>
           )}
+          {credits?.mode === 'credits' && (
+            <p
+              role="status"
+              className="mb-2 px-3 text-sm text-content-secondary"
+            >
+              {apiCreditsIndicator(credits.until)}
+            </p>
+          )}
           {view.askingConsent && (
             <ConsentCard
               onAnswer={(allow) => void command({ kind: 'consent', allow })}
+            />
+          )}
+          {creditsOffer && (
+            <CreditsCard
+              offer={creditsOffer}
+              onAnswer={(accept) => {
+                setCreditsAsked(null)
+                if (accept) void command({ kind: 'acceptCredits' })
+              }}
             />
           )}
           {view.pending && (

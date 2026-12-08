@@ -6,8 +6,9 @@ import {
 } from 'tinfoil'
 import { settleWithAbortSignal } from './abort-signal'
 import { AnonymousCredentialCache } from './anonymous-credential'
-import { ChatCredentialCache } from './chat-credential'
+import { ChatCredentialCache, type ChatCredits } from './chat-credential'
 import { DEFAULT_CONTROLPLANE_URL } from './config'
+import { logError } from './logging'
 import {
   actionOf,
   ERROR_ACTIONS,
@@ -16,6 +17,7 @@ import {
   INFERENCE_KEY_HEADER,
   invalidResponse,
   LAST_EVENT_ID_HEADER,
+  QUOTA_KINDS,
   RESPONSE_NONCE_HEADER,
   ROUTES,
   unanswered,
@@ -155,6 +157,9 @@ export class HarnessClient {
   // Told the quota the control plane reports as this account's chat access
   // is minted or refused.
   onRateLimit?: (rateLimit: RateLimit) => void
+  // Told what the control plane says of paying for chat with the workspace
+  // owner's API credits as this account's chat access is minted or refused.
+  onCredits?: (credits: ChatCredits | null) => void
   // Told when the organization no longer gives the user a seat in the
   // workspace this client acts in.
   onSeatLost?: () => void
@@ -202,6 +207,7 @@ export class HarnessClient {
       (limit) => this.onRateLimit?.(limit),
       controlplaneURL,
       workspace,
+      (credits) => this.onCredits?.(credits),
     )
     const parsed = new URL(url)
     if (
@@ -291,6 +297,36 @@ export class HarnessClient {
       this.noticeSeatLoss(cause)
       throw cause
     })
+  }
+
+  // Pays for chat with the workspace owner's API credits until the hourly
+  // limit resets, as the user accepted the control plane's offer, and mints
+  // the account's chat access again.
+  async acceptCredits(signal?: AbortSignal) {
+    this.chat.consent()
+    await this.renewCredential(signal)
+  }
+
+  // A quota the harness stopped at leaves access the control plane no longer
+  // renews, so the control plane is asked what it gives now: at the hourly
+  // limit, it may offer API credits. Credits that ran out end the user's
+  // agreement to pay with them.
+  private noticeQuota({ code, kind }: Pick<HarnessErrorBody, 'code' | 'kind'>) {
+    if (code !== ERROR_CODES.quotaExhausted) return
+    if (kind === QUOTA_KINDS.credits) this.chat.creditsRanOut()
+    else if (kind === QUOTA_KINDS.hourly) this.chat.expire()
+    else return
+    void this.getToken()
+      .then((token) => token && this.chat.get(token, this.lifetime.signal))
+      .catch((cause) => {
+        // A refusal reaches the caller as the quota and credits it reports.
+        if (
+          cause instanceof HarnessError ||
+          (cause instanceof DOMException && cause.name === 'AbortError')
+        )
+          return
+        logError('Unable to renew chat access after a quota', cause)
+      })
   }
 
   private noticeSeatLoss(cause: unknown) {
@@ -460,6 +496,7 @@ export class HarnessClient {
         }
       if (detail.code === ERROR_CODES.seatRequired && this.workspace)
         this.onSeatLost?.()
+      if (!anonymous) this.noticeQuota(detail)
       const needsCredential = detail.code === ERROR_CODES.credentialRequired
       if (
         detail.action === ERROR_ACTIONS.reauthenticate &&
@@ -637,6 +674,7 @@ export class HarnessClient {
         this.workspace
       )
         this.onSeatLost?.()
+      if (frame.event.type === 'RUN_ERROR') this.noticeQuota(frame.event)
       yield frame
     }
   }
