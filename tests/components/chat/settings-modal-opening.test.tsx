@@ -25,7 +25,15 @@ import {
   within,
 } from '@testing-library/react'
 import { useState } from 'react'
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest'
 import { client, KEY, signIn, testSession } from '../../harness-fixture'
 import {
   FCM_TOKEN,
@@ -796,11 +804,21 @@ describe('settings opening', () => {
 
 describe('settings billing', () => {
   const STRIPE_CHAT_PORTAL = 'https://billing.stripe.com/p/session/chat'
+  // The end of the paid period, a month after the clock the tests run at.
+  const PERIOD_END = '2027-01-07T12:00:00Z'
 
   beforeEach(() => {
+    vi.useFakeTimers({
+      toFake: ['Date'],
+      now: new Date('2026-12-07T12:00:00Z'),
+    })
     authState.isSignedIn = true
     authState.token = 'alice-token'
     signIn({ cloud: true })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   // Records the addresses the page is sent to instead of leaving it.
@@ -924,6 +942,54 @@ describe('settings billing', () => {
     expect(
       screen.queryByRole('link', { name: /App Store/ }),
     ).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { source: 'stripe', status: 'active' },
+    { source: 'ios_revenuecat', status: 'active' },
+    { source: 'backoffice', status: 'canceled' },
+  ])(
+    'shows when a $source plan ends once it stops renewing ($status)',
+    ({ source, status }) => {
+      authState.publicMetadata = {
+        chat_subscription_status: 'active',
+        chat_subscription_source: source,
+      }
+      const { rerender } = render(
+        <Harness initialTab="account" isSignedIn isPremium />,
+      )
+      expect(screen.getByText('Active')).toBeInTheDocument()
+      expect(screen.queryByText(/^Ends /)).not.toBeInTheDocument()
+
+      // Renewal is turned off; the plan stays active until the period ends.
+      authState.publicMetadata = {
+        chat_subscription_status: status,
+        chat_subscription_source: source,
+        chat_subscription_expires_at: PERIOD_END,
+      }
+      rerender(<Harness initialTab="account" isSignedIn isPremium />)
+
+      expect(screen.getByText('Ends Jan 7, 2027')).toBeInTheDocument()
+      expect(screen.queryByText('Active')).not.toBeInTheDocument()
+    },
+  )
+
+  it("leaves an organization's seat out of the account's own plan ending", () => {
+    authState.publicMetadata = {
+      chat_subscription_status: 'active',
+      chat_subscription_source: 'ios_revenuecat',
+      chat_subscription_expires_at: PERIOD_END,
+    }
+    enterWorkspace({ org: 'org_acme', name: 'Acme', userId: 'settings-user' })
+    render(<Harness initialTab="account" isSignedIn isPremium />)
+
+    expect(
+      screen.getByText(
+        'Plan provided by Acme. Seats are managed by its admins.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Active')).toBeInTheDocument()
+    expect(screen.queryByText(/^Ends /)).not.toBeInTheDocument()
   })
 })
 

@@ -233,13 +233,19 @@ export function useSubscriptionStatus() {
 }
 
 /**
- * Where the account's own chat subscription was bought, from the Clerk
- * user's public metadata.
+ * Where the account's own chat subscription was bought, and when it ends if
+ * it won't renew, from the Clerk user's public metadata.
  */
 export function useSubscriptionDetails(): {
   source: ChatSubscriptionSource | null
+  endsAt: Date | null
 } {
   const { user } = useUser()
-  const { source } = readChatSubscriptionMetadata(user?.publicMetadata)
-  return { source }
+  const { status, source, expiration } = readChatSubscriptionMetadata(
+    user?.publicMetadata,
+  )
+  // An active subscription carries an expiration only when it won't renew:
+  // it was canceled, or granted until that date.
+  const active = hasActiveSubscription(status, expiration, new Date())
+  return { source, endsAt: active ? expiration : null }
 }

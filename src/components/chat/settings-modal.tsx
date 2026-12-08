@@ -1323,6 +1323,14 @@ export function SettingsModal({
   // workspace. An unrecognized source keeps the Stripe billing lookup.
   const ownPlanSource =
     isPremium && !workspace ? (subscription.source ?? 'stripe') : null
+  const ownPlanEndDate =
+    ownPlanSource && subscription.endsAt
+      ? subscription.endsAt.toLocaleDateString(undefined, {
+          year: 'numeric',
+          month: 'short',
+          day: 'numeric',
+        })
+      : null
 
   const handleManageBilling = useCallback(async () => {
     if (!getToken) return
@@ -4314,7 +4322,11 @@ ${encryptionKey.replace('key_', '')}
                                   : 'bg-content-muted/20 text-content-muted',
                               )}
                             >
-                              {isPremium ? 'Active' : 'Free'}
+                              {isPremium
+                                ? ownPlanEndDate
+                                  ? `Ends ${ownPlanEndDate}`
+                                  : 'Active'
+                                : 'Free'}
                             </div>
                           </div>
                           {!isPremium && (
