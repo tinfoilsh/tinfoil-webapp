@@ -154,6 +154,19 @@ function thoughtUntil(
   return { endedAt: at, ...(duration > 0 ? { duration } : {}) }
 }
 
+// A queued turn's path: QUEUED_TURN and its queueId.
+const QUEUED_TURN = '/queue/'
+
+// The turn a queue change names, which a client that has not listed it yet
+// leaves alone.
+function queuedTurn(
+  queue: Snapshot['queue'],
+  path: string,
+): Snapshot['queue'][number] | undefined {
+  const queueId = path.slice(QUEUED_TURN.length)
+  return queue.find((turn) => turn.queueId === queueId)
+}
+
 // The queue and title changes a run sends. Each change copies only what it
 // changes.
 function applyStateDelta(
@@ -167,6 +180,20 @@ function applyStateDelta(
     if (patch.op === 'add' && patch.path === '/queue/-') {
       if (!next.queue.some(({ queueId }) => queueId === patch.value.queueId))
         next = { ...next, queue: [...next.queue, patch.value] }
+    } else if (patch.op === 'remove' && patch.path.startsWith(QUEUED_TURN)) {
+      const turn = queuedTurn(next.queue, patch.path)
+      if (turn) next = { ...next, queue: next.queue.filter((t) => t !== turn) }
+    } else if (
+      patch.op === 'move' &&
+      patch.path === '/queue/0' &&
+      patch.from.startsWith(QUEUED_TURN)
+    ) {
+      const turn = queuedTurn(next.queue, patch.from)
+      if (turn)
+        next = {
+          ...next,
+          queue: [turn, ...next.queue.filter((t) => t !== turn)],
+        }
     } else if (patch.op === 'replace' && patch.path === '/queue')
       next = { ...next, queue: patch.value }
     else if (

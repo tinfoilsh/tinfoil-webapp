@@ -96,6 +96,9 @@ export const ARTIFACT_VERSIONS_FEATURE = 'artifactVersions'
 // harness without it refuses a profile change that names it.
 export const ALWAYS_NOTIFY_FEATURE = 'alwaysNotify'
 
+// The longest chat title the harness keeps, which it refuses a rename past.
+export const MAX_TITLE_LENGTH = 256
+
 // A run's stream: a turn starts one, and following one replays it.
 export type RunRoute = typeof ROUTES.turn | typeof ROUTES.follow
 
@@ -160,6 +163,8 @@ export const ERROR_CODES = {
   searchIndexFailed: 'SEARCH_INDEX_FAILED',
   importInvalid: 'IMPORT_INVALID',
   importTooLarge: 'IMPORT_TOO_LARGE',
+  // Only a Tinfoil Chat subscriber imports or restores an archive.
+  subscriptionRequired: 'SUBSCRIPTION_REQUIRED',
   payloadTooLarge: 'PAYLOAD_TOO_LARGE',
   // The request needs the chat access the browser mints, which it lacked or
   // which expired.

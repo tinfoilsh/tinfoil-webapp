@@ -144,7 +144,7 @@ describe('settings opening', () => {
     document.documentElement.removeAttribute('data-chat-font')
   })
 
-  it("lets a signed-out visitor delete, import and export this browser's chats but not reach account data", () => {
+  it("lets a signed-out visitor delete and export this browser's chats but not import them or reach account data", () => {
     render(
       <Harness
         initialTab="data"
@@ -165,16 +165,11 @@ describe('settings opening', () => {
         'Permanently delete every chat from this browser. This cannot be undone.',
       ),
     ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Export Chats' })).toBeEnabled()
     for (const name of [
       'Import from ChatGPT',
+      'Import from Claude',
       'Import from Tinfoil',
-      'Export Chats',
-    ])
-      expect(screen.getByRole('button', { name })).toBeEnabled()
-    fireEvent.click(screen.getByRole('button', { name: 'Import from Claude' }))
-    expect(screen.getByRole('button', { name: 'Conversations' })).toBeEnabled()
-    for (const name of [
-      'Projects',
       'Cloud Sync',
       'Delete all projects',
       'Export Projects for Claude',
@@ -507,7 +502,7 @@ describe('settings opening', () => {
   )
 
   it.each([false, true])(
-    'offers imports and exports to every account and project transfers to subscribers (premium: %s)',
+    'offers exports to every account, and imports and project transfers to subscribers (premium: %s)',
     (isPremium) => {
       authState.isSignedIn = true
       signIn({ cloud: true })
@@ -525,21 +520,20 @@ describe('settings opening', () => {
       expect(
         screen.getByRole('button', { name: 'Delete all projects' }),
       ).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Export Chats' })).toBeEnabled()
       for (const name of [
         'Import from ChatGPT',
+        'Import from Claude',
         'Import from Tinfoil',
-        'Export Chats',
       ])
-        expect(screen.getByRole('button', { name })).toBeEnabled()
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Import from Claude' }),
-      )
-      expect(
-        screen.getByRole('button', { name: 'Conversations' }),
-      ).toBeEnabled()
-      expect(Boolean(screen.queryByRole('button', { name: 'Projects' }))).toBe(
-        isPremium,
-      )
+        expect(Boolean(screen.queryByRole('button', { name }))).toBe(isPremium)
+      if (isPremium) {
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Import from Claude' }),
+        )
+        for (const name of ['Conversations', 'Projects'])
+          expect(screen.getByRole('button', { name })).toBeEnabled()
+      }
       expect(
         Boolean(
           screen.queryByRole('button', { name: 'Export Projects for Claude' }),

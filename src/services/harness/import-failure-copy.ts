@@ -65,6 +65,8 @@ const ARCHIVE_ERROR_COPY: Record<string, string> = {
     'This file is larger than the import limits allow. Try a smaller export or backup.',
   [ERROR_CODES.payloadTooLarge]:
     'This is more than the chat service accepts. Remove some large images or documents, or choose a smaller file, then try again.',
+  [ERROR_CODES.subscriptionRequired]:
+    'Importing chats and restoring backups requires Premium.',
 }
 
 /**

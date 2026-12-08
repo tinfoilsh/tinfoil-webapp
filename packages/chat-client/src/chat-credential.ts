@@ -85,7 +85,7 @@ export class ChatCredentialCache {
   // request.
   private refused?: { error: HarnessError; until: number }
   private readonly lifetime = new AbortController()
-  // The chat token an organization's workspace was last given in this page.
+  // The chat token the workspace was last given in this page.
   private latest?: string
 
   constructor(
@@ -144,12 +144,14 @@ export class ChatCredentialCache {
     }
   }
 
-  // The chat access an organization's workspace keeps sending while a new
-  // one is refused for anything but its seat or its account, as at the
+  // The chat access a workspace keeps sending while a new one is refused
+  // for anything but its seat, its subscription or its account, as at the
   // hourly cap: the harness takes the workspace's last token, even expired,
-  // for all but model work, which the refusal then fails.
-  heldAfter(cause: unknown): string | undefined {
-    if (!this.org || !this.latest) return undefined
+  // for all but model work, which the refusal then fails. The personal
+  // workspace needs none to be read, so it sends its last token only to
+  // show the account subscribes, where the harness asks that.
+  heldAfter(cause: unknown, subscriber: boolean): string | undefined {
+    if (!this.latest || (!this.org && !subscriber)) return undefined
     if (
       cause instanceof HarnessError &&
       (cause.status === SUBSCRIPTION_REQUIRED_STATUS ||
@@ -257,6 +259,7 @@ export class ChatCredentialCache {
     // suspended subscriber must not be downgraded around its limit.
     if (response.status === SUBSCRIPTION_REQUIRED_STATUS) {
       if (this.cached?.kind === 'hourly') this.cached = undefined
+      this.latest = undefined
       await response.body?.cancel()
       response = await this.request('/api/keys/chat', session)
       kind = 'free_daily'
@@ -280,7 +283,7 @@ export class ChatCredentialCache {
     )
     this.refused = undefined
     this.cached = { key: str(value.key), expiresAt, kind }
-    if (this.org) this.latest = this.cached.key
+    if (kind === 'hourly') this.latest = this.cached.key
     return this.cached
   }
 

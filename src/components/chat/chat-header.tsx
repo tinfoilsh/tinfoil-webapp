@@ -1,5 +1,6 @@
 'use client'
 
+import { MAX_TITLE_LENGTH } from '@/services/harness/protocol'
 import { TfCloud, TfFloppyDisk } from '@tinfoilsh/tinfoil-icons'
 import { TfGhost2Animated } from '@tinfoilsh/tinfoil-icons/animated'
 import { useRef, useState } from 'react'
@@ -88,6 +89,7 @@ function EditableTitle({
       aria-label="Chat title"
       className="-mx-1 block h-5 w-full rounded bg-surface-chat px-1 focus:outline-none focus:ring-2 focus:ring-ring"
       value={edit.draft}
+      maxLength={MAX_TITLE_LENGTH}
       onChange={(event) => setEdit({ ...edit, draft: event.target.value })}
       onFocus={(event) => event.currentTarget.select()}
       onBlur={() => {

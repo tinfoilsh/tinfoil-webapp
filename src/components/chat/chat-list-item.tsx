@@ -2,6 +2,7 @@
 
 import { canRequestChatPin } from '@/components/chat/favorite-view'
 import { DEFAULT_CHAT_TITLE } from '@/constants/chat'
+import { MAX_TITLE_LENGTH } from '@/services/harness/protocol'
 import { isPlainPrimaryClick } from '@/utils/navigation'
 import {
   autoUpdate,
@@ -442,6 +443,7 @@ export function ChatListItem({
               aria-label="Chat title"
               className="min-w-0 flex-1 rounded bg-surface-sidebar px-2 py-1 text-sm text-content-primary focus:outline-none focus:ring-2 focus:ring-ring"
               value={editingTitle}
+              maxLength={MAX_TITLE_LENGTH}
               onChange={(e) => onTitleChange(e.target.value)}
               onKeyDown={handleKeyDown}
               autoFocus

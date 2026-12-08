@@ -136,7 +136,7 @@ export interface paths {
     put?: never
     /**
      * Rejoin a live run
-     * @description Streams a live run again, for a client that lost its stream, from after the last event it applied. A device chat's run can still be followed for thirty minutes after it ends, until a client following it again reads it to its end, so a client that lost its stream collects the chat the run returns.
+     * @description Streams a live run again, for a client that lost its stream, from after the last event it applied. A device chat's run can still be followed for thirty minutes after it ends, until a client following it again reads it to its end, so a client that lost its stream collects the chat the run returns. The harness keeps a bounded amount of each caller's ended runs, and lets the oldest go first.
      */
     post: operations['follow']
     delete?: never
@@ -1041,7 +1041,7 @@ export interface paths {
     put?: never
     /**
      * Import an archive
-     * @description Imports an archive, either as device chats streamed back to the client or into the cloud through an import job. A signed-out caller imports device chats only, from an archive of at most 32 MiB, one archive at a time.
+     * @description Imports an archive, either as device chats streamed back to the client or into the cloud through an import job. Only a Tinfoil Chat subscriber imports. The request carries a chat token the control plane minted for the caller, which may have expired, as one does at the hourly cap; without one, or once the subscription has ended, the import is refused with SUBSCRIPTION_REQUIRED. An account imports one archive at a time, and another is refused with RATE_LIMITED while the first runs, and one sent while many accounts import is told to retry with TEMP_SPACE_BUSY.
      */
     post: operations['import']
     delete?: never
@@ -1115,7 +1115,7 @@ export interface paths {
     put?: never
     /**
      * Load a public image inside the enclave
-     * @description Fetches an HTTPS image without caller headers or cookies and returns a PNG copy. Private destinations, nonstandard ports, excessive redirects, oversized downloads and images over the pixel limit are refused. Animation is reduced to its first frame. Clients never fall back to downloading the URL directly.
+     * @description Fetches an HTTPS image without caller headers or cookies and returns a PNG copy. Private destinations, nonstandard ports, excessive redirects, oversized downloads and images over the pixel limit are refused. Animation is reduced to its first frame. Clients never fall back to downloading the URL directly. A caller loads a bounded number of images at once. An image past them, or one that finds every converter for fetched images busy, waits briefly, then is told to retry with UPSTREAM_REFUSED and Retry-After. A request whose body does not arrive within seconds ends with REQUEST_TIMEOUT.
      */
     post: operations['remoteImage']
     delete?: never
@@ -1276,6 +1276,7 @@ export interface components {
           | 'SEARCH_INDEX_FAILED'
           | 'SEAT_REQUIRED'
           | 'SERVICE_BUSY'
+          | 'SUBSCRIPTION_REQUIRED'
           | 'SYNC_OUTCOME_UNKNOWN'
           | 'TEMP_SPACE_BUSY'
           | 'THREAD_EXISTS'
@@ -1432,8 +1433,9 @@ export interface components {
       profile?: components['schemas']['ProfileInput']
       projectId?: string | null
       presetId?: string | null
-      /** @description A send without content, a quote or an attachment sends only the answers the user changed since their last question, and is refused when there are none. */
+      /** @description A send without content, a quote or an attachment sends only the answers the user changed since their last question, and is refused when there are none. At most 1 MiB of UTF-8. */
       content?: string
+      /** @description At most 1 MiB of UTF-8. */
       quote?: string
       /** @description The message an edit, regenerate, continue or retry acts on. */
       messageId?: string
@@ -1686,7 +1688,7 @@ export interface components {
         rateLimit: components['schemas']['RateLimit']
       }
     }
-    /** @description Changes to the run's state. One that names a run is about a turn queued behind the running reply. */
+    /** @description Changes to the run's state. One that names a run is about a turn queued behind the running reply. The running reply's queue changes one turn at a time, each named by its queueId; only a turn's add carries its text. A client applies a change to a turn it does not list as nothing. */
     StateDeltaEvent: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -1726,6 +1728,20 @@ export interface components {
           /** @constant */
           path: '/thread/titleState'
           value: components['schemas']['TitleState']
+        }
+      | {
+          /** @constant */
+          op: 'move'
+          /** @description /queue/ and the turn's queueId. */
+          from: string
+          /** @constant */
+          path: '/queue/0'
+        }
+      | {
+          /** @constant */
+          op: 'remove'
+          /** @description /queue/ and the turn's queueId. */
+          path: string
         }
     /** @description A turn waiting behind its chat's running reply. A run that ends lists the turn starting after it until that turn's run starts. */
     QueueItem: {
@@ -2308,6 +2324,7 @@ export interface components {
     ThreadInput: {
       /** @description The version of the ThreadRecord the harness returned. Absent from a record an older client kept or a client made. */
       recordVersion?: number
+      /** @description Read cut to its first 256 characters. */
       title?: string
       titleState?: string
       model?: string
@@ -4260,6 +4277,7 @@ export interface operations {
           local?: boolean
           thread?: components['schemas']['ThreadInput']
           profile?: components['schemas']['ProfileInput']
+          /** @description The chat the message is in. A device chat that leaves it out is named by the id it holds, which must be an Identifier. */
           threadId?: components['schemas']['Identifier']
           messageId?: components['schemas']['Identifier']
           /** @description Text to read when no message is named, such as a selection or a shared chat's message. */

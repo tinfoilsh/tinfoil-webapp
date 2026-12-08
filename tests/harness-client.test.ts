@@ -19,6 +19,7 @@ import type {
   Message,
   QueueItem,
   RateLimit,
+  StatePatch,
   TerminalEvent,
   TimelineBlock,
 } from '@/services/harness/types'
@@ -287,6 +288,43 @@ describe('harness reducer', () => {
     expect(state.status).toBe('streaming')
     expect(state.runId).toBe('active')
   })
+  it('moves and removes the queued turns a change names, and leaves the queue for one it does not list', () => {
+    let state = reduceEvent(initialChat(), {
+      id: 0,
+      event: {
+        type: 'RUN_STARTED',
+        runId: 'active',
+        threadId: 't',
+        instance: 'instance-1',
+      },
+    })
+    const changed = (id: number, delta: StatePatch[]) => {
+      state = reduceEvent(state, {
+        id,
+        event: { type: 'STATE_DELTA', delta },
+      })
+      return state.snapshot.queue.map(({ queueId }) => queueId)
+    }
+    expect(
+      changed(1, [
+        { op: 'add', path: '/queue/-', value: queued('a', 'First') },
+        { op: 'add', path: '/queue/-', value: queued('b', 'Second') },
+        { op: 'add', path: '/queue/-', value: queued('c', 'Third') },
+      ]),
+    ).toEqual(['a', 'b', 'c'])
+    expect(
+      changed(2, [{ op: 'move', from: '/queue/c', path: '/queue/0' }]),
+    ).toEqual(['c', 'a', 'b'])
+    expect(changed(3, [{ op: 'remove', path: '/queue/a' }])).toEqual(['c', 'b'])
+    expect(
+      changed(4, [
+        { op: 'remove', path: '/queue/unlisted' },
+        { op: 'move', from: '/queue/unlisted', path: '/queue/0' },
+      ]),
+    ).toEqual(['c', 'b'])
+    expect(state.snapshot.queue[0]).toEqual(queued('c', 'Third'))
+    expect(state.status).toBe('streaming')
+  })
   it('shows a message sent during a reply until either stream lists it, one listed turn for each', () => {
     let state = reduceEvent(initialChat(), {
       id: 0,
@@ -550,7 +588,7 @@ describe('harness reducer', () => {
         id: 4,
         event: {
           type: 'STATE_DELTA',
-          delta: [{ op: 'remove', path: '/queue/0' }] as never,
+          delta: [{ op: 'remove', path: '/thread/title' }] as never,
         },
       }),
     ).toThrow(HarnessError)
@@ -580,7 +618,7 @@ describe('harness reducer', () => {
               path: '/queue/-',
               value: queued('q2', 'second'),
             },
-            { op: 'remove', path: '/queue/0' },
+            { op: 'remove', path: '/thread/title' },
           ] as never,
         },
       }),
@@ -2217,6 +2255,73 @@ describe('chat access a signed-in client mints', () => {
       ok: true,
     })
     expect(controlplane).toHaveBeenCalledTimes(2)
+  })
+
+  it("shows a subscriber's last token only to an import at the hourly cap, and forgets it once the subscription ends", async () => {
+    const capped = () =>
+      Response.json(
+        {
+          error: 'You have reached your hourly usage limit.',
+          code: 'HOURLY_LIMIT_REACHED',
+        },
+        { status: 429 },
+      )
+    const controlplane = vi.fn<typeof fetch>(async () => capped())
+    // The first token is due for renewal at once.
+    controlplane.mockImplementationOnce(async () =>
+      Response.json({
+        key: 'chat-token',
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    const secure = transport()
+    // The chat service takes an import from a subscriber alone.
+    const needsSubscription = () =>
+      Response.json(
+        {
+          error: {
+            code: 'SUBSCRIPTION_REQUIRED',
+            message: 'This needs a Tinfoil Chat subscription',
+            action: 'stop',
+          },
+        },
+        { status: 403, headers: SEALED },
+      )
+    secure.fetch.mockImplementation(async (url: string, init: RequestInit) =>
+      url.endsWith('/v1/import') &&
+      !new Headers(init.headers).has(INFERENCE_KEY_HEADER)
+        ? needsSubscription()
+        : Response.json({ ok: true }),
+    )
+    const archive = () => {
+      const form = new FormData()
+      form.append('file', new Blob(['{}']), 'conversations.json')
+      return form
+    }
+    const { client } = connect(secure)
+    await client.post('/v1/threads/list', {})
+    await client.post('/v1/threads/list', {})
+    await client.multipart('/v1/import', archive())
+    expect(access(secure)).toEqual(['chat-token', null, 'chat-token'])
+
+    // A subscriber this page was given no token for is told of the cap.
+    const fresh = connect(secure).client
+    await expect(
+      fresh.multipart('/v1/import', archive()),
+    ).rejects.toMatchObject({ code: 'QUOTA_EXHAUSTED' })
+
+    // The subscription ends, and the free key cannot be had for now.
+    controlplane.mockImplementation(async (url) =>
+      String(url).endsWith('/api/chat/token')
+        ? new Response('{}', { status: 402 })
+        : new Response('{}', { status: 503 }),
+    )
+    await client.renewCredential().catch(() => {})
+    await expect(
+      client.multipart('/v1/import', archive()),
+    ).rejects.toMatchObject({ status: 503 })
+    expect(access(secure).slice(3)).toEqual([null, null])
   })
 
   it.each([
