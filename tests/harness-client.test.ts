@@ -19,6 +19,7 @@ import type {
   Message,
   QueueItem,
   RateLimit,
+  StatePatch,
   TerminalEvent,
   TimelineBlock,
 } from '@/services/harness/types'
@@ -287,6 +288,43 @@ describe('harness reducer', () => {
     expect(state.status).toBe('streaming')
     expect(state.runId).toBe('active')
   })
+  it('moves and removes the queued turns a change names, and leaves the queue for one it does not list', () => {
+    let state = reduceEvent(initialChat(), {
+      id: 0,
+      event: {
+        type: 'RUN_STARTED',
+        runId: 'active',
+        threadId: 't',
+        instance: 'instance-1',
+      },
+    })
+    const changed = (id: number, delta: StatePatch[]) => {
+      state = reduceEvent(state, {
+        id,
+        event: { type: 'STATE_DELTA', delta },
+      })
+      return state.snapshot.queue.map(({ queueId }) => queueId)
+    }
+    expect(
+      changed(1, [
+        { op: 'add', path: '/queue/-', value: queued('a', 'First') },
+        { op: 'add', path: '/queue/-', value: queued('b', 'Second') },
+        { op: 'add', path: '/queue/-', value: queued('c', 'Third') },
+      ]),
+    ).toEqual(['a', 'b', 'c'])
+    expect(
+      changed(2, [{ op: 'move', from: '/queue/c', path: '/queue/0' }]),
+    ).toEqual(['c', 'a', 'b'])
+    expect(changed(3, [{ op: 'remove', path: '/queue/a' }])).toEqual(['c', 'b'])
+    expect(
+      changed(4, [
+        { op: 'remove', path: '/queue/unlisted' },
+        { op: 'move', from: '/queue/unlisted', path: '/queue/0' },
+      ]),
+    ).toEqual(['c', 'b'])
+    expect(state.snapshot.queue[0]).toEqual(queued('c', 'Third'))
+    expect(state.status).toBe('streaming')
+  })
   it('shows a message sent during a reply until either stream lists it, one listed turn for each', () => {
     let state = reduceEvent(initialChat(), {
       id: 0,
@@ -550,7 +588,7 @@ describe('harness reducer', () => {
         id: 4,
         event: {
           type: 'STATE_DELTA',
-          delta: [{ op: 'remove', path: '/queue/0' }] as never,
+          delta: [{ op: 'remove', path: '/thread/title' }] as never,
         },
       }),
     ).toThrow(HarnessError)
@@ -580,7 +618,7 @@ describe('harness reducer', () => {
               path: '/queue/-',
               value: queued('q2', 'second'),
             },
-            { op: 'remove', path: '/queue/0' },
+            { op: 'remove', path: '/thread/title' },
           ] as never,
         },
       }),
