@@ -757,7 +757,15 @@ test('tabs a worker left grouped as it stopped are returned by the one that star
     expect(left!.groupId).not.toBe(ended.groupId)
     await reloadExtension()
 
-    await expect.poll(() => groupOf(tabId)).toBeNull()
+    await expect
+      .poll(() =>
+        worker.evaluate(
+          async (id) => (await chrome.tabs.get(id)).groupId,
+          tabId,
+        ),
+      )
+      .not.toBe(left!.groupId)
+    expect(await groupOf(tabId)).toBeNull()
     expect(await groupOf(ownId)).toEqual(ended)
   } finally {
     await own.close()
