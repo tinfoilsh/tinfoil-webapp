@@ -2689,7 +2689,9 @@ describe('chat paid with API credits past the hourly limit', () => {
     vi.stubGlobal('fetch', controlplane)
     const secure = harness()
     const { client, reported } = connect(secure)
-    await client.post('/v1/threads/turn', {}).catch(() => {})
+    await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
     // An invoiced owner has no balance to show.
     expect(reported).toEqual([{ mode: 'offered', until: resetsAt }])
     controlplane.mockImplementation(async () =>
@@ -2764,18 +2766,33 @@ describe('chat paid with API credits past the hourly limit', () => {
     )
     await client.acceptCredits()
     failure = { code: 'QUOTA_EXHAUSTED', kind: 'credits', action: 'stop' }
+    // The control plane cannot be reached as the credits run out, which
+    // still ends their use.
+    controlplane.mockImplementation(async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    await follow()
+    await vi.waitFor(() => expect(controlplane).toHaveBeenCalledTimes(4))
+    expect(reported.at(-1)).toBeNull()
+
     controlplane.mockImplementation(async () =>
       capped(resetsAt, { available: false, reason: 'not_yet_known' }),
     )
-    await follow()
-    await vi.waitFor(() =>
-      expect(reported.at(-1)).toEqual({
-        mode: 'unavailable',
-        reason: 'inactive',
-      }),
-    )
-    expect(mints(controlplane)).toEqual(['', '', '?billing=credits', ''])
-    expect(access(secure)).toEqual(['chat-token', 'credits-token'])
+    await expect(client.renewCredential()).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    expect(reported.at(-1)).toEqual({ mode: 'unavailable', reason: 'inactive' })
+    expect(mints(controlplane)).toEqual(['', '', '?billing=credits', '', ''])
+    // An import at the limit shows the subscription with the included
+    // token, never the one the credits paid for.
+    const archive = new FormData()
+    archive.append('file', new Blob(['{}']), 'conversations.json')
+    await client.multipart('/v1/import', archive)
+    expect(access(secure)).toEqual([
+      'chat-token',
+      'credits-token',
+      'chat-token',
+    ])
   })
 })
 

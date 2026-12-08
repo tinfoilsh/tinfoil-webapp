@@ -150,7 +150,7 @@ export class ChatCredentialCache {
   private refused?: { error: HarnessError; until: number }
   private readonly lifetime = new AbortController()
   // The chat token the workspace was last given in this page.
-  private latest?: Credential
+  private latest?: string
   // The user agreed to pay with the owner's API credits at the hourly limit
   // until then. It is kept in this client's memory alone.
   private consentUntil = 0
@@ -226,15 +226,14 @@ export class ChatCredentialCache {
   // workspace needs none to be read, so it sends its last token only to
   // show the account subscribes, where the harness asks that.
   heldAfter(cause: unknown, subscriber: boolean): string | undefined {
-    if (!this.latest || this.lapsed(this.latest) || (!this.org && !subscriber))
-      return undefined
+    if (!this.latest || (!this.org && !subscriber)) return undefined
     if (
       cause instanceof HarnessError &&
       (cause.status === SUBSCRIPTION_REQUIRED_STATUS ||
         cause.status === FORBIDDEN_STATUS)
     )
       return undefined
-    return this.latest.key
+    return this.latest
   }
 
   private usableAfterFailure(cause: unknown): string | undefined {
@@ -275,6 +274,7 @@ export class ChatCredentialCache {
   creditsRanOut() {
     this.consentUntil = 0
     if (this.cached?.creditsUntil !== undefined) this.cached = undefined
+    this.report(null)
   }
 
   // Forgets access the harness stopped at the hourly limit, which the
@@ -422,7 +422,11 @@ export class ChatCredentialCache {
       kind,
       ...(creditsUntil === undefined ? {} : { creditsUntil }),
     }
-    if (kind === 'hourly') this.latest = this.cached
+    // Access paid with API credits is never sent in place of access the
+    // control plane refuses later: it could pay for work past the reset or
+    // once the credits ran out.
+    if (kind === 'hourly' && creditsUntil === undefined)
+      this.latest = this.cached.key
     this.report(
       creditsUntil === undefined
         ? null
