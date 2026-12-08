@@ -20,6 +20,7 @@ declare global {
   var browserTest: typeof Driver
 }
 const root = fileURLToPath(new URL('../..', import.meta.url))
+const extension = path.join(root, '.output/chrome-mv3')
 const MAX_SNAPSHOT_OBSERVATIONS = 10
 // Where the tip of the task's cursor lies within its picture.
 const CURSOR_TIP = { x: 6, y: 3 }
@@ -40,6 +41,9 @@ let context: BrowserContext
 let worker: Worker
 let extensionId: string
 let profile: string
+// The driver as the worker runs it, which a worker that starts in its place
+// is given too.
+let driverScript: string
 let fixturePage: Page | undefined
 // The next request for the held page, which the test releases. Held whole,
 // the page it replaces stays until then; held after its start, its document
@@ -112,7 +116,6 @@ test.beforeAll(async () => {
     throw new Error('No fixture port')
   origin = `http://localhost:${address.port}`
   profile = await mkdtemp(path.join(tmpdir(), 'tinfoil-extension-test-'))
-  const extension = path.join(root, '.output/chrome-mv3')
   context = await chromium.launchPersistentContext(profile, {
     channel: 'chromium',
     headless: true,
@@ -140,9 +143,8 @@ test.beforeAll(async () => {
     target: 'chrome142',
     define: { 'import.meta.env': '{}' },
   })
-  await worker.evaluate(
-    `${bundle.outputFiles[0].text}\nglobalThis.browserTest = browserTest;`,
-  )
+  driverScript = `${bundle.outputFiles[0].text}\nglobalThis.browserTest = browserTest;`
+  await worker.evaluate(driverScript)
 })
 test.afterAll(async () => {
   await context?.close()
@@ -214,6 +216,36 @@ function ref(text: string, name: string) {
 }
 const execute = (action: BrowserAction) =>
   worker.evaluate((action) => browserTest.execute(action), action)
+
+const tabOf = (url: string) =>
+  worker.evaluate(
+    async (url) =>
+      (await chrome.tabs.query({})).find((tab) => tab.url === url)!.id!,
+    url,
+  )
+// The tab group a tab is in, if it is in one.
+const groupOf = (id: number) =>
+  worker.evaluate(async (id) => {
+    const { groupId } = await chrome.tabs.get(id)
+    if (groupId === chrome.tabGroups.TAB_GROUP_ID_NONE) return null
+    const { title, color } = await chrome.tabGroups.get(groupId)
+    return { groupId, title, color }
+  }, id)
+
+// Loads the extension again, as an update to it does: its worker stops where
+// it is, with nothing of what it held, and another starts in its place.
+async function reloadExtension() {
+  const browser = await context.browser()!.newBrowserCDPSession()
+  try {
+    ;[worker] = await Promise.all([
+      context.waitForEvent('serviceworker'),
+      browser.send('Extensions.loadUnpacked', { path: extension }),
+    ])
+  } finally {
+    await browser.detach()
+  }
+  await worker.evaluate(driverScript)
+}
 
 // The middle of an element of the page.
 async function middleOf(page: Page, selector: string) {
@@ -669,19 +701,6 @@ test('the panel beside a tab goes with the task to the tab it brings forward, an
 test('tabs a task works in are gathered in a green Tinfoil group until it stops', async () => {
   const { tabId } = await startFixture('/?grouped-task')
   const pages = [await context.newPage(), await context.newPage()]
-  const tabOf = (url: string) =>
-    worker.evaluate(
-      async (url) =>
-        (await chrome.tabs.query({})).find((tab) => tab.url === url)!.id!,
-      url,
-    )
-  const groupOf = (id: number) =>
-    worker.evaluate(async (id) => {
-      const { groupId } = await chrome.tabs.get(id)
-      if (groupId === chrome.tabGroups.TAB_GROUP_ID_NONE) return null
-      const { title, color } = await chrome.tabGroups.get(groupId)
-      return { groupId, title, color }
-    }, id)
   try {
     await pages[0].goto(`${origin}/?grouped-second`)
     await pages[1].goto(`${origin}/?grouped-own`)
@@ -711,6 +730,120 @@ test('tabs a task works in are gathered in a green Tinfoil group until it stops'
   } finally {
     await Promise.all(pages.map((tab) => tab.close()))
   }
+})
+
+test('tabs a worker left grouped as it stopped are returned by the one that starts after it', async () => {
+  const { page, tabId } = await startFixture('/?left-grouped')
+  const own = await context.newPage()
+  try {
+    await own.goto(`${origin}/?left-own`)
+    const ownId = await tabOf(own.url())
+    // A task that ends leaves its group to a tab the user put in it.
+    await execute({ action: 'read', tabId })
+    const ended = (await groupOf(tabId))!
+    await worker.evaluate(
+      ({ ownId, groupId }) => chrome.tabs.group({ tabIds: ownId, groupId }),
+      { ownId, groupId: ended.groupId },
+    )
+    await worker.evaluate(() => browserTest.stop())
+    expect(await groupOf(tabId)).toBeNull()
+    expect(await groupOf(ownId)).toEqual(ended)
+
+    // The worker stops with the next task under way, which nothing then ends.
+    await worker.evaluate((url) => browserTest.start(url), page.url())
+    await execute({ action: 'read', tabId })
+    const left = await groupOf(tabId)
+    expect(left).toMatchObject({ title: 'Tinfoil', color: 'green' })
+    expect(left!.groupId).not.toBe(ended.groupId)
+    await reloadExtension()
+
+    await expect
+      .poll(() =>
+        worker.evaluate(
+          async (id) => (await chrome.tabs.get(id)).groupId,
+          tabId,
+        ),
+      )
+      .not.toBe(left!.groupId)
+    expect(await groupOf(tabId)).toBeNull()
+    expect(await groupOf(ownId)).toEqual(ended)
+  } finally {
+    await own.close()
+  }
+})
+
+test('a group noted as another is forgotten is returned by the worker that starts after', async () => {
+  const { page } = await startFixture('/?noted-forgotten')
+  const other = await context.newPage()
+  try {
+    await other.goto(`${origin}/?noted-other`)
+    const [forgottenId, notedId] = [
+      await tabOf(page.url()),
+      await tabOf(other.url()),
+    ]
+    const [forgotten, noted] = await worker.evaluate(
+      (ids) => Promise.all(ids.map((id) => chrome.tabs.group({ tabIds: id }))),
+      [forgottenId, notedId],
+    )
+    await worker.evaluate(
+      (group) => browserTest.noteTaskGroup(group),
+      forgotten,
+    )
+    // A worker that is starting forgets a group as a task notes another.
+    await worker.evaluate(
+      ({ forgotten, noted }) =>
+        Promise.all([
+          browserTest.forgetTaskGroups([forgotten]),
+          browserTest.noteTaskGroup(noted),
+        ]),
+      { forgotten, noted },
+    )
+    await reloadExtension()
+
+    await expect
+      .poll(() =>
+        worker.evaluate(
+          async (id) => (await chrome.tabs.get(id)).groupId,
+          notedId,
+        ),
+      )
+      .not.toBe(noted)
+    expect(await groupOf(notedId)).toBeNull()
+    expect(await groupOf(forgottenId)).toMatchObject({ groupId: forgotten })
+  } finally {
+    await other.close()
+  }
+})
+
+test('a tab the task closes has left the task group by the time it closes', async () => {
+  await startFixture('/?closing-grouped')
+  const opened = (await execute({ action: 'open', url: `${origin}/next` })).text
+  const openedId = Number(opened.match(/^Tab (\d+):/)?.[1])
+  expect(await groupOf(openedId)).toMatchObject({
+    title: 'Tinfoil',
+    color: 'green',
+  })
+  // Whether the tab is out of its group as Chrome is asked to close it.
+  const ungroupedFirst = await worker.evaluate(async (id) => {
+    const remove = chrome.tabs.remove
+    let groupId: number | undefined
+    chrome.tabs.remove = (async (tabs: number) => {
+      groupId = (await chrome.tabs.get(id)).groupId
+      return remove(tabs)
+    }) as typeof remove
+    try {
+      await browserTest.execute({ action: 'close', tabId: id })
+    } finally {
+      chrome.tabs.remove = remove
+    }
+    return groupId === chrome.tabGroups.TAB_GROUP_ID_NONE
+  }, openedId)
+  expect(ungroupedFirst).toBe(true)
+  expect(
+    await worker.evaluate(async () =>
+      (await chrome.tabs.query({})).map((tab) => tab.id),
+    ),
+  ).not.toContain(openedId)
 })
 
 test('a cursor on the page shows where the task points, out of what it captures, until the task stops', async () => {
