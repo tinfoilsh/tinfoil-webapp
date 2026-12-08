@@ -7,6 +7,7 @@ import type {
 } from '@tinfoil/chat-client/types'
 import { expect, test, vi } from 'vitest'
 import { MAX_MESSAGE_ATTACHMENTS } from '../src/config'
+import { commandSchema } from '../src/messages'
 import { useDraftAttachments } from '../src/panel/draft-attachments'
 
 // The files a session's composer takes: images, which the chat service
@@ -99,6 +100,33 @@ test('an image-only session rejects a PDF, an unreadable upload and a conversion
   expect(draft().attachments).toEqual([
     { key: expect.any(String), fileName: 'later.png' },
   ])
+})
+
+test('a new kind of file offered by the session keeps its payload when sent', async () => {
+  const { draft, uploads } = drafting([
+    { accept: ['.drawing'], maxBytes: 2000 },
+  ])
+  const file = new File(['sketch'], 'example.drawing')
+  const converted = {
+    id: 'sketch',
+    kind: 'drawing',
+    fileName: file.name,
+    mimeType: file.type,
+    textContent: 'Shapes and labels',
+  }
+  act(() => draft().add([file]))
+  await vi.waitFor(() => expect(uploads.has(file.name)).toBe(true))
+  await act(async () => uploads.get(file.name)!.resolve(converted))
+  const command = {
+    kind: 'send',
+    content: '',
+    effort: 'low',
+    model: 'gpt-oss-120b',
+    attachments: draft().attachments.map(({ attachment }) => attachment),
+  }
+  expect(commandSchema.parse(command)).toMatchObject({
+    attachments: [converted],
+  })
 })
 
 test('a draft takes no more attachments than a message carries, and none before the chat service says which it takes', async () => {

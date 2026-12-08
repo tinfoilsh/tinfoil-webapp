@@ -18,48 +18,46 @@ import {
 } from './config'
 import type { QueuedMessage, TaskPhase } from './storage'
 
-const fileSchema = z.object({
-  id: z.string().min(1).max(200),
-  fileName: z.string().max(MAX_FILE_NAME_CHARS),
-  mimeType: z.string().max(100),
-  size: z.number().int().nonnegative().optional(),
-})
-// An image as the chat service converted it for a message to send, with the
-// copy models read.
-const imageSchema = fileSchema.extend({
-  kind: z.literal('image'),
-  thumbnail: z.string().max(MAX_UPLOAD_CHARS).optional(),
-  description: z.string().max(MAX_PROMPT_CHARS).optional(),
-  // The file, in base64.
-  base64: z.string().min(1).max(MAX_UPLOAD_CHARS),
-})
 const extractedText = z.string().max(MAX_DOCUMENT_CHARS)
-export const attachmentSchema = z.discriminatedUnion('kind', [
-  imageSchema,
-  fileSchema.extend({
-    kind: z.literal('audio'),
-    textContent: extractedText.min(1),
-  }),
-  fileSchema
-    .extend({
-      kind: z.literal('document'),
-      textContent: extractedText.optional(),
-      pages: z
-        .array(
-          z.object({
-            page: z.number().int(),
-            text: extractedText,
-            image: z.string().max(MAX_DOCUMENT_CHARS),
-            is_scanned: z.boolean(),
-          }),
+export const attachmentSchema = z
+  .object({
+    id: z.string().min(1).max(200),
+    kind: z.string().min(1),
+    fileName: z.string().max(MAX_FILE_NAME_CHARS),
+    mimeType: z.string().max(100),
+    size: z.number().int().nonnegative().optional(),
+    // An image as the chat service converted it for a message to send, with the
+    // copy models read.
+    thumbnail: z.string().max(MAX_UPLOAD_CHARS).optional(),
+    description: z.string().max(MAX_PROMPT_CHARS).optional(),
+    // The file, in base64.
+    base64: z.string().min(1).max(MAX_UPLOAD_CHARS).optional(),
+    textContent: extractedText.optional(),
+    pages: z
+      .array(
+        z.object({
+          page: z.number().int(),
+          text: extractedText,
+          image: z.string().max(MAX_DOCUMENT_CHARS),
+          is_scanned: z.boolean(),
+        }),
+      )
+      .optional(),
+  })
+  .refine(({ kind, base64, textContent, pages }) => {
+    switch (kind) {
+      case 'image':
+        return !!base64
+      case 'audio':
+        return !!textContent
+      case 'document':
+        return (
+          !!textContent || pages?.some(({ text, image }) => !!text || !!image)
         )
-        .optional(),
-    })
-    .refine(
-      ({ textContent, pages }) =>
-        !!textContent || pages?.some(({ text, image }) => !!text || !!image),
-    ),
-])
+      default:
+        return true
+    }
+  })
 export type SentAttachment = z.infer<typeof attachmentSchema>
 
 export const commandSchema = z
