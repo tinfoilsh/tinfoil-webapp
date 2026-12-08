@@ -1,10 +1,26 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
+import { BYTES_PER_MB } from '@tinfoil/chat-client/format-file-size'
 import { ERROR_ACTIONS, ERROR_CODES } from '@tinfoil/chat-client/protocol'
 import { initialChat } from '@tinfoil/chat-client/reducer'
 import { HarnessError } from '@tinfoil/chat-client/sse'
+import 'fake-indexeddb/auto'
+import { resolveObjectURL } from 'node:buffer'
+import { createElement } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { fakeBrowser } from 'wxt/testing/fake-browser'
+import { testSession } from '../../../tests/harness-fixture'
 import { PANEL_RECONNECT_DELAYS_MS, PANEL_SETTLED_MS } from '../src/config'
-import type { ToPanel, View } from '../src/messages'
+import { toWorkerSchema, type ToPanel, type View } from '../src/messages'
 import { PanelConnection } from '../src/panel-connection'
+
+vi.mock('@clerk/chrome-extension', () => ({ useUser: () => ({ user: null }) }))
 
 // Every byte value, which a recording is free to hold.
 const RECORDING = Uint8Array.from({ length: 256 }, (_, byte) => byte)
@@ -13,7 +29,7 @@ type Sent = {
   type: string
   id?: string
   audio?: string
-  file?: string
+  blobUrl?: string
   fileName?: string
   mimeType?: string
   token?: string | null
@@ -59,7 +75,95 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
+  cleanup()
   vi.useRealTimers()
+})
+
+test('the side panel sends picked, dropped and pasted files together without a typed message', async () => {
+  vi.stubGlobal('browser', fakeBrowser)
+  vi.stubGlobal('chrome', {
+    runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+  })
+  const { ChatPanel } = await import('../src/panel/chat-panel')
+  const { container } = render(
+    createElement(ChatPanel, {
+      owner: 'alice',
+      getToken: async () => 'token',
+      isDarkMode: false,
+    }),
+  )
+  const session = {
+    ...testSession,
+    composer: {
+      ...testSession.composer,
+      attachments: [
+        ...testSession.composer.attachments,
+        { accept: ['.mp3'], maxBytes: 2000 },
+      ],
+    },
+  }
+  act(() =>
+    answer({ type: 'state', view: { session, verified: true, tasks: [] } }),
+  )
+  const picker =
+    container.querySelector<HTMLInputElement>('input[type="file"]')!
+  expect(picker.accept.split(',')).toEqual(
+    expect.arrayContaining(['.txt', '.pdf']),
+  )
+  const notes = new File(['router results'], 'notes.TXT', {
+    type: 'text/plain',
+  })
+  const report = new File(['%PDF'], 'report.pdf', { type: 'application/pdf' })
+  const clip = new File(['recording'], 'clip.mp3', { type: 'audio/mpeg' })
+  fireEvent.change(picker, { target: { files: [notes] } })
+  fireEvent.drop(screen.getByRole('main'), {
+    dataTransfer: { types: ['Files'], files: [report] },
+  })
+  fireEvent.paste(screen.getByRole('textbox', { name: 'Message' }), {
+    clipboardData: { files: [clip] },
+  })
+  const files = [
+    {
+      id: 'notes',
+      kind: 'document',
+      fileName: notes.name,
+      mimeType: notes.type,
+      textContent: 'router results',
+    },
+    {
+      id: 'pdf',
+      kind: 'document',
+      fileName: report.name,
+      mimeType: report.type,
+      pages: [{ page: 1, text: 'PDF text', is_scanned: false, image: '' }],
+    },
+    {
+      id: 'audio',
+      kind: 'audio',
+      fileName: clip.name,
+      mimeType: clip.type,
+      textContent: 'The transcript',
+    },
+  ]
+  for (const attachment of files.toReversed()) {
+    const id = await waitFor(() => {
+      const upload = sent.find(
+        (entry) =>
+          entry.type === 'upload' && entry.fileName === attachment.fileName,
+      )
+      if (!upload?.id) throw new Error(`No upload for ${attachment.fileName}`)
+      return upload.id
+    })
+    await act(async () => answer({ type: 'uploaded', id, attachment }))
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  const command = sent.find((entry) => entry.type === 'command')
+  expect(toWorkerSchema.parse(command)).toMatchObject({
+    type: 'command',
+    command: { kind: 'send', content: '', attachments: files },
+  })
+  await act(async () => answer({ type: 'result', id: command!.id! }))
+  expect(screen.queryByText(notes.name)).toBeNull()
 })
 
 function connected(token: () => Promise<string | null> = async () => 'token') {
@@ -163,7 +267,7 @@ test('a file reaches the worker whole and is answered with its attachment, or wh
   const first = await uploadRequested()
   expect(first).toMatchObject({ fileName: 'page.png', mimeType: 'image/png' })
   expect(
-    Uint8Array.from(atob(first.file!), (byte) => byte.charCodeAt(0)),
+    new Uint8Array(await resolveObjectURL(first.blobUrl!)!.arrayBuffer()),
   ).toEqual(RECORDING)
   const attachment = {
     id: 'picture',
@@ -175,6 +279,7 @@ test('a file reaches the worker whole and is answered with its attachment, or wh
   }
   answer({ type: 'uploaded', id: first.id, attachment })
   await expect(uploaded).resolves.toEqual(attachment)
+  expect(resolveObjectURL(first.blobUrl!)).toBeUndefined()
 
   sent = []
   const refused = connection.upload(picture).catch((cause) => cause)
@@ -194,11 +299,42 @@ test('a file reaches the worker whole and is answered with its attachment, or wh
 
   sent = []
   const cutOff = connection.upload(picture).catch((cause) => cause)
-  await uploadRequested()
+  expect(resolveObjectURL(second.blobUrl!)).toBeUndefined()
+  const last = await uploadRequested()
   disconnect()
   expect(await cutOff).toEqual(
     new Error('The extension restarted before it answered. Try again.'),
   )
+  expect(resolveObjectURL(last.blobUrl!)).toBeUndefined()
+  close()
+})
+
+test('a 50 MiB text attachment crosses the upload port by reference and its full text can be sent', async () => {
+  const { connection, close } = connected()
+  const textContent = 'a'.repeat(50 * BYTES_PER_MB)
+  const file = new File([textContent], 'large.txt', { type: 'text/plain' })
+  const uploading = connection.upload(file)
+  const request = sent.find((entry) => entry.type === 'upload')!
+  expect(resolveObjectURL(request.blobUrl!)?.size).toBe(file.size)
+  const attachment = {
+    id: 'large',
+    kind: 'document',
+    mimeType: file.type,
+    fileName: file.name,
+    textContent,
+  }
+  answer({ type: 'uploaded', id: request.id!, attachment })
+  const ready = await uploading
+  const command = {
+    kind: 'send',
+    content: '',
+    model: 'gpt-oss-120b',
+    effort: 'low',
+    attachments: [ready],
+  }
+  expect(
+    toWorkerSchema.parse({ type: 'command', id: 'send', command }),
+  ).toMatchObject({ command })
   close()
 })
 

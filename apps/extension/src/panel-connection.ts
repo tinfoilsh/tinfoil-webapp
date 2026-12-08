@@ -239,28 +239,29 @@ export class PanelConnection {
   }
   // Has the worker convert a file into the attachment a message sends.
   async upload(file: File): Promise<AttachmentDescriptor> {
-    const encoded = await base64(file)
+    if (!file.size) throw new Error(`${file.name} is empty.`)
     const port = this.port
     if (!port) throw new Error('Reopen the panel to reconnect.')
     const id = crypto.randomUUID()
-    return new Promise((resolve, reject) => {
-      this.uploads.set(id, { resolve, reject })
+    const blobUrl = URL.createObjectURL(file)
+    return new Promise<AttachmentDescriptor>((resolve, reject) => {
       port.postMessage({
         type: 'upload',
         id,
-        file: encoded,
+        blobUrl,
         fileName: file.name,
         mimeType: file.type,
       })
-    })
+      this.uploads.set(id, { resolve, reject })
+    }).finally(() => URL.revokeObjectURL(blobUrl))
   }
   async command(command: Command) {
     const port = this.port
     if (!port) throw new Error('Reopen the panel to reconnect.')
     const id = crypto.randomUUID()
     return new Promise<void>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject })
       port.postMessage({ type: 'command', id, command })
+      this.pending.set(id, { resolve, reject })
     })
   }
 }

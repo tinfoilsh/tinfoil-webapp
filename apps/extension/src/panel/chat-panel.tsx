@@ -62,12 +62,11 @@ import { MICROPHONE_SETTINGS_URL, microphonePermission } from '../ui/microphone'
 import { ModelPicker } from '../ui/model-picker'
 import { ChatsModal } from './chats-modal'
 import {
-  DraftImages,
+  DraftAttachments,
   DropOverlay,
-  imageGroupsOf,
-  useDraftImages,
+  useDraftAttachments,
   useFileDrop,
-} from './draft-images'
+} from './draft-attachments'
 import { MoreMenu } from './more-menu'
 import { PrivacyStatus } from './privacy-status'
 import { VerificationCenter } from './verification-center'
@@ -81,7 +80,6 @@ const SUGGESTIONS = [
 const NEW_CHAT_ID = 'new'
 const MICROPHONE_NEEDED =
   'Allow microphone access in settings, then start recording again.'
-const IMAGE_TYPE_PREFIX = 'image/'
 const INPUT_MIN_HEIGHT = '28px'
 const WELCOME_INPUT_MIN_HEIGHT = '36px'
 // How close to its end the conversation is scrolled for it to follow a reply
@@ -390,13 +388,10 @@ export function ChatPanel({
     if (permission === 'granted') await speech.start()
     else needMicrophone()
   }
-  const imageGroups = useMemo(
-    () => imageGroupsOf(view.session?.composer.attachments),
-    [view.session],
-  )
-  const drafted = useDraftImages(
+  const fileGroups = view.session?.composer.attachments ?? []
+  const drafted = useDraftAttachments(
     (file) => connection.upload(file),
-    imageGroups,
+    fileGroups,
     setError,
   )
   const drop = useFileDrop(drafted.add)
@@ -428,7 +423,7 @@ export function ChatPanel({
   }
   const submit = async (draft = input) => {
     const content = draft.trim()
-    const attached = drafted.images.filter(({ image }) => image)
+    const attached = drafted.attachments.filter(({ attachment }) => attachment)
     if ((!content && !attached.length) || sending) return
     if (content.length > MAX_PROMPT_CHARS) {
       setError(
@@ -443,7 +438,11 @@ export function ChatPanel({
         kind: 'send',
         content,
         ...(attached.length
-          ? { attachments: attached.flatMap(({ image }) => image ?? []) }
+          ? {
+              attachments: attached.flatMap(
+                ({ attachment }) => attachment ?? [],
+              ),
+            }
           : {}),
         effort: effort ?? DEFAULT_EFFORT,
         ...turn,
@@ -465,7 +464,7 @@ export function ChatPanel({
       className="flex h-dvh flex-col bg-surface-chat-background text-content-primary"
       {...drop.handlers}
     >
-      {drop.dragging && imageGroups.length > 0 && <DropOverlay />}
+      {drop.dragging && fileGroups.length > 0 && <DropOverlay />}
       <header className="flex flex-none items-center justify-between gap-2 border-b border-border-subtle bg-surface-chat-background px-4 py-2.5">
         <Logo className="h-6 w-auto" dark={isDarkMode} />
         <div className="flex flex-none items-center gap-2">
@@ -735,14 +734,14 @@ export function ChatPanel({
             hasMessages={hasMessages}
             stacked
             onPaste={(event) => {
-              const images = [...event.clipboardData.files].filter(({ type }) =>
-                type.startsWith(IMAGE_TYPE_PREFIX),
-              )
-              if (!images.length) return
+              const files = [...event.clipboardData.files]
+              if (!files.length) return
               event.preventDefault()
-              drafted.add(images)
+              drafted.add(files)
             }}
-            hasAttachedContent={drafted.images.some(({ image }) => image)}
+            hasAttachedContent={drafted.attachments.some(
+              ({ attachment }) => attachment,
+            )}
             locked={sending || speech.isRecording || speech.isTranscribing}
             // While recording an empty draft, the textarea is hidden behind
             // the live waveform. Nonempty drafts stay visible above it.
@@ -762,8 +761,8 @@ export function ChatPanel({
             }
             attachments={
               <>
-                <DraftImages
-                  images={drafted.images}
+                <DraftAttachments
+                  attachments={drafted.attachments}
                   onRemove={drafted.remove}
                 />
                 <DictationNotice
@@ -783,12 +782,12 @@ export function ChatPanel({
             }
             status={speech.announcement}
             leadingControls={
-              imageGroups.length > 0 && (
+              fileGroups.length > 0 && (
                 <>
                   <input
                     ref={picker}
                     type="file"
-                    accept={acceptOf(imageGroups)}
+                    accept={acceptOf(fileGroups)}
                     multiple
                     hidden
                     onChange={(event) => {
@@ -800,8 +799,8 @@ export function ChatPanel({
                   <button
                     type="button"
                     onClick={() => picker.current?.click()}
-                    aria-label="Add images"
-                    title="Add images"
+                    aria-label="Add files"
+                    title="Add files"
                     className="flex h-7 w-7 items-center justify-center rounded-lg text-content-secondary transition-colors hover:bg-surface-chat-background hover:text-content-primary"
                   >
                     <TfAttachment className="h-5 w-5" aria-hidden="true" />

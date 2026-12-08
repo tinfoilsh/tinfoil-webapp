@@ -296,21 +296,21 @@ export class PanelHost {
             if (working.get(id) === given) working.delete(id)
           })
       } else if (message.type === 'upload') {
-        const { id, file, fileName, mimeType } = message
+        const { id, blobUrl, fileName, mimeType } = message
         const given = new AbortController()
         working.set(id, given)
         void Promise.resolve()
-          .then(() => {
+          .then(async () => {
             if (!account) throw signedOut()
+            const response = await fetch(blobUrl, { signal: given.signal })
+            if (!response.ok) throw new Error(`Could not read ${fileName}.`)
             return account.controller.upload(
-              new File([bytesOf(file)], fileName, { type: mimeType }),
+              new File([await response.blob()], fileName, { type: mimeType }),
               given.signal,
             )
           })
-          .then(
-            (attachment) => send({ type: 'uploaded', id, attachment }),
-            (cause) => send({ type: 'uploaded', id, ...failureOf(cause) }),
-          )
+          .then((attachment) => send({ type: 'uploaded', id, attachment }))
+          .catch((cause) => send({ type: 'uploaded', id, ...failureOf(cause) }))
           .finally(() => {
             if (working.get(id) === given) working.delete(id)
           })
