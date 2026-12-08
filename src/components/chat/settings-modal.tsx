@@ -3,12 +3,14 @@ import { cn } from '@/components/ui/utils'
 import { UserAvatar } from '@/components/user-avatar'
 import { API_BASE_URL } from '@/config'
 import {
+  APP_STORE_SUBSCRIPTIONS_URL,
   DASHBOARD_URL,
   PRIVACY_POLICY_URL,
   TERMS_URL,
 } from '@/constants/external-links'
 import type { SettingsTab } from '@/constants/settings-tabs'
 import { useProjects } from '@/hooks/use-projects'
+import { useSubscriptionDetails } from '@/hooks/use-subscription-status'
 import { useToast } from '@/hooks/use-toast'
 import { authTokenManager, AuthTokenUnavailableError } from '@/services/auth'
 import {
@@ -96,6 +98,7 @@ import {
   TfDownload,
   TfEye,
   TfEyeSlash,
+  TfGlobe,
   TfKey,
   TfMoon,
   TfNumber1,
@@ -852,6 +855,7 @@ export function SettingsModal({
   const { getToken, signOut } = useAuth()
   const { user } = useUser()
   const workspace = useCurrentWorkspace()
+  const subscription = useSubscriptionDetails()
   // The prompt new chats start with replaces the custom default prompt, as
   // on main.
   const { builtInPresets, userPresets, defaultPreset, setDefaultPreset } =
@@ -1316,6 +1320,23 @@ export function SettingsModal({
 
   // Billing state
   const [billingLoading, setBillingLoading] = useState(false)
+  // Who bills the plan the account holds itself, outside an organization's
+  // workspace. An unrecognized source keeps the Stripe billing lookup.
+  const ownPlanSource =
+    isPremium && !workspace ? (subscription.source ?? 'stripe') : null
+  const ownPlanEndDate =
+    ownPlanSource && subscription.endsAt
+      ? subscription.endsAt.toLocaleDateString(undefined, {
+          year: 'numeric',
+          month: 'short',
+          day: 'numeric',
+        })
+      : null
+  // An App Store plan that won't renew can be followed by a web subscription,
+  // which starts billing now; while Apple still renews, it would bill twice
+  // indefinitely.
+  const offersWebSubscription =
+    ownPlanSource === 'ios_revenuecat' && ownPlanEndDate !== null
 
   const handleManageBilling = useCallback(async () => {
     if (!getToken) return
@@ -4307,7 +4328,11 @@ ${encryptionKey.replace('key_', '')}
                                   : 'bg-content-muted/20 text-content-muted',
                               )}
                             >
-                              {isPremium ? 'Active' : 'Free'}
+                              {isPremium
+                                ? ownPlanEndDate
+                                  ? `Ends ${ownPlanEndDate}`
+                                  : 'Active'
+                                : 'Free'}
                             </div>
                           </div>
                           {!isPremium && (
@@ -4330,7 +4355,73 @@ ${encryptionKey.replace('key_', '')}
                           )}
                         </div>
 
-                        {isPremium && !workspace && (
+                        {ownPlanSource === 'ios_revenuecat' && (
+                          <a
+                            href={APP_STORE_SUBSCRIPTIONS_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={cn(
+                              'flex w-full items-start justify-between rounded-lg border border-border-subtle p-4 transition-colors hover:bg-surface-chat',
+                              isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                            )}
+                          >
+                            <div className="text-left">
+                              <div className="flex items-center gap-3">
+                                <TfCard
+                                  className="h-5 w-5 text-content-muted"
+                                  aria-hidden="true"
+                                />
+                                <div className="font-aeonik text-sm font-medium text-content-primary">
+                                  App Store Billing
+                                </div>
+                              </div>
+                              <div className="mt-1 font-aeonik-fono text-xs text-content-muted">
+                                Billed through the App Store. Manage or cancel
+                                it from your Apple account.
+                              </div>
+                            </div>
+                            <TfExternalLinkAnimated
+                              className="h-4 w-4 text-content-muted"
+                              aria-hidden="true"
+                            />
+                          </a>
+                        )}
+
+                        {offersWebSubscription && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleUpgradeToPro()
+                            }}
+                            disabled={upgradeLoading}
+                            className={cn(
+                              'flex w-full items-start justify-between rounded-lg border border-border-subtle p-4 transition-colors hover:bg-surface-chat',
+                              isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                              upgradeLoading && 'cursor-not-allowed opacity-70',
+                            )}
+                          >
+                            <div className="text-left">
+                              <div className="flex items-center gap-3">
+                                <TfGlobe
+                                  className="h-5 w-5 text-content-muted"
+                                  aria-hidden="true"
+                                />
+                                <div className="font-aeonik text-sm font-medium text-content-primary">
+                                  {upgradeLoading
+                                    ? 'Redirecting…'
+                                    : 'Subscribe on the web'}
+                                </div>
+                              </div>
+                              <div className="mt-1 font-aeonik-fono text-xs text-content-muted">
+                                Your App Store subscription ends on{' '}
+                                {ownPlanEndDate}. Subscribing here starts web
+                                billing now.
+                              </div>
+                            </div>
+                          </button>
+                        )}
+
+                        {ownPlanSource === 'stripe' && (
                           <button
                             onClick={() => {
                               void handleManageBilling()
