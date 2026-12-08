@@ -1022,6 +1022,9 @@ export function useThread(
     running,
     // The user stopped the reply, which has not ended yet.
     stopping: isStopping(state),
+    // Whether a message sent while the reply stopped still waits to go,
+    // which it does until a moment after the reply shows as stopped.
+    waitsForStop: () => controller.holding,
     // The run streaming the open chat's reply, once it started and until it
     // ends or the user stops it. A compaction streams no reply.
     replyRun:
@@ -1092,6 +1095,19 @@ export function useThread(
     retryLocalChatList: list.retryDevice,
     report,
     open: openChat,
+    // Tells later whether the chat open now is still open, or opening again:
+    // a new chat stays open through its first turn, and any other chat
+    // opening, or a new one, closes it.
+    track: () => {
+      const shown = controller.track()
+      const { id } = open.get()
+      return () => {
+        const current = open.get()
+        return (
+          shown() || (!!id && (current.id === id || current.loadingId === id))
+        )
+      }
+    },
     ...turns,
     send(fields?: Partial<Turn>) {
       const current = open.get()

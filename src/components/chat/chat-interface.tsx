@@ -183,7 +183,7 @@ import {
 import { ERROR_CODES } from '@/services/harness/protocol'
 import { reportProfileError, useHarness } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
-import { useStore } from '@/services/harness/store'
+import { createStore, useStore } from '@/services/harness/store'
 import { isAttachmentsUnavailable } from '@/services/harness/transfer'
 import type { Turn } from '@/services/harness/types'
 import { useThread } from '@/services/harness/use-thread'
@@ -204,6 +204,23 @@ const NO_ACTION = () => {}
 // Where Escape belongs to what holds the focus rather than to the reply.
 const ESCAPE_KEEPERS =
   'input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]'
+
+// A message that waits on this page for files to finish uploading, its own
+// or those of a message sent before it, in the chat it was written in and
+// with the settings it was sent with.
+type HeldMessage = {
+  id: string
+  text: string
+  quote?: string
+  documents: ProcessedDocument[]
+  options: Turn['options']
+  // Whether the chat it was written in is still open.
+  inChat: () => boolean
+}
+
+// What a message's files send: each file's upload, in the order attached.
+const uploadsOf = (documents: ProcessedDocument[]) =>
+  documents.flatMap(({ descriptor }) => (descriptor ? [descriptor] : []))
 
 type ChatInterfaceProps = {
   initialChatId?: string | null
@@ -466,13 +483,20 @@ export function ChatInterface({
       document.removeEventListener('keydown', dismissWithKeyboard)
     }
   }, [expandedLabel])
-  const [processedDocuments, setProcessedDocuments] = useState<
-    ProcessedDocument[]
-  >([])
+  // The composer's files and the messages held for files, which an upload
+  // that ends and a send read as they are, not as last rendered.
+  const [composerDocuments] = useState(() =>
+    createStore<ProcessedDocument[]>([]),
+  )
+  const processedDocuments = useStore(composerDocuments)
+  const [heldStore] = useState(() => createStore<HeldMessage[]>([]))
+  const heldMessages = useStore(heldStore)
   const [quote, setQuote] = useState<string | null>(null)
   const hasDraft = !!input.trim() || !!quote || processedDocuments.length > 0
   // A reload loses the message being written: its text, quote and files.
   useReloadHold(hasDraft)
+  // It loses the messages held for their files too.
+  useReloadHold(heldMessages.length > 0)
   // A chat opened through /newchat keeps its workspace when its first
   // message gives it a permanent URL.
   const workspaceChoice = useWorkspaceChoice(
@@ -765,24 +789,38 @@ export function ChatInterface({
   }
   const submitComposer = (draft: string) => {
     if (currentChatIsFlagged) return
-    // Files still uploading stay in the composer for the next message; files
-    // the harness cannot read are cleared with it.
-    const uploaded = processedDocuments.filter((d) => d.descriptor)
+    // Files the harness cannot read are cleared with the message.
+    const documents = composerDocuments.get().filter((d) => !d.isUnsupported)
     const text = draft.trim()
-    if (isChatHydrating || (!text && !quote?.trim() && !uploaded.length)) return
-    const result = handleQuery(text, {
-      quote: quote ?? undefined,
-      attachments: uploaded.flatMap((d) =>
-        d.descriptor ? [d.descriptor] : [],
-      ),
-    })
-    if (result) {
-      setInput('')
-      setQuote(null)
-      setProcessedDocuments((previous) =>
-        previous.filter((d) => !uploaded.includes(d) && !d.isUnsupported),
-      )
+    if (isChatHydrating || (!text && !quote?.trim() && !documents.length))
+      return
+    // A message whose files still upload waits for them, and one sent while
+    // a message waits goes after it; the composer clears at once either way.
+    if (documents.some((d) => d.isUploading) || heldStore.get().length) {
+      if (promptedForQuota()) return
+      heldStore.update((held) => [
+        ...held,
+        {
+          id: crypto.randomUUID(),
+          text,
+          quote: quote ?? undefined,
+          documents,
+          options,
+          inChat: thread.track(),
+        },
+      ])
+    } else {
+      const result = handleQuery(text, {
+        quote: quote ?? undefined,
+        attachments: uploadsOf(documents),
+      })
+      if (!result) return
     }
+    setInput('')
+    setQuote(null)
+    composerDocuments.update((previous) =>
+      previous.filter((d) => !documents.includes(d) && !d.isUnsupported),
+    )
   }
   const editMessage = (index: number, content: string) => {
     void handleQuery(content, {
@@ -950,7 +988,9 @@ export function ChatInterface({
   }, [loadingState, workspaceChoice.isPending])
   const queuedMessages = thread.queue
   const removeQueuedMessage = (id: string) => {
-    void thread.removeQueued(id).catch(thread.report)
+    if (heldStore.get().some((message) => message.id === id))
+      removeHeldMessage(id)
+    else void thread.removeQueued(id).catch(thread.report)
   }
   // Every favorite listed, the most recently pinned first.
   const favoriteChats = useMemo(() => {
@@ -1352,39 +1392,100 @@ export function ChatInterface({
     // Only a newly flagged chat is stopped.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentChatIsFlagged, currentChat.id])
-  // The uploads under way, by the file the composer shows for each, which
-  // removing the file ends.
+  // The uploads under way, by the file the composer, or a message held for
+  // it, shows for each, which removing the file or the message ends.
   const uploadsRef = useRef(new Map<string, AbortController>())
+  // The uploads end with the page, which leaves nothing to send them with.
+  useEffect(() => {
+    const uploads = uploadsRef.current
+    return () => {
+      for (const upload of uploads.values()) upload.abort()
+    }
+  }, [])
+  // An upload that ends changes its file where the file is: in the composer,
+  // or in the message held for it.
+  const changeDocument = (
+    id: string,
+    change: (document: ProcessedDocument) => ProcessedDocument,
+  ) => {
+    const changed = (documents: ProcessedDocument[]) =>
+      documents.map((d) => (d.id === id ? change(d) : d))
+    composerDocuments.update(changed)
+    heldStore.update((held) =>
+      held.map((message) =>
+        message.documents.some((d) => d.id === id)
+          ? { ...message, documents: changed(message.documents) }
+          : message,
+      ),
+    )
+  }
+  // Messages that were not sent go back to the composer, ahead of what was
+  // written since, with the files they still hold.
+  const restoreHeld = (messages: HeldMessage[]) => {
+    const ids = new Set(messages.map(({ id }) => id))
+    heldStore.update((held) => held.filter(({ id }) => !ids.has(id)))
+    const joined = (parts: (string | null | undefined)[]) =>
+      parts
+        .filter((part): part is string => !!part?.trim())
+        .join(CONSTANTS.RESTORED_MESSAGE_SEPARATOR)
+    setInput((draft) => joined([...messages.map(({ text }) => text), draft]))
+    setQuote(
+      (current) =>
+        joined([...messages.map(({ quote }) => quote), current]) || null,
+    )
+    composerDocuments.update((current) => [
+      ...messages.flatMap(({ documents }) => documents),
+      ...current,
+    ])
+  }
+  // A message held for a file that did not upload goes back to the composer
+  // without it, rather than being sent without it, and takes the messages
+  // held after it along, so none goes ahead of it.
+  const returnHeldWithout = (id: string, fileName: string, cause: unknown) => {
+    const held = heldStore.get()
+    const index = held.findIndex(({ documents }) =>
+      documents.some((d) => d.id === id),
+    )
+    if (index < 0) return false
+    const message = held[index]
+    restoreHeld([
+      { ...message, documents: message.documents.filter((d) => d.id !== id) },
+      ...held.slice(index + 1),
+    ])
+    if (!isAbort(cause))
+      toast({
+        title: 'Processing failed',
+        description: `${uploadErrorMessage(cause)} Your message is back in the message box without ${fileName}.`,
+        variant: 'destructive',
+        position: 'top-right',
+      })
+    return true
+  }
   async function processFileForChat(file: File) {
     const localId = crypto.randomUUID()
     const upload = new AbortController()
     uploadsRef.current.set(localId, upload)
-    setProcessedDocuments((previous) => [
+    composerDocuments.update((previous) => [
       ...previous,
       { id: localId, name: file.name, time: new Date(), isUploading: true },
     ])
     try {
       const descriptor = await thread.upload(file, upload.signal)
-      setProcessedDocuments((previous) =>
-        previous.map((d) =>
-          d.id === localId
-            ? {
-                id: descriptor.id,
-                name: descriptor.fileName,
-                time: d.time,
-                attachment: attachmentView(descriptor),
-                descriptor,
-              }
-            : d,
-        ),
-      )
+      changeDocument(localId, (d) => ({
+        id: descriptor.id,
+        name: descriptor.fileName,
+        time: d.time,
+        attachment: attachmentView(descriptor),
+        descriptor,
+      }))
     } catch (cause) {
+      if (returnHeldWithout(localId, file.name, cause)) return
       // A file the harness cannot read stays, marked, until it is removed.
       if (
         cause instanceof HarnessError &&
         cause.code === ERROR_CODES.attachmentUnsupported
       ) {
-        setProcessedDocuments((previous) =>
+        composerDocuments.update((previous) =>
           previous.map((d) =>
             d.id === localId
               ? {
@@ -1398,7 +1499,7 @@ export function ChatInterface({
         )
         return
       }
-      setProcessedDocuments((previous) =>
+      composerDocuments.update((previous) =>
         previous.filter((d) => d.id !== localId),
       )
       if (cause instanceof DOMException && cause.name === 'AbortError') return
@@ -1497,7 +1598,15 @@ export function ChatInterface({
   }
   const removeDocument = (id: string) => {
     uploadsRef.current.get(id)?.abort()
-    setProcessedDocuments((previous) => previous.filter((d) => d.id !== id))
+    composerDocuments.update((previous) => previous.filter((d) => d.id !== id))
+  }
+  // A held message removed is not sent, and its uploads end.
+  const removeHeldMessage = (id: string) => {
+    const message = heldStore.get().find((held) => held.id === id)
+    if (!message) return
+    heldStore.update((held) => held.filter((other) => other.id !== id))
+    for (const document of message.documents)
+      uploadsRef.current.get(document.id)?.abort()
   }
   useEffect(() => {
     initializeRenderers()
@@ -1604,12 +1713,54 @@ export function ChatInterface({
     if (cloudSyncEnabled || !initialChatId || isLocalChatUrl) return
     setInput('')
     setQuote(null)
+    heldStore.set([])
     for (const upload of uploadsRef.current.values()) upload.abort()
-    setProcessedDocuments([])
+    composerDocuments.set([])
     void router.replace('/', undefined, { shallow: true })
     // Only a change of the storage mode moves the view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cloudSyncEnabled])
+  // A held message is sent once its files have uploaded, after the messages
+  // held before it, as a message sent then is: into the queue while a reply
+  // runs. It waits while the chat takes another turn, stops its reply or
+  // has yet to send the message written as it stopped, or has yet to list a
+  // message in its queue, any of which it would otherwise race. Held
+  // messages go back to the composer once their chat closes, and so does
+  // one the chat refuses, as a refused message stays there, with those held
+  // after it. This runs after the effect that clears what a chat closed
+  // with cloud sync held.
+  useEffect(() => {
+    const held = heldStore.get()
+    const left = held.filter(({ inChat }) => !inChat())
+    if (left.length) {
+      restoreHeld(left)
+      toast({
+        title: 'Message not sent',
+        description:
+          'The chat closed before its files finished uploading, so your message is back in the message box.',
+        position: 'top-right',
+      })
+      return
+    }
+    const [next] = held
+    if (
+      !next ||
+      next.documents.some((d) => d.isUploading) ||
+      isChatHydrating ||
+      thread.status === 'submitting' ||
+      thread.stopping ||
+      thread.waitsForStop() ||
+      queuedMessages.some(({ sending }) => sending)
+    )
+      return
+    heldStore.update((messages) => messages.filter(({ id }) => id !== next.id))
+    const result = handleQuery(next.text, {
+      options: next.options,
+      quote: next.quote,
+      attachments: uploadsOf(next.documents),
+    })
+    if (!result) restoreHeld([next, ...heldStore.get()])
+  })
   // A project the address names that cannot open, because it failed to
   // load or the key is refused, leaves the address, whose chat list would
   // hide every chat outside it.
@@ -2144,6 +2295,31 @@ export function ChatInterface({
     !showChatHeader &&
     (streamError?.code === ERROR_CODES.keyRequired ||
       streamError?.code === ERROR_CODES.keyMismatch)
+  // The queue above the composer, the welcome screen's too: the messages the
+  // chat queued, then those held for their files, which were sent after.
+  const messageQueue = (
+    <MessageQueue
+      queue={[
+        ...queuedMessages,
+        ...heldMessages.map(({ id, text, quote, documents }) => ({
+          id,
+          text,
+          ...(quote ? { quote } : {}),
+          attachments: documents.flatMap((d) =>
+            d.attachment ? [d.attachment] : [],
+          ),
+          uploading: documents
+            .filter((d) => d.isUploading)
+            .map((d) => ({ id: d.id, fileName: d.name })),
+          held: true,
+        })),
+      ]}
+      onRemove={removeQueuedMessage}
+      onSend={(queueId) => {
+        void thread.sendQueued(queueId).catch(thread.report)
+      }}
+    />
+  )
 
   const hideTopControlsOnMobile =
     windowWidth < CONSTANTS.MOBILE_BREAKPOINT &&
@@ -3008,7 +3184,10 @@ export function ChatInterface({
                       onAskSuggestedQuestion={composerActions.askQuestion}
                       hasDraft={hasDraft}
                       composerNotice={
-                        showKeyErrorOnWelcome ? streamErrorBanner : undefined
+                        <>
+                          {showKeyErrorOnWelcome && streamErrorBanner}
+                          {messageQueue}
+                        </>
                       }
                       quote={quote}
                       onClearQuote={() => setQuote(null)}
@@ -3097,13 +3276,7 @@ export function ChatInterface({
                           />
                         )
                       )}
-                      <MessageQueue
-                        queue={queuedMessages}
-                        onRemove={removeQueuedMessage}
-                        onSend={(queueId) => {
-                          void thread.sendQueued(queueId).catch(thread.report)
-                        }}
-                      />
+                      {messageQueue}
                       <ChatInput
                         key={isChatHydrating ? 'loading' : 'ready'}
                         chatId={currentChat.id}
