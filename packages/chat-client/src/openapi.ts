@@ -1330,8 +1330,7 @@ export interface components {
       icon: string
       description: string
       badges: {
-        /** @description A client shows no badge of a kind it does not know. */
-        kind: ('experimental' | 'deprecated') | string
+        kind: components['schemas']['ModelBadgeKind']
         label: string
         tooltip: string
       }[]
@@ -1346,6 +1345,8 @@ export interface components {
       /** @description The entry that has the router choose a model for each turn. */
       auto?: boolean
     }
+    /** @description The kind of a model's badge. A client shows no badge of a kind it does not know. */
+    ModelBadgeKind: ('experimental' | 'deprecated') | string
     Preset: {
       id: string
       name: string
@@ -1368,18 +1369,23 @@ export interface components {
     FileGroup: {
       accept: string[]
       maxBytes: number
+      /** @description The longest side a client scales an image of the group down to before it uploads it, unless the group has imageMaxLongSide: then imageMaxSide bounds the image's shorter side, and imageMaxLongSide its longer. */
       imageMaxSide?: number
+      /** @description With imageMaxSide, how far a client scales an image of the group down before it uploads it: by min(1, imageMaxSide / its shorter side, imageMaxLongSide / its longer side), keeping its proportions, each side rounded down and at least 1. An image that scale leaves as it is uploads as it is. The harness makes the copy models read of what is uploaded, which keeps a long screenshot's width so its text stays legible. */
+      imageMaxLongSide?: number
     }
     /** @description A free key's daily request quota, or a subscriber's hourly token budgets. */
     RateLimit: {
-      /** @description A client shows no quota of a kind it does not know. */
-      kind: ('free_daily' | 'hourly' | null) | string
+      /** @description Null for a quota of no kind the harness names. */
+      kind: components['schemas']['RateLimitKind'] | null
       maxRequests?: number
       remaining?: number
       resetsAt?: components['schemas']['Timestamp']
       inputTokens?: components['schemas']['TokenBudget']
       outputTokens?: components['schemas']['TokenBudget']
     }
+    /** @description The kind of a quota. A client shows no quota of a kind it does not know. */
+    RateLimitKind: ('free_daily' | 'hourly') | string
     TokenBudget: {
       max: number
       used: number
@@ -2153,14 +2159,15 @@ export interface components {
     ToolDisplay: {
       query?: string
       url?: string
-      /** @description A client shows a status it does not know as completed. */
-      status: ('running' | 'completed' | 'failed') | string
+      status: components['schemas']['ToolStatus']
       sources: {
         url: string
         title: string
         snippet?: string
       }[]
     }
+    /** @description Where a web search or page fetch stands. A client shows a status it does not know as completed. */
+    ToolStatus: ('running' | 'completed' | 'failed') | string
     /** @description A reply's citation of a page. */
     Annotation: {
       /** @constant */
@@ -2606,14 +2613,15 @@ export interface components {
     }
     /** @description Where a reseal stands: the rows resealed so far, the rows still to try, and the rows no given key opens. */
     ResealReport: {
-      /** @description A client treats a status it does not know as running. */
-      status: ('running' | 'complete' | 'failed') | string
+      status: components['schemas']['ResealStatus']
       migrated: number
       remaining: number
       blocked: number
       /** @description The reseal's time or the account's credential ran out before every row was tried; a later call continues it. */
       partial: boolean
     }
+    /** @description Where a reseal stands. A client treats a status it does not know as running. */
+    ResealStatus: ('running' | 'complete' | 'failed') | string
     /** @description One line of a device import. */
     ImportLine: {
       /** @description A device chat. Its images' attachments carry the archive's original as originalBase64. */
