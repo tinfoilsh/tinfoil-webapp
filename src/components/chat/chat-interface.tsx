@@ -1720,6 +1720,9 @@ export function ChatInterface({
     // Only a change of the storage mode moves the view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cloudSyncEnabled])
+  // The chat the message sent last from the hold went to, until its turn
+  // has started or failed to.
+  const sentFromHold = useRef<(() => boolean) | null>(null)
   // A held message is sent once its files have uploaded, after the messages
   // held before it, as a message sent then is: into the queue while a reply
   // runs. It waits while the chat takes another turn, stops its reply or
@@ -1727,8 +1730,9 @@ export function ChatInterface({
   // message in its queue, any of which it would otherwise race. Held
   // messages go back to the composer once their chat closes, and so does
   // one the chat refuses, as a refused message stays there, with those held
-  // after it. This runs after the effect that clears what a chat closed
-  // with cloud sync held.
+  // after it. Those held after one whose turn failed to start go back too,
+  // rather than ahead of it, which the chat offers to send again. This runs
+  // after the effect that clears what a chat closed with cloud sync held.
   useEffect(() => {
     const held = heldStore.get()
     const left = held.filter(({ inChat }) => !inChat())
@@ -1742,10 +1746,7 @@ export function ChatInterface({
       })
       return
     }
-    const [next] = held
     if (
-      !next ||
-      next.documents.some((d) => d.isUploading) ||
       isChatHydrating ||
       thread.status === 'submitting' ||
       thread.stopping ||
@@ -1753,13 +1754,22 @@ export function ChatInterface({
       queuedMessages.some(({ sending }) => sending)
     )
       return
+    const sentTo = sentFromHold.current
+    sentFromHold.current = null
+    if (sentTo?.() && thread.error) {
+      restoreHeld(held)
+      return
+    }
+    const [next] = held
+    if (!next || next.documents.some((d) => d.isUploading)) return
     heldStore.update((messages) => messages.filter(({ id }) => id !== next.id))
     const result = handleQuery(next.text, {
       options: next.options,
       quote: next.quote,
       attachments: uploadsOf(next.documents),
     })
-    if (!result) restoreHeld([next, ...heldStore.get()])
+    if (result) sentFromHold.current = next.inChat
+    else restoreHeld([next, ...heldStore.get()])
   })
   // A project the address names that cannot open, because it failed to
   // load or the key is refused, leaves the address, whose chat list would

@@ -761,6 +761,42 @@ it('puts held messages back in the composer when the chat refuses the first as i
   expect(client.events).not.toHaveBeenCalled()
 })
 
+it('puts the messages held after one whose turn fails to start back in the composer, rather than ahead of it', async () => {
+  signIn()
+  answerTurns()
+  client.events.mockImplementationOnce(
+    async function* (): AsyncGenerator<Frame> {
+      throw new HarnessError(
+        {
+          code: 'SERVICE_BUSY',
+          action: 'retry',
+          message: 'The chat service is busy.',
+        },
+        503,
+      )
+    },
+  )
+  const uploads = holdUploads()
+  render(view())
+  await holdTwoMessages(uploads)
+
+  await act(async () =>
+    uploads.get(reportUpload.fileName)!.finish(reportUpload),
+  )
+
+  await waitFor(() => expect(sentTurns()).toHaveLength(1))
+  expect(sentTurns()[0]).toMatchObject({
+    content: 'First, the report',
+    attachments: [reportUpload],
+  })
+  expect(await screen.findByRole('alert')).toBeInTheDocument()
+  await waitFor(() => expect(heldMessages()).toEqual([]))
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'Then this',
+  )
+  expect(client.events).toHaveBeenCalledTimes(1)
+})
+
 // Chats kept on this device, each holding a question, listed in the open
 // sidebar.
 async function storeChats(...chats: [id: string, title: string][]) {
