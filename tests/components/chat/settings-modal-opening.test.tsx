@@ -945,12 +945,14 @@ describe('settings billing', () => {
   })
 
   it.each([
-    { source: 'stripe', status: 'active' },
-    { source: 'ios_revenuecat', status: 'active' },
-    { source: 'backoffice', status: 'canceled' },
+    { source: 'stripe', status: 'active', webSubscription: false },
+    { source: 'ios_revenuecat', status: 'active', webSubscription: true },
+    { source: 'backoffice', status: 'canceled', webSubscription: false },
   ])(
     'shows when a $source plan ends once it stops renewing ($status)',
-    ({ source, status }) => {
+    ({ source, status, webSubscription }) => {
+      const subscribeOnTheWeb = () =>
+        screen.queryByRole('button', { name: /Subscribe on the web/ })
       authState.publicMetadata = {
         chat_subscription_status: 'active',
         chat_subscription_source: source,
@@ -960,6 +962,7 @@ describe('settings billing', () => {
       )
       expect(screen.getByText('Active')).toBeInTheDocument()
       expect(screen.queryByText(/^Ends /)).not.toBeInTheDocument()
+      expect(subscribeOnTheWeb()).not.toBeInTheDocument()
 
       // Renewal is turned off; the plan stays active until the period ends.
       authState.publicMetadata = {
@@ -971,10 +974,42 @@ describe('settings billing', () => {
 
       expect(screen.getByText('Ends Jan 7, 2027')).toBeInTheDocument()
       expect(screen.queryByText('Active')).not.toBeInTheDocument()
+      expect(Boolean(subscribeOnTheWeb())).toBe(webSubscription)
     },
   )
 
-  it("leaves an organization's seat out of the account's own plan ending", () => {
+  it('starts web checkout for an App Store subscriber whose plan will not renew', async () => {
+    const STRIPE_CHECKOUT = 'https://checkout.stripe.com/c/pay/cs_chat'
+    authTokenManager.initialize(async () => 'alice-token')
+    onTestFinished(() => authTokenManager.reset())
+    authState.publicMetadata = {
+      chat_subscription_status: 'active',
+      chat_subscription_source: 'ios_revenuecat',
+      chat_subscription_expires_at: PERIOD_END,
+    }
+    const controlplane = vi.fn(
+      async (_url: string, _init: RequestInit) =>
+        new Response(JSON.stringify({ url: STRIPE_CHECKOUT })),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    render(<Harness initialTab="account" isSignedIn isPremium />)
+    const navigations = interceptNavigation()
+    expect(
+      screen.getByRole('link', { name: /App Store Billing/ }),
+    ).toBeInTheDocument()
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Subscribe on the web/ }),
+    )
+
+    await waitFor(() => expect(navigations).toEqual([STRIPE_CHECKOUT]))
+    expect(controlplane).toHaveBeenCalledExactlyOnceWith(
+      `${API_BASE_URL}/api/billing/chat-checkout-link?returnUrl=http%3A%2F%2Flocalhost%3A3000`,
+      { headers: { Authorization: 'Bearer alice-token' } },
+    )
+  })
+
+  it("keeps an organization's seat apart from the account's own App Store plan", () => {
     authState.publicMetadata = {
       chat_subscription_status: 'active',
       chat_subscription_source: 'ios_revenuecat',
@@ -990,6 +1025,9 @@ describe('settings billing', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('Active')).toBeInTheDocument()
     expect(screen.queryByText(/^Ends /)).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Subscribe on the web/ }),
+    ).not.toBeInTheDocument()
   })
 })
 

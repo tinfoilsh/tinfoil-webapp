@@ -98,6 +98,7 @@ import {
   TfDownload,
   TfEye,
   TfEyeSlash,
+  TfGlobe,
   TfKey,
   TfMoon,
   TfNumber1,
@@ -1331,6 +1332,11 @@ export function SettingsModal({
           day: 'numeric',
         })
       : null
+  // An App Store plan that won't renew can be followed by a web subscription,
+  // which starts billing now; while Apple still renews, it would bill twice
+  // indefinitely.
+  const offersWebSubscription =
+    ownPlanSource === 'ios_revenuecat' && ownPlanEndDate !== null
 
   const handleManageBilling = useCallback(async () => {
     if (!getToken) return
@@ -4379,6 +4385,40 @@ ${encryptionKey.replace('key_', '')}
                               aria-hidden="true"
                             />
                           </a>
+                        )}
+
+                        {offersWebSubscription && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleUpgradeToPro()
+                            }}
+                            disabled={upgradeLoading}
+                            className={cn(
+                              'flex w-full items-start justify-between rounded-lg border border-border-subtle p-4 transition-colors hover:bg-surface-chat',
+                              isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                              upgradeLoading && 'cursor-not-allowed opacity-70',
+                            )}
+                          >
+                            <div className="text-left">
+                              <div className="flex items-center gap-3">
+                                <TfGlobe
+                                  className="h-5 w-5 text-content-muted"
+                                  aria-hidden="true"
+                                />
+                                <div className="font-aeonik text-sm font-medium text-content-primary">
+                                  {upgradeLoading
+                                    ? 'Redirecting…'
+                                    : 'Subscribe on the web'}
+                                </div>
+                              </div>
+                              <div className="mt-1 font-aeonik-fono text-xs text-content-muted">
+                                Your App Store subscription ends on{' '}
+                                {ownPlanEndDate}. Subscribing here starts web
+                                billing now.
+                              </div>
+                            </div>
+                          </button>
                         )}
 
                         {ownPlanSource === 'stripe' && (
