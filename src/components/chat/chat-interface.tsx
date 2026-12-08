@@ -1486,7 +1486,7 @@ export function ChatInterface({
     setShowAddToProjectModal(false)
     if (!pending) return
     if (!addToProject) {
-      for (const file of pending.files) await processFileForChat(file)
+      await Promise.all(pending.files.map(processFileForChat))
       return
     }
     // The sidebar opens to the project's documents, where every file shows
