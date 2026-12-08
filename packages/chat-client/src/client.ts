@@ -91,6 +91,10 @@ const RUN_ROUTES: ReadonlySet<HarnessRoute> = new Set([
   ROUTES.browserResult,
 ])
 
+// The routes only a subscriber may use. The harness knows one by the chat
+// token a request carries, which may have expired.
+const SUBSCRIBER_ROUTES: ReadonlySet<HarnessRoute> = new Set([ROUTES.import])
+
 // Non-streaming routes that must answer by a deadline. A search whose index
 // is not ready answers so; the harness rebuilds it in the background.
 const PROMPT_ROUTES: ReadonlySet<HarnessRoute> = new Set([
@@ -390,7 +394,7 @@ export class HarnessClient {
       } catch (cause) {
         if (signal?.aborted) throw cause
         refusal = cause
-        credential = this.chat.heldAfter(cause)
+        credential = this.chat.heldAfter(cause, SUBSCRIBER_ROUTES.has(path))
       }
     }
     if (!anonymous) await mint()
@@ -487,7 +491,14 @@ export class HarnessClient {
           )
         continue
       }
-      if (needsCredential && refusal) throw refusal
+      // A request the harness refused for want of chat access, or of the
+      // subscription a chat token shows, fails with the control plane's
+      // refusal of that access.
+      if (
+        (needsCredential || detail.code === ERROR_CODES.subscriptionRequired) &&
+        refusal
+      )
+        throw refusal
       // Refused again with what the account just renewed: it is signed in.
       if (detail.action === ERROR_ACTIONS.reauthenticate && !anonymous)
         throw new HarnessError(unconfirmed())

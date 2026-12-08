@@ -147,11 +147,11 @@ export class ChatCredentialCache {
   // The chat access a workspace keeps sending while a new one is refused
   // for anything but its seat, its subscription or its account, as at the
   // hourly cap: the harness takes the workspace's last token, even expired,
-  // for all but model work, which the refusal then fails. It also tells a
-  // subscriber at the cap from an account without a subscription, which may
-  // not import an archive.
-  heldAfter(cause: unknown): string | undefined {
-    if (!this.latest) return undefined
+  // for all but model work, which the refusal then fails. The personal
+  // workspace needs none to be read, so it sends its last token only to
+  // show the account subscribes, where the harness asks that.
+  heldAfter(cause: unknown, subscriber: boolean): string | undefined {
+    if (!this.latest || (!this.org && !subscriber)) return undefined
     if (
       cause instanceof HarnessError &&
       (cause.status === SUBSCRIPTION_REQUIRED_STATUS ||

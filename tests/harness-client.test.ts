@@ -2257,16 +2257,16 @@ describe('chat access a signed-in client mints', () => {
     expect(controlplane).toHaveBeenCalledTimes(2)
   })
 
-  it("keeps sending a subscriber's last token at the hourly cap, and forgets it once the subscription ends", async () => {
-    const controlplane = vi.fn<typeof fetch>(async () =>
+  it("shows a subscriber's last token only to an import at the hourly cap, and forgets it once the subscription ends", async () => {
+    const capped = () =>
       Response.json(
         {
           error: 'You have reached your hourly usage limit.',
           code: 'HOURLY_LIMIT_REACHED',
         },
         { status: 429 },
-      ),
-    )
+      )
+    const controlplane = vi.fn<typeof fetch>(async () => capped())
     // The first token is due for renewal at once.
     controlplane.mockImplementationOnce(async () =>
       Response.json({
@@ -2276,10 +2276,41 @@ describe('chat access a signed-in client mints', () => {
     )
     vi.stubGlobal('fetch', controlplane)
     const secure = transport()
-    secure.fetch.mockImplementation(async () => Response.json({ ok: true }))
+    // The chat service takes an import from a subscriber alone.
+    const needsSubscription = () =>
+      Response.json(
+        {
+          error: {
+            code: 'SUBSCRIPTION_REQUIRED',
+            message: 'This needs a Tinfoil Chat subscription',
+            action: 'stop',
+          },
+        },
+        { status: 403, headers: SEALED },
+      )
+    secure.fetch.mockImplementation(async (url: string, init: RequestInit) =>
+      url.endsWith('/v1/import') &&
+      !new Headers(init.headers).has(INFERENCE_KEY_HEADER)
+        ? needsSubscription()
+        : Response.json({ ok: true }),
+    )
+    const archive = () => {
+      const form = new FormData()
+      form.append('file', new Blob(['{}']), 'conversations.json')
+      return form
+    }
     const { client } = connect(secure)
     await client.post('/v1/threads/list', {})
     await client.post('/v1/threads/list', {})
+    await client.multipart('/v1/import', archive())
+    expect(access(secure)).toEqual(['chat-token', null, 'chat-token'])
+
+    // A subscriber this page was given no token for is told of the cap.
+    const fresh = connect(secure).client
+    await expect(
+      fresh.multipart('/v1/import', archive()),
+    ).rejects.toMatchObject({ code: 'QUOTA_EXHAUSTED' })
+
     // The subscription ends, and the free key cannot be had for now.
     controlplane.mockImplementation(async (url) =>
       String(url).endsWith('/api/chat/token')
@@ -2287,8 +2318,10 @@ describe('chat access a signed-in client mints', () => {
         : new Response('{}', { status: 503 }),
     )
     await client.renewCredential().catch(() => {})
-    await client.post('/v1/threads/list', {})
-    expect(access(secure)).toEqual(['chat-token', 'chat-token', null])
+    await expect(
+      client.multipart('/v1/import', archive()),
+    ).rejects.toMatchObject({ status: 503 })
+    expect(access(secure).slice(3)).toEqual([null, null])
   })
 
   it.each([
@@ -2398,7 +2431,7 @@ describe('chat access a signed-in client mints', () => {
     ).toEqual(['Bearer expired', 'Bearer fresh'])
   })
 
-  it('keeps valid access through transient refresh failures', async () => {
+  it('keeps valid access through transient refresh failures but honors a cap', async () => {
     const controlplane = stubChatAccess('held-token')
     const secure = transport()
     secure.fetch.mockImplementation(async (_url: string, init: RequestInit) =>
@@ -2418,6 +2451,23 @@ describe('chat access a signed-in client mints', () => {
       ok: true,
     })
     expect(access(secure)).toEqual(['held-token', 'held-token'])
+
+    controlplane.mockImplementation(async () =>
+      Response.json(
+        {
+          code: 'HOURLY_LIMIT_REACHED',
+          resets_at: expiresAt(),
+        },
+        { status: 429 },
+      ),
+    )
+    await expect(client.renewCredential()).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    expect(access(secure).slice(2)).toEqual([null, null])
   })
 
   it('replaces a pending mint without letting its late answer restore old access', async () => {
