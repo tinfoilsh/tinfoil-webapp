@@ -282,8 +282,9 @@ export function ChatPanel({
   const [lastOffered] = useSetting(catalog)
   const [chatsOpen, setChatsOpen] = useState(false)
   const [verificationOpen, setVerificationOpen] = useState(false)
-  // The offer of API credits the user is asked to accept.
-  const [creditsOffer, setCreditsOffer] = useState<CreditsOffer | null>(null)
+  // The user is asked to accept the offer of API credits until this reset,
+  // as long as the control plane still makes it.
+  const [creditsAsked, setCreditsAsked] = useState<number | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const composerRef = useRef<ComposerHandle>(null)
   const scroll = useRef<HTMLDivElement>(null)
@@ -305,6 +306,10 @@ export function ChatPanel({
   const creditsNote =
     quota === QUOTA_KINDS.hourly && credits?.mode === 'unavailable'
       ? creditsUnavailableNote(credits.reason)
+      : undefined
+  const creditsOffer =
+    credits?.mode === 'offered' && credits.until === creditsAsked
+      ? credits
       : undefined
   // Before the session is known, the models are those the service last
   // offered, which a turn is checked against again.
@@ -618,7 +623,7 @@ export function ChatPanel({
                     <button
                       type="button"
                       className={NOTICE_BUTTON_CLASS_NAME}
-                      onClick={() => setCreditsOffer(offer)}
+                      onClick={() => setCreditsAsked(offer.until)}
                     >
                       {USE_API_CREDITS}
                     </button>
@@ -658,11 +663,11 @@ export function ChatPanel({
               onAnswer={(allow) => void command({ kind: 'consent', allow })}
             />
           )}
-          {creditsOffer && credits?.mode === 'offered' && (
+          {creditsOffer && (
             <CreditsCard
               offer={creditsOffer}
               onAnswer={(accept) => {
-                setCreditsOffer(null)
+                setCreditsAsked(null)
                 if (accept) void command({ kind: 'acceptCredits' })
               }}
             />

@@ -11,7 +11,6 @@ import { toast } from '@/hooks/use-toast'
 import { useWorkspaceChoice } from '@/hooks/use-workspace-choice'
 import { logError } from '@/utils/error-handling'
 import { useAuth, useUser } from '@clerk/react'
-import type { CreditsOffer } from '@tinfoil/chat-client/chat-credential'
 import {
   TfApplicationWindow,
   TfDocumentPlus,
@@ -425,8 +424,13 @@ export function ChatInterface({
   // A capped subscriber's cap may lift before it resets.
   const checkQuota = () => api.refresh({ credentials: true })
   const credits = useChatCredits()
-  // The offer of API credits the user is asked to accept.
-  const [creditsOffer, setCreditsOffer] = useState<CreditsOffer | null>(null)
+  // The user is asked to accept the offer of API credits until this reset,
+  // as long as the control plane still makes it.
+  const [creditsAsked, setCreditsAsked] = useState<number | null>(null)
+  const creditsOffer =
+    credits?.mode === 'offered' && credits.until === creditsAsked
+      ? credits
+      : null
   const dismissStreamError = thread.dismissError
   const { isLoading: isSubscriptionLoading, chat_subscription_active } =
     useSubscriptionStatus()
@@ -853,7 +857,7 @@ export function ChatInterface({
   // Once the API credits are accepted, the send the hourly limit refused
   // goes again.
   const acceptCredits = async () => {
-    setCreditsOffer(null)
+    setCreditsAsked(null)
     try {
       await api.acceptCredits()
     } catch (cause) {
@@ -2334,7 +2338,7 @@ export function ChatInterface({
         credits={credits}
         onUseCredits={
           credits?.mode === 'offered'
-            ? () => setCreditsOffer(credits)
+            ? () => setCreditsAsked(credits.until)
             : undefined
         }
         className={className}
@@ -3495,9 +3499,9 @@ export function ChatInterface({
         isSignedIn={!!isSignedIn}
       />
       <ApiCreditsConfirmation
-        offer={credits?.mode === 'offered' ? creditsOffer : null}
+        offer={creditsOffer}
         onConfirm={() => void acceptCredits()}
-        onCancel={() => setCreditsOffer(null)}
+        onCancel={() => setCreditsAsked(null)}
       />
     </div>
   )

@@ -590,4 +590,23 @@ describe('the API credits offered at the hourly limit', () => {
     expect(client.acceptCredits).toHaveBeenCalledOnce()
     expect(client.events).not.toHaveBeenCalled()
   })
+
+  it('withdraws the confirmation with the offer, and does not bring it back for a later one', async () => {
+    render(<ChatInterface />)
+    await screen.findByRole('textbox', { name: /message/i })
+    await offer(Date.now() + 30 * MINUTE_MS)
+    askToUseCredits()
+    expect(confirmation()).toBeInTheDocument()
+
+    // The limit resets while the user is asked.
+    act(() => client.onCredits?.(null))
+    await waitFor(() => expect(confirmation()).not.toBeInTheDocument())
+    await offer(Date.now() + 3 * 60 * MINUTE_MS)
+
+    expect(
+      screen.getAllByRole('button', { name: 'Use API credits' }).length,
+    ).toBeGreaterThan(0)
+    expect(confirmation()).not.toBeInTheDocument()
+    expect(client.acceptCredits).not.toHaveBeenCalled()
+  })
 })
