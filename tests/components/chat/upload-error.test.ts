@@ -62,7 +62,7 @@ describe('uploadErrorMessage', () => {
         429,
       )
     expect(uploadErrorMessage(refusal('hourly'))).toBe(
-      "You've reached your hourly usage limit.",
+      "You've reached your 3-hour usage limit.",
     )
     expect(uploadErrorMessage(refusal('free_daily'))).toBe(
       DAILY_RATE_LIMIT_MESSAGE,

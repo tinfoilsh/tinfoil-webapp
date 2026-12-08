@@ -2232,7 +2232,11 @@ describe('chat access a signed-in client mints', () => {
     await expect(client.post('/v1/session', {})).resolves.toEqual({ ok: true })
     await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
       code: 'QUOTA_EXHAUSTED',
-      detail: { kind: 'hourly', resetsAt },
+      detail: {
+        kind: 'hourly',
+        resetsAt,
+        message: 'You have reached your 3-hour usage limit.',
+      },
     })
     // Neither asked again with each request nor downgraded to a free key.
     expect(controlplane).toHaveBeenCalledTimes(1)

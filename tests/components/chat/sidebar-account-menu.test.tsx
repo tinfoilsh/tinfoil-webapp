@@ -208,7 +208,7 @@ describe('SidebarAccountMenu', () => {
     )
     renderMenu({ isPremium: true })
     fireEvent.click(screen.getByRole('button', { name: 'Ada' }))
-    expect(screen.getByText('Hourly usage')).toBeInTheDocument()
+    expect(screen.getByText('3-hour usage')).toBeInTheDocument()
     expect(screen.getByText('500K / 2M')).toBeInTheDocument()
     cleanup()
 
@@ -216,7 +216,7 @@ describe('SidebarAccountMenu', () => {
       renderMenu({ isPremium: true, ...overrides })
       fireEvent.click(screen.getByRole('button', { name: /Ada|Menu/ }))
       expect(screen.getByRole('menu')).toBeInTheDocument()
-      expect(screen.queryByText('Hourly usage')).not.toBeInTheDocument()
+      expect(screen.queryByText('3-hour usage')).not.toBeInTheDocument()
       cleanup()
     }
   })

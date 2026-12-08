@@ -2,6 +2,7 @@ import { DEFAULT_CONTROLPLANE_URL } from './config'
 import { ERROR_ACTIONS, ERROR_CODES } from './protocol'
 import { HarnessError } from './sse'
 import type { RateLimit, TokenBudget } from './types'
+import { USAGE_LIMIT_WINDOW } from './usage-limit'
 
 // Chat access is minted again once it has less than this left, so no request
 // carries access about to expire. The chat service keeps a running reply's
@@ -317,8 +318,7 @@ export class ChatCredentialCache {
         {
           code: ERROR_CODES.quotaExhausted,
           action: ERROR_ACTIONS.wait,
-          message:
-            str(value.error) || 'You have reached your hourly usage limit.',
+          message: `You have reached your ${USAGE_LIMIT_WINDOW} usage limit.`,
           kind: 'hourly',
           resetsAt,
           retryAfter,
