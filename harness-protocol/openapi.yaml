@@ -268,7 +268,7 @@ paths:
       parameters:
         - {$ref: "#/components/parameters/HarnessInstance"}
         - {$ref: "#/components/parameters/LastEventId"}
-      description: Streams a live run again, for a client that lost its stream, from after the last event it applied. A device chat's run can still be followed for thirty minutes after it ends, until a client reads it to its end, on the turn's own stream or following it again, so a client that lost its stream collects the chat the run returns. A run that waited in its chat's queue returns every reply of the runs of the chat before it, which can then no longer be followed. The harness keeps a bounded amount of each caller's ended runs, and lets the oldest go first.
+      description: Streams a live run again, for a client that lost its stream, from after the last event it applied. A device chat's run can still be followed for thirty minutes after it ends, until a client following it again reads it to its end, so a client that lost its stream collects the chat the run returns. The harness keeps a bounded amount of each caller's ended runs, and lets the oldest go first.
       requestBody:
         required: true
         content:
