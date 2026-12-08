@@ -764,6 +764,37 @@ test('tabs a worker left grouped as it stopped are returned by the one that star
   }
 })
 
+test('a tab the task closes has left the task group by the time it closes', async () => {
+  await startFixture('/?closing-grouped')
+  const opened = (await execute({ action: 'open', url: `${origin}/next` })).text
+  const openedId = Number(opened.match(/^Tab (\d+):/)?.[1])
+  expect(await groupOf(openedId)).toMatchObject({
+    title: 'Tinfoil',
+    color: 'green',
+  })
+  // Whether the tab is out of its group as Chrome is asked to close it.
+  const ungroupedFirst = await worker.evaluate(async (id) => {
+    const remove = chrome.tabs.remove
+    let groupId: number | undefined
+    chrome.tabs.remove = (async (tabs: number) => {
+      groupId = (await chrome.tabs.get(id)).groupId
+      return remove(tabs)
+    }) as typeof remove
+    try {
+      await browserTest.execute({ action: 'close', tabId: id })
+    } finally {
+      chrome.tabs.remove = remove
+    }
+    return groupId === chrome.tabGroups.TAB_GROUP_ID_NONE
+  }, openedId)
+  expect(ungroupedFirst).toBe(true)
+  expect(
+    await worker.evaluate(async () =>
+      (await chrome.tabs.query({})).map((tab) => tab.id),
+    ),
+  ).not.toContain(openedId)
+})
+
 test('a cursor on the page shows where the task points, out of what it captures, until the task stops', async () => {
   const { page, tabId } = await startFixture('/?cursor')
   const tip = () =>
