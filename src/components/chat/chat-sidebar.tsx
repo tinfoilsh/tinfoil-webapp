@@ -79,6 +79,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -86,6 +87,7 @@ import {
 import { Link } from '../link'
 import { Logo } from '../logo'
 import { SIDEBAR_PANEL_ID, SidebarPanel, SidebarRail } from './sidebar-layout'
+import { revealSidebarSection } from './sidebar-scroll'
 import type { Chat } from './types'
 
 const FAVORITES_PANEL_ID = 'sidebar-favorites-panel'
@@ -165,6 +167,8 @@ type ChatSidebarProps = {
 }
 
 const MOBILE_BREAKPOINT = 1024 // Same as in chat-interface.tsx
+
+type SidebarSection = 'favorites' | 'projects' | 'chats'
 
 export const ChatSidebar = memo(function ChatSidebar({
   hasMore: hasMoreRemote = false,
@@ -249,6 +253,16 @@ export const ChatSidebar = memo(function ChatSidebar({
   })
   const sidebarScrollRef = useRef<HTMLDivElement>(null)
   const favoritesSectionRef = useRef<HTMLElement>(null)
+  const projectsStartRef = useRef<HTMLDivElement>(null)
+  const projectsHeaderRef = useRef<HTMLDivElement>(null)
+  const projectsPanelRef = useRef<HTMLDivElement>(null)
+  const chatsSectionRef = useRef<HTMLDivElement>(null)
+  // The section last asked for, shown once the sidebar has laid it out, and
+  // the one still growing open, shown again once it has its full height.
+  const [sectionToReveal, setSectionToReveal] = useState<{
+    section: SidebarSection
+  } | null>(null)
+  const growingSectionRef = useRef<SidebarSection | null>(null)
   // Hides the sidebar scrollbar while a section expand/collapse animates;
   // the scroll height changes every frame and the scrollbar would flicker.
   const [hideScrollbarDuringAnimation, setHideScrollbarDuringAnimation] =
@@ -525,29 +539,87 @@ export const ChatSidebar = memo(function ChatSidebar({
     [],
   )
 
-  // Favorites, Projects, and Chats open and close independently. Opening
-  // Projects or Chats scrolls the sidebar back to the top: opening one while
-  // scrolled deep into another would otherwise appear to do nothing, since
-  // the new content renders at its flow position far above the viewport.
+  // Favorites, Projects, and Chats open and close independently. Opening one
+  // scrolls the sidebar just enough to show it: one opened while scrolled
+  // past it would otherwise render far above the view and appear to do
+  // nothing, and one near the bottom would open out of view below.
+  const revealSection = useCallback(
+    (section: SidebarSection, behavior?: ScrollBehavior) => {
+      const scroller = sidebarScrollRef.current
+      const start = {
+        favorites: favoritesSectionRef.current,
+        projects: projectsStartRef.current,
+        chats: chatsSectionRef.current,
+      }[section]
+      const end =
+        section === 'projects'
+          ? (projectsPanelRef.current ?? projectsHeaderRef.current)
+          : start
+      if (!scroller || !start || !end) return
+      revealSidebarSection(
+        scroller,
+        {
+          start,
+          end,
+          // The Projects header stays pinned over the top of the view.
+          coveredTop:
+            section === 'chats'
+              ? (projectsHeaderRef.current?.offsetHeight ?? 0)
+              : 0,
+        },
+        behavior,
+      )
+    },
+    [],
+  )
+
+  useLayoutEffect(() => {
+    if (sectionToReveal) revealSection(sectionToReveal.section)
+  }, [sectionToReveal, revealSection])
+
+  const revealGrownSection = useCallback(
+    (section: SidebarSection) => {
+      if (growingSectionRef.current !== section) return
+      growingSectionRef.current = null
+      revealSection(section, 'smooth')
+    },
+    [revealSection],
+  )
+
+  const requestReveal = useCallback(
+    (section: SidebarSection, isOpening: boolean) => {
+      growingSectionRef.current = isOpening ? section : null
+      setSectionToReveal({ section })
+    },
+    [],
+  )
+
   const expandProjectsSection = useCallback(() => {
     hideScrollbarWhileSectionsAnimate()
     setIsProjectsExpanded(true)
-    sidebarScrollRef.current?.scrollTo({ top: 0 })
+    requestReveal('projects', !isProjectsExpanded)
     if (projects.length === 0) {
       refreshProjects()
     }
-  }, [projects.length, refreshProjects, hideScrollbarWhileSectionsAnimate])
+  }, [
+    isProjectsExpanded,
+    projects.length,
+    refreshProjects,
+    hideScrollbarWhileSectionsAnimate,
+    requestReveal,
+  ])
 
   const expandChatsSection = useCallback(() => {
     hideScrollbarWhileSectionsAnimate()
     setIsChatHistoryExpanded(true)
-    sidebarScrollRef.current?.scrollTo({ top: 0 })
-  }, [hideScrollbarWhileSectionsAnimate])
+    requestReveal('chats', !isChatHistoryExpanded)
+  }, [isChatHistoryExpanded, hideScrollbarWhileSectionsAnimate, requestReveal])
 
   const expandFavoritesSection = useCallback(() => {
     hideScrollbarWhileSectionsAnimate()
     setIsFavoritesExpanded(true)
-  }, [hideScrollbarWhileSectionsAnimate])
+    requestReveal('favorites', !isFavoritesExpanded)
+  }, [isFavoritesExpanded, hideScrollbarWhileSectionsAnimate, requestReveal])
 
   const filteredChats = useMemo(() => {
     // The incoming `chats` array is already sorted. We only filter here;
@@ -726,11 +798,6 @@ export const ChatSidebar = memo(function ChatSidebar({
                   onClick={() => {
                     expandFavoritesSection()
                     setIsOpen(true)
-                    requestAnimationFrame(() =>
-                      favoritesSectionRef.current?.scrollIntoView({
-                        block: 'start',
-                      }),
-                    )
                   }}
                   className={cn(
                     'flex h-10 w-10 items-center justify-center rounded-lg transition-colors',
@@ -894,7 +961,10 @@ export const ChatSidebar = memo(function ChatSidebar({
         <div
           ref={sidebarScrollRef}
           className={cn(
-            'relative flex min-h-0 flex-1 flex-col overflow-y-auto',
+            // Scroll anchoring would hold the content below an opening
+            // section in place and push the section out of view; opening a
+            // section scrolls it into view instead.
+            'no-scroll-anchoring relative flex min-h-0 flex-1 flex-col overflow-y-auto',
             hideScrollbarDuringAnimation && 'scrollbar-hide',
           )}
         >
@@ -1165,6 +1235,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                       duration: CONSTANTS.SIDEBAR_SECTION_ANIMATION_S,
                       ease: 'easeInOut',
                     }}
+                    onAnimationComplete={() => revealGrownSection('favorites')}
                     className={cn(
                       '-mt-3 overflow-hidden rounded-t-lg pt-3',
                       expandedPanelClass,
@@ -1222,7 +1293,11 @@ export const ChatSidebar = memo(function ChatSidebar({
           {/* Projects dropdown - show for premium users. */}
           {hasPinnedProjectsHeader && (
             <>
+              {/* Where the Projects header sits in the flow, which the
+                  header itself stops reporting once it is pinned. */}
+              <div ref={projectsStartRef} />
               <div
+                ref={projectsHeaderRef}
                 className="sticky top-0 z-30 flex-none bg-surface-sidebar px-2"
                 style={{ paddingTop: `${CONSTANTS.SIDEBAR_SECTION_GAP_PX}px` }}
               >
@@ -1333,6 +1408,7 @@ export const ChatSidebar = memo(function ChatSidebar({
               <AnimatePresence initial={false}>
                 {isProjectsExpanded && (
                   <motion.div
+                    ref={projectsPanelRef}
                     initial={{ height: 0, opacity: 0 }}
                     animate={{ height: 'auto', opacity: 1 }}
                     exit={{ height: 0, opacity: 0 }}
@@ -1340,6 +1416,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                       duration: CONSTANTS.SIDEBAR_SECTION_ANIMATION_S,
                       ease: 'easeInOut',
                     }}
+                    onAnimationComplete={() => revealGrownSection('projects')}
                     className={cn(
                       '-mt-3 flex-none overflow-hidden rounded-t-lg pt-3',
                       expandedPanelClass,
@@ -1608,6 +1685,7 @@ export const ChatSidebar = memo(function ChatSidebar({
               in the scroll container; the header pins below the Projects
               header while the chat list scrolls. */}
           <div
+            ref={chatsSectionRef}
             className={cn(
               'relative isolate z-10 flex flex-col',
               // When expanded the section takes the rest of the sidebar and
@@ -2038,6 +2116,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                     duration: CONSTANTS.SIDEBAR_SECTION_ANIMATION_S,
                     ease: 'easeInOut',
                   }}
+                  onAnimationComplete={() => revealGrownSection('chats')}
                   className={cn(
                     'relative isolate z-0 flex min-h-0 flex-1 flex-col overflow-hidden',
                     expandedPanelClass,
