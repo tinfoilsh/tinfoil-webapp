@@ -221,6 +221,7 @@ export const ChatSidebar = memo(function ChatSidebar({
     if (typeof window !== 'undefined') {
       const shouldExpand = sessionStorage.getItem(UI_EXPAND_PROJECTS_ON_MOUNT)
       if (shouldExpand === 'true') {
+        sessionStorage.removeItem(UI_EXPAND_PROJECTS_ON_MOUNT)
         return true
       }
       const expandSection = sessionStorage.getItem(UI_SIDEBAR_EXPAND_SECTION)
@@ -239,23 +240,6 @@ export const ChatSidebar = memo(function ChatSidebar({
   const hasLoadedFavoritesExpandedRef = useRef(false)
   const [isChatHistoryExpanded, setIsChatHistoryExpanded] = useState(() => {
     if (typeof window !== 'undefined') {
-      const shouldExpandProjects = sessionStorage.getItem(
-        UI_EXPAND_PROJECTS_ON_MOUNT,
-      )
-      if (shouldExpandProjects === 'true') {
-        sessionStorage.removeItem(UI_EXPAND_PROJECTS_ON_MOUNT)
-        return false
-      }
-      const expandSection = sessionStorage.getItem(UI_SIDEBAR_EXPAND_SECTION)
-      if (expandSection === 'projects') {
-        return false
-      }
-      // Accordion invariant: Projects and Chats are never open together.
-      // Stored states predating the accordion (or written independently)
-      // can both be 'true'; Projects wins and Chats stays collapsed.
-      if (sessionStorage.getItem(UI_SIDEBAR_PROJECTS_EXPANDED) === 'true') {
-        return false
-      }
       const stored = sessionStorage.getItem(UI_SIDEBAR_CHAT_HISTORY_EXPANDED)
       if (stored !== null) {
         return stored === 'true'
@@ -444,34 +428,23 @@ export const ChatSidebar = memo(function ChatSidebar({
   useEffect(() => {
     if (!hasLoadedFavoritesExpandedRef.current) {
       hasLoadedFavoritesExpandedRef.current = true
-      const stored = sessionStorage.getItem(UI_SIDEBAR_FAVORITES_EXPANDED)
-      const requestedSection = sessionStorage.getItem(UI_SIDEBAR_EXPAND_SECTION)
-      const shouldExpand =
-        stored === 'true' && !isProjectsExpanded && requestedSection !== 'chats'
-      setIsFavoritesExpanded(shouldExpand)
-      if (shouldExpand) {
-        setIsProjectsExpanded(false)
-        setIsChatHistoryExpanded(false)
-      }
+      setIsFavoritesExpanded(
+        sessionStorage.getItem(UI_SIDEBAR_FAVORITES_EXPANDED) === 'true',
+      )
       return
     }
     sessionStorage.setItem(
       UI_SIDEBAR_FAVORITES_EXPANDED,
       isFavoritesExpanded ? 'true' : 'false',
     )
-  }, [isFavoritesExpanded, isProjectsExpanded])
+  }, [isFavoritesExpanded])
 
   useEffect(() => {
     if (isAuthLoaded && !favoritesAvailable && isFavoritesExpanded) {
       setIsFavoritesExpanded(false)
-      if (!isProjectsExpanded) setIsChatHistoryExpanded(true)
+      setIsChatHistoryExpanded(true)
     }
-  }, [
-    favoritesAvailable,
-    isAuthLoaded,
-    isFavoritesExpanded,
-    isProjectsExpanded,
-  ])
+  }, [favoritesAvailable, isAuthLoaded, isFavoritesExpanded])
 
   // Detect iOS device
   useEffect(() => {
@@ -498,13 +471,9 @@ export const ChatSidebar = memo(function ChatSidebar({
       const expandSection = sessionStorage.getItem(UI_SIDEBAR_EXPAND_SECTION)
       if (expandSection === 'projects') {
         setIsProjectsExpanded(true)
-        setIsChatHistoryExpanded(false)
-        setIsFavoritesExpanded(false)
         refreshProjects()
       } else if (expandSection === 'chats') {
-        setIsProjectsExpanded(false)
         setIsChatHistoryExpanded(true)
-        setIsFavoritesExpanded(false)
       }
       sessionStorage.removeItem(UI_SIDEBAR_EXPAND_SECTION)
     }
@@ -525,13 +494,13 @@ export const ChatSidebar = memo(function ChatSidebar({
   // Drives both the Projects section's visibility and the Chats header's
   // sticky offset so the two can never drift apart.
   const hasPinnedProjectsHeader = Boolean(isSignedIn && isPremium)
-  // Heal stale accordion state: a stored Projects=true flag (e.g. from a
+  // Heal stale section state: a stored Projects=true flag (e.g. from a
   // premium session) would otherwise leave a signed-out/non-premium user
-  // with no Projects section AND a collapsed chat list — an empty sidebar.
+  // with no Projects section AND possibly a collapsed chat list — an empty
+  // sidebar.
   useEffect(() => {
     if (isAuthLoaded && !hasPinnedProjectsHeader && isProjectsExpanded) {
       setIsProjectsExpanded(false)
-      setIsFavoritesExpanded(false)
       setIsChatHistoryExpanded(true)
     }
   }, [hasPinnedProjectsHeader, isAuthLoaded, isProjectsExpanded])
@@ -556,17 +525,13 @@ export const ChatSidebar = memo(function ChatSidebar({
     [],
   )
 
-  // Favorites, Projects, and Chats behave as an accordion: expanding one
-  // collapses the others. This keeps the newly opened section at the top
-  // of the scroll area. Expanding while scrolled deep into another section
-  // would otherwise appear to do nothing, since the new content renders at its
-  // flow position far above the viewport) and resets the scroll so the
-  // opened section's content is immediately visible.
+  // Favorites, Projects, and Chats open and close independently. Opening
+  // Projects or Chats scrolls the sidebar back to the top: opening one while
+  // scrolled deep into another would otherwise appear to do nothing, since
+  // the new content renders at its flow position far above the viewport.
   const expandProjectsSection = useCallback(() => {
     hideScrollbarWhileSectionsAnimate()
     setIsProjectsExpanded(true)
-    setIsChatHistoryExpanded(false)
-    setIsFavoritesExpanded(false)
     sidebarScrollRef.current?.scrollTo({ top: 0 })
     if (projects.length === 0) {
       refreshProjects()
@@ -576,16 +541,12 @@ export const ChatSidebar = memo(function ChatSidebar({
   const expandChatsSection = useCallback(() => {
     hideScrollbarWhileSectionsAnimate()
     setIsChatHistoryExpanded(true)
-    setIsProjectsExpanded(false)
-    setIsFavoritesExpanded(false)
     sidebarScrollRef.current?.scrollTo({ top: 0 })
   }, [hideScrollbarWhileSectionsAnimate])
 
   const expandFavoritesSection = useCallback(() => {
     hideScrollbarWhileSectionsAnimate()
     setIsFavoritesExpanded(true)
-    setIsProjectsExpanded(false)
-    setIsChatHistoryExpanded(false)
   }, [hideScrollbarWhileSectionsAnimate])
 
   const filteredChats = useMemo(() => {
