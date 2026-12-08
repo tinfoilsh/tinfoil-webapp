@@ -274,6 +274,7 @@ export class ChatCredentialCache {
   creditsRanOut() {
     this.consentUntil = 0
     if (this.cached?.creditsUntil !== undefined) this.cached = undefined
+    this.supersedePending()
     this.report(null)
   }
 
@@ -281,6 +282,7 @@ export class ChatCredentialCache {
   // control plane no longer renews. A refusal is kept.
   expire() {
     this.cached = undefined
+    this.supersedePending()
   }
 
   private report(credits: ChatCredits | null) {
@@ -298,9 +300,15 @@ export class ChatCredentialCache {
       )
   }
 
-  private invalidatePending() {
+  // A mint in flight was asked before what ended the access, so its answer
+  // is not kept, and the next request asks again.
+  private supersedePending() {
     this.generation++
     this.pending = undefined
+  }
+
+  private invalidatePending() {
+    this.supersedePending()
     this.refused = undefined
   }
 

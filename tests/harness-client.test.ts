@@ -2730,6 +2730,93 @@ describe('chat paid with API credits past the hourly limit', () => {
     expect(reported).toEqual([null, null])
   })
 
+  it('asks again once a run stops at the hourly limit, keeping no answer to a mint that was in flight', async () => {
+    const resetsAt = Date.now() + 30 * MINUTE_MS
+    let release!: (response: Response) => void
+    const held = new Promise<Response>((resolve) => {
+      release = resolve
+    })
+    let minting!: () => void
+    const inFlight = new Promise<void>((resolve) => {
+      minting = resolve
+    })
+    const controlplane = vi
+      .fn<typeof fetch>()
+      // Access due for renewal at once.
+      .mockImplementationOnce(async () =>
+        Response.json({
+          key: 'short-token',
+          expires_at: new Date(Date.now() + MINUTE_MS).toISOString(),
+        }),
+      )
+      .mockImplementationOnce(() => {
+        minting()
+        return held
+      })
+      .mockImplementation(async () => capped(resetsAt, { available: true }))
+    vi.stubGlobal('fetch', controlplane)
+    let stop!: () => void
+    const stopped = new Promise<void>((resolve) => {
+      stop = resolve
+    })
+    const secure = transport()
+    secure.fetch.mockImplementation(async (url: string, init: RequestInit) => {
+      if (url.endsWith('/v1/threads/follow'))
+        return new Response(
+          new ReadableStream({
+            async start(controller) {
+              await stopped
+              controller.enqueue(
+                new TextEncoder().encode(
+                  `id: 1\ndata: ${JSON.stringify({ type: 'RUN_ERROR', threadId: 't', runId: 'r', message: 'Quota', code: 'QUOTA_EXHAUSTED', kind: 'hourly', action: 'wait' })}\n\n`,
+                ),
+              )
+              controller.close()
+            },
+          }),
+          { headers: { 'Content-Type': 'text/event-stream' } },
+        )
+      return url.endsWith('/v1/threads/turn') &&
+        !new Headers(init.headers).has(INFERENCE_KEY_HEADER)
+        ? Response.json(
+            {
+              error: {
+                code: 'CREDENTIAL_REQUIRED',
+                message: 'Chat access expired',
+                action: 'reauthenticate',
+              },
+            },
+            { status: 401, headers: SEALED },
+          )
+        : Response.json({ ok: true })
+    })
+    const { client, reported } = connect(secure)
+    const following = (async () => {
+      for await (const _frame of client.events('/v1/threads/follow', {
+        threadId: 't',
+        runId: 'r',
+      }));
+    })()
+    await vi.waitFor(() => expect(secure.fetch).toHaveBeenCalledOnce())
+    const listing = client.post('/v1/threads/list', {})
+    await inFlight
+    try {
+      stop()
+      await following
+      await vi.waitFor(() =>
+        expect(reported).toEqual([null, { mode: 'offered', until: resetsAt }]),
+      )
+    } finally {
+      release(granted('stale-token', resetsAt))
+    }
+    await listing
+    await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    expect(mints(controlplane)).toEqual(['', '', ''])
+    expect(access(secure)).not.toContain('stale-token')
+  })
+
   it('asks for an offer once a run stops at the hourly limit, and ends the agreement once credits run out', async () => {
     const resetsAt = Date.now() + 30 * MINUTE_MS
     const controlplane = vi
