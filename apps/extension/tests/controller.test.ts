@@ -1314,6 +1314,36 @@ test('a task the hourly limit stops is offered API credits, and goes on once the
   expect(resumed.task?.quota).toBeUndefined()
 })
 
+test('a task the hourly limit stopped is still known as such once another stops, and once the worker starts again', async () => {
+  const { controller, until, store } = setup()
+  const hourly = { code: 'QUOTA_EXHAUSTED', action: 'wait', kind: 'hourly' }
+  failingRuns(hourly, hourly)
+  await controller.initialize()
+  await controller.command(send)
+  const first = await until((view) => view.task?.phase === 'interrupted')
+  const firstId = first.task!.id
+  await controller.command({ kind: 'new' })
+  await controller.command(send)
+  await until(
+    (view) => view.task?.phase === 'interrupted' && view.task.id !== firstId,
+  )
+  await controller.command({ kind: 'select', id: firstId })
+  const selected = await until((view) => view.task?.id === firstId)
+  expect(selected.task?.quota).toBe('hourly')
+
+  // The worker starts again on the chat the panel showed.
+  const again = setup()
+  await again.store.put((await store.get('alice', firstId))!)
+  await again.controller.initialize(undefined, firstId)
+  const reopened = await again.until(
+    (view) => !!view.session && view.task?.id === firstId,
+  )
+  expect(reopened.task).toMatchObject({
+    phase: 'interrupted',
+    quota: 'hourly',
+  })
+})
+
 test('a task stopped once the API credits run out says so only while it shows that error', async () => {
   const { controller, until } = setup()
   const turns = failingRuns(

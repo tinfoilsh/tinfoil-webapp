@@ -147,9 +147,6 @@ export class TaskController {
   private transitions: Promise<void> = Promise.resolve()
   private readonly summaries = new Map<string, View['tasks'][number]>()
   private credits?: ChatCredits
-  // The quota whose end stopped a task's run, with the error it left the
-  // task, which the task shows the quota with.
-  private stoppedBy?: { task: string; error: string; kind: string }
 
   constructor(
     private readonly client: HarnessClient,
@@ -297,17 +294,12 @@ export class TaskController {
       detail.kind &&
       task.error === detail.message
     )
-      this.stoppedBy = {
-        task: task.id,
-        error: detail.message,
-        kind: detail.kind,
-      }
+      task.stoppedBy = { error: detail.message, kind: detail.kind }
   }
 
   private quotaOf(task: Task): string | undefined {
-    const stopped = this.stoppedBy
-    return stopped?.task === task.id && stopped.error === task.error
-      ? stopped.kind
+    return task.stoppedBy && task.stoppedBy.error === task.error
+      ? task.stoppedBy.kind
       : undefined
   }
 
