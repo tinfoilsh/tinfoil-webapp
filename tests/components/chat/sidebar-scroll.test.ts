@@ -6,6 +6,7 @@ const CONTENT_HEIGHT_PX = 2000
 // Where the sidebar's scroll area starts in the window, below its logo.
 const SCROLL_AREA_TOP_PX = 64
 const PINNED_HEADER_PX = 52
+const SECTION_HEADER_PX = 52
 
 // A sidebar laid out as a browser lays it out: the view is as tall as the
 // test makes it, everything in it moves as it scrolls, and it never scrolls
@@ -27,18 +28,23 @@ function sidebar(scrolled: number) {
   })
   scroller.getBoundingClientRect = () =>
     new DOMRect(0, SCROLL_AREA_TOP_PX, 0, VIEW_HEIGHT_PX)
-  // A section that takes the content from `top` to `bottom`.
-  const section = (top: number, bottom: number) => {
-    const element = document.createElement('section')
-    element.getBoundingClientRect = () =>
+  // An element that takes the content from `top` to `bottom`.
+  const element = (top: number, bottom: number) => {
+    const placed = document.createElement('div')
+    placed.getBoundingClientRect = () =>
       new DOMRect(0, SCROLL_AREA_TOP_PX + top - scrollTop, 0, bottom - top)
-    return element
+    return placed
   }
   return {
     scroller,
+    // Opens a section from `top` to `bottom` as Projects is laid out: a
+    // marker where the section begins, then its header, then its panel.
     reveal(top: number, bottom: number, coveredTop?: number) {
-      const opened = section(top, bottom)
-      revealSidebarSection(scroller, { start: opened, end: opened, coveredTop })
+      revealSidebarSection(scroller, {
+        start: element(top, top),
+        end: element(top + SECTION_HEADER_PX, bottom),
+        coveredTop,
+      })
       return scrollTop
     },
   }
