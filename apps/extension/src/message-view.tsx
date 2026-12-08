@@ -10,6 +10,7 @@ import {
 } from '@tinfoil/chat-ui/StreamingMarkdown'
 import { StreamingTracerDot } from '@tinfoil/chat-ui/StreamingTracerDot'
 import { ThoughtProcess } from '@tinfoil/chat-ui/ThoughtProcess'
+import { TfAttachment } from '@tinfoilsh/tinfoil-icons'
 import remarkGfm from 'remark-gfm'
 import {
   BROWSER_TOOL,
@@ -127,21 +128,33 @@ export function MessageView({
 }) {
   if (message.role === 'user') {
     // The chat service draws an image's thumbnail as a JPEG.
-    const images = (message.attachments ?? []).filter(
-      ({ kind, thumbnail }) => kind === 'image' && thumbnail,
-    )
+    const attachments = message.attachments ?? []
     return (
       <div className="group relative mx-auto mb-6 flex w-full max-w-3xl flex-col items-end">
-        {images.length > 0 && (
+        {attachments.length > 0 && (
           <div className="flex w-full flex-wrap justify-end gap-2 px-4 pt-2">
-            {images.map(({ id, fileName, thumbnail }) => (
-              <img
-                key={id}
-                src={JPEG_SOURCE_PREFIX + thumbnail}
-                alt={fileName}
-                className="h-24 w-24 rounded-lg border border-border-subtle object-cover shadow-sm"
-              />
-            ))}
+            {attachments.map(({ id, kind, fileName, thumbnail }) =>
+              kind === 'image' && thumbnail ? (
+                <img
+                  key={id}
+                  src={JPEG_SOURCE_PREFIX + thumbnail}
+                  alt={fileName}
+                  className="h-24 w-24 rounded-lg border border-border-subtle object-cover shadow-sm"
+                />
+              ) : (
+                <span
+                  key={id}
+                  title={fileName}
+                  className="inline-flex max-w-full items-center gap-2 rounded-lg border border-border-subtle px-3 py-2 text-sm text-content-secondary"
+                >
+                  <TfAttachment
+                    className="h-4 w-4 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{fileName}</span>
+                </span>
+              ),
+            )}
           </div>
         )}
         {message.content && (

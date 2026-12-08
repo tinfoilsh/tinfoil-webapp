@@ -73,6 +73,35 @@ const REPLY: Message = {
 const show = (message: Message, streaming = false) =>
   createElement(MessageView, { message, streaming, isDarkMode: false })
 
+test('an attachment-only message shows document names alongside image previews', () => {
+  render(
+    show({
+      ...REPLY,
+      role: 'user',
+      attachments: [
+        {
+          id: 'doc',
+          kind: 'document',
+          fileName: 'notes.txt',
+          mimeType: 'text/plain',
+        },
+        {
+          id: 'photo',
+          kind: 'image',
+          fileName: 'page.png',
+          mimeType: 'image/png',
+          thumbnail: 'preview',
+        },
+      ],
+    }),
+  )
+  expect(screen.getByText('notes.txt')).toBeVisible()
+  expect(screen.getByRole('img', { name: 'page.png' })).toHaveAttribute(
+    'src',
+    JPEG_SOURCE_PREFIX + 'preview',
+  )
+})
+
 test('timeline text is rendered once between its steps, with a fallback for older plain-text replies', () => {
   const view = render(show({ ...REPLY, content: 'Older plain-text reply' }))
   expect(screen.getByText('Older plain-text reply')).toBeVisible()

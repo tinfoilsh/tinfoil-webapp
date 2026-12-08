@@ -295,6 +295,16 @@ const image = (id: string) => ({
   thumbnail: `thumbnail of ${id}`,
   base64: `bytes of ${id}`,
 })
+const pdf = {
+  id: 'scan',
+  kind: 'document' as const,
+  fileName: 'report.pdf',
+  mimeType: 'application/pdf',
+  pages: [
+    { page: 1, text: 'Introduction', is_scanned: false, image: '' },
+    { page: 2, text: '', is_scanned: true, image: 'bytes of page two' },
+  ],
+}
 // A run that ends with the chat's earlier messages and the turn's message,
 // as the chat service returns them: their images without their bytes.
 function endedWithImages(turn: Turn, earlier: ThreadMessage[]): Frame {
@@ -309,7 +319,7 @@ function endedWithImages(turn: Turn, earlier: ThreadMessage[]): Frame {
         ? {
             attachments: turn.attachments.map((attachment) => ({
               ...attachment,
-              kind: 'image',
+              kind: attachment.kind!,
               fileName: attachment.fileName!,
               mimeType: attachment.mimeType!,
             })),
@@ -325,7 +335,12 @@ function endedWithImages(turn: Turn, earlier: ThreadMessage[]): Frame {
         ? {
             ...message,
             attachments: attachments.map(
-              ({ base64: _base64, ...attachment }) => attachment,
+              ({ base64: _base64, pages, ...attachment }) => ({
+                ...attachment,
+                ...(pages && {
+                  pages: pages.map((page) => ({ ...page, image: '' })),
+                }),
+              }),
             ),
           }
         : message,
@@ -1651,7 +1666,7 @@ test('a reply that is stopped leaves the messages waiting for it, for the user t
   expect(runs.turns[1].content).toBe('And this')
 })
 
-test("a message's images reach the model with it, and go with the chat in every turn after", async () => {
+test("a message's images and scanned pages reach the model with it and with the next turn", async () => {
   const { controller, until, store } = setup()
   const sent: Turn[] = []
   let chat: ThreadMessage[] = []
@@ -1667,17 +1682,23 @@ test("a message's images reach the model with it, and go with the chat in every 
   await controller.command({
     ...send,
     content: '',
-    attachments: [image('form')],
+    attachments: [image('form'), pdf],
   })
   const first = await until((view) => view.task?.phase === 'completed')
   const id = first.task!.id
   expect(first.task?.title).toBe('form.png')
-  expect(sent[0]).toMatchObject({ content: '', attachments: [image('form')] })
+  expect(sent[0]).toMatchObject({
+    content: '',
+    attachments: [image('form'), pdf],
+  })
 
   await controller.command({ ...send, content: 'And what does it say?' })
   await until((view) => sent.length === 2 && view.task?.phase === 'completed')
   expect(sent[1].attachments).toBeUndefined()
-  expect(sent[1].thread?.messages?.[0]?.attachments).toEqual([image('form')])
+  expect(sent[1].thread?.messages?.[0]?.attachments).toEqual([
+    image('form'),
+    pdf,
+  ])
   // The bytes are kept apart from the chat, which is written as it streams.
   const kept = await store.get('alice', id)
   expect(kept?.thread?.messages[0].attachments).toEqual([
@@ -1688,6 +1709,7 @@ test("a message's images reach the model with it, and go with the chat in every 
       mimeType: 'image/png',
       thumbnail: 'thumbnail of form',
     },
+    { ...pdf, pages: [pdf.pages[0], { ...pdf.pages[1], image: '' }] },
   ])
   expect(JSON.stringify(kept)).not.toContain('bytes of form')
 
@@ -1695,7 +1717,7 @@ test("a message's images reach the model with it, and go with the chat in every 
   expect(await store.images('alice', id)).toEqual(new Map())
 })
 
-test("a waiting message's images wait with it, and leave with it when it is removed", async () => {
+test('a waiting message keeps its images and scanned pages until it is sent or removed', async () => {
   const { controller, until, store } = setup()
   const runs = heldRuns()
   await controller.initialize()
@@ -1705,7 +1727,7 @@ test("a waiting message's images wait with it, and leave with it when it is remo
   await controller.command({
     ...send,
     content: 'Compare these',
-    attachments: [image('left'), image('right')],
+    attachments: [image('left'), pdf],
   })
   await controller.command({
     ...send,
@@ -1716,7 +1738,7 @@ test("a waiting message's images wait with it, and leave with it when it is remo
   expect(JSON.stringify(waiting)).not.toContain('bytes of')
   expect(waiting.task?.queue[0].attachments).toEqual([
     expect.objectContaining({ id: 'left', thumbnail: 'thumbnail of left' }),
-    expect.objectContaining({ id: 'right', thumbnail: 'thumbnail of right' }),
+    expect.objectContaining({ id: pdf.id, fileName: pdf.fileName }),
   ])
 
   await controller.command({
@@ -1725,14 +1747,14 @@ test("a waiting message's images wait with it, and leave with it when it is remo
   })
   expect([...(await store.images('alice', id)).keys()].sort()).toEqual([
     'left',
-    'right',
+    pdf.id,
   ])
 
   runs.finish(0)
   await vi.waitFor(() => expect(runs.turns).toHaveLength(2))
   expect(runs.turns[1]).toMatchObject({
     content: 'Compare these',
-    attachments: [image('left'), image('right')],
+    attachments: [image('left'), pdf],
   })
   const shown = await until((view) => view.task?.phase === 'running')
   expect(shown.task?.state.messages.at(-1)?.attachments).toEqual([

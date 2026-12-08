@@ -10,33 +10,65 @@ import type { VerificationDocument } from '@tinfoil/chat-client/verification-doc
 import { z } from 'zod'
 import {
   MAX_FILE_NAME_CHARS,
-  MAX_MESSAGE_IMAGES,
+  MAX_MESSAGE_ATTACHMENTS,
   MAX_PROMPT_CHARS,
   MAX_RECORDING_CHARS,
   MAX_UPLOAD_CHARS,
 } from './config'
 import type { QueuedMessage, TaskPhase } from './storage'
 
-// An image as the chat service converted it for a message to send, with the
-// copy models read.
-export const imageSchema = z.object({
+const fileSchema = z.object({
   id: z.string().min(1).max(200),
-  kind: z.literal('image'),
   fileName: z.string().max(MAX_FILE_NAME_CHARS),
   mimeType: z.string().max(100),
   size: z.number().int().nonnegative().optional(),
+})
+// An image as the chat service converted it for a message to send, with the
+// copy models read.
+const imageSchema = fileSchema.extend({
+  kind: z.literal('image'),
   thumbnail: z.string().max(MAX_UPLOAD_CHARS).optional(),
   description: z.string().max(MAX_PROMPT_CHARS).optional(),
   base64: z.string().min(1).max(MAX_UPLOAD_CHARS),
 })
-export type SentImage = z.infer<typeof imageSchema>
+const extractedText = z.string().max(MAX_UPLOAD_CHARS)
+export const attachmentSchema = z.discriminatedUnion('kind', [
+  imageSchema,
+  fileSchema.extend({
+    kind: z.literal('audio'),
+    textContent: extractedText.min(1),
+  }),
+  fileSchema
+    .extend({
+      kind: z.literal('document'),
+      textContent: extractedText.optional(),
+      pages: z
+        .array(
+          z.object({
+            page: z.number().int(),
+            text: extractedText,
+            image: z.string().max(MAX_UPLOAD_CHARS),
+            is_scanned: z.boolean(),
+          }),
+        )
+        .optional(),
+    })
+    .refine(
+      ({ textContent, pages }) =>
+        !!textContent || pages?.some(({ text, image }) => !!text || !!image),
+    ),
+])
+export type SentAttachment = z.infer<typeof attachmentSchema>
 
 export const commandSchema = z
   .discriminatedUnion('kind', [
     z.object({
       kind: z.literal('send'),
       content: z.string().trim().max(MAX_PROMPT_CHARS),
-      attachments: z.array(imageSchema).max(MAX_MESSAGE_IMAGES).optional(),
+      attachments: z
+        .array(attachmentSchema)
+        .max(MAX_MESSAGE_ATTACHMENTS)
+        .optional(),
       model: z.string().max(100),
       effort: z.enum(['low', 'medium', 'high']),
       autoIntelligence: z.string().max(100).optional(),
@@ -65,7 +97,7 @@ export const commandSchema = z
       command.kind !== 'send' ||
       !!command.content ||
       !!command.attachments?.length,
-    'A message needs text or an image.',
+    'A message needs text or an attachment.',
   )
 export type Command = z.infer<typeof commandSchema>
 

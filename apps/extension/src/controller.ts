@@ -1,6 +1,10 @@
 import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
 import { HarnessClient } from '@tinfoil/chat-client/client'
-import { withHeldImages } from '@tinfoil/chat-client/held-images'
+import {
+  withAttachmentImages,
+  withHeldImages,
+  withoutBytes,
+} from '@tinfoil/chat-client/held-images'
 import { logError } from '@tinfoil/chat-client/logging'
 import {
   ERROR_ACTIONS,
@@ -88,6 +92,26 @@ const RECONNECTING = 'Connection interrupted. Reconnecting…'
 const RESUMING = 'The task was interrupted. Picking it back up…'
 
 const NO_LONGER_QUEUED = 'That message is no longer waiting to be sent.'
+
+// The panel displays names and thumbnails. Extracted documents stay in the
+// worker instead of crossing the Chrome port with every streamed update.
+function withAttachmentPreviews<
+  T extends { attachments?: AttachmentDescriptor[] },
+>(message: T) {
+  if (!message.attachments) return message
+  return {
+    ...message,
+    attachments: message.attachments.map(
+      ({ id, kind, fileName, mimeType, thumbnail }) => ({
+        id,
+        kind,
+        fileName,
+        mimeType,
+        thumbnail,
+      }),
+    ),
+  }
+}
 
 // A message as a turn sends it. The images of one the panel sent carry their
 // bytes, and those of one that waited have them kept with the chat.
@@ -258,13 +282,16 @@ export class TaskController {
       task: task && {
         id: task.id,
         title: task.title,
-        state: task.state,
+        state: {
+          ...task.state,
+          messages: task.state.messages.map(withAttachmentPreviews),
+        },
         phase: task.phase,
         model: task.model,
         effort: task.effort,
         autoIntelligence: task.autoIntelligence,
         captures: task.captures ?? [],
-        queue: task.queue ?? [],
+        queue: task.queue?.map(withAttachmentPreviews) ?? [],
         resumes: task.resumes ?? [],
         error: task.error,
         quota: this.quotaOf(task),
@@ -597,10 +624,9 @@ export class TaskController {
       content: input.content,
       ...(sent.length
         ? {
-            attachments: sent.map((attachment) => ({
-              ...attachment,
-              base64: attachment.base64 ?? held.get(attachment.id)?.base64,
-            })),
+            attachments: sent.map((attachment) =>
+              withAttachmentImages(attachment, held),
+            ),
           }
         : {}),
       ...(task.thread
@@ -1157,13 +1183,6 @@ export class TaskController {
     this.client.dispose()
   }
 }
-
-// An attachment as a chat shows it and a queue keeps it, without its image's
-// bytes.
-const withoutBytes = ({
-  base64: _base64,
-  ...attachment
-}: AttachmentDescriptor): AttachmentDescriptor => attachment
 
 // The message that takes a task up again where it was cut short. It tells
 // the model how to go on, and the chat does not show it.

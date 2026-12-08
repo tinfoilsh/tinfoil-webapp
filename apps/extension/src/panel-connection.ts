@@ -1,6 +1,8 @@
+import { formatFileSize } from '@tinfoil/chat-client/format-file-size'
 import { HarnessError } from '@tinfoil/chat-client/sse'
 import type { AttachmentDescriptor } from '@tinfoil/chat-client/types'
 import {
+  MAX_UPLOAD_BYTES,
   PANEL_HEARTBEAT_MS,
   PANEL_PORT,
   PANEL_RECONNECT_DELAYS_MS,
@@ -239,12 +241,16 @@ export class PanelConnection {
   }
   // Has the worker convert a file into the attachment a message sends.
   async upload(file: File): Promise<AttachmentDescriptor> {
+    if (!file.size) throw new Error(`${file.name} is empty.`)
+    if (file.size > MAX_UPLOAD_BYTES)
+      throw new Error(
+        `The extension can attach files up to ${formatFileSize(MAX_UPLOAD_BYTES)}.`,
+      )
     const encoded = await base64(file)
     const port = this.port
     if (!port) throw new Error('Reopen the panel to reconnect.')
     const id = crypto.randomUUID()
     return new Promise((resolve, reject) => {
-      this.uploads.set(id, { resolve, reject })
       port.postMessage({
         type: 'upload',
         id,
@@ -252,6 +258,7 @@ export class PanelConnection {
         fileName: file.name,
         mimeType: file.type,
       })
+      this.uploads.set(id, { resolve, reject })
     })
   }
   async command(command: Command) {
@@ -259,8 +266,8 @@ export class PanelConnection {
     if (!port) throw new Error('Reopen the panel to reconnect.')
     const id = crypto.randomUUID()
     return new Promise<void>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject })
       port.postMessage({ type: 'command', id, command })
+      this.pending.set(id, { resolve, reject })
     })
   }
 }

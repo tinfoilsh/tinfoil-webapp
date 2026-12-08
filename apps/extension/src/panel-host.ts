@@ -307,10 +307,8 @@ export class PanelHost {
               given.signal,
             )
           })
-          .then(
-            (attachment) => send({ type: 'uploaded', id, attachment }),
-            (cause) => send({ type: 'uploaded', id, ...failureOf(cause) }),
-          )
+          .then((attachment) => send({ type: 'uploaded', id, attachment }))
+          .catch((cause) => send({ type: 'uploaded', id, ...failureOf(cause) }))
           .finally(() => {
             if (working.get(id) === given) working.delete(id)
           })

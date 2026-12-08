@@ -1,10 +1,24 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import { ERROR_ACTIONS, ERROR_CODES } from '@tinfoil/chat-client/protocol'
 import { initialChat } from '@tinfoil/chat-client/reducer'
 import { HarnessError } from '@tinfoil/chat-client/sse'
+import 'fake-indexeddb/auto'
+import { createElement } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { fakeBrowser } from 'wxt/testing/fake-browser'
+import { testSession } from '../../../tests/harness-fixture'
 import { PANEL_RECONNECT_DELAYS_MS, PANEL_SETTLED_MS } from '../src/config'
-import type { ToPanel, View } from '../src/messages'
+import { toWorkerSchema, type ToPanel, type View } from '../src/messages'
 import { PanelConnection } from '../src/panel-connection'
+
+vi.mock('@clerk/chrome-extension', () => ({ useUser: () => ({ user: null }) }))
 
 // Every byte value, which a recording is free to hold.
 const RECORDING = Uint8Array.from({ length: 256 }, (_, byte) => byte)
@@ -59,7 +73,95 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
+  cleanup()
   vi.useRealTimers()
+})
+
+test('the side panel sends picked, dropped and pasted files together without a typed message', async () => {
+  vi.stubGlobal('browser', fakeBrowser)
+  vi.stubGlobal('chrome', {
+    runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+  })
+  const { ChatPanel } = await import('../src/panel/chat-panel')
+  const { container } = render(
+    createElement(ChatPanel, {
+      owner: 'alice',
+      getToken: async () => 'token',
+      isDarkMode: false,
+    }),
+  )
+  const session = {
+    ...testSession,
+    composer: {
+      ...testSession.composer,
+      attachments: [
+        ...testSession.composer.attachments,
+        { accept: ['.mp3'], maxBytes: 2000 },
+      ],
+    },
+  }
+  act(() =>
+    answer({ type: 'state', view: { session, verified: true, tasks: [] } }),
+  )
+  const picker =
+    container.querySelector<HTMLInputElement>('input[type="file"]')!
+  expect(picker.accept.split(',')).toEqual(
+    expect.arrayContaining(['.txt', '.pdf']),
+  )
+  const notes = new File(['router results'], 'notes.TXT', {
+    type: 'text/plain',
+  })
+  const report = new File(['%PDF'], 'report.pdf', { type: 'application/pdf' })
+  const clip = new File(['recording'], 'clip.mp3', { type: 'audio/mpeg' })
+  fireEvent.change(picker, { target: { files: [notes] } })
+  fireEvent.drop(screen.getByRole('main'), {
+    dataTransfer: { types: ['Files'], files: [report] },
+  })
+  fireEvent.paste(screen.getByRole('textbox', { name: 'Message' }), {
+    clipboardData: { files: [clip] },
+  })
+  const files = [
+    {
+      id: 'notes',
+      kind: 'document',
+      fileName: notes.name,
+      mimeType: notes.type,
+      textContent: 'router results',
+    },
+    {
+      id: 'pdf',
+      kind: 'document',
+      fileName: report.name,
+      mimeType: report.type,
+      pages: [{ page: 1, text: 'PDF text', is_scanned: false, image: '' }],
+    },
+    {
+      id: 'audio',
+      kind: 'audio',
+      fileName: clip.name,
+      mimeType: clip.type,
+      textContent: 'The transcript',
+    },
+  ]
+  for (const attachment of files.toReversed()) {
+    const id = await waitFor(() => {
+      const upload = sent.find(
+        (entry) =>
+          entry.type === 'upload' && entry.fileName === attachment.fileName,
+      )
+      if (!upload?.id) throw new Error(`No upload for ${attachment.fileName}`)
+      return upload.id
+    })
+    await act(async () => answer({ type: 'uploaded', id, attachment }))
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  const command = sent.find((entry) => entry.type === 'command')
+  expect(toWorkerSchema.parse(command)).toMatchObject({
+    type: 'command',
+    command: { kind: 'send', content: '', attachments: files },
+  })
+  await act(async () => answer({ type: 'result', id: command!.id! }))
+  expect(screen.queryByText(notes.name)).toBeNull()
 })
 
 function connected(token: () => Promise<string | null> = async () => 'token') {

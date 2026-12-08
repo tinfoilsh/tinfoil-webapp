@@ -13,6 +13,7 @@ import { logError } from '@/utils/error-handling'
 import {
   heldImages,
   withHeldImages,
+  withoutBytes,
   type ImagesById,
 } from '@tinfoil/chat-client/held-images'
 import { COMPACTION_ROLE, ERROR_ACTIONS, ERROR_CODES, ROUTES } from './protocol'
@@ -221,16 +222,6 @@ export function localDocumentText(attachment: AttachmentDescriptor): string {
     .map((page) => page.text)
     .filter(Boolean)
     .join('\n\n')
-}
-
-function withoutBytes(attachment: AttachmentDescriptor): AttachmentDescriptor {
-  const { base64: _, ...rest } = attachment
-  return attachment.pages
-    ? {
-        ...rest,
-        pages: attachment.pages.map((page) => ({ ...page, image: '' })),
-      }
-    : rest
 }
 
 // The copy of a thread a share carries. A share holds image thumbnails and

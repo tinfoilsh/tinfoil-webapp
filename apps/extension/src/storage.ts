@@ -1,4 +1,4 @@
-import type { ImagesById } from '@tinfoil/chat-client/held-images'
+import { holdImages, type ImagesById } from '@tinfoil/chat-client/held-images'
 import type { ChatState } from '@tinfoil/chat-client/reducer'
 import type {
   AttachmentDescriptor,
@@ -86,7 +86,8 @@ interface ImageRecord {
   taskId: string
   attachmentId: string
   // In base64.
-  image: string
+  image?: string
+  pageImages?: string[]
 }
 
 export type TaskSummary = Pick<
@@ -227,14 +228,23 @@ export class TaskStore {
   async putImages(
     owner: string,
     taskId: string,
-    attachments: readonly { id: string; base64?: string }[],
+    attachments: readonly Pick<
+      AttachmentDescriptor,
+      'id' | 'base64' | 'pages'
+    >[],
   ) {
-    const kept = attachments.flatMap(({ id, base64 }) =>
-      base64 ? [{ owner, taskId, attachmentId: id, image: base64 }] : [],
-    )
-    if (!kept.length) return
+    const kept = holdImages(attachments)
+    if (!kept.size) return
     const tx = (await this.database).transaction('images', 'readwrite')
-    for (const record of kept) await tx.store.put(record)
+    for (const [attachmentId, { base64, pageImages }] of kept) {
+      await tx.store.put({
+        owner,
+        taskId,
+        attachmentId,
+        image: base64,
+        pageImages,
+      })
+    }
     await tx.done
   }
   // The bytes of a chat's images, by attachment id.
@@ -243,7 +253,10 @@ export class TaskStore {
       await this.database
     ).getAllFromIndex('images', 'task', [owner, taskId])
     return new Map(
-      kept.map(({ attachmentId, image }) => [attachmentId, { base64: image }]),
+      kept.map(({ attachmentId, image, pageImages }) => [
+        attachmentId,
+        { base64: image, pageImages },
+      ]),
     )
   }
   async deleteImages(
