@@ -55,6 +55,7 @@ export const subscription = {
     isLoading: false,
     chat_subscription_active: chatPage.premium,
   }),
+  useSubscriptionDetails: () => ({ source: null }),
 }
 
 export const passkeyBackup = {

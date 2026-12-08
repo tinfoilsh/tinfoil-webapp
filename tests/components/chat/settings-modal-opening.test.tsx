@@ -33,7 +33,11 @@ import {
   installPushBrowser,
 } from '../../services/notifications/push-fixture'
 
-const authState = vi.hoisted(() => ({ isSignedIn: false }))
+const authState = vi.hoisted(() => ({
+  isSignedIn: false,
+  token: null as string | null,
+  publicMetadata: {} as Record<string, unknown>,
+}))
 const toasts = vi.hoisted(() => vi.fn())
 const signOut = vi.hoisted(() => vi.fn(async () => {}))
 
@@ -45,12 +49,14 @@ vi.mock('@/hooks/use-toast', () => ({
 vi.mock('@clerk/react', () => ({
   useReverification: (callback: unknown) => callback,
   useAuth: () => ({
-    getToken: async () => null,
+    getToken: async () => authState.token,
     signOut,
     isSignedIn: authState.isSignedIn,
   }),
   useUser: () => ({
-    user: authState.isSignedIn ? { id: 'settings-user' } : null,
+    user: authState.isSignedIn
+      ? { id: 'settings-user', publicMetadata: authState.publicMetadata }
+      : null,
   }),
 }))
 
@@ -83,6 +89,11 @@ vi.mock('@/services/keys/cloud-key-preflight', async (importOriginal) => ({
     remoteState: 'exists',
   }),
 }))
+
+beforeEach(() => {
+  authState.token = null
+  authState.publicMetadata = {}
+})
 
 function Harness(props: Partial<Parameters<typeof SettingsModal>[0]> = {}) {
   return (
@@ -780,6 +791,139 @@ describe('settings opening', () => {
         screen.queryByRole('checkbox', { name: 'Enable local chats' }),
       ).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('settings billing', () => {
+  const STRIPE_CHAT_PORTAL = 'https://billing.stripe.com/p/session/chat'
+
+  beforeEach(() => {
+    authState.isSignedIn = true
+    authState.token = 'alice-token'
+    signIn({ cloud: true })
+  })
+
+  // Records the addresses the page is sent to instead of leaving it.
+  function interceptNavigation() {
+    const navigations: string[] = []
+    const { origin, pathname, search, hash, href } = window.location
+    vi.spyOn(window, 'location', 'get').mockReturnValue({
+      origin,
+      pathname,
+      search,
+      hash,
+      get href() {
+        return href
+      },
+      set href(url: string) {
+        navigations.push(url)
+      },
+    } as Location)
+    return navigations
+  }
+
+  // Keeps the test browser from following a link once the page's own click
+  // handlers have run.
+  function stayOnPage() {
+    const preventNavigation = (event: Event) => event.preventDefault()
+    document.addEventListener('click', preventNavigation)
+    onTestFinished(() =>
+      document.removeEventListener('click', preventNavigation),
+    )
+  }
+
+  it.each([
+    { source: 'stripe' },
+    { source: undefined },
+    { source: 'google_play' },
+  ])(
+    'opens the Stripe billing portal of the chat subscription (source: $source)',
+    async ({ source }) => {
+      authState.publicMetadata = {
+        chat_subscription_status: 'active',
+        chat_subscription_source: source,
+      }
+      const controlplane = vi.fn(
+        async (_url: string, _init: RequestInit) =>
+          new Response(
+            JSON.stringify({
+              subscriptions: [
+                {
+                  product_name: 'Tinfoil API',
+                  manage_url: 'https://billing.stripe.com/p/session/api',
+                },
+                {
+                  product_name: 'Tinfoil Chat',
+                  manage_url: STRIPE_CHAT_PORTAL,
+                },
+              ],
+            }),
+          ),
+      )
+      vi.stubGlobal('fetch', controlplane)
+      render(<Harness initialTab="account" isSignedIn isPremium />)
+      const navigations = interceptNavigation()
+      expect(
+        screen.queryByRole('link', { name: /App Store/ }),
+      ).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: /Manage Billing/ }))
+
+      await waitFor(() => expect(navigations).toEqual([STRIPE_CHAT_PORTAL]))
+      expect(controlplane).toHaveBeenCalledExactlyOnceWith(
+        `${API_BASE_URL}/api/billing/subscriptions`,
+        { headers: { Authorization: 'Bearer alice-token' } },
+      )
+    },
+  )
+
+  it('sends an App Store subscriber to Apple to manage billing, without the Stripe lookup', async () => {
+    authState.publicMetadata = {
+      chat_subscription_status: 'active',
+      chat_subscription_source: 'ios_revenuecat',
+    }
+    const controlplane = vi.fn()
+    vi.stubGlobal('fetch', controlplane)
+    stayOnPage()
+    render(<Harness initialTab="account" isSignedIn isPremium />)
+    expect(
+      screen.queryByRole('button', { name: /Manage Billing/ }),
+    ).not.toBeInTheDocument()
+    const appStore = screen.getByRole('link', { name: /App Store Billing/ })
+    expect(appStore).toHaveAttribute(
+      'href',
+      'https://apps.apple.com/account/subscriptions',
+    )
+    expect(appStore).toHaveAttribute('target', '_blank')
+    expect(appStore).toHaveAttribute('rel', 'noopener noreferrer')
+
+    fireEvent.click(appStore)
+    await act(async () => {})
+
+    expect(controlplane).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { plan: 'granted by Tinfoil', source: 'backoffice', workspace: null },
+    {
+      plan: 'provided by an organization',
+      source: 'ios_revenuecat',
+      workspace: { org: 'org_acme', name: 'Acme', userId: 'settings-user' },
+    },
+  ])('offers no billing for a plan $plan', ({ source, workspace }) => {
+    authState.publicMetadata = {
+      chat_subscription_status: 'active',
+      chat_subscription_source: source,
+    }
+    enterWorkspace(workspace)
+    render(<Harness initialTab="account" isSignedIn isPremium />)
+    expect(screen.getByText('Premium')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Manage Billing/ }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: /App Store/ }),
+    ).not.toBeInTheDocument()
   })
 })
 
