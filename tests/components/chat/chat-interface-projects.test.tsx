@@ -1,6 +1,7 @@
 import { ChatInterface } from '@/components/chat/chat-interface'
 import { ProjectProvider } from '@/components/project/project-provider'
 import {
+  UI_SIDEBAR_CHAT_HISTORY_EXPANDED,
   UI_SIDEBAR_OPEN,
   UI_SIDEBAR_PROJECTS_EXPANDED,
 } from '@/constants/storage-keys'
@@ -620,7 +621,8 @@ it('offers no replacement from a harness that only adds documents', async () => 
   ).not.toBeInTheDocument()
 })
 
-it('opens the project list in the chat sidebar after leaving a project', async () => {
+it('opens the project list in the chat sidebar after leaving a project, keeping the chats open', async () => {
+  sessionStorage.setItem(UI_SIDEBAR_CHAT_HISTORY_EXPANDED, 'true')
   render(projectView())
   await screen.findByRole('heading', { name: project.name })
 
@@ -630,7 +632,7 @@ it('opens the project list in the chat sidebar after leaving a project', async (
     await screen.findByRole('button', { name: 'Projects', expanded: true }),
   ).toBeInTheDocument()
   expect(
-    screen.getByRole('button', { name: 'Chats', expanded: false }),
+    screen.getByRole('button', { name: 'Chats', expanded: true }),
   ).toBeInTheDocument()
   expect(
     await screen.findByRole('link', { name: new RegExp(`^${project.name}`) }),
@@ -711,9 +713,6 @@ it("leaves a project mid-drag for the open chat's own address, which lists every
     { shallow: true },
   )
   rerender(routeView({ chatId: projectChat.id }))
-  fireEvent.click(
-    await screen.findByRole('button', { name: 'Chats', expanded: false }),
-  )
   expect(
     await screen.findByRole('link', { name: mainChat.title }),
   ).toBeInTheDocument()

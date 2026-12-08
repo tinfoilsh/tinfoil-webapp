@@ -79,6 +79,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -86,6 +87,7 @@ import {
 import { Link } from '../link'
 import { Logo } from '../logo'
 import { SIDEBAR_PANEL_ID, SidebarPanel, SidebarRail } from './sidebar-layout'
+import { revealSidebarSection } from './sidebar-scroll'
 import type { Chat } from './types'
 
 const FAVORITES_PANEL_ID = 'sidebar-favorites-panel'
@@ -166,6 +168,8 @@ type ChatSidebarProps = {
 
 const MOBILE_BREAKPOINT = 1024 // Same as in chat-interface.tsx
 
+type SidebarSection = 'favorites' | 'projects' | 'chats'
+
 export const ChatSidebar = memo(function ChatSidebar({
   hasMore: hasMoreRemote = false,
   isLoadingChats = false,
@@ -221,6 +225,7 @@ export const ChatSidebar = memo(function ChatSidebar({
     if (typeof window !== 'undefined') {
       const shouldExpand = sessionStorage.getItem(UI_EXPAND_PROJECTS_ON_MOUNT)
       if (shouldExpand === 'true') {
+        sessionStorage.removeItem(UI_EXPAND_PROJECTS_ON_MOUNT)
         return true
       }
       const expandSection = sessionStorage.getItem(UI_SIDEBAR_EXPAND_SECTION)
@@ -239,23 +244,6 @@ export const ChatSidebar = memo(function ChatSidebar({
   const hasLoadedFavoritesExpandedRef = useRef(false)
   const [isChatHistoryExpanded, setIsChatHistoryExpanded] = useState(() => {
     if (typeof window !== 'undefined') {
-      const shouldExpandProjects = sessionStorage.getItem(
-        UI_EXPAND_PROJECTS_ON_MOUNT,
-      )
-      if (shouldExpandProjects === 'true') {
-        sessionStorage.removeItem(UI_EXPAND_PROJECTS_ON_MOUNT)
-        return false
-      }
-      const expandSection = sessionStorage.getItem(UI_SIDEBAR_EXPAND_SECTION)
-      if (expandSection === 'projects') {
-        return false
-      }
-      // Accordion invariant: Projects and Chats are never open together.
-      // Stored states predating the accordion (or written independently)
-      // can both be 'true'; Projects wins and Chats stays collapsed.
-      if (sessionStorage.getItem(UI_SIDEBAR_PROJECTS_EXPANDED) === 'true') {
-        return false
-      }
       const stored = sessionStorage.getItem(UI_SIDEBAR_CHAT_HISTORY_EXPANDED)
       if (stored !== null) {
         return stored === 'true'
@@ -265,6 +253,16 @@ export const ChatSidebar = memo(function ChatSidebar({
   })
   const sidebarScrollRef = useRef<HTMLDivElement>(null)
   const favoritesSectionRef = useRef<HTMLElement>(null)
+  const projectsStartRef = useRef<HTMLDivElement>(null)
+  const projectsHeaderRef = useRef<HTMLDivElement>(null)
+  const projectsPanelRef = useRef<HTMLDivElement>(null)
+  const chatsSectionRef = useRef<HTMLDivElement>(null)
+  // The section last asked for, shown once the sidebar has laid it out, and
+  // the one still growing open, shown again once it has its full height.
+  const [sectionToReveal, setSectionToReveal] = useState<{
+    section: SidebarSection
+  } | null>(null)
+  const growingSectionRef = useRef<SidebarSection | null>(null)
   // Hides the sidebar scrollbar while a section expand/collapse animates;
   // the scroll height changes every frame and the scrollbar would flicker.
   const [hideScrollbarDuringAnimation, setHideScrollbarDuringAnimation] =
@@ -444,34 +442,23 @@ export const ChatSidebar = memo(function ChatSidebar({
   useEffect(() => {
     if (!hasLoadedFavoritesExpandedRef.current) {
       hasLoadedFavoritesExpandedRef.current = true
-      const stored = sessionStorage.getItem(UI_SIDEBAR_FAVORITES_EXPANDED)
-      const requestedSection = sessionStorage.getItem(UI_SIDEBAR_EXPAND_SECTION)
-      const shouldExpand =
-        stored === 'true' && !isProjectsExpanded && requestedSection !== 'chats'
-      setIsFavoritesExpanded(shouldExpand)
-      if (shouldExpand) {
-        setIsProjectsExpanded(false)
-        setIsChatHistoryExpanded(false)
-      }
+      setIsFavoritesExpanded(
+        sessionStorage.getItem(UI_SIDEBAR_FAVORITES_EXPANDED) === 'true',
+      )
       return
     }
     sessionStorage.setItem(
       UI_SIDEBAR_FAVORITES_EXPANDED,
       isFavoritesExpanded ? 'true' : 'false',
     )
-  }, [isFavoritesExpanded, isProjectsExpanded])
+  }, [isFavoritesExpanded])
 
   useEffect(() => {
     if (isAuthLoaded && !favoritesAvailable && isFavoritesExpanded) {
       setIsFavoritesExpanded(false)
-      if (!isProjectsExpanded) setIsChatHistoryExpanded(true)
+      setIsChatHistoryExpanded(true)
     }
-  }, [
-    favoritesAvailable,
-    isAuthLoaded,
-    isFavoritesExpanded,
-    isProjectsExpanded,
-  ])
+  }, [favoritesAvailable, isAuthLoaded, isFavoritesExpanded])
 
   // Detect iOS device
   useEffect(() => {
@@ -498,13 +485,9 @@ export const ChatSidebar = memo(function ChatSidebar({
       const expandSection = sessionStorage.getItem(UI_SIDEBAR_EXPAND_SECTION)
       if (expandSection === 'projects') {
         setIsProjectsExpanded(true)
-        setIsChatHistoryExpanded(false)
-        setIsFavoritesExpanded(false)
         refreshProjects()
       } else if (expandSection === 'chats') {
-        setIsProjectsExpanded(false)
         setIsChatHistoryExpanded(true)
-        setIsFavoritesExpanded(false)
       }
       sessionStorage.removeItem(UI_SIDEBAR_EXPAND_SECTION)
     }
@@ -525,13 +508,13 @@ export const ChatSidebar = memo(function ChatSidebar({
   // Drives both the Projects section's visibility and the Chats header's
   // sticky offset so the two can never drift apart.
   const hasPinnedProjectsHeader = Boolean(isSignedIn && isPremium)
-  // Heal stale accordion state: a stored Projects=true flag (e.g. from a
+  // Heal stale section state: a stored Projects=true flag (e.g. from a
   // premium session) would otherwise leave a signed-out/non-premium user
-  // with no Projects section AND a collapsed chat list — an empty sidebar.
+  // with no Projects section AND possibly a collapsed chat list — an empty
+  // sidebar.
   useEffect(() => {
     if (isAuthLoaded && !hasPinnedProjectsHeader && isProjectsExpanded) {
       setIsProjectsExpanded(false)
-      setIsFavoritesExpanded(false)
       setIsChatHistoryExpanded(true)
     }
   }, [hasPinnedProjectsHeader, isAuthLoaded, isProjectsExpanded])
@@ -556,37 +539,87 @@ export const ChatSidebar = memo(function ChatSidebar({
     [],
   )
 
-  // Favorites, Projects, and Chats behave as an accordion: expanding one
-  // collapses the others. This keeps the newly opened section at the top
-  // of the scroll area. Expanding while scrolled deep into another section
-  // would otherwise appear to do nothing, since the new content renders at its
-  // flow position far above the viewport) and resets the scroll so the
-  // opened section's content is immediately visible.
+  // Favorites, Projects, and Chats open and close independently. Opening one
+  // scrolls the sidebar just enough to show it: one opened while scrolled
+  // past it would otherwise render far above the view and appear to do
+  // nothing, and one near the bottom would open out of view below.
+  const revealSection = useCallback(
+    (section: SidebarSection, behavior?: ScrollBehavior) => {
+      const scroller = sidebarScrollRef.current
+      const start = {
+        favorites: favoritesSectionRef.current,
+        projects: projectsStartRef.current,
+        chats: chatsSectionRef.current,
+      }[section]
+      const end =
+        section === 'projects'
+          ? (projectsPanelRef.current ?? projectsHeaderRef.current)
+          : start
+      if (!scroller || !start || !end) return
+      revealSidebarSection(
+        scroller,
+        {
+          start,
+          end,
+          // The Projects header stays pinned over the top of the view.
+          coveredTop:
+            section === 'chats'
+              ? (projectsHeaderRef.current?.offsetHeight ?? 0)
+              : 0,
+        },
+        behavior,
+      )
+    },
+    [],
+  )
+
+  useLayoutEffect(() => {
+    if (sectionToReveal) revealSection(sectionToReveal.section)
+  }, [sectionToReveal, revealSection])
+
+  const revealGrownSection = useCallback(
+    (section: SidebarSection) => {
+      if (growingSectionRef.current !== section) return
+      growingSectionRef.current = null
+      revealSection(section, 'smooth')
+    },
+    [revealSection],
+  )
+
+  const requestReveal = useCallback(
+    (section: SidebarSection, isOpening: boolean) => {
+      growingSectionRef.current = isOpening ? section : null
+      setSectionToReveal({ section })
+    },
+    [],
+  )
+
   const expandProjectsSection = useCallback(() => {
     hideScrollbarWhileSectionsAnimate()
     setIsProjectsExpanded(true)
-    setIsChatHistoryExpanded(false)
-    setIsFavoritesExpanded(false)
-    sidebarScrollRef.current?.scrollTo({ top: 0 })
+    requestReveal('projects', !isProjectsExpanded)
     if (projects.length === 0) {
       refreshProjects()
     }
-  }, [projects.length, refreshProjects, hideScrollbarWhileSectionsAnimate])
+  }, [
+    isProjectsExpanded,
+    projects.length,
+    refreshProjects,
+    hideScrollbarWhileSectionsAnimate,
+    requestReveal,
+  ])
 
   const expandChatsSection = useCallback(() => {
     hideScrollbarWhileSectionsAnimate()
     setIsChatHistoryExpanded(true)
-    setIsProjectsExpanded(false)
-    setIsFavoritesExpanded(false)
-    sidebarScrollRef.current?.scrollTo({ top: 0 })
-  }, [hideScrollbarWhileSectionsAnimate])
+    requestReveal('chats', !isChatHistoryExpanded)
+  }, [isChatHistoryExpanded, hideScrollbarWhileSectionsAnimate, requestReveal])
 
   const expandFavoritesSection = useCallback(() => {
     hideScrollbarWhileSectionsAnimate()
     setIsFavoritesExpanded(true)
-    setIsProjectsExpanded(false)
-    setIsChatHistoryExpanded(false)
-  }, [hideScrollbarWhileSectionsAnimate])
+    requestReveal('favorites', !isFavoritesExpanded)
+  }, [isFavoritesExpanded, hideScrollbarWhileSectionsAnimate, requestReveal])
 
   const filteredChats = useMemo(() => {
     // The incoming `chats` array is already sorted. We only filter here;
@@ -765,11 +798,6 @@ export const ChatSidebar = memo(function ChatSidebar({
                   onClick={() => {
                     expandFavoritesSection()
                     setIsOpen(true)
-                    requestAnimationFrame(() =>
-                      favoritesSectionRef.current?.scrollIntoView({
-                        block: 'start',
-                      }),
-                    )
                   }}
                   className={cn(
                     'flex h-10 w-10 items-center justify-center rounded-lg transition-colors',
@@ -933,7 +961,10 @@ export const ChatSidebar = memo(function ChatSidebar({
         <div
           ref={sidebarScrollRef}
           className={cn(
-            'relative flex min-h-0 flex-1 flex-col overflow-y-auto',
+            // Scroll anchoring would hold the content below an opening
+            // section in place and push the section out of view; opening a
+            // section scrolls it into view instead.
+            'no-scroll-anchoring relative flex min-h-0 flex-1 flex-col overflow-y-auto',
             hideScrollbarDuringAnimation && 'scrollbar-hide',
           )}
         >
@@ -1204,45 +1235,55 @@ export const ChatSidebar = memo(function ChatSidebar({
                       duration: CONSTANTS.SIDEBAR_SECTION_ANIMATION_S,
                       ease: 'easeInOut',
                     }}
+                    onAnimationComplete={() => revealGrownSection('favorites')}
                     className={cn(
                       '-mt-3 overflow-hidden rounded-t-lg pt-3',
                       expandedPanelClass,
                     )}
                   >
-                    {favoriteChats.length > 0 ? (
-                      <ChatList
-                        chats={favoriteChats}
-                        currentChatId={currentChatId}
-                        isDarkMode={isDarkMode}
-                        pixelateSidebarChatTitles={pixelateSidebarChatTitles}
-                        getChatHref={(chat) =>
-                          getChatPath(chat.id, {
-                            isLocalOnly: chat.isLocalOnly,
-                            projectId: chat.projectId,
-                          })
-                        }
-                        onSelectChat={(chatId) => {
-                          const favorite = favoriteChats.find(
-                            (chat) => chat.id === chatId,
-                          )
-                          if (favorite) void onOpenFavorite?.(favorite)
-                        }}
-                        onUpdateTitle={updateChatTitle}
-                        onDeleteChat={deleteChat}
-                        isDraggable={Boolean(onRemoveFavorite)}
-                        onDragStart={(chatId) =>
-                          setDraggingChat(chatId, null, 'favorites')
-                        }
-                        onDragEnd={clearDragState}
-                        pinnedChatIds={pinnedChatIds}
-                        showPinnedIndicators={false}
-                        onTogglePin={onToggleFavorite}
-                      />
-                    ) : (
-                      <p className="px-4 pb-3 font-aeonik-fono text-xs text-content-muted">
-                        Pin chats for quick access.
-                      </p>
-                    )}
+                    <div
+                      className="overflow-y-auto"
+                      style={{
+                        maxHeight: isChatHistoryExpanded
+                          ? CONSTANTS.SIDEBAR_SECTION_BESIDE_CHATS_MAX_HEIGHT
+                          : undefined,
+                      }}
+                    >
+                      {favoriteChats.length > 0 ? (
+                        <ChatList
+                          chats={favoriteChats}
+                          currentChatId={currentChatId}
+                          isDarkMode={isDarkMode}
+                          pixelateSidebarChatTitles={pixelateSidebarChatTitles}
+                          getChatHref={(chat) =>
+                            getChatPath(chat.id, {
+                              isLocalOnly: chat.isLocalOnly,
+                              projectId: chat.projectId,
+                            })
+                          }
+                          onSelectChat={(chatId) => {
+                            const favorite = favoriteChats.find(
+                              (chat) => chat.id === chatId,
+                            )
+                            if (favorite) void onOpenFavorite?.(favorite)
+                          }}
+                          onUpdateTitle={updateChatTitle}
+                          onDeleteChat={deleteChat}
+                          isDraggable={Boolean(onRemoveFavorite)}
+                          onDragStart={(chatId) =>
+                            setDraggingChat(chatId, null, 'favorites')
+                          }
+                          onDragEnd={clearDragState}
+                          pinnedChatIds={pinnedChatIds}
+                          showPinnedIndicators={false}
+                          onTogglePin={onToggleFavorite}
+                        />
+                      ) : (
+                        <p className="px-4 pb-3 font-aeonik-fono text-xs text-content-muted">
+                          Pin chats for quick access.
+                        </p>
+                      )}
+                    </div>
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -1252,7 +1293,11 @@ export const ChatSidebar = memo(function ChatSidebar({
           {/* Projects dropdown - show for premium users. */}
           {hasPinnedProjectsHeader && (
             <>
+              {/* Where the Projects header sits in the flow, which the
+                  header itself stops reporting once it is pinned. */}
+              <div ref={projectsStartRef} />
               <div
+                ref={projectsHeaderRef}
                 className="sticky top-0 z-30 flex-none bg-surface-sidebar px-2"
                 style={{ paddingTop: `${CONSTANTS.SIDEBAR_SECTION_GAP_PX}px` }}
               >
@@ -1363,6 +1408,7 @@ export const ChatSidebar = memo(function ChatSidebar({
               <AnimatePresence initial={false}>
                 {isProjectsExpanded && (
                   <motion.div
+                    ref={projectsPanelRef}
                     initial={{ height: 0, opacity: 0 }}
                     animate={{ height: 'auto', opacity: 1 }}
                     exit={{ height: 0, opacity: 0 }}
@@ -1370,12 +1416,20 @@ export const ChatSidebar = memo(function ChatSidebar({
                       duration: CONSTANTS.SIDEBAR_SECTION_ANIMATION_S,
                       ease: 'easeInOut',
                     }}
+                    onAnimationComplete={() => revealGrownSection('projects')}
                     className={cn(
                       '-mt-3 flex-none overflow-hidden rounded-t-lg pt-3',
                       expandedPanelClass,
                     )}
                   >
-                    <div className="space-y-1 px-2 py-2">
+                    <div
+                      className="space-y-1 overflow-y-auto px-2 py-2"
+                      style={{
+                        maxHeight: isChatHistoryExpanded
+                          ? CONSTANTS.SIDEBAR_SECTION_BESIDE_CHATS_MAX_HEIGHT
+                          : undefined,
+                      }}
+                    >
                       {/* Cloud sync disabled message */}
                       {!cloudSyncEnabled ? (
                         <div className="px-3 py-2">
@@ -1631,13 +1685,21 @@ export const ChatSidebar = memo(function ChatSidebar({
               in the scroll container; the header pins below the Projects
               header while the chat list scrolls. */}
           <div
+            ref={chatsSectionRef}
             className={cn(
               'relative isolate z-10 flex flex-col',
               // When expanded the section takes the rest of the sidebar and
               // the list scrolls inside it, so the header, tabs, and note
               // never move. Collapsed, it just takes its natural height.
-              isChatHistoryExpanded ? 'min-h-0 flex-1' : 'flex-none',
+              isChatHistoryExpanded ? 'flex-1' : 'flex-none',
             )}
+            style={{
+              // What sits above cannot squeeze the open chat list shut; past
+              // this height the sidebar scrolls instead.
+              minHeight: isChatHistoryExpanded
+                ? CONSTANTS.SIDEBAR_CHATS_SECTION_MIN_HEIGHT_PX
+                : undefined,
+            }}
           >
             <div
               className="relative z-30 flex-none px-2"
@@ -2054,6 +2116,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                     duration: CONSTANTS.SIDEBAR_SECTION_ANIMATION_S,
                     ease: 'easeInOut',
                   }}
+                  onAnimationComplete={() => revealGrownSection('chats')}
                   className={cn(
                     'relative isolate z-0 flex min-h-0 flex-1 flex-col overflow-hidden',
                     expandedPanelClass,
