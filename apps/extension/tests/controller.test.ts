@@ -263,6 +263,11 @@ function failingRuns(
 }
 const MODEL_UNAVAILABLE = { code: 'MODEL_UNAVAILABLE', action: 'retry' }
 const BROWSER_TIMEOUT = { code: 'BROWSER_TIMEOUT', action: 'stop' }
+const HOURLY_QUOTA = {
+  code: 'QUOTA_EXHAUSTED',
+  action: 'wait',
+  kind: 'hourly',
+}
 // How long a task waits to take itself up again from a failure the chat
 // service says may not happen again.
 const RESUME_DELAY_MS = 2_000
@@ -1285,11 +1290,7 @@ test.each([
 test('a task the hourly limit stops is offered API credits, and goes on once the user accepts them', async () => {
   const { controller, until } = setup()
   const resetsAt = Date.now() + 30 * 60_000
-  const turns = failingRuns({
-    code: 'QUOTA_EXHAUSTED',
-    action: 'wait',
-    kind: 'hourly',
-  })
+  const turns = failingRuns(HOURLY_QUOTA)
   await controller.initialize()
   await controller.command(send)
   await until((view) => view.task?.phase === 'interrupted')
@@ -1316,8 +1317,7 @@ test('a task the hourly limit stops is offered API credits, and goes on once the
 
 test('a task the hourly limit stopped is still known as such once another stops, and once the worker starts again', async () => {
   const { controller, until, store } = setup()
-  const hourly = { code: 'QUOTA_EXHAUSTED', action: 'wait', kind: 'hourly' }
-  failingRuns(hourly, hourly)
+  failingRuns(HOURLY_QUOTA, HOURLY_QUOTA)
   await controller.initialize()
   await controller.command(send)
   const first = await until((view) => view.task?.phase === 'interrupted')
