@@ -713,10 +713,10 @@ export class TaskController {
                 instance: event.instance,
                 browser: access,
               }
-            if (event.type === 'BROWSER_TOOL_REQUEST') {
-              await this.browserAction(task, event, driver, going, cut)
-              acted = true
-            }
+            if (event.type === 'BROWSER_TOOL_REQUEST')
+              acted =
+                (await this.browserAction(task, event, driver, going, cut)) ||
+                acted
             ending = this.apply(task, frame) ?? ending
             if (task.receipt && frame.id !== undefined)
               task.receipt.cursor = frame.id
@@ -788,13 +788,15 @@ export class TaskController {
     return undefined
   }
 
+  // Answers a browser action the model asks for. Returns whether the browser
+  // carried it out.
   private async browserAction(
     task: Task,
     request: BrowserToolRequest,
     driver: BrowserExecutor,
     signal: AbortSignal,
     cut: AbortController,
-  ) {
+  ): Promise<boolean> {
     const expires = Date.parse(request.expiresAt)
     const remaining = Math.min(expires - Date.now(), MAX_ACTION_WAIT_MS)
     const expired = new BrowserError(
@@ -817,7 +819,7 @@ export class TaskController {
       remaining,
     )
     try {
-      await this.executeBrowserAction(task, request, driver, signal)
+      return await this.executeBrowserAction(task, request, driver, signal)
     } finally {
       clearTimeout(timer)
     }
@@ -828,7 +830,7 @@ export class TaskController {
     request: BrowserToolRequest,
     driver: BrowserExecutor,
     signal: AbortSignal,
-  ) {
+  ): Promise<boolean> {
     const receipt = task.receipt
     const access = receipt?.browser
     if (!receipt || !access || request.executorId !== access.executorId)
@@ -850,6 +852,7 @@ export class TaskController {
       (await this.reviewRequired())
         ? await this.reviewed(task, request, driver, signal)
         : undefined
+    let acted = false
     const result = await this.store
       .executeOnce(
         this.owner,
@@ -861,7 +864,9 @@ export class TaskController {
           if (!allowed) return { text: JSON.stringify(BROWSER_REFUSED) }
           if (unseen) return unseen
           try {
-            return await driver.execute(request.operation)
+            const carried = await driver.execute(request.operation)
+            acted = true
+            return carried
           } catch (cause) {
             signal.throwIfAborted()
             // The model is told of every failure, and acts on it. One the
@@ -898,6 +903,7 @@ export class TaskController {
       },
       signal,
     )
+    return acted
   }
 
   // Has the user review an action that changes a page before it runs. One

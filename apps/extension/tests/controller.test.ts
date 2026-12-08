@@ -231,7 +231,7 @@ function failed(
   }
 }
 // Scripts a run the chat service fails for each of the failures given, each
-// after the browser acted for it where its failure says so, and then one
+// after asking the browser to act where its failure says so, and then one
 // that completes. Holds the turns the runs began with.
 function failingRuns(
   ...failures: {
@@ -242,7 +242,10 @@ function failingRuns(
   }[]
 ) {
   const turns: Turn[] = []
-  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+  client.events.mockImplementation(async function* (path: string, turn: Turn) {
+    // A run that failed is gone: the task goes on in a turn of its own.
+    if (path !== '/v1/threads/turn')
+      throw new Error(`Unexpected events route: ${path}`)
     turns.push(turn)
     yield started(turn)
     const failure = failures[turns.length - 1]
@@ -1299,6 +1302,23 @@ test('a task that gets somewhere each time is taken up again for as long as it d
   expect(turns).toHaveLength(5)
   expect(actions()).toBe(4)
   expect(final.task?.error).toBeUndefined()
+})
+
+test('a task the browser does nothing for is left to the user, though the model keeps asking it to act', async () => {
+  const { controller, until, browser } = setup()
+  browser.execute = async () => {
+    throw new BrowserError(
+      'TAB_UNAVAILABLE',
+      'This tab is no longer available.',
+    )
+  }
+  const asked = { ...BROWSER_TIMEOUT, acts: true }
+  const turns = failingRuns(asked, asked, asked, asked)
+  await controller.initialize()
+  await controller.command(send)
+  const final = await until((view) => view.task?.phase === 'interrupted')
+  expect(turns).toHaveLength(3)
+  expect(final.task?.error).toBe('The chat service says BROWSER_TIMEOUT')
 })
 
 test('stopping a task that waits to take itself up again leaves it stopped', async () => {
