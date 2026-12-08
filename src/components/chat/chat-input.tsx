@@ -92,7 +92,7 @@ type ChatInputProps = {
 const QUOTE_PREVIEW_MAX_LENGTH = 240
 
 const isDocumentSubmittable = (doc: ProcessedDocument) =>
-  !doc.isUploading && !doc.isGeneratingDescription && !doc.isUnsupported
+  !doc.isUploading && !doc.isUnsupported
 
 export const ChatInput = memo(function ChatInput({
   chatId,
@@ -257,7 +257,7 @@ export const ChatInput = memo(function ChatInput({
   const uploadStatusRef = useRef<HTMLSpanElement>(null)
   const wasProcessingAttachmentsRef = useRef(false)
   const processingAttachmentCount = (processedDocuments ?? []).filter(
-    (doc) => doc.isUploading || doc.isGeneratingDescription,
+    (doc) => doc.isUploading,
   ).length
   const unsupportedAttachmentNames = (processedDocuments ?? [])
     .filter((doc) => doc.isUnsupported)
@@ -591,9 +591,7 @@ export const ChatInput = memo(function ChatInput({
                           : null
                       }
                       textContent={doc.attachment?.textContent ?? doc.content}
-                      isBusy={Boolean(
-                        doc.isUploading || doc.isGeneratingDescription,
-                      )}
+                      isBusy={Boolean(doc.isUploading)}
                     />
                     <div className="flex min-w-0 flex-col">
                       <span
@@ -613,11 +611,9 @@ export const ChatInput = memo(function ChatInput({
                       ) : (
                         !doc.isUploading && (
                           <span className="text-xs text-content-muted">
-                            {doc.isGeneratingDescription
-                              ? 'Generating text description...'
-                              : doc.attachment?.type === 'image'
-                                ? 'Image'
-                                : 'Document'}
+                            {doc.attachment?.type === 'image'
+                              ? 'Image'
+                              : 'Document'}
                           </span>
                         )
                       )}
