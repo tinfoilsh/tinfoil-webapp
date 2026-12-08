@@ -61,6 +61,12 @@ export const CONSTANTS = {
   // once the scroll height has settled, instead of flickering as it
   // changes mid-animation.
   SIDEBAR_SECTION_SCROLLBAR_HIDE_MS: 300,
+  // While Chats is open, an open Favorites or Projects list scrolls within
+  // this height, so the chat list keeps the rest of the sidebar.
+  SIDEBAR_SECTION_BESIDE_CHATS_MAX_HEIGHT: '25dvh',
+  // The least height an open Chats section keeps: its header, notes, and a
+  // few chats. Past it the whole sidebar scrolls instead.
+  SIDEBAR_CHATS_SECTION_MIN_HEIGHT_PX: 280,
   SETTINGS_SIDEBAR_WIDTH_PX: 345,
   VERIFIER_SIDEBAR_WIDTH_PX: 345,
   // The verification panel retries a failed verification, each wait longer

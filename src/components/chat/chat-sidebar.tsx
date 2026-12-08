@@ -1209,40 +1209,49 @@ export const ChatSidebar = memo(function ChatSidebar({
                       expandedPanelClass,
                     )}
                   >
-                    {favoriteChats.length > 0 ? (
-                      <ChatList
-                        chats={favoriteChats}
-                        currentChatId={currentChatId}
-                        isDarkMode={isDarkMode}
-                        pixelateSidebarChatTitles={pixelateSidebarChatTitles}
-                        getChatHref={(chat) =>
-                          getChatPath(chat.id, {
-                            isLocalOnly: chat.isLocalOnly,
-                            projectId: chat.projectId,
-                          })
-                        }
-                        onSelectChat={(chatId) => {
-                          const favorite = favoriteChats.find(
-                            (chat) => chat.id === chatId,
-                          )
-                          if (favorite) void onOpenFavorite?.(favorite)
-                        }}
-                        onUpdateTitle={updateChatTitle}
-                        onDeleteChat={deleteChat}
-                        isDraggable={Boolean(onRemoveFavorite)}
-                        onDragStart={(chatId) =>
-                          setDraggingChat(chatId, null, 'favorites')
-                        }
-                        onDragEnd={clearDragState}
-                        pinnedChatIds={pinnedChatIds}
-                        showPinnedIndicators={false}
-                        onTogglePin={onToggleFavorite}
-                      />
-                    ) : (
-                      <p className="px-4 pb-3 font-aeonik-fono text-xs text-content-muted">
-                        Pin chats for quick access.
-                      </p>
-                    )}
+                    <div
+                      className="overflow-y-auto"
+                      style={{
+                        maxHeight: isChatHistoryExpanded
+                          ? CONSTANTS.SIDEBAR_SECTION_BESIDE_CHATS_MAX_HEIGHT
+                          : undefined,
+                      }}
+                    >
+                      {favoriteChats.length > 0 ? (
+                        <ChatList
+                          chats={favoriteChats}
+                          currentChatId={currentChatId}
+                          isDarkMode={isDarkMode}
+                          pixelateSidebarChatTitles={pixelateSidebarChatTitles}
+                          getChatHref={(chat) =>
+                            getChatPath(chat.id, {
+                              isLocalOnly: chat.isLocalOnly,
+                              projectId: chat.projectId,
+                            })
+                          }
+                          onSelectChat={(chatId) => {
+                            const favorite = favoriteChats.find(
+                              (chat) => chat.id === chatId,
+                            )
+                            if (favorite) void onOpenFavorite?.(favorite)
+                          }}
+                          onUpdateTitle={updateChatTitle}
+                          onDeleteChat={deleteChat}
+                          isDraggable={Boolean(onRemoveFavorite)}
+                          onDragStart={(chatId) =>
+                            setDraggingChat(chatId, null, 'favorites')
+                          }
+                          onDragEnd={clearDragState}
+                          pinnedChatIds={pinnedChatIds}
+                          showPinnedIndicators={false}
+                          onTogglePin={onToggleFavorite}
+                        />
+                      ) : (
+                        <p className="px-4 pb-3 font-aeonik-fono text-xs text-content-muted">
+                          Pin chats for quick access.
+                        </p>
+                      )}
+                    </div>
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -1375,7 +1384,14 @@ export const ChatSidebar = memo(function ChatSidebar({
                       expandedPanelClass,
                     )}
                   >
-                    <div className="space-y-1 px-2 py-2">
+                    <div
+                      className="space-y-1 overflow-y-auto px-2 py-2"
+                      style={{
+                        maxHeight: isChatHistoryExpanded
+                          ? CONSTANTS.SIDEBAR_SECTION_BESIDE_CHATS_MAX_HEIGHT
+                          : undefined,
+                      }}
+                    >
                       {/* Cloud sync disabled message */}
                       {!cloudSyncEnabled ? (
                         <div className="px-3 py-2">
@@ -1636,8 +1652,15 @@ export const ChatSidebar = memo(function ChatSidebar({
               // When expanded the section takes the rest of the sidebar and
               // the list scrolls inside it, so the header, tabs, and note
               // never move. Collapsed, it just takes its natural height.
-              isChatHistoryExpanded ? 'min-h-0 flex-1' : 'flex-none',
+              isChatHistoryExpanded ? 'flex-1' : 'flex-none',
             )}
+            style={{
+              // What sits above cannot squeeze the open chat list shut; past
+              // this height the sidebar scrolls instead.
+              minHeight: isChatHistoryExpanded
+                ? CONSTANTS.SIDEBAR_CHATS_SECTION_MIN_HEIGHT_PX
+                : undefined,
+            }}
           >
             <div
               className="relative z-30 flex-none px-2"
