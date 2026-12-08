@@ -189,6 +189,15 @@ export const ERROR_CODES = {
   workspaceUnconfirmed: 'WORKSPACE_UNCONFIRMED',
 } as const satisfies Record<string, ErrorCode | ClientErrorCode>
 
+// The quotas a QUOTA_EXHAUSTED error names in its kind that this client acts
+// on.
+export const QUOTA_KINDS = {
+  hourly: 'hourly',
+  // The workspace owner's API credits, which paid for chat past the hourly
+  // limit, can no longer pay.
+  credits: 'credits',
+} as const
+
 // What this client does about an error it has no handling of its own for.
 export const ERROR_ACTIONS = {
   reauthenticate: 'reauthenticate',
