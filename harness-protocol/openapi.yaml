@@ -1959,11 +1959,7 @@ components:
             type: object
             required: [kind, label, tooltip]
             properties:
-              kind:
-                description: A client shows no badge of a kind it does not know.
-                anyOf:
-                  - {type: string, enum: [experimental, deprecated]}
-                  - {type: string}
+              kind: {$ref: "#/components/schemas/ModelBadgeKind"}
               label: {type: string}
               tooltip: {type: string}
         reasoning:
@@ -1976,6 +1972,12 @@ components:
         deprecated: {type: boolean}
         multimodal: {type: boolean, description: "The model reads images. Auto does: the router gives a turn that carries images to a model that reads them."}
         auto: {type: boolean, description: "The entry that has the router choose a model for each turn."}
+
+    ModelBadgeKind:
+      description: The kind of a model's badge. A client shows no badge of a kind it does not know.
+      anyOf:
+        - {type: string, enum: [experimental, deprecated]}
+        - {type: string}
 
     Preset:
       type: object
@@ -2006,7 +2008,8 @@ components:
       properties:
         accept: {type: array, items: {type: string}}
         maxBytes: {type: integer}
-        imageMaxSide: {type: integer}
+        imageMaxSide: {type: integer, description: "The longest side a client scales an image of the group down to before it uploads it, unless the group has imageMaxLongSide: then imageMaxSide bounds the image's shorter side, and imageMaxLongSide its longer."}
+        imageMaxLongSide: {type: integer, description: "With imageMaxSide, how far a client scales an image of the group down before it uploads it: by min(1, imageMaxSide / its shorter side, imageMaxLongSide / its longer side), keeping its proportions, each side rounded down and at least 1. An image that scale leaves as it is uploads as it is. The harness makes the copy models read of what is uploaded, which keeps a long screenshot's width so its text stays legible."}
 
     RateLimit:
       description: A free key's daily request quota, or a subscriber's hourly token budgets.
@@ -2014,15 +2017,21 @@ components:
       required: [kind]
       properties:
         kind:
-          description: A client shows no quota of a kind it does not know.
+          description: Null for a quota of no kind the harness names.
           anyOf:
-            - {type: [string, "null"], enum: [free_daily, hourly, null]}
-            - {type: string}
+            - {$ref: "#/components/schemas/RateLimitKind"}
+            - {type: "null"}
         maxRequests: {type: integer}
         remaining: {type: integer}
         resetsAt: {$ref: "#/components/schemas/Timestamp"}
         inputTokens: {$ref: "#/components/schemas/TokenBudget"}
         outputTokens: {$ref: "#/components/schemas/TokenBudget"}
+
+    RateLimitKind:
+      description: The kind of a quota. A client shows no quota of a kind it does not know.
+      anyOf:
+        - {type: string, enum: [free_daily, hourly]}
+        - {type: string}
 
     TokenBudget:
       type: object
@@ -2822,11 +2831,7 @@ components:
       properties:
         query: {type: string}
         url: {type: string}
-        status:
-          description: A client shows a status it does not know as completed.
-          anyOf:
-            - {type: string, enum: [running, completed, failed]}
-            - {type: string}
+        status: {$ref: "#/components/schemas/ToolStatus"}
         sources:
           type: array
           items:
@@ -2836,6 +2841,12 @@ components:
               url: {type: string}
               title: {type: string}
               snippet: {type: string}
+
+    ToolStatus:
+      description: Where a web search or page fetch stands. A client shows a status it does not know as completed.
+      anyOf:
+        - {type: string, enum: [running, completed, failed]}
+        - {type: string}
 
     Annotation:
       description: A reply's citation of a page.
@@ -3347,15 +3358,17 @@ components:
       type: object
       required: [status, migrated, remaining, blocked, partial]
       properties:
-        status:
-          description: A client treats a status it does not know as running.
-          anyOf:
-            - {type: string, enum: [running, complete, failed]}
-            - {type: string}
+        status: {$ref: "#/components/schemas/ResealStatus"}
         migrated: {type: integer}
         remaining: {type: integer}
         blocked: {type: integer}
         partial: {type: boolean, description: "The reseal's time or the account's credential ran out before every row was tried; a later call continues it."}
+
+    ResealStatus:
+      description: Where a reseal stands. A client treats a status it does not know as running.
+      anyOf:
+        - {type: string, enum: [running, complete, failed]}
+        - {type: string}
 
     # --- Archives -------------------------------------------------------------
 
