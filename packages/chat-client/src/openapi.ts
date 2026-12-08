@@ -1189,7 +1189,7 @@ export interface components {
       /** @description A description for logs and developers, in English. Clients choose what to show from the code and action. */
       message: string
       action: components['schemas']['ErrorAction']
-      /** @description For QUOTA_EXHAUSTED, the kind of quota: free_daily or hourly. */
+      /** @description For QUOTA_EXHAUSTED, the kind of quota: free_daily, hourly, or credits for a chat paid with API credits that can no longer pay. */
       kind?: string
       /** @description Seconds to wait before retrying. */
       retryAfter?: number

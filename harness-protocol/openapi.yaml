@@ -1651,7 +1651,7 @@ components:
       type: apiKey
       in: header
       name: X-Tinfoil-Inference-Key
-      description: The chat access the client minted from the control plane, which the harness checks against the identity before it reads the body. In an organization's workspace every request carries it, as workspace describes. A run started with a subscriber's chat token outlasts it, as does a reply read aloud. The harness has the control plane renew the token for as long as the run or the reading lasts, so a client mints chat access for the requests it sends and never for a run or a reading in progress.
+      description: The chat access the client minted from the control plane, which the harness checks against the identity before it reads the body. In an organization's workspace every request carries it, as workspace describes. A run started with a subscriber's chat token outlasts it, as does a reply read aloud. The harness has the control plane renew the token for as long as the run or the reading lasts, so a client mints chat access for the requests it sends and never for a run or a reading in progress. A chat token the control plane issued past the hourly cap, paid with the workspace's API credits, is renewed as one while they can pay. Its web searches are billed as an API key's are, and a run or a reading it carries ends with QUOTA_EXHAUSTED of kind credits, action stop, once they cannot.
     workspace:
       type: apiKey
       in: header
@@ -1811,7 +1811,7 @@ components:
         code: {$ref: "#/components/schemas/ErrorCode"}
         message: {type: string, description: "A description for logs and developers, in English. Clients choose what to show from the code and action."}
         action: {$ref: "#/components/schemas/ErrorAction"}
-        kind: {type: string, description: "For QUOTA_EXHAUSTED, the kind of quota: free_daily or hourly."}
+        kind: {type: string, description: "For QUOTA_EXHAUSTED, the kind of quota: free_daily, hourly, or credits for a chat paid with API credits that can no longer pay."}
         retryAfter: {type: integer, description: "Seconds to wait before retrying."}
         resetsAt: {$ref: "#/components/schemas/Timestamp"}
         status: {type: integer, description: "The status a downstream service answered with."}

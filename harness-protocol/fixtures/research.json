@@ -48,9 +48,9 @@
             "webSearchEnabled": false,
             "pinned": false,
             "contextUsage": {
-              "usedTokens": 841,
+              "usedTokens": 903,
               "limitTokens": 6553,
-              "percentage": 12.833816572562185
+              "percentage": 13.779948115367008
             },
             "activeRun": {
               "runId": "00000000000000000000000000000002",
@@ -308,9 +308,9 @@
             "webSearchEnabled": false,
             "pinned": false,
             "contextUsage": {
-              "usedTokens": 841,
+              "usedTokens": 903,
               "limitTokens": 6553,
-              "percentage": 12.833816572562185
+              "percentage": 13.779948115367008
             },
             "activeRun": null,
             "messageCount": 2
