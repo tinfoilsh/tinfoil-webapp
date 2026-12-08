@@ -91,10 +91,17 @@ export async function prepareUpload(
     const image = new Image()
     image.src = source
     await image.decode()
-    const scale = Math.min(
-      1,
-      group.imageMaxSide / Math.max(image.naturalWidth, image.naturalHeight),
-    )
+    const shorter = Math.min(image.naturalWidth, image.naturalHeight)
+    const longer = Math.max(image.naturalWidth, image.naturalHeight)
+    // A group that bounds the longer side apart bounds only the shorter by
+    // imageMaxSide, so a long screenshot keeps the width its text needs.
+    const scale = group.imageMaxLongSide
+      ? Math.min(
+          1,
+          group.imageMaxSide / shorter,
+          group.imageMaxLongSide / longer,
+        )
+      : Math.min(1, group.imageMaxSide / longer)
     if (scale === 1) {
       return file
     }
