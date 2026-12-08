@@ -523,6 +523,14 @@ export function ChatPanel({
               }
             />
           )}
+          {!problem && task?.notice && (
+            <p
+              role="status"
+              className="mb-2 px-3 text-sm text-content-secondary"
+            >
+              {task.notice}
+            </p>
+          )}
           {view.askingConsent && (
             <ConsentCard
               onAnswer={(allow) => void command({ kind: 'consent', allow })}

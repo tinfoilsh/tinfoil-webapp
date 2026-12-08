@@ -7,7 +7,7 @@ import type {
   StoredThread,
 } from '@tinfoil/chat-client/types'
 import { openDB, unwrap, type DBSchema, type IDBPDatabase } from 'idb'
-import { BrowserError } from './browser/errors'
+import { outcomeUnknown } from './browser/errors'
 
 const DATABASE_NAME = 'tinfoil-browser'
 const DATABASE_VERSION = 5
@@ -269,10 +269,7 @@ export class TaskStore {
       await tx.done
       if (previous.status === 'finished' && previous.result)
         return previous.result
-      throw new BrowserError(
-        'OUTCOME_UNKNOWN',
-        'An interrupted action may have completed. Inspect the page, then send a new instruction; it will not be repeated automatically.',
-      )
+      throw outcomeUnknown()
     }
     const record: ActionRecord = {
       owner,

@@ -1,7 +1,11 @@
 import { HarnessClient } from '@tinfoil/chat-client/client'
 import { withHeldImages } from '@tinfoil/chat-client/held-images'
 import { logError } from '@tinfoil/chat-client/logging'
-import { ROUTES } from '@tinfoil/chat-client/protocol'
+import {
+  ERROR_ACTIONS,
+  ERROR_CODES,
+  ROUTES,
+} from '@tinfoil/chat-client/protocol'
 import {
   initialChat,
   isTerminal,
@@ -14,6 +18,7 @@ import type {
   BrowserToolRequest,
   Frame,
   Session,
+  TerminalEvent,
   Turn,
 } from '@tinfoil/chat-client/types'
 import {
@@ -24,6 +29,7 @@ import { BrowserDriver } from './browser/driver'
 import {
   BrowserError,
   browserFailure,
+  FRAME_UNAVAILABLE,
   OUTCOME_UNKNOWN,
   outcomeUnknown,
 } from './browser/errors'
@@ -54,6 +60,29 @@ const SETTLED_PHASES: ReadonlySet<string> = new Set<TaskPhase>([
 ])
 const RESUME_PROMPT =
   'Continue my previous task. First observe the current browser state. Reconcile any action that may already have completed before taking another action.'
+const MS_PER_SECOND = 1000
+// An action the chat service stopped waiting for before it was carried out.
+const ACTION_EXPIRED = 'ACTION_EXPIRED'
+// What cuts a task short through nothing the user did or has to see to. The
+// task takes itself up again from these.
+const RESUMABLE_INTERRUPTIONS: ReadonlySet<string> = new Set([
+  ACTION_EXPIRED,
+  FRAME_UNAVAILABLE,
+])
+// How many times in a row a task takes itself up again without the browser
+// having acted for it in between.
+const MAX_FRUITLESS_RESUMES = 2
+// How long a task waits to take itself up again after the chat service
+// failed its run, and the longest the service may ask it to wait: past that,
+// it is the user's to resume.
+const RESUME_DELAY_MS = 2_000
+const MAX_RESUME_DELAY_MS = 60_000
+const STOPPED = 'Task stopped. Check the page before continuing.'
+const CUT_OFF =
+  'This task was interrupted. Resume to reconnect, or send a new instruction after checking the page.'
+// What a task says of a setback it is getting over by itself.
+const RECONNECTING = 'Connection interrupted. Reconnecting…'
+const RESUMING = 'The task was interrupted. Picking it back up…'
 
 const NO_LONGER_QUEUED = 'That message is no longer waiting to be sent.'
 
@@ -65,7 +94,7 @@ type Send = Omit<Extract<Command, { kind: 'send' }>, 'attachments'> & {
 type BrowserExecutor = Pick<BrowserDriver, 'execute' | 'describe' | 'dispose'>
 type CreateBrowser = (
   signal: AbortSignal,
-  interrupted: (message: string) => void,
+  interrupted: (cause: BrowserError) => void,
 ) => BrowserExecutor
 
 // The user's settings, read as a task needs them.
@@ -109,6 +138,8 @@ export class TaskController {
   private consent?: { resolve: (allow: boolean) => void; answered?: boolean }
   private disposed = false
   private reconnecting = false
+  // The task is being taken up again where it was cut short.
+  private resuming = false
   private generation = 0
   private transitions: Promise<void> = Promise.resolve()
   private readonly summaries = new Map<string, View['tasks'][number]>()
@@ -138,6 +169,9 @@ export class TaskController {
 
   private async load(shown?: string) {
     const tasks = await this.store.list(this.owner)
+    // The chat the panel was showing had its task under way when the worker
+    // before this one stopped.
+    let cutOff = false
     for (const summary of tasks) {
       this.summaries.set(summary.id, {
         id: summary.id,
@@ -148,12 +182,19 @@ export class TaskController {
         const task = await this.store.get(this.owner, summary.id)
         if (!task) continue
         task.phase = 'interrupted'
-        task.error =
-          'This task was interrupted. Resume to reconnect, or send a new instruction after checking the page.'
+        task.error = CUT_OFF
         await this.store.put(task)
+        cutOff ||= task.id === shown
       }
     }
     this.task = shown ? await this.store.get(this.owner, shown) : undefined
+    // The panel is still open on the task, so the task goes on in it.
+    const left = cutOff ? this.task : undefined
+    if (left) {
+      left.phase = 'running'
+      left.error = undefined
+      this.resuming = true
+    }
     await this.emit()
     try {
       this.session = await this.client.post<Session>(ROUTES.session, {})
@@ -163,6 +204,22 @@ export class TaskController {
     } catch (cause) {
       this.session = undefined
       this.error = errorText(cause)
+    }
+    if (left) {
+      const resumed =
+        !!this.session &&
+        (await this.handle({ kind: 'resume' }, this.generation).then(
+          () => true,
+          (cause) => {
+            this.error = errorText(cause)
+            return false
+          },
+        ))
+      if (!resumed) {
+        this.resuming = false
+        left.phase = 'interrupted'
+        left.error = CUT_OFF
+      }
     }
     await this.emit()
   }
@@ -200,11 +257,12 @@ export class TaskController {
         captures: task.captures ?? [],
         queue: task.queue ?? [],
         resumes: task.resumes ?? [],
-        error:
-          task.error ||
-          (this.reconnecting
-            ? 'Connection interrupted. Reconnecting to the same run…'
-            : undefined),
+        error: task.error,
+        notice: this.reconnecting
+          ? RECONNECTING
+          : this.resuming
+            ? RESUMING
+            : undefined,
       },
       pending: this.review && {
         ...this.review.request,
@@ -289,13 +347,7 @@ export class TaskController {
         if (this.task.receipt) this.launch(this.task)
         else
           await this.begin(
-            {
-              kind: 'send',
-              content: `${RESUME_PROMPT}\n\nOriginal request: ${this.task.lastPrompt}`,
-              model: this.task.model,
-              effort: this.task.effort,
-              autoIntelligence: this.task.autoIntelligence,
-            },
+            resumption(this.task),
             generation,
             this.task.lastPrompt,
             { resumes: true },
@@ -434,16 +486,37 @@ export class TaskController {
     input: Send,
     generation: number,
     lastPrompt: string,
-    { queued, resumes = false }: { queued?: string; resumes?: boolean } = {},
+    options: { queued?: string; resumes?: boolean } = {},
   ) {
-    this.checkGeneration(generation)
+    const { task, turn } = await this.compose(
+      this.task,
+      input,
+      () => this.checkGeneration(generation),
+      lastPrompt,
+      options,
+    )
+    this.task = task
+    this.launch(task, turn)
+  }
+
+  // Makes a message the next turn of a chat, or the first of a new one, and
+  // shows it in the chat. The check stops the making once the task has been
+  // stopped.
+  private async compose(
+    chat: Task | undefined,
+    input: Send,
+    check: () => void,
+    lastPrompt: string,
+    { queued, resumes = false }: { queued?: string; resumes?: boolean } = {},
+  ): Promise<{ task: Task; turn: Turn }> {
+    check()
     if (!this.session || !this.verified) {
       this.session = await this.client.post<Session>(ROUTES.session, {})
       if (this.session.user.id !== this.owner || this.session.user.anonymous)
         throw new Error('Sign in again to continue.')
       await this.verify()
     }
-    this.checkGeneration(generation)
+    check()
     this.error = undefined
     if (!this.session.features.browserTools)
       throw new Error(
@@ -452,7 +525,7 @@ export class TaskController {
     const autoIntelligence = this.autoLevel(input)
     const sent = input.attachments ?? []
     const task =
-      this.task ??
+      chat ??
       ({
         id: `${Date.now()}_${crypto.randomUUID()}`,
         owner: this.owner,
@@ -466,7 +539,7 @@ export class TaskController {
       } satisfies Task)
     const held = await this.store.images(this.owner, task.id)
     const language = await this.settings.replyLanguage()
-    this.checkGeneration(generation)
+    check()
     task.lastPrompt = lastPrompt
     task.model = input.model
     task.effort = input.effort
@@ -527,8 +600,7 @@ export class TaskController {
     if (queued) task.queue = task.queue?.filter(({ id }) => id !== queued)
     // The chat service keeps the message under the turn's id.
     if (resumes) task.resumes = [...(task.resumes ?? []), turn.clientRequestId]
-    this.task = task
-    this.launch(task, turn)
+    return { task, turn }
   }
 
   private launch(task: Task, turn?: Turn) {
@@ -557,26 +629,69 @@ export class TaskController {
     )
   }
 
+  // Runs a task's turn to its end. A task cut short by nothing the user did
+  // or has to see to is taken up again where it was, until that has been
+  // done twice in a row without the browser acting for it in between.
   private async run(task: Task, signal: AbortSignal, turn?: Turn) {
-    const driver = this.createBrowser(signal, (message) => {
-      if (signal.aborted) return
-      task.error = message
-      this.active?.abort.abort()
-    })
+    let next = turn
+    let after: number | undefined
+    for (let fruitless = 0; ; fruitless++) {
+      const setback = await this.attempt(task, signal, next, after)
+      if (!setback) return
+      if (setback.acted) fruitless = 0
+      if (fruitless >= MAX_FRUITLESS_RESUMES) return
+      next = undefined
+      after = setback.after
+      task.phase = 'running'
+      task.error = undefined
+      this.resuming = true
+    }
+  }
+
+  // One go at a task's turn: from the turn itself, from the run it started,
+  // or, after a setback, from the message that takes the task up again once
+  // the wait the setback asks for is over. Where the go is cut short by
+  // something the task can take itself up again from, says how soon it can,
+  // and whether the browser acted for it meanwhile.
+  private async attempt(
+    task: Task,
+    signal: AbortSignal,
+    turn: Turn | undefined,
+    resumeAfter: number | undefined,
+  ): Promise<{ after: number; acted: boolean } | undefined> {
+    // What cuts the go short without the user having stopped the task.
+    const cut = new AbortController()
+    const going = AbortSignal.any([signal, cut.signal])
+    const driver = this.createBrowser(going, (cause) => cut.abort(cause))
+    let acted = false
+    let ending: TerminalEvent | undefined
+    let failure: unknown
     try {
+      if (resumeAfter !== undefined) {
+        await this.save(task)
+        await wait(resumeAfter, going)
+        if (!task.receipt)
+          ({ turn } = await this.compose(
+            task,
+            resumption(task),
+            () => going.throwIfAborted(),
+            task.lastPrompt,
+            { resumes: true },
+          ))
+      }
       // The chat keeps the images a turn sends, which the chat service
       // leaves out of the chat it returns, to send them with each turn after.
       await this.store.putImages(this.owner, task.id, turn?.attachments ?? [])
       await this.save(task)
-      signal.throwIfAborted()
+      going.throwIfAborted()
       const access = turn?.browser ?? task.receipt?.browser
       if (task.receipt) this.client.locate(task.id, task.receipt.instance)
       let next = turn
-      for (let attempt = 0; ; attempt++) {
+      for (let lost = 0; ;) {
         try {
           const receipt = task.receipt
           const stream = next
-            ? this.client.events(ROUTES.turn, next, signal)
+            ? this.client.events(ROUTES.turn, next, going)
             : this.client.events(
                 ROUTES.follow,
                 {
@@ -584,11 +699,13 @@ export class TaskController {
                   runId: receipt!.runId,
                   lastEventId: receipt!.cursor,
                 },
-                signal,
+                going,
               )
           for await (const frame of stream) {
-            signal.throwIfAborted()
+            going.throwIfAborted()
             this.reconnecting = false
+            this.resuming = false
+            lost = 0
             const event = frame.event
             if (event.type === 'RUN_STARTED')
               task.receipt = {
@@ -597,47 +714,62 @@ export class TaskController {
                 browser: access,
               }
             if (event.type === 'BROWSER_TOOL_REQUEST')
-              await this.browserAction(task, event, driver, signal)
-            this.apply(task, frame)
+              acted =
+                (await this.browserAction(task, event, driver, going, cut)) ||
+                acted
+            ending = this.apply(task, frame) ?? ending
             if (task.receipt && frame.id !== undefined)
               task.receipt.cursor = frame.id
-            await this.save(task)
+            // How a run ended shows once it is known whether the task goes
+            // on by itself.
+            if (!ending) await this.save(task)
           }
           await this.store.clearActions(this.owner, task.id)
           break
         } catch (cause) {
-          signal.throwIfAborted()
+          going.throwIfAborted()
           if (
             cause instanceof BrowserError ||
-            (cause instanceof HarnessError && cause.detail.action !== 'retry')
+            (cause instanceof HarnessError &&
+              cause.detail.action !== ERROR_ACTIONS.retry)
           )
             throw cause
-          if (attempt >= RECONNECT_DELAYS_MS.length) throw cause
+          if (lost >= RECONNECT_DELAYS_MS.length) throw cause
           this.reconnecting = true
           await this.save(task)
-          await wait(RECONNECT_DELAYS_MS[attempt], signal)
+          await wait(RECONNECT_DELAYS_MS[lost++], going)
           if (task.receipt) next = undefined
         }
       }
     } catch (cause) {
+      failure = going.aborted ? going.reason : cause
       this.reconnecting = false
       task.phase = 'interrupted'
-      task.error =
-        task.error ||
-        (signal.aborted
-          ? signal.reason instanceof BrowserError
-            ? signal.reason.message
-            : 'Task stopped. Check the page before continuing.'
-          : errorText(cause))
+      task.error ||=
+        failure instanceof BrowserError
+          ? failure.message
+          : going.aborted
+            ? STOPPED
+            : errorText(cause)
       await driver.dispose()
-      if (task.receipt) await this.cancelAndCollect(task)
+      if (task.receipt) {
+        ending = (await this.cancelAndCollect(task)) ?? ending
+        // What stopped the task here tells the user more than how the chat
+        // service then ended the run.
+        if (failure instanceof BrowserError) task.error = failure.message
+      }
     } finally {
+      this.resuming = false
       await driver.dispose()
       if (!task.receipt) await this.store.clearActions(this.owner, task.id)
     }
+    if (task.phase !== 'interrupted' || signal.aborted) return undefined
+    const after = resumableAfter(failure, ending)
+    return after === undefined ? undefined : { after, acted }
   }
 
-  private apply(task: Task, frame: Frame) {
+  // Applies a run's event to its task. Returns the event that ends the run.
+  private apply(task: Task, frame: Frame): TerminalEvent | undefined {
     task.state = reduceEvent(task.state, frame)
     const event = frame.event
     if (task.state.snapshot.thread?.title)
@@ -651,37 +783,43 @@ export class TaskController {
       if (event.type === 'RUN_ERROR') task.error = event.message
       else if (!event.metadata?.cancelled) task.error = undefined
       task.receipt = undefined
+      return event
     }
+    return undefined
   }
 
+  // Answers a browser action the model asks for. Returns whether the browser
+  // carried it out.
   private async browserAction(
     task: Task,
     request: BrowserToolRequest,
     driver: BrowserExecutor,
     signal: AbortSignal,
-  ) {
+    cut: AbortController,
+  ): Promise<boolean> {
     const expires = Date.parse(request.expiresAt)
     const remaining = Math.min(expires - Date.now(), MAX_ACTION_WAIT_MS)
     const expired = new BrowserError(
-      'ACTION_EXPIRED',
+      ACTION_EXPIRED,
       'This browser action expired. Check the page and send a new instruction.',
     )
     if (!Number.isFinite(remaining) || remaining <= 0) throw expired
-    const deadline = new AbortController()
-    const active = this.active
-    deadline.signal.addEventListener(
-      'abort',
-      () => active?.abort.abort(expired),
-      { once: true },
+    const timer = setTimeout(
+      () =>
+        cut.abort(
+          // An action that waited on the user until its time ran out is
+          // theirs to come back to.
+          this.review || this.consent
+            ? new BrowserError(
+                'ACTION_UNANSWERED',
+                'This action waited too long for your answer. Resume the task to be asked again.',
+              )
+            : expired,
+        ),
+      remaining,
     )
-    const timer = setTimeout(() => deadline.abort(expired), remaining)
     try {
-      await this.executeBrowserAction(
-        task,
-        request,
-        driver,
-        AbortSignal.any([signal, deadline.signal]),
-      )
+      return await this.executeBrowserAction(task, request, driver, signal)
     } finally {
       clearTimeout(timer)
     }
@@ -692,7 +830,7 @@ export class TaskController {
     request: BrowserToolRequest,
     driver: BrowserExecutor,
     signal: AbortSignal,
-  ) {
+  ): Promise<boolean> {
     const receipt = task.receipt
     const access = receipt?.browser
     if (!receipt || !access || request.executorId !== access.executorId)
@@ -707,54 +845,48 @@ export class TaskController {
       request.executionId,
     )
     const allowed = !!previous || (await this.browserAllowed(task, signal))
-    if (
+    const unseen =
       !previous &&
       allowed &&
       changesPage(request.operation) &&
       (await this.reviewRequired())
-    ) {
-      const preview = await driver.describe(request.operation)
-      signal.throwIfAborted()
-      const allow = await this.untilAnswered(
-        task,
-        signal,
-        (resolve) => {
-          this.review = { request, preview, resolve }
-        },
-        () => {
-          this.review = undefined
+        ? await this.reviewed(task, request, driver, signal)
+        : undefined
+    let acted = false
+    const result = await this.store
+      .executeOnce(
+        this.owner,
+        task.id,
+        receipt.runId,
+        request.executionId,
+        async (): Promise<BrowserResult> => {
+          signal.throwIfAborted()
+          if (!allowed) return { text: JSON.stringify(BROWSER_REFUSED) }
+          if (unseen) return unseen
+          try {
+            const carried = await driver.execute(request.operation)
+            acted = true
+            return carried
+          } catch (cause) {
+            signal.throwIfAborted()
+            // The model is told of every failure, and acts on it. One the
+            // browser does not name, of an action that changes a page, may
+            // have come after the action's input reached the page.
+            return failed(
+              changesPage(request.operation) && !(cause instanceof BrowserError)
+                ? outcomeUnknown(cause)
+                : cause,
+            )
+          }
         },
       )
-      if (!allow)
-        throw new BrowserError(
-          'USER_REFUSED',
-          'You declined the action. The task was stopped.',
-        )
-    }
-    const result = await this.store.executeOnce(
-      this.owner,
-      task.id,
-      receipt.runId,
-      request.executionId,
-      async (): Promise<BrowserResult> => {
-        signal.throwIfAborted()
-        if (!allowed) return { text: JSON.stringify(BROWSER_REFUSED) }
-        try {
-          return await driver.execute(request.operation)
-        } catch (cause) {
-          signal.throwIfAborted()
-          // The browser says when an action's input may have reached the
-          // page. Any other failure it names came before that, and the model
-          // can act on it.
-          if (
-            changesPage(request.operation) &&
-            (!(cause instanceof BrowserError) || cause.code === OUTCOME_UNKNOWN)
-          )
-            throw outcomeUnknown(cause)
-          return { text: JSON.stringify(browserFailure(cause)) }
-        }
-      },
-    )
+      .catch((cause) => {
+        // An action begun before the worker stopped is not carried out
+        // again, and the model is told that it may have been.
+        if (cause instanceof BrowserError && cause.code === OUTCOME_UNKNOWN)
+          return failed(cause)
+        throw cause
+      })
     signal.throwIfAborted()
     if (result.image) {
       await this.keepCapture(task, request.toolCallId, result.image)
@@ -771,6 +903,42 @@ export class TaskController {
       },
       signal,
     )
+    return acted
+  }
+
+  // Has the user review an action that changes a page before it runs. One
+  // that cannot be shown to them does not run: returns what the model is told
+  // of it instead.
+  private async reviewed(
+    task: Task,
+    request: BrowserToolRequest,
+    driver: BrowserExecutor,
+    signal: AbortSignal,
+  ): Promise<BrowserResult | undefined> {
+    let preview: string
+    try {
+      preview = await driver.describe(request.operation)
+    } catch (cause) {
+      signal.throwIfAborted()
+      return failed(cause)
+    }
+    signal.throwIfAborted()
+    const allow = await this.untilAnswered(
+      task,
+      signal,
+      (resolve) => {
+        this.review = { request, preview, resolve }
+      },
+      () => {
+        this.review = undefined
+      },
+    )
+    if (!allow)
+      throw new BrowserError(
+        'USER_REFUSED',
+        'You declined the action. The task was stopped.',
+      )
+    return undefined
   }
 
   // Keeps the picture an action took of the page with its chat, for the user
@@ -859,10 +1027,15 @@ export class TaskController {
     }
   }
 
-  private async cancelAndCollect(task: Task) {
+  // Cancels a task's run and applies what the run went on to send. Returns
+  // the event the run ended with.
+  private async cancelAndCollect(
+    task: Task,
+  ): Promise<TerminalEvent | undefined> {
     const receipt = task.receipt
-    if (!receipt) return
+    if (!receipt) return undefined
     const signal = AbortSignal.timeout(CANCEL_TIMEOUT_MS)
+    let ending: TerminalEvent | undefined
     try {
       try {
         await this.client.post(
@@ -883,13 +1056,14 @@ export class TaskController {
         },
         signal,
       ))
-        this.apply(task, frame)
+        ending = this.apply(task, frame) ?? ending
     } catch (cause) {
       if (cause instanceof HarnessError && cause.code === 'RUN_NOT_FOUND')
         task.receipt = undefined
       task.error =
         'Browser control stopped. The final chat could not be recovered; an in-flight action may have completed. Check the page before continuing.'
     }
+    return ending
   }
 
   // Turns a recording into its text, which belongs to no task.
@@ -944,6 +1118,46 @@ const withoutBytes = ({
   base64: _base64,
   ...attachment
 }: AttachmentDescriptor): AttachmentDescriptor => attachment
+
+// The message that takes a task up again where it was cut short. It tells
+// the model how to go on, and the chat does not show it.
+const resumption = (task: Task): Send => ({
+  kind: 'send',
+  content: `${RESUME_PROMPT}\n\nOriginal request: ${task.lastPrompt}`,
+  model: task.model,
+  effort: task.effort,
+  autoIntelligence: task.autoIntelligence,
+})
+
+// What the model is told of a browser action that failed.
+const failed = (cause: unknown): BrowserResult => ({
+  text: JSON.stringify(browserFailure(cause)),
+})
+
+// How soon a task that was cut short takes itself up again, where it does:
+// at once from an interruption that is nothing the user has to see to, from a
+// run its service no longer has, and from one that ended waiting on a browser
+// that had not left; and after a wait from a failure the chat service says
+// may not happen again.
+function resumableAfter(
+  failure: unknown,
+  ending: TerminalEvent | undefined,
+): number | undefined {
+  if (failure instanceof BrowserError)
+    return RESUMABLE_INTERRUPTIONS.has(failure.code) ? 0 : undefined
+  if (
+    failure instanceof HarnessError &&
+    failure.code === ERROR_CODES.runNotFound
+  )
+    return 0
+  if (ending?.type !== 'RUN_ERROR') return undefined
+  if (ending.code === ERROR_CODES.browserTimeout) return 0
+  if (ending.action !== ERROR_ACTIONS.retry) return undefined
+  const asked = (ending.retryAfter ?? 0) * MS_PER_SECOND
+  return asked > MAX_RESUME_DELAY_MS
+    ? undefined
+    : Math.max(asked, RESUME_DELAY_MS)
+}
 
 // A message that waited for the reply, as it is sent.
 const sendOf = ({ id: _id, ...message }: QueuedMessage): Send => ({
