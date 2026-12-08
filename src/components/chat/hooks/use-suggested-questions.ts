@@ -1,17 +1,17 @@
-import { useState } from 'react'
-import type { IconType } from 'react-icons'
 import {
-  PiAirplaneTilt,
-  PiBarbell,
-  PiBriefcase,
-  PiBug,
-  PiCloudSun,
-  PiCookingPot,
-  PiEnvelopeSimple,
-  PiGift,
-  PiNewspaper,
-  PiWallet,
-} from 'react-icons/pi'
+  TfBarbell,
+  TfBriefcase,
+  TfBug,
+  TfCloudSun,
+  TfCookingPot,
+  TfEnvelope,
+  TfGiftBox,
+  TfNewspaper,
+  TfPlane,
+  TfWallet,
+  type IconType,
+} from '@tinfoilsh/tinfoil-icons'
+import { useState } from 'react'
 
 export type SuggestedQuestion = {
   id: string
@@ -24,41 +24,45 @@ const SUGGESTED_QUESTIONS: readonly SuggestedQuestion[] = [
   {
     id: 'weather',
     text: "What's the weather near me today?",
-    Icon: PiCloudSun,
+    Icon: TfCloudSun,
   },
   {
     id: 'trip',
     text: 'What do you recommend I do on my trip?',
-    Icon: PiAirplaneTilt,
+    Icon: TfPlane,
   },
   {
     id: 'cooking',
     text: "What can I cook with what's in my fridge?",
-    Icon: PiCookingPot,
+    Icon: TfCookingPot,
   },
   {
     id: 'email',
     text: 'Can you help me reply to an email?',
-    Icon: PiEnvelopeSimple,
+    Icon: TfEnvelope,
   },
   {
     id: 'workout',
     text: "What's a quick workout I can do at home?",
-    Icon: PiBarbell,
+    Icon: TfBarbell,
   },
-  { id: 'news', text: "What are today's top news stories?", Icon: PiNewspaper },
+  { id: 'news', text: "What are today's top news stories?", Icon: TfNewspaper },
   {
     id: 'interview',
     text: 'How should I prepare for my job interview?',
-    Icon: PiBriefcase,
+    Icon: TfBriefcase,
   },
   {
     id: 'budget',
     text: 'Can you help me plan a monthly budget?',
-    Icon: PiWallet,
+    Icon: TfWallet,
   },
-  { id: 'gift', text: "What's a thoughtful gift for a friend?", Icon: PiGift },
-  { id: 'code', text: 'Can you help me find a bug in my code?', Icon: PiBug },
+  {
+    id: 'gift',
+    text: "What's a thoughtful gift for a friend?",
+    Icon: TfGiftBox,
+  },
+  { id: 'code', text: 'Can you help me find a bug in my code?', Icon: TfBug },
 ]
 
 const SUGGESTED_QUESTION_COUNT = 3

@@ -16,7 +16,7 @@
     "@headlessui/react": "^2.1.1",
     "@tinfoil/chat-client": "*",
     "@tinfoil/chat-ui": "*",
-    "@tinfoilsh/tinfoil-icons": "^2.11.0",
+    "@tinfoilsh/tinfoil-icons": "^2.11.2",
     "idb": "^8.0.3",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",

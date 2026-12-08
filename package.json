@@ -54,7 +54,7 @@
     "@tinfoil/chat-client": "*",
     "@tinfoil/chat-ui": "*",
     "@tinfoilsh/passkey-kit": "0.2.4",
-    "@tinfoilsh/tinfoil-icons": "^2.11.0",
+    "@tinfoilsh/tinfoil-icons": "^2.11.2",
     "@zip.js/zip.js": "2.24.0",
     "autoprefixer": "^10.4.21",
     "boring-avatars": "^2.0.4",
