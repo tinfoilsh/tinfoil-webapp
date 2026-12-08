@@ -21,7 +21,12 @@ export const PANEL_RECONNECT_DELAYS_MS = [0, 500, 2_000, 5_000]
 export const PANEL_SETTLED_MS = 10_000
 export const TASK_TIMEOUT_MS = 20 * 60_000
 export const DEFAULT_MODEL = 'auto'
-export const RECONNECT_DELAYS_MS = [0, 1_000, 2_000, 4_000, 8_000, 15_000]
+// The waits before a task connects again to a run it lost its connection
+// to. They last about as long as the chat service waits for the browser: a
+// run left longer than that has ended.
+export const RECONNECT_DELAYS_MS = [
+  0, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 60_000, 60_000, 60_000,
+]
 export const MAX_PROMPT_CHARS = 30_000
 // The longest recording the panel hands the worker to transcribe, in the
 // base64 it travels as: several times what a stretch of dictation comes to.

@@ -104,6 +104,8 @@ export const ERROR_CODES = {
   alreadyApplied: 'ALREADY_APPLIED',
   // The run is not live on the instance that answered.
   runNotFound: 'RUN_NOT_FOUND',
+  // A run's browser did not answer an action in the time the harness waits.
+  browserTimeout: 'BROWSER_TIMEOUT',
   runInFlight: 'RUN_IN_FLIGHT',
   quotaExhausted: 'QUOTA_EXHAUSTED',
   // A deep research started within the hour of the last one. Only another
