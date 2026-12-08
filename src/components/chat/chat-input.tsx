@@ -91,8 +91,8 @@ type ChatInputProps = {
 // Maximum number of characters displayed in the collapsed quote preview.
 const QUOTE_PREVIEW_MAX_LENGTH = 240
 
-const isDocumentSubmittable = (doc: ProcessedDocument) =>
-  !doc.isUploading && !doc.isGeneratingDescription && !doc.isUnsupported
+// A file still uploading goes with the message once it has uploaded.
+const isDocumentSubmittable = (doc: ProcessedDocument) => !doc.isUnsupported
 
 export const ChatInput = memo(function ChatInput({
   chatId,
@@ -257,12 +257,13 @@ export const ChatInput = memo(function ChatInput({
   const uploadStatusRef = useRef<HTMLSpanElement>(null)
   const wasProcessingAttachmentsRef = useRef(false)
   const processingAttachmentCount = (processedDocuments ?? []).filter(
-    (doc) => doc.isUploading || doc.isGeneratingDescription,
+    (doc) => doc.isUploading,
   ).length
   const unsupportedAttachmentNames = (processedDocuments ?? [])
     .filter((doc) => doc.isUnsupported)
     .map((doc) => doc.name)
   const unsupportedAttachmentStatus = unsupportedAttachmentNames.join(', ')
+  const hasAttachments = !!processedDocuments?.length
   // A signed-out visitor's chat keeps its images only while the page is open.
   const imagesUnsaved =
     !api.userId &&
@@ -284,13 +285,16 @@ export const ChatInput = memo(function ChatInput({
           : `Unsupported attachments: ${unsupportedAttachmentStatus}`
       wasProcessingAttachmentsRef.current = false
     } else if (wasProcessingAttachmentsRef.current) {
-      region.textContent = 'Attachments ready'
+      // Files sent with a message before they finished leave the composer
+      // still uploading, and the message queue tells of them.
+      region.textContent = hasAttachments ? 'Attachments ready' : ''
       wasProcessingAttachmentsRef.current = false
     }
   }, [
     processingAttachmentCount,
     unsupportedAttachmentNames.length,
     unsupportedAttachmentStatus,
+    hasAttachments,
   ])
 
   const handleFileChange = useCallback(
@@ -373,7 +377,7 @@ export const ChatInput = memo(function ChatInput({
     [handleDocumentUpload, session],
   )
 
-  const hasCompletedDocuments = Boolean(
+  const hasSubmittableDocuments = Boolean(
     processedDocuments?.some((doc) => isDocumentSubmittable(doc)),
   )
 
@@ -398,7 +402,7 @@ export const ChatInput = memo(function ChatInput({
       enterToNewline={enterToNewline}
       onListKeyDown={handleListKeyDown}
       onPaste={handlePaste}
-      hasAttachedContent={Boolean(quote) || hasCompletedDocuments}
+      hasAttachedContent={Boolean(quote) || hasSubmittableDocuments}
       locked={isRecording || isTranscribing}
       // While recording an empty draft, the textarea is hidden behind the
       // live waveform. Nonempty drafts stay visible above the waveform.
@@ -591,9 +595,7 @@ export const ChatInput = memo(function ChatInput({
                           : null
                       }
                       textContent={doc.attachment?.textContent ?? doc.content}
-                      isBusy={Boolean(
-                        doc.isUploading || doc.isGeneratingDescription,
-                      )}
+                      isBusy={Boolean(doc.isUploading)}
                     />
                     <div className="flex min-w-0 flex-col">
                       <span
@@ -613,11 +615,9 @@ export const ChatInput = memo(function ChatInput({
                       ) : (
                         !doc.isUploading && (
                           <span className="text-xs text-content-muted">
-                            {doc.isGeneratingDescription
-                              ? 'Generating text description...'
-                              : doc.attachment?.type === 'image'
-                                ? 'Image'
-                                : 'Document'}
+                            {doc.attachment?.type === 'image'
+                              ? 'Image'
+                              : 'Document'}
                           </span>
                         )
                       )}

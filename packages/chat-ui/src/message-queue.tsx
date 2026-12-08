@@ -1,5 +1,6 @@
 import { TfQueue, TfTrash } from '@tinfoilsh/tinfoil-icons'
 import { TfArrowUpAnimated } from '@tinfoilsh/tinfoil-icons/animated'
+import { PiSpinner } from 'react-icons/pi'
 import { cn } from './utils'
 
 type Attachment = {
@@ -19,9 +20,18 @@ type QueuedMessage = {
   // Sent, but not yet in the chat service's queue, so it cannot be sent
   // now or removed.
   sending?: boolean
+  // Waits on this page for files to finish uploading, its own or those of a
+  // message sent before it, so it cannot be sent now.
+  held?: boolean
+  // The files of a held message that are still uploading.
+  uploading?: { id: string; fileName: string }[]
 }
 
 const QUEUED_PREVIEW_MAX_LENGTH = 240
+// What a held message shows under its text, and what is announced once a
+// message is held.
+const HELD_STATUS = 'Sends when uploads finish'
+const HELD_ANNOUNCEMENT = 'Your message will send when its uploads finish'
 
 function QueuedImagePreview({ attachments }: { attachments?: Attachment[] }) {
   const imageAttachments =
@@ -62,7 +72,20 @@ type MessageQueueProps = {
   onSend: (id: string) => void
 }
 
-export function MessageQueue({ queue, onRemove, onSend }: MessageQueueProps) {
+// The live region stays while the queue is empty, so the first message held
+// is announced.
+export function MessageQueue(props: MessageQueueProps) {
+  return (
+    <>
+      <span className="sr-only" role="status" aria-live="polite">
+        {props.queue.some((item) => item.held) ? HELD_ANNOUNCEMENT : ''}
+      </span>
+      <QueuedMessages {...props} />
+    </>
+  )
+}
+
+function QueuedMessages({ queue, onRemove, onSend }: MessageQueueProps) {
   if (queue.length === 0) return null
 
   return (
@@ -73,7 +96,8 @@ export function MessageQueue({ queue, onRemove, onSend }: MessageQueueProps) {
           previewText.length > QUEUED_PREVIEW_MAX_LENGTH
             ? `${previewText.slice(0, QUEUED_PREVIEW_MAX_LENGTH).trimEnd()}…`
             : previewText
-        const attachmentCount = item.attachments?.length ?? 0
+        const attachmentCount =
+          (item.attachments?.length ?? 0) + (item.uploading?.length ?? 0)
         const hasQuote = Boolean(item.quote)
         const fallbackLabel =
           attachmentCount > 0
@@ -98,16 +122,37 @@ export function MessageQueue({ queue, onRemove, onSend }: MessageQueueProps) {
               <p className="line-clamp-2 whitespace-pre-wrap break-words text-sm text-content-secondary">
                 {truncated || fallbackLabel}
               </p>
+              {item.uploading && item.uploading.length > 0 && (
+                <ul aria-label="Uploading" className="flex flex-wrap gap-1.5">
+                  {item.uploading.map((file) => (
+                    <li
+                      key={file.id}
+                      className="flex min-w-0 max-w-full items-center gap-1 rounded-full border border-border-subtle px-2 py-0.5 text-xs text-content-secondary"
+                    >
+                      <PiSpinner
+                        className="h-3 w-3 flex-shrink-0 animate-spin motion-reduce:animate-none"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{file.fileName}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {item.held && (
+                <p className="text-xs text-content-muted">{HELD_STATUS}</p>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={() => onSend(item.id)}
-              disabled={item.sending}
-              aria-label="Send queued message now"
-              className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full text-content-secondary transition-colors hover:bg-surface-chat-background hover:text-content-primary disabled:pointer-events-none"
-            >
-              <TfArrowUpAnimated className="h-4 w-4" aria-hidden="true" />
-            </button>
+            {!item.held && (
+              <button
+                type="button"
+                onClick={() => onSend(item.id)}
+                disabled={item.sending}
+                aria-label="Send queued message now"
+                className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full text-content-secondary transition-colors hover:bg-surface-chat-background hover:text-content-primary disabled:pointer-events-none"
+              >
+                <TfArrowUpAnimated className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onRemove(item.id)}

@@ -830,6 +830,30 @@ it('adds files from the composer to the project, showing them all uploading in i
   expect(page.toast).not.toHaveBeenCalled()
 })
 
+it('attaches every file kept for the chat alone at once, uploading them all', async () => {
+  holdUploads()
+  render(projectView())
+  await screen.findByTitle('Rename project')
+
+  dropFiles([droppedFile(notes, '# Notes'), droppedFile(plan, '# Plan')])
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'No, just this chat' }),
+  )
+
+  await waitFor(() =>
+    expect(uploadsSent().map(([path, name]) => [path, name])).toEqual([
+      ['/v1/attachments/upload', notes.filename],
+      ['/v1/attachments/upload', plan.filename],
+    ]),
+  )
+  expect(
+    screen.getByRole('button', { name: `Remove ${notes.filename}` }),
+  ).toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: `Remove ${plan.filename}` }),
+  ).toBeInTheDocument()
+})
+
 it('expands the documents of an open sidebar for files added from the composer', async () => {
   holdUploads()
   render(projectView())

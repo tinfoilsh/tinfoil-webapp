@@ -444,58 +444,712 @@ it('stops a streaming reply when Escape is pressed in the composer', async () =>
   await act(async () => finished.resolve())
 })
 
-it('sends the finished attachments and keeps one still uploading for the next message', async () => {
+const uploadedAs = (fileName: string, mimeType: string) => ({
+  id: `att-${fileName}`,
+  kind: 'document',
+  fileName,
+  mimeType,
+  size: 4,
+})
+const notesUpload = uploadedAs('notes.txt', 'text/plain')
+const reportUpload = uploadedAs('report.pdf', 'application/pdf')
+
+// Each file's upload waits for the test to answer it, by the file's name,
+// and ends as the client's request does once its signal aborts.
+function holdUploads() {
+  const uploads = new Map<
+    string,
+    {
+      signal: AbortSignal
+      finish: (attachment: unknown) => void
+      fail: (cause: unknown) => void
+    }
+  >()
+  client.upload.mockImplementation(
+    (_path: string, file: File, _fields: unknown, signal: AbortSignal) =>
+      new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason))
+        uploads.set(file.name, {
+          signal,
+          finish: (attachment) => resolve({ attachment }),
+          fail: reject,
+        })
+      }),
+  )
+  return uploads
+}
+
+function attach(...names: string[]) {
+  fireEvent.change(document.querySelector('input[type="file"]')!, {
+    target: { files: names.map((name) => new File(['text'], name)) },
+  })
+}
+
+// The messages the queue shows waiting for their files.
+const heldMessages = () =>
+  screen
+    .queryAllByText('Sends when uploads finish')
+    .map((status) => status.parentElement!)
+
+const composerFile = (name: string) =>
+  screen.queryByRole('button', { name: `Remove ${name}` })
+
+it('holds a message sent while a file uploads, then sends it with its files in the order attached', async () => {
   signIn()
   answerTurns()
-  const descriptor = (fileName: string, mimeType: string) => ({
-    id: `att-${fileName}`,
-    kind: 'document',
-    fileName,
-    mimeType,
-    size: 4,
-  })
-  const notes = descriptor('notes.txt', 'text/plain')
-  const report = descriptor('report.pdf', 'application/pdf')
-  const reportUploaded = gate()
-  client.upload.mockImplementation(async (_path: string, file: File) => {
-    if (file.name === report.fileName) await reportUploaded.promise
-    return { attachment: file.name === notes.fileName ? notes : report }
-  })
+  const uploads = holdUploads()
   render(view())
   await screen.findByRole('textbox', { name: 'Message' })
-  fireEvent.change(document.querySelector('input[type="file"]')!, {
-    target: {
-      files: [
-        new File(['note'], notes.fileName),
-        new File(['%PDF'], report.fileName),
-      ],
-    },
-  })
+  attach(reportUpload.fileName, notesUpload.fileName)
+  await waitFor(() => expect(uploads.size).toBe(2))
+  await act(async () => uploads.get(notesUpload.fileName)!.finish(notesUpload))
   await screen.findByText('Document')
-  expect(
-    screen.getByRole('button', { name: 'Remove report.pdf' }),
-  ).toBeInTheDocument()
-  expect(screen.getAllByText('Document')).toHaveLength(1)
 
   await send('Summarize these')
 
+  // The composer clears at once, and the message waits in the queue.
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('')
+  expect(composerFile(notesUpload.fileName)).not.toBeInTheDocument()
+  expect(composerFile(reportUpload.fileName)).not.toBeInTheDocument()
+  const [held] = heldMessages()
+  expect(within(held).getByText('Summarize these')).toBeInTheDocument()
+  expect(
+    within(within(held).getByRole('list', { name: 'Uploading' }))
+      .getAllByRole('listitem')
+      .map((file) => file.textContent),
+  ).toEqual([reportUpload.fileName])
+  expect(
+    screen.queryByRole('button', { name: 'Send queued message now' }),
+  ).not.toBeInTheDocument()
+  // Screen readers hear the message is held, not that its files are ready.
+  expect(
+    screen.getByText('Your message will send when its uploads finish'),
+  ).toHaveAttribute('aria-live', 'polite')
+  expect(screen.queryByText('Attachments ready')).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('article', { name: 'You said' }),
+  ).not.toBeInTheDocument()
+
+  await act(async () =>
+    uploads.get(reportUpload.fileName)!.finish(reportUpload),
+  )
+
   await waitFor(() => expect(sentTurns()).toHaveLength(1))
   expect(sentTurns()[0].content).toBe('Summarize these')
-  expect(sentTurns()[0].attachments).toEqual([notes])
-  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('')
+  expect(sentTurns()[0].attachments).toEqual([reportUpload, notesUpload])
   expect(
-    screen.queryByRole('button', { name: 'Remove notes.txt' }),
-  ).not.toBeInTheDocument()
-  expect(
-    screen.getByRole('button', { name: 'Remove report.pdf' }),
-  ).toBeInTheDocument()
+    await screen.findByRole('article', { name: 'You said' }),
+  ).toHaveTextContent('Summarize these')
+  expect(heldMessages()).toEqual([])
+})
 
-  await act(async () => reportUploaded.resolve())
+it('sends a message of only a file still uploading, from Enter, once it uploads', async () => {
+  signIn()
+  answerTurns()
+  const uploads = holdUploads()
+  render(view())
+  const composer = await screen.findByRole('textbox', { name: 'Message' })
+  attach(reportUpload.fileName)
+  await waitFor(() => expect(uploads.size).toBe(1))
+
+  fireEvent.keyDown(composer, { key: 'Enter' })
+
+  const [held] = heldMessages()
+  expect(within(held).getByText('1 attachment')).toBeInTheDocument()
+  expect(composerFile(reportUpload.fileName)).not.toBeInTheDocument()
+  await act(async () =>
+    uploads.get(reportUpload.fileName)!.finish(reportUpload),
+  )
+  await waitFor(() => expect(sentTurns()).toHaveLength(1))
+  expect(sentTurns()[0]).toMatchObject({
+    content: '',
+    attachments: [reportUpload],
+  })
+})
+
+it.each([
+  [
+    'failed to upload',
+    new HarnessError(
+      {
+        code: 'UPSTREAM_REFUSED',
+        action: 'stop',
+        message: 'The document service could not convert this file.',
+      },
+      502,
+    ),
+  ],
+  [
+    'the chat cannot read',
+    new HarnessError(
+      {
+        code: 'ATTACHMENT_UNSUPPORTED',
+        action: 'revise',
+        message: 'Unsupported file type.',
+      },
+      415,
+    ),
+  ],
+])(
+  'puts a held message back ahead of the draft written since, unsent and without a file it %s',
+  async (_, refusal) => {
+    signIn()
+    answerTurns()
+    const uploads = holdUploads()
+    render(
+      <>
+        {view()}
+        <Toaster />
+      </>,
+    )
+    await screen.findByRole('textbox', { name: 'Message' })
+    attach(notesUpload.fileName, reportUpload.fileName)
+    await waitFor(() => expect(uploads.size).toBe(2))
+    await act(async () =>
+      uploads.get(notesUpload.fileName)!.finish(notesUpload),
+    )
+    await screen.findByText('Document')
+    await send('Summarize these')
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+      target: { value: 'And compare them' },
+    })
+
+    await act(async () => uploads.get(reportUpload.fileName)!.fail(refusal))
+
+    expect(await screen.findByText('Processing failed')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        `${refusal.message} Your message is back in the message box without ${reportUpload.fileName}.`,
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
+      'Summarize these\n\nAnd compare them',
+    )
+    expect(composerFile(notesUpload.fileName)).toBeInTheDocument()
+    expect(composerFile(reportUpload.fileName)).not.toBeInTheDocument()
+    expect(heldMessages()).toEqual([])
+    expect(client.events).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    await waitFor(() => expect(sentTurns()).toHaveLength(1))
+    expect(sentTurns()[0]).toMatchObject({
+      content: 'Summarize these\n\nAnd compare them',
+      attachments: [notesUpload],
+    })
+  },
+)
+
+it('removes a held message without sending it, ending its upload', async () => {
+  signIn()
+  answerTurns()
+  const uploads = holdUploads()
+  render(view())
+  await screen.findByRole('textbox', { name: 'Message' })
+  attach(reportUpload.fileName)
+  await waitFor(() => expect(uploads.size).toBe(1))
+  await send('Read this')
+  const { signal } = uploads.get(reportUpload.fileName)!
+  expect(heldMessages()).toHaveLength(1)
+  expect(signal.aborted).toBe(false)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Remove queued message' }))
+
+  expect(signal.aborted).toBe(true)
+  expect(heldMessages()).toEqual([])
+  expect(screen.queryByText('Read this')).not.toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('')
+  // The next message waits for nothing.
+  await send('Something else')
+  await waitFor(() => expect(sentTurns()).toHaveLength(1))
+  expect(sentTurns()[0]).toMatchObject({
+    content: 'Something else',
+    attachments: [],
+  })
+})
+
+// Holds a message for its file, and a second written after it.
+async function holdTwoMessages(uploads: ReturnType<typeof holdUploads>) {
+  await screen.findByRole('textbox', { name: 'Message' })
+  attach(reportUpload.fileName)
+  await waitFor(() => expect(uploads.size).toBe(1))
+  await send('First, the report')
+  await send('Then this')
+  expect(heldMessages()).toHaveLength(2)
+}
+
+it('sends a message written while another waits for its files after that one', async () => {
+  signIn()
+  answerTurns()
+  const uploads = holdUploads()
+  render(view())
+
+  await holdTwoMessages(uploads)
+
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('')
+  await act(async () =>
+    uploads.get(reportUpload.fileName)!.finish(reportUpload),
+  )
+  await waitFor(() => expect(sentTurns()).toHaveLength(2))
   expect(
-    within(
-      screen.getByRole('button', { name: 'Remove report.pdf' }).parentElement!,
-    ).getByText('Document'),
-  ).toBeInTheDocument()
+    sentTurns().map(({ content, attachments }) => [content, attachments]),
+  ).toEqual([
+    ['First, the report', [reportUpload]],
+    ['Then this', []],
+  ])
+  expect(sentTurns()[1].threadId).toBe(sentTurns()[0].threadId)
+  await waitFor(() => expect(heldMessages()).toEqual([]))
+})
+
+it('puts the messages held after one whose file fails back with it, so none goes ahead of it', async () => {
+  signIn()
+  answerTurns()
+  const uploads = holdUploads()
+  render(
+    <>
+      {view()}
+      <Toaster />
+    </>,
+  )
+  await holdTwoMessages(uploads)
+
+  await act(async () =>
+    uploads.get(reportUpload.fileName)!.fail(
+      new HarnessError(
+        {
+          code: 'UPSTREAM_REFUSED',
+          action: 'stop',
+          message: 'The document service could not convert this file.',
+        },
+        502,
+      ),
+    ),
+  )
+
+  expect(await screen.findByText('Processing failed')).toBeInTheDocument()
+  expect(heldMessages()).toEqual([])
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'First, the report\n\nThen this',
+  )
+  expect(client.events).not.toHaveBeenCalled()
+})
+
+it('puts held messages back in the composer when the chat refuses the first as it goes', async () => {
+  signIn()
+  answerTurns()
+  const uploads = holdUploads()
+  render(view())
+  await holdTwoMessages(uploads)
+  act(() =>
+    publish({
+      rateLimit: { kind: 'free_daily', maxRequests: 10, remaining: 0 },
+    }),
+  )
+
+  await act(async () =>
+    uploads.get(reportUpload.fileName)!.finish(reportUpload),
+  )
+
+  expect(
+    await screen.findByRole('dialog', { name: 'No more free requests' }),
+  ).toBeVisible()
+  expect(heldMessages()).toEqual([])
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'First, the report\n\nThen this',
+  )
+  expect(composerFile(reportUpload.fileName)).toBeInTheDocument()
+  expect(client.events).not.toHaveBeenCalled()
+})
+
+it('puts the messages held after one whose turn fails to start back in the composer, rather than ahead of it', async () => {
+  signIn()
+  answerTurns()
+  client.events.mockImplementationOnce(
+    async function* (): AsyncGenerator<Frame> {
+      throw new HarnessError(
+        {
+          code: 'SERVICE_BUSY',
+          action: 'retry',
+          message: 'The chat service is busy.',
+        },
+        503,
+      )
+    },
+  )
+  const uploads = holdUploads()
+  render(view())
+  await holdTwoMessages(uploads)
+
+  await act(async () =>
+    uploads.get(reportUpload.fileName)!.finish(reportUpload),
+  )
+
+  await waitFor(() => expect(sentTurns()).toHaveLength(1))
+  expect(sentTurns()[0]).toMatchObject({
+    content: 'First, the report',
+    attachments: [reportUpload],
+  })
+  expect(await screen.findByRole('alert')).toBeInTheDocument()
+  await waitFor(() => expect(heldMessages()).toEqual([]))
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'Then this',
+  )
+  expect(client.events).toHaveBeenCalledTimes(1)
+})
+
+// Chats kept on this device, each holding a question, listed in the open
+// sidebar.
+async function storeChats(...chats: [id: string, title: string][]) {
+  sessionStorage.setItem(UI_SIDEBAR_OPEN, 'true')
+  for (const [id, title] of chats)
+    await localThreadStore('device').add(
+      storedThread(id, {
+        title,
+        messages: [
+          {
+            id: `${id}-question`,
+            role: 'user',
+            content: `A question in ${title}`,
+            createdAt: '2026-10-22T12:00:00Z',
+          },
+        ],
+      }),
+    )
+}
+
+const withToasts = (chatId: string) => (
+  <>
+    {view(chatId)}
+    <Toaster />
+  </>
+)
+
+it('puts a held message back in the composer when its chat is left, sending it nowhere', async () => {
+  signIn()
+  answerTurns()
+  const uploads = holdUploads()
+  await storeChats(['first-chat', 'First chat'], ['second-chat', 'Second chat'])
+  const frames: FrameRequestCallback[] = []
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    frames.push(callback)
+    return frames.length
+  })
+  const { rerender } = render(withToasts('first-chat'))
+  const question = await screen.findByText('A question in First chat')
+  attach(reportUpload.fileName)
+  await waitFor(() => expect(uploads.size).toBe(1))
+  // The message quotes the word "First" from the question.
+  const range = document.createRange()
+  range.setStart(question.firstChild!, 14)
+  range.setEnd(question.firstChild!, 19)
+  vi.spyOn(range, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(100, 100, 120, 20),
+  )
+  window.getSelection()!.removeAllRanges()
+  window.getSelection()!.addRange(range)
+  fireEvent(document, new Event('selectionchange'))
+  act(() => frames.splice(0).forEach((callback) => callback(0)))
+  fireEvent.click(screen.getByRole('button', { name: 'Quote' }))
+  window.getSelection()!.removeAllRanges()
+  await send('Compare it with this report')
+  expect(heldMessages()).toHaveLength(1)
+  expect(
+    screen.queryByRole('button', { name: 'Remove quote' }),
+  ).not.toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole('link', { name: 'Second chat' }))
+  await waitFor(() =>
+    expect(chatPage.router.replace).toHaveBeenCalledWith(
+      '/chat/local/second-chat',
+      undefined,
+      { shallow: true },
+    ),
+  )
+  rerender(withToasts('second-chat'))
+  await screen.findByText('A question in Second chat')
+
+  expect(await screen.findByText('Message not sent')).toBeInTheDocument()
+  expect(heldMessages()).toEqual([])
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'Compare it with this report',
+  )
+  expect(screen.getByRole('button', { name: 'Remove quote' })).toBeVisible()
+  expect(screen.getByText('First')).toBeInTheDocument()
+  await act(async () =>
+    uploads.get(reportUpload.fileName)!.finish(reportUpload),
+  )
+  await waitFor(() =>
+    expect(
+      within(composerFile(reportUpload.fileName)!.parentElement!).getByText(
+        'Document',
+      ),
+    ).toBeInTheDocument(),
+  )
+  expect(client.events).not.toHaveBeenCalled()
+})
+
+it('keeps a held message for its chat when the chat is opened again', async () => {
+  signIn()
+  answerTurns()
+  const uploads = holdUploads()
+  await storeChats(['first-chat', 'First chat'])
+  render(withToasts('first-chat'))
+  await screen.findByText('A question in First chat')
+  attach(reportUpload.fileName)
+  await waitFor(() => expect(uploads.size).toBe(1))
+  await send('Compare it with this report')
+
+  fireEvent.click(screen.getByRole('link', { name: 'First chat' }))
+  await waitFor(() =>
+    expect(chatPage.router.replace).toHaveBeenCalledWith(
+      '/chat/local/first-chat',
+      undefined,
+      { shallow: true },
+    ),
+  )
+
+  expect(heldMessages()).toHaveLength(1)
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('')
+  await act(async () =>
+    uploads.get(reportUpload.fileName)!.finish(reportUpload),
+  )
+  await waitFor(() => expect(sentTurns()).toHaveLength(1))
+  expect(sentTurns()[0]).toMatchObject({
+    threadId: 'first-chat',
+    content: 'Compare it with this report',
+    attachments: [reportUpload],
+  })
+  expect(screen.queryByText('Message not sent')).not.toBeInTheDocument()
+})
+
+// A new chat kept in the cloud, whose first reply streams until the user
+// stops it and the harness ends it once `stopped` settles; later turns
+// answer at once.
+async function streamFirstReply(stopped: Promise<void>) {
+  signIn({ cloud: true })
+  answerCloudRequests()
+  answerTurns()
+  client.events.mockImplementationOnce(async function* (
+    _path: string,
+    input: Turn,
+  ): AsyncGenerator<Frame> {
+    yield {
+      id: 0,
+      event: {
+        type: 'RUN_STARTED',
+        runId: 'reply',
+        threadId: input.threadId!,
+        instance: 'instance-1',
+      },
+    }
+    yield {
+      id: 1,
+      event: {
+        type: 'TEXT_MESSAGE_CHUNK',
+        messageId: 'answer',
+        role: 'assistant',
+        delta: 'Once upon a time',
+      },
+    }
+    await stopped
+    yield {
+      id: 2,
+      event: {
+        type: 'RUN_FINISHED',
+        runId: 'reply',
+        threadId: input.threadId!,
+        metadata: {
+          cancelled: true,
+          messages: [{ id: 'answer', isInterrupted: true }],
+        },
+      },
+    }
+  })
+  const uploads = holdUploads()
+  render(view())
+  await send('Write a long story')
+  expect(
+    await screen.findByRole('article', { name: 'Al said' }),
+  ).toHaveTextContent('Once upon a time')
+  return uploads
+}
+
+async function stopReply() {
+  fireEvent.click(screen.getByRole('button', { name: 'Stop generation' }))
+  await waitFor(() =>
+    expect(client.post).toHaveBeenCalledWith(
+      '/v1/threads/cancel',
+      { key: KEY, threadId: sentTurns()[0].threadId, runId: 'reply' },
+      expect.any(AbortSignal),
+    ),
+  )
+}
+
+it('keeps a held message through a stopped reply, sending it once its file uploads', async () => {
+  const stopped = gate()
+  const uploads = await streamFirstReply(stopped.promise)
+  attach(reportUpload.fileName)
+  await waitFor(() => expect(uploads.size).toBe(1))
+  await send('Then read this')
+  expect(heldMessages()).toHaveLength(1)
+
+  await stopReply()
+  await act(async () => stopped.resolve())
+
+  expect(heldMessages()).toHaveLength(1)
+  expect(client.events).toHaveBeenCalledTimes(1)
+  expect(client.post.mock.calls.map(([path]) => path)).not.toContain(
+    '/v1/threads/queue/send',
+  )
+  await act(async () =>
+    uploads.get(reportUpload.fileName)!.finish(reportUpload),
+  )
+  await waitFor(() => expect(sentTurns()).toHaveLength(2))
+  expect(sentTurns()[1]).toMatchObject({
+    kind: 'send',
+    threadId: sentTurns()[0].threadId,
+    content: 'Then read this',
+    attachments: [reportUpload],
+  })
+})
+
+it('sends a held message whose file uploads while the reply stops after the message written as it stopped', async () => {
+  const stopped = gate()
+  const uploads = await streamFirstReply(stopped.promise)
+  await stopReply()
+  // The chat sends this one once the reply has stopped.
+  await send('Something else')
+  attach(reportUpload.fileName)
+  await waitFor(() => expect(uploads.size).toBe(1))
+  await send('Then read this')
+
+  await act(async () =>
+    uploads.get(reportUpload.fileName)!.finish(reportUpload),
+  )
+
+  expect(heldMessages()).toHaveLength(1)
+  expect(client.events).toHaveBeenCalledTimes(1)
+  await act(async () => stopped.resolve())
+  await waitFor(() => expect(sentTurns()).toHaveLength(3))
+  expect(
+    sentTurns()
+      .slice(1)
+      .map(({ content, attachments }) => [content, attachments]),
+  ).toEqual([
+    ['Something else', []],
+    ['Then read this', [reportUpload]],
+  ])
+  await waitFor(() => expect(heldMessages()).toEqual([]))
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('')
+})
+
+// The next turn of a chat whose reply still streams, which the harness lists
+// in the chat's queue once `listed` settles.
+function queueNextTurn(queueId: string, listed: Promise<void>) {
+  const ended = gate()
+  client.events.mockImplementationOnce(async function* (
+    _path: string,
+    input: Turn,
+  ): AsyncGenerator<Frame> {
+    await listed
+    yield {
+      id: 0,
+      event: {
+        type: 'STATE_DELTA',
+        threadId: input.threadId!,
+        runId: queueId,
+        delta: [
+          {
+            op: 'add',
+            path: '/queue/-',
+            value: {
+              queueId,
+              kind: 'send',
+              content: input.content!,
+              quote: null,
+              attachments: [],
+              createdAt: '2026-10-22T12:00:02Z',
+            },
+          },
+        ],
+      },
+    }
+    await ended.promise
+  })
+  return ended
+}
+
+it('sends held messages into a device chat’s queue one at a time, each once the chat lists the one before', async () => {
+  signIn()
+  const finished = gate()
+  client.events.mockImplementationOnce(async function* (
+    _path: string,
+    input: Turn,
+  ): AsyncGenerator<Frame> {
+    yield {
+      id: 0,
+      event: {
+        type: 'RUN_STARTED',
+        runId: 'reply',
+        threadId: input.threadId!,
+        instance: 'instance-1',
+      },
+    }
+    yield {
+      id: 1,
+      event: {
+        type: 'TEXT_MESSAGE_CHUNK',
+        messageId: 'answer',
+        role: 'assistant',
+        delta: 'Once upon a time',
+      },
+    }
+    await finished.promise
+  })
+  const listed = gate()
+  const ends = [
+    queueNextTurn('queued-report', listed.promise),
+    queueNextTurn('queued-then', Promise.resolve()),
+  ]
+  const uploads = holdUploads()
+  render(view())
+  await send('Write a long story')
+  await screen.findByRole('article', { name: 'Al said' })
+  await holdTwoMessages(uploads)
+
+  await act(async () =>
+    uploads.get(reportUpload.fileName)!.finish(reportUpload),
+  )
+
+  await waitFor(() => expect(sentTurns()).toHaveLength(2))
+  expect(sentTurns()[1].content).toBe('First, the report')
+  expect(heldMessages()).toHaveLength(1)
+  await act(async () => listed.resolve())
+  await waitFor(() => expect(sentTurns()).toHaveLength(3))
+  expect(sentTurns()[2].content).toBe('Then this')
+  expect(heldMessages()).toEqual([])
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('')
+  await act(async () => {
+    for (const ended of ends) ended.resolve()
+    finished.resolve()
+  })
+})
+
+it('ends the uploads of a held message when the chat page goes, as on switching accounts', async () => {
+  signIn()
+  const uploads = holdUploads()
+  const { unmount } = render(view())
+  await screen.findByRole('textbox', { name: 'Message' })
+  attach(reportUpload.fileName)
+  await waitFor(() => expect(uploads.size).toBe(1))
+  await send('Read this')
+  expect(heldMessages()).toHaveLength(1)
+  const { signal } = uploads.get(reportUpload.fileName)!
+
+  unmount()
+
+  expect(signal.aborted).toBe(true)
+  expect(client.events).not.toHaveBeenCalled()
 })
 
 it('asks a free account out of daily requests to subscribe once per exhaustion, keeping what it typed', async () => {
