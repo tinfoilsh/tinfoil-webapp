@@ -19,6 +19,9 @@ export const outcomeUnknown = (cause?: unknown) =>
     { cause },
   )
 
+// A frame of a page the task works in could not be followed.
+export const FRAME_UNAVAILABLE = 'FRAME_UNAVAILABLE'
+
 export function browserFailure(cause: unknown): {
   error: string
   message: string

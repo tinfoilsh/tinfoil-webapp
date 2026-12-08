@@ -15,7 +15,7 @@ import {
   stableElement,
   stableViewport,
 } from './element'
-import { BrowserError, outcomeUnknown } from './errors'
+import { BrowserError, FRAME_UNAVAILABLE, outcomeUnknown } from './errors'
 import { actionSchema, webURL } from './schema'
 import { forgetTaskGroups, noteTaskGroup } from './task-groups'
 
@@ -40,6 +40,12 @@ const CURSOR_PX_PER_MS = 1.2
 // which has no use for them.
 const DRAWN_FRAME_INTERVAL = 1000
 const MAX_ATTACHED_TABS = 8
+const MS_PER_SECOND = 1000
+// How long an action is given. One a page keeps waiting for longer is given
+// up, for the task to go on rather than wait on the page.
+const ACTION_TIMEOUT_MS = 45_000
+// How long a page is given to take the task's mark off as it is given back.
+const UNMARK_TIMEOUT_MS = 2_000
 const MAX_NODES = 300
 const MAX_SCANNED_NODES = 2000
 const MAX_PAGE_CHARS = 16_000
@@ -250,7 +256,10 @@ export class BrowserDriver {
           !this.signal.aborted
         )
           this.interrupted(
-            'A frame could not be inspected. Pause and resume the task.',
+            new BrowserError(
+              FRAME_UNAVAILABLE,
+              'A frame could not be inspected. Resume the task to continue.',
+            ),
           )
       })
     }
@@ -268,7 +277,10 @@ export class BrowserDriver {
     }
     if (method === 'Page.javascriptDialogOpening')
       this.interrupted(
-        'A browser dialog needs your attention. Take over, then continue.',
+        new BrowserError(
+          'DIALOG_OPEN',
+          'A browser dialog needs your attention. Take over, then continue.',
+        ),
       )
   }
   private readonly onDetach = (source: chrome.debugger.Debuggee) => {
@@ -283,7 +295,10 @@ export class BrowserDriver {
       if (source.tabId === this.currentTabId) {
         this.currentTabId = undefined
         this.interrupted(
-          'Browser control was disconnected. Resume the task to continue.',
+          new BrowserError(
+            'CONTROL_LOST',
+            'Browser control was disconnected. Resume the task to continue.',
+          ),
         )
       }
     }
@@ -293,12 +308,61 @@ export class BrowserDriver {
   // before it left there.
   private readonly id = crypto.randomUUID()
 
+  // What stops the work on a page: the task's end, and, for an action, the
+  // end of the time it is given.
+  private signal: AbortSignal
+  // The action before, which may still be unwinding where it was given up.
+  private unwound: Promise<void> = Promise.resolve()
+
   constructor(
-    private readonly signal: AbortSignal,
-    private readonly interrupted: (message: string) => void,
+    private readonly stopped: AbortSignal,
+    private readonly interrupted: (cause: BrowserError) => void,
+    private readonly actionTimeoutMs = ACTION_TIMEOUT_MS,
   ) {
+    this.signal = stopped
     chrome.debugger.onEvent.addListener(this.onEvent)
     chrome.debugger.onDetach.addListener(this.onDetach)
+  }
+
+  // Carries out an action within the time one is given. An action given up
+  // stops at its next step, and the one after it waits until it has, so that
+  // no two work on the pages at once.
+  private async limited<T>(work: () => Promise<T>): Promise<T> {
+    const limit = new AbortController()
+    const givenUp = new Promise<never>((_, reject) => {
+      limit.signal.addEventListener(
+        'abort',
+        () => reject(limit.signal.reason),
+        {
+          once: true,
+        },
+      )
+    })
+    const timer = setTimeout(
+      () =>
+        limit.abort(
+          new BrowserError(
+            'ACTION_TIMED_OUT',
+            `The page did not respond within ${this.actionTimeoutMs / MS_PER_SECOND} seconds, so the action was given up. It may or may not have taken effect. Read the page before deciding what to do next.`,
+          ),
+        ),
+      this.actionTimeoutMs,
+    )
+    const before = this.unwound
+    const working = (async () => {
+      await before
+      this.signal = AbortSignal.any([this.stopped, limit.signal])
+      return work()
+    })()
+    const rest = () => {
+      this.signal = this.stopped
+    }
+    this.unwound = working.then(rest, rest)
+    try {
+      return await Promise.race([working, givenUp])
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   private check() {
@@ -399,25 +463,28 @@ export class BrowserDriver {
     params: ProtocolMapping.Commands[K]['paramsType'][0] = {} as ProtocolMapping.Commands[K]['paramsType'][0],
   ): Promise<ProtocolMapping.Commands[K]['returnType']> {
     this.check()
+    // What stops the command is what stopped the work it was sent for.
+    const signal = this.signal
     try {
       const value = await new Promise<object | undefined>((resolve, reject) => {
-        const aborted = () => reject(this.signal.reason)
-        this.signal.addEventListener('abort', aborted, { once: true })
+        const aborted = () => reject(signal.reason)
+        signal.addEventListener('abort', aborted, { once: true })
         chrome.debugger.sendCommand(session, method, params).then(
           (value) => {
-            this.signal.removeEventListener('abort', aborted)
+            signal.removeEventListener('abort', aborted)
             resolve(value)
           },
           (cause) => {
-            this.signal.removeEventListener('abort', aborted)
+            signal.removeEventListener('abort', aborted)
             reject(cause)
           },
         )
       })
+      signal.throwIfAborted()
       this.check()
       return value as ProtocolMapping.Commands[K]['returnType']
     } catch (cause) {
-      this.signal.throwIfAborted()
+      signal.throwIfAborted()
       if (cause instanceof BrowserError) throw cause
       throw new BrowserError(
         'COMMAND_FAILED',
@@ -477,10 +544,22 @@ export class BrowserDriver {
       marked: false,
     }
     this.pages.set(tabId, page)
-    if (this.closed || this.signal.aborted) {
-      await chrome.debugger.detach({ tabId })
+    try {
       this.check()
+      await this.follow(tabId, root, page)
+    } catch (cause) {
+      // A page that could not be followed is let go, for the task to take it
+      // afresh the next time it works there.
+      if (this.pages.get(tabId) === page) {
+        this.pages.delete(tabId)
+        await chrome.debugger.detach({ tabId }).catch(() => undefined)
+      }
+      throw cause
     }
+  }
+
+  // Begins to follow a page the task has just taken.
+  private async follow(tabId: number, root: Target, page: Page) {
     await this.enable(root)
     // The page's events are followed from here on, so what it was doing when
     // control began is asked of it: a navigation yet to commit, and whether
@@ -509,12 +588,22 @@ export class BrowserDriver {
 
   // Gives a page back: without the task's mark, and no longer controlled.
   private async leave(tabId: number, page: Page | undefined) {
-    if (page?.marked)
-      await chrome.debugger
-        .sendCommand({ tabId }, 'Runtime.evaluate', {
-          expression: `(${removeMark.toString()})(${JSON.stringify(CURSOR_TAG)})`,
-        })
-        .catch(() => undefined)
+    if (page?.marked) {
+      // A page that does not answer keeps the mark, and is given back all
+      // the same.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([
+        chrome.debugger
+          .sendCommand({ tabId }, 'Runtime.evaluate', {
+            expression: `(${removeMark.toString()})(${JSON.stringify(CURSOR_TAG)})`,
+          })
+          .catch(() => undefined),
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, UNMARK_TIMEOUT_MS)
+        }),
+      ])
+      clearTimeout(timer)
+    }
     await chrome.debugger.detach({ tabId })
   }
 
@@ -837,7 +926,11 @@ export class BrowserDriver {
     return tabs
   }
 
-  async describe(action: BrowserAction): Promise<string> {
+  describe(action: BrowserAction): Promise<string> {
+    return this.limited(() => this.preview(action))
+  }
+
+  private async preview(action: BrowserAction): Promise<string> {
     if (action.action === 'open')
       return `Open a new tab: ${webURL(action.url || '')}`
     const [id, page] = await this.page(action.tabId)
@@ -1490,7 +1583,11 @@ export class BrowserDriver {
       )
   }
 
-  async execute(input: BrowserAction): Promise<BrowserResult> {
+  execute(input: BrowserAction): Promise<BrowserResult> {
+    return this.limited(() => this.act(input))
+  }
+
+  private async act(input: BrowserAction): Promise<BrowserResult> {
     const parsed = actionSchema.safeParse(input)
     if (!parsed.success)
       throw new BrowserError('INVALID_ACTION', parsed.error.message)

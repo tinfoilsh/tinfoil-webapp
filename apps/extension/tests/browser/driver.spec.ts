@@ -161,16 +161,32 @@ test.afterEach(async () => {
   }
 })
 
-async function startFixture(suffix = '') {
+async function startFixture(suffix = '', actionTimeoutMs?: number) {
   const page = await context.newPage()
   fixturePage = page
   await page.goto(`${origin}${suffix}`)
   const tabId = await worker.evaluate(
-    (url) => browserTest.start(url),
-    page.url(),
+    ({ url, actionTimeoutMs }) => browserTest.start(url, actionTimeoutMs),
+    { url: page.url(), actionTimeoutMs },
   )
   return { page, tabId }
 }
+
+// Keeps a page from answering for a while, as a script that does not yield
+// does. The page takes the title given once it answers again.
+const stall = (page: Page, ms: number, answered: string) =>
+  page.evaluate(
+    ({ ms, answered }) => {
+      setTimeout(() => {
+        const end = Date.now() + ms
+        while (Date.now() < end);
+        document.title = answered
+      })
+    },
+    { ms, answered },
+  )
+const titleOf = (id: number) =>
+  worker.evaluate(async (id) => (await chrome.tabs.get(id)).title, id)
 
 // The values an expression took on the page, frame by frame, while an action
 // ran.
@@ -844,6 +860,69 @@ test('a tab the task closes has left the task group by the time it closes', asyn
       (await chrome.tabs.query({})).map((tab) => tab.id),
     ),
   ).not.toContain(openedId)
+})
+
+// The time an action is given in the tests of a page that does not answer,
+// and how long such a page keeps from answering: well past that time.
+const ACTION_LIMIT_MS = 500
+const STALL_MS = 5 * ACTION_LIMIT_MS
+
+test('an action a page keeps waiting is given up, and the task goes on in the page once it answers', async () => {
+  const { page, tabId } = await startFixture('/long', ACTION_LIMIT_MS)
+  await execute({ action: 'read', tabId })
+  await stall(page, STALL_MS, 'Answered')
+  expect(
+    await worker.evaluate((action) => browserTest.attempt(action), {
+      action: 'scroll',
+      tabId,
+      direction: 'down',
+    } satisfies BrowserAction),
+  ).toEqual({ ok: false, code: 'ACTION_TIMED_OUT' })
+  // The action was given up while the page had yet to answer.
+  expect(await titleOf(tabId)).not.toBe('Answered')
+
+  await expect(page).toHaveTitle('Answered')
+  expect((await execute({ action: 'read', tabId })).text).toContain(
+    'button "Top"',
+  )
+})
+
+test('a page that does not answer as the task takes it is taken afresh once it does', async () => {
+  const { page, tabId } = await startFixture('/next', ACTION_LIMIT_MS)
+  await stall(page, STALL_MS, 'Answered')
+  expect(
+    await worker.evaluate((action) => browserTest.attempt(action), {
+      action: 'read',
+      tabId,
+    } satisfies BrowserAction),
+  ).toEqual({ ok: false, code: 'ACTION_TIMED_OUT' })
+  expect(await titleOf(tabId)).not.toBe('Answered')
+
+  await expect(page).toHaveTitle('Answered')
+  expect((await execute({ action: 'read', tabId })).text).toContain(
+    'heading "Next page"',
+  )
+})
+
+test('a task ends without waiting on a page that does not answer', async () => {
+  const { page, tabId } = await startFixture('/long')
+  await execute({ action: 'read', tabId })
+  // Longer than a page is given to take the task's mark off.
+  await stall(page, 8_000, 'Answered')
+  await worker.evaluate(() => browserTest.stop())
+  expect(await titleOf(tabId)).not.toBe('Answered')
+  // The page is given back all the same: the browser no longer answers the
+  // task for it.
+  expect(
+    await worker.evaluate(
+      (id) =>
+        chrome.debugger.sendCommand({ tabId: id }, 'Target.getTargetInfo').then(
+          () => true,
+          () => false,
+        ),
+      tabId,
+    ),
+  ).toBe(false)
 })
 
 test('a cursor on the page shows where the task points, out of what it captures, until the task stops', async () => {

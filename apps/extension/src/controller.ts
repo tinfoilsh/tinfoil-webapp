@@ -65,7 +65,7 @@ type Send = Omit<Extract<Command, { kind: 'send' }>, 'attachments'> & {
 type BrowserExecutor = Pick<BrowserDriver, 'execute' | 'describe' | 'dispose'>
 type CreateBrowser = (
   signal: AbortSignal,
-  interrupted: (message: string) => void,
+  interrupted: (cause: BrowserError) => void,
 ) => BrowserExecutor
 
 // The user's settings, read as a task needs them.
@@ -558,9 +558,9 @@ export class TaskController {
   }
 
   private async run(task: Task, signal: AbortSignal, turn?: Turn) {
-    const driver = this.createBrowser(signal, (message) => {
+    const driver = this.createBrowser(signal, (cause) => {
       if (signal.aborted) return
-      task.error = message
+      task.error = cause.message
       this.active?.abort.abort()
     })
     try {

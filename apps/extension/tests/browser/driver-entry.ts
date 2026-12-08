@@ -5,10 +5,14 @@ import { BrowserError } from '../../src/browser/errors'
 export { forgetTaskGroups, noteTaskGroup } from '../../src/browser/task-groups'
 
 let task: { driver: BrowserDriver; abort: AbortController } | undefined
-export async function start(url: string) {
+export async function start(url: string, actionTimeoutMs?: number) {
   await stop()
   const abort = new AbortController()
-  const driver = new BrowserDriver(abort.signal, () => abort.abort())
+  const driver = new BrowserDriver(
+    abort.signal,
+    () => abort.abort(),
+    actionTimeoutMs,
+  )
   task = { driver, abort }
   try {
     const tab = (await chrome.tabs.query({})).find((tab) => tab.url === url)
