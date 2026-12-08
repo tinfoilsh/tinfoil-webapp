@@ -13,7 +13,7 @@ export const ADD_API_CREDITS = 'Add API credits'
 export const API_CREDITS_TITLE = 'Keep chatting with API credits?'
 export const API_CREDITS_RAN_OUT = 'API credits ran out'
 export const API_CREDITS_RAN_OUT_SUGGESTION =
-  'Add API credits, or wait for your hourly limit to reset.'
+  'Add API credits, or wait for your usage limit to reset.'
 
 const BALANCE_FORMAT = new Intl.NumberFormat('en-US', {
   style: 'currency',
