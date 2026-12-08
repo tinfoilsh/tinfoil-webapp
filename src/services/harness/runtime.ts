@@ -12,6 +12,7 @@ import {
   isCloudSyncEnabled,
 } from '@/utils/cloud-sync-settings'
 import { logError } from '@/utils/error-handling'
+import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
 import { HarnessClient } from './client'
 import {
   clearCloudProfileCache,
@@ -113,6 +114,9 @@ type View = {
   profileReady: boolean
   // The account's quota as the session and its runs last reported it.
   rateLimit?: RateLimit
+  // Paying for chat with API credits past the hourly limit, as the control
+  // plane last reported it.
+  credits?: ChatCredits
 }
 
 const CHANGE_POLL_MS = 20_000
@@ -296,6 +300,10 @@ export class HarnessAPI {
       if (active === this && !this.lifetime.signal.aborted)
         publish({ rateLimit })
     }
+    client.onCredits = (credits) => {
+      if (active === this && !this.lifetime.signal.aborted)
+        publish({ credits: credits ?? undefined })
+    }
   }
   key() {
     this.lifetime.signal.throwIfAborted()
@@ -461,6 +469,12 @@ export class HarnessAPI {
         outputTokens: spend(limit.outputTokens, tokens.completion_tokens),
       },
     })
+  }
+
+  // Pays for chat with the workspace owner's API credits until the hourly
+  // limit resets, as the user accepted the control plane's offer.
+  acceptCredits() {
+    return this.client.acceptCredits(this.lifetime.signal)
   }
 
   async refresh({ credentials = false }: { credentials?: boolean } = {}) {

@@ -3,7 +3,14 @@ import { REJOIN_DELAYS_MS } from '@/services/harness/run-controller'
 import { getView } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import type { Frame, Thread, Turn } from '@/services/harness/types'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   client,
@@ -140,6 +147,80 @@ describe('a turn the harness refuses', () => {
     })
     expect(getView().rateLimit?.kind).toBe('hourly')
     expect(client.renewCredential).toHaveBeenCalledTimes(1)
+  })
+  it('offers API credits at the hourly limit and sends the refused message again once the user accepts them', async () => {
+    const resetsAt = Date.now() + 30 * 60_000
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    client.events.mockImplementationOnce(async function* () {
+      // The control plane refuses the chat access at the hourly limit,
+      // offering the owner's API credits.
+      client.onRateLimit?.({
+        kind: 'hourly',
+        maxRequests: 0,
+        remaining: 0,
+        resetsAt: new Date(resetsAt).toISOString(),
+      })
+      client.onCredits?.({
+        mode: 'offered',
+        until: resetsAt,
+        balanceDollars: 12.34,
+      })
+      yield* []
+      throw new HarnessError(
+        {
+          code: 'QUOTA_EXHAUSTED',
+          message: 'You have reached your hourly usage limit.',
+          action: 'wait',
+          kind: 'hourly',
+          resetsAt: new Date(resetsAt).toISOString(),
+        },
+        429,
+      )
+    })
+    client.events.mockImplementationOnce(async function* () {
+      await held
+    })
+    client.acceptCredits.mockImplementation(async () =>
+      client.onCredits?.({ mode: 'credits', until: resetsAt }),
+    )
+    render(<ChatInterface />)
+    const input = await screen.findByRole('textbox', { name: /message/i })
+    fireEvent.change(input, { target: { value: 'One more question' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '3-hour usage limit reached',
+    )
+
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Use API credits' })[0],
+    )
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Keep chatting with API credits?',
+    })
+    expect(
+      within(dialog).getByText(
+        /^Until \d{1,2}:\d{2}.*, replies will be charged to your API credits at API rates, including web search\. Balance: \$12\.34$/,
+      ),
+    ).toBeInTheDocument()
+    expect(client.acceptCredits).not.toHaveBeenCalled()
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Use API credits' }),
+    )
+
+    await waitFor(() => expect(client.events).toHaveBeenCalledTimes(2))
+    expect(client.acceptCredits).toHaveBeenCalledOnce()
+    expect(client.events.mock.calls[1][0]).toBe('/v1/threads/turn')
+    expect(turn(1)).toEqual(turn(0))
+    expect(
+      screen.getAllByText(/^Using API credits until \d{1,2}:\d{2}/).length,
+    ).toBeGreaterThan(0)
+    expect(
+      screen.queryByRole('button', { name: 'Use API credits' }),
+    ).not.toBeInTheDocument()
+    release()
   })
   it('keeps a failed recheck after a subscription change out of the reply error banner', async () => {
     client.post.mockImplementation(async (path) => {

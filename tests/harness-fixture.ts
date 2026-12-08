@@ -9,6 +9,7 @@ import { activateAPI, HarnessAPI, publish } from '@/services/harness/runtime'
 import type { RateLimit, Session } from '@/services/harness/types'
 import { workspaceStorageKey } from '@/services/workspaces'
 import { act } from '@testing-library/react'
+import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
 import type { VerificationReport, VerificationReportJSON } from 'tinfoil'
 import { onTestFinished, vi, type Mock } from 'vitest'
 
@@ -151,10 +152,14 @@ export interface FakeClient {
   // Mints the account's chat access again; a test reports the quota the
   // control plane answers with through onRateLimit.
   renewCredential: Mock
+  // Accepts the API credits offered and mints the account's chat access
+  // again; a test reports what the control plane answers through onCredits.
+  acceptCredits: Mock
   locate: Mock
   // A client of another workspace, which a test scripts.
   forWorkspace: Mock
   onRateLimit?: (rateLimit: RateLimit) => void
+  onCredits?: (credits: ChatCredits | null) => void
 }
 
 // Answers a signed-in client's mint of its chat access as the control plane
@@ -246,6 +251,7 @@ export function signIn({
     stream: vi.fn(async (path: string) => unexpected(path)),
     multipart: vi.fn(async (path: string) => unexpected(path)),
     renewCredential: vi.fn(async () => {}),
+    acceptCredits: vi.fn(async () => {}),
     locate: vi.fn(),
     forWorkspace: vi.fn((workspace: string | null) =>
       unexpected(`client of workspace ${workspace}`),

@@ -2,9 +2,19 @@
 
 import { cn } from '@/components/ui/utils'
 import { REQUEST_UPGRADE_EVENT } from '@/constants/chat-events'
-import { ERROR_ACTIONS, ERROR_CODES } from '@/services/harness/protocol'
+import {
+  ERROR_ACTIONS,
+  ERROR_CODES,
+  QUOTA_KINDS,
+} from '@/services/harness/protocol'
 import type { ErrorAction } from '@/services/harness/types'
 import { USAGE_LIMIT_WINDOW } from '@tinfoil/chat-client/usage-limit'
+import {
+  ADD_API_CREDITS,
+  API_CREDITS_RAN_OUT,
+  API_CREDITS_RAN_OUT_SUGGESTION,
+  API_CREDITS_URL,
+} from '@tinfoil/chat-ui/api-credits'
 import { TfBoxX } from '@tinfoilsh/tinfoil-icons'
 import {
   TfChevronDownAnimated,
@@ -189,6 +199,12 @@ function formatResetTime(error: StreamErrorInfo): string | null {
 
 function quotaClassification(error: StreamErrorInfo): ErrorClassification {
   const resetLabel = formatResetTime(error)
+  if (error.kind === QUOTA_KINDS.credits)
+    return {
+      kind: 'rate-limit',
+      title: API_CREDITS_RAN_OUT,
+      suggestion: API_CREDITS_RAN_OUT_SUGGESTION,
+    }
   if (error.kind === 'hourly')
     return {
       kind: 'rate-limit',
@@ -378,6 +394,8 @@ export function StreamErrorBanner({
         ? 'Resend message'
         : 'Try again'
   const showUpgrade = kind === 'rate-limit' && error.kind === 'free_daily'
+  const showAddCredits =
+    kind === 'rate-limit' && error.kind === QUOTA_KINDS.credits
   const showUnlock = kind === 'key' && !!onUnlock
 
   const handleDismiss = (e: React.MouseEvent) => {
@@ -449,6 +467,22 @@ export function StreamErrorBanner({
             >
               Upgrade to Premium
             </button>
+          )}
+          {showAddCredits && (
+            <a
+              href={API_CREDITS_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className={cn(
+                'flex h-9 shrink-0 items-center gap-1 self-start whitespace-nowrap rounded-site-control border px-3 text-xs font-medium transition-colors sm:self-center',
+                isDarkMode
+                  ? 'border-red-500/40 hover:bg-red-500/20'
+                  : 'border-red-300 hover:bg-red-500/10',
+              )}
+            >
+              {ADD_API_CREDITS}
+            </a>
           )}
           {showUnlock && (
             <button

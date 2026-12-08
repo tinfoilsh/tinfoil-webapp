@@ -541,6 +541,31 @@ describe('StreamErrorBanner', () => {
     }
   })
 
+  it('sends the user to add API credits once those paying past the hourly limit run out', () => {
+    render(
+      <StreamErrorBanner
+        error={{
+          code: 'QUOTA_EXHAUSTED',
+          kind: 'credits',
+          action: 'stop',
+          message: 'The API credits can no longer pay',
+        }}
+        isDarkMode={false}
+        onDismiss={vi.fn()}
+        onRetry={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent('API credits ran out')
+    expect(
+      screen.getByRole('link', { name: 'Add API credits' }),
+    ).toHaveAttribute('href', 'https://dash.tinfoil.sh/?tab=billing#credits')
+    expect(
+      screen.queryByRole('button', {
+        name: /Resend|Try again|Upgrade to Premium/,
+      }),
+    ).not.toBeInTheDocument()
+  })
+
   it("shows a document failure's own explanation", () => {
     const message =
       'Could not extract content from the document. Try exporting it again or uploading a text version.'
