@@ -1,6 +1,7 @@
 import { HarnessClient } from '@tinfoil/chat-client/client'
 import { logError } from '@tinfoil/chat-client/logging'
 import { defineBackground } from 'wxt/utils/define-background'
+import { releaseLeftGroups } from '../browser/task-groups'
 import {
   CONTROLPLANE_URL,
   HARNESS_URL,
@@ -82,6 +83,11 @@ export default defineBackground(() => {
   void privacyVerified
     .setValue(false)
     .catch((cause) => logError('Unable to share the session', cause))
+  // Nor has it a task under way, so tabs still grouped for one were left by
+  // the worker before it.
+  void releaseLeftGroups().catch((cause) =>
+    logError('Unable to return the tabs a task left grouped', cause),
+  )
   chrome.commands.onCommand.addListener((command) => {
     if (command === 'stop-task') panels.stop()
   })

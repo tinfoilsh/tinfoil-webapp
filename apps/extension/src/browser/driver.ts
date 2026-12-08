@@ -17,6 +17,7 @@ import {
 } from './element'
 import { BrowserError, outcomeUnknown } from './errors'
 import { actionSchema, webURL } from './schema'
+import { forgetTaskGroups, noteTaskGroup } from './task-groups'
 
 const PROTOCOL_VERSION = '1.3'
 // The tab group that gathers the tabs a task works in.
@@ -782,6 +783,7 @@ export class BrowserDriver {
         this.groups.set(tab.windowId, group)
       }
       this.grouped.set(id, group)
+      await noteTaskGroup(group)
     } catch (cause) {
       logError('Unable to group a tab the task works in', cause)
     }
@@ -791,6 +793,7 @@ export class BrowserDriver {
   // since moved them elsewhere.
   private async release() {
     const gathered = [...this.grouped]
+    const groups = [...this.groups.values(), ...this.grouped.values()]
     this.grouped.clear()
     this.groups.clear()
     await Promise.allSettled(
@@ -798,6 +801,9 @@ export class BrowserDriver {
         if ((await chrome.tabs.get(id)).groupId === group)
           await chrome.tabs.ungroup(id)
       }),
+    )
+    await forgetTaskGroups(groups).catch((cause) =>
+      logError('Unable to forget the tab groups of a task', cause),
     )
   }
 
