@@ -2257,6 +2257,40 @@ describe('chat access a signed-in client mints', () => {
     expect(controlplane).toHaveBeenCalledTimes(2)
   })
 
+  it("keeps sending a subscriber's last token at the hourly cap, and forgets it once the subscription ends", async () => {
+    const controlplane = vi.fn<typeof fetch>(async () =>
+      Response.json(
+        {
+          error: 'You have reached your hourly usage limit.',
+          code: 'HOURLY_LIMIT_REACHED',
+        },
+        { status: 429 },
+      ),
+    )
+    // The first token is due for renewal at once.
+    controlplane.mockImplementationOnce(async () =>
+      Response.json({
+        key: 'chat-token',
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    const secure = transport()
+    secure.fetch.mockImplementation(async () => Response.json({ ok: true }))
+    const { client } = connect(secure)
+    await client.post('/v1/threads/list', {})
+    await client.post('/v1/threads/list', {})
+    // The subscription ends, and the free key cannot be had for now.
+    controlplane.mockImplementation(async (url) =>
+      String(url).endsWith('/api/chat/token')
+        ? new Response('{}', { status: 402 })
+        : new Response('{}', { status: 503 }),
+    )
+    await client.renewCredential().catch(() => {})
+    await client.post('/v1/threads/list', {})
+    expect(access(secure)).toEqual(['chat-token', 'chat-token', null])
+  })
+
   it.each([
     { status: 429, code: 'RATE_LIMITED', retryAfter: null, heldMs: 60_000 },
     { status: 503, code: 'UPSTREAM_REFUSED', retryAfter: null, heldMs: 60_000 },
@@ -2364,7 +2398,7 @@ describe('chat access a signed-in client mints', () => {
     ).toEqual(['Bearer expired', 'Bearer fresh'])
   })
 
-  it('keeps valid access through transient refresh failures but honors a cap', async () => {
+  it('keeps valid access through transient refresh failures', async () => {
     const controlplane = stubChatAccess('held-token')
     const secure = transport()
     secure.fetch.mockImplementation(async (_url: string, init: RequestInit) =>
@@ -2384,23 +2418,6 @@ describe('chat access a signed-in client mints', () => {
       ok: true,
     })
     expect(access(secure)).toEqual(['held-token', 'held-token'])
-
-    controlplane.mockImplementation(async () =>
-      Response.json(
-        {
-          code: 'HOURLY_LIMIT_REACHED',
-          resets_at: expiresAt(),
-        },
-        { status: 429 },
-      ),
-    )
-    await expect(client.renewCredential()).rejects.toMatchObject({
-      code: 'QUOTA_EXHAUSTED',
-    })
-    await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
-      code: 'QUOTA_EXHAUSTED',
-    })
-    expect(access(secure).slice(2)).toEqual([null, null])
   })
 
   it('replaces a pending mint without letting its late answer restore old access', async () => {
