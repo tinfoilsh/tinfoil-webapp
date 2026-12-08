@@ -731,30 +731,37 @@ export class TaskController {
           'You declined the action. The task was stopped.',
         )
     }
-    const result = await this.store.executeOnce(
-      this.owner,
-      task.id,
-      receipt.runId,
-      request.executionId,
-      async (): Promise<BrowserResult> => {
-        signal.throwIfAborted()
-        if (!allowed) return { text: JSON.stringify(BROWSER_REFUSED) }
-        try {
-          return await driver.execute(request.operation)
-        } catch (cause) {
+    const result = await this.store
+      .executeOnce(
+        this.owner,
+        task.id,
+        receipt.runId,
+        request.executionId,
+        async (): Promise<BrowserResult> => {
           signal.throwIfAborted()
-          // The browser says when an action's input may have reached the
-          // page. Any other failure it names came before that, and the model
-          // can act on it.
-          if (
-            changesPage(request.operation) &&
-            (!(cause instanceof BrowserError) || cause.code === OUTCOME_UNKNOWN)
-          )
-            throw outcomeUnknown(cause)
-          return { text: JSON.stringify(browserFailure(cause)) }
-        }
-      },
-    )
+          if (!allowed) return { text: JSON.stringify(BROWSER_REFUSED) }
+          try {
+            return await driver.execute(request.operation)
+          } catch (cause) {
+            signal.throwIfAborted()
+            // The model is told of every failure, and acts on it. One the
+            // browser does not name, of an action that changes a page, may
+            // have come after the action's input reached the page.
+            return failed(
+              changesPage(request.operation) && !(cause instanceof BrowserError)
+                ? outcomeUnknown(cause)
+                : cause,
+            )
+          }
+        },
+      )
+      .catch((cause) => {
+        // An action begun before the worker stopped is not carried out
+        // again, and the model is told that it may have been.
+        if (cause instanceof BrowserError && cause.code === OUTCOME_UNKNOWN)
+          return failed(cause)
+        throw cause
+      })
     signal.throwIfAborted()
     if (result.image) {
       await this.keepCapture(task, request.toolCallId, result.image)
@@ -944,6 +951,11 @@ const withoutBytes = ({
   base64: _base64,
   ...attachment
 }: AttachmentDescriptor): AttachmentDescriptor => attachment
+
+// What the model is told of a browser action that failed.
+const failed = (cause: unknown): BrowserResult => ({
+  text: JSON.stringify(browserFailure(cause)),
+})
 
 // A message that waited for the reply, as it is sent.
 const sendOf = ({ id: _id, ...message }: QueuedMessage): Send => ({

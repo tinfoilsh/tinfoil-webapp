@@ -10,12 +10,13 @@ export class BrowserError extends Error {
 }
 
 // An action whose input may have reached the page before it failed. It is
-// not tried again: the task stops for the user to check the page.
+// not tried again: the model is told, and reads the page to learn what became
+// of it before it acts again.
 export const OUTCOME_UNKNOWN = 'OUTCOME_UNKNOWN'
 export const outcomeUnknown = (cause?: unknown) =>
   new BrowserError(
     OUTCOME_UNKNOWN,
-    'The action may have completed, but its result could not be verified. Check the page before continuing.',
+    'The action may have completed, but its result could not be verified. Read the page to see what became of it before acting again.',
     { cause },
   )
 

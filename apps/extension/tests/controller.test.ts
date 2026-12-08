@@ -20,7 +20,11 @@ import {
   VERIFICATION,
 } from '../../../tests/harness-fixture'
 import { storedThread } from '../../../tests/services/harness/thread-fixture'
-import { BrowserError, outcomeUnknown } from '../src/browser/errors'
+import {
+  BrowserError,
+  browserFailure,
+  outcomeUnknown,
+} from '../src/browser/errors'
 import { TaskController } from '../src/controller'
 import type { View } from '../src/messages'
 import { TaskStore } from '../src/storage'
@@ -1053,25 +1057,38 @@ test('a failure before an action is delivered is answered to the model, and the 
   ])
 })
 
-test('an uncertain mutation stops the run instead of becoming a retryable tool result', async () => {
-  const { controller, until, browser, actions, store } = setup()
+test('an action that may have reached the page before it failed is not tried again, and the model is told', async () => {
+  const { controller, until, browser, actions } = setup()
   const execute = browser.execute
+  let attempts = 0
   browser.execute = async () => {
-    await execute()
-    throw outcomeUnknown(new Error('Connection lost after click'))
+    const result = await execute()
+    if (++attempts === 1) throw new Error('Connection lost after click')
+    return result
   }
-  const run = stoppedByRequest('An uncertain mutation must end the stream')
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    yield started(turn)
+    yield browserRequest(turn, 'first')
+    yield browserRequest(turn, 'second')
+    yield ended(turn)
+  })
+  answerPosts({
+    '/v1/threads/browser/result': () => ({ accepted: true }),
+  })
   await controller.initialize()
   await controller.command(send)
-  const final = await until((view) => view.task?.phase === 'interrupted')
-  expect(actions()).toBe(1)
-  expect(final.task?.error).toContain('may have completed')
-  expect((await store.get('alice', final.task!.id))?.phase).toBe('interrupted')
+  const final = await until((view) => view.task?.phase === 'completed')
+  expect(final.task?.error).toBeUndefined()
+  // The click the model asked for first ran once, and the one after it once.
+  expect(actions()).toBe(2)
   expect(
-    client.post.mock.calls.filter(
-      ([path]) => path === '/v1/threads/browser/result',
-    ),
-  ).toEqual([])
+    client.post.mock.calls
+      .filter(([path]) => path === '/v1/threads/browser/result')
+      .map(([, input]) => (input as { result: { text: string } }).result),
+  ).toEqual([
+    { text: JSON.stringify(browserFailure(outcomeUnknown())) },
+    { text: 'Saved 2' },
+  ])
 })
 
 test('a message sent while the reply runs waits for it, and goes on from the chat the reply returns', async () => {
