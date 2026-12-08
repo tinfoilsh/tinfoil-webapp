@@ -1,5 +1,6 @@
 import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
 import { HarnessClient } from '@tinfoil/chat-client/client'
+import { checkUpload } from '@tinfoil/chat-client/composer'
 import {
   withAttachmentImages,
   withHeldImages,
@@ -1155,6 +1156,7 @@ export class TaskController {
     file: File,
     signal?: AbortSignal,
   ): Promise<AttachmentDescriptor> {
+    checkUpload(file, this.session?.composer.attachments ?? [])
     const { attachment } = await this.client.upload<{
       attachment: AttachmentDescriptor
     }>(ROUTES.attachmentUpload, file, {}, signal)

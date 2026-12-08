@@ -1,3 +1,5 @@
+import { BYTES_PER_MB } from '@tinfoil/chat-client/format-file-size'
+
 export const HARNESS_URL =
   import.meta.env.WXT_HARNESS_URL || 'https://chat-api.tinfoil.sh'
 export const CONTROLPLANE_URL =
@@ -35,7 +37,7 @@ export const MAX_RECORDING_CHARS = 12_000_000
 // travels as: that of the largest file the chat service takes, 33 MiB, with
 // room to spare.
 export const MAX_UPLOAD_CHARS = 48_000_000
-export const MAX_UPLOAD_BYTES = (MAX_UPLOAD_CHARS / 4) * 3
+export const MAX_DOCUMENT_CHARS = 50 * BYTES_PER_MB
 export const MAX_FILE_NAME_CHARS = 255
 export const MAX_MESSAGE_ATTACHMENTS = 10
 

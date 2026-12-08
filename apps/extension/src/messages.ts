@@ -9,6 +9,7 @@ import type {
 import type { VerificationDocument } from '@tinfoil/chat-client/verification-document'
 import { z } from 'zod'
 import {
+  MAX_DOCUMENT_CHARS,
   MAX_FILE_NAME_CHARS,
   MAX_MESSAGE_ATTACHMENTS,
   MAX_PROMPT_CHARS,
@@ -29,9 +30,10 @@ const imageSchema = fileSchema.extend({
   kind: z.literal('image'),
   thumbnail: z.string().max(MAX_UPLOAD_CHARS).optional(),
   description: z.string().max(MAX_PROMPT_CHARS).optional(),
+  // The file, in base64.
   base64: z.string().min(1).max(MAX_UPLOAD_CHARS),
 })
-const extractedText = z.string().max(MAX_UPLOAD_CHARS)
+const extractedText = z.string().max(MAX_DOCUMENT_CHARS)
 export const attachmentSchema = z.discriminatedUnion('kind', [
   imageSchema,
   fileSchema.extend({
@@ -47,7 +49,7 @@ export const attachmentSchema = z.discriminatedUnion('kind', [
           z.object({
             page: z.number().int(),
             text: extractedText,
-            image: z.string().max(MAX_UPLOAD_CHARS),
+            image: z.string().max(MAX_DOCUMENT_CHARS),
             is_scanned: z.boolean(),
           }),
         )
@@ -197,8 +199,9 @@ export const toWorkerSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('upload'),
     id: z.string(),
-    // The file, in base64.
-    file: z.string().min(1).max(MAX_UPLOAD_CHARS),
+    blobUrl: z
+      .string()
+      .refine((url) => url.startsWith(`blob:${chrome.runtime.getURL('')}`)),
     fileName: z.string().min(1).max(MAX_FILE_NAME_CHARS),
     mimeType: z.string().max(100),
   }),

@@ -6,10 +6,12 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react'
+import { BYTES_PER_MB } from '@tinfoil/chat-client/format-file-size'
 import { ERROR_ACTIONS, ERROR_CODES } from '@tinfoil/chat-client/protocol'
 import { initialChat } from '@tinfoil/chat-client/reducer'
 import { HarnessError } from '@tinfoil/chat-client/sse'
 import 'fake-indexeddb/auto'
+import { resolveObjectURL } from 'node:buffer'
 import { createElement } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { fakeBrowser } from 'wxt/testing/fake-browser'
@@ -27,7 +29,7 @@ type Sent = {
   type: string
   id?: string
   audio?: string
-  file?: string
+  blobUrl?: string
   fileName?: string
   mimeType?: string
   token?: string | null
@@ -265,7 +267,7 @@ test('a file reaches the worker whole and is answered with its attachment, or wh
   const first = await uploadRequested()
   expect(first).toMatchObject({ fileName: 'page.png', mimeType: 'image/png' })
   expect(
-    Uint8Array.from(atob(first.file!), (byte) => byte.charCodeAt(0)),
+    new Uint8Array(await resolveObjectURL(first.blobUrl!)!.arrayBuffer()),
   ).toEqual(RECORDING)
   const attachment = {
     id: 'picture',
@@ -277,6 +279,7 @@ test('a file reaches the worker whole and is answered with its attachment, or wh
   }
   answer({ type: 'uploaded', id: first.id, attachment })
   await expect(uploaded).resolves.toEqual(attachment)
+  expect(resolveObjectURL(first.blobUrl!)).toBeUndefined()
 
   sent = []
   const refused = connection.upload(picture).catch((cause) => cause)
@@ -296,11 +299,42 @@ test('a file reaches the worker whole and is answered with its attachment, or wh
 
   sent = []
   const cutOff = connection.upload(picture).catch((cause) => cause)
-  await uploadRequested()
+  expect(resolveObjectURL(second.blobUrl!)).toBeUndefined()
+  const last = await uploadRequested()
   disconnect()
   expect(await cutOff).toEqual(
     new Error('The extension restarted before it answered. Try again.'),
   )
+  expect(resolveObjectURL(last.blobUrl!)).toBeUndefined()
+  close()
+})
+
+test('a 50 MiB text attachment crosses the upload port by reference and its full text can be sent', async () => {
+  const { connection, close } = connected()
+  const textContent = 'a'.repeat(50 * BYTES_PER_MB)
+  const file = new File([textContent], 'large.txt', { type: 'text/plain' })
+  const uploading = connection.upload(file)
+  const request = sent.find((entry) => entry.type === 'upload')!
+  expect(resolveObjectURL(request.blobUrl!)?.size).toBe(file.size)
+  const attachment = {
+    id: 'large',
+    kind: 'document',
+    mimeType: file.type,
+    fileName: file.name,
+    textContent,
+  }
+  answer({ type: 'uploaded', id: request.id!, attachment })
+  const ready = await uploading
+  const command = {
+    kind: 'send',
+    content: '',
+    model: 'gpt-oss-120b',
+    effort: 'low',
+    attachments: [ready],
+  }
+  expect(
+    toWorkerSchema.parse({ type: 'command', id: 'send', command }),
+  ).toMatchObject({ command })
   close()
 })
 
