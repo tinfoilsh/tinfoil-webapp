@@ -318,9 +318,7 @@ export class ChatCredentialCache {
         {
           code: ERROR_CODES.quotaExhausted,
           action: ERROR_ACTIONS.wait,
-          message:
-            str(value.error) ||
-            `You have reached your ${USAGE_LIMIT_WINDOW} usage limit.`,
+          message: `You have reached your ${USAGE_LIMIT_WINDOW} usage limit.`,
           kind: 'hourly',
           resetsAt,
           retryAfter,
