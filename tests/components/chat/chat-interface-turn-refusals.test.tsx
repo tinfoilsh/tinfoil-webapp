@@ -1,4 +1,6 @@
 import { ChatInterface } from '@/components/chat/chat-interface'
+import { Toaster } from '@/components/ui/toaster'
+import { useToast } from '@/hooks/use-toast'
 import { REJOIN_DELAYS_MS } from '@/services/harness/run-controller'
 import { getView } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
@@ -7,11 +9,12 @@ import {
   act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
 } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   client,
   fakeTimeouts,
@@ -536,4 +539,55 @@ describe('a turn the harness refuses', () => {
       finish()
     },
   )
+})
+
+describe('the API credits offered at the hourly limit', () => {
+  const MINUTE_MS = 60_000
+  const offer = (until: number) =>
+    act(() => {
+      client.onRateLimit?.({
+        kind: 'hourly',
+        maxRequests: 0,
+        remaining: 0,
+        resetsAt: new Date(until).toISOString(),
+      })
+      client.onCredits?.({ mode: 'offered', until })
+    })
+  const askToUseCredits = () =>
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Use API credits' })[0],
+    )
+  const confirmation = () =>
+    screen.queryByRole('alertdialog', {
+      name: 'Keep chatting with API credits?',
+    })
+
+  // The toast module keeps its toasts across tests.
+  afterEach(() => {
+    const { result, unmount } = renderHook(() => useToast())
+    act(() => result.current.dismiss())
+    unmount()
+  })
+
+  it('tells the user when the credits cannot be used, and sends nothing', async () => {
+    client.acceptCredits.mockRejectedValue(new TypeError('Failed to fetch'))
+    render(
+      <>
+        <ChatInterface />
+        <Toaster />
+      </>,
+    )
+    await screen.findByRole('textbox', { name: /message/i })
+    await offer(Date.now() + 30 * MINUTE_MS)
+    askToUseCredits()
+    fireEvent.click(
+      within(confirmation()!).getByRole('button', { name: 'Use API credits' }),
+    )
+
+    expect(
+      await screen.findByText('Failed to keep chatting with API credits'),
+    ).toBeInTheDocument()
+    expect(client.acceptCredits).toHaveBeenCalledOnce()
+    expect(client.events).not.toHaveBeenCalled()
+  })
 })

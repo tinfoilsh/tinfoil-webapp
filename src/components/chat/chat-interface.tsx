@@ -862,6 +862,12 @@ export function ChatInterface({
         component: 'ChatInterface',
         action: 'acceptCredits',
       })
+      toast({
+        title: 'Failed to keep chatting with API credits',
+        description:
+          cause instanceof HarnessError ? cause.message : 'Please try again.',
+        variant: 'destructive',
+      })
       return
     }
     if (
