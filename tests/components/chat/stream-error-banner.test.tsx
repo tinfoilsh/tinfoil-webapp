@@ -505,7 +505,7 @@ describe('StreamErrorBanner', () => {
       />,
     )
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'Hourly usage limit reached',
+      '3-hour usage limit reached',
     )
     expect(screen.getByRole('alert')).toHaveTextContent(
       `Your limit resets at ${label}.`,

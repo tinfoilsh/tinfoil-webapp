@@ -75,11 +75,11 @@ describe('RateLimitBanner', () => {
   it.each([
     {
       resetsAt: RESET_AT,
-      text: /^You've reached your hourly usage limit — resets at \d{1,2}:\d{2}/,
+      text: /^You've reached your 3-hour usage limit — resets at \d{1,2}:\d{2}/,
     },
     {
       resetsAt: 'not-a-date',
-      text: /^You've reached your hourly usage limit$/,
+      text: /^You've reached your 3-hour usage limit$/,
     },
   ])(
     'shows when an hourly limit resets only for a valid time: $resetsAt',
@@ -135,7 +135,7 @@ describe('hourly limit recheck', () => {
 
   it('rechecks the session, disables duplicate clicks, and removes the banner when access returns', async () => {
     render(<LiveBanner />)
-    expect(screen.getByRole('status')).toHaveTextContent('hourly usage limit')
+    expect(screen.getByRole('status')).toHaveTextContent('3-hour usage limit')
     let respond!: (value: unknown) => void
     session.mockImplementationOnce(
       () =>
@@ -170,7 +170,7 @@ describe('hourly limit recheck', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
     })
 
-    expect(screen.getByRole('status')).toHaveTextContent('hourly usage limit')
+    expect(screen.getByRole('status')).toHaveTextContent('3-hour usage limit')
     expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled()
   })
 })

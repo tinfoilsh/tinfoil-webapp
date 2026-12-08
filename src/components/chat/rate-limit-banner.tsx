@@ -4,6 +4,7 @@ import { cn } from '@/components/ui/utils'
 import { DAILY_RATE_LIMIT_MESSAGE } from '@/constants/rate-limits'
 import type { RateLimit as RateLimitInfo } from '@/services/harness/types'
 import { logError } from '@/utils/error-handling'
+import { USAGE_LIMIT_WINDOW } from '@tinfoil/chat-client/usage-limit'
 import { useState } from 'react'
 
 const RATE_LIMIT_WARNING_THRESHOLD = 3
@@ -81,7 +82,7 @@ export function RateLimitBanner({
       >
         <span className="font-aeonik text-xs font-medium">
           {isHourly
-            ? `You've reached your hourly usage limit${resetLabel ? ` — resets at ${resetLabel}` : ''}`
+            ? `You've reached your ${USAGE_LIMIT_WINDOW} usage limit${resetLabel ? ` — resets at ${resetLabel}` : ''}`
             : exhausted
               ? DAILY_RATE_LIMIT_MESSAGE
               : `You have ${rateLimit.remaining} free request${rateLimit.remaining === 1 ? '' : 's'} left today`}

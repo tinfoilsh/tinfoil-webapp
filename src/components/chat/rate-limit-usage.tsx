@@ -7,6 +7,7 @@ import type {
   RateLimit as RateLimitInfo,
   TokenBudget,
 } from '@/services/harness/types'
+import { USAGE_LIMIT_WINDOW } from '@tinfoil/chat-client/usage-limit'
 import { useEffect, useState } from 'react'
 
 const COUNTDOWN_TICK_MS = 60 * 1000
@@ -151,7 +152,8 @@ export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
 
   if (!isPremium || !hasTokenUsage(rateLimit)) return null
 
-  const title = rateLimit.kind === 'hourly' ? 'Hourly usage' : 'Daily usage'
+  const title =
+    rateLimit.kind === 'hourly' ? `${USAGE_LIMIT_WINDOW} usage` : 'Daily usage'
 
   return (
     <div className="space-y-2 px-3 py-2">

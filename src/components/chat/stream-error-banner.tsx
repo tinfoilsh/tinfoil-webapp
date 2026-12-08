@@ -4,6 +4,7 @@ import { cn } from '@/components/ui/utils'
 import { REQUEST_UPGRADE_EVENT } from '@/constants/chat-events'
 import { ERROR_ACTIONS, ERROR_CODES } from '@/services/harness/protocol'
 import type { ErrorAction } from '@/services/harness/types'
+import { USAGE_LIMIT_WINDOW } from '@tinfoil/chat-client/usage-limit'
 import { TfBoxX } from '@tinfoilsh/tinfoil-icons'
 import {
   TfChevronDownAnimated,
@@ -191,7 +192,7 @@ function quotaClassification(error: StreamErrorInfo): ErrorClassification {
   if (error.kind === 'hourly')
     return {
       kind: 'rate-limit',
-      title: 'Hourly usage limit reached',
+      title: `${USAGE_LIMIT_WINDOW} usage limit reached`,
       suggestion: resetLabel
         ? `Your limit resets at ${resetLabel}. Your message was not lost.`
         : 'Please wait for the limit to reset before trying again.',

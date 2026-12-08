@@ -1,6 +1,7 @@
 import { DAILY_RATE_LIMIT_MESSAGE } from '@/constants/rate-limits'
 import { ERROR_CODES } from '@/services/harness/protocol'
 import { HarnessError } from '@/services/harness/sse'
+import { USAGE_LIMIT_WINDOW } from '@tinfoil/chat-client/usage-limit'
 
 // What an upload refusal tells the user. A document the harness could not
 // convert carries the document service's own explanation as its message.
@@ -21,7 +22,7 @@ export function uploadErrorMessage(
     }
     if (code === ERROR_CODES.quotaExhausted)
       return kind === 'hourly'
-        ? "You've reached your hourly usage limit."
+        ? `You've reached your ${USAGE_LIMIT_WINDOW} usage limit.`
         : DAILY_RATE_LIMIT_MESSAGE
     return error.message || fallback
   }

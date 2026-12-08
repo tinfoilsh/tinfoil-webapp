@@ -275,7 +275,7 @@ it.each([
       },
       429,
     ),
-    "You've reached your hourly usage limit.",
+    "You've reached your 3-hour usage limit.",
   ],
   // A conversion that failed downstream would only fail again.
   [
