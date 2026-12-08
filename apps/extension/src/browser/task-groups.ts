@@ -14,18 +14,23 @@ async function notedGroups(): Promise<number[]> {
   return kept[TASK_GROUPS_KEY]
 }
 
-export async function noteTaskGroup(group: number) {
-  const noted = await notedGroups()
-  if (!noted.includes(group))
-    await chrome.storage.local.set({ [TASK_GROUPS_KEY]: [...noted, group] })
+// Changes what is noted, one change at a time: each starts from what the one
+// before it kept, whichever of a task and a worker that is starting makes it.
+async function update(change: (noted: number[]) => number[]) {
+  await navigator.locks.request(TASK_GROUPS_KEY, async () => {
+    await chrome.storage.local.set({
+      [TASK_GROUPS_KEY]: change(await notedGroups()),
+    })
+  })
 }
 
-export async function forgetTaskGroups(groups: Iterable<number>) {
+export function noteTaskGroup(group: number) {
+  return update((noted) => [...new Set([...noted, group])])
+}
+
+export function forgetTaskGroups(groups: Iterable<number>) {
   const returned = new Set(groups)
-  const noted = await notedGroups()
-  const kept = noted.filter((group) => !returned.has(group))
-  if (kept.length !== noted.length)
-    await chrome.storage.local.set({ [TASK_GROUPS_KEY]: kept })
+  return update((noted) => noted.filter((group) => !returned.has(group)))
 }
 
 // Returns to the tab strip the tabs of the groups a worker left as it

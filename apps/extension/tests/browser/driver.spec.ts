@@ -772,6 +772,49 @@ test('tabs a worker left grouped as it stopped are returned by the one that star
   }
 })
 
+test('a group noted as another is forgotten is returned by the worker that starts after', async () => {
+  const { page } = await startFixture('/?noted-forgotten')
+  const other = await context.newPage()
+  try {
+    await other.goto(`${origin}/?noted-other`)
+    const [forgottenId, notedId] = [
+      await tabOf(page.url()),
+      await tabOf(other.url()),
+    ]
+    const [forgotten, noted] = await worker.evaluate(
+      (ids) => Promise.all(ids.map((id) => chrome.tabs.group({ tabIds: id }))),
+      [forgottenId, notedId],
+    )
+    await worker.evaluate(
+      (group) => browserTest.noteTaskGroup(group),
+      forgotten,
+    )
+    // A worker that is starting forgets a group as a task notes another.
+    await worker.evaluate(
+      ({ forgotten, noted }) =>
+        Promise.all([
+          browserTest.forgetTaskGroups([forgotten]),
+          browserTest.noteTaskGroup(noted),
+        ]),
+      { forgotten, noted },
+    )
+    await reloadExtension()
+
+    await expect
+      .poll(() =>
+        worker.evaluate(
+          async (id) => (await chrome.tabs.get(id)).groupId,
+          notedId,
+        ),
+      )
+      .not.toBe(noted)
+    expect(await groupOf(notedId)).toBeNull()
+    expect(await groupOf(forgottenId)).toMatchObject({ groupId: forgotten })
+  } finally {
+    await other.close()
+  }
+})
+
 test('a tab the task closes has left the task group by the time it closes', async () => {
   await startFixture('/?closing-grouped')
   const opened = (await execute({ action: 'open', url: `${origin}/next` })).text

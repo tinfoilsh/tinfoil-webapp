@@ -2,6 +2,8 @@ import type { BrowserAction } from '@tinfoil/chat-client/types'
 import { BrowserDriver } from '../../src/browser/driver'
 import { BrowserError } from '../../src/browser/errors'
 
+export { forgetTaskGroups, noteTaskGroup } from '../../src/browser/task-groups'
+
 let task: { driver: BrowserDriver; abort: AbortController } | undefined
 export async function start(url: string) {
   await stop()
