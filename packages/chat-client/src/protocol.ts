@@ -96,6 +96,9 @@ export const ARTIFACT_VERSIONS_FEATURE = 'artifactVersions'
 // harness without it refuses a profile change that names it.
 export const ALWAYS_NOTIFY_FEATURE = 'alwaysNotify'
 
+// The longest chat title the harness keeps, which it refuses a rename past.
+export const MAX_TITLE_LENGTH = 256
+
 // A run's stream: a turn starts one, and following one replays it.
 export type RunRoute = typeof ROUTES.turn | typeof ROUTES.follow
 
