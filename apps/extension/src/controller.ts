@@ -843,30 +843,13 @@ export class TaskController {
       request.executionId,
     )
     const allowed = !!previous || (await this.browserAllowed(task, signal))
-    if (
+    const unseen =
       !previous &&
       allowed &&
       changesPage(request.operation) &&
       (await this.reviewRequired())
-    ) {
-      const preview = await driver.describe(request.operation)
-      signal.throwIfAborted()
-      const allow = await this.untilAnswered(
-        task,
-        signal,
-        (resolve) => {
-          this.review = { request, preview, resolve }
-        },
-        () => {
-          this.review = undefined
-        },
-      )
-      if (!allow)
-        throw new BrowserError(
-          'USER_REFUSED',
-          'You declined the action. The task was stopped.',
-        )
-    }
+        ? await this.reviewed(task, request, driver, signal)
+        : undefined
     const result = await this.store
       .executeOnce(
         this.owner,
@@ -876,6 +859,7 @@ export class TaskController {
         async (): Promise<BrowserResult> => {
           signal.throwIfAborted()
           if (!allowed) return { text: JSON.stringify(BROWSER_REFUSED) }
+          if (unseen) return unseen
           try {
             return await driver.execute(request.operation)
           } catch (cause) {
@@ -914,6 +898,41 @@ export class TaskController {
       },
       signal,
     )
+  }
+
+  // Has the user review an action that changes a page before it runs. One
+  // that cannot be shown to them does not run: returns what the model is told
+  // of it instead.
+  private async reviewed(
+    task: Task,
+    request: BrowserToolRequest,
+    driver: BrowserExecutor,
+    signal: AbortSignal,
+  ): Promise<BrowserResult | undefined> {
+    let preview: string
+    try {
+      preview = await driver.describe(request.operation)
+    } catch (cause) {
+      signal.throwIfAborted()
+      return failed(cause)
+    }
+    signal.throwIfAborted()
+    const allow = await this.untilAnswered(
+      task,
+      signal,
+      (resolve) => {
+        this.review = { request, preview, resolve }
+      },
+      () => {
+        this.review = undefined
+      },
+    )
+    if (!allow)
+      throw new BrowserError(
+        'USER_REFUSED',
+        'You declined the action. The task was stopped.',
+      )
+    return undefined
   }
 
   // Keeps the picture an action took of the page with its chat, for the user

@@ -1180,6 +1180,38 @@ test('an action that may have reached the page before it failed is not tried aga
   ])
 })
 
+test('an action that cannot be shown for review does not run, and the model is told why', async () => {
+  const { controller, until, browser, actions, views, setReviewActions } =
+    setup()
+  setReviewActions(true)
+  const gone = new BrowserError(
+    'TAB_UNAVAILABLE',
+    'This tab is no longer available. List the tabs again.',
+  )
+  browser.describe = async () => {
+    throw gone
+  }
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    yield started(turn)
+    yield browserRequest(turn)
+    yield ended(turn)
+  })
+  answerPosts({
+    '/v1/threads/browser/result': () => ({ accepted: true }),
+  })
+  await controller.initialize()
+  await controller.command(send)
+  const final = await until((view) => view.task?.phase === 'completed')
+  expect(final.task?.error).toBeUndefined()
+  expect(actions()).toBe(0)
+  expect(views.filter((view) => view.pending)).toEqual([])
+  expect(
+    client.post.mock.calls
+      .filter(([path]) => path === '/v1/threads/browser/result')
+      .map(([, input]) => (input as { result: { text: string } }).result),
+  ).toEqual([{ text: JSON.stringify(browserFailure(gone)) }])
+})
+
 test('a run the chat service fails takes itself up again after a pause, without showing the failure', async () => {
   holdWaits()
   const { controller, until, views } = setup()
