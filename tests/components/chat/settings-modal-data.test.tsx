@@ -747,7 +747,7 @@ describe('importing chats from the Data tab', () => {
       jobId: null,
       warnings: ['1 attachment could not be read.'],
     })
-    renderData()
+    renderData({ isPremium: true })
 
     pickFiles('ChatGPT', [chatGptExport])
     await importStaged()
@@ -783,36 +783,12 @@ describe('importing chats from the Data tab', () => {
     expect(status).toHaveTextContent('1 attachment could not be read.')
   })
 
-  it('keeps the chats a signed-out import returns in this tab', async () => {
-    page.isSignedIn = false
-    connect()
-    answerImport([importedLine], { jobId: null, warnings: [] })
-    renderData()
-
-    expect(
-      screen.getByText(/imported chats stay in this browser tab/),
-    ).toBeVisible()
-    pickFiles('ChatGPT', [chatGptExport])
-    await importStaged()
-
-    expect((await sentForm()).parts[0]).toEqual([
-      'options',
-      { target: 'device' },
-    ])
-    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
-      title: 'Import complete',
-      description: 'Imported 1 chat from ChatGPT',
-    })
-    expect(await localThreadStore('tab').get(imported.id)).toEqual(imported)
-    expect(await localThreadStore('device').list()).toEqual([])
-  })
-
   it('reports the chats a repeated import found already on this device', async () => {
     connect()
     const renamed = { ...imported, title: 'Plants I renamed' }
     await localThreadStore('device').update(imported.id, () => renamed)
     answerImport([importedLine], { jobId: null, warnings: [] })
-    renderData()
+    renderData({ isPremium: true })
 
     pickFiles('ChatGPT', [chatGptExport])
     await importStaged()
@@ -842,7 +818,7 @@ describe('importing chats from the Data tab', () => {
         }),
       ),
     )
-    renderData()
+    renderData({ isPremium: true })
 
     pickFiles('ChatGPT', [chatGptExport])
     fireEvent.click(
@@ -874,7 +850,7 @@ describe('importing chats from the Data tab', () => {
         answer = resolve
       }),
     )
-    renderData()
+    renderData({ isPremium: true })
 
     pickFiles('ChatGPT', [chatGptExport])
     fireEvent.click(
@@ -937,7 +913,7 @@ describe('importing chats from the Data tab', () => {
           .join(''),
       ),
     )
-    renderData()
+    renderData({ isPremium: true })
 
     pickFiles('ChatGPT', [chatGptExport])
     await importStaged()
@@ -956,26 +932,6 @@ describe('importing chats from the Data tab', () => {
     expect(await localThreadStore('device').get(imported.id)).toEqual(imported)
   })
 
-  it('keeps Claude archives, which can hold projects, for subscribers', async () => {
-    connect({ cloud: true })
-    renderData()
-
-    pickFiles('Claude', [
-      new File(['zip'], 'claude-export.zip', { type: 'application/zip' }),
-    ])
-
-    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
-      title: 'Premium required',
-      description: 'Claude archives containing projects require Premium',
-      variant: 'destructive',
-    })
-    expect(
-      screen.queryByRole('button', { name: 'Import conversations' }),
-    ).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Conversations' })).toBeEnabled()
-    expect(client.multipart).not.toHaveBeenCalled()
-  })
-
   it('imports to the cloud with cloud sync and follows the job it started', async () => {
     connect({ cloud: true })
     answerImport([], { jobId: 'job-1', warnings: [] })
@@ -983,7 +939,7 @@ describe('importing chats from the Data tab', () => {
       if (path !== '/v1/import/status') throw new Error(`Unexpected ${path}`)
       return { status: 'running', imported: 0, failed: 0, total: 1 }
     })
-    renderData()
+    renderData({ isPremium: true })
 
     pickFiles('ChatGPT', [chatGptExport])
     await importStaged()
@@ -1030,7 +986,7 @@ describe('importing chats from the Data tab', () => {
       if (path !== '/v1/import/status') throw new Error(`Unexpected ${path}`)
       return statuses.shift()
     })
-    renderData()
+    renderData({ isPremium: true })
 
     pickFiles('ChatGPT', [chatGptExport])
     await importStaged()
@@ -1166,6 +1122,12 @@ describe('importing chats from the Data tab', () => {
       413,
       'This is more than the chat service accepts. Remove some large images or documents, or choose a smaller file, then try again.',
     ],
+    [
+      'SUBSCRIPTION_REQUIRED',
+      'stop',
+      403,
+      'Importing chats and restoring backups requires Premium.',
+    ],
   ])(
     'explains an import refused with %s',
     async (code, action, status, copy) => {
@@ -1176,7 +1138,7 @@ describe('importing chats from the Data tab', () => {
           status,
         ),
       )
-      renderData()
+      renderData({ isPremium: true })
 
       pickFiles('ChatGPT', [chatGptExport])
       await importStaged()
@@ -1203,7 +1165,7 @@ describe('a chat list that fails to reload after an action', () => {
     connect()
     answerImport([importedLine], { jobId: null, warnings: [] })
     const onChatsUpdated = failedRefresh()
-    renderData({ onChatsUpdated })
+    renderData({ isPremium: true, onChatsUpdated })
 
     pickFiles('ChatGPT', [chatGptExport])
     fireEvent.click(

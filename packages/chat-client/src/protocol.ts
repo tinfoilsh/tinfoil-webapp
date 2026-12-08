@@ -160,6 +160,8 @@ export const ERROR_CODES = {
   searchIndexFailed: 'SEARCH_INDEX_FAILED',
   importInvalid: 'IMPORT_INVALID',
   importTooLarge: 'IMPORT_TOO_LARGE',
+  // Only a Tinfoil Chat subscriber imports or restores an archive.
+  subscriptionRequired: 'SUBSCRIPTION_REQUIRED',
   payloadTooLarge: 'PAYLOAD_TOO_LARGE',
   // The request needs the chat access the browser mints, which it lacked or
   // which expired.

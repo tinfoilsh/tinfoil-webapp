@@ -348,10 +348,10 @@ function splitOriginals(imported: StoredThread): {
   return { thread: { ...imported, messages }, originals }
 }
 
-// The chat service reads an export or backup in any format it knows. It
-// stores cloud data in a job, which the content key opens; the chats for
-// this device come back and are stored here as they arrive. A chat this
-// device holds already is kept as it is.
+// The chat service reads an export or backup in any format it knows, for a
+// subscriber. It stores cloud data in a job, which the content key opens;
+// the chats for this device come back and are stored here as they arrive. A
+// chat this device holds already is kept as it is.
 async function importFile(
   file: File,
   target: ImportTarget,
@@ -359,11 +359,11 @@ async function importFile(
   onStored?: (stored: number) => void,
 ): Promise<FileImport> {
   const api = harnessAPI()
-  if (target === 'cloud' && !api.userId)
+  if (!api.userId)
     throw new HarnessError({
       code: ERROR_CODES.unauthenticated,
       action: ERROR_ACTIONS.stop,
-      message: 'Sign in to import into the cloud.',
+      message: 'Sign in to import chats.',
     })
   const store = deviceStore(api)
   const key = target === 'cloud' ? api.key() : undefined

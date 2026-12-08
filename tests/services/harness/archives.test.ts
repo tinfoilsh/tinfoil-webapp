@@ -92,41 +92,19 @@ beforeEach(() => {
 })
 
 describe('runImports', () => {
-  it('refuses a signed-out cloud import before uploading its archive', async () => {
-    signIn({ userId: null })
-    client.multipart.mockResolvedValue(
-      importResponse([], { jobId: 'unexpected-job', warnings: [] }),
-    )
-    await expect(
-      runImports('cloud', [namedFile('private.json')], { wait: noWait }),
-    ).rejects.toMatchObject({ cause: { code: 'UNAUTHENTICATED' } })
-    expect(client.multipart).not.toHaveBeenCalled()
-  })
-
-  it("keeps a signed-out import in the tab, apart from an account's chats on this device", async () => {
-    const accountChat = storedThread('account-chat', { title: 'Account data' })
-    await localThreadStore('device').add(accountChat)
-    signIn({ userId: null })
-    const imported = storedThread('imported-chat', { title: 'Imported' })
-    client.multipart.mockResolvedValue(
-      importResponse([imported], { jobId: null, warnings: [] }),
-    )
-
-    const result = await runImports(
-      'device',
-      [namedFile('conversations.json')],
-      { wait: noWait },
-    )
-
-    expect(importRequests()).toEqual([
-      ['/v1/import', { target: 'device' }, 'conversations.json'],
-    ])
-    expect(result).toMatchObject({ imported: 1, skipped: 0 })
-    expect(await localThreadStore('tab').get(imported.id)).toEqual(imported)
-    expect(
-      (await localThreadStore('device').list()).map(({ id }) => id),
-    ).toEqual([accountChat.id])
-  })
+  it.each(['cloud', 'device'] as const)(
+    'refuses a signed-out %s import before uploading its archive',
+    async (target) => {
+      signIn({ userId: null })
+      client.multipart.mockResolvedValue(
+        importResponse([], { jobId: 'unexpected-job', warnings: [] }),
+      )
+      await expect(
+        runImports(target, [namedFile('private.json')], { wait: noWait }),
+      ).rejects.toMatchObject({ cause: { code: 'UNAUTHENTICATED' } })
+      expect(client.multipart).not.toHaveBeenCalled()
+    },
+  )
 
   it('reports an export saved whose manifest cannot be read', async () => {
     vi.doMock('@zip.js/zip.js', () => {
