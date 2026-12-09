@@ -2204,6 +2204,52 @@ describe('chat access a signed-in client mints', () => {
     ])
   })
 
+  it('asks for chat access again once a run stops at the free daily limit, as after subscribing', async () => {
+    let subscribed = false
+    const controlplane = vi.fn<typeof fetch>(async (url) =>
+      String(url).endsWith('/api/chat/token')
+        ? subscribed
+          ? Response.json({ key: 'chat-token', expires_at: expiresAt() })
+          : new Response('{}', { status: 402 })
+        : Response.json({
+            key: 'free_key',
+            expires_at: expiresAt(),
+            is_free_tier: true,
+            rate_limit: { max_requests: 10, remaining: 0 },
+          }),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    const secure = transport()
+    secure.fetch.mockImplementation(async (url: string) =>
+      url.endsWith('/v1/threads/follow')
+        ? new Response(
+            stream(
+              `id: 1\ndata: ${JSON.stringify({ type: 'RUN_ERROR', threadId: 't', runId: 'r', message: 'The daily quota is exhausted', code: 'QUOTA_EXHAUSTED', kind: 'free_daily', action: 'wait' })}\n\n`,
+            ),
+            { headers: { 'Content-Type': 'text/event-stream' } },
+          )
+        : Response.json({}),
+    )
+    const { client } = connect(secure)
+    onTestFinished(() => client.dispose())
+    await client.post('/v1/threads/list', {})
+    expect(access(secure)).toEqual(['free_key'])
+
+    // The user subscribes as their run stops at the free daily limit.
+    subscribed = true
+    for await (const _frame of client.events('/v1/threads/follow', {
+      threadId: 't',
+      runId: 'r',
+    }));
+    await vi.waitFor(() =>
+      expect(
+        controlplane.mock.calls.map((call) => String(call[0])).at(-1),
+      ).toBe(`${CONTROLPLANE}/api/chat/token`),
+    )
+    await client.post('/v1/threads/list', {})
+    expect(access(secure).at(-1)).toBe('chat-token')
+  })
+
   it('keeps an hourly cap until it lifts and shows it where access is needed', async () => {
     const resetsAt = new Date(Date.now() + 30 * 60_000).toISOString()
     const controlplane = vi.fn<typeof fetch>(async () =>

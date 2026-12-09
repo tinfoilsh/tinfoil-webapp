@@ -317,12 +317,14 @@ export class HarnessClient {
 
   // A quota the harness stopped at leaves access the control plane no longer
   // renews, so the control plane is asked what it gives now: at the hourly
-  // limit, it may offer API credits. Credits that ran out end the access
-  // they paid for.
+  // limit, it may offer API credits, and past the free daily limit, an
+  // account that has subscribed since gets a subscriber's access. Credits
+  // that ran out end the access they paid for.
   private noticeQuota({ code, kind }: Pick<HarnessErrorBody, 'code' | 'kind'>) {
     if (code !== ERROR_CODES.quotaExhausted) return
     if (kind === QUOTA_KINDS.credits) this.chat.creditsRanOut()
-    else if (kind === QUOTA_KINDS.hourly) this.chat.expire()
+    else if (kind === QUOTA_KINDS.hourly || kind === QUOTA_KINDS.freeDaily)
+      this.chat.expire()
     else return
     void this.getToken()
       .then((token) => token && this.chat.get(token, this.lifetime.signal))
