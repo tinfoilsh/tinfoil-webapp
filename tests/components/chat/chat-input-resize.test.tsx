@@ -92,7 +92,10 @@ beforeEach(() => {
   })
   Object.defineProperty(window, 'visualViewport', {
     configurable: true,
-    value: Object.assign(new EventTarget(), { height: VIEWPORT_HEIGHT_PX }),
+    value: Object.assign(new EventTarget(), {
+      height: VIEWPORT_HEIGHT_PX,
+      scale: 1,
+    }),
   })
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
     function (this: Element) {
@@ -150,6 +153,20 @@ function ChatInputInArea(
 }
 
 describe('ChatInput height cap', () => {
+  it('keeps a long draft the same height when the user pinches to zoom', () => {
+    render(<ChatInputInArea />)
+    flushFrames()
+    const textarea = screen.getByRole('textbox')
+    expect(textarea.style.height).toBe('226px')
+
+    const viewport = window.visualViewport!
+    Object.assign(viewport, { height: VIEWPORT_HEIGHT_PX / 2, scale: 2 })
+    viewport.dispatchEvent(new Event('resize'))
+    flushFrames()
+
+    expect(textarea.style.height).toBe('226px')
+  })
+
   it('shrinks the text box when an attachment grows the input area', () => {
     const { container, rerender } = render(<ChatInputInArea />)
     flushFrames()

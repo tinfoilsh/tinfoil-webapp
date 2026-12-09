@@ -25,6 +25,7 @@ import {
 } from 'react'
 import { ModelLifecycleBadges } from './model-lifecycle-badges'
 import { SteppedSlider } from './stepped-slider'
+import { getUnzoomedViewportHeight } from './utils'
 
 const EFFORT_OPTIONS: {
   value: ReasoningEffort
@@ -141,7 +142,7 @@ export function ModelSelector({
       // does not account for the dynamic toolbar or on-screen keyboard, which
       // can collapse the computed space and hide below-the-fold models. The
       // visual viewport reflects the actually-visible area, so prefer it.
-      const viewportHeight = window.visualViewport?.height ?? window.innerHeight
+      const viewportHeight = getUnzoomedViewportHeight()
 
       const spaceAbove = buttonRect.top - 20
       const spaceBelow = viewportHeight - buttonRect.bottom - 20
@@ -250,7 +251,7 @@ export function ModelSelector({
     const menuRect = menuElement.getBoundingClientRect()
     const rowRect = rowElement.getBoundingClientRect()
     const viewportWidth = window.innerWidth
-    const viewportHeight = window.visualViewport?.height ?? window.innerHeight
+    const viewportHeight = getUnzoomedViewportHeight()
     const spaceRight =
       viewportWidth -
       VIEWPORT_MARGIN_PX -
@@ -279,14 +280,9 @@ export function ModelSelector({
       setEffortFlyout(null)
       return
     }
+    // Measure the row after the menu applies its viewport adjustment.
     recalcEffortFlyout()
-    window.addEventListener('resize', recalcEffortFlyout)
-    window.addEventListener('scroll', recalcEffortFlyout)
-    return () => {
-      window.removeEventListener('resize', recalcEffortFlyout)
-      window.removeEventListener('scroll', recalcEffortFlyout)
-    }
-  }, [showEffortOptions, isMobileLayout, recalcEffortFlyout])
+  }, [showEffortOptions, isMobileLayout, dynamicStyles, recalcEffortFlyout])
 
   const autoModel = getAutoModel(models)
   const isAutoSelected =

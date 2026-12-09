@@ -82,8 +82,9 @@ try {
 
 try {
   ;(function () {
+    var viewport = window.visualViewport
     var h =
-      (window.visualViewport && window.visualViewport.height) ||
+      (viewport && viewport.height * viewport.scale) ||
       window.innerHeight ||
       document.documentElement.clientHeight
     if (h) {

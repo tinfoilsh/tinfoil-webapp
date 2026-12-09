@@ -47,7 +47,7 @@ import {
 } from '@/components/project'
 import { GridTexture } from '@/components/ui/grid-texture'
 import { LogoLoading } from '@/components/ui/logo-loading'
-import { cn } from '@/components/ui/utils'
+import { cn, getUnzoomedViewportHeight } from '@/components/ui/utils'
 import { usePasskeyBackup } from '@/hooks/use-passkey-backup'
 
 import { encryptionService } from '@/services/encryption/encryption-service'
@@ -1944,7 +1944,7 @@ export function ChatInterface({
     let zoomed = false
 
     const update = () => {
-      const height = vv?.height ?? window.innerHeight
+      const height = getUnzoomedViewportHeight()
       // Pinch-zooming changes the visual viewport's height as well, and the
       // conversation should stay under the fingers instead of following it.
       const wasZoomed = zoomed
