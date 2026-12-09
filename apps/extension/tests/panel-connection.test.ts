@@ -294,6 +294,48 @@ test('the hourly limit gives way to the offer of API credits, and comes back onl
   expect(screen.queryByText(error)).toBeNull()
 })
 
+test('a task the hourly limit stopped without saying when it resets can be resumed', async () => {
+  vi.stubGlobal('browser', fakeBrowser)
+  vi.stubGlobal('chrome', {
+    runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+  })
+  const { ChatPanel } = await import('../src/panel/chat-panel')
+  render(
+    createElement(ChatPanel, {
+      owner: 'alice',
+      getToken: async () => 'token',
+      isDarkMode: false,
+    }),
+  )
+  act(() =>
+    answer({
+      type: 'state',
+      view: {
+        tasks: [],
+        verified: true,
+        task: {
+          id: 'task',
+          title: 'Stopped',
+          state: initialChat(),
+          phase: 'interrupted',
+          model: 'gpt-oss-120b',
+          effort: 'low',
+          captures: [],
+          queue: [],
+          resumes: [],
+          error: 'You have reached your 3-hour usage limit.',
+          quota: 'hourly',
+        },
+      },
+    }),
+  )
+  expect(screen.queryByText(/^Resets in/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Resume task' }))
+  expect(
+    toWorkerSchema.parse(sent.find((entry) => entry.type === 'command')),
+  ).toMatchObject({ type: 'command', command: { kind: 'resume' } })
+})
+
 function connected(token: () => Promise<string | null> = async () => 'token') {
   const connection = new PanelConnection('alice', token)
   const close = connection.connect()

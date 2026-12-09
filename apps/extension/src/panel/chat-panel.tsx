@@ -312,6 +312,9 @@ export function ChatPanel({
   const limitLifted =
     !!resetsAt && !resetCountdown && !Number.isNaN(Date.parse(resetsAt))
   const hourlyLimit = quota === QUOTA_KINDS.hourly && !limitLifted
+  // The task waits out a limit whose reset is known to be ahead. One that
+  // names no reset may be resumed to try again.
+  const waitingForReset = hourlyLimit && !!resetCountdown
   const credits = view.credits
   const creditsRanOut = quota === QUOTA_KINDS.credits
   const offer = hourlyLimit && credits?.mode === 'offered' ? credits : undefined
@@ -625,7 +628,7 @@ export function ChatPanel({
               }
               action={
                 <>
-                  {task?.phase === 'interrupted' && !hourlyLimit && (
+                  {task?.phase === 'interrupted' && !waitingForReset && (
                     <button
                       type="button"
                       className={NOTICE_BUTTON_CLASS_NAME}
