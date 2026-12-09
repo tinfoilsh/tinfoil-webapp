@@ -1283,6 +1283,7 @@ export class BrowserDriver {
             text: await this.evaluateText(
               root,
               `(${nodeText.toString()}).call((${topmostModal.toString()}).call(document))`,
+              await this.textWorld(root, page.mainFrame!),
             ),
           }
         return this.documentText(page, options.full ?? false)
@@ -1332,6 +1333,7 @@ export class BrowserDriver {
     const { objectId } = (
       await this.send(session, 'DOM.resolveNode', {
         backendNodeId: entry.backendId,
+        executionContextId: await this.textWorld(session, entry.frameId),
       })
     ).object
     if (!objectId)
@@ -1371,6 +1373,7 @@ export class BrowserDriver {
   // isolated world the page's own scripts cannot alter.
   private async framesText(page: Page, expression: string) {
     const parts: string[] = []
+    const read = new Set<string>()
     for (const target of page.targets.values()) {
       let tree: Protocol.Page.FrameTree
       try {
@@ -1381,24 +1384,33 @@ export class BrowserDriver {
         continue
       }
       for (const frame of frameList(tree)) {
+        if (read.has(frame.id)) continue
         try {
-          const world = await this.send(
-            target.session,
-            'Page.createIsolatedWorld',
-            { frameId: frame.id, worldName: TEXT_WORLD },
-          )
           const text = await this.evaluateText(
             target.session,
             expression,
-            world.executionContextId,
+            await this.textWorld(target.session, frame.id),
           )
-          if (text.trim()) parts.push(text)
-        } catch {
+          if (text.trim()) {
+            read.add(frame.id)
+            parts.push(text)
+          }
+        } catch (cause) {
           this.check()
+          if (!target.parent && frame === tree.frame) throw cause
         }
       }
     }
     return parts.join('\n\n')
+  }
+
+  private async textWorld(session: Session, frameId: string) {
+    return (
+      await this.send(session, 'Page.createIsolatedWorld', {
+        frameId,
+        worldName: TEXT_WORLD,
+      })
+    ).executionContextId
   }
 
   private async evaluateText(
