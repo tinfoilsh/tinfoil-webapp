@@ -26,6 +26,8 @@ const INTERACTIVE_ROLES: ReadonlySet<string> = new Set([
   'menuitemradio',
   'tab',
   'treeitem',
+  'gridcell',
+  'ColorWell',
   'iframe',
   'Iframe',
 ])

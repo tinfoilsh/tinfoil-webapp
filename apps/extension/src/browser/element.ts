@@ -99,6 +99,26 @@ export function chooseOption(this: Element, value: string): boolean {
   return true
 }
 
+// Inputs a value is picked in rather than typed into, set as pinchtab's fill
+// sets them: through the native setter, which frameworks that track the value
+// do not intercept.
+export function setValue(this: Element, value: string): boolean {
+  if (
+    !(this instanceof HTMLInputElement) ||
+    !/^(?:color|range|date|time|datetime-local|month|week)$/.test(this.type) ||
+    this.readOnly
+  )
+    return false
+  Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )?.set?.call(this, value)
+  if (value && !this.value) return false
+  this.dispatchEvent(new Event('input', { bubbles: true }))
+  this.dispatchEvent(new Event('change', { bubbles: true }))
+  return true
+}
+
 export function stableViewport(
   frames: number,
   timeoutMs: number,

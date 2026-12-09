@@ -14,6 +14,7 @@ import {
   readableText,
   removeMark,
   selectText,
+  setValue,
   stableElement,
   stableViewport,
   topmostModal,
@@ -2031,7 +2032,7 @@ export class BrowserDriver {
             await this.dispatched(() => this.mouse(root, point, click))
           } else if (action.action === 'fill') {
             await this.pointAt(root, page, target)
-            await this.beforeInput(async () => {
+            const typed = await this.beforeInput(async () => {
               await this.send(session, 'DOM.focus', {
                 backendNodeId: target.backendId,
               })
@@ -2044,17 +2045,25 @@ export class BrowserDriver {
                   returnByValue: true,
                 },
               )
-              if (selected.result.value !== true)
-                throw new BrowserError(
-                  'NOT_EDITABLE',
-                  'This element is not an editable field.',
-                )
+              return selected.result.value === true
             })
-            await this.dispatched(() =>
-              this.send(session, 'Input.insertText', {
-                text: action.text || '',
-              }),
+            const filled = await this.dispatched(() =>
+              typed
+                ? this.send(session, 'Input.insertText', {
+                    text: action.text || '',
+                  }).then(() => true)
+                : this.send(session, 'Runtime.callFunctionOn', {
+                    objectId: target.objectId,
+                    functionDeclaration: setValue.toString(),
+                    arguments: [{ value: action.text || '' }],
+                    returnByValue: true,
+                  }).then((set) => set.result.value === true),
             )
+            if (!filled)
+              throw new BrowserError(
+                'NOT_EDITABLE',
+                'This element is not an editable field, or it does not take this value.',
+              )
           } else if (action.action === 'select') {
             await this.pointAt(root, page, target)
             const selected = await this.dispatched(() =>
