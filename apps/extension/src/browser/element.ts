@@ -522,32 +522,12 @@ export function nodeText(this: HTMLElement) {
 
 // pinchtab's main-content extraction.
 export function readableText() {
-  const strip = [
-    'nav',
-    'footer',
-    'aside',
-    'header',
-    '[role="navigation"]',
-    '[role="banner"]',
-    '[role="contentinfo"]',
-    '[aria-hidden="true"]',
-    '.ad',
-    '.ads',
-    '.advertisement',
-    '.sidebar',
-    '.cookie-banner',
-    '#cookie-consent',
-    '.popup',
-    '.modal',
-    '#SIvCob',
-    '[data-locale-picker]',
-    '[role="listbox"]',
-    '#Lb4nn',
-    '.language-selector',
-    '.locale-selector',
-    '[data-language-picker]',
-    '#langsec-button',
-  ]
+  const strip =
+    'nav, footer, aside, header, [role="navigation"], [role="banner"], ' +
+    '[role="contentinfo"], [aria-hidden="true"], .ad, .ads, .advertisement, ' +
+    '.sidebar, .cookie-banner, #cookie-consent, .popup, .modal, #SIvCob, ' +
+    '[data-locale-picker], [role="listbox"], #Lb4nn, .language-selector, ' +
+    '.locale-selector, [data-language-picker], #langsec-button'
   const visible = (element: Element) => {
     const style = getComputedStyle(element)
     if (style.display === 'none' || style.visibility === 'hidden') return false
@@ -562,52 +542,19 @@ export function readableText() {
     firstVisible('main')
   const root = (found || document.body).cloneNode(true) as Element
   if (!found)
-    for (const selector of strip)
-      root.querySelectorAll(selector).forEach((element) => element.remove())
+    root.querySelectorAll(strip).forEach((element) => element.remove())
   root
     .querySelectorAll('script, style, noscript, svg, [hidden]')
     .forEach((element) => element.remove())
   // A detached clone has no layout for innerText, so the breaks between
   // blocks and cells are written here, only where text would otherwise fuse.
-  const blocks = new Set([
-    'ADDRESS',
-    'ARTICLE',
-    'ASIDE',
-    'BLOCKQUOTE',
-    'DD',
-    'DETAILS',
-    'DIALOG',
-    'DIV',
-    'DL',
-    'DT',
-    'FIELDSET',
-    'FIGCAPTION',
-    'FIGURE',
-    'FOOTER',
-    'FORM',
-    'H1',
-    'H2',
-    'H3',
-    'H4',
-    'H5',
-    'H6',
-    'HEADER',
-    'HGROUP',
-    'HR',
-    'LI',
-    'MAIN',
-    'NAV',
-    'OL',
-    'P',
-    'PRE',
-    'SECTION',
-    'TABLE',
-    'TBODY',
-    'TFOOT',
-    'THEAD',
-    'TR',
-    'UL',
-  ])
+  const blocks = new Set(
+    (
+      'ADDRESS ARTICLE ASIDE BLOCKQUOTE DD DETAILS DIALOG DIV DL DT FIELDSET ' +
+      'FIGCAPTION FIGURE FOOTER FORM H1 H2 H3 H4 H5 H6 HEADER HGROUP HR LI MAIN ' +
+      'NAV OL P PRE SECTION TABLE TBODY TFOOT THEAD TR UL'
+    ).split(' '),
+  )
   let out = ''
   let pending = ''
   const queue = (separator: string) => {
