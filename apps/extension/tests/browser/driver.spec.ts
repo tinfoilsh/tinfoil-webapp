@@ -204,6 +204,12 @@ test.beforeAll(async () => {
       response.end(MAIL)
       return
     }
+    if (request.url === '/moving') {
+      response.end(
+        `<!doctype html><title>Offer</title><iframe title="Offer" sandbox="allow-same-origin" srcdoc="<style>@keyframes sway{to{transform:translateX(40px)}}</style><button style='animation:sway .5s linear infinite alternate'>Moving offer</button>"></iframe>`,
+      )
+      return
+    }
     if (request.url === '/long') {
       response.end(
         '<button>Top</button><div style="height:2000px"></div><button onclick="this.textContent=\'Bottom saved\'">Bottom</button>',
@@ -1589,6 +1595,22 @@ test('a reply is written in a composer framed without scripts and sent from it',
   await expect
     .poll(() => page.locator('output').textContent())
     .toBe(`Replied to Quarterly report: ${reply}`)
+})
+
+// The time an action is given in a test of an element that never comes to
+// rest: well past the time it is given to.
+const SETTLE_LIMIT_MS = 10_000
+
+test('an element that keeps moving in a frame without scripts is reported before the action is given up', async () => {
+  const { tabId } = await startFixture('/moving', SETTLE_LIMIT_MS)
+  const read = await execute({ action: 'read', tabId })
+  expect(
+    await worker.evaluate((action) => browserTest.attempt(action), {
+      action: 'click',
+      tabId,
+      ref: ref(read.text, 'Moving offer'),
+    } satisfies BrowserAction),
+  ).toEqual({ ok: false, code: 'ELEMENT_UNAVAILABLE' })
 })
 
 test('a parent-page overlay prevents clicking an iframe control', async () => {
