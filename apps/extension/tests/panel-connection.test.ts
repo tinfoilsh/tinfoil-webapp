@@ -354,6 +354,104 @@ test('a task the hourly limit stopped without saying when it resets can be resum
   ).toMatchObject({ type: 'command', command: { kind: 'resume' } })
 })
 
+// A task the free daily limit stopped, as the worker shows it.
+const freeLimited = (resetsAt?: string): View => ({
+  tasks: [],
+  verified: true,
+  task: {
+    id: 'task',
+    title: 'Stopped',
+    state: initialChat(),
+    phase: 'interrupted',
+    model: 'gpt-oss-120b',
+    effort: 'low',
+    captures: [],
+    queue: [],
+    resumes: [],
+    error: 'The daily quota is exhausted',
+    quota: 'free_daily',
+    ...(resetsAt ? { resetsAt } : {}),
+  },
+})
+
+test('a task the free daily limit stopped says when free tasks come back and offers Premium, then offers to go on once they do', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  vi.stubGlobal('browser', fakeBrowser)
+  vi.stubGlobal('chrome', {
+    runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+  })
+  const { ChatPanel } = await import('../src/panel/chat-panel')
+  render(
+    createElement(ChatPanel, {
+      owner: 'alice',
+      getToken: async () => 'token',
+      isDarkMode: false,
+    }),
+  )
+  const resetsAt = new Date(Date.now() + 90 * 60_000).toISOString()
+  const backAt = new Date(resetsAt).toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+  act(() => answer({ type: 'state', view: freeLimited(resetsAt) }))
+  const reached = screen.getByRole('region', {
+    name: "You've used today's free tasks",
+  })
+  expect(reached).toHaveTextContent(`They come back at ${backAt}.`)
+  expect(screen.queryByText('The daily quota is exhausted')).toBeNull()
+  expect(
+    within(reached).getByRole('link', { name: 'Upgrade to Premium' }),
+  ).toHaveAttribute('href', 'https://chat.tinfoil.sh/chat?upgrade=premium')
+  expect(within(reached).getByText('Resets in 1h 30m')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Resume task' })).toBeNull()
+
+  act(() => vi.advanceTimersByTime(90 * 60_000))
+  const lifted = screen.getByRole('region', {
+    name: 'Your free tasks are back',
+  })
+  expect(within(lifted).queryByRole('link')).toBeNull()
+  expect(screen.queryByText(/^Resets in/)).toBeNull()
+  // The task goes on only when the user asks it to.
+  expect(sent.filter((entry) => entry.type === 'command')).toEqual([])
+  fireEvent.click(within(lifted).getByRole('button', { name: 'Resume task' }))
+  expect(
+    toWorkerSchema.parse(sent.find((entry) => entry.type === 'command')),
+  ).toMatchObject({ type: 'command', command: { kind: 'resume' } })
+})
+
+test.each([undefined, 'not-a-date'])(
+  'a task the free daily limit stopped without a reset time it can read (%s) offers Premium and can be resumed',
+  async (resetsAt) => {
+    vi.stubGlobal('browser', fakeBrowser)
+    vi.stubGlobal('chrome', {
+      runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+    })
+    const { ChatPanel } = await import('../src/panel/chat-panel')
+    render(
+      createElement(ChatPanel, {
+        owner: 'alice',
+        getToken: async () => 'token',
+        isDarkMode: false,
+      }),
+    )
+    act(() => answer({ type: 'state', view: freeLimited(resetsAt) }))
+    const reached = screen.getByRole('region', {
+      name: "You've used today's free tasks",
+    })
+    expect(reached).not.toHaveTextContent(/come back at/)
+    expect(screen.queryByText(/^Resets in/)).toBeNull()
+    expect(
+      within(reached).getByRole('link', { name: 'Upgrade to Premium' }),
+    ).toBeInTheDocument()
+    fireEvent.click(
+      within(reached).getByRole('button', { name: 'Resume task' }),
+    )
+    expect(
+      toWorkerSchema.parse(sent.find((entry) => entry.type === 'command')),
+    ).toMatchObject({ type: 'command', command: { kind: 'resume' } })
+  },
+)
+
 function connected(token: () => Promise<string | null> = async () => 'token') {
   const connection = new PanelConnection('alice', token)
   const close = connection.connect()

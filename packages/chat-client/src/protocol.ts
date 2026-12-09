@@ -193,6 +193,8 @@ export const ERROR_CODES = {
 // on.
 export const QUOTA_KINDS = {
   hourly: 'hourly',
+  // A free account's requests for the day.
+  freeDaily: 'free_daily',
   // The workspace owner's API credits, which paid for chat past the hourly
   // limit, can no longer pay.
   credits: 'credits',

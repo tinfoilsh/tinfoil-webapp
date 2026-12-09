@@ -49,7 +49,7 @@ import {
   type ReactNode,
 } from 'react'
 import { CapturesProvider, useStoredCaptures } from '../captures'
-import { MAX_PROMPT_CHARS } from '../config'
+import { MAX_PROMPT_CHARS, WEB_UPGRADE_URL } from '../config'
 import { Conversation } from '../message-view'
 import type { Command, View } from '../messages'
 import { browserModels, turnModel } from '../model-choice'
@@ -88,6 +88,8 @@ const NEW_CHAT_ID = 'new'
 const MICROPHONE_NEEDED =
   'Allow microphone access in settings, then start recording again.'
 const LIMIT_RESET = `Your ${USAGE_LIMIT_WINDOW} usage limit has reset.`
+const FREE_LIMIT_REACHED = "You've used today's free tasks"
+const FREE_LIMIT_LIFTED = 'Your free tasks are back'
 const INPUT_MIN_HEIGHT = '28px'
 const WELCOME_INPUT_MIN_HEIGHT = '36px'
 // How close to its end the conversation is scrolled for it to follow a reply
@@ -124,6 +126,78 @@ function ProblemNotice({
         </div>
       </div>
     </div>
+  )
+}
+
+// How long until a limit that stopped the task resets.
+function ResetsIn({ countdown }: { countdown: string }) {
+  return (
+    <p className="flex items-center gap-1.5 text-xs font-medium tabular-nums">
+      <TfClock className="h-3.5 w-3.5" aria-hidden="true" />
+      Resets in {countdown}
+    </p>
+  )
+}
+
+// What the free daily limit leaves the user: when their free tasks come
+// back, Premium to keep going now, and the task to pick up once they can.
+function FreeLimitCard({
+  resetsAt,
+  countdown,
+  lifted,
+  onResume,
+}: {
+  // When the limit resets, where the chat service said.
+  resetsAt?: string
+  countdown: string | null
+  // The limit has reset since it stopped the task.
+  lifted: boolean
+  // Picks the task up, where it can be.
+  onResume?: () => void
+}) {
+  const at = resetsAt ? Date.parse(resetsAt) : NaN
+  const backAt = Number.isNaN(at)
+    ? null
+    : new Date(at).toLocaleTimeString([], {
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+  const title = lifted ? FREE_LIMIT_LIFTED : FREE_LIMIT_REACHED
+  return (
+    <section
+      aria-label={title}
+      className="mb-2 rounded-2xl border border-border-subtle bg-surface-chat p-4 shadow-sm"
+    >
+      <p
+        role="alert"
+        className="font-aeonik text-base font-medium text-content-primary"
+      >
+        {title}
+      </p>
+      {!lifted && (
+        <p className="mt-1 text-sm leading-relaxed text-content-secondary">
+          {backAt
+            ? `They come back at ${backAt}. Or keep going now with Premium.`
+            : 'Keep going now with Premium, or try again later.'}
+        </p>
+      )}
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-content-secondary empty:hidden">
+        {!lifted && (
+          <Button asChild variant="solid" size="sm">
+            <a href={WEB_UPGRADE_URL} target="_blank" rel="noopener noreferrer">
+              Upgrade to Premium
+            </a>
+          </Button>
+        )}
+        {onResume && (
+          <Button variant="outline" size="sm" onClick={onResume}>
+            <TfRefreshTwoArrowsAnimated aria-hidden="true" />
+            Resume task
+          </Button>
+        )}
+        {countdown && <ResetsIn countdown={countdown} />}
+      </div>
+    </section>
   )
 }
 
@@ -311,18 +385,22 @@ export function ChatPanel({
   // The quota whose end left the task the error shown, and what the control
   // plane says of paying with API credits past the hourly limit.
   const quota = problem === task?.error ? task?.quota : undefined
-  // When the hourly limit that stopped the task resets, even while the panel
-  // shows a problem of its own.
+  // When the hourly or free daily limit that stopped the task resets, even
+  // while the panel shows a problem of its own.
   const resetsAt =
-    task?.quota === QUOTA_KINDS.hourly ? task.resetsAt : undefined
+    task?.quota === QUOTA_KINDS.hourly || task?.quota === QUOTA_KINDS.freeDaily
+      ? task.resetsAt
+      : undefined
   const resetCountdown = useResetCountdown(resetsAt ?? '')
-  // The task can go on once the hourly limit's known reset time has passed.
+  // The task can go on once the limit's known reset time has passed.
   const limitLifted =
-    quota === QUOTA_KINDS.hourly &&
+    (quota === QUOTA_KINDS.hourly || quota === QUOTA_KINDS.freeDaily) &&
     !!resetsAt &&
     !resetCountdown &&
     !Number.isNaN(Date.parse(resetsAt))
   const hourlyLimit = quota === QUOTA_KINDS.hourly && !limitLifted
+  // The free daily limit has a notice of its own, which offers Premium.
+  const freeLimit = quota === QUOTA_KINDS.freeDaily
   // The task waits out a limit whose reset is known to be ahead. One that
   // names no reset may be resumed to try again.
   const waitingForReset = !!resetCountdown
@@ -649,7 +727,19 @@ export function ChatPanel({
           }}
           className="mx-auto max-w-3xl px-1"
         >
-          {problem && !limitAnswered && (
+          {problem && freeLimit && (
+            <FreeLimitCard
+              resetsAt={resetsAt}
+              countdown={resetCountdown}
+              lifted={limitLifted}
+              onResume={
+                task?.phase === 'interrupted' && !waitingForReset
+                  ? () => void command({ kind: 'resume' })
+                  : undefined
+              }
+            />
+          )}
+          {problem && !freeLimit && !limitAnswered && (
             <ProblemNotice
               message={
                 creditsRanOut ? (
@@ -710,12 +800,7 @@ export function ChatPanel({
                       {ADD_API_CREDITS}
                     </a>
                   )}
-                  {waitingForReset && (
-                    <p className="flex items-center gap-1.5 text-xs font-medium tabular-nums">
-                      <TfClock className="h-3.5 w-3.5" aria-hidden="true" />
-                      Resets in {resetCountdown}
-                    </p>
-                  )}
+                  {resetCountdown && <ResetsIn countdown={resetCountdown} />}
                 </>
               }
             />
