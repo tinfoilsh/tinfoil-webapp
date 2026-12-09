@@ -27,6 +27,7 @@ import {
   filterSubtree,
   observe,
   type RefBook,
+  roleOf,
   type SnapshotNode,
 } from './snapshot'
 import { forgetTaskGroups, noteTaskGroup } from './task-groups'
@@ -67,7 +68,7 @@ const MAX_TEXT_CHARS = MAX_SNAPSHOT_TOKENS * BYTES_PER_TOKEN
 // has this much text, is taken to have missed it.
 const READABLE_SHARE = 0.25
 const READABLE_FLOOR_CHARS = 400
-const TEXT_WORLD = 'tinfoil-text'
+const ISOLATED_WORLD = 'tinfoil'
 const ELEMENT_NODE_TYPE = 1
 const RAW_TEXT = 'document.body.innerText'
 const MAX_IMAGE_SIDE = 1280
@@ -1217,7 +1218,7 @@ export class BrowserDriver {
             frameOwner,
             node,
             ignored: n.ignored,
-            role: String(n.role?.value ?? ''),
+            role: roleOf(n),
             name: String(n.name?.value ?? ''),
             value: String(n.value?.value ?? ''),
             properties: n.properties || [],
@@ -1329,7 +1330,7 @@ export class BrowserDriver {
             text: await this.evaluateText(
               root,
               `(${nodeText.toString()}).call((${topmostModal.toString()}).call(document))`,
-              await this.textWorld(root, page.mainFrame!),
+              await this.isolatedWorld(root, page.mainFrame!),
             ),
           }
         return this.documentText(page, options.full ?? false)
@@ -1379,7 +1380,7 @@ export class BrowserDriver {
     const { objectId } = (
       await this.send(session, 'DOM.resolveNode', {
         backendNodeId: entry.backendId,
-        executionContextId: await this.textWorld(session, entry.frameId),
+        executionContextId: await this.isolatedWorld(session, entry.frameId),
       })
     ).object
     if (!objectId)
@@ -1435,7 +1436,7 @@ export class BrowserDriver {
           const text = await this.evaluateText(
             target.session,
             expression,
-            await this.textWorld(target.session, frame.id),
+            await this.isolatedWorld(target.session, frame.id),
           )
           if (text.trim()) {
             read.add(frame.id)
@@ -1450,11 +1451,11 @@ export class BrowserDriver {
     return parts.join('\n\n')
   }
 
-  private async textWorld(session: Session, frameId: string) {
+  private async isolatedWorld(session: Session, frameId: string) {
     return (
       await this.send(session, 'Page.createIsolatedWorld', {
         frameId,
-        worldName: TEXT_WORLD,
+        worldName: ISOLATED_WORLD,
       })
     ).executionContextId
   }
@@ -1492,9 +1493,17 @@ export class BrowserDriver {
         'STALE_ELEMENT',
         'Read the page again to obtain a current element reference.',
       )
+    // The element is handled in a world of the task's own. In a frame
+    // sandboxed without scripts, as Proton Mail frames its composer, only such
+    // a world is called back as the page is drawn, which the waits for the
+    // element to come to rest rely on.
     const resolved = await this.send(entry.target.session, 'DOM.resolveNode', {
       backendNodeId: entry.backendId,
       objectGroup: ELEMENT_GROUP,
+      executionContextId: await this.isolatedWorld(
+        entry.target.session,
+        entry.frameId,
+      ),
     })
     const objectId = resolved.object.objectId
     if (!objectId)
@@ -1581,7 +1590,7 @@ export class BrowserDriver {
     if (
       !node ||
       String(node.name?.value || '') !== entry.name ||
-      String(node.role?.value || '') !== entry.role
+      roleOf(node) !== entry.role
     )
       throw new BrowserError(
         'STALE_ELEMENT',

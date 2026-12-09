@@ -99,6 +99,23 @@ type Changes = {
   removed: SnapshotNode[]
 }
 
+// The role a node is shown with. The element a rich-text editor such as a
+// mail composer is typed in is a textbox, whatever role its markup gives it:
+// it is the editable element that takes focus, which its contents do not.
+export function roleOf(
+  node: Pick<Protocol.Accessibility.AXNode, 'role' | 'properties'>,
+): string {
+  const role = String(node.role?.value ?? '')
+  const has = (name: string) =>
+    node.properties?.some((p) => p.name === name && !!p.value.value) ?? false
+  return !INTERACTIVE_ROLES.has(role) &&
+    !FRAME_ROOT_ROLES.has(role) &&
+    has('editable') &&
+    has('focusable')
+    ? 'textbox'
+    : role
+}
+
 const byteLength = (text: string) => new TextEncoder().encode(text).length
 const estimateTokens = (bytes: number) => Math.floor(bytes / BYTES_PER_TOKEN)
 

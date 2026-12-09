@@ -183,8 +183,11 @@ export function stableElement(
       resolve(ready)
     }
     const timer = setTimeout(() => finish(false), timeoutMs)
+    // A frame sandboxed without scripts calls back as it is drawn, but never
+    // on a timer, so the frames keep the time as well.
+    const deadline = performance.now() + timeoutMs
     const inspect = () => {
-      if (!this.isConnected) {
+      if (!this.isConnected || performance.now() >= deadline) {
         finish(false)
         return
       }

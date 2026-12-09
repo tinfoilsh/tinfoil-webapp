@@ -47,6 +47,64 @@ const PDF = [
   '%%EOF',
 ].join('\n')
 const APP_LINK = 'zoommtg://zoom.us/join'
+// A rich-text editor whose element has no role of its own, as a mail
+// composer's does. It keeps its own text, as editors do, and changes it only
+// as the browser reports input: what is written into its element directly is
+// lost as it draws its text again.
+const EDITOR = `<!doctype html><title>Editor</title><h1>Draft</h1>
+<div id="editor" contenteditable style="white-space:pre-wrap;min-height:80px">Notes</div>
+<button onclick="document.querySelector('output').textContent=text">Save draft</button><output></output>
+<script>
+let text = 'Notes'
+const editor = document.querySelector('#editor')
+const offset = (node, at) => {
+  const range = document.createRange()
+  range.setStart(editor, 0)
+  range.setEnd(node, at)
+  return range.toString().length
+}
+editor.addEventListener('beforeinput', (event) => {
+  event.preventDefault()
+  if (event.inputType !== 'insertText') return
+  const [target] = event.getTargetRanges()
+  text = text.slice(0, offset(target.startContainer, target.startOffset)) + event.data + text.slice(offset(target.endContainer, target.endOffset))
+  editor.textContent = text
+})
+</script>`
+// A conversation in a mail app, laid out as Proton Mail lays it out: the
+// message and the composer its reply opens are each written by the page into
+// a frame sandboxed without scripts, and the page follows what is typed in the
+// composer from outside it.
+const MAIL = `<!doctype html><title>Quarterly report | Mail</title>
+<style>.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}</style>
+<h1>Quarterly report</h1>
+<button id="reply"><svg role="img" aria-hidden="true" focusable="false" width="16" height="16"><path d="M1 8l7-7v14z"/></svg><span class="sr-only">Reply</span></button>
+<iframe title="Email content" src="about:blank" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>
+<div id="composer"></div>
+<script>
+const write = (frame, html) => {
+  const doc = frame.contentDocument
+  doc.open()
+  doc.write(html)
+  doc.close()
+  return doc
+}
+write(document.querySelector('iframe'), '<p>Could you send me the numbers?</p>')
+document.querySelector('#reply').onclick = () => {
+  const composer = document.querySelector('#composer')
+  composer.innerHTML = '<iframe title="Email composer" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe><button id="send">Send</button><output></output>'
+  const editor = write(composer.querySelector('iframe'), '<div id="rooster-editor"><div><br></div><div>Sent with Mail</div></div>').getElementById('rooster-editor')
+  editor.contentEditable = 'true'
+  const lines = () => Array.from(editor.children, (line) => line.textContent).join('\\n')
+  let draft = lines()
+  editor.addEventListener('input', () => {
+    draft = lines()
+  })
+  composer.querySelector('#send').onclick = () => {
+    composer.querySelector('output').textContent = 'Replied to Quarterly report: ' + draft
+  }
+}
+</script>`
 let server: Server
 let origin: string
 let context: BrowserContext
@@ -135,6 +193,20 @@ test.beforeAll(async () => {
     if (request.url === '/form') {
       response.end(
         '<label>Card<input name="autocomplete" autocomplete="section-payment cc-number" value="sensitive-card"></label><label>Locked<input readonly value="fixed"></label><label>Count<input type="number" value="12"></label><label>Draft<input value="clear me"></label><div id="closed"></div><output></output><script>const root=document.querySelector("#closed").attachShadow({mode:"closed"});root.innerHTML="<button>Closed button</button>";root.querySelector("button").onclick=()=>document.querySelector("output").textContent="Closed clicked"</script>',
+      )
+      return
+    }
+    if (request.url === '/editor') {
+      response.end(EDITOR)
+      return
+    }
+    if (request.url === '/mail') {
+      response.end(MAIL)
+      return
+    }
+    if (request.url === '/moving') {
+      response.end(
+        `<!doctype html><title>Offer</title><iframe title="Offer" sandbox="allow-same-origin" srcdoc="<style>@keyframes sway{to{transform:translateX(40px)}}</style><button style='animation:sway .5s linear infinite alternate'>Moving offer</button>"></iframe>`,
       )
       return
     }
@@ -1477,6 +1549,68 @@ test('form observations protect payment values and actions handle readonly and c
     text: '',
   })
   await expect(page.getByLabel('Draft')).toHaveValue('')
+})
+
+test('a rich-text editor is read as a textbox and filled through the input a user gives', async () => {
+  const { page, tabId } = await startFixture('/editor')
+  const read = await execute({ action: 'read', tabId })
+  const editor = read.text.match(/^(e\d+):textbox val="Notes"$/m)?.[1]
+  if (!editor) throw new Error(`No editor: ${read.text}`)
+  const written = 'Hi Ada,\n\nHere are the numbers.'
+  const filled = await execute({
+    action: 'fill',
+    tabId,
+    ref: editor,
+    text: written,
+  })
+  await execute({ action: 'click', tabId, ref: ref(filled.text, 'Save draft') })
+  await expect.poll(() => page.locator('output').textContent()).toBe(written)
+})
+
+test('a reply is written in a composer framed without scripts and sent from it', async () => {
+  const { page, tabId } = await startFixture('/mail')
+  const read = await execute({ action: 'read', tabId })
+  expect(read.text).toContain('StaticText "Could you send me the numbers?"')
+  const opened = await execute({
+    action: 'click',
+    tabId,
+    ref: ref(read.text, 'Reply'),
+  })
+  // The composer's frame holds one textbox, its body, and nothing else.
+  const lines = opened.text.split('\n')
+  const frame = lines.findIndex((line) =>
+    line.includes('Iframe "Email composer"'),
+  )
+  const body = lines[frame + 1]?.match(/^(e\d+):textbox val=/)?.[1]
+  if (frame < 0 || !body) throw new Error(`No composer: ${opened.text}`)
+  expect(lines[frame + 2]).toMatch(/^e\d+:button "Send"$/)
+  const reply = 'Hi Ada,\n\nHere are the numbers.'
+  const filled = await execute({
+    action: 'fill',
+    tabId,
+    ref: body,
+    text: reply,
+  })
+  await execute({ action: 'click', tabId, ref: ref(filled.text, 'Send') })
+  await expect
+    .poll(() => page.locator('output').textContent())
+    .toBe(`Replied to Quarterly report: ${reply}`)
+})
+
+// The time an action is given in a test of an element that never comes to
+// rest: well past the time it is given to.
+const SETTLE_LIMIT_MS = 10_000
+
+test('an element that keeps moving in a frame without scripts is reported before the action is given up', async () => {
+  const { tabId } = await startFixture('/moving', SETTLE_LIMIT_MS)
+  const read = await execute({ action: 'read', tabId })
+  expect(
+    await worker.evaluate((action) => browserTest.attempt(action), {
+      action: 'click',
+      tabId,
+      ref: ref(read.text, 'Moving offer'),
+    } satisfies BrowserAction),
+  ).toEqual({ ok: false, code: 'ELEMENT_UNAVAILABLE' })
 })
 
 test('a parent-page overlay prevents clicking an iframe control', async () => {
