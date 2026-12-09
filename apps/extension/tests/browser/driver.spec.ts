@@ -47,6 +47,30 @@ const PDF = [
   '%%EOF',
 ].join('\n')
 const APP_LINK = 'zoommtg://zoom.us/join'
+// A rich-text editor whose element has no role of its own, as a mail
+// composer's does. It keeps its own text, as editors do, and changes it only
+// as the browser reports input: what is written into its element directly is
+// lost as it draws its text again.
+const EDITOR = `<!doctype html><title>Editor</title><h1>Draft</h1>
+<div id="editor" contenteditable style="white-space:pre-wrap;min-height:80px">Notes</div>
+<button onclick="document.querySelector('output').textContent=text">Save draft</button><output></output>
+<script>
+let text = 'Notes'
+const editor = document.querySelector('#editor')
+const offset = (node, at) => {
+  const range = document.createRange()
+  range.setStart(editor, 0)
+  range.setEnd(node, at)
+  return range.toString().length
+}
+editor.addEventListener('beforeinput', (event) => {
+  event.preventDefault()
+  if (event.inputType !== 'insertText') return
+  const [target] = event.getTargetRanges()
+  text = text.slice(0, offset(target.startContainer, target.startOffset)) + event.data + text.slice(offset(target.endContainer, target.endOffset))
+  editor.textContent = text
+})
+</script>`
 let server: Server
 let origin: string
 let context: BrowserContext
@@ -136,6 +160,10 @@ test.beforeAll(async () => {
       response.end(
         '<label>Card<input name="autocomplete" autocomplete="section-payment cc-number" value="sensitive-card"></label><label>Locked<input readonly value="fixed"></label><label>Count<input type="number" value="12"></label><label>Draft<input value="clear me"></label><div id="closed"></div><output></output><script>const root=document.querySelector("#closed").attachShadow({mode:"closed"});root.innerHTML="<button>Closed button</button>";root.querySelector("button").onclick=()=>document.querySelector("output").textContent="Closed clicked"</script>',
       )
+      return
+    }
+    if (request.url === '/editor') {
+      response.end(EDITOR)
       return
     }
     if (request.url === '/long') {
@@ -1477,6 +1505,22 @@ test('form observations protect payment values and actions handle readonly and c
     text: '',
   })
   await expect(page.getByLabel('Draft')).toHaveValue('')
+})
+
+test('a rich-text editor is read as a textbox and filled through the input a user gives', async () => {
+  const { page, tabId } = await startFixture('/editor')
+  const read = await execute({ action: 'read', tabId })
+  const editor = read.text.match(/^(e\d+):textbox val="Notes"$/m)?.[1]
+  if (!editor) throw new Error(`No editor: ${read.text}`)
+  const written = 'Hi Ada,\n\nHere are the numbers.'
+  const filled = await execute({
+    action: 'fill',
+    tabId,
+    ref: editor,
+    text: written,
+  })
+  await execute({ action: 'click', tabId, ref: ref(filled.text, 'Save draft') })
+  await expect.poll(() => page.locator('output').textContent()).toBe(written)
 })
 
 test('a parent-page overlay prevents clicking an iframe control', async () => {

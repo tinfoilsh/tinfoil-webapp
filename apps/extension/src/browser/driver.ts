@@ -27,6 +27,7 @@ import {
   filterSubtree,
   observe,
   type RefBook,
+  roleOf,
   type SnapshotNode,
 } from './snapshot'
 import { forgetTaskGroups, noteTaskGroup } from './task-groups'
@@ -1217,7 +1218,7 @@ export class BrowserDriver {
             frameOwner,
             node,
             ignored: n.ignored,
-            role: String(n.role?.value ?? ''),
+            role: roleOf(n),
             name: String(n.name?.value ?? ''),
             value: String(n.value?.value ?? ''),
             properties: n.properties || [],
@@ -1581,7 +1582,7 @@ export class BrowserDriver {
     if (
       !node ||
       String(node.name?.value || '') !== entry.name ||
-      String(node.role?.value || '') !== entry.role
+      roleOf(node) !== entry.role
     )
       throw new BrowserError(
         'STALE_ELEMENT',
