@@ -542,7 +542,7 @@ test('a tab the task opens closes as its address starts a download, and the task
           async (url) =>
             (await chrome.tabs.query({})).find(
               (tab) => (tab.pendingUrl || tab.url) === url,
-            )?.groupId,
+            )?.groupId ?? -1,
           url,
         ),
       )
