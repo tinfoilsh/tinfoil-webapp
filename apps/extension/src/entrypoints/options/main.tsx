@@ -1,4 +1,8 @@
 import { ClerkProvider, useUser } from '@clerk/chrome-extension'
+import {
+  creditsAllowed,
+  withCreditsAllowed,
+} from '@tinfoil/chat-client/api-credits-consent'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -6,6 +10,7 @@ import {
   CLERK_PUBLISHABLE_KEY,
   WEB_SIGN_IN_URL,
 } from '../../config'
+import { apiCreditsAllowed } from '../../settings'
 import { SettingsPage } from '../../settings/settings-page'
 import '../../ui/styles'
 import { useWebSession } from '../../ui/web-session'
@@ -27,6 +32,19 @@ function SignedSettings() {
                 'User',
               email,
               signOut,
+              creditsAllowed: creditsAllowed(user.unsafeMetadata, null),
+              // The account keeps the choice, and the extension's storage
+              // tells the worker at once.
+              allowCredits: async (allowed) => {
+                await user.update({
+                  unsafeMetadata: withCreditsAllowed(
+                    user.unsafeMetadata,
+                    null,
+                    allowed,
+                  ),
+                })
+                await apiCreditsAllowed.setValue({ owner: user.id, allowed })
+              },
             }
           : 'signed-out'
       }

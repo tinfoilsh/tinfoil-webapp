@@ -53,6 +53,7 @@ function setup(offered: Session = session) {
   }
   let reviewActions: boolean | Error = false
   let replyLanguage = SYSTEM_RESPONSE_LANGUAGE
+  let creditsAllowed = false
   // What the controller last gave a browser it took: what stops its work,
   // and where it says what interrupted it.
   let taken:
@@ -80,6 +81,10 @@ function setup(offered: Session = session) {
         return reviewActions
       },
       replyLanguage: async () => replyLanguage,
+      creditsAllowed: async () => creditsAllowed,
+      allowCredits: async () => {
+        creditsAllowed = true
+      },
     },
     (signal, interrupted) => {
       taken = { signal, interrupted }
@@ -1338,6 +1343,10 @@ test('a task the hourly limit stops is offered API credits, and goes on once the
   expect(resumed.credits).toEqual({ mode: 'credits', until: resetsAt })
   expect(resumed.task?.quota).toBeUndefined()
   expect(resumed.task?.resetsAt).toBeUndefined()
+  // Each turn is paid as the account allows: the first not with credits,
+  // the one that goes on with them, though the account's metadata may not
+  // say so yet.
+  expect(client.allowCredits.mock.calls).toEqual([[false], [true]])
 })
 
 test('a task the hourly limit stopped is still known as such once another stops, and once the worker starts again', async () => {

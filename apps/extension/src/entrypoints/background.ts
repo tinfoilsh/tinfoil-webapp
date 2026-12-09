@@ -11,6 +11,7 @@ import {
 import { TaskController } from '../controller'
 import { PanelHost } from '../panel-host'
 import {
+  apiCreditsAllowed,
   browserAllowed,
   catalog,
   privacyVerified,
@@ -33,6 +34,12 @@ export default defineBackground(() => {
           allowBrowser: () => browserAllowed.setValue(true),
           reviewActions: () => reviewActions.getValue(),
           replyLanguage: () => replyLanguage.getValue(),
+          creditsAllowed: async () => {
+            const kept = await apiCreditsAllowed.getValue()
+            return kept?.owner === owner && kept.allowed
+          },
+          allowCredits: () =>
+            apiCreditsAllowed.setValue({ owner, allowed: true }),
         },
       ),
     ({ session, verified }) =>
