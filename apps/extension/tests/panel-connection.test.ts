@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react'
 import { BYTES_PER_MB } from '@tinfoil/chat-client/format-file-size'
 import { ERROR_ACTIONS, ERROR_CODES } from '@tinfoil/chat-client/protocol'
@@ -221,6 +222,76 @@ test('a task the hourly limit stopped counts down to the reset, and offers to go
   expect(
     toWorkerSchema.parse(sent.find((entry) => entry.type === 'command')),
   ).toMatchObject({ type: 'command', command: { kind: 'resume' } })
+})
+
+test('the hourly limit gives way to the offer of API credits, and comes back only if the user declines it', async () => {
+  vi.stubGlobal('browser', fakeBrowser)
+  vi.stubGlobal('chrome', {
+    runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+  })
+  const { ChatPanel } = await import('../src/panel/chat-panel')
+  render(
+    createElement(ChatPanel, {
+      owner: 'alice',
+      getToken: async () => 'token',
+      isDarkMode: false,
+    }),
+  )
+  const error = 'You have reached your 3-hour usage limit.'
+  const until = Date.now() + 90 * 60_000
+  const limited = (credits: View['credits']): View => ({
+    tasks: [],
+    verified: true,
+    credits,
+    task: {
+      id: 'task',
+      title: 'Stopped',
+      state: initialChat(),
+      phase: 'interrupted',
+      model: 'gpt-oss-120b',
+      effort: 'low',
+      captures: [],
+      queue: [],
+      resumes: [],
+      error,
+      quota: 'hourly',
+      resetsAt: new Date(until).toISOString(),
+    },
+  })
+  const offer = () =>
+    screen.queryByRole('region', { name: 'Keep chatting with API credits?' })
+  act(() =>
+    answer({ type: 'state', view: limited({ mode: 'offered', until }) }),
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Use API credits' }))
+  expect(offer()).toBeInTheDocument()
+  expect(screen.queryByText(error)).toBeNull()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
+  expect(offer()).toBeNull()
+  expect(screen.getByText(error)).toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Use API credits' }))
+  fireEvent.click(
+    within(offer()!).getByRole('button', { name: 'Use API credits' }),
+  )
+  const accepted = sent.find((entry) => entry.type === 'command')
+  expect(toWorkerSchema.parse(accepted)).toMatchObject({
+    command: { kind: 'acceptCredits' },
+  })
+  // The offer stays answered while the worker takes it up.
+  expect(
+    within(offer()!).getByRole('button', { name: 'Not now' }),
+  ).toBeDisabled()
+  expect(screen.queryByText(error)).toBeNull()
+
+  // The credits are in use before the task the limit stopped goes on.
+  act(() =>
+    answer({ type: 'state', view: limited({ mode: 'credits', until }) }),
+  )
+  act(() => answer({ type: 'result', id: accepted!.id! }))
+  await waitFor(() => expect(offer()).toBeNull())
+  expect(screen.queryByText(error)).toBeNull()
 })
 
 function connected(token: () => Promise<string | null> = async () => 'token') {

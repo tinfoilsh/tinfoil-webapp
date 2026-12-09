@@ -98,7 +98,7 @@ let kept: TaskStore | undefined
 const keptStore = () => (kept ??= new TaskStore())
 const CONSENT_BUTTON_CLASS_NAME = 'h-10 w-full rounded-full'
 const NOTICE_BUTTON_CLASS_NAME =
-  'flex h-9 shrink-0 items-center gap-1 self-start whitespace-nowrap rounded-site-control border border-red-300 px-3 text-xs font-medium transition-colors hover:bg-red-500/10 dark:border-red-500/40 dark:hover:bg-red-500/20'
+  'flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-site-control border border-red-300 px-3 text-xs font-medium transition-colors hover:bg-red-500/10 dark:border-red-500/40 dark:hover:bg-red-500/20'
 
 // What stopped the chat, above the composer, and how to go on from it.
 function ProblemNotice({
@@ -114,7 +114,9 @@ function ProblemNotice({
         <p role="alert" className="min-w-0 flex-1 text-sm">
           {message}
         </p>
-        {action}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 empty:hidden">
+          {action}
+        </div>
       </div>
     </div>
   )
@@ -181,9 +183,12 @@ function ConsentCard({ onAnswer }: { onAnswer: (allow: boolean) => void }) {
 // limit, which their own API account pays.
 function CreditsCard({
   offer,
+  accepting,
   onAnswer,
 }: {
   offer: CreditsOffer
+  // The user accepted, and the panel waits for the credits to be in use.
+  accepting: boolean
   onAnswer: (accept: boolean) => void
 }) {
   return (
@@ -204,6 +209,7 @@ function CreditsCard({
         <Button
           variant="outline"
           className={CONSENT_BUTTON_CLASS_NAME}
+          disabled={accepting}
           onClick={() => onAnswer(false)}
         >
           {DECLINE_API_CREDITS}
@@ -211,6 +217,7 @@ function CreditsCard({
         <Button
           variant="solid"
           className={CONSENT_BUTTON_CLASS_NAME}
+          disabled={accepting}
           onClick={() => onAnswer(true)}
         >
           {USE_API_CREDITS}
@@ -286,6 +293,7 @@ export function ChatPanel({
   // The user is asked to accept the offer of API credits until this reset,
   // as long as the control plane still makes it.
   const [creditsAsked, setCreditsAsked] = useState<number | null>(null)
+  const [acceptingCredits, setAcceptingCredits] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const composerRef = useRef<ComposerHandle>(null)
   const scroll = useRef<HTMLDivElement>(null)
@@ -315,6 +323,10 @@ export function ChatPanel({
     credits?.mode === 'offered' && credits.until === creditsAsked
       ? credits
       : undefined
+  // The hourly limit gives way to the question of paying past it with API
+  // credits, and stays away once the user pays with them.
+  const limitAnswered =
+    hourlyLimit && (!!creditsOffer || credits?.mode === 'credits')
   // Before the session is known, the models are those the service last
   // offered, which a turn is checked against again.
   const offered = view.session ?? lastOffered
@@ -584,7 +596,7 @@ export function ChatPanel({
           }}
           className="mx-auto max-w-3xl px-1"
         >
-          {problem && (
+          {problem && !limitAnswered && (
             <ProblemNotice
               message={
                 creditsRanOut ? (
@@ -613,12 +625,6 @@ export function ChatPanel({
               }
               action={
                 <>
-                  {hourlyLimit && resetCountdown && (
-                    <p className="flex items-center gap-1.5 text-xs font-medium tabular-nums">
-                      <TfClock className="h-3.5 w-3.5" aria-hidden="true" />
-                      Resets in {resetCountdown}
-                    </p>
-                  )}
                   {task?.phase === 'interrupted' && !hourlyLimit && (
                     <button
                       type="button"
@@ -651,6 +657,12 @@ export function ChatPanel({
                       {ADD_API_CREDITS}
                     </a>
                   )}
+                  {hourlyLimit && resetCountdown && (
+                    <p className="flex items-center gap-1.5 text-xs font-medium tabular-nums">
+                      <TfClock className="h-3.5 w-3.5" aria-hidden="true" />
+                      Resets in {resetCountdown}
+                    </p>
+                  )}
                 </>
               }
             />
@@ -679,9 +691,17 @@ export function ChatPanel({
           {creditsOffer && (
             <CreditsCard
               offer={creditsOffer}
+              accepting={acceptingCredits}
               onAnswer={(accept) => {
-                setCreditsAsked(null)
-                if (accept) void command({ kind: 'acceptCredits' })
+                if (!accept) {
+                  setCreditsAsked(null)
+                  return
+                }
+                setAcceptingCredits(true)
+                void command({ kind: 'acceptCredits' }).finally(() => {
+                  setAcceptingCredits(false)
+                  setCreditsAsked(null)
+                })
               }}
             />
           )}
