@@ -2681,6 +2681,56 @@ describe('chat paid with API credits past the hourly limit', () => {
     expect(access(secure).at(-1)).toBe('included-token')
   })
 
+  it('pays no later than the time the user accepted when the limit then resets later', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const accepted = Date.now() + 3 * MINUTE_MS
+    const moved = accepted + 60 * MINUTE_MS
+    const controlplane = vi.fn<typeof fetch>(async () =>
+      capped(accepted, { available: true, balance_dollars: BALANCE_DOLLARS }),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    const secure = harness()
+    const { client, reported } = connect(secure)
+    await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+
+    // Usage counted since the offer moved the reset an hour on.
+    controlplane.mockImplementation(async () =>
+      granted('credits-token', moved, 'credits'),
+    )
+    await client.acceptCredits()
+    expect(reported.at(-1)).toEqual({
+      mode: 'credits',
+      until: accepted,
+      balanceDollars: BALANCE_DOLLARS,
+    })
+    await client.post('/v1/threads/turn', {})
+    expect(access(secure).at(-1)).toBe('credits-token')
+
+    // The token and the limit both last past the time accepted, after which
+    // credits pay only once the user accepts the later offer.
+    controlplane.mockImplementation(async () =>
+      capped(moved, { available: true, balance_dollars: BALANCE_DOLLARS }),
+    )
+    vi.advanceTimersByTime(accepted - Date.now())
+    expect(reported.at(-1)).toBeNull()
+    await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+      detail: { kind: 'hourly' },
+    })
+    expect(mints(controlplane)).toEqual(['', '?billing=credits', ''])
+    expect(access(secure)).toEqual([null, null, 'credits-token', null, null])
+    expect(reported.at(-1)).toEqual({
+      mode: 'offered',
+      until: moved,
+      balanceDollars: BALANCE_DOLLARS,
+    })
+  })
+
   it('goes back to included access whenever the control plane gives it, while credits are allowed', async () => {
     const resetsAt = Date.now() + 30 * MINUTE_MS
     const controlplane = vi.fn<typeof fetch>(async () =>

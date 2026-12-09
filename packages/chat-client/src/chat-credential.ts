@@ -51,7 +51,8 @@ export type ChatCredits =
   | { mode: 'offered'; until: number; balanceDollars?: number }
   // The owner cannot pay now.
   | { mode: 'unavailable'; reason: CreditsReason }
-  // The access held is paid with the owner's credits until the limit resets.
+  // The access held is paid with the owner's credits until the limit resets,
+  // or until the time the user agreed to when that comes first.
   | { mode: 'credits'; until: number; balanceDollars?: number }
 export type CreditsOffer = Extract<ChatCredits, { mode: 'offered' }>
 
@@ -60,7 +61,8 @@ interface Credential {
   expiresAt: number
   kind: 'hourly' | 'free_daily'
   // Access paid with API credits goes with new requests only until the
-  // hourly limit it was given at resets.
+  // hourly limit it was given at resets, or until the time the user agreed
+  // to pay until when that comes first.
   creditsUntil?: number
 }
 
@@ -418,10 +420,15 @@ export class ChatCredentialCache {
       value.rate_limit ? rateLimitOf(value.rate_limit, kind) : { kind: null },
     )
     // Access billed to the owner's API credits lasts until the hourly limit
-    // resets; any other is included access.
+    // resets, and no later than the user agreed to pay until: usage counted
+    // since the offer can move the reset later. Any other is included access.
     const creditsUntil =
       kind === 'hourly' && str(value.billing) === CREDITS_BILLING
-        ? Date.parse(str(obj(value.rate_limit).resets_at)) || this.consentUntil
+        ? Math.min(
+            Date.parse(str(obj(value.rate_limit).resets_at)) ||
+              this.consentUntil,
+            this.consentUntil,
+          )
         : undefined
     this.refused = undefined
     this.cached = {
