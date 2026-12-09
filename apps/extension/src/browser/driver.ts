@@ -1292,7 +1292,12 @@ export class BrowserDriver {
         'The page navigated while being read. Read it again.',
       )
     const limit = Math.min(options.maxChars ?? MAX_TEXT_CHARS, MAX_TEXT_CHARS)
-    const chars = Array.from(extraction.text)
+    const chars = Array.from(
+      extraction.text
+        .replace(/[ \t]*\n\s*/g, '\n')
+        .replace(/ {2,}/g, ' ')
+        .trim(),
+    )
     const truncated =
       chars.length > limit ? ` (truncated to ${limit} chars)` : ''
     return {

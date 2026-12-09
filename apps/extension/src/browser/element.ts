@@ -572,7 +572,8 @@ export function nodeText(this: HTMLElement) {
   return parts.join('\n')
 }
 
-// pinchtab's main-content extraction.
+// pinchtab's main-content extraction, read as rendered so that hidden text
+// stays out.
 export function readableText() {
   const strip =
     'nav, footer, aside, header, [role="navigation"], [role="banner"], ' +
@@ -592,44 +593,16 @@ export function readableText() {
     firstVisible('article') ||
     firstVisible('[role="main"]') ||
     firstVisible('main')
-  const root = (found || document.body).cloneNode(true) as Element
-  if (!found)
-    root.querySelectorAll(strip).forEach((element) => element.remove())
-  root
-    .querySelectorAll('script, style, noscript, svg, [hidden]')
-    .forEach((element) => element.remove())
-  // A detached clone has no layout for innerText, so the breaks between
-  // blocks and cells are written here, only where text would otherwise fuse.
-  const blocks = new Set(
-    (
-      'ADDRESS ARTICLE ASIDE BLOCKQUOTE DD DETAILS DIALOG DIV DL DT FIELDSET ' +
-      'FIGCAPTION FIGURE FOOTER FORM H1 H2 H3 H4 H5 H6 HEADER HGROUP HR LI MAIN ' +
-      'NAV OL P PRE SECTION TABLE TBODY TFOOT THEAD TR UL'
-    ).split(' '),
-  )
-  let out = ''
-  let pending = ''
-  const queue = (separator: string) => {
-    if (separator === '\n' || pending === '') pending = separator
-  }
-  const write = (data: string) => {
-    if (data === '') return
-    if (pending && out !== '' && !/\s$/.test(out) && !/^\s/.test(data))
-      out += pending
-    pending = ''
-    out += data
-  }
-  const serialize = (node: Node) => {
-    if (node.nodeType === Node.TEXT_NODE) return write((node as Text).data)
-    if (node.nodeType !== Node.ELEMENT_NODE) return
-    const { tagName } = node as Element
-    if (tagName === 'BR') return queue('\n')
-    const block = blocks.has(tagName)
-    if (block) queue('\n')
-    if (tagName === 'TD' || tagName === 'TH') queue('\t')
-    node.childNodes.forEach(serialize)
-    if (block) queue('\n')
-  }
-  serialize(root)
-  return out.replace(/\n{3,}/g, '\n\n').trim()
+  if (found instanceof HTMLElement) return found.innerText
+  const text = (node: Node): string =>
+    node.nodeType === Node.TEXT_NODE
+      ? (node as Text).data
+      : !(node instanceof HTMLElement) ||
+          node.matches(strip) ||
+          !node.checkVisibility()
+        ? ''
+        : node.querySelector(strip)
+          ? Array.from(node.childNodes, text).join('\n')
+          : node.innerText
+  return text(document.body)
 }
