@@ -41,6 +41,11 @@ const CONTEXT_ROLES: ReadonlySet<string> = new Set([
   'caption',
   'figure',
 ])
+// Live regions announce their text, as status messages and alerts do.
+const ANNOUNCED_LIVE_SETTINGS: ReadonlySet<string> = new Set([
+  'polite',
+  'assertive',
+])
 const SKIPPED_ROLES: ReadonlySet<string> = new Set([
   'none',
   'generic',
@@ -173,11 +178,18 @@ export function buildSnapshot(
     }
   }
   const visited = new Set<string>()
-  const visit = (id: string, depth: number) => {
+  const visit = (id: string, depth: number, announced = false) => {
     const n = byId.get(id)
     if (!n || visited.has(id)) return
     visited.add(id)
     if (maxDepth >= 0 && depth > maxDepth) return
+    const live =
+      announced ||
+      n.properties.some(
+        (p) =>
+          p.name === 'live' &&
+          ANNOUNCED_LIVE_SETTINGS.has(String(p.value.value)),
+      )
     const skipped =
       n.ignored ||
       SKIPPED_ROLES.has(n.role) ||
@@ -186,12 +198,13 @@ export function buildSnapshot(
       !skipped &&
       (!interactive ||
         INTERACTIVE_ROLES.has(n.role) ||
-        CONTEXT_ROLES.has(n.role))
+        CONTEXT_ROLES.has(n.role) ||
+        (live && n.role === 'StaticText' && n.name.trim() !== ''))
     )
       flat.push(entry(n, depth))
     // What a sensitive field contains would show what was entered in it.
     if (n.sensitive) return
-    for (const child of n.childIds) visit(child, depth + 1)
+    for (const child of n.childIds) visit(child, depth + 1, live)
     for (const root of frameChildren.get(id) ?? [])
       visitFrameRoot(root, depth + 1)
   }
