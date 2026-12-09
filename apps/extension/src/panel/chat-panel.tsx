@@ -434,12 +434,15 @@ export function ChatPanel({
     problem,
   ])
 
+  // Returns whether the worker carried the command out.
   const command = async (value: Command) => {
     setError('')
     try {
       await connection.command(value)
+      return true
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The command failed.')
+      return false
     }
   }
   const submit = async (draft = input) => {
@@ -701,9 +704,10 @@ export function ChatPanel({
                   return
                 }
                 setAcceptingCredits(true)
-                void command({ kind: 'acceptCredits' }).finally(() => {
+                // An offer that could not be taken up stays, to try again.
+                void command({ kind: 'acceptCredits' }).then((accepted) => {
                   setAcceptingCredits(false)
-                  setCreditsAsked(null)
+                  if (accepted) setCreditsAsked(null)
                 })
               }}
             />

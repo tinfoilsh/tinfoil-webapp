@@ -272,24 +272,38 @@ test('the hourly limit gives way to the offer of API credits, and comes back onl
   expect(screen.getByText(error)).toBeInTheDocument()
 
   fireEvent.click(screen.getByRole('button', { name: 'Use API credits' }))
-  fireEvent.click(
-    within(offer()!).getByRole('button', { name: 'Use API credits' }),
-  )
-  const accepted = sent.find((entry) => entry.type === 'command')
-  expect(toWorkerSchema.parse(accepted)).toMatchObject({
+  const accept = () =>
+    fireEvent.click(
+      within(offer()!).getByRole('button', { name: 'Use API credits' }),
+    )
+  const accepted = () => {
+    const commands = sent.filter((entry) => entry.type === 'command')
+    return commands.at(-1)!
+  }
+  accept()
+  expect(toWorkerSchema.parse(accepted())).toMatchObject({
     command: { kind: 'acceptCredits' },
   })
   // The offer stays answered while the worker takes it up.
-  expect(
-    within(offer()!).getByRole('button', { name: 'Not now' }),
-  ).toBeDisabled()
+  const declining = () =>
+    within(offer()!).getByRole('button', { name: 'Not now' })
+  expect(declining()).toBeDisabled()
   expect(screen.queryByText(error)).toBeNull()
+
+  // An acceptance that fails leaves the offer to accept again.
+  const failed = accepted()
+  act(() =>
+    answer({ type: 'result', id: failed.id!, error: 'Try again shortly.' }),
+  )
+  await waitFor(() => expect(declining()).toBeEnabled())
+  accept()
+  expect(accepted().id).not.toBe(failed.id)
 
   // The credits are in use before the task the limit stopped goes on.
   act(() =>
     answer({ type: 'state', view: limited({ mode: 'credits', until }) }),
   )
-  act(() => answer({ type: 'result', id: accepted!.id! }))
+  act(() => answer({ type: 'result', id: accepted().id! }))
   await waitFor(() => expect(offer()).toBeNull())
   expect(screen.queryByText(error)).toBeNull()
 })
