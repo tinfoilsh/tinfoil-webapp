@@ -238,7 +238,7 @@ const line = (n: SnapshotNode, marker = '') =>
   `${n.ref}:${n.role}${n.name ? ` ${JSON.stringify(n.name)}` : ''}${n.value ? ` val=${JSON.stringify(n.value)}` : ''}${n.focused ? ' *' : ''}${n.checked ? CHECKED_MARKS[n.checked] : ''}${n.disabled ? ' -' : ''}${n.hidden ? ' [hidden]' : ''}${marker}\n`
 
 const tier = (n: SnapshotNode) =>
-  INTERACTIVE_ROLES.has(n.role)
+  INTERACTIVE_ROLES.has(n.role) || n.role === 'heading'
     ? TIER_ACTIONABLE
     : CONTEXT_ROLES.has(n.role)
       ? TIER_CONTEXT
@@ -321,9 +321,16 @@ function formatCompact(nodes: SnapshotNode[], changes?: Changes) {
     : text
 }
 
-const header = (title: string, url: string, count: number) =>
-  `# ${title} | ${url} | ${count} nodes`
-const truncation = (maxTokens: number) => ` (truncated to ~${maxTokens} tokens)`
+const TEXT_HINT = 'use text for prose'
+const header = (
+  title: string,
+  url: string,
+  count: number,
+  interactive: boolean,
+) =>
+  `# ${title} | ${url} | ${count} nodes${interactive ? `, interactive only; ${TEXT_HINT}` : ''}`
+const truncation = (maxTokens: number) =>
+  ` (truncated to ~${maxTokens} tokens, controls and headings before text; ${TEXT_HINT})`
 
 // The observation of a page, and what it leaves for the next one: the nodes a
 // diff is taken against, and the book of references. frame writes everything
@@ -344,7 +351,7 @@ export function observe(input: {
   const reserve = Math.ceil(
     byteLength(
       input.frame(
-        header(input.title, input.url, flat.length) +
+        header(input.title, input.url, flat.length, input.interactive) +
           truncation(input.maxTokens),
       ),
     ) / BYTES_PER_TOKEN,
@@ -365,7 +372,7 @@ export function observe(input: {
   return {
     text:
       input.frame(
-        header(input.title, input.url, nodes.length) +
+        header(input.title, input.url, nodes.length, input.interactive) +
           counts +
           (truncated ? truncation(input.maxTokens) : ''),
       ) + formatCompact(nodes, changes),

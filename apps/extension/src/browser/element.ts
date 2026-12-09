@@ -537,8 +537,39 @@ export function topmostModal(this: Document): Element | null {
   return best
 }
 
+// A heading reads as its section, up to the next heading of its level or above.
 export function nodeText(this: HTMLElement) {
-  return this.innerText || this.textContent || ''
+  const doc = this.ownerDocument
+  const headings = Array.from(
+    doc.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]'),
+  )
+  const level = (heading: Element) =>
+    Number(heading.getAttribute('aria-level') || heading.tagName.slice(1)) || 2
+  const at = headings.indexOf(this)
+  if (at < 0) return this.innerText || this.textContent || ''
+  const next = headings
+    .slice(at + 1)
+    .find((heading) => level(heading) <= level(this))
+  const section = doc.createRange()
+  section.selectNodeContents(doc.body)
+  section.setStartBefore(this)
+  if (next) section.setEndBefore(next)
+  const parts: string[] = []
+  const collect = (node: Node) => {
+    if (!section.intersectsNode(node)) return
+    const whole = doc.createRange()
+    whole.selectNode(node)
+    if (
+      section.compareBoundaryPoints(Range.START_TO_START, whole) > 0 ||
+      section.compareBoundaryPoints(Range.END_TO_END, whole) < 0
+    )
+      node.childNodes.forEach(collect)
+    else if (node.nodeType === Node.TEXT_NODE) parts.push((node as Text).data)
+    else if (node instanceof HTMLElement && node.checkVisibility())
+      parts.push(node.innerText)
+  }
+  collect(section.commonAncestorContainer)
+  return parts.join('\n')
 }
 
 // pinchtab's main-content extraction.
