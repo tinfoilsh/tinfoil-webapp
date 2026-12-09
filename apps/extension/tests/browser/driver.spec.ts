@@ -71,6 +71,40 @@ editor.addEventListener('beforeinput', (event) => {
   editor.textContent = text
 })
 </script>`
+// A conversation in a mail app, laid out as Proton Mail lays it out: the
+// message and the composer its reply opens are each written by the page into
+// a frame sandboxed without scripts, and the page follows what is typed in the
+// composer from outside it.
+const MAIL = `<!doctype html><title>Quarterly report | Mail</title>
+<style>.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}</style>
+<h1>Quarterly report</h1>
+<button id="reply"><svg role="img" aria-hidden="true" focusable="false" width="16" height="16"><path d="M1 8l7-7v14z"/></svg><span class="sr-only">Reply</span></button>
+<iframe title="Email content" src="about:blank" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>
+<div id="composer"></div>
+<script>
+const write = (frame, html) => {
+  const doc = frame.contentDocument
+  doc.open()
+  doc.write(html)
+  doc.close()
+  return doc
+}
+write(document.querySelector('iframe'), '<p>Could you send me the numbers?</p>')
+document.querySelector('#reply').onclick = () => {
+  const composer = document.querySelector('#composer')
+  composer.innerHTML = '<iframe title="Email composer" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe><button id="send">Send</button><output></output>'
+  const editor = write(composer.querySelector('iframe'), '<div id="rooster-editor"><div><br></div><div>Sent with Mail</div></div>').getElementById('rooster-editor')
+  editor.contentEditable = 'true'
+  const lines = () => Array.from(editor.children, (line) => line.textContent).join('\\n')
+  let draft = lines()
+  editor.addEventListener('input', () => {
+    draft = lines()
+  })
+  composer.querySelector('#send').onclick = () => {
+    composer.querySelector('output').textContent = 'Replied to Quarterly report: ' + draft
+  }
+}
+</script>`
 let server: Server
 let origin: string
 let context: BrowserContext
@@ -164,6 +198,10 @@ test.beforeAll(async () => {
     }
     if (request.url === '/editor') {
       response.end(EDITOR)
+      return
+    }
+    if (request.url === '/mail') {
+      response.end(MAIL)
       return
     }
     if (request.url === '/long') {
@@ -1521,6 +1559,36 @@ test('a rich-text editor is read as a textbox and filled through the input a use
   })
   await execute({ action: 'click', tabId, ref: ref(filled.text, 'Save draft') })
   await expect.poll(() => page.locator('output').textContent()).toBe(written)
+})
+
+test('a reply is written in a composer framed without scripts and sent from it', async () => {
+  const { page, tabId } = await startFixture('/mail')
+  const read = await execute({ action: 'read', tabId })
+  expect(read.text).toContain('StaticText "Could you send me the numbers?"')
+  const opened = await execute({
+    action: 'click',
+    tabId,
+    ref: ref(read.text, 'Reply'),
+  })
+  // The composer's frame holds one textbox, its body, and nothing else.
+  const lines = opened.text.split('\n')
+  const frame = lines.findIndex((line) =>
+    line.includes('Iframe "Email composer"'),
+  )
+  const body = lines[frame + 1]?.match(/^(e\d+):textbox val=/)?.[1]
+  if (frame < 0 || !body) throw new Error(`No composer: ${opened.text}`)
+  expect(lines[frame + 2]).toMatch(/^e\d+:button "Send"$/)
+  const reply = 'Hi Ada,\n\nHere are the numbers.'
+  const filled = await execute({
+    action: 'fill',
+    tabId,
+    ref: body,
+    text: reply,
+  })
+  await execute({ action: 'click', tabId, ref: ref(filled.text, 'Send') })
+  await expect
+    .poll(() => page.locator('output').textContent())
+    .toBe(`Replied to Quarterly report: ${reply}`)
 })
 
 test('a parent-page overlay prevents clicking an iframe control', async () => {
