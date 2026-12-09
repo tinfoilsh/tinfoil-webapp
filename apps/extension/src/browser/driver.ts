@@ -216,6 +216,11 @@ const frameList = (tree: Protocol.Page.FrameTree): Protocol.Page.Frame[] => [
   tree.frame,
   ...(tree.childFrames ?? []).flatMap(frameList),
 ]
+const dialogOpen = () =>
+  new BrowserError(
+    'DIALOG_OPEN',
+    'A browser dialog needs your attention. Take over, then continue.',
+  )
 const framed = (id: number, settled: boolean, header: string) =>
   [
     `Tab ${id}`,
@@ -247,6 +252,8 @@ type Page = {
   marked: boolean
   // Where the task last pointed on the page, which its cursor shows.
   cursor?: Point
+  // A dialog the page opened is waiting for the user.
+  dialog?: boolean
   screenshot?: {
     id: string
     generation: string
@@ -325,15 +332,18 @@ export class BrowserDriver {
       page.targets.delete(event.sessionId)
       page.refs.clear()
     }
-    if (method === 'Page.javascriptDialogOpening')
-      this.interrupted(
-        new BrowserError(
-          'DIALOG_OPEN',
-          'A browser dialog needs your attention. Take over, then continue.',
-        ),
-      )
+    if (method === 'Page.javascriptDialogOpening') {
+      page.dialog = true
+      // A dialog in a tab the task has left waits for the task to go back
+      // there.
+      if (source.tabId === this.currentTabId) this.interrupted(dialogOpen())
+    }
+    if (method === 'Page.javascriptDialogClosed') page.dialog = false
   }
-  private readonly onDetach = (source: chrome.debugger.Debuggee) => {
+  private readonly onDetach = (
+    source: chrome.debugger.Debuggee,
+    reason: `${chrome.debugger.DetachReason}`,
+  ) => {
     if (
       source.tabId !== undefined &&
       this.pages.has(source.tabId) &&
@@ -343,15 +353,35 @@ export class BrowserDriver {
       this.pages.delete(source.tabId)
       for (const moved of [...(page?.waiters ?? [])]) moved()
       if (source.tabId === this.currentTabId) {
-        this.currentTabId = undefined
-        this.interrupted(
-          new BrowserError(
-            'CONTROL_LOST',
-            'Browser control was disconnected. Resume the task to continue.',
-          ),
-        )
+        const tabId = source.tabId
+        // Chrome lets go of a tab that stays open as a frame in it goes
+        // where no extension may follow, as to a PDF or to an app's link.
+        // The task takes the tab again at its next action.
+        if (reason === chrome.debugger.DetachReason.TARGET_CLOSED)
+          void chrome.tabs.get(tabId).then(
+            () => undefined,
+            () => {
+              // Chrome closes a tab the task opened once its address starts
+              // a download. The task learns the tab is gone as it acts next.
+              if (!this.created.has(tabId)) this.lost(tabId)
+            },
+          )
+        else this.lost(tabId)
       }
     }
+  }
+
+  // Stops the task where the tab it works in has closed, or where the user
+  // took control of the browser back.
+  private lost(tabId: number) {
+    if (this.closed || tabId !== this.currentTabId) return
+    this.currentTabId = undefined
+    this.interrupted(
+      new BrowserError(
+        'CONTROL_LOST',
+        'Browser control was disconnected. Resume the task to continue.',
+      ),
+    )
   }
 
   // What the task's marks on its pages are told by, from those a task
@@ -621,7 +651,13 @@ export class BrowserDriver {
     page.mainFrame ??= frame.id
     page.loaderId ??= frame.loaderId
     const tab = await chrome.tabs.get(tabId)
-    if (tab.pendingUrl) page.pending = true
+    // A tab names the address of its own document as pending while a frame
+    // in it navigates at the browser's behest, as Chrome's PDF viewer does.
+    if (
+      tab.pendingUrl &&
+      tab.pendingUrl !== frame.url + (frame.urlFragment ?? '')
+    )
+      page.pending = true
     if (tab.status === 'complete') {
       page.ready = true
       return
@@ -770,7 +806,10 @@ export class BrowserDriver {
     } catch {
       this.check()
     }
+    const released = () => this.closed || this.pages.get(id) !== page
     const isSettled = () => !page.pending && page.ready
+    // A page let go of meanwhile tells of no navigation to wait for.
+    if (released()) return false
     if (isSettled()) return true
     return new Promise<boolean>((resolve, reject) => {
       const finish = () => {
@@ -779,10 +818,9 @@ export class BrowserDriver {
         this.signal.removeEventListener('abort', aborted)
       }
       const moved = () => {
-        const released = this.closed || this.pages.get(id) !== page
-        if (!released && !isSettled()) return
+        if (!released() && !isSettled()) return
         finish()
-        resolve(!released)
+        resolve(!released())
       }
       const aborted = () => {
         finish()
@@ -847,6 +885,11 @@ export class BrowserDriver {
     }
     const previous = this.currentTabId
     this.currentTabId = id
+    if (page.dialog) {
+      const open = dialogOpen()
+      this.interrupted(open)
+      throw open
+    }
     await this.gather(tab)
     this.check()
     // The glow goes with the task to the tab it works in.
@@ -1004,8 +1047,11 @@ export class BrowserDriver {
     tabId: number | undefined,
     look: (id: number, page: Page, settled: boolean) => Promise<BrowserResult>,
   ): Promise<BrowserResult> {
-    const [id, page] = await this.page(tabId)
+    const [id, taken] = await this.page(tabId)
+    let page = taken
     for (let attempt = 1; ; attempt++) {
+      // A tab Chrome let go of as it was read is taken again.
+      if (this.pages.get(id) !== page) [, page] = await this.page(id)
       const settled = await this.settled(id, page)
       try {
         const result = await look(id, page, settled)
