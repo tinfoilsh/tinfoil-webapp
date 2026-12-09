@@ -166,6 +166,63 @@ test('the side panel sends picked, dropped and pasted files together without a t
   expect(screen.queryByText(notes.name)).toBeNull()
 })
 
+test('a task the hourly limit stopped counts down to the reset, and offers to go on only once it passes', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  vi.stubGlobal('browser', fakeBrowser)
+  vi.stubGlobal('chrome', {
+    runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+  })
+  const { ChatPanel } = await import('../src/panel/chat-panel')
+  render(
+    createElement(ChatPanel, {
+      owner: 'alice',
+      getToken: async () => 'token',
+      isDarkMode: false,
+    }),
+  )
+  const error = 'You have reached your 3-hour usage limit.'
+  act(() =>
+    answer({
+      type: 'state',
+      view: {
+        tasks: [],
+        verified: true,
+        task: {
+          id: 'task',
+          title: 'Stopped',
+          state: initialChat(),
+          phase: 'interrupted',
+          model: 'gpt-oss-120b',
+          effort: 'low',
+          captures: [],
+          queue: [],
+          resumes: [],
+          error,
+          quota: 'hourly',
+          resetsAt: new Date(Date.now() + 90 * 60_000).toISOString(),
+        },
+      },
+    }),
+  )
+  expect(screen.getByRole('alert')).toHaveTextContent(error)
+  expect(screen.getByText('Resets in 1h 30m')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Resume task' })).toBeNull()
+
+  act(() => vi.advanceTimersByTime(60 * 60_000))
+  expect(screen.getByText('Resets in 30m')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Resume task' })).toBeNull()
+
+  act(() => vi.advanceTimersByTime(30 * 60_000))
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Your 3-hour usage limit has reset.',
+  )
+  expect(screen.queryByText(/^Resets in/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Resume task' }))
+  expect(
+    toWorkerSchema.parse(sent.find((entry) => entry.type === 'command')),
+  ).toMatchObject({ type: 'command', command: { kind: 'resume' } })
+})
+
 function connected(token: () => Promise<string | null> = async () => 'token') {
   const connection = new PanelConnection('alice', token)
   const close = connection.connect()

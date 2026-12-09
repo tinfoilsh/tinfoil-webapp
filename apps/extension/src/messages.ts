@@ -120,6 +120,8 @@ export interface View {
     // The quota whose end left the task its error, as the chat service names
     // it: the hourly limit, or the API credits that paid past it.
     quota?: string
+    // When that quota resets, where the chat service said.
+    resetsAt?: string
     // A setback the task is getting over by itself, for as long as it is.
     notice?: string
     // The browser actions whose picture of the page this device keeps, by

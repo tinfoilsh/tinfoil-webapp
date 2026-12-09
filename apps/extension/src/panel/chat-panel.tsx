@@ -5,6 +5,7 @@ import { Dictation } from '@tinfoil/chat-client/dictation'
 import { logError } from '@tinfoil/chat-client/logging'
 import { DEFAULT_EFFORT } from '@tinfoil/chat-client/models'
 import { QUOTA_KINDS, unanswered } from '@tinfoil/chat-client/protocol'
+import { USAGE_LIMIT_WINDOW } from '@tinfoil/chat-client/usage-limit'
 import {
   ADD_API_CREDITS,
   API_CREDITS_RAN_OUT,
@@ -24,9 +25,10 @@ import { DictationNotice } from '@tinfoil/chat-ui/dictation-notice'
 import { timeOfDayGreeting } from '@tinfoil/chat-ui/greeting'
 import { MessageQueue } from '@tinfoil/chat-ui/message-queue'
 import { RecordingWaveform } from '@tinfoil/chat-ui/recording-waveform'
+import { useResetCountdown } from '@tinfoil/chat-ui/reset-countdown'
 import { useDictation } from '@tinfoil/chat-ui/use-dictation'
 import { StepDetails, StepHeader } from '@tinfoil/chat-ui/WorkStep'
-import { TfAttachment } from '@tinfoilsh/tinfoil-icons'
+import { TfAttachment, TfClock } from '@tinfoilsh/tinfoil-icons'
 import {
   TfHistoryAnimated,
   TfPlusAnimated,
@@ -80,6 +82,7 @@ const SUGGESTIONS = [
 const NEW_CHAT_ID = 'new'
 const MICROPHONE_NEEDED =
   'Allow microphone access in settings, then start recording again.'
+const LIMIT_RESET = `Your ${USAGE_LIMIT_WINDOW} usage limit has reset.`
 const INPUT_MIN_HEIGHT = '28px'
 const WELCOME_INPUT_MIN_HEIGHT = '36px'
 // How close to its end the conversation is scrolled for it to follow a reply
@@ -295,14 +298,17 @@ export function ChatPanel({
   // The quota whose end left the task the error shown, and what the control
   // plane says of paying with API credits past the hourly limit.
   const quota = problem === task?.error ? task?.quota : undefined
+  const resetsAt = quota === QUOTA_KINDS.hourly ? task?.resetsAt : undefined
+  const resetCountdown = useResetCountdown(resetsAt ?? '')
+  // The task can go on once the hourly limit's known reset time has passed.
+  const limitLifted =
+    !!resetsAt && !resetCountdown && !Number.isNaN(Date.parse(resetsAt))
+  const hourlyLimit = quota === QUOTA_KINDS.hourly && !limitLifted
   const credits = view.credits
   const creditsRanOut = quota === QUOTA_KINDS.credits
-  const offer =
-    quota === QUOTA_KINDS.hourly && credits?.mode === 'offered'
-      ? credits
-      : undefined
+  const offer = hourlyLimit && credits?.mode === 'offered' ? credits : undefined
   const creditsNote =
-    quota === QUOTA_KINDS.hourly && credits?.mode === 'unavailable'
+    hourlyLimit && credits?.mode === 'unavailable'
       ? creditsUnavailableNote(credits.reason)
       : undefined
   const creditsOffer =
@@ -583,6 +589,8 @@ export function ChatPanel({
               message={
                 creditsRanOut ? (
                   `${API_CREDITS_RAN_OUT}. ${API_CREDITS_RAN_OUT_SUGGESTION}`
+                ) : limitLifted ? (
+                  LIMIT_RESET
                 ) : creditsNote ? (
                   <>
                     {problem}{' '}
@@ -605,7 +613,13 @@ export function ChatPanel({
               }
               action={
                 <>
-                  {task?.phase === 'interrupted' && (
+                  {hourlyLimit && resetCountdown && (
+                    <p className="flex items-center gap-1.5 text-xs font-medium tabular-nums">
+                      <TfClock className="h-3.5 w-3.5" aria-hidden="true" />
+                      Resets in {resetCountdown}
+                    </p>
+                  )}
+                  {task?.phase === 'interrupted' && !hourlyLimit && (
                     <button
                       type="button"
                       className={NOTICE_BUTTON_CLASS_NAME}

@@ -217,7 +217,13 @@ function browserRequest(turn: Turn, executionId = 'execution'): Frame {
 // A run the chat service failed.
 function failed(
   turn: Turn,
-  failure: { code: string; action: string; retryAfter?: number; kind?: string },
+  failure: {
+    code: string
+    action: string
+    retryAfter?: number
+    kind?: string
+    resetsAt?: string
+  },
 ): Frame {
   return {
     id: 2,
@@ -239,6 +245,7 @@ function failingRuns(
     action: string
     retryAfter?: number
     kind?: string
+    resetsAt?: string
     acts?: boolean
   }[]
 ) {
@@ -267,6 +274,7 @@ const HOURLY_QUOTA = {
   code: 'QUOTA_EXHAUSTED',
   action: 'wait',
   kind: 'hourly',
+  resetsAt: '2026-12-08T20:00:00Z',
 }
 // How long a task waits to take itself up again from a failure the chat
 // service says may not happen again.
@@ -1316,6 +1324,7 @@ test('a task the hourly limit stops is offered API credits, and goes on once the
     phase: 'interrupted',
     error: 'The chat service says QUOTA_EXHAUSTED',
     quota: 'hourly',
+    resetsAt: HOURLY_QUOTA.resetsAt,
   })
 
   client.acceptCredits.mockImplementation(async () =>
@@ -1328,6 +1337,7 @@ test('a task the hourly limit stops is offered API credits, and goes on once the
   expect(turns[1].content).toContain('Original request: Save the form')
   expect(resumed.credits).toEqual({ mode: 'credits', until: resetsAt })
   expect(resumed.task?.quota).toBeUndefined()
+  expect(resumed.task?.resetsAt).toBeUndefined()
 })
 
 test('a task the hourly limit stopped is still known as such once another stops, and once the worker starts again', async () => {
@@ -1356,6 +1366,7 @@ test('a task the hourly limit stopped is still known as such once another stops,
   expect(reopened.task).toMatchObject({
     phase: 'interrupted',
     quota: 'hourly',
+    resetsAt: HOURLY_QUOTA.resetsAt,
   })
 })
 
