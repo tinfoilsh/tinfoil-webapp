@@ -4480,7 +4480,9 @@ ${encryptionKey.replace('key_', '')}
                         )}
                       </div>
 
-                      {isPremium && (
+                      {/* Kept within reach of an account that allowed API
+                          credits, so it can always turn them off. */}
+                      {(isPremium || paysWithCredits) && (
                         <div
                           className={cn(
                             'rounded-lg border border-border-subtle p-4',
