@@ -1507,6 +1507,11 @@ export interface components {
       screenshotId?: string
       x?: number
       y?: number
+      interactive?: boolean
+      diff?: boolean
+      selector?: string
+      maxTokens?: number
+      depth?: number
     }
     BrowserResult: {
       /** @description Page data or a structured action error. Limited to 64 KiB UTF-8. */

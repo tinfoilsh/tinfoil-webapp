@@ -2118,6 +2118,11 @@ components:
         screenshotId: {type: string, description: "The fresh screenshot whose pixels a coordinate action uses."}
         x: {type: number, minimum: 0}
         y: {type: number, minimum: 0}
+        interactive: {type: boolean}
+        diff: {type: boolean}
+        selector: {type: string, pattern: "^e[0-9]+$"}
+        maxTokens: {type: integer, minimum: 1}
+        depth: {type: integer, minimum: 1}
 
     BrowserResult:
       type: object
