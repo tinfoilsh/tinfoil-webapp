@@ -1111,7 +1111,7 @@ test('a task can visit more tabs than it keeps attached and releases every attac
     expect(ids.every((id) => listed.some((tab) => tab.id === id))).toBe(true)
     for (const id of ids)
       expect((await execute({ action: 'read', tabId: id })).text).toContain(
-        `Tab ${id}: Browser fixture`,
+        `Tab ${id}\n# Browser fixture |`,
       )
     const attached = () =>
       worker.evaluate(async (ids) => {
