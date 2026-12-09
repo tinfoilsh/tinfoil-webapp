@@ -282,10 +282,6 @@ export class RefBook {
   private readonly refs = new Map<string, string>()
   private next = 0
 
-  shares(nodes: SnapshotNode[]) {
-    return nodes.some((n) => n.node && this.refs.has(n.node))
-  }
-
   rebind(nodes: SnapshotNode[]) {
     for (const n of nodes) {
       let ref = n.node ? this.refs.get(n.node) : undefined
@@ -299,7 +295,7 @@ export class RefBook {
 }
 
 function diffSnapshot(previous: SnapshotNode[], current: SnapshotNode[]) {
-  const key = (n: SnapshotNode) => `${n.role}:${n.name}:${n.node}`
+  const key = (n: SnapshotNode) => n.node || `${n.role}:${n.name}`
   const before = new Map(previous.map((n) => [key(n), n]))
   const now = new Set(current.map(key))
   const changes: Changes = { added: [], changed: [], removed: [] }
@@ -307,10 +303,13 @@ function diffSnapshot(previous: SnapshotNode[], current: SnapshotNode[]) {
     const old = before.get(key(n))
     if (!old) changes.added.push(n)
     else if (
+      old.role !== n.role ||
+      old.name !== n.name ||
       old.value !== n.value ||
       old.focused !== n.focused ||
       old.disabled !== n.disabled ||
-      old.checked !== n.checked
+      old.checked !== n.checked ||
+      old.hidden !== n.hidden
     )
       changes.changed.push(n)
   }
@@ -326,10 +325,17 @@ function formatCompact(nodes: SnapshotNode[], changes?: Changes) {
       line(n, added.has(n.ref) ? ' [+]' : changed.has(n.ref) ? ' [~]' : ''),
     )
     .join('')
-  return changes?.removed.length
-    ? `${text}# removed: ${changes.removed.map((n) => n.ref).join(' ')}\n`
-    : text
+  return text + removedLine(changes)
 }
+
+const removedLine = (changes?: Changes) =>
+  changes?.removed.length
+    ? `# removed: ${changes.removed.map((n) => n.ref).join(' ')}\n`
+    : ''
+const counts = (changes?: Changes) =>
+  changes
+    ? ` | +${changes.added.length} ~${changes.changed.length} -${changes.removed.length}`
+    : ''
 
 const TEXT_HINT = 'use text for prose'
 const header = (
@@ -358,32 +364,37 @@ export function observe(input: {
   frame: (header: string) => string
 }) {
   const flat = buildSnapshot(input.nodes, input.interactive, input.depth)
+  // A removed node is gone from the page, not left out to fit the budget.
+  const found =
+    input.diff && input.previous
+      ? diffSnapshot(input.previous, flat)
+      : undefined
   const reserve = Math.ceil(
     byteLength(
       input.frame(
         header(input.title, input.url, flat.length, input.interactive) +
+          counts(found) +
           truncation(input.maxTokens),
-      ),
+      ) + removedLine(found),
     ) / BYTES_PER_TOKEN,
   )
   const { nodes, truncated } = truncateToTokens(
     flat,
     Math.max(input.maxTokens - reserve - 1, 0),
   )
-  const book = input.book?.shares(nodes) ? input.book : new RefBook()
+  const book = input.book ?? new RefBook()
   book.rebind(nodes)
-  const changes =
-    input.diff && input.previous
-      ? diffSnapshot(input.previous, nodes)
-      : undefined
-  const counts = changes
-    ? ` | +${changes.added.length} ~${changes.changed.length} -${changes.removed.length}`
-    : ''
+  const kept = new Set(nodes)
+  const changes = found && {
+    added: found.added.filter((n) => kept.has(n)),
+    changed: found.changed.filter((n) => kept.has(n)),
+    removed: found.removed,
+  }
   return {
     text:
       input.frame(
         header(input.title, input.url, nodes.length, input.interactive) +
-          counts +
+          counts(changes) +
           (truncated ? truncation(input.maxTokens) : ''),
       ) + formatCompact(nodes, changes),
     nodes,
