@@ -68,6 +68,7 @@ const MAX_TEXT_CHARS = MAX_SNAPSHOT_TOKENS * BYTES_PER_TOKEN
 const READABLE_SHARE = 0.25
 const READABLE_FLOOR_CHARS = 400
 const TEXT_WORLD = 'tinfoil-text'
+const ELEMENT_NODE_TYPE = 1
 const RAW_TEXT = 'document.body.innerText'
 const MAX_IMAGE_SIDE = 1280
 const SCREENSHOT_QUALITY = 65
@@ -1442,7 +1443,12 @@ export class BrowserDriver {
         'STALE_ELEMENT',
         'The element is no longer available.',
       )
-    if (!/Element$/.test(resolved.object.className || ''))
+    const described = await this.send(
+      entry.target.session,
+      'DOM.describeNode',
+      { backendNodeId: entry.backendId },
+    )
+    if (described.node.nodeType !== ELEMENT_NODE_TYPE)
       throw new BrowserError(
         'NOT_AN_ELEMENT',
         'This reference is text, not an element. Use the element around it.',
