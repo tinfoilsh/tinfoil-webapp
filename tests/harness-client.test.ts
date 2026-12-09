@@ -2204,7 +2204,11 @@ describe('chat access a signed-in client mints', () => {
     ])
   })
 
-  it('asks for chat access again once a run stops at the free daily limit, as after subscribing', async () => {
+  it('asks for chat access again a minute after a run stops at the free daily limit, which an account that subscribed meanwhile gets', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
     let subscribed = false
     const controlplane = vi.fn<typeof fetch>(async (url) =>
       String(url).endsWith('/api/chat/token')
@@ -2232,22 +2236,23 @@ describe('chat access a signed-in client mints', () => {
     )
     const { client } = connect(secure)
     onTestFinished(() => client.dispose())
-    await client.post('/v1/threads/list', {})
-    expect(access(secure)).toEqual(['free_key'])
-
-    // The user subscribes as their run stops at the free daily limit.
-    subscribed = true
+    const minted = () =>
+      controlplane.mock.calls.map((call) => new URL(String(call[0])).pathname)
     for await (const _frame of client.events('/v1/threads/follow', {
       threadId: 't',
       runId: 'r',
     }));
-    await vi.waitFor(() =>
-      expect(
-        controlplane.mock.calls.map((call) => String(call[0])).at(-1),
-      ).toBe(`${CONTROLPLANE}/api/chat/token`),
-    )
+    expect(minted()).toEqual(['/api/chat/token', '/api/keys/chat'])
+
+    // The account subscribes after its run stopped at the limit. The free
+    // key goes on until it is due to be checked, without asking each time.
+    subscribed = true
     await client.post('/v1/threads/list', {})
-    expect(access(secure).at(-1)).toBe('chat-token')
+    expect(minted()).toHaveLength(2)
+    vi.advanceTimersByTime(60_000)
+    await client.post('/v1/threads/list', {})
+    expect(minted().at(-1)).toBe('/api/chat/token')
+    expect(access(secure)).toEqual(['free_key', 'free_key', 'chat-token'])
   })
 
   it('keeps an hourly cap until it lifts and shows it where access is needed', async () => {
