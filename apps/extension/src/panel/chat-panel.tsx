@@ -5,6 +5,7 @@ import { Dictation } from '@tinfoil/chat-client/dictation'
 import { logError } from '@tinfoil/chat-client/logging'
 import { DEFAULT_EFFORT } from '@tinfoil/chat-client/models'
 import { QUOTA_KINDS, unanswered } from '@tinfoil/chat-client/protocol'
+import { USAGE_LIMIT_WINDOW } from '@tinfoil/chat-client/usage-limit'
 import {
   ADD_API_CREDITS,
   API_CREDITS_RAN_OUT,
@@ -24,9 +25,10 @@ import { DictationNotice } from '@tinfoil/chat-ui/dictation-notice'
 import { timeOfDayGreeting } from '@tinfoil/chat-ui/greeting'
 import { MessageQueue } from '@tinfoil/chat-ui/message-queue'
 import { RecordingWaveform } from '@tinfoil/chat-ui/recording-waveform'
+import { useResetCountdown } from '@tinfoil/chat-ui/reset-countdown'
 import { useDictation } from '@tinfoil/chat-ui/use-dictation'
 import { StepDetails, StepHeader } from '@tinfoil/chat-ui/WorkStep'
-import { TfAttachment } from '@tinfoilsh/tinfoil-icons'
+import { TfAttachment, TfClock } from '@tinfoilsh/tinfoil-icons'
 import {
   TfHistoryAnimated,
   TfPlusAnimated,
@@ -80,6 +82,7 @@ const SUGGESTIONS = [
 const NEW_CHAT_ID = 'new'
 const MICROPHONE_NEEDED =
   'Allow microphone access in settings, then start recording again.'
+const LIMIT_RESET = `Your ${USAGE_LIMIT_WINDOW} usage limit has reset.`
 const INPUT_MIN_HEIGHT = '28px'
 const WELCOME_INPUT_MIN_HEIGHT = '36px'
 // How close to its end the conversation is scrolled for it to follow a reply
@@ -95,7 +98,7 @@ let kept: TaskStore | undefined
 const keptStore = () => (kept ??= new TaskStore())
 const CONSENT_BUTTON_CLASS_NAME = 'h-10 w-full rounded-full'
 const NOTICE_BUTTON_CLASS_NAME =
-  'flex h-9 shrink-0 items-center gap-1 self-start whitespace-nowrap rounded-site-control border border-red-300 px-3 text-xs font-medium transition-colors hover:bg-red-500/10 dark:border-red-500/40 dark:hover:bg-red-500/20'
+  'flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-site-control border border-red-300 px-3 text-xs font-medium transition-colors hover:bg-red-500/10 dark:border-red-500/40 dark:hover:bg-red-500/20'
 
 // What stopped the chat, above the composer, and how to go on from it.
 function ProblemNotice({
@@ -111,7 +114,9 @@ function ProblemNotice({
         <p role="alert" className="min-w-0 flex-1 text-sm">
           {message}
         </p>
-        {action}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 empty:hidden">
+          {action}
+        </div>
       </div>
     </div>
   )
@@ -178,9 +183,12 @@ function ConsentCard({ onAnswer }: { onAnswer: (allow: boolean) => void }) {
 // limit, which their own API account pays.
 function CreditsCard({
   offer,
+  accepting,
   onAnswer,
 }: {
   offer: CreditsOffer
+  // The user accepted, and the panel waits for the credits to be in use.
+  accepting: boolean
   onAnswer: (accept: boolean) => void
 }) {
   return (
@@ -201,6 +209,7 @@ function CreditsCard({
         <Button
           variant="outline"
           className={CONSENT_BUTTON_CLASS_NAME}
+          disabled={accepting}
           onClick={() => onAnswer(false)}
         >
           {DECLINE_API_CREDITS}
@@ -208,6 +217,7 @@ function CreditsCard({
         <Button
           variant="solid"
           className={CONSENT_BUTTON_CLASS_NAME}
+          disabled={accepting}
           onClick={() => onAnswer(true)}
         >
           {USE_API_CREDITS}
@@ -283,6 +293,7 @@ export function ChatPanel({
   // The user is asked to accept the offer of API credits until this reset,
   // as long as the control plane still makes it.
   const [creditsAsked, setCreditsAsked] = useState<number | null>(null)
+  const [acceptingCredits, setAcceptingCredits] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const composerRef = useRef<ComposerHandle>(null)
   const scroll = useRef<HTMLDivElement>(null)
@@ -295,20 +306,36 @@ export function ChatPanel({
   // The quota whose end left the task the error shown, and what the control
   // plane says of paying with API credits past the hourly limit.
   const quota = problem === task?.error ? task?.quota : undefined
+  // When the hourly limit that stopped the task resets, even while the panel
+  // shows a problem of its own.
+  const resetsAt =
+    task?.quota === QUOTA_KINDS.hourly ? task.resetsAt : undefined
+  const resetCountdown = useResetCountdown(resetsAt ?? '')
+  // The task can go on once the hourly limit's known reset time has passed.
+  const limitLifted =
+    quota === QUOTA_KINDS.hourly &&
+    !!resetsAt &&
+    !resetCountdown &&
+    !Number.isNaN(Date.parse(resetsAt))
+  const hourlyLimit = quota === QUOTA_KINDS.hourly && !limitLifted
+  // The task waits out a limit whose reset is known to be ahead. One that
+  // names no reset may be resumed to try again.
+  const waitingForReset = !!resetCountdown
   const credits = view.credits
   const creditsRanOut = quota === QUOTA_KINDS.credits
-  const offer =
-    quota === QUOTA_KINDS.hourly && credits?.mode === 'offered'
-      ? credits
-      : undefined
+  const offer = hourlyLimit && credits?.mode === 'offered' ? credits : undefined
   const creditsNote =
-    quota === QUOTA_KINDS.hourly && credits?.mode === 'unavailable'
+    hourlyLimit && credits?.mode === 'unavailable'
       ? creditsUnavailableNote(credits.reason)
       : undefined
   const creditsOffer =
     credits?.mode === 'offered' && credits.until === creditsAsked
       ? credits
       : undefined
+  // The hourly limit gives way to the question of paying past it with API
+  // credits, and stays away once the user pays with them.
+  const limitAnswered =
+    hourlyLimit && (!!creditsOffer || credits?.mode === 'credits')
   // Before the session is known, the models are those the service last
   // offered, which a turn is checked against again.
   const offered = view.session ?? lastOffered
@@ -413,12 +440,15 @@ export function ChatPanel({
     problem,
   ])
 
+  // Returns whether the worker carried the command out.
   const command = async (value: Command) => {
     setError('')
     try {
       await connection.command(value)
+      return true
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The command failed.')
+      return false
     }
   }
   const submit = async (draft = input) => {
@@ -578,11 +608,13 @@ export function ChatPanel({
           }}
           className="mx-auto max-w-3xl px-1"
         >
-          {problem && (
+          {problem && !limitAnswered && (
             <ProblemNotice
               message={
                 creditsRanOut ? (
                   `${API_CREDITS_RAN_OUT}. ${API_CREDITS_RAN_OUT_SUGGESTION}`
+                ) : limitLifted ? (
+                  LIMIT_RESET
                 ) : creditsNote ? (
                   <>
                     {problem}{' '}
@@ -605,7 +637,7 @@ export function ChatPanel({
               }
               action={
                 <>
-                  {task?.phase === 'interrupted' && (
+                  {task?.phase === 'interrupted' && !waitingForReset && (
                     <button
                       type="button"
                       className={NOTICE_BUTTON_CLASS_NAME}
@@ -637,6 +669,12 @@ export function ChatPanel({
                       {ADD_API_CREDITS}
                     </a>
                   )}
+                  {waitingForReset && (
+                    <p className="flex items-center gap-1.5 text-xs font-medium tabular-nums">
+                      <TfClock className="h-3.5 w-3.5" aria-hidden="true" />
+                      Resets in {resetCountdown}
+                    </p>
+                  )}
                 </>
               }
             />
@@ -665,9 +703,18 @@ export function ChatPanel({
           {creditsOffer && (
             <CreditsCard
               offer={creditsOffer}
+              accepting={acceptingCredits}
               onAnswer={(accept) => {
-                setCreditsAsked(null)
-                if (accept) void command({ kind: 'acceptCredits' })
+                if (!accept) {
+                  setCreditsAsked(null)
+                  return
+                }
+                setAcceptingCredits(true)
+                // An offer that could not be taken up stays, to try again.
+                void command({ kind: 'acceptCredits' }).then((accepted) => {
+                  setAcceptingCredits(false)
+                  if (accepted) setCreditsAsked(null)
+                })
               }}
             />
           )}

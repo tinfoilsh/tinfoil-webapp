@@ -42,7 +42,7 @@ export interface Task {
   // The quota whose end stopped the task's run, as the chat service named
   // it, with the error it left: the task names the quota for as long as it
   // shows that error.
-  stoppedBy?: { error: string; kind: string }
+  stoppedBy?: { error: string; kind: string; resetsAt?: string }
   // The browser actions of the task whose picture of the page was kept, by
   // the id of the tool call each answered.
   captures?: string[]

@@ -25,6 +25,7 @@
     "./model-selector": "./src/model-selector.tsx",
     "./model-selector-trigger-label": "./src/model-selector-trigger-label.tsx",
     "./recording-waveform": "./src/recording-waveform.tsx",
+    "./reset-countdown": "./src/reset-countdown.ts",
     "./StepMarkdown": "./src/StepMarkdown.tsx",
     "./stepped-slider": "./src/stepped-slider.tsx",
     "./stream-fade": "./src/stream-fade.ts",

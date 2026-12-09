@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react'
 import { BYTES_PER_MB } from '@tinfoil/chat-client/format-file-size'
 import { ERROR_ACTIONS, ERROR_CODES } from '@tinfoil/chat-client/protocol'
@@ -164,6 +165,193 @@ test('the side panel sends picked, dropped and pasted files together without a t
   })
   await act(async () => answer({ type: 'result', id: command!.id! }))
   expect(screen.queryByText(notes.name)).toBeNull()
+})
+
+test('a task the hourly limit stopped counts down to the reset, and offers to go on only once it passes', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  vi.stubGlobal('browser', fakeBrowser)
+  vi.stubGlobal('chrome', {
+    runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+  })
+  const { ChatPanel } = await import('../src/panel/chat-panel')
+  render(
+    createElement(ChatPanel, {
+      owner: 'alice',
+      getToken: async () => 'token',
+      isDarkMode: false,
+    }),
+  )
+  const error = 'You have reached your 3-hour usage limit.'
+  act(() =>
+    answer({
+      type: 'state',
+      view: {
+        tasks: [],
+        verified: true,
+        task: {
+          id: 'task',
+          title: 'Stopped',
+          state: initialChat(),
+          phase: 'interrupted',
+          model: 'gpt-oss-120b',
+          effort: 'low',
+          captures: [],
+          queue: [],
+          resumes: [],
+          error,
+          quota: 'hourly',
+          resetsAt: new Date(Date.now() + 90 * 60_000).toISOString(),
+        },
+      },
+    }),
+  )
+  expect(screen.getByRole('alert')).toHaveTextContent(error)
+  expect(screen.getByText('Resets in 1h 30m')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Resume task' })).toBeNull()
+
+  act(() => vi.advanceTimersByTime(60 * 60_000))
+  expect(screen.getByText('Resets in 30m')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Resume task' })).toBeNull()
+
+  act(() => vi.advanceTimersByTime(30 * 60_000))
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Your 3-hour usage limit has reset.',
+  )
+  expect(screen.queryByText(/^Resets in/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Resume task' }))
+  expect(
+    toWorkerSchema.parse(sent.find((entry) => entry.type === 'command')),
+  ).toMatchObject({ type: 'command', command: { kind: 'resume' } })
+})
+
+test('the hourly limit gives way to the offer of API credits, and comes back only if the user declines it', async () => {
+  vi.stubGlobal('browser', fakeBrowser)
+  vi.stubGlobal('chrome', {
+    runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+  })
+  const { ChatPanel } = await import('../src/panel/chat-panel')
+  render(
+    createElement(ChatPanel, {
+      owner: 'alice',
+      getToken: async () => 'token',
+      isDarkMode: false,
+    }),
+  )
+  const error = 'You have reached your 3-hour usage limit.'
+  const until = Date.now() + 90 * 60_000
+  const limited = (credits: View['credits']): View => ({
+    tasks: [],
+    verified: true,
+    credits,
+    task: {
+      id: 'task',
+      title: 'Stopped',
+      state: initialChat(),
+      phase: 'interrupted',
+      model: 'gpt-oss-120b',
+      effort: 'low',
+      captures: [],
+      queue: [],
+      resumes: [],
+      error,
+      quota: 'hourly',
+      resetsAt: new Date(until).toISOString(),
+    },
+  })
+  const offer = () =>
+    screen.queryByRole('region', { name: 'Keep chatting with API credits?' })
+  act(() =>
+    answer({ type: 'state', view: limited({ mode: 'offered', until }) }),
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Use API credits' }))
+  expect(offer()).toBeInTheDocument()
+  expect(screen.queryByText(error)).toBeNull()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
+  expect(offer()).toBeNull()
+  expect(screen.getByText(error)).toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Use API credits' }))
+  const accept = () =>
+    fireEvent.click(
+      within(offer()!).getByRole('button', { name: 'Use API credits' }),
+    )
+  const accepted = () => {
+    const commands = sent.filter((entry) => entry.type === 'command')
+    return commands.at(-1)!
+  }
+  accept()
+  expect(toWorkerSchema.parse(accepted())).toMatchObject({
+    command: { kind: 'acceptCredits' },
+  })
+  // The offer stays answered while the worker takes it up.
+  const declining = () =>
+    within(offer()!).getByRole('button', { name: 'Not now' })
+  expect(declining()).toBeDisabled()
+  expect(screen.queryByText(error)).toBeNull()
+
+  // An acceptance that fails leaves the offer to accept again.
+  const failed = accepted()
+  act(() =>
+    answer({ type: 'result', id: failed.id!, error: 'Try again shortly.' }),
+  )
+  await waitFor(() => expect(declining()).toBeEnabled())
+  // The failure shows, and the limit still holds the task until its reset.
+  expect(screen.getByText('Try again shortly.')).toBeInTheDocument()
+  expect(screen.getByText(/^Resets in/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Resume task' })).toBeNull()
+  accept()
+  expect(accepted().id).not.toBe(failed.id)
+
+  // The credits are in use before the task the limit stopped goes on.
+  act(() =>
+    answer({ type: 'state', view: limited({ mode: 'credits', until }) }),
+  )
+  act(() => answer({ type: 'result', id: accepted().id! }))
+  await waitFor(() => expect(offer()).toBeNull())
+  expect(screen.queryByText(error)).toBeNull()
+})
+
+test('a task the hourly limit stopped without saying when it resets can be resumed', async () => {
+  vi.stubGlobal('browser', fakeBrowser)
+  vi.stubGlobal('chrome', {
+    runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+  })
+  const { ChatPanel } = await import('../src/panel/chat-panel')
+  render(
+    createElement(ChatPanel, {
+      owner: 'alice',
+      getToken: async () => 'token',
+      isDarkMode: false,
+    }),
+  )
+  act(() =>
+    answer({
+      type: 'state',
+      view: {
+        tasks: [],
+        verified: true,
+        task: {
+          id: 'task',
+          title: 'Stopped',
+          state: initialChat(),
+          phase: 'interrupted',
+          model: 'gpt-oss-120b',
+          effort: 'low',
+          captures: [],
+          queue: [],
+          resumes: [],
+          error: 'You have reached your 3-hour usage limit.',
+          quota: 'hourly',
+        },
+      },
+    }),
+  )
+  expect(screen.queryByText(/^Resets in/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Resume task' }))
+  expect(
+    toWorkerSchema.parse(sent.find((entry) => entry.type === 'command')),
+  ).toMatchObject({ type: 'command', command: { kind: 'resume' } })
 })
 
 function connected(token: () => Promise<string | null> = async () => 'token') {

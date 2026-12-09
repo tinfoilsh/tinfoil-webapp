@@ -1,5 +1,4 @@
 import {
-  formatResetCountdown,
   formatTokenCount,
   RateLimitUsage,
 } from '@/components/chat/rate-limit-usage'
@@ -13,6 +12,7 @@ import {
   renderHook,
   screen,
 } from '@testing-library/react'
+import { formatResetCountdown } from '@tinfoil/chat-ui/reset-countdown'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { client, testSession } from '../../harness-fixture'
 

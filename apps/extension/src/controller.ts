@@ -291,6 +291,7 @@ export class TaskController {
         resumes: task.resumes ?? [],
         error: task.error,
         quota: this.quotaOf(task),
+        resetsAt: this.stoppedBy(task)?.resetsAt,
         notice: this.reconnecting
           ? RECONNECTING
           : this.resuming
@@ -310,20 +311,28 @@ export class TaskController {
   // for as long as the task shows the error it left.
   private noteQuota(
     task: Task,
-    detail: Pick<HarnessErrorBody, 'code' | 'kind' | 'message'>,
+    detail: Pick<HarnessErrorBody, 'code' | 'kind' | 'message' | 'resetsAt'>,
   ) {
     if (
       detail.code === ERROR_CODES.quotaExhausted &&
       detail.kind &&
       task.error === detail.message
     )
-      task.stoppedBy = { error: detail.message, kind: detail.kind }
+      task.stoppedBy = {
+        error: detail.message,
+        kind: detail.kind,
+        ...(detail.resetsAt ? { resetsAt: detail.resetsAt } : {}),
+      }
+  }
+
+  private stoppedBy(task: Task): Task['stoppedBy'] {
+    return task.stoppedBy && task.stoppedBy.error === task.error
+      ? task.stoppedBy
+      : undefined
   }
 
   private quotaOf(task: Task): string | undefined {
-    return task.stoppedBy && task.stoppedBy.error === task.error
-      ? task.stoppedBy.kind
-      : undefined
+    return this.stoppedBy(task)?.kind
   }
 
   private async save(task: Task) {
