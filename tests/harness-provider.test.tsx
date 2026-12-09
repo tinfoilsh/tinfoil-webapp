@@ -22,17 +22,20 @@ import {
   SESSION_RETRY_DELAYS_MS,
   useHarness,
 } from '@/services/harness/provider'
+import { harnessAPI } from '@/services/harness/runtime'
 import { useCurrentWorkspace } from '@/services/workspaces'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeTimeouts, SEALED, testSession } from './harness-fixture'
 
-const { auth, secure, controlplane } = vi.hoisted(() => ({
+const { auth, account, secure, controlplane } = vi.hoisted(() => ({
   auth: {
     isLoaded: true,
     userId: null as string | null,
     getToken: vi.fn<() => Promise<string | null>>(),
   },
+  // The signed-in account's Clerk metadata.
+  account: { metadata: {} as Record<string, unknown> },
   secure: {
     fetch: vi.fn<(url: string, init: RequestInit) => Promise<Response>>(),
     ensureVerified: vi.fn(),
@@ -42,6 +45,9 @@ const { auth, secure, controlplane } = vi.hoisted(() => ({
 
 vi.mock('@clerk/react', () => ({
   useAuth: () => ({ ...auth }),
+  useUser: () => ({
+    user: auth.userId ? { unsafeMetadata: account.metadata } : null,
+  }),
 }))
 vi.mock('@/components/ui/logo-loading', () => ({
   LogoLoading: () => <div data-testid="logo-loading" />,
@@ -92,6 +98,7 @@ function SessionStatus() {
 beforeEach(() => {
   auth.isLoaded = true
   auth.userId = null
+  account.metadata = {}
   auth.getToken.mockReset().mockResolvedValue(null)
   secure.ensureVerified.mockReset().mockResolvedValue(undefined)
   secure.fetch.mockReset().mockImplementation(async (_url, init) => {
@@ -607,6 +614,47 @@ describe('organization workspaces', () => {
       ['https://harness.example/v1/session', 'org_acme', 'org_acme-token'],
     ])
     expect(localStorage.getItem(AUTH_ACTIVE_USER_ID)).toBe('user_alice')
+  })
+
+  it('asks for chat access paid with API credits from the start in the workspace the account allows them, and only there', async () => {
+    account.metadata = { api_credits_workspaces: ['org_acme'] }
+    const { unmount } = render(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByText('Personal session for no organization'),
+      ).toBeInTheDocument(),
+    )
+    unmount()
+
+    sessionStorage.setItem(
+      WORKSPACE_SELECTED,
+      JSON.stringify({ userId: 'user_alice', workspace: ACME }),
+    )
+    const { rerender } = render(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await waitFor(() =>
+      expect(screen.getByText('Acme session for org_acme')).toBeInTheDocument(),
+    )
+    const mints = () =>
+      controlplane.mock.calls.map(([url]) => new URL(String(url)).search)
+    expect(mints()).toEqual(['', '?org_id=org_acme&billing=credits'])
+
+    // The user turns them off, as in settings on another device.
+    account.metadata = { api_credits_workspaces: [] }
+    rerender(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await act(() => harnessAPI().client.renewCredential())
+    expect(mints().at(-1)).toBe('?org_id=org_acme')
   })
 
   it('opens a new tab in the workspace its user last chose, and another user’s choice in none', async () => {

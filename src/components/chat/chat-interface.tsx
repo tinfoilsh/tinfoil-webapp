@@ -11,6 +11,7 @@ import { toast } from '@/hooks/use-toast'
 import { useWorkspaceChoice } from '@/hooks/use-workspace-choice'
 import { logError } from '@/utils/error-handling'
 import { useAuth, useUser } from '@clerk/react'
+import { withCreditsAllowed } from '@tinfoil/chat-client/api-credits-consent'
 import {
   TfApplicationWindow,
   TfDocumentPlus,
@@ -874,6 +875,22 @@ export function ChatInterface({
       })
       return
     }
+    // The account keeps the choice, so no device asks again in this
+    // workspace.
+    user
+      ?.update({
+        unsafeMetadata: withCreditsAllowed(
+          user.unsafeMetadata,
+          api.client.workspace,
+          true,
+        ),
+      })
+      .catch((cause) => {
+        logError('Failed to remember the choice to use API credits', cause, {
+          component: 'ChatInterface',
+          action: 'acceptCredits',
+        })
+      })
     if (
       streamError?.code === ERROR_CODES.quotaExhausted &&
       streamError.kind === QUOTA_KINDS.hourly

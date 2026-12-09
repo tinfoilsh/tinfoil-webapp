@@ -10,6 +10,11 @@ import { vi } from 'vitest'
 
 export const chatPage = {
   auth: { isLoaded: true, isSignedIn: true, userId: 'alice' as string | null },
+  // The account's Clerk metadata, and what saves it.
+  metadata: {} as Record<string, unknown>,
+  updateUser: vi.fn(
+    async (_: { unsafeMetadata: Record<string, unknown> }) => {},
+  ),
   premium: false,
   router: {
     isReady: true,
@@ -28,7 +33,12 @@ export const clerk = {
   }),
   useUser: () => ({
     user: chatPage.auth.userId
-      ? { id: chatPage.auth.userId, firstName: 'Ada' }
+      ? {
+          id: chatPage.auth.userId,
+          firstName: 'Ada',
+          unsafeMetadata: chatPage.metadata,
+          update: chatPage.updateUser,
+        }
       : null,
   }),
 }
