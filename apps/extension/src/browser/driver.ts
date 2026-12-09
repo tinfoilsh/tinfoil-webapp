@@ -1055,7 +1055,7 @@ export class BrowserDriver {
       if (!scope)
         throw new BrowserError(
           'STALE_ELEMENT',
-          `${options.selector} is not in the latest observation. Read the page again.`,
+          `${options.selector} is not a current reference. Read the page again.`,
         )
       const key = nodeKey(scope.target.session, scope.backendId)
       const present = nodes.some((n) => n.node === key)
@@ -1086,9 +1086,9 @@ export class BrowserDriver {
         'PAGE_CHANGED',
         'The page navigated while being read. Read it again.',
       )
+    if (observation.book !== page.book) page.refs.clear()
     page.book = observation.book
     page.nodes = observation.nodes
-    page.refs.clear()
     for (const n of observation.nodes) {
       const located = tree.located.get(n.node)
       if (located)
@@ -1310,7 +1310,7 @@ export class BrowserDriver {
     if (!entry)
       throw new BrowserError(
         'STALE_ELEMENT',
-        `${ref} is not in the latest observation. Read the page again.`,
+        `${ref} is not a current reference. Read the page again.`,
       )
     const { session } = entry.target
     if (dialog) {
