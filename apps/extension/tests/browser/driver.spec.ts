@@ -225,8 +225,12 @@ function placesBetween(values: number[], from: number, to: number) {
 function ref(text: string, name: string) {
   const line = text
     .split('\n')
-    .find((line) => line.startsWith('[') && line.includes(JSON.stringify(name)))
-  const match = line?.match(/^\[([^\]]+)\]/)
+    .find(
+      (line) =>
+        /^e\d+:(?!StaticText )/.test(line) &&
+        line.includes(JSON.stringify(name)),
+    )
+  const match = line?.match(/^(e\d+):/)
   if (!match) throw new Error(`No element named ${name}: ${text}`)
   return match[1]
 }
@@ -285,7 +289,7 @@ async function inPicture(
   }
 }
 
-test('real debugger actions edit fields, click, select, reject stale refs and stop', async () => {
+test('real debugger actions edit fields, click, select, keep refs and stop', async () => {
   const { page, tabId } = await startFixture()
   const read = await execute({ action: 'read', tabId })
   expect(read.text).not.toContain('never-send-this')
@@ -297,10 +301,8 @@ test('real debugger actions edit fields, click, select, reject stale refs and st
     text: 'Ada',
   })
   await expect(page.locator('#name')).toHaveValue('Ada')
-  expect(filled.text).toContain('value="Ada"')
-  await expect(
-    execute({ action: 'click', tabId, ref: oldSave }),
-  ).rejects.toThrow('current element reference')
+  expect(filled.text).toContain('val="Ada"')
+  expect(ref(filled.text, 'Save')).toBe(oldSave)
   const clicked = await execute({
     action: 'click',
     tabId,
@@ -355,7 +357,7 @@ test('shadow DOM and cross-origin frames expose usable references', async () => 
     const fields = observation.text
       .split('\n')
       .filter((line) => line.includes('textbox "Frame name"'))
-    const field = fields[index].match(/^\[([^\]]+)\]/)![1]
+    const field = fields[index].match(/^(e\d+):/)![1]
     observation = await execute({
       action: 'fill',
       tabId,
@@ -369,7 +371,7 @@ test('shadow DOM and cross-origin frames expose usable references', async () => 
     const passwords = observation.text
       .split('\n')
       .filter((line) => line.includes('textbox "Frame password"'))
-    const password = passwords[index].match(/^\[([^\]]+)\]/)![1]
+    const password = passwords[index].match(/^(e\d+):/)![1]
     await expect(
       execute({ action: 'fill', tabId, ref: password, text: 'blocked' }),
     ).rejects.toThrow('passwords')
@@ -378,7 +380,7 @@ test('shadow DOM and cross-origin frames expose usable references', async () => 
   const buttons = observation.text
     .split('\n')
     .filter((line) => line.includes('button "Save frame"'))
-  const target = buttons[1].match(/^\[([^\]]+)\]/)![1]
+  const target = buttons[1].match(/^(e\d+):/)![1]
   await execute({ action: 'click', tabId, ref: target })
   await expect(page.frameLocator('iframe').nth(1).locator('output')).toHaveText(
     'Frame saved',
@@ -399,7 +401,7 @@ test('a click that navigates is answered with the page it leads to, not the one 
     next.release()
     const result = await clicked
     if (!result.ok) throw new Error(`The click failed with ${result.code}`)
-    expect(result.result.text).toContain(`URL: ${origin}/held`)
+    expect(result.result.text).toContain(`| ${origin}/held |`)
     expect(result.result.text).toContain('heading "Technology"')
     expect(result.result.text).not.toContain('still loading')
     // What the observation names on the new page can be acted on.
@@ -426,23 +428,23 @@ test('navigating, going back and forward, and opening a tab are each answered wi
     await next.arrived
     next.release()
     const arrived = (await navigated).text
-    expect(arrived).toContain(`URL: ${origin}/held`)
+    expect(arrived).toContain(`| ${origin}/held |`)
     expect(arrived).toContain('button "Late button"')
   } finally {
     next.release()
   }
   const back = (await execute({ action: 'back', tabId })).text
-  expect(back).toContain(`URL: ${origin}/links`)
+  expect(back).toContain(`| ${origin}/links |`)
   expect(back).toContain('link "Technology"')
   const forward = (await execute({ action: 'forward', tabId })).text
-  expect(forward).toContain(`URL: ${origin}/held`)
+  expect(forward).toContain(`| ${origin}/held |`)
   expect(forward).toContain('button "Late button"')
   await expect(page).toHaveURL(`${origin}/held`)
 
   const opened = (await execute({ action: 'open', url: `${origin}/next` })).text
-  expect(opened).toContain(`URL: ${origin}/next`)
+  expect(opened).toContain(`| ${origin}/next |`)
   expect(opened).toContain('heading "Next page"')
-  const openedId = Number(opened.match(/^Tab (\d+):/)?.[1])
+  const openedId = Number(opened.match(/^Tab (\d+)\n/)?.[1])
   expect(openedId).not.toBe(tabId)
   expect((await execute({ action: 'close', tabId: openedId })).text).toBe(
     `Closed tab ${openedId}.`,
@@ -469,7 +471,7 @@ test('a link within the page is followed without waiting for another document', 
     })
   ).text
   await expect(page).toHaveURL(`${origin}/links#details`)
-  expect(followed).toContain(`URL: ${origin}/links#details`)
+  expect(followed).toContain(`| ${origin}/links#details |`)
   expect(followed).toContain('heading "Details section"')
   expect(followed).not.toContain('still loading')
 })
@@ -546,7 +548,7 @@ test('all web tabs are available as they open, and working in one leaves the foc
       execute({ action: 'read', tabId: restricted.id }),
     ).rejects.toThrow('HTTP or HTTPS')
     const read = await execute({ action: 'read', tabId: otherId })
-    expect(read.text).toContain(`URL: ${otherURL}`)
+    expect(read.text).toContain(`| ${otherURL} |`)
     expect(await focusedWindow()).toBe(focused)
     // The task leaves another window's tab as the user has it: its own tab
     // there stays behind the one they brought forward.
@@ -573,7 +575,7 @@ test('all web tabs are available as they open, and working in one leaves the foc
     // A tab the task has moved on from can close without stopping it.
     await other.close()
     expect((await execute({ action: 'read', tabId })).text).toContain(
-      `URL: ${page.url()}`,
+      `| ${page.url()} |`,
     )
   } finally {
     await other.close()
@@ -639,9 +641,9 @@ test('a task works on in its tab after the user leaves it, without pulling them 
     // A tab the task opens while the user is elsewhere opens behind theirs.
     const opened = (await execute({ action: 'open', url: `${origin}/form` }))
       .text
-    expect(opened).toContain(`URL: ${origin}/form`)
+    expect(opened).toContain(`| ${origin}/form |`)
     expect(await front()).toBe(`${origin}/next`)
-    const openedId = Number(opened.match(/^Tab (\d+):/)?.[1])
+    const openedId = Number(opened.match(/^Tab (\d+)\n/)?.[1])
     await execute({ action: 'close', tabId: openedId })
   } finally {
     await elsewhere.close()
@@ -654,8 +656,8 @@ test('a task the user watches takes them along to the tab it moves to', async ()
   const open = async (path: string) => {
     const opened = (await execute({ action: 'open', url: `${origin}${path}` }))
       .text
-    expect(opened).toContain(`URL: ${origin}${path}`)
-    return Number(opened.match(/^Tab (\d+):/)?.[1])
+    expect(opened).toContain(`| ${origin}${path} |`)
+    return Number(opened.match(/^Tab (\d+)\n/)?.[1])
   }
   const active = (id: number) =>
     worker.evaluate(async (id) => (await chrome.tabs.get(id)).active, id)
@@ -683,7 +685,7 @@ test('the panel beside a tab goes with the task to the tab it brings forward, an
 
   const forward = context.waitForEvent('page')
   const opened = (await execute({ action: 'open', url: `${origin}/next` })).text
-  const openedId = Number(opened.match(/^Tab (\d+):/)?.[1])
+  const openedId = Number(opened.match(/^Tab (\d+)\n/)?.[1])
   const taken = await forward
   let elsewhere: Page | undefined
   try {
@@ -834,7 +836,7 @@ test('a group noted as another is forgotten is returned by the worker that start
 test('a tab the task closes has left the task group by the time it closes', async () => {
   await startFixture('/?closing-grouped')
   const opened = (await execute({ action: 'open', url: `${origin}/next` })).text
-  const openedId = Number(opened.match(/^Tab (\d+):/)?.[1])
+  const openedId = Number(opened.match(/^Tab (\d+)\n/)?.[1])
   expect(await groupOf(openedId)).toMatchObject({
     title: 'Tinfoil',
     color: 'green',
@@ -1109,7 +1111,7 @@ test('a task can visit more tabs than it keeps attached and releases every attac
     expect(ids.every((id) => listed.some((tab) => tab.id === id))).toBe(true)
     for (const id of ids)
       expect((await execute({ action: 'read', tabId: id })).text).toContain(
-        `Tab ${id}: Browser fixture`,
+        `Tab ${id}\n# Browser fixture |`,
       )
     const attached = () =>
       worker.evaluate(async (ids) => {
@@ -1130,7 +1132,7 @@ test('a task can visit more tabs than it keeps attached and releases every attac
       }, ids)
     expect(await attached()).toEqual(ids.slice(2).sort())
     expect((await execute({ action: 'read', tabId })).text).toContain(
-      `URL: ${page.url()}`,
+      `| ${page.url()} |`,
     )
     expect(await attached()).toEqual([...ids.slice(3), tabId].sort())
     await worker.evaluate(() => browserTest.stop())
@@ -1268,11 +1270,11 @@ test('coordinate actions use the captured viewport and reject changed screenshot
   await expect(page.locator('#save')).toHaveAttribute('data-clicks', '1')
 })
 
-test('long pages can be searched and offscreen targets are scrolled into view', async () => {
+test('long pages are read whole and offscreen targets are scrolled into view', async () => {
   const { page, tabId } = await startFixture('/long')
-  const visible = await execute({ action: 'read', tabId })
-  expect(visible.text).toContain('button "Top"')
-  expect(visible.text).not.toContain('button "Bottom"')
+  const read = await execute({ action: 'read', tabId })
+  expect(read.text).toContain('button "Top"')
+  expect(read.text).toContain('button "Bottom"')
   // The page is seen to move when the task scrolls it, and again when the
   // task brings a target that is out of view into it.
   const offset = () => page.evaluate(() => scrollY)
@@ -1280,16 +1282,15 @@ test('long pages can be searched and offscreen targets are scrolled into view', 
   const scrolling = await sampled(page, 'scrollY', async () => {
     scrolled = await execute({ action: 'scroll', tabId, direction: 'down' })
   })
-  // The scroll is answered with the page as it left it.
-  expect(scrolled.text).not.toContain('button "Top"')
+  // References outlast the scroll.
+  expect(ref(scrolled.text, 'Bottom')).toBe(ref(read.text, 'Bottom'))
   const scrolledTo = await offset()
   expect(scrolledTo).toBeGreaterThan(0)
   expect(placesBetween(scrolling, 0, scrolledTo)).toBeGreaterThanOrEqual(
     PLACES_ON_THE_WAY,
   )
-  const found = await execute({ action: 'read', tabId, text: 'Bottom' })
   const gliding = await sampled(page, 'scrollY', () =>
-    execute({ action: 'click', tabId, ref: ref(found.text, 'Bottom') }),
+    execute({ action: 'click', tabId, ref: ref(read.text, 'Bottom') }),
   )
   await expect(
     page.getByRole('button', { name: 'Bottom saved' }),
@@ -1353,7 +1354,7 @@ test('a parent-page overlay prevents clicking an iframe control', async () => {
     document.body.append(overlay)
   })
   for (const button of buttons) {
-    const target = button.match(/^\[([^\]]+)\]/)![1]
+    const target = button.match(/^(e\d+):/)![1]
     await expect(
       execute({ action: 'click', tabId, ref: target }),
     ).rejects.toThrow('covered')

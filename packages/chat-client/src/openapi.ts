@@ -1473,6 +1473,7 @@ export interface components {
       action:
         | 'tabs'
         | 'read'
+        | 'text'
         | 'screenshot'
         | 'click'
         | 'hover'
@@ -1507,6 +1508,13 @@ export interface components {
       screenshotId?: string
       x?: number
       y?: number
+      interactive?: boolean
+      diff?: boolean
+      selector?: string
+      maxTokens?: number
+      depth?: number
+      full?: boolean
+      maxChars?: number
     }
     BrowserResult: {
       /** @description Page data or a structured action error. Limited to 64 KiB UTF-8. */
