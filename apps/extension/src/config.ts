@@ -21,7 +21,6 @@ export const PANEL_HEARTBEAT_MS = 20_000
 export const PANEL_RECONNECT_DELAYS_MS = [0, 500, 2_000, 5_000]
 // How long a connection lasts for the worker behind it to count as running.
 export const PANEL_SETTLED_MS = 10_000
-export const TASK_TIMEOUT_MS = 20 * 60_000
 export const DEFAULT_MODEL = 'auto'
 // The waits before a task connects again to a run it lost its connection
 // to. They last about as long as the chat service waits for the browser: a
