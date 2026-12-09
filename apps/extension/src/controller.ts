@@ -42,12 +42,7 @@ import {
   outcomeUnknown,
 } from './browser/errors'
 import { changesPage } from './browser/schema'
-import {
-  DEFAULT_MODEL,
-  randomSecret,
-  RECONNECT_DELAYS_MS,
-  TASK_TIMEOUT_MS,
-} from './config'
+import { DEFAULT_MODEL, randomSecret, RECONNECT_DELAYS_MS } from './config'
 import type { Command, View } from './messages'
 import {
   TaskStore,
@@ -676,15 +671,11 @@ export class TaskController {
   private launch(task: Task, turn?: Turn) {
     if (this.active) throw new Error('Another task is running.')
     const abort = new AbortController()
-    const signal = AbortSignal.any([
-      abort.signal,
-      AbortSignal.timeout(TASK_TIMEOUT_MS),
-    ])
     task.phase = 'running'
     task.error = undefined
     const active = { abort, done: Promise.resolve() }
     this.active = active
-    active.done = this.run(task, signal, turn).finally(async () => {
+    active.done = this.run(task, abort.signal, turn).finally(async () => {
       this.review = undefined
       this.consent = undefined
       if (this.active === active) this.active = undefined
