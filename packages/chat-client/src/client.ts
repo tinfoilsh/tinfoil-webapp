@@ -299,18 +299,24 @@ export class HarnessClient {
     })
   }
 
-  // Pays for chat with the workspace owner's API credits until the hourly
-  // limit resets, as the user accepted the control plane's offer, and mints
-  // the account's chat access again.
+  // Pays for chat with the workspace owner's API credits past the hourly
+  // limit from now on, as the user accepted the control plane's offer, and
+  // mints the account's chat access again.
   async acceptCredits(signal?: AbortSignal) {
     this.chat.consent()
     await this.renewCredential(signal)
   }
 
+  // Whether the user lets the workspace owner's API credits pay past the
+  // hourly limit, as their account keeps it.
+  allowCredits(allowed: boolean) {
+    this.chat.allowCredits(allowed)
+  }
+
   // A quota the harness stopped at leaves access the control plane no longer
   // renews, so the control plane is asked what it gives now: at the hourly
-  // limit, it may offer API credits. Credits that ran out end the user's
-  // agreement to pay with them.
+  // limit, it may offer API credits. Credits that ran out end the access
+  // they paid for.
   private noticeQuota({ code, kind }: Pick<HarnessErrorBody, 'code' | 'kind'>) {
     if (code !== ERROR_CODES.quotaExhausted) return
     if (kind === QUOTA_KINDS.credits) this.chat.creditsRanOut()
