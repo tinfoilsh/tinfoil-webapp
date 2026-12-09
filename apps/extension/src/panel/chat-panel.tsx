@@ -306,15 +306,21 @@ export function ChatPanel({
   // The quota whose end left the task the error shown, and what the control
   // plane says of paying with API credits past the hourly limit.
   const quota = problem === task?.error ? task?.quota : undefined
-  const resetsAt = quota === QUOTA_KINDS.hourly ? task?.resetsAt : undefined
+  // When the hourly limit that stopped the task resets, even while the panel
+  // shows a problem of its own.
+  const resetsAt =
+    task?.quota === QUOTA_KINDS.hourly ? task.resetsAt : undefined
   const resetCountdown = useResetCountdown(resetsAt ?? '')
   // The task can go on once the hourly limit's known reset time has passed.
   const limitLifted =
-    !!resetsAt && !resetCountdown && !Number.isNaN(Date.parse(resetsAt))
+    quota === QUOTA_KINDS.hourly &&
+    !!resetsAt &&
+    !resetCountdown &&
+    !Number.isNaN(Date.parse(resetsAt))
   const hourlyLimit = quota === QUOTA_KINDS.hourly && !limitLifted
   // The task waits out a limit whose reset is known to be ahead. One that
   // names no reset may be resumed to try again.
-  const waitingForReset = hourlyLimit && !!resetCountdown
+  const waitingForReset = !!resetCountdown
   const credits = view.credits
   const creditsRanOut = quota === QUOTA_KINDS.credits
   const offer = hourlyLimit && credits?.mode === 'offered' ? credits : undefined
@@ -663,7 +669,7 @@ export function ChatPanel({
                       {ADD_API_CREDITS}
                     </a>
                   )}
-                  {hourlyLimit && resetCountdown && (
+                  {waitingForReset && (
                     <p className="flex items-center gap-1.5 text-xs font-medium tabular-nums">
                       <TfClock className="h-3.5 w-3.5" aria-hidden="true" />
                       Resets in {resetCountdown}

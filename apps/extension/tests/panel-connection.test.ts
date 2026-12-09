@@ -296,6 +296,10 @@ test('the hourly limit gives way to the offer of API credits, and comes back onl
     answer({ type: 'result', id: failed.id!, error: 'Try again shortly.' }),
   )
   await waitFor(() => expect(declining()).toBeEnabled())
+  // The failure shows, and the limit still holds the task until its reset.
+  expect(screen.getByText('Try again shortly.')).toBeInTheDocument()
+  expect(screen.getByText(/^Resets in/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Resume task' })).toBeNull()
   accept()
   expect(accepted().id).not.toBe(failed.id)
 
