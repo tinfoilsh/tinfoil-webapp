@@ -408,3 +408,110 @@ export function hideMark(tag: string, hidden: boolean): boolean {
 export function removeMark(tag: string) {
   document.documentElement.querySelector(`:scope > ${tag}`)?.remove()
 }
+
+// The open modal dialog the user's attention is on: of the visible ones, the
+// innermost that most of the points across it reach, after PinchTab.
+export function topmostModal(this: Document): Element | null {
+  const view = this.defaultView!
+  const candidates = new Set<Element>()
+  const composedParent = (node: Node): Node | null =>
+    node.parentNode || (node instanceof ShadowRoot ? node.host : null)
+  const composedContains = (ancestor: Node, node: Node | null) => {
+    for (let current = node; current; current = composedParent(current))
+      if (current === ancestor) return true
+    return false
+  }
+  const visit = (root: Document | ShadowRoot) => {
+    for (const element of root.querySelectorAll('dialog, [aria-modal="true"]'))
+      candidates.add(element)
+    for (const element of root.querySelectorAll('*'))
+      if (element.shadowRoot) visit(element.shadowRoot)
+  }
+  visit(this)
+  const visible = [...candidates].filter((element) => {
+    if (!element.isConnected) return false
+    let nativeModal = false
+    try {
+      nativeModal = element.matches(':modal')
+    } catch {
+      // A browser without :modal knows only aria-modal.
+    }
+    if (!nativeModal && element.getAttribute('aria-modal') !== 'true')
+      return false
+    for (
+      let current: Node | null = element;
+      current;
+      current = composedParent(current)
+    ) {
+      if (!(current instanceof Element)) continue
+      if (current.getAttribute('aria-hidden') === 'true') return false
+      const style = view.getComputedStyle(current)
+      if (
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        style.visibility === 'collapse' ||
+        Number.parseFloat(style.opacity || '1') <= 0
+      )
+        return false
+    }
+    const box = element.getBoundingClientRect()
+    return (
+      box.width > 0 &&
+      box.height > 0 &&
+      box.right > 0 &&
+      box.bottom > 0 &&
+      box.left < view.innerWidth &&
+      box.top < view.innerHeight
+    )
+  })
+  const leaves = visible.filter(
+    (candidate) =>
+      !visible.some(
+        (other) => other !== candidate && composedContains(candidate, other),
+      ),
+  )
+  const points = new Map<string, [number, number]>()
+  const addPoint = (x: number, y: number) => {
+    x = Math.max(0, Math.min(view.innerWidth - 1, x))
+    y = Math.max(0, Math.min(view.innerHeight - 1, y))
+    points.set(`${Math.round(x)}:${Math.round(y)}`, [x, y])
+  }
+  const INSET = 0.2
+  for (const element of leaves) {
+    const box = element.getBoundingClientRect()
+    const left = Math.max(0, box.left)
+    const right = Math.min(view.innerWidth, box.right)
+    const top = Math.max(0, box.top)
+    const bottom = Math.min(view.innerHeight, box.bottom)
+    const dx = (right - left) * INSET
+    const dy = (bottom - top) * INSET
+    addPoint((left + right) / 2, (top + bottom) / 2)
+    addPoint(left + dx, top + dy)
+    addPoint(right - dx, top + dy)
+    addPoint(left + dx, bottom - dy)
+    addPoint(right - dx, bottom - dy)
+  }
+  const deepHit = (x: number, y: number) => {
+    let root: Document | ShadowRoot | null = this
+    let hit: Element | null = null
+    while (root) {
+      const next: Element | null = root.elementFromPoint(x, y)
+      if (!next || next === hit) break
+      hit = next
+      root = next.shadowRoot
+    }
+    return hit
+  }
+  let best: Element | null = null
+  let bestHits = 0
+  for (const candidate of leaves) {
+    let hits = 0
+    for (const [x, y] of points.values())
+      if (composedContains(candidate, deepHit(x, y))) hits++
+    if (hits > 0 && hits >= bestHits) {
+      best = candidate
+      bestHits = hits
+    }
+  }
+  return best
+}

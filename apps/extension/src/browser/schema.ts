@@ -42,6 +42,14 @@ export const actionSchema = z
     screenshotId: z.string().max(200).optional(),
     x: z.number().nonnegative().optional(),
     y: z.number().nonnegative().optional(),
+    interactive: z.boolean().optional(),
+    diff: z.boolean().optional(),
+    selector: z
+      .string()
+      .regex(/^e[0-9]+$/)
+      .optional(),
+    maxTokens: z.number().int().positive().optional(),
+    depth: z.number().int().positive().optional(),
   })
   .strict() satisfies z.ZodType<BrowserAction>
 
