@@ -199,7 +199,7 @@ export function buildSnapshot(
       (!interactive ||
         INTERACTIVE_ROLES.has(n.role) ||
         CONTEXT_ROLES.has(n.role) ||
-        (live && n.role === 'StaticText' && n.name.trim() !== ''))
+        (live && n.name.trim() !== ''))
     )
       flat.push(entry(n, depth))
     // What a sensitive field contains would show what was entered in it.
