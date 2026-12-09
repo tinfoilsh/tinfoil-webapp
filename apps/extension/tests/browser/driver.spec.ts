@@ -3,6 +3,7 @@ import {
   expect,
   test,
   type BrowserContext,
+  type Dialog,
   type Page,
   type Worker,
 } from '@playwright/test'
@@ -508,6 +509,50 @@ test('a task goes on in a tab Chrome lets go of while it stays open, and stops o
 
   await page.close()
   await expect.poll(interruption).toBe('CONTROL_LOST')
+})
+
+test('a dialog in a tab the task has left stops it only once it goes back there', async () => {
+  const { page, tabId } = await startFixture('/?dialog-left')
+  await execute({ action: 'read', tabId })
+  const other = await context.newPage()
+  let dialog: Dialog | undefined
+  const showAlert = async () => {
+    const opened = page.waitForEvent('dialog')
+    await page.evaluate(() =>
+      setTimeout(() => alert('Your session expires soon')),
+    )
+    dialog = await opened
+  }
+  try {
+    await other.goto(`${origin}/next`)
+    const otherId = await tabOf(other.url())
+    await execute({ action: 'read', tabId: otherId })
+    await showAlert()
+    expect((await execute({ action: 'read', tabId: otherId })).text).toContain(
+      'heading "Next page"',
+    )
+    expect(await interruption()).toBeUndefined()
+    // The user answers the dialog, and the task goes back to the tab.
+    await dialog!.dismiss()
+    dialog = undefined
+    await page.evaluate(() => document.title)
+    expect((await execute({ action: 'read', tabId })).text).toContain(
+      `| ${page.url()} |`,
+    )
+
+    await execute({ action: 'read', tabId: otherId })
+    await showAlert()
+    expect(
+      await worker.evaluate((action) => browserTest.attempt(action), {
+        action: 'read',
+        tabId,
+      } satisfies BrowserAction),
+    ).toEqual({ ok: false, code: 'DIALOG_OPEN' })
+    expect(await interruption()).toBe('DIALOG_OPEN')
+  } finally {
+    await dialog?.dismiss()
+    await other.close()
+  }
 })
 
 test('a link within the page is followed without waiting for another document', async () => {

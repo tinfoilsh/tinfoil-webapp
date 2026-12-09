@@ -216,6 +216,11 @@ const frameList = (tree: Protocol.Page.FrameTree): Protocol.Page.Frame[] => [
   tree.frame,
   ...(tree.childFrames ?? []).flatMap(frameList),
 ]
+const dialogOpen = () =>
+  new BrowserError(
+    'DIALOG_OPEN',
+    'A browser dialog needs your attention. Take over, then continue.',
+  )
 const framed = (id: number, settled: boolean, header: string) =>
   [
     `Tab ${id}`,
@@ -247,6 +252,8 @@ type Page = {
   marked: boolean
   // Where the task last pointed on the page, which its cursor shows.
   cursor?: Point
+  // A dialog the page opened is waiting for the user.
+  dialog?: boolean
   screenshot?: {
     id: string
     generation: string
@@ -325,13 +332,13 @@ export class BrowserDriver {
       page.targets.delete(event.sessionId)
       page.refs.clear()
     }
-    if (method === 'Page.javascriptDialogOpening')
-      this.interrupted(
-        new BrowserError(
-          'DIALOG_OPEN',
-          'A browser dialog needs your attention. Take over, then continue.',
-        ),
-      )
+    if (method === 'Page.javascriptDialogOpening') {
+      page.dialog = true
+      // A dialog in a tab the task has left waits for the task to go back
+      // there.
+      if (source.tabId === this.currentTabId) this.interrupted(dialogOpen())
+    }
+    if (method === 'Page.javascriptDialogClosed') page.dialog = false
   }
   private readonly onDetach = (
     source: chrome.debugger.Debuggee,
@@ -874,6 +881,11 @@ export class BrowserDriver {
     }
     const previous = this.currentTabId
     this.currentTabId = id
+    if (page.dialog) {
+      const open = dialogOpen()
+      this.interrupted(open)
+      throw open
+    }
     await this.gather(tab)
     this.check()
     // The glow goes with the task to the tab it works in.
