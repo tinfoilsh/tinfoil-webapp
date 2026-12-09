@@ -109,11 +109,23 @@ export function setValue(this: Element, value: string): boolean {
     this.readOnly
   )
     return false
-  Object.getOwnPropertyDescriptor(
+  const assign = Object.getOwnPropertyDescriptor(
     HTMLInputElement.prototype,
     'value',
-  )?.set?.call(this, value)
-  if (value && !this.value) return false
+  )?.set
+  const before = this.value
+  assign?.call(this, value)
+  // The browser puts its default in place of a value the input cannot hold.
+  const held =
+    this.type === 'range'
+      ? Number(this.value) === Number(value)
+      : this.type === 'color'
+        ? this.value === value.toLowerCase()
+        : !value || this.value !== ''
+  if (!held) {
+    assign?.call(this, before)
+    return false
+  }
   this.dispatchEvent(new Event('input', { bubbles: true }))
   this.dispatchEvent(new Event('change', { bubbles: true }))
   return true
