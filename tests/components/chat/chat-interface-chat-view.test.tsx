@@ -534,15 +534,16 @@ it('keeps the latest message above the composer as the on-screen keyboard opens 
   expect(conversation.scrollTop).toBe(closed)
 })
 
-it('leaves the conversation where it is while the page is pinch-zoomed', async () => {
-  const { conversation, end, resizeViewport } =
+it('preserves the chat height and scroll position while pinching and panning', async () => {
+  const { conversation, end, resizeViewport, slideViewport } =
     await openTripChatScrolledToEnd()
   const unzoomed = end()
 
   resizeViewport({ height: KEYBOARD_CLOSED_HEIGHT_PX / 2, scale: 2 })
-  expect(document.documentElement.style.getPropertyValue('--app-height')).toBe(
-    `${KEYBOARD_CLOSED_HEIGHT_PX / 2}px`,
-  )
+  expect(conversation.clientHeight).toBe(KEYBOARD_CLOSED_HEIGHT_PX)
+  slideViewport(KEYBOARD_CLOSED_HEIGHT_PX / 4)
+  expect(appShellTop()).toBe('0px')
+  expect(conversation.clientHeight).toBe(KEYBOARD_CLOSED_HEIGHT_PX)
   expect(conversation.scrollTop).toBe(unzoomed)
 
   resizeViewport({ height: KEYBOARD_CLOSED_HEIGHT_PX })

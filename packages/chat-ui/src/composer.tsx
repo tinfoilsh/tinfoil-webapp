@@ -22,7 +22,7 @@ import {
   isMobileDevice,
   isSubmitShortcut,
 } from './keyboard-utils'
-import { cn } from './utils'
+import { cn, getUnzoomedViewportHeight } from './utils'
 
 export const AI_DISCLAIMER =
   'AI can make mistakes. Verify important information.'
@@ -232,7 +232,7 @@ export function Composer({
       // the input area (toolbar, paddings, suggestion chips, banners,
       // attachment previews) so the cap adapts to what is actually shown,
       // e.g. the extra suggestions row on the initial query screen.
-      const viewportHeight = window.visualViewport?.height ?? window.innerHeight
+      const viewportHeight = getUnzoomedViewportHeight()
       const inputArea = el.closest(INPUT_AREA_SELECTOR)
       const chromeHeight = inputArea
         ? inputArea.getBoundingClientRect().height -
