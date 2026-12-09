@@ -103,6 +103,21 @@ test.beforeAll(async () => {
       )
       return
     }
+    // A held download is answered once the test releases it.
+    if (request.url === '/download') {
+      const pending = held
+      held = undefined
+      pending?.arrived()
+      void (pending?.released ?? Promise.resolve()).then(() => {
+        response.setHeader('Content-Type', 'text/csv')
+        response.setHeader(
+          'Content-Disposition',
+          'attachment; filename="report.csv"',
+        )
+        response.end('month,total\n')
+      })
+      return
+    }
     if (request.url === '/held') {
       const pending = held
       held = undefined
@@ -509,6 +524,38 @@ test('a task goes on in a tab Chrome lets go of while it stays open, and stops o
 
   await page.close()
   await expect.poll(interruption).toBe('CONTROL_LOST')
+})
+
+test('a tab the task opens closes as its address starts a download, and the task goes on', async () => {
+  const { tabId } = await startFixture('/?download')
+  await execute({ action: 'read', tabId })
+  const download = holdNextPage(false)
+  try {
+    const url = `${origin}/download`
+    const opened = execute({ action: 'open', url })
+    await download.arrived
+    // The task has taken the tab, and gathered it in its group, before the
+    // download begins.
+    await expect
+      .poll(() =>
+        worker.evaluate(
+          async (url) =>
+            (await chrome.tabs.query({})).find(
+              (tab) => (tab.pendingUrl || tab.url) === url,
+            )?.groupId,
+          url,
+        ),
+      )
+      .not.toBe(-1)
+    download.release()
+    expect((await opened).text).toContain('This tab is no longer available.')
+  } finally {
+    download.release()
+  }
+  expect(await interruption()).toBeUndefined()
+  expect((await execute({ action: 'read', tabId })).text).toContain(
+    `Tab ${tabId}\n`,
+  )
 })
 
 test('a dialog in a tab the task has left stops it only once it goes back there', async () => {

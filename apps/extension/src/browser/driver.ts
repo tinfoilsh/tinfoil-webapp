@@ -360,7 +360,11 @@ export class BrowserDriver {
         if (reason === chrome.debugger.DetachReason.TARGET_CLOSED)
           void chrome.tabs.get(tabId).then(
             () => undefined,
-            () => this.lost(tabId),
+            () => {
+              // Chrome closes a tab the task opened once its address starts
+              // a download. The task learns the tab is gone as it acts next.
+              if (!this.created.has(tabId)) this.lost(tabId)
+            },
           )
         else this.lost(tabId)
       }
