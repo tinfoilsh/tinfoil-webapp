@@ -7,6 +7,7 @@ export const actionSchema = z
     action: z.enum([
       'tabs',
       'read',
+      'text',
       'screenshot',
       'click',
       'hover',
@@ -50,6 +51,8 @@ export const actionSchema = z
       .optional(),
     maxTokens: z.number().int().positive().optional(),
     depth: z.number().int().positive().optional(),
+    full: z.boolean().optional(),
+    maxChars: z.number().int().positive().optional(),
   })
   .strict() satisfies z.ZodType<BrowserAction>
 
@@ -68,6 +71,7 @@ export function webURL(value: string): string {
 const READ_ACTIONS = new Set<BrowserAction['action']>([
   'tabs',
   'read',
+  'text',
   'screenshot',
   'wait',
 ])

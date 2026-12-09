@@ -515,3 +515,122 @@ export function topmostModal(this: Document): Element | null {
   }
   return best
 }
+
+export function nodeText(this: HTMLElement) {
+  return this.innerText || this.textContent || ''
+}
+
+// pinchtab's main-content extraction.
+export function readableText() {
+  const strip = [
+    'nav',
+    'footer',
+    'aside',
+    'header',
+    '[role="navigation"]',
+    '[role="banner"]',
+    '[role="contentinfo"]',
+    '[aria-hidden="true"]',
+    '.ad',
+    '.ads',
+    '.advertisement',
+    '.sidebar',
+    '.cookie-banner',
+    '#cookie-consent',
+    '.popup',
+    '.modal',
+    '#SIvCob',
+    '[data-locale-picker]',
+    '[role="listbox"]',
+    '#Lb4nn',
+    '.language-selector',
+    '.locale-selector',
+    '[data-language-picker]',
+    '#langsec-button',
+  ]
+  const visible = (element: Element) => {
+    const style = getComputedStyle(element)
+    if (style.display === 'none' || style.visibility === 'hidden') return false
+    const rect = element.getBoundingClientRect()
+    return rect.width > 0 || rect.height > 0
+  }
+  const firstVisible = (selector: string) =>
+    Array.from(document.querySelectorAll(selector)).find(visible)
+  const found =
+    firstVisible('article') ||
+    firstVisible('[role="main"]') ||
+    firstVisible('main')
+  const root = (found || document.body).cloneNode(true) as Element
+  if (!found)
+    for (const selector of strip)
+      root.querySelectorAll(selector).forEach((element) => element.remove())
+  root
+    .querySelectorAll('script, style, noscript, svg, [hidden]')
+    .forEach((element) => element.remove())
+  // A detached clone has no layout for innerText, so the breaks between
+  // blocks and cells are written here, only where text would otherwise fuse.
+  const blocks = new Set([
+    'ADDRESS',
+    'ARTICLE',
+    'ASIDE',
+    'BLOCKQUOTE',
+    'DD',
+    'DETAILS',
+    'DIALOG',
+    'DIV',
+    'DL',
+    'DT',
+    'FIELDSET',
+    'FIGCAPTION',
+    'FIGURE',
+    'FOOTER',
+    'FORM',
+    'H1',
+    'H2',
+    'H3',
+    'H4',
+    'H5',
+    'H6',
+    'HEADER',
+    'HGROUP',
+    'HR',
+    'LI',
+    'MAIN',
+    'NAV',
+    'OL',
+    'P',
+    'PRE',
+    'SECTION',
+    'TABLE',
+    'TBODY',
+    'TFOOT',
+    'THEAD',
+    'TR',
+    'UL',
+  ])
+  let out = ''
+  let pending = ''
+  const queue = (separator: string) => {
+    if (separator === '\n' || pending === '') pending = separator
+  }
+  const write = (data: string) => {
+    if (data === '') return
+    if (pending && out !== '' && !/\s$/.test(out) && !/^\s/.test(data))
+      out += pending
+    pending = ''
+    out += data
+  }
+  const serialize = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) return write((node as Text).data)
+    if (node.nodeType !== Node.ELEMENT_NODE) return
+    const { tagName } = node as Element
+    if (tagName === 'BR') return queue('\n')
+    const block = blocks.has(tagName)
+    if (block) queue('\n')
+    if (tagName === 'TD' || tagName === 'TH') queue('\t')
+    node.childNodes.forEach(serialize)
+    if (block) queue('\n')
+  }
+  serialize(root)
+  return out.replace(/\n{3,}/g, '\n\n').trim()
+}

@@ -15,6 +15,7 @@ const ACTION_LABELS: Record<
 > = {
   tabs: { running: 'Checking open tabs', done: 'Checked open tabs' },
   read: { running: 'Reading the page', done: 'Read the page' },
+  text: { running: "Reading the page's text", done: "Read the page's text" },
   screenshot: { running: 'Taking a screenshot', done: 'Took a screenshot' },
   click: { running: 'Clicking', done: 'Clicked' },
   hover: { running: 'Pointing at the page', done: 'Pointed at the page' },

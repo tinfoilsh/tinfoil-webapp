@@ -6,7 +6,7 @@ import type { Protocol } from 'devtools-protocol'
 // A sensitive field's content, at a width that does not tell its length.
 export const MASKED_VALUE = '\u2022'.repeat(8)
 const MASK = '\u2022'
-const BYTES_PER_TOKEN = 4
+export const BYTES_PER_TOKEN = 4
 
 const INTERACTIVE_ROLES: ReadonlySet<string> = new Set([
   'button',
