@@ -452,10 +452,11 @@ export class TaskController {
         return
       }
       case 'acceptCredits': {
-        await this.client.acceptCredits()
-        // Kept before the task goes on, whose turn reads it, so the choice
-        // holds before the account's metadata says so.
-        await this.settings.allowCredits()
+        // The offer accepted is kept before the task goes on, whose turn
+        // reads it, so the choice holds before the account's metadata says
+        // so.
+        if (await this.client.acceptCredits())
+          await this.settings.allowCredits()
         this.checkGeneration(generation)
         // The task the hourly limit stopped goes on.
         const task = this.task

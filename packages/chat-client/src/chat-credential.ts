@@ -264,10 +264,12 @@ export class ChatCredentialCache {
   }
 
   // Records that the user accepted the control plane's offer of the owner's
-  // API credits.
-  consent() {
-    if (this.credits?.mode === 'offered' && this.credits.until > Date.now())
-      this.allowCredits(true)
+  // API credits. Returns whether the offer was still live to accept.
+  consent(): boolean {
+    if (this.credits?.mode !== 'offered' || this.credits.until <= Date.now())
+      return false
+    this.allowCredits(true)
+    return true
   }
 
   // Whether the user lets the owner's API credits pay past the hourly limit.

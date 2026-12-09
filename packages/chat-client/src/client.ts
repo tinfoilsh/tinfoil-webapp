@@ -301,10 +301,12 @@ export class HarnessClient {
 
   // Pays for chat with the workspace owner's API credits past the hourly
   // limit from now on, as the user accepted the control plane's offer, and
-  // mints the account's chat access again.
-  async acceptCredits(signal?: AbortSignal) {
-    this.chat.consent()
+  // mints the account's chat access again. Returns whether the offer was
+  // still live, which only then is accepted.
+  async acceptCredits(signal?: AbortSignal): Promise<boolean> {
+    const accepted = this.chat.consent()
     await this.renewCredential(signal)
+    return accepted
   }
 
   // Whether the user lets the workspace owner's API credits pay past the

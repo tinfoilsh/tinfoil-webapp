@@ -859,8 +859,9 @@ export function ChatInterface({
   // goes again.
   const acceptCredits = async () => {
     setCreditsAsked(null)
+    let accepted: boolean
     try {
-      await api.acceptCredits()
+      accepted = await api.acceptCredits()
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === 'AbortError') return
       logError('Failed to keep chatting with API credits', cause, {
@@ -875,27 +876,34 @@ export function ChatInterface({
       })
       return
     }
-    // The account keeps the choice, so no device asks again in this
-    // workspace.
-    user
-      ?.update({
+    if (
+      streamError?.code === ERROR_CODES.quotaExhausted &&
+      streamError.kind === QUOTA_KINDS.hourly
+    )
+      retryLastMessage()
+    // The account keeps the choice of the offer accepted, so no device asks
+    // again in this workspace.
+    if (!accepted || !user) return
+    try {
+      await user.update({
         unsafeMetadata: withCreditsAllowed(
           user.unsafeMetadata,
           api.client.workspace,
           true,
         ),
       })
-      .catch((cause) => {
-        logError('Failed to remember the choice to use API credits', cause, {
-          component: 'ChatInterface',
-          action: 'acceptCredits',
-        })
+    } catch (cause) {
+      logError('Failed to remember the choice to use API credits', cause, {
+        component: 'ChatInterface',
+        action: 'acceptCredits',
       })
-    if (
-      streamError?.code === ERROR_CODES.quotaExhausted &&
-      streamError.kind === QUOTA_KINDS.hourly
-    )
-      retryLastMessage()
+      toast({
+        title: 'Your choice to use API credits was not saved',
+        description:
+          'API credits pay here, but other devices and later visits will ask again.',
+        variant: 'destructive',
+      })
+    }
   }
   const compactChat = () => {
     if (generationBlocked) return

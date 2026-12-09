@@ -470,17 +470,21 @@ export function ChatPanel({
       return false
     }
   }
-  // The account keeps the choice to pay with API credits, so no device or
-  // client asks again.
+  // The account keeps the choice of an offer the worker took up, which it
+  // keeps itself, so no device or client asks again.
   const rememberCredits = async () => {
-    if (!user) return
-    await user
-      .update({
+    const kept = await apiCreditsAllowed.getValue()
+    if (!user || kept?.owner !== owner || !kept.allowed) return
+    try {
+      await user.update({
         unsafeMetadata: withCreditsAllowed(user.unsafeMetadata, null, true),
       })
-      .catch((cause) =>
-        logError('Unable to remember the choice to use API credits', cause),
+    } catch (cause) {
+      logError('Unable to remember the choice to use API credits', cause)
+      setError(
+        'Your choice to use API credits was not saved, so other devices will ask again.',
       )
+    }
   }
   // Returns whether the worker took the offer up.
   const acceptCredits = async () => {

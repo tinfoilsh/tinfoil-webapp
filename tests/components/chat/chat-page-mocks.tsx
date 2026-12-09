@@ -13,7 +13,9 @@ export const chatPage = {
   // The account's Clerk metadata, and what saves it.
   metadata: {} as Record<string, unknown>,
   updateUser: vi.fn(
-    async (_: { unsafeMetadata: Record<string, unknown> }) => {},
+    async ({ unsafeMetadata }: { unsafeMetadata: Record<string, unknown> }) => {
+      chatPage.metadata = unsafeMetadata
+    },
   ),
   premium: false,
   router: {

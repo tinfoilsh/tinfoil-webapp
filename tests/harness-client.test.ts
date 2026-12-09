@@ -2725,6 +2725,34 @@ describe('chat paid with API credits past the hourly limit', () => {
     ])
   })
 
+  it('allows no credits for an offer that lapsed before it was accepted', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const resetsAt = Date.now() + 3 * MINUTE_MS
+    const controlplane = vi.fn<typeof fetch>(async () =>
+      capped(resetsAt, { available: true }),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    const secure = harness()
+    const { client, reported } = connect(secure)
+    await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    expect(reported.at(-1)).toEqual({ mode: 'offered', until: resetsAt })
+
+    // The limit resets before the user answers.
+    controlplane.mockImplementation(async () =>
+      granted('included-token', resetsAt + 60 * MINUTE_MS),
+    )
+    vi.advanceTimersByTime(resetsAt - Date.now())
+    await expect(client.acceptCredits()).resolves.toBe(false)
+    await client.post('/v1/threads/turn', {})
+    expect(mints(controlplane)).toEqual(['', ''])
+    expect(access(secure).at(-1)).toBe('included-token')
+  })
+
   it('stops paying with API credits as soon as the user turns them off', async () => {
     const resetsAt = Date.now() + 30 * MINUTE_MS
     const controlplane = vi.fn<typeof fetch>(async () =>

@@ -1332,9 +1332,10 @@ test('a task the hourly limit stops is offered API credits, and goes on once the
     resetsAt: HOURLY_QUOTA.resetsAt,
   })
 
-  client.acceptCredits.mockImplementation(async () =>
-    client.onCredits?.({ mode: 'credits', until: resetsAt }),
-  )
+  client.acceptCredits.mockImplementation(async () => {
+    client.onCredits?.({ mode: 'credits', until: resetsAt })
+    return true
+  })
   await controller.command({ kind: 'acceptCredits' })
   const resumed = await until((view) => view.task?.phase === 'completed')
   expect(client.acceptCredits).toHaveBeenCalledOnce()

@@ -101,7 +101,7 @@ const turn = (call: number) => client.events.mock.calls[call][1] as Turn
 beforeEach(() => {
   chatPage.premium = false
   chatPage.metadata = {}
-  chatPage.updateUser.mockReset()
+  chatPage.updateUser.mockClear()
   errorHandling.logError.mockClear()
   refuseFetch()
   signIn({ cloud: true })
@@ -188,9 +188,10 @@ describe('a turn the harness refuses', () => {
     client.events.mockImplementationOnce(async function* () {
       await held
     })
-    client.acceptCredits.mockImplementation(async () =>
-      client.onCredits?.({ mode: 'credits', until: resetsAt }),
-    )
+    client.acceptCredits.mockImplementation(async () => {
+      client.onCredits?.({ mode: 'credits', until: resetsAt })
+      return true
+    })
     chatPage.metadata = { has_completed_onboarding: true }
     render(<ChatInterface />)
     const input = await screen.findByRole('textbox', { name: /message/i })
