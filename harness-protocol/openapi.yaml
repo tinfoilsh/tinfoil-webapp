@@ -2108,7 +2108,7 @@ components:
       type: object
       required: [action]
       properties:
-        action: {type: string, enum: [tabs, read, screenshot, click, hover, fill, select, press, scroll, navigate, back, forward, open, switch, close, wait]}
+        action: {type: string, enum: [tabs, read, text, screenshot, click, hover, fill, select, press, scroll, navigate, back, forward, open, switch, close, wait]}
         tabId: {type: integer}
         ref: {type: string}
         text: {type: string}
@@ -2123,6 +2123,8 @@ components:
         selector: {type: string, pattern: "^e[0-9]+$"}
         maxTokens: {type: integer, minimum: 1}
         depth: {type: integer, minimum: 1}
+        full: {type: boolean}
+        maxChars: {type: integer, minimum: 1}
 
     BrowserResult:
       type: object
