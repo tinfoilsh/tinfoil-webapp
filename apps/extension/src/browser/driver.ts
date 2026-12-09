@@ -333,7 +333,10 @@ export class BrowserDriver {
         ),
       )
   }
-  private readonly onDetach = (source: chrome.debugger.Debuggee) => {
+  private readonly onDetach = (
+    source: chrome.debugger.Debuggee,
+    reason: `${chrome.debugger.DetachReason}`,
+  ) => {
     if (
       source.tabId !== undefined &&
       this.pages.has(source.tabId) &&
@@ -343,15 +346,31 @@ export class BrowserDriver {
       this.pages.delete(source.tabId)
       for (const moved of [...(page?.waiters ?? [])]) moved()
       if (source.tabId === this.currentTabId) {
-        this.currentTabId = undefined
-        this.interrupted(
-          new BrowserError(
-            'CONTROL_LOST',
-            'Browser control was disconnected. Resume the task to continue.',
-          ),
-        )
+        const tabId = source.tabId
+        // Chrome lets go of a tab that stays open as a frame in it goes
+        // where no extension may follow, as to a PDF or to an app's link.
+        // The task takes the tab again at its next action.
+        if (reason === chrome.debugger.DetachReason.TARGET_CLOSED)
+          void chrome.tabs.get(tabId).then(
+            () => undefined,
+            () => this.lost(tabId),
+          )
+        else this.lost(tabId)
       }
     }
+  }
+
+  // Stops the task where the tab it works in has closed, or where the user
+  // took control of the browser back.
+  private lost(tabId: number) {
+    if (this.closed || tabId !== this.currentTabId) return
+    this.currentTabId = undefined
+    this.interrupted(
+      new BrowserError(
+        'CONTROL_LOST',
+        'Browser control was disconnected. Resume the task to continue.',
+      ),
+    )
   }
 
   // What the task's marks on its pages are told by, from those a task
@@ -621,7 +640,13 @@ export class BrowserDriver {
     page.mainFrame ??= frame.id
     page.loaderId ??= frame.loaderId
     const tab = await chrome.tabs.get(tabId)
-    if (tab.pendingUrl) page.pending = true
+    // A tab names the address of its own document as pending while a frame
+    // in it navigates at the browser's behest, as Chrome's PDF viewer does.
+    if (
+      tab.pendingUrl &&
+      tab.pendingUrl !== frame.url + (frame.urlFragment ?? '')
+    )
+      page.pending = true
     if (tab.status === 'complete') {
       page.ready = true
       return
@@ -770,7 +795,10 @@ export class BrowserDriver {
     } catch {
       this.check()
     }
+    const released = () => this.closed || this.pages.get(id) !== page
     const isSettled = () => !page.pending && page.ready
+    // A page let go of meanwhile tells of no navigation to wait for.
+    if (released()) return false
     if (isSettled()) return true
     return new Promise<boolean>((resolve, reject) => {
       const finish = () => {
@@ -779,10 +807,9 @@ export class BrowserDriver {
         this.signal.removeEventListener('abort', aborted)
       }
       const moved = () => {
-        const released = this.closed || this.pages.get(id) !== page
-        if (!released && !isSettled()) return
+        if (!released() && !isSettled()) return
         finish()
-        resolve(!released)
+        resolve(!released())
       }
       const aborted = () => {
         finish()
@@ -1004,8 +1031,11 @@ export class BrowserDriver {
     tabId: number | undefined,
     look: (id: number, page: Page, settled: boolean) => Promise<BrowserResult>,
   ): Promise<BrowserResult> {
-    const [id, page] = await this.page(tabId)
+    const [id, taken] = await this.page(tabId)
+    let page = taken
     for (let attempt = 1; ; attempt++) {
+      // A tab Chrome let go of as it was read is taken again.
+      if (this.pages.get(id) !== page) [, page] = await this.page(id)
       const settled = await this.settled(id, page)
       try {
         const result = await look(id, page, settled)

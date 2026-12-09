@@ -35,6 +35,17 @@ const PLACES_ON_THE_WAY = 5
 // deadline; one the browser stopped drawing produces a few at most.
 const DRAWN_FRAMES = 20
 const DRAWN_FRAMES_DEADLINE_MS = 2_000
+// A document Chrome shows in its PDF viewer, and a link a page opens an app
+// with: going to either, a tab stays open and Chrome lets go of it.
+const PDF = [
+  '%PDF-1.1',
+  '1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj',
+  '2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj',
+  '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj',
+  'trailer<</Root 1 0 R>>',
+  '%%EOF',
+].join('\n')
+const APP_LINK = 'zoommtg://zoom.us/join'
 let server: Server
 let origin: string
 let context: BrowserContext
@@ -63,7 +74,18 @@ function holdNextPage(started: boolean) {
 
 test.beforeAll(async () => {
   server = createServer((request, response) => {
+    if (request.url === '/doc.pdf') {
+      response.setHeader('Content-Type', 'application/pdf')
+      response.end(PDF)
+      return
+    }
     response.setHeader('Content-Type', 'text/html')
+    if (request.url === '/join') {
+      response.end(
+        `<!doctype html><title>Join</title><h1>Joining in the app</h1><iframe src="${APP_LINK}"></iframe>`,
+      )
+      return
+    }
     if (request.url === '/frame') {
       response.end(
         '<label>Frame name<input id="frame-name"></label><label>Frame password<input type="password" value="frame-secret"></label><button onclick="document.querySelector(\'output\').textContent=\'Frame saved\'">Save frame</button><output></output>',
@@ -236,6 +258,8 @@ function ref(text: string, name: string) {
 }
 const execute = (action: BrowserAction) =>
   worker.evaluate((action) => browserTest.execute(action), action)
+// The code of what interrupted the task, if anything did.
+const interruption = () => worker.evaluate(() => browserTest.interruption())
 
 const tabOf = (url: string) =>
   worker.evaluate(
@@ -458,6 +482,32 @@ test('navigating, going back and forward, and opening a tab are each answered wi
       url: 'http://127.0.0.1:1/',
     } satisfies BrowserAction),
   ).toEqual({ ok: false, code: 'NAVIGATION_FAILED' })
+})
+
+test('a task goes on in a tab Chrome lets go of while it stays open, and stops once the tab closes', async () => {
+  const { page, tabId } = await startFixture('/links')
+  await execute({ action: 'read', tabId })
+  const joined = await execute({
+    action: 'navigate',
+    tabId,
+    url: `${origin}/join`,
+  })
+  expect(joined.text).toContain(`| ${origin}/join |`)
+  expect(joined.text).toContain('heading "Joining in the app"')
+  const opened = await execute({
+    action: 'navigate',
+    tabId,
+    url: `${origin}/doc.pdf`,
+  })
+  expect(opened.text).toContain(`| ${origin}/doc.pdf |`)
+  // The task goes on in the same tab without naming it.
+  const back = await execute({ action: 'back' })
+  expect(back.text).toContain(`Tab ${tabId}\n`)
+  expect(back.text).toContain('heading "Joining in the app"')
+  expect(await interruption()).toBeUndefined()
+
+  await page.close()
+  await expect.poll(interruption).toBe('CONTROL_LOST')
 })
 
 test('a link within the page is followed without waiting for another document', async () => {

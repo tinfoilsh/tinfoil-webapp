@@ -4,16 +4,24 @@ import { BrowserError } from '../../src/browser/errors'
 
 export { forgetTaskGroups, noteTaskGroup } from '../../src/browser/task-groups'
 
-let task: { driver: BrowserDriver; abort: AbortController } | undefined
+let task:
+  | { driver: BrowserDriver; abort: AbortController; interruption?: string }
+  | undefined
 export async function start(url: string, actionTimeoutMs?: number) {
   await stop()
   const abort = new AbortController()
-  const driver = new BrowserDriver(
-    abort.signal,
-    () => abort.abort(),
-    actionTimeoutMs,
-  )
-  task = { driver, abort }
+  const started: NonNullable<typeof task> = {
+    driver: new BrowserDriver(
+      abort.signal,
+      (cause) => {
+        started.interruption = cause.code
+        abort.abort(cause)
+      },
+      actionTimeoutMs,
+    ),
+    abort,
+  }
+  task = started
   try {
     const tab = (await chrome.tabs.query({})).find((tab) => tab.url === url)
     if (!tab?.id) throw new Error('Fixture tab missing')
@@ -34,6 +42,10 @@ export async function attempt(action: BrowserAction) {
     if (!(cause instanceof BrowserError)) throw cause
     return { ok: false as const, code: cause.code }
   }
+}
+// The code of what interrupted the task, if anything did.
+export function interruption() {
+  return task?.interruption
 }
 export async function stop() {
   const previous = task
