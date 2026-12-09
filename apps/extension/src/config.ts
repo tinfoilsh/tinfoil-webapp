@@ -7,10 +7,10 @@ export const CONTROLPLANE_URL =
 export const CLERK_PUBLISHABLE_KEY =
   import.meta.env.WXT_CLERK_PUBLISHABLE_KEY || ''
 export const CLERK_FRONTEND_API = import.meta.env.WXT_CLERK_FRONTEND_API || ''
-export const WEB_SIGN_IN_URL = new URL(
-  '/signin',
-  import.meta.env.WXT_WEBAPP_URL || 'https://chat.tinfoil.sh',
-).href
+const WEBAPP_URL = import.meta.env.WXT_WEBAPP_URL || 'https://chat.tinfoil.sh'
+export const WEB_SIGN_IN_URL = new URL('/signin', WEBAPP_URL).href
+// The website's offer of Premium, which lifts the free daily limit.
+export const WEB_UPGRADE_URL = new URL('/chat?upgrade=premium', WEBAPP_URL).href
 export const PANEL_PORT = 'tinfoil-panel'
 export const PANEL_PATH = 'sidepanel.html'
 export const VERIFICATION_CENTER_URL = 'https://verification-center.tinfoil.sh'

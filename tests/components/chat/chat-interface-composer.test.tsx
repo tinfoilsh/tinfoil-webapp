@@ -1225,6 +1225,53 @@ it('does not ask a subscriber at the hourly cap to subscribe', async () => {
   ).not.toBeInTheDocument()
 })
 
+it.each(['projects', 'premium'])(
+  'opens the offer of Premium that a link with upgrade=%s asks for',
+  async (upgrade) => {
+    signIn()
+    chatPage.router.pathname = '/chat'
+    chatPage.router.query = { upgrade }
+    render(view())
+    expect(
+      await screen.findByRole('dialog', { name: 'No more free requests' }),
+    ).toBeVisible()
+    expect(chatPage.router.replace).toHaveBeenCalledWith('/chat', undefined, {
+      shallow: true,
+    })
+  },
+)
+
+it('clears a link that asks for Premium without offering it to a subscriber', async () => {
+  signIn()
+  chatPage.premium = true
+  chatPage.router.pathname = '/chat'
+  chatPage.router.query = { upgrade: 'premium' }
+  render(view())
+  await waitFor(() =>
+    expect(chatPage.router.replace).toHaveBeenCalledWith('/chat', undefined, {
+      shallow: true,
+    }),
+  )
+  await screen.findByRole('textbox', { name: 'Message' })
+  expect(
+    screen.queryByRole('dialog', { name: 'No more free requests' }),
+  ).not.toBeInTheDocument()
+})
+
+it('leaves a link with an upgrade value it does not know alone', async () => {
+  signIn()
+  chatPage.router.pathname = '/chat'
+  chatPage.router.query = { upgrade: 'other' }
+  render(view())
+  await screen.findByRole('textbox', { name: 'Message' })
+  expect(
+    screen.queryByRole('dialog', { name: 'No more free requests' }),
+  ).not.toBeInTheDocument()
+  expect(chatPage.router.replace).not.toHaveBeenCalledWith('/chat', undefined, {
+    shallow: true,
+  })
+})
+
 it('asks a free account out of daily requests to subscribe instead of regenerating a reply', async () => {
   signIn()
   answerTurns()

@@ -12,6 +12,10 @@ const MINT_TIMEOUT_MS = 15_000
 // A busy, unavailable or suspended answer that names no time to ask again
 // is kept this long, so requests do not ask with each one.
 const REFUSAL_FALLBACK_MS = 60_000
+// A free key the harness refused at the free daily limit is sent until this
+// long after, when the control plane is asked again: one that has had the
+// account subscribe meanwhile gives a subscriber's access instead.
+const FREE_LIMIT_RECHECK_MS = 60_000
 // The control plane's answers that decide what an account's access is.
 const SUBSCRIPTION_REQUIRED_STATUS = 402
 const FORBIDDEN_STATUS = 403
@@ -64,6 +68,9 @@ interface Credential {
   // hourly limit it was given at resets, or until the time the user agreed
   // to pay until when that comes first.
   creditsUntil?: number
+  // A free key refused at the free daily limit, which lasts until the limit
+  // resets, goes with new requests only until then.
+  recheckAt?: number
 }
 
 type Value = Record<string, unknown>
@@ -256,10 +263,14 @@ export class ChatCredentialCache {
 
   // Access paid with API credits is not sent with new requests once the
   // hourly limit it was given at resets: they go back to included access.
+  // A free key refused at its daily limit is not sent once it is due to be
+  // checked again.
   private lapsed(credential: Credential) {
+    const now = Date.now()
     return (
-      credential.creditsUntil !== undefined &&
-      credential.creditsUntil <= Date.now()
+      (credential.creditsUntil !== undefined &&
+        credential.creditsUntil <= now) ||
+      (credential.recheckAt !== undefined && credential.recheckAt <= now)
     )
   }
 
@@ -293,6 +304,17 @@ export class ChatCredentialCache {
     if (this.cached?.creditsUntil !== undefined) this.cached = undefined
     this.supersedePending()
     this.report(null)
+  }
+
+  // The harness refused the free key at its daily limit. The key lasts until
+  // the limit resets, so it is kept, but the control plane is asked again a
+  // while later, as an account that subscribes is given a subscriber's access.
+  freeLimitReached() {
+    if (this.cached?.kind === 'free_daily' && !this.cached.recheckAt)
+      this.cached = {
+        ...this.cached,
+        recheckAt: Date.now() + FREE_LIMIT_RECHECK_MS,
+      }
   }
 
   // Forgets access the harness stopped at the hourly limit, which the

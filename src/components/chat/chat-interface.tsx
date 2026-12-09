@@ -204,6 +204,9 @@ import { useUIState } from './hooks/use-ui-state'
 // What a loading project's New chat does: nothing until the project opens.
 const NO_ACTION = () => {}
 
+// The `upgrade` values of a link that opens the offer of Premium.
+const UPGRADE_PROMPTS = ['projects', 'premium']
+
 // Where Escape belongs to what holds the focus rather than to the reply.
 const ESCAPE_KEEPERS =
   'input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]'
@@ -1852,11 +1855,21 @@ export function ChatInterface({
     // The address moves once the project turns out unavailable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectUnavailable])
+  // A link that asks for Premium opens the offer: a project route's, or the
+  // browser extension's at the free daily limit. A subscriber, who may follow
+  // the extension's link after upgrading, is not offered it again.
   useEffect(() => {
-    if (!router.isReady || router.query.upgrade !== 'projects') return
-    setIsSubscribePromptOpen(true)
+    const asked = router.query.upgrade
+    if (
+      !router.isReady ||
+      typeof asked !== 'string' ||
+      !UPGRADE_PROMPTS.includes(asked) ||
+      isSubscriptionLoading
+    )
+      return
+    if (!chat_subscription_active) setIsSubscribePromptOpen(true)
     void router.replace('/chat', undefined, { shallow: true })
-  }, [router])
+  }, [router, isSubscriptionLoading, chat_subscription_active])
 
   // Handle upgrade requests from error CTA buttons and quota-gated sends
   useEffect(() => {
