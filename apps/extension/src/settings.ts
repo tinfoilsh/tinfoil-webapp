@@ -16,6 +16,13 @@ export const browserAllowed = storage.defineItem<boolean>(
   { fallback: false },
 )
 
+// Whether the signed-in account lets its API credits pay for chat past the
+// hourly limit, as its Clerk metadata keeps it, for the worker to read.
+export const apiCreditsAllowed = storage.defineItem<{
+  owner: string
+  allowed: boolean
+} | null>('local:apiCreditsAllowed', { fallback: null })
+
 // Whether an action that changes a page waits for the user's approval.
 export const reviewActions = storage.defineItem<boolean>(
   'local:reviewActions',

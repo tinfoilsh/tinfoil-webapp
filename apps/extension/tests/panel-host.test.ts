@@ -58,6 +58,8 @@ function setup() {
           allowBrowser: async () => {},
           reviewActions: async () => false,
           replyLanguage: async () => SYSTEM_RESPONSE_LANGUAGE,
+          creditsAllowed: async () => false,
+          allowCredits: async () => {},
         },
         () => ({
           execute: async () => ({ text: 'Saved' }),

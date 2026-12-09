@@ -100,6 +100,8 @@ const turn = (call: number) => client.events.mock.calls[call][1] as Turn
 
 beforeEach(() => {
   chatPage.premium = false
+  chatPage.metadata = {}
+  chatPage.updateUser.mockClear()
   errorHandling.logError.mockClear()
   refuseFetch()
   signIn({ cloud: true })
@@ -186,9 +188,11 @@ describe('a turn the harness refuses', () => {
     client.events.mockImplementationOnce(async function* () {
       await held
     })
-    client.acceptCredits.mockImplementation(async () =>
-      client.onCredits?.({ mode: 'credits', until: resetsAt }),
-    )
+    client.acceptCredits.mockImplementation(async () => {
+      client.onCredits?.({ mode: 'credits', until: resetsAt })
+      return true
+    })
+    chatPage.metadata = { has_completed_onboarding: true }
     render(<ChatInterface />)
     const input = await screen.findByRole('textbox', { name: /message/i })
     fireEvent.change(input, { target: { value: 'One more question' } })
@@ -205,7 +209,7 @@ describe('a turn the harness refuses', () => {
     })
     expect(
       within(dialog).getByText(
-        /^Until \d{1,2}:\d{2}.*, replies will be charged to your API credits at API rates, including web search\. Balance: \$12\.34$/,
+        /^Until \d{1,2}:\d{2}.*, and whenever you reach your usage limit again, replies will be charged to your API credits at API rates, including web search\. You can turn this off in Settings\. Balance: \$12\.34$/,
       ),
     ).toBeInTheDocument()
     expect(client.acceptCredits).not.toHaveBeenCalled()
@@ -223,6 +227,14 @@ describe('a turn the harness refuses', () => {
     expect(
       screen.queryByRole('button', { name: 'Use API credits' }),
     ).not.toBeInTheDocument()
+    // The account keeps the choice for this workspace, so no device asks
+    // again, and keeps the rest of its metadata.
+    expect(chatPage.updateUser).toHaveBeenCalledExactlyOnceWith({
+      unsafeMetadata: {
+        has_completed_onboarding: true,
+        api_credits_workspaces: ['personal'],
+      },
+    })
     release()
   })
   it('keeps a failed recheck after a subscription change out of the reply error banner', async () => {

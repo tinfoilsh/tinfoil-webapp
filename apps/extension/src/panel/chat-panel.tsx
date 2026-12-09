@@ -1,4 +1,8 @@
 import { useUser } from '@clerk/chrome-extension'
+import {
+  creditsAllowed,
+  withCreditsAllowed,
+} from '@tinfoil/chat-client/api-credits-consent'
 import type { CreditsOffer } from '@tinfoil/chat-client/chat-credential'
 import { acceptOf } from '@tinfoil/chat-client/composer'
 import { Dictation } from '@tinfoil/chat-client/dictation'
@@ -51,6 +55,7 @@ import type { Command, View } from '../messages'
 import { browserModels, turnModel } from '../model-choice'
 import { PanelConnection } from '../panel-connection'
 import {
+  apiCreditsAllowed,
   catalog,
   chosenAutoLevel,
   chosenEffort,
@@ -349,6 +354,20 @@ export function ChatPanel({
 
   useEffect(() => connection.connect(), [connection])
 
+  // The worker reads whether the account lets API credits pay past the
+  // hourly limit from the extension's storage, as Clerk keeps it.
+  const paysWithCredits = user
+    ? creditsAllowed(user.unsafeMetadata, null)
+    : undefined
+  useEffect(() => {
+    if (paysWithCredits === undefined) return
+    apiCreditsAllowed
+      .setValue({ owner, allowed: paysWithCredits })
+      .catch((cause) =>
+        logError('Unable to keep the choice to use API credits', cause),
+      )
+  }, [owner, paysWithCredits])
+
   // Dictation is transcribed by the worker, over the connection it verified,
   // and ends with the panel.
   // Why a recording was last not transcribed, which is said once one is
@@ -450,6 +469,28 @@ export function ChatPanel({
       setError(cause instanceof Error ? cause.message : 'The command failed.')
       return false
     }
+  }
+  // The account keeps the choice of an offer the worker took up, which it
+  // keeps itself, so no device or client asks again.
+  const rememberCredits = async () => {
+    try {
+      const kept = await apiCreditsAllowed.getValue()
+      if (!user || kept?.owner !== owner || !kept.allowed) return
+      await user.update({
+        unsafeMetadata: withCreditsAllowed(user.unsafeMetadata, null, true),
+      })
+    } catch (cause) {
+      logError('Unable to remember the choice to use API credits', cause)
+      setError(
+        'Your choice to use API credits was not saved, so other devices will ask again.',
+      )
+    }
+  }
+  // Returns whether the worker took the offer up.
+  const acceptCredits = async () => {
+    if (!(await command({ kind: 'acceptCredits' }))) return false
+    void rememberCredits()
+    return true
   }
   const submit = async (draft = input) => {
     const content = draft.trim()
@@ -711,7 +752,7 @@ export function ChatPanel({
                 }
                 setAcceptingCredits(true)
                 // An offer that could not be taken up stays, to try again.
-                void command({ kind: 'acceptCredits' }).then((accepted) => {
+                void acceptCredits().then((accepted) => {
                   setAcceptingCredits(false)
                   if (accepted) setCreditsAsked(null)
                 })

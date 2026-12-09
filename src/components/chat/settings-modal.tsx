@@ -83,11 +83,19 @@ import { useAuth, useUser } from '@clerk/react'
 import { Dialog } from '@headlessui/react'
 import { ArrowUpTrayIcon } from '@heroicons/react/24/outline'
 import {
+  creditsAllowed,
+  withCreditsAllowed,
+} from '@tinfoil/chat-client/api-credits-consent'
+import {
   RESPONSE_LANGUAGES,
   SYSTEM_RESPONSE_LANGUAGE,
 } from '@tinfoil/chat-client/response-language'
 import { DEFAULT_ACCENT, normalizeAccent } from '@tinfoil/chat-ui/accent'
 import { AccentPicker } from '@tinfoil/chat-ui/accent-picker'
+import {
+  API_CREDITS_SETTING_LABEL,
+  apiCreditsSettingDetail,
+} from '@tinfoil/chat-ui/api-credits'
 import { ToggleSwitch } from '@tinfoil/chat-ui/toggle-switch'
 import {
   TfBoxCheckmark,
@@ -871,6 +879,38 @@ export function SettingsModal({
   } = useHarness()
 
   const { refresh: refreshProjects } = useProjects({ autoLoad: false })
+  // Whether the account lets this workspace's API credits pay past the
+  // hourly limit, which the harness provider applies as it changes.
+  const paysWithCredits = creditsAllowed(
+    user?.unsafeMetadata,
+    api.client.workspace,
+  )
+  const [savingCreditsChoice, setSavingCreditsChoice] = useState(false)
+  const handleCreditsToggle = async (allowed: boolean) => {
+    if (!user) return
+    setSavingCreditsChoice(true)
+    try {
+      await user.update({
+        unsafeMetadata: withCreditsAllowed(
+          user.unsafeMetadata,
+          api.client.workspace,
+          allowed,
+        ),
+      })
+    } catch (cause) {
+      logError('Failed to save the choice to use API credits', cause, {
+        component: 'SettingsModal',
+        action: 'handleCreditsToggle',
+      })
+      toast({
+        title: 'Failed to save your API credits setting',
+        description: 'Please try again.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSavingCreditsChoice(false)
+    }
+  }
   // Encryption key management state
   const [isCopied, setIsCopied] = useState(false)
   const [isQRCodeExpanded, setIsQRCodeExpanded] = useState(false)
@@ -4439,6 +4479,36 @@ ${encryptionKey.replace('key_', '')}
                           </p>
                         )}
                       </div>
+
+                      {/* Kept within reach of an account that allowed API
+                          credits, so it can always turn them off. */}
+                      {(isPremium || paysWithCredits) && (
+                        <div
+                          className={cn(
+                            'rounded-lg border border-border-subtle p-4',
+                            isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                          )}
+                        >
+                          <div className="flex items-start justify-between">
+                            <div className="mr-3 flex-1">
+                              <div className="font-aeonik text-sm font-medium text-content-primary">
+                                {API_CREDITS_SETTING_LABEL}
+                              </div>
+                              <div className="font-aeonik-fono text-xs text-content-muted">
+                                {apiCreditsSettingDetail(workspace)}
+                              </div>
+                            </div>
+                            <ToggleSwitch
+                              aria-label={API_CREDITS_SETTING_LABEL}
+                              checked={paysWithCredits}
+                              disabled={savingCreditsChoice}
+                              onChange={(allowed) =>
+                                void handleCreditsToggle(allowed)
+                              }
+                            />
+                          </div>
+                        </div>
+                      )}
 
                       <MfaSettingsCard isDarkMode={isDarkMode} />
 

@@ -32,12 +32,21 @@ function payer(organization: { name: string } | null) {
   return name ? `${name}'s API credits` : "the organization's API credits"
 }
 
-// What the user agrees to by keeping chatting with the API credits offered.
+export const API_CREDITS_SETTING_LABEL = 'Use API credits past the usage limit'
+
+// What the setting that keeps the choice to pay with API credits does.
+export const apiCreditsSettingDetail = (
+  organization: { name: string } | null,
+) =>
+  `When you reach your usage limit, replies are charged to ${payer(organization)} at API rates, including web search, instead of waiting for the limit to reset.`
+
+// What the user agrees to by keeping chatting with the API credits offered,
+// which the account keeps until they turn it off.
 export function apiCreditsTerms(
   offer: CreditsOffer,
   organization: { name: string } | null,
 ): string {
-  const terms = `Until ${formatCreditsTime(offer.until)}, replies will be charged to ${payer(organization)} at API rates, including web search.`
+  const terms = `Until ${formatCreditsTime(offer.until)}, and whenever you reach your usage limit again, replies will be charged to ${payer(organization)} at API rates, including web search. You can turn this off in Settings.`
   return offer.balanceDollars === undefined
     ? terms
     : `${terms} Balance: ${BALANCE_FORMAT.format(offer.balanceDollars)}`

@@ -471,8 +471,8 @@ export class HarnessAPI {
     })
   }
 
-  // Pays for chat with the workspace owner's API credits until the hourly
-  // limit resets, as the user accepted the control plane's offer.
+  // Pays for chat with the workspace owner's API credits past the hourly
+  // limit from now on, as the user accepted the control plane's offer.
   acceptCredits() {
     return this.client.acceptCredits(this.lifetime.signal)
   }

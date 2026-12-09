@@ -143,6 +143,7 @@ export interface FakeClient {
   // Takes a watcher of later verifications, which a test tells of one
   // through `verificationWatchers`.
   watchVerification: Mock
+  workspace: string | null
   events: Mock
   post: Mock
   upload: Mock
@@ -155,6 +156,8 @@ export interface FakeClient {
   // Accepts the API credits offered and mints the account's chat access
   // again; a test reports what the control plane answers through onCredits.
   acceptCredits: Mock
+  // Whether the account lets API credits pay past the hourly limit.
+  allowCredits: Mock
   locate: Mock
   // A client of another workspace, which a test scripts.
   forWorkspace: Mock
@@ -235,6 +238,7 @@ export function signIn({
   verificationWatchers.clear()
   client = {
     enclave: 'harness.example',
+    workspace: null,
     verify: vi.fn(async () => VERIFICATION),
     watchVerification: vi.fn((watcher: VerificationWatcher) => {
       verificationWatchers.add(watcher)
@@ -252,6 +256,7 @@ export function signIn({
     multipart: vi.fn(async (path: string) => unexpected(path)),
     renewCredential: vi.fn(async () => {}),
     acceptCredits: vi.fn(async () => {}),
+    allowCredits: vi.fn(),
     locate: vi.fn(),
     forWorkspace: vi.fn((workspace: string | null) =>
       unexpected(`client of workspace ${workspace}`),

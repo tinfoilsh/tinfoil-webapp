@@ -129,6 +129,10 @@ export interface TaskSettings {
   reviewActions: () => Promise<boolean>
   // The language replies are written in.
   replyLanguage: () => Promise<string>
+  // Whether the account lets API credits pay past the hourly limit, and
+  // letting them, which its Clerk metadata keeps.
+  creditsAllowed: () => Promise<boolean>
+  allowCredits: () => Promise<void>
 }
 
 // What the model is told of a browser action the user did not let Tinfoil
@@ -448,7 +452,11 @@ export class TaskController {
         return
       }
       case 'acceptCredits': {
-        await this.client.acceptCredits()
+        // The offer accepted is kept before the task goes on, whose turn
+        // reads it, so the choice holds before the account's metadata says
+        // so.
+        if (await this.client.acceptCredits())
+          await this.settings.allowCredits()
         this.checkGeneration(generation)
         // The task the hourly limit stopped goes on.
         const task = this.task
@@ -614,6 +622,9 @@ export class TaskController {
       } satisfies Task)
     const held = await this.store.images(this.owner, task.id)
     const language = await this.settings.replyLanguage()
+    // A turn past the hourly limit is paid with API credits where the
+    // account lets them pay, without asking.
+    this.client.allowCredits(await this.settings.creditsAllowed())
     check()
     task.lastPrompt = lastPrompt
     task.model = input.model

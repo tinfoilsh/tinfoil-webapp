@@ -2,6 +2,10 @@ import { logError } from '@tinfoil/chat-client/logging'
 import { DEFAULT_EFFORT } from '@tinfoil/chat-client/models'
 import { normalizeAccent } from '@tinfoil/chat-ui/accent'
 import { AccentPicker } from '@tinfoil/chat-ui/accent-picker'
+import {
+  API_CREDITS_SETTING_LABEL,
+  apiCreditsSettingDetail,
+} from '@tinfoil/chat-ui/api-credits'
 import { TextureGrid } from '@tinfoil/chat-ui/texture-grid'
 import { ToggleSwitch } from '@tinfoil/chat-ui/toggle-switch'
 import { UserAvatar, type AvatarUser } from '@tinfoil/chat-ui/user-avatar'
@@ -76,6 +80,10 @@ export type Account =
       name: string
       email?: string
       signOut: () => Promise<void>
+      // Whether the account lets its API credits pay past the usage limit,
+      // and changing that.
+      creditsAllowed: boolean
+      allowCredits: (allowed: boolean) => Promise<void>
     }
   | 'loading'
   | 'signed-out'
@@ -130,6 +138,7 @@ function Setting({
 
 function AccountSection({ account }: { account: Account }) {
   const [signingOut, setSigningOut] = useState(false)
+  const [savingCredits, setSavingCredits] = useState(false)
   if (account === 'loading') return null
   if (account === 'unconfigured')
     return (
@@ -156,33 +165,59 @@ function AccountSection({ account }: { account: Account }) {
       </div>
     )
   return (
-    <div className={CARD_CLASS_NAME}>
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-4">
-        <div className="flex min-w-0 items-center gap-4">
-          <UserAvatar user={account.user} size={ACCOUNT_AVATAR_SIZE_PX} />
-          <div className="min-w-0">
-            <div className="truncate font-aeonik text-base font-medium text-content-primary">
-              {account.name}
-            </div>
-            <div className="truncate text-sm text-content-muted">
-              {account.email}
+    <div className="space-y-3">
+      <div className={CARD_CLASS_NAME}>
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-4">
+          <div className="flex min-w-0 items-center gap-4">
+            <UserAvatar user={account.user} size={ACCOUNT_AVATAR_SIZE_PX} />
+            <div className="min-w-0">
+              <div className="truncate font-aeonik text-base font-medium text-content-primary">
+                {account.name}
+              </div>
+              <div className="truncate text-sm text-content-muted">
+                {account.email}
+              </div>
             </div>
           </div>
+          <button
+            type="button"
+            disabled={signingOut}
+            onClick={() => {
+              setSigningOut(true)
+              account
+                .signOut()
+                .catch((cause) => logError('Unable to sign out', cause))
+                .finally(() => setSigningOut(false))
+            }}
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-1.5 text-sm font-medium text-red-600 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-70 dark:border-red-500/30 dark:bg-red-950/20 dark:text-red-400 dark:hover:bg-red-950/40 md:w-auto md:border-0 md:bg-transparent md:text-red-500 md:hover:bg-red-500/10 dark:md:bg-transparent dark:md:hover:bg-red-500/10"
+          >
+            {signingOut ? 'Signing out...' : 'Sign out'}
+          </button>
         </div>
-        <button
-          type="button"
-          disabled={signingOut}
-          onClick={() => {
-            setSigningOut(true)
-            account
-              .signOut()
-              .catch((cause) => logError('Unable to sign out', cause))
-              .finally(() => setSigningOut(false))
-          }}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-1.5 text-sm font-medium text-red-600 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-70 dark:border-red-500/30 dark:bg-red-950/20 dark:text-red-400 dark:hover:bg-red-950/40 md:w-auto md:border-0 md:bg-transparent md:text-red-500 md:hover:bg-red-500/10 dark:md:bg-transparent dark:md:hover:bg-red-500/10"
+      </div>
+      <div className={CARD_CLASS_NAME}>
+        <Setting
+          label={API_CREDITS_SETTING_LABEL}
+          detail={apiCreditsSettingDetail(null)}
         >
-          {signingOut ? 'Signing out...' : 'Sign out'}
-        </button>
+          <ToggleSwitch
+            aria-label={API_CREDITS_SETTING_LABEL}
+            checked={account.creditsAllowed}
+            disabled={savingCredits}
+            onChange={(allowed) => {
+              setSavingCredits(true)
+              account
+                .allowCredits(allowed)
+                .catch((cause) =>
+                  logError(
+                    'Unable to save the choice to use API credits',
+                    cause,
+                  ),
+                )
+                .finally(() => setSavingCredits(false))
+            }}
+          />
+        </Setting>
       </div>
     </div>
   )

@@ -16,7 +16,8 @@ import {
 } from '@/services/workspaces'
 import { enableCloudSyncForExistingKey } from '@/utils/cloud-sync-settings'
 import { logError } from '@/utils/error-handling'
-import { useAuth } from '@clerk/react'
+import { useAuth, useUser } from '@clerk/react'
+import { creditsAllowed } from '@tinfoil/chat-client/api-credits-consent'
 import {
   createContext,
   useContext,
@@ -123,6 +124,18 @@ export function HarnessProvider({
   const [account, setAccount] = useState<string>()
   const [sessionAPI, setSessionAPI] = useState<HarnessAPI | null>(null)
   const [error, setError] = useState('')
+  const { user } = useUser()
+  // The account keeps whether the API credits of the workspace the session
+  // serves pay past the hourly limit. A client starts with it, before it
+  // asks for chat access, and follows it as it changes.
+  const metadata = useRef(user?.unsafeMetadata)
+  metadata.current = anonymous ? undefined : user?.unsafeMetadata
+  const paysWithCredits =
+    !!sessionAPI &&
+    creditsAllowed(metadata.current, sessionAPI.client.workspace)
+  useEffect(() => {
+    sessionAPI?.client.allowCredits(paysWithCredits)
+  }, [sessionAPI, paysWithCredits])
   useEffect(() => {
     if (!isLoaded) return
     const url =
@@ -170,6 +183,7 @@ export function HarnessProvider({
         undefined,
         opened?.org ?? null,
       )
+      client.allowCredits(creditsAllowed(metadata.current, client.workspace))
       if (userId && opened) {
         const seat = opened
         let left = false
