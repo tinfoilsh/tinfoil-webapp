@@ -182,6 +182,7 @@ export function glideIntoView(
   this: Element,
   restFrames: number,
   timeoutMs: number,
+  recenter: boolean,
 ): Promise<void> {
   return new Promise((resolve) => {
     let frame = 0
@@ -203,7 +204,7 @@ export function glideIntoView(
     }
     const observer = new IntersectionObserver(([entry]) => {
       observer.disconnect()
-      if (entry.intersectionRatio === 1) {
+      if (entry.intersectionRatio === 1 && !recenter) {
         finish()
         return
       }

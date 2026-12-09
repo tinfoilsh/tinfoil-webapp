@@ -1445,14 +1445,16 @@ export class BrowserDriver {
     for (let attempt = 0; attempt < MAX_ELEMENT_OBSERVATIONS; attempt++) {
       // The element first glides into view for the user to follow. The
       // browser then puts it there outright, which changes nothing where the
-      // glide arrived.
-      if (attempt === 0)
+      // glide arrived. A covered element glides to the center, clear of
+      // sticky headers and footers.
+      if (attempt === 0 || state?.covered)
         await this.send(entry.target.session, 'Runtime.callFunctionOn', {
           objectId,
           functionDeclaration: glideIntoView.toString(),
           arguments: [
             { value: SCROLL_REST_FRAMES },
             { value: GEOMETRY_SETTLE_TIMEOUT_MS },
+            { value: attempt > 0 },
           ],
           awaitPromise: true,
         })
@@ -1490,7 +1492,12 @@ export class BrowserDriver {
       state = inspected.exceptionDetails
         ? undefined
         : (inspected.result.value as ReturnType<typeof inspectElement>)
-      if (!state?.connected || !state.visible || state.inViewport) break
+      if (
+        !state?.connected ||
+        !state.visible ||
+        (state.inViewport && !state.covered)
+      )
+        break
     }
     const current = await this.send(
       entry.target.session,
