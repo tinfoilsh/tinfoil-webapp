@@ -88,7 +88,7 @@ const NEW_CHAT_ID = 'new'
 const MICROPHONE_NEEDED =
   'Allow microphone access in settings, then start recording again.'
 const LIMIT_RESET = `Your ${USAGE_LIMIT_WINDOW} usage limit has reset.`
-const FREE_LIMIT_REACHED = "You've used today's free tasks"
+const FREE_LIMIT_REACHED = "You've used up your free tasks"
 const FREE_LIMIT_LIFTED = 'Your free tasks are back'
 const INPUT_MIN_HEIGHT = '28px'
 const WELCOME_INPUT_MIN_HEIGHT = '36px'
@@ -139,29 +139,20 @@ function ResetsIn({ countdown }: { countdown: string }) {
   )
 }
 
-// What the free daily limit leaves the user: when their free tasks come
-// back, Premium to keep going now, and the task to pick up once they can.
+// What the free daily limit leaves the user: how long until their free
+// tasks come back, Premium to keep going now, and the task to pick up once
+// they can.
 function FreeLimitCard({
-  resetsAt,
   countdown,
   lifted,
   onResume,
 }: {
-  // When the limit resets, where the chat service said.
-  resetsAt?: string
   countdown: string | null
   // The limit has reset since it stopped the task.
   lifted: boolean
   // Picks the task up, where it can be.
   onResume?: () => void
 }) {
-  const at = resetsAt ? Date.parse(resetsAt) : NaN
-  const backAt = Number.isNaN(at)
-    ? null
-    : new Date(at).toLocaleTimeString([], {
-        hour: 'numeric',
-        minute: '2-digit',
-      })
   const title = lifted ? FREE_LIMIT_LIFTED : FREE_LIMIT_REACHED
   return (
     <section
@@ -174,13 +165,6 @@ function FreeLimitCard({
       >
         {title}
       </p>
-      {!lifted && (
-        <p className="mt-1 text-sm leading-relaxed text-content-secondary">
-          {backAt
-            ? `They come back at ${backAt}. Or keep going now with Premium.`
-            : 'Keep going now with Premium, or try again later.'}
-        </p>
-      )}
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-content-secondary empty:hidden">
         {!lifted && (
           <Button asChild variant="solid" size="sm">
@@ -729,7 +713,6 @@ export function ChatPanel({
         >
           {problem && freeLimit && (
             <FreeLimitCard
-              resetsAt={resetsAt}
               countdown={resetCountdown}
               lifted={limitLifted}
               onResume={

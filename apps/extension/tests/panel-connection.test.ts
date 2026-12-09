@@ -374,7 +374,7 @@ const freeLimited = (resetsAt?: string): View => ({
   },
 })
 
-test('a task the free daily limit stopped says when free tasks come back and offers Premium, then offers to go on once they do', async () => {
+test('a task the free daily limit stopped counts down to when free tasks come back and offers Premium, then offers to go on once they do', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   vi.stubGlobal('browser', fakeBrowser)
   vi.stubGlobal('chrome', {
@@ -389,15 +389,10 @@ test('a task the free daily limit stopped says when free tasks come back and off
     }),
   )
   const resetsAt = new Date(Date.now() + 90 * 60_000).toISOString()
-  const backAt = new Date(resetsAt).toLocaleTimeString([], {
-    hour: 'numeric',
-    minute: '2-digit',
-  })
   act(() => answer({ type: 'state', view: freeLimited(resetsAt) }))
   const reached = screen.getByRole('region', {
-    name: "You've used today's free tasks",
+    name: "You've used up your free tasks",
   })
-  expect(reached).toHaveTextContent(`They come back at ${backAt}.`)
   expect(screen.queryByText('The daily quota is exhausted')).toBeNull()
   expect(
     within(reached).getByRole('link', { name: 'Upgrade to Premium' }),
@@ -436,9 +431,8 @@ test.each([undefined, 'not-a-date'])(
     )
     act(() => answer({ type: 'state', view: freeLimited(resetsAt) }))
     const reached = screen.getByRole('region', {
-      name: "You've used today's free tasks",
+      name: "You've used up your free tasks",
     })
-    expect(reached).not.toHaveTextContent(/come back at/)
     expect(screen.queryByText(/^Resets in/)).toBeNull()
     expect(
       within(reached).getByRole('link', { name: 'Upgrade to Premium' }),
