@@ -1059,13 +1059,14 @@ export class BrowserDriver {
           `${options.selector} is not a current reference. Read the page again.`,
         )
       const key = nodeKey(scope.target.session, scope.backendId)
-      const present = nodes.some((n) => n.node === key)
-      if (dialog && !present)
+      if (!nodes.some((n) => n.node === key))
         throw new BrowserError(
           'ELEMENT_UNAVAILABLE',
-          `${options.selector} is outside the open dialog.`,
+          dialog
+            ? `${options.selector} is outside the open dialog.`
+            : `${options.selector} is no longer shown. Read the page again.`,
         )
-      nodes = present ? filterSubtree(nodes, key) : []
+      nodes = filterSubtree(nodes, key)
     }
     const observation = observe({
       nodes,

@@ -221,16 +221,26 @@ export function buildSnapshot(
 
 export function filterSubtree(nodes: AXInput[], scope: string): AXInput[] {
   const root = nodes.find((n) => n.node === scope)
-  if (!root) return nodes
+  if (!root) return []
   const byId = new Map(nodes.map((n) => [n.id, n]))
+  // A frame's document hangs from the element that holds it.
+  const framed = new Map<string, string[]>()
+  for (const n of nodes)
+    if (n.frameOwner)
+      framed.set(n.frameOwner, [...(framed.get(n.frameOwner) ?? []), n.id])
   const included = new Set([root.id])
   const queue = [root.id]
-  for (let head = 0; head < queue.length; head++)
-    for (const child of byId.get(queue[head])?.childIds ?? [])
+  for (let head = 0; head < queue.length; head++) {
+    const n = byId.get(queue[head])
+    for (const child of [
+      ...(n?.childIds ?? []),
+      ...(framed.get(n?.node || '') ?? []),
+    ])
       if (!included.has(child)) {
         included.add(child)
         queue.push(child)
       }
+  }
   return nodes.filter((n) => included.has(n.id))
 }
 
