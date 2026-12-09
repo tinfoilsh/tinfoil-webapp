@@ -280,14 +280,9 @@ export function ModelSelector({
       setEffortFlyout(null)
       return
     }
+    // Measure the row after the menu applies its viewport adjustment.
     recalcEffortFlyout()
-    window.addEventListener('resize', recalcEffortFlyout)
-    window.addEventListener('scroll', recalcEffortFlyout)
-    return () => {
-      window.removeEventListener('resize', recalcEffortFlyout)
-      window.removeEventListener('scroll', recalcEffortFlyout)
-    }
-  }, [showEffortOptions, isMobileLayout, recalcEffortFlyout])
+  }, [showEffortOptions, isMobileLayout, dynamicStyles, recalcEffortFlyout])
 
   const autoModel = getAutoModel(models)
   const isAutoSelected =
