@@ -473,9 +473,9 @@ export function ChatPanel({
   // The account keeps the choice of an offer the worker took up, which it
   // keeps itself, so no device or client asks again.
   const rememberCredits = async () => {
-    const kept = await apiCreditsAllowed.getValue()
-    if (!user || kept?.owner !== owner || !kept.allowed) return
     try {
+      const kept = await apiCreditsAllowed.getValue()
+      if (!user || kept?.owner !== owner || !kept.allowed) return
       await user.update({
         unsafeMetadata: withCreditsAllowed(user.unsafeMetadata, null, true),
       })
