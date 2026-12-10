@@ -13,10 +13,13 @@ import { HarnessError } from '@/services/harness/sse'
 import type { Artifact } from '@/services/harness/types'
 import { logError } from '@/utils/error-handling'
 import {
+  TfChart,
   TfChat2,
   TfCode,
+  TfCurlyBraces,
   TfDocument,
   TfDocumentWithCode,
+  TfImage,
   TfLink,
   type IconType,
 } from '@tinfoilsh/tinfoil-icons'
@@ -40,6 +43,9 @@ const SOURCE_ICONS: Record<string, IconType> = {
   url: TfLink,
   html: TfCode,
   markdown: TfDocument,
+  svg: TfImage,
+  mermaid: TfChart,
+  code: TfCurlyBraces,
 }
 
 // When the reply that drew an artifact was written, or nothing when the chat
