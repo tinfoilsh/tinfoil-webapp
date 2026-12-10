@@ -69,7 +69,7 @@ const SWITCH_CLASS_NAME =
 const SECONDARY_BUTTON_CLASS_NAME =
   'inline-flex items-center gap-1.5 rounded-lg border border-border-subtle px-3 py-1.5 text-xs font-medium text-content-primary transition-colors hover:bg-surface-chat disabled:cursor-not-allowed disabled:opacity-50'
 const PRIMARY_BUTTON_CLASS_NAME =
-  'inline-flex items-center justify-center gap-1.5 rounded-lg bg-tinfoil-oak px-3 py-1.5 text-xs font-medium text-brand-dark transition-colors hover:bg-tinfoil-oak-hover disabled:cursor-not-allowed disabled:opacity-50'
+  'inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50'
 
 function ToolRow({
   tool,

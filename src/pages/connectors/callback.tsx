@@ -149,7 +149,7 @@ export default function ConnectorCallbackPage() {
         <Link
           href={progress.returnTo}
           replace
-          className="mt-4 inline-block rounded-lg bg-tinfoil-oak px-4 py-2 text-sm font-medium text-brand-dark transition-colors hover:bg-tinfoil-oak-hover"
+          className="mt-4 inline-block rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
         >
           Back to Tinfoil Chat
         </Link>
