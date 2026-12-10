@@ -25,6 +25,33 @@ function validTag(tag) {
 }
 
 /**
+ * Whether this browser lets a push show nothing while one of the site's pages
+ * is on screen. Chromium asks no notification of a site whose tab is visible,
+ * and Firefox on desktop restores a site's quota of silent pushes on each
+ * push while one of its tabs is open. Safari removes the subscription after
+ * three pushes that show nothing, whether or not the site is open, so every
+ * other browser is shown each reply.
+ */
+function maySkipWhileOnScreen() {
+  const userAgent = self.navigator.userAgent
+  return (
+    /\bChrome\//.test(userAgent) ||
+    (/\bFirefox\//.test(userAgent) && !/\bAndroid\b/.test(userAgent))
+  )
+}
+
+async function siteOnScreen() {
+  const windows = await self.clients.matchAll({
+    type: 'window',
+    includeUncontrolled: true,
+  })
+  return windows.some(
+    (client) =>
+      client.frameType === 'top-level' && client.visibilityState === 'visible',
+  )
+}
+
+/**
  * The in-app path the page recorded for a tag, or null when this browser
  * holds none: the tag came from another profile, expired, or was cleared
  * when its account signed out. The database is only read, never created, so
@@ -80,21 +107,23 @@ self.addEventListener('push', (event) => {
   } catch {
     return
   }
-  // Browsers count a push that shows nothing as silent: Safari revokes the
-  // subscription and Chrome shows a notice of its own. So every reply-ready
-  // push shows a notification, also while its chat is on screen, and only a
-  // type this worker does not know is ignored.
+  // A reply-ready push shows a notification unless one of the site's pages is
+  // on screen in a browser that lets a push show nothing then. Only a type
+  // this worker does not know is ignored.
   if (data?.type !== REPLY_READY) return
 
   const tag = validTag(data.tag)
   event.waitUntil(
-    self.registration.showNotification(data.title, {
-      body: data.body,
-      icon: '/android-chrome-192x192.png',
-      badge: '/favicon-32x32.png',
-      tag: tag ? `${REPLY_READY}-${tag}` : REPLY_READY,
-      data: { tag },
-    }),
+    (async () => {
+      if (maySkipWhileOnScreen() && (await siteOnScreen())) return
+      await self.registration.showNotification(data.title, {
+        body: data.body,
+        icon: '/android-chrome-192x192.png',
+        badge: '/favicon-32x32.png',
+        tag: tag ? `${REPLY_READY}-${tag}` : REPLY_READY,
+        data: { tag },
+      })
+    })(),
   )
 })
 
