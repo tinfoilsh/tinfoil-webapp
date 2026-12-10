@@ -258,6 +258,7 @@ interface WelcomeScreenProps {
   setAutoIntelligence: (level: AutoIntelligenceLevelId) => void
   isTemporaryMode?: boolean
   activePromptPreset?: PromptPreset | null
+  promptPresets?: readonly PromptPreset[]
   onOpenPromptLibrary?: () => void
   onSelectPromptPreset?: (presetId: string | null) => void
   // Questions to send as the first message, offered while the composer
@@ -304,6 +305,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
   setAutoIntelligence,
   isTemporaryMode,
   activePromptPreset,
+  promptPresets,
   onOpenPromptLibrary,
   onSelectPromptPreset,
   suggestedQuestions,
@@ -474,12 +476,9 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                   onResearchToggle={onResearchToggle}
                   isTemporaryMode={isTemporaryMode}
                   activePromptPreset={activePromptPreset}
+                  promptPresets={promptPresets}
                   onOpenPromptLibrary={onOpenPromptLibrary}
-                  onClearPromptPreset={
-                    onSelectPromptPreset
-                      ? () => onSelectPromptPreset(null)
-                      : undefined
-                  }
+                  onSelectPromptPreset={onSelectPromptPreset}
                 />
               </motion.div>
             )}

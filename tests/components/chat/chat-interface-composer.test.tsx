@@ -2006,3 +2006,138 @@ it('opens the prompt library from the new chat screen', async () => {
     await screen.findByRole('dialog', { name: 'Prompt library' }),
   ).toBeVisible()
 })
+
+const codeReader = {
+  id: 'builtin:reader',
+  name: 'Code Reader',
+  description: '',
+  icon: 'code',
+  builtIn: true,
+  systemPrompt: 'Explain the code.',
+}
+
+it('chooses and switches library prompts from the keyboard without sending the draft', async () => {
+  const saved = {
+    id: 'user:review',
+    name: 'My Code Review',
+    description: '',
+    systemPrompt: 'Review the changes.',
+    webSearchEnabled: false,
+  }
+  const profile = { customPromptPresets: [saved] }
+  localStorage.setItem(USER_PREFS_LOCAL_PROFILE, JSON.stringify(profile))
+  signIn({
+    profile,
+    session: {
+      ...testSession,
+      presets: [
+        codeReader,
+        { ...codeReader, id: 'builtin:tutor', name: 'Tutor' },
+      ],
+    },
+  })
+  answerTurns()
+  render(view())
+  const composer = await screen.findByRole<HTMLTextAreaElement>('textbox', {
+    name: 'Message',
+  })
+
+  fireEvent.change(composer, { target: { value: '@' } })
+  expect(
+    screen.getAllByRole('option').map((option) => option.textContent),
+  ).toEqual(['Code Reader', 'Tutor', 'My Code Review'])
+  const before = 'Please '
+  const mention = '@CODE re'
+  const after = 'check this.'
+  const end = before.length + mention.length
+  fireEvent.change(composer, {
+    target: {
+      value: before + mention + after,
+      selectionStart: end,
+      selectionEnd: end,
+    },
+  })
+  expect(
+    screen.queryByRole('option', { name: 'Tutor' }),
+  ).not.toBeInTheDocument()
+  const selected = () => screen.getByRole('option', { selected: true })
+  expect(selected()).toHaveTextContent('Code Reader')
+  fireEvent.keyDown(composer, { key: 'ArrowDown' })
+  expect(selected()).toHaveTextContent(saved.name)
+  fireEvent.keyDown(composer, { key: 'ArrowUp' })
+  expect(selected()).toHaveTextContent(codeReader.name)
+  fireEvent.keyDown(composer, { key: 'ArrowUp' })
+  expect(composer).toHaveAttribute(
+    'aria-activedescendant',
+    screen.getByRole('option', { name: saved.name }).id,
+  )
+  fireEvent.keyDown(composer, { key: 'Enter', isComposing: true })
+  expect(composer).toHaveValue(before + mention + after)
+  fireEvent.keyDown(composer, { key: 'Enter' })
+
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('button', {
+      name: `Change prompt (currently ${saved.name})`,
+    }),
+  ).toBeInTheDocument()
+  expect(composer).toHaveValue(before + after)
+  expect(composer.selectionStart).toBe(before.length)
+  expect(composer).toHaveFocus()
+  expect(sentTurns()).toEqual([])
+  fireEvent.keyDown(composer, { key: 'Enter' })
+  expect(
+    await screen.findByRole('article', { name: 'You said' }),
+  ).toHaveTextContent(before + after)
+  await screen.findByRole('article', { name: 'Al said' })
+  expect(sentTurns()[0].options?.webSearch).toBe(false)
+
+  const reply = await screen.findByRole('textbox', { name: 'Message' })
+  client.post.mockImplementation(async (path, input) => {
+    if (path === '/v1/session') return { ...testSession, presets: [codeReader] }
+    if (path === '/v1/threads/update')
+      return { thread: { ...input.thread, presetId: input.presetId } }
+    throw new Error(`Unexpected ${path}`)
+  })
+  fireEvent.change(reply, { target: { value: '@read' } })
+  fireEvent.keyDown(reply, { key: 'Enter' })
+  expect(
+    await screen.findByRole('button', {
+      name: `Change prompt (currently ${codeReader.name})`,
+    }),
+  ).toBeInTheDocument()
+  expect(reply).toHaveValue('')
+  await waitFor(() =>
+    expect(client.post).toHaveBeenCalledWith(
+      '/v1/threads/update',
+      expect.objectContaining({
+        id: sentTurns()[0].threadId,
+        presetId: codeReader.id,
+      }),
+      expect.anything(),
+    ),
+  )
+  expect(sentTurns()).toHaveLength(1)
+})
+
+it('keeps a dismissed or unmatched @ mention and email addresses as ordinary text', async () => {
+  signIn({ session: { ...testSession, presets: [codeReader] } })
+  answerTurns()
+  render(view())
+  const composer = await screen.findByRole('textbox', { name: 'Message' })
+  for (const value of ['mail@code', '@unmatched']) {
+    fireEvent.change(composer, { target: { value } })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  }
+  fireEvent.change(composer, { target: { value: '@code' } })
+  expect(
+    screen.getByRole('option', { name: codeReader.name }),
+  ).toBeInTheDocument()
+  fireEvent.keyDown(composer, { key: 'Escape' })
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  expect(composer).toHaveValue('@code')
+  fireEvent.keyDown(composer, { key: 'Enter' })
+  expect(
+    await screen.findByRole('article', { name: 'You said' }),
+  ).toHaveTextContent('@code')
+})

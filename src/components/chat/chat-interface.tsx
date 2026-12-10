@@ -586,7 +586,7 @@ export function ChatInterface({
   const { reasoningEffort, setReasoningEffort } = useReasoningEffort()
   const { thinkingEnabled, setThinkingEnabled } = useThinkingEnabled()
   const { autoIntelligence, setAutoIntelligence } = useAutoIntelligence()
-  const { getPresetById } = usePromptLibrary()
+  const { allPresets, getPresetById } = usePromptLibrary()
 
   const activePreset = getPresetById(activePresetId)
   const pixelateSidebarChatTitles =
@@ -2167,7 +2167,7 @@ export function ChatInterface({
     removeDocument,
     clearQuote: () => setQuote(null),
     openPromptLibrary: handleOpenPromptLibrary,
-    clearPromptPreset: () => handleSetActivePreset(null),
+    selectPromptPreset: handleSetActivePreset,
     toggleWebSearch: handleWebSearchToggle,
     toggleResearch: handleResearchToggle,
     selectModel: handleModelSelect,
@@ -3270,6 +3270,7 @@ export function ChatInterface({
                       setAutoIntelligence={setAutoIntelligence}
                       isTemporaryMode={isTemporaryMode}
                       activePromptPreset={activePreset}
+                      promptPresets={allPresets}
                       onOpenPromptLibrary={handleOpenPromptLibrary}
                       onSelectPromptPreset={handleSetActivePreset}
                       suggestedQuestions={suggestedQuestions}
@@ -3389,8 +3390,11 @@ export function ChatInterface({
                         onClearQuote={composerActions.clearQuote}
                         isTemporaryMode={isTemporaryMode}
                         activePromptPreset={activePreset}
+                        promptPresets={allPresets}
                         onOpenPromptLibrary={composerActions.openPromptLibrary}
-                        onClearPromptPreset={composerActions.clearPromptPreset}
+                        onSelectPromptPreset={
+                          composerActions.selectPromptPreset
+                        }
                         mobileHeader={composerHeader}
                         banner={notifyBanner}
                         hideTabs={notifyBannerState !== 'hidden'}
