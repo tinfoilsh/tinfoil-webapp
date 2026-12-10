@@ -1,3 +1,5 @@
+import { settleWithAbortSignal } from '@tinfoil/chat-client/abort-signal'
+
 type TokenGetter = () => Promise<string | null>
 
 export class AuthTokenUnavailableError extends Error {
@@ -46,6 +48,7 @@ export class AuthTokenManager {
     try {
       token = await settleWithAbortSignal(getToken(), signal)
     } catch (error) {
+      signal?.throwIfAborted()
       throw new AuthTokenUnavailableError('unavailable', { cause: error })
     }
     if (generation !== this.generation) {
@@ -79,21 +82,6 @@ export class AuthTokenManager {
       return false
     }
   }
-}
-
-function settleWithAbortSignal<T>(
-  operation: Promise<T>,
-  signal?: AbortSignal,
-): Promise<T> {
-  if (!signal) return operation
-  signal.throwIfAborted()
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason)
-    signal.addEventListener('abort', onAbort, { once: true })
-    operation.then(resolve, reject).finally(() => {
-      signal.removeEventListener('abort', onAbort)
-    })
-  })
 }
 
 export const authTokenManager = new AuthTokenManager()

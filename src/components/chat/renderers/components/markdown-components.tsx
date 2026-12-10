@@ -34,7 +34,7 @@ function CitationPill({ url, title }: { url: string; title?: string }) {
           href={sanitizedHref}
           target="_blank"
           rel="noopener noreferrer"
-          className="mx-0.5 inline-flex h-[1.5em] items-center gap-1.5 whitespace-nowrap rounded-full bg-blue-500/10 pl-1 pr-2 align-middle text-[10px] font-medium leading-none text-blue-500 transition-colors hover:bg-blue-500/20"
+          className="mx-0.5 inline-flex h-[1.5em] items-center gap-1.5 whitespace-nowrap rounded-full bg-blue-500/10 pl-1 pr-2 align-middle text-3xs font-medium leading-none text-blue-500 transition-colors hover:bg-blue-500/20"
         >
           <span
             className="inline-flex h-[1.1em] w-[1.1em] shrink-0 items-center justify-center rounded-full bg-white"
@@ -324,7 +324,7 @@ function createMarkdownComponents(): Components {
       return (
         <mark
           {...props}
-          className="inline rounded bg-yellow-200 px-0.5 align-baseline text-content-primary dark:bg-yellow-800"
+          className="inline rounded bg-primary/30 px-0.5 align-baseline text-content-primary"
         >
           {children}
         </mark>

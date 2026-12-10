@@ -16,6 +16,7 @@ import { client, signIn } from '../../harness-fixture'
 import { storedThread } from '../../services/harness/thread-fixture'
 import { refuseFetch } from './chat-interface-fixture'
 import { chatPage } from './chat-page-mocks'
+import { replyText } from './reply-text'
 
 vi.mock('@clerk/react', async () => (await import('./chat-page-mocks')).clerk)
 vi.mock('next/router', async () => (await import('./chat-page-mocks')).router)
@@ -199,9 +200,9 @@ it("does not render a project's sidebar again as a reply streams", async () => {
 
   const sidebarRenders = vi.mocked(useDrag).mock.calls.length
   run.emit(chunk(' reply'))
-  await screen.findByText('Streaming reply')
+  await screen.findByText(replyText('Streaming reply'))
   run.emit(chunk(' grows'))
-  await screen.findByText('Streaming reply grows')
+  await screen.findByText(replyText('Streaming reply grows'))
 
   expect(vi.mocked(useDrag).mock.calls.length).toBe(sidebarRenders)
   run.end()

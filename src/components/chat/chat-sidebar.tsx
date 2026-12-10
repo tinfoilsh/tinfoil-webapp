@@ -1,3 +1,4 @@
+import { projectsByActivity } from '@/components/project/project-activity'
 import { PAGINATION } from '@/config'
 import {
   UI_EXPAND_PROJECTS_ON_MOUNT,
@@ -10,6 +11,7 @@ import {
 } from '@/constants/storage-keys'
 import { useProjects } from '@/hooks/use-projects'
 import { useUpgradeToPro } from '@/hooks/use-upgrade-to-pro'
+import { useChatOrder } from '@/services/harness/chat-order'
 import { useLocalChatsSetting } from '@/services/harness/storage-mode'
 import {
   hasUserSetLocalOnlyPreference,
@@ -20,6 +22,7 @@ import { postAuthRedirectTarget } from '@/utils/redirect-url'
 import { useAuth, useUser } from '@clerk/react'
 import {
   TfBoxX,
+  TfDocumentWithCode,
   TfFloppyDisk,
   TfFolderPlus,
   TfMagnifyingGlass,
@@ -43,8 +46,10 @@ import {
 import { AnimatePresence, motion } from 'framer-motion'
 import { useRouter } from 'next/router'
 import { PiSpinner } from 'react-icons/pi'
+import { ArtifactsModal } from './artifacts-modal'
 import { ChatList, type ChatItemData } from './chat-list'
 import { updatedLabel } from './chat-list-utils'
+import { ChatOrderMenu } from './chat-order-menu'
 import { CONSTANTS } from './constants'
 import { useDrag } from './drag-context'
 import { consumeFavoriteDrop } from './favorite-drag'
@@ -74,6 +79,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -81,6 +87,7 @@ import {
 import { Link } from '../link'
 import { Logo } from '../logo'
 import { SIDEBAR_PANEL_ID, SidebarPanel, SidebarRail } from './sidebar-layout'
+import { revealSidebarSection } from './sidebar-scroll'
 import type { Chat } from './types'
 
 const FAVORITES_PANEL_ID = 'sidebar-favorites-panel'
@@ -88,13 +95,12 @@ const ENCRYPTION_NOTE_ID = 'sidebar-encryption-note'
 const STORAGE_TAB_CLASS_NAME =
   'flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors'
 const STORAGE_TAB_ACTIVE_CLASS_NAME =
-  'border-tinfoil-oak bg-tinfoil-oak text-brand-dark hover:bg-tinfoil-oak-hover'
+  'border-highlight bg-primary text-primary-foreground hover:bg-primary-hover'
 const STORAGE_TAB_INACTIVE_CLASS_NAME =
   'border-border-subtle bg-surface-chat-background text-content-secondary hover:border-border-strong hover:text-content-primary'
-const STORAGE_TAB_DROP_TARGET_CLASS_NAME =
-  'border-tinfoil-oak ring-2 ring-tinfoil-oak-soft'
+const STORAGE_TAB_DROP_TARGET_CLASS_NAME = 'border-ring ring-2 ring-ring/30'
 const SIDEBAR_CTA_CLASS_NAME =
-  'block w-full rounded-md bg-tinfoil-oak px-4 py-2 text-center text-sm font-medium text-brand-dark transition-all hover:bg-tinfoil-oak-hover'
+  'block w-full rounded-md bg-primary px-4 py-2 text-center text-sm font-medium text-primary-foreground transition-all hover:bg-primary-hover'
 
 // Utility function to detect iOS devices
 function isIOSDevice() {
@@ -162,6 +168,8 @@ type ChatSidebarProps = {
 
 const MOBILE_BREAKPOINT = 1024 // Same as in chat-interface.tsx
 
+type SidebarSection = 'favorites' | 'projects' | 'chats'
+
 export const ChatSidebar = memo(function ChatSidebar({
   hasMore: hasMoreRemote = false,
   isLoadingChats = false,
@@ -217,6 +225,7 @@ export const ChatSidebar = memo(function ChatSidebar({
     if (typeof window !== 'undefined') {
       const shouldExpand = sessionStorage.getItem(UI_EXPAND_PROJECTS_ON_MOUNT)
       if (shouldExpand === 'true') {
+        sessionStorage.removeItem(UI_EXPAND_PROJECTS_ON_MOUNT)
         return true
       }
       const expandSection = sessionStorage.getItem(UI_SIDEBAR_EXPAND_SECTION)
@@ -235,23 +244,6 @@ export const ChatSidebar = memo(function ChatSidebar({
   const hasLoadedFavoritesExpandedRef = useRef(false)
   const [isChatHistoryExpanded, setIsChatHistoryExpanded] = useState(() => {
     if (typeof window !== 'undefined') {
-      const shouldExpandProjects = sessionStorage.getItem(
-        UI_EXPAND_PROJECTS_ON_MOUNT,
-      )
-      if (shouldExpandProjects === 'true') {
-        sessionStorage.removeItem(UI_EXPAND_PROJECTS_ON_MOUNT)
-        return false
-      }
-      const expandSection = sessionStorage.getItem(UI_SIDEBAR_EXPAND_SECTION)
-      if (expandSection === 'projects') {
-        return false
-      }
-      // Accordion invariant: Projects and Chats are never open together.
-      // Stored states predating the accordion (or written independently)
-      // can both be 'true'; Projects wins and Chats stays collapsed.
-      if (sessionStorage.getItem(UI_SIDEBAR_PROJECTS_EXPANDED) === 'true') {
-        return false
-      }
       const stored = sessionStorage.getItem(UI_SIDEBAR_CHAT_HISTORY_EXPANDED)
       if (stored !== null) {
         return stored === 'true'
@@ -261,6 +253,16 @@ export const ChatSidebar = memo(function ChatSidebar({
   })
   const sidebarScrollRef = useRef<HTMLDivElement>(null)
   const favoritesSectionRef = useRef<HTMLElement>(null)
+  const projectsStartRef = useRef<HTMLDivElement>(null)
+  const projectsHeaderRef = useRef<HTMLDivElement>(null)
+  const projectsPanelRef = useRef<HTMLDivElement>(null)
+  const chatsSectionRef = useRef<HTMLDivElement>(null)
+  // The section last asked for, shown once the sidebar has laid it out, and
+  // the one still growing open, shown again once it has its full height.
+  const [sectionToReveal, setSectionToReveal] = useState<{
+    section: SidebarSection
+  } | null>(null)
+  const growingSectionRef = useRef<SidebarSection | null>(null)
   // Hides the sidebar scrollbar while a section expand/collapse animates;
   // the scroll height changes every frame and the scrollbar would flicker.
   const [hideScrollbarDuringAnimation, setHideScrollbarDuringAnimation] =
@@ -277,7 +279,13 @@ export const ChatSidebar = memo(function ChatSidebar({
   } = useUpgradeToPro()
   // Without cloud sync every chat stays on this device. With it, "Enable
   // local chats" adds a Local tab whose new chats stay on this device.
-  const { keyLocked, cloud: cloudSyncEnabled } = useHarness()
+  const { keyLocked, keyReady, cloud: cloudSyncEnabled, session } = useHarness()
+  // The harness lists the artifacts of the chats it stores, which the
+  // content key opens.
+  const artifactsAvailable =
+    session?.features.artifacts === true && cloudSyncEnabled && keyReady
+  const [isArtifactsOpen, setIsArtifactsOpen] = useState(false)
+  const { order: chatOrder, offered: chatOrderOffered } = useChatOrder()
   const settingsAttentionId = useId()
   const { isLoaded: isAuthLoaded, isSignedIn } = useAuth()
   const localOnlyModeEnabled = useLocalChatsSetting()
@@ -347,6 +355,11 @@ export const ChatSidebar = memo(function ChatSidebar({
   } = useProjects({
     autoLoad: cloudSyncEnabled && isPremium && !keyLocked,
   })
+
+  const listedProjects = useMemo(
+    () => projectsByActivity(projects, chats),
+    [projects, chats],
+  )
 
   const { activeProject } = useProject()
 
@@ -429,34 +442,23 @@ export const ChatSidebar = memo(function ChatSidebar({
   useEffect(() => {
     if (!hasLoadedFavoritesExpandedRef.current) {
       hasLoadedFavoritesExpandedRef.current = true
-      const stored = sessionStorage.getItem(UI_SIDEBAR_FAVORITES_EXPANDED)
-      const requestedSection = sessionStorage.getItem(UI_SIDEBAR_EXPAND_SECTION)
-      const shouldExpand =
-        stored === 'true' && !isProjectsExpanded && requestedSection !== 'chats'
-      setIsFavoritesExpanded(shouldExpand)
-      if (shouldExpand) {
-        setIsProjectsExpanded(false)
-        setIsChatHistoryExpanded(false)
-      }
+      setIsFavoritesExpanded(
+        sessionStorage.getItem(UI_SIDEBAR_FAVORITES_EXPANDED) === 'true',
+      )
       return
     }
     sessionStorage.setItem(
       UI_SIDEBAR_FAVORITES_EXPANDED,
       isFavoritesExpanded ? 'true' : 'false',
     )
-  }, [isFavoritesExpanded, isProjectsExpanded])
+  }, [isFavoritesExpanded])
 
   useEffect(() => {
     if (isAuthLoaded && !favoritesAvailable && isFavoritesExpanded) {
       setIsFavoritesExpanded(false)
-      if (!isProjectsExpanded) setIsChatHistoryExpanded(true)
+      setIsChatHistoryExpanded(true)
     }
-  }, [
-    favoritesAvailable,
-    isAuthLoaded,
-    isFavoritesExpanded,
-    isProjectsExpanded,
-  ])
+  }, [favoritesAvailable, isAuthLoaded, isFavoritesExpanded])
 
   // Detect iOS device
   useEffect(() => {
@@ -483,13 +485,9 @@ export const ChatSidebar = memo(function ChatSidebar({
       const expandSection = sessionStorage.getItem(UI_SIDEBAR_EXPAND_SECTION)
       if (expandSection === 'projects') {
         setIsProjectsExpanded(true)
-        setIsChatHistoryExpanded(false)
-        setIsFavoritesExpanded(false)
         refreshProjects()
       } else if (expandSection === 'chats') {
-        setIsProjectsExpanded(false)
         setIsChatHistoryExpanded(true)
-        setIsFavoritesExpanded(false)
       }
       sessionStorage.removeItem(UI_SIDEBAR_EXPAND_SECTION)
     }
@@ -510,13 +508,13 @@ export const ChatSidebar = memo(function ChatSidebar({
   // Drives both the Projects section's visibility and the Chats header's
   // sticky offset so the two can never drift apart.
   const hasPinnedProjectsHeader = Boolean(isSignedIn && isPremium)
-  // Heal stale accordion state: a stored Projects=true flag (e.g. from a
+  // Heal stale section state: a stored Projects=true flag (e.g. from a
   // premium session) would otherwise leave a signed-out/non-premium user
-  // with no Projects section AND a collapsed chat list — an empty sidebar.
+  // with no Projects section AND possibly a collapsed chat list — an empty
+  // sidebar.
   useEffect(() => {
     if (isAuthLoaded && !hasPinnedProjectsHeader && isProjectsExpanded) {
       setIsProjectsExpanded(false)
-      setIsFavoritesExpanded(false)
       setIsChatHistoryExpanded(true)
     }
   }, [hasPinnedProjectsHeader, isAuthLoaded, isProjectsExpanded])
@@ -541,37 +539,87 @@ export const ChatSidebar = memo(function ChatSidebar({
     [],
   )
 
-  // Favorites, Projects, and Chats behave as an accordion: expanding one
-  // collapses the others. This keeps the newly opened section at the top
-  // of the scroll area. Expanding while scrolled deep into another section
-  // would otherwise appear to do nothing, since the new content renders at its
-  // flow position far above the viewport) and resets the scroll so the
-  // opened section's content is immediately visible.
+  // Favorites, Projects, and Chats open and close independently. Opening one
+  // scrolls the sidebar just enough to show it: one opened while scrolled
+  // past it would otherwise render far above the view and appear to do
+  // nothing, and one near the bottom would open out of view below.
+  const revealSection = useCallback(
+    (section: SidebarSection, behavior?: ScrollBehavior) => {
+      const scroller = sidebarScrollRef.current
+      const start = {
+        favorites: favoritesSectionRef.current,
+        projects: projectsStartRef.current,
+        chats: chatsSectionRef.current,
+      }[section]
+      const end =
+        section === 'projects'
+          ? (projectsPanelRef.current ?? projectsHeaderRef.current)
+          : start
+      if (!scroller || !start || !end) return
+      revealSidebarSection(
+        scroller,
+        {
+          start,
+          end,
+          // The Projects header stays pinned over the top of the view.
+          coveredTop:
+            section === 'chats'
+              ? (projectsHeaderRef.current?.offsetHeight ?? 0)
+              : 0,
+        },
+        behavior,
+      )
+    },
+    [],
+  )
+
+  useLayoutEffect(() => {
+    if (sectionToReveal) revealSection(sectionToReveal.section)
+  }, [sectionToReveal, revealSection])
+
+  const revealGrownSection = useCallback(
+    (section: SidebarSection) => {
+      if (growingSectionRef.current !== section) return
+      growingSectionRef.current = null
+      revealSection(section, 'smooth')
+    },
+    [revealSection],
+  )
+
+  const requestReveal = useCallback(
+    (section: SidebarSection, isOpening: boolean) => {
+      growingSectionRef.current = isOpening ? section : null
+      setSectionToReveal({ section })
+    },
+    [],
+  )
+
   const expandProjectsSection = useCallback(() => {
     hideScrollbarWhileSectionsAnimate()
     setIsProjectsExpanded(true)
-    setIsChatHistoryExpanded(false)
-    setIsFavoritesExpanded(false)
-    sidebarScrollRef.current?.scrollTo({ top: 0 })
+    requestReveal('projects', !isProjectsExpanded)
     if (projects.length === 0) {
       refreshProjects()
     }
-  }, [projects.length, refreshProjects, hideScrollbarWhileSectionsAnimate])
+  }, [
+    isProjectsExpanded,
+    projects.length,
+    refreshProjects,
+    hideScrollbarWhileSectionsAnimate,
+    requestReveal,
+  ])
 
   const expandChatsSection = useCallback(() => {
     hideScrollbarWhileSectionsAnimate()
     setIsChatHistoryExpanded(true)
-    setIsProjectsExpanded(false)
-    setIsFavoritesExpanded(false)
-    sidebarScrollRef.current?.scrollTo({ top: 0 })
-  }, [hideScrollbarWhileSectionsAnimate])
+    requestReveal('chats', !isChatHistoryExpanded)
+  }, [isChatHistoryExpanded, hideScrollbarWhileSectionsAnimate, requestReveal])
 
   const expandFavoritesSection = useCallback(() => {
     hideScrollbarWhileSectionsAnimate()
     setIsFavoritesExpanded(true)
-    setIsProjectsExpanded(false)
-    setIsChatHistoryExpanded(false)
-  }, [hideScrollbarWhileSectionsAnimate])
+    requestReveal('favorites', !isFavoritesExpanded)
+  }, [isFavoritesExpanded, hideScrollbarWhileSectionsAnimate, requestReveal])
 
   const filteredChats = useMemo(() => {
     // The incoming `chats` array is already sorted. We only filter here;
@@ -750,11 +798,6 @@ export const ChatSidebar = memo(function ChatSidebar({
                   onClick={() => {
                     expandFavoritesSection()
                     setIsOpen(true)
-                    requestAnimationFrame(() =>
-                      favoritesSectionRef.current?.scrollIntoView({
-                        block: 'start',
-                      }),
-                    )
                   }}
                   className={cn(
                     'flex h-10 w-10 items-center justify-center rounded-lg transition-colors',
@@ -820,10 +863,30 @@ export const ChatSidebar = memo(function ChatSidebar({
                 Chats <span className="text-content-muted">{modKey}.</span>
               </span>
             </div>
+
+            {artifactsAvailable && (
+              <div className="group relative">
+                <button
+                  onClick={() => setIsArtifactsOpen(true)}
+                  className={cn(
+                    'flex h-10 w-10 items-center justify-center rounded-lg transition-colors',
+                    'text-content-secondary hover:bg-surface-chat hover:text-content-primary',
+                  )}
+                  aria-label="Artifacts"
+                >
+                  <TfDocumentWithCode className="h-5 w-5" aria-hidden="true" />
+                </button>
+                <span className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
+                  Artifacts
+                </span>
+              </div>
+            )}
           </div>
 
-          {/* Settings button, pinned to the bottom of the rail */}
-          <div className="mt-auto flex flex-col items-center px-2 pb-2">
+          {/* Settings button, pinned to the bottom of the rail. Centered in a
+              square as wide as the rail, so it sits as far from the rail's
+              bottom as from its sides. */}
+          <div className="mt-auto flex aspect-square w-full items-center justify-center">
             <div className="group relative">
               <button
                 onClick={() => onSettingsClick?.()}
@@ -838,7 +901,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                 {keyLocked && (
                   <>
                     <span
-                      className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-orange-500"
+                      className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-highlight"
                       title="Cloud sync needs attention"
                       aria-hidden="true"
                     />
@@ -898,7 +961,10 @@ export const ChatSidebar = memo(function ChatSidebar({
         <div
           ref={sidebarScrollRef}
           className={cn(
-            'relative flex min-h-0 flex-1 flex-col overflow-y-auto',
+            // Scroll anchoring would hold the content below an opening
+            // section in place and push the section out of view; opening a
+            // section scrolls it into view instead.
+            'no-scroll-anchoring relative flex min-h-0 flex-1 flex-col overflow-y-auto',
             hideScrollbarDuringAnimation && 'scrollbar-hide',
           )}
         >
@@ -930,6 +996,20 @@ export const ChatSidebar = memo(function ChatSidebar({
               </span>
             </Link>
           </div>
+
+          {/* Artifacts open in a dialog, so the list takes no room here. */}
+          {artifactsAvailable && (
+            <div className="relative z-20 flex flex-none items-center gap-2 px-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setIsArtifactsOpen(true)}
+                className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-transparent px-2 py-2 text-sm text-content-secondary transition-all duration-200 hover:border-border-subtle hover:bg-surface-chat hover:text-content-primary"
+              >
+                <TfDocumentWithCode className="h-4 w-4" aria-hidden="true" />
+                <span className="font-aeonik font-medium">Artifacts</span>
+              </button>
+            </div>
+          )}
 
           {/* Message for non-premium users (signed in or not) */}
           {upsellVariant && (
@@ -1051,10 +1131,10 @@ export const ChatSidebar = memo(function ChatSidebar({
               them yet. */}
           {backupWarningVisible && (
             <div className="relative z-10 flex-none px-2 pt-2">
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3">
+              <div className="rounded-lg border border-highlight/30 bg-primary/10 p-3">
                 <div className="flex items-start gap-2">
                   <TfWarning
-                    className="mt-0.5 h-4 w-4 flex-shrink-0 !text-amber-500"
+                    className="mt-0.5 h-4 w-4 flex-shrink-0 !text-highlight"
                     aria-hidden="true"
                   />
                   <div className="flex-1">
@@ -1073,7 +1153,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                     <button
                       type="button"
                       onClick={onDismissBackupWarning}
-                      className="-mr-1 -mt-1 flex-shrink-0 rounded p-1 text-content-muted transition-colors hover:bg-amber-500/10 hover:text-content-secondary"
+                      className="-mr-1 -mt-1 flex-shrink-0 rounded p-1 text-content-muted transition-colors hover:bg-primary/10 hover:text-content-secondary"
                       aria-label="Dismiss"
                     >
                       <TfBoxX className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1084,7 +1164,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                   <button
                     type="button"
                     onClick={onCloudSyncSetupClick}
-                    className="mt-2 w-full rounded-md bg-tinfoil-oak px-2.5 py-1.5 font-aeonik text-xs font-medium text-brand-dark transition-colors hover:bg-tinfoil-oak-hover"
+                    className="mt-2 w-full rounded-md bg-primary px-2.5 py-1.5 font-aeonik text-xs font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
                   >
                     {backupWarningNeedsRecovery
                       ? 'Set Up Cloud Sync'
@@ -1155,45 +1235,55 @@ export const ChatSidebar = memo(function ChatSidebar({
                       duration: CONSTANTS.SIDEBAR_SECTION_ANIMATION_S,
                       ease: 'easeInOut',
                     }}
+                    onAnimationComplete={() => revealGrownSection('favorites')}
                     className={cn(
                       '-mt-3 overflow-hidden rounded-t-lg pt-3',
                       expandedPanelClass,
                     )}
                   >
-                    {favoriteChats.length > 0 ? (
-                      <ChatList
-                        chats={favoriteChats}
-                        currentChatId={currentChatId}
-                        isDarkMode={isDarkMode}
-                        pixelateSidebarChatTitles={pixelateSidebarChatTitles}
-                        getChatHref={(chat) =>
-                          getChatPath(chat.id, {
-                            isLocalOnly: chat.isLocalOnly,
-                            projectId: chat.projectId,
-                          })
-                        }
-                        onSelectChat={(chatId) => {
-                          const favorite = favoriteChats.find(
-                            (chat) => chat.id === chatId,
-                          )
-                          if (favorite) void onOpenFavorite?.(favorite)
-                        }}
-                        onUpdateTitle={updateChatTitle}
-                        onDeleteChat={deleteChat}
-                        isDraggable={Boolean(onRemoveFavorite)}
-                        onDragStart={(chatId) =>
-                          setDraggingChat(chatId, null, 'favorites')
-                        }
-                        onDragEnd={clearDragState}
-                        pinnedChatIds={pinnedChatIds}
-                        showPinnedIndicators={false}
-                        onTogglePin={onToggleFavorite}
-                      />
-                    ) : (
-                      <p className="px-4 pb-3 font-aeonik-fono text-xs text-content-muted">
-                        Pin chats for quick access.
-                      </p>
-                    )}
+                    <div
+                      className="overflow-y-auto"
+                      style={{
+                        maxHeight: isChatHistoryExpanded
+                          ? CONSTANTS.SIDEBAR_SECTION_BESIDE_CHATS_MAX_HEIGHT
+                          : undefined,
+                      }}
+                    >
+                      {favoriteChats.length > 0 ? (
+                        <ChatList
+                          chats={favoriteChats}
+                          currentChatId={currentChatId}
+                          isDarkMode={isDarkMode}
+                          pixelateSidebarChatTitles={pixelateSidebarChatTitles}
+                          getChatHref={(chat) =>
+                            getChatPath(chat.id, {
+                              isLocalOnly: chat.isLocalOnly,
+                              projectId: chat.projectId,
+                            })
+                          }
+                          onSelectChat={(chatId) => {
+                            const favorite = favoriteChats.find(
+                              (chat) => chat.id === chatId,
+                            )
+                            if (favorite) void onOpenFavorite?.(favorite)
+                          }}
+                          onUpdateTitle={updateChatTitle}
+                          onDeleteChat={deleteChat}
+                          isDraggable={Boolean(onRemoveFavorite)}
+                          onDragStart={(chatId) =>
+                            setDraggingChat(chatId, null, 'favorites')
+                          }
+                          onDragEnd={clearDragState}
+                          pinnedChatIds={pinnedChatIds}
+                          showPinnedIndicators={false}
+                          onTogglePin={onToggleFavorite}
+                        />
+                      ) : (
+                        <p className="px-4 pb-3 font-aeonik-fono text-xs text-content-muted">
+                          Pin chats for quick access.
+                        </p>
+                      )}
+                    </div>
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -1203,7 +1293,11 @@ export const ChatSidebar = memo(function ChatSidebar({
           {/* Projects dropdown - show for premium users. */}
           {hasPinnedProjectsHeader && (
             <>
+              {/* Where the Projects header sits in the flow, which the
+                  header itself stops reporting once it is pinned. */}
+              <div ref={projectsStartRef} />
               <div
+                ref={projectsHeaderRef}
                 className="sticky top-0 z-30 flex-none bg-surface-sidebar px-2"
                 style={{ paddingTop: `${CONSTANTS.SIDEBAR_SECTION_GAP_PX}px` }}
               >
@@ -1314,6 +1408,7 @@ export const ChatSidebar = memo(function ChatSidebar({
               <AnimatePresence initial={false}>
                 {isProjectsExpanded && (
                   <motion.div
+                    ref={projectsPanelRef}
                     initial={{ height: 0, opacity: 0 }}
                     animate={{ height: 'auto', opacity: 1 }}
                     exit={{ height: 0, opacity: 0 }}
@@ -1321,12 +1416,20 @@ export const ChatSidebar = memo(function ChatSidebar({
                       duration: CONSTANTS.SIDEBAR_SECTION_ANIMATION_S,
                       ease: 'easeInOut',
                     }}
+                    onAnimationComplete={() => revealGrownSection('projects')}
                     className={cn(
                       '-mt-3 flex-none overflow-hidden rounded-t-lg pt-3',
                       expandedPanelClass,
                     )}
                   >
-                    <div className="space-y-1 px-2 py-2">
+                    <div
+                      className="space-y-1 overflow-y-auto px-2 py-2"
+                      style={{
+                        maxHeight: isChatHistoryExpanded
+                          ? CONSTANTS.SIDEBAR_SECTION_BESIDE_CHATS_MAX_HEIGHT
+                          : undefined,
+                      }}
+                    >
                       {/* Cloud sync disabled message */}
                       {!cloudSyncEnabled ? (
                         <div className="px-3 py-2">
@@ -1403,7 +1506,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                             </div>
                           ) : (
                             <>
-                              {projects.map((project) => {
+                              {listedProjects.map((project) => {
                                 const projectContent = (
                                   <>
                                     <TfFolderAnimated
@@ -1426,9 +1529,9 @@ export const ChatSidebar = memo(function ChatSidebar({
                                       <span className="truncate font-aeonik-fono text-sm font-medium leading-5 text-content-primary">
                                         {project.name}
                                       </span>
-                                      {updatedLabel(project.updatedAt) && (
+                                      {updatedLabel(project.activityAt) && (
                                         <span className="text-xs text-content-muted">
-                                          {updatedLabel(project.updatedAt)}
+                                          {updatedLabel(project.activityAt)}
                                         </span>
                                       )}
                                     </div>
@@ -1582,13 +1685,21 @@ export const ChatSidebar = memo(function ChatSidebar({
               in the scroll container; the header pins below the Projects
               header while the chat list scrolls. */}
           <div
+            ref={chatsSectionRef}
             className={cn(
               'relative isolate z-10 flex flex-col',
               // When expanded the section takes the rest of the sidebar and
               // the list scrolls inside it, so the header, tabs, and note
               // never move. Collapsed, it just takes its natural height.
-              isChatHistoryExpanded ? 'min-h-0 flex-1' : 'flex-none',
+              isChatHistoryExpanded ? 'flex-1' : 'flex-none',
             )}
+            style={{
+              // What sits above cannot squeeze the open chat list shut; past
+              // this height the sidebar scrolls instead.
+              minHeight: isChatHistoryExpanded
+                ? CONSTANTS.SIDEBAR_CHATS_SECTION_MIN_HEIGHT_PX
+                : undefined,
+            }}
           >
             <div
               className="relative z-30 flex-none px-2"
@@ -1689,23 +1800,28 @@ export const ChatSidebar = memo(function ChatSidebar({
                     />
                   )}
                 </button>
-                {onSearchClick && (
-                  <div className="group absolute right-10 top-1/2 z-10 flex -translate-y-1/2 items-center">
-                    <button
-                      type="button"
-                      onClick={onSearchClick}
-                      aria-label="Search chats"
-                      className="rounded-md p-1.5 text-content-muted transition-colors hover:bg-surface-chat hover:text-content-primary"
-                    >
-                      <TfMagnifyingGlass
-                        className="h-4 w-4"
-                        aria-hidden="true"
-                      />
-                    </button>
-                    <span className="pointer-events-none absolute right-0 top-full z-50 mt-1 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
-                      Search{' '}
-                      <span className="text-content-muted">{modKey}K</span>
-                    </span>
+                {(chatOrderOffered || onSearchClick) && (
+                  <div className="absolute right-10 top-1/2 z-10 flex -translate-y-1/2 items-center">
+                    {chatOrderOffered && <ChatOrderMenu order={chatOrder} />}
+                    {onSearchClick && (
+                      <div className="group relative flex items-center">
+                        <button
+                          type="button"
+                          onClick={onSearchClick}
+                          aria-label="Search chats"
+                          className="rounded-md p-1.5 text-content-muted transition-colors hover:bg-surface-chat hover:text-content-primary"
+                        >
+                          <TfMagnifyingGlass
+                            className="h-4 w-4"
+                            aria-hidden="true"
+                          />
+                        </button>
+                        <span className="pointer-events-none absolute right-0 top-full z-50 mt-1 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
+                          Search{' '}
+                          <span className="text-content-muted">{modKey}K</span>
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -2000,6 +2116,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                     duration: CONSTANTS.SIDEBAR_SECTION_ANIMATION_S,
                     ease: 'easeInOut',
                   }}
+                  onAnimationComplete={() => revealGrownSection('chats')}
                   className={cn(
                     'relative isolate z-0 flex min-h-0 flex-1 flex-col overflow-hidden',
                     expandedPanelClass,
@@ -2185,7 +2302,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                               <button
                                 type="button"
                                 onClick={onUnlockChats}
-                                className="mt-3 rounded-md bg-tinfoil-oak px-2.5 py-1.5 font-aeonik text-xs font-medium text-brand-dark transition-colors hover:bg-tinfoil-oak-hover"
+                                className="mt-3 rounded-md bg-primary px-2.5 py-1.5 font-aeonik text-xs font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
                               >
                                 Unlock
                               </button>
@@ -2317,6 +2434,17 @@ export const ChatSidebar = memo(function ChatSidebar({
         <div
           className="fixed inset-0 z-30 bg-black/50 md:hidden"
           onClick={() => setIsOpen(false)}
+        />
+      )}
+
+      {artifactsAvailable && (
+        <ArtifactsModal
+          isOpen={isArtifactsOpen}
+          onClose={() => setIsArtifactsOpen(false)}
+          onOpenChat={(chatId) => {
+            handleChatSelect(chatId)
+            if (isMobile) setIsOpen(false)
+          }}
         />
       )}
     </>

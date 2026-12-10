@@ -3,6 +3,7 @@ import {
   AUTH_ACTIVE_USER_ID,
   SETTINGS_CACHED_SUBSCRIPTION_STATUS,
 } from '@/constants/storage-keys'
+import { useCurrentWorkspace } from '@/services/workspaces'
 import { useUser } from '@clerk/react'
 import { useEffect, useState } from 'react'
 
@@ -25,6 +26,16 @@ const SUPPORTED_STATUSES = new Set<StripeSubscriptionStatus>([
   'paused',
   'trialing',
   'unpaid',
+])
+
+// Where the subscription was bought: on the web through Stripe, in the iOS
+// app through Apple (RevenueCat), or granted by Tinfoil staff.
+type ChatSubscriptionSource = 'stripe' | 'ios_revenuecat' | 'backoffice'
+
+const SUPPORTED_SOURCES = new Set<ChatSubscriptionSource>([
+  'stripe',
+  'ios_revenuecat',
+  'backoffice',
 ])
 const MAX_TIMEOUT_MS = 2_147_483_647
 const SUBSCRIPTION_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000
@@ -64,6 +75,10 @@ const isValidStatus = (status: unknown): status is StripeSubscriptionStatus =>
   typeof status === 'string' &&
   SUPPORTED_STATUSES.has(status as StripeSubscriptionStatus)
 
+const isValidSource = (source: unknown): source is ChatSubscriptionSource =>
+  typeof source === 'string' &&
+  SUPPORTED_SOURCES.has(source as ChatSubscriptionSource)
+
 const parseExpiration = (expiration: unknown): Date | null => {
   if (typeof expiration !== 'string' || expiration.trim().length === 0) {
     return null
@@ -75,6 +90,17 @@ const parseExpiration = (expiration: unknown): Date | null => {
   }
 
   return parsed
+}
+
+const readChatSubscriptionMetadata = (metadata: unknown) => {
+  const publicMetadata = (metadata ?? {}) as Record<string, unknown>
+  const rawStatus = publicMetadata['chat_subscription_status']
+  const rawSource = publicMetadata['chat_subscription_source']
+  return {
+    status: isValidStatus(rawStatus) ? rawStatus : null,
+    source: isValidSource(rawSource) ? rawSource : null,
+    expiration: parseExpiration(publicMetadata['chat_subscription_expires_at']),
+  }
 }
 
 export const hasActiveSubscription = (
@@ -103,6 +129,7 @@ export const hasActiveSubscription = (
  */
 export function useSubscriptionStatus() {
   const { user, isLoaded } = useUser()
+  const workspace = useCurrentWorkspace()
   const [, setExpirationTick] = useState(0)
   const [cachedSubscriptionActive, setCachedSubscriptionActive] =
     useState(false)
@@ -142,12 +169,8 @@ export function useSubscriptionStatus() {
     }
   }, [])
 
-  const publicMetadata = (user?.publicMetadata ?? {}) as Record<string, unknown>
-  const rawChatStatus = publicMetadata['chat_subscription_status']
-  const chatStatus = isValidStatus(rawChatStatus) ? rawChatStatus : null
-  const chatExpiration = parseExpiration(
-    publicMetadata['chat_subscription_expires_at'],
-  )
+  const { status: chatStatus, expiration: chatExpiration } =
+    readChatSubscriptionMetadata(user?.publicMetadata)
   const expirationTime = chatExpiration?.getTime() ?? null
 
   useEffect(() => {
@@ -197,9 +220,32 @@ export function useSubscriptionStatus() {
     }
   }, [isLoaded, user, chatSubscriptionActive])
 
+  // An organization's workspace stays open only while the seat the
+  // organization gave is active, which is Premium.
+  if (workspace)
+    return { isLoading: false, error: null, chat_subscription_active: true }
+
   return {
     isLoading: !isLoaded,
     error: null,
     chat_subscription_active: chatSubscriptionActive,
   }
+}
+
+/**
+ * Where the account's own chat subscription was bought, and when it ends if
+ * it won't renew, from the Clerk user's public metadata.
+ */
+export function useSubscriptionDetails(): {
+  source: ChatSubscriptionSource | null
+  endsAt: Date | null
+} {
+  const { user } = useUser()
+  const { status, source, expiration } = readChatSubscriptionMetadata(
+    user?.publicMetadata,
+  )
+  // An active subscription carries an expiration only when it won't renew:
+  // it was canceled, or granted until that date.
+  const active = hasActiveSubscription(status, expiration, new Date())
+  return { source, endsAt: active ? expiration : null }
 }

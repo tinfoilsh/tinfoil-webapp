@@ -8,6 +8,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -22,6 +23,7 @@ const MODEL: BaseModel = {
   badges: [],
   reasoning: null,
   deprecated: false,
+  multimodal: false,
 }
 const EXPERIMENTAL = {
   kind: 'experimental' as const,
@@ -37,6 +39,35 @@ const DEPRECATED = {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+})
+
+it('keeps the open effort menu above the keyboard when only the visual viewport resizes', async () => {
+  const viewport = Object.assign(new EventTarget(), { height: 800, scale: 1 })
+  vi.stubGlobal('visualViewport', viewport)
+  vi.stubGlobal('innerWidth', 1024)
+  const reasoning = { effort: true, toggle: false, defaultEnabled: true }
+  render(
+    <ModelSelector
+      selectedModel={MODEL.id}
+      models={[{ ...MODEL, reasoning }]}
+      onSelect={vi.fn()}
+      isDarkMode={false}
+      reasoningEffort="medium"
+      onEffortChange={vi.fn()}
+    />,
+  )
+  const row = screen.getByRole('button', { name: /Effort/ })
+  vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 320, 200, 40),
+  )
+  fireEvent.click(row)
+  const flyout = screen.getByRole('menu', { name: 'Reasoning effort' })
+  Object.defineProperty(flyout, 'offsetHeight', { value: 150 })
+  expect(flyout.style.top).toBe('320px')
+
+  viewport.height = 400
+  viewport.dispatchEvent(new Event('resize'))
+  await waitFor(() => expect(flyout.style.top).toBe('240px'))
 })
 
 describe('model lifecycle tags', () => {

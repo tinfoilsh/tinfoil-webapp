@@ -189,25 +189,34 @@ describe('GenUIToolCallRenderer', () => {
   it('distinguishes identical artifacts by tool call', () => {
     expect(
       artifactPreviewTargetsEqual(
-        artifact,
+        { artifact },
         'artifact-1',
-        artifact,
+        { artifact },
         'artifact-2',
       ),
     ).toBe(false)
     expect(
       artifactPreviewTargetsEqual(
-        artifact,
+        { artifact },
         'artifact-1',
-        artifact,
+        { artifact },
         'artifact-1',
       ),
     ).toBe(true)
     expect(
       artifactPreviewTargetsEqual(
-        artifact,
+        { artifact },
         'artifact-1',
-        { ...artifact, description: 'Updated description' },
+        { artifact: { ...artifact, description: 'Updated description' } },
+        'artifact-1',
+      ),
+    ).toBe(false)
+    // The same card, once it follows its artifact to a later version.
+    expect(
+      artifactPreviewTargetsEqual(
+        { artifact },
+        'artifact-1',
+        { artifact, latestArtifactId: '0000000000000001' },
         'artifact-1',
       ),
     ).toBe(false)
@@ -266,6 +275,11 @@ describe('GenUIToolCallRenderer', () => {
     render_recipe_card: { title: 'Soup' },
     render_message_compose: { variants: [{ label: 'Short', body: 'Hi' }] },
     render_sports_data: { kind: 'standings' },
+    render_weather: {
+      location: 'Oslo',
+      unit: 'celsius',
+      current: { temperature: -3, condition: 'Fog', icon: 'fog' },
+    },
     render_map: { locations: [{ name: 'Paris' }] },
     render_questions: {
       questions: [
@@ -290,6 +304,36 @@ describe('GenUIToolCallRenderer', () => {
       )
       expect(screen.queryByText(/Couldn.t display/)).not.toBeInTheDocument()
       expect(logErrorMock).not.toHaveBeenCalled()
+    },
+  )
+
+  // What each widget must show when only its required fields arrive.
+  const requiredText: Partial<Record<keyof WidgetArgs, string>> = {
+    render_stat_cards: 'Users',
+    render_timeline: 'Launch',
+    render_link_preview: 'Example',
+    render_recipe_card: 'Soup',
+    render_message_compose: 'Hi',
+    render_weather: 'Oslo',
+    render_questions: 'Ready?',
+  }
+
+  it.each(Object.entries(requiredText))(
+    'shows the required content of %s without its optional fields',
+    (name, text) => {
+      render(
+        <GenUIToolCallRenderer
+          isStreaming={false}
+          toolCalls={[
+            {
+              id: 'one',
+              name,
+              arguments: JSON.stringify(requiredOnly[name as keyof WidgetArgs]),
+            },
+          ]}
+        />,
+      )
+      expect(screen.getByText(text)).toBeInTheDocument()
     },
   )
 

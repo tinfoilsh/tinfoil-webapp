@@ -1,7 +1,16 @@
 # Colors
 
-Use Pale Oak (`#E6CCA8`) with Midnight Petrol (`#05252E`) text for primary
-actions and CTAs. Keep Twilight purple (`#6B5B95`) for secondary accents and Deep Teal
+Actions, selections, and highlights follow the accent color the user chooses
+in Settings → General → Appearance. The presets are listed in
+`packages/chat-ui/src/accent.ts` and defined in `src/styles/tailwind.css`;
+each must pass WCAG AA in both themes. Never hard-code these colors: use
+`primary`, `primary-foreground`, `primary-hover`, and `primary-active` for
+buttons, selected tabs (with a `highlight` border), and other filled
+controls, and `highlight` for accent text, icons, borders, notices, and
+status indicators. The default accent is teal: Deep Teal (`#004444`) with
+Bone (`#F9F8F6`) text in light mode, and light teal (`#7FB5B4`) with Midnight
+Petrol (`#05252E`) text in dark mode, which are also its highlights. Keep Twilight purple (`#6B5B95`,
+light `#A89ACB` on dark surfaces) for secondary accents and Deep Teal
 (`#004444`) for branding. Links and focus indicators use the theme-aware `link`
 and `ring` tokens so they remain readable on light surfaces. Match the
 websites' surface roles: Bone (`#F9F8F6`) for `surface-canvas`, white for
@@ -19,13 +28,13 @@ Never use console.log/error/warn in production code. Use the logging utilities f
 
 # Building and Running
 
-NEVER run npm run dev, npm start, or start the development server. Only make code changes and let the user handle running the server and build commands.
+All agents may run builds, type checks, linters, and automated tests, including browser integration tests, to validate changes. Start development servers only when the user requests them.
 
 # API Requests
 
 NEVER use raw fetch() for API requests to Tinfoil enclaves. Always use the Tinfoil SDK client for the enclave: `HarnessClient` (src/services/harness/client.ts) for the chat harness, which makes every inference call itself, and the SDK's `EnclaveHTTPClient` for any other enclave. The SDK handles attestation verification which is critical for security.
 
-The harness's wire types come from `harness-protocol/openapi.yaml` through `src/services/harness/openapi.ts`; `types.ts` only names them. Never hand-write a harness request, response or event type, or edit the generated file: sync the protocol from the harness (see DEVELOPMENT.md).
+The harness's wire types come from `harness-protocol/openapi.yaml` through `packages/chat-client/src/openapi.ts`; `types.ts` only names them. Never hand-write a harness request, response or event type, or edit the generated file: sync the protocol from the harness (see DEVELOPMENT.md).
 
 # Error Classification
 

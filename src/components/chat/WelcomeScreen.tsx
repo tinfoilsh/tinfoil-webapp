@@ -8,14 +8,16 @@ import {
 import { PRIVACY_POLICY_URL, TERMS_URL } from '@/constants/external-links'
 import { useHarness } from '@/services/harness/provider'
 import { useUser } from '@clerk/react'
+import { timeOfDayGreeting } from '@tinfoil/chat-ui/greeting'
 import { TfChevronRight } from '@tinfoilsh/tinfoil-icons'
 import { motion } from 'framer-motion'
 import React, { memo, useRef, useState } from 'react'
 import { ChatInput, type ComposerConnectors } from './chat-input'
-import { PromptPresetSuggestions } from './components/prompt-preset-suggestions'
+import { SuggestedQuestions } from './components/suggested-questions'
 import { CONSTANTS } from './constants'
 import { DataFlowDiagram } from './DataFlowDiagram'
 import { type ReasoningEffort } from './hooks/use-reasoning-effort'
+import { type SuggestedQuestion } from './hooks/use-suggested-questions'
 import { ModelSelector } from './model-selector'
 import { ModelSelectorTriggerLabel } from './model-selector-trigger-label'
 import type { PromptPreset } from './prompts/types'
@@ -259,6 +261,11 @@ interface WelcomeScreenProps {
   activePromptPreset?: PromptPreset | null
   onOpenPromptLibrary?: () => void
   onSelectPromptPreset?: (presetId: string | null) => void
+  // Questions to send as the first message, offered while the composer
+  // holds no draft that sending one would bypass.
+  suggestedQuestions?: readonly SuggestedQuestion[]
+  onAskSuggestedQuestion?: (question: string) => void
+  hasDraft?: boolean
   composerNotice?: React.ReactNode
   quote?: string | null
   onClearQuote?: () => void
@@ -301,6 +308,9 @@ export const WelcomeScreen = memo(function WelcomeScreen({
   activePromptPreset,
   onOpenPromptLibrary,
   onSelectPromptPreset,
+  suggestedQuestions,
+  onAskSuggestedQuestion,
+  hasDraft = false,
   composerNotice,
   quote,
   onClearQuote,
@@ -319,17 +329,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
     if (!name) {
       return 'Tinfoil Chat'
     }
-
-    const hour = new Date().getHours()
-    if (hour >= 5 && hour < 12) {
-      return `Good morning, ${name}!`
-    } else if (hour >= 12 && hour < 17) {
-      return `Good afternoon, ${name}!`
-    } else if (hour >= 17 && hour < 22) {
-      return `Good evening, ${name}!`
-    } else {
-      return `Up late, ${name}?`
-    }
+    return timeOfDayGreeting(name)
   }
 
   // Don't show loading skeleton - show the welcome screen immediately
@@ -487,7 +487,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
               </motion.div>
             )}
 
-            {onOpenPromptLibrary && onSelectPromptPreset && (
+            {suggestedQuestions && onAskSuggestedQuestion && (
               <motion.div
                 className="mt-3 hidden md:block"
                 initial={{ opacity: 0 }}
@@ -498,10 +498,11 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                   delay: 0.4,
                 }}
               >
-                <PromptPresetSuggestions
-                  activePreset={activePromptPreset ?? null}
-                  onSetActive={onSelectPromptPreset}
+                <SuggestedQuestions
+                  questions={suggestedQuestions}
+                  onAsk={onAskSuggestedQuestion}
                   onOpenLibrary={onOpenPromptLibrary}
+                  hidden={hasDraft}
                 />
               </motion.div>
             )}

@@ -1,5 +1,7 @@
 import { AuthCleanupHandler } from '@/components/auth-cleanup-handler'
+import { useAccentSync } from '@/components/chat/hooks/use-accent'
 import { useChatFontSync } from '@/components/chat/hooks/use-chat-font'
+import { useChatTextSizeSync } from '@/components/chat/hooks/use-chat-text-size'
 import { SignoutProgressOverlay } from '@/components/signout-progress-overlay'
 import { HarnessProvider } from '@/services/harness/provider'
 import { useReloadWhenUpdated } from '@/services/reload-when-updated'
@@ -126,6 +128,90 @@ const openDyslexic = localFont({
   preload: true,
 })
 
+const atkinsonHyperlegibleNext = localFont({
+  src: [
+    {
+      path: '../fonts/atkinson-hyperlegible-next-variable.woff2',
+      weight: '200 800',
+      style: 'normal',
+    },
+    {
+      path: '../fonts/atkinson-hyperlegible-next-variable-italic.woff2',
+      weight: '200 800',
+      style: 'italic',
+    },
+  ],
+  variable: '--font-atkinson-hyperlegible-next',
+  // Not preloaded: downloaded only once text is shown in it, by a chat that
+  // uses it or by its preview in settings.
+  display: 'swap',
+  preload: false,
+})
+
+const literata = localFont({
+  src: [
+    {
+      path: '../fonts/literata-regular.woff2',
+      weight: '400',
+      style: 'normal',
+    },
+    {
+      path: '../fonts/literata-italic.woff2',
+      weight: '400',
+      style: 'italic',
+    },
+    {
+      path: '../fonts/literata-bold.woff2',
+      weight: '700',
+      style: 'normal',
+    },
+    {
+      path: '../fonts/literata-bolditalic.woff2',
+      weight: '700',
+      style: 'italic',
+    },
+  ],
+  variable: '--font-literata',
+  // Not preloaded: downloaded only once text is shown in it, by a chat that
+  // uses it or by its preview in settings.
+  display: 'swap',
+  preload: false,
+  adjustFontFallback: 'Times New Roman',
+})
+
+const openMono = localFont({
+  src: [
+    {
+      path: '../fonts/openmono-regular.woff2',
+      weight: '400',
+      style: 'normal',
+    },
+    {
+      path: '../fonts/openmono-italic.woff2',
+      weight: '400',
+      style: 'italic',
+    },
+    {
+      path: '../fonts/openmono-bold.woff2',
+      weight: '700',
+      style: 'normal',
+    },
+    {
+      path: '../fonts/openmono-bolditalic.woff2',
+      weight: '700',
+      style: 'italic',
+    },
+  ],
+  variable: '--font-openmono',
+  // Not preloaded: downloaded only once text is shown in it, by a chat that
+  // uses it or by its preview in settings.
+  display: 'swap',
+  preload: false,
+  // next/font can only size-adjust Arial or Times New Roman as the fallback,
+  // neither of them monospaced, so the stack's own monospace stands in.
+  adjustFontFallback: false,
+})
+
 migrateStorageKeys()
 
 // Client-only: the toast viewport carries an inline style attribute, which
@@ -137,6 +223,8 @@ const Toaster = dynamic(
 
 export default function App({ Component, pageProps, router }: AppProps) {
   useChatFontSync()
+  useChatTextSizeSync()
+  useAccentSync()
   // Pages that never use the chat service, including the not-found page an
   // unknown path shows. The dev pages stay off it so their stubbed flows
   // cannot change the account's session.
@@ -165,7 +253,7 @@ export default function App({ Component, pageProps, router }: AppProps) {
             bottom of the app shell behind it. */}
         <meta
           name="viewport"
-          content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+          content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
         />
         <meta
           key="description"
@@ -199,7 +287,7 @@ export default function App({ Component, pageProps, router }: AppProps) {
         />
       )}
       <div
-        className={`${aeonikFono.variable} ${aeonik.variable} ${openDyslexic.variable} ${lora.variable}`}
+        className={`${aeonikFono.variable} ${aeonik.variable} ${openDyslexic.variable} ${lora.variable} ${atkinsonHyperlegibleNext.variable} ${literata.variable} ${openMono.variable}`}
       >
         {/* Bundled from npm (no-rhc): nothing fetched from clerk.tinfoil.sh at runtime. */}
         <ClerkProvider

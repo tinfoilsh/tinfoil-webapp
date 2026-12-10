@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   getCurrentCloudKeyAuthorizationMode: vi.fn(),
   isPrfSupported: vi.fn(),
   addWrappedKeyForCurrentKey: vi.fn(),
+  choosePasskey: vi.fn(),
   createAndWrapTinfoilKey: vi.fn(),
   deletePasskeyCredential: vi.fn(),
   getThisDevicePasskeyCredentialIds: vi.fn(),
@@ -55,6 +56,7 @@ vi.mock('@/services/passkey/prf-support', () => ({
 vi.mock('@/services/passkey', () => {
   return {
     addWrappedKeyForCurrentKey: mocks.addWrappedKeyForCurrentKey,
+    choosePasskey: mocks.choosePasskey,
     createAndWrapTinfoilKey: mocks.createAndWrapTinfoilKey,
     deletePasskeyCredential: mocks.deletePasskeyCredential,
     getThisDevicePasskeyCredentialIds: mocks.getThisDevicePasskeyCredentialIds,
@@ -70,6 +72,9 @@ vi.mock('@/services/passkey', () => {
       wrapKeyWithPRFResult: mocks.wrapKeyWithPRFResult,
     },
     storeEncryptedKeys: mocks.storeEncryptedKeys,
+    // A user without organization workspaces has a passkey created for a
+    // backup, as before workspaces.
+    wrapKeyWithTinfoilPasskey: mocks.createAndWrapTinfoilKey,
     wrapTinfoilKeyBundle: mocks.wrapTinfoilKeyBundle,
   }
 })
@@ -109,6 +114,7 @@ describe('usePasskeyBackup', () => {
     mocks.validateCurrentPrimaryKey.mockResolvedValue({ canWrite: true })
     mocks.getCurrentCloudKeyAuthorizationMode.mockResolvedValue(null)
     mocks.isPrfSupported.mockResolvedValue(true)
+    mocks.choosePasskey.mockResolvedValue({ create: true })
     mocks.getPasskeyCredentialState.mockResolvedValue('empty')
     mocks.getPasskeyDeviceState.mockResolvedValue('empty')
     mocks.loadPasskeyCredentials.mockResolvedValue([])
@@ -263,6 +269,42 @@ describe('usePasskeyBackup', () => {
     })
   })
 
+  it("chooses a switched user's passkey again instead of using the previous user's choice", async () => {
+    const secondUsersChoice = {
+      create: false,
+      registered: ['BAUG'],
+      candidates: ['BAUG'],
+    }
+    mocks.choosePasskey
+      .mockResolvedValueOnce({ create: true })
+      .mockResolvedValueOnce(secondUsersChoice)
+    mocks.getCurrentCloudKeyAuthorizationMode.mockResolvedValue('validated')
+    mocks.getAllKeys.mockReturnValue({ primary: 'key_1', alternatives: [] })
+    mocks.getAlternativeKeyBytes.mockReturnValue(new Uint8Array(32))
+    const { result, rerender } = renderHook(
+      ({ userId }) =>
+        usePasskeyBackup({
+          ...baseOptions,
+          user: { id: userId } as any,
+          encryptionKey: 'key_1',
+        }),
+      { initialProps: { userId: 'user_1' } },
+    )
+    await waitFor(() => expect(result.current.passkeySetupAvailable).toBe(true))
+    expect(mocks.choosePasskey).toHaveBeenCalledOnce()
+
+    rerender({ userId: 'user_2' })
+    await act(async () => {
+      await result.current.setupPasskey()
+    })
+
+    expect(mocks.choosePasskey).toHaveBeenCalledTimes(2)
+    expect(mocks.createAndWrapTinfoilKey).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      secondUsersChoice,
+    )
+  })
+
   it('fails enrollment before remote storage when alternatives cannot be wrapped', async () => {
     mocks.getCurrentCloudKeyAuthorizationMode.mockResolvedValue('validated')
     mocks.getAllKeys.mockReturnValue({
@@ -292,6 +334,7 @@ describe('usePasskeyBackup', () => {
         alternatives: ['key_alternative'],
         authorizationMode: 'validated',
       },
+      undefined,
     )
     expect(mocks.storeEncryptedKeys).not.toHaveBeenCalled()
   })
@@ -595,6 +638,7 @@ describe('usePasskeyBackup', () => {
       expect(mocks.wrapTinfoilKeyBundle).toHaveBeenCalledWith(
         primary,
         keyBundle,
+        undefined,
       )
       expect(mocks.addWrappedKeyForCurrentKey).toHaveBeenCalledWith({
         wrappedKeys,

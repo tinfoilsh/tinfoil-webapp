@@ -1,5 +1,6 @@
 import { ChatInput } from '@/components/chat/chat-input'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { setChatTextSize } from '@/components/chat/hooks/use-chat-text-size'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { createRef, useState, type ComponentProps } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -20,6 +21,9 @@ vi.mock('@/hooks/use-toast', () => ({
 const VIEWPORT_HEIGHT_PX = 400
 const TEXT_CONTENT_HEIGHT_PX = 1000
 const MESSAGE = 'A long message that fills the text box'
+// Simulated height of the text box's content, which a test changes as a
+// layout change would.
+let textContentHeight = TEXT_CONTENT_HEIGHT_PX
 
 type ResizeEntry = { callback: () => void; targets: Set<Element> }
 const resizeObservers = new Set<ResizeEntry>()
@@ -76,6 +80,7 @@ const chromeHeight = (inputArea: Element) =>
     : 0)
 
 beforeEach(() => {
+  textContentHeight = TEXT_CONTENT_HEIGHT_PX
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     const id = nextFrameId++
@@ -87,7 +92,10 @@ beforeEach(() => {
   })
   Object.defineProperty(window, 'visualViewport', {
     configurable: true,
-    value: Object.assign(new EventTarget(), { height: VIEWPORT_HEIGHT_PX }),
+    value: Object.assign(new EventTarget(), {
+      height: VIEWPORT_HEIGHT_PX,
+      scale: 1,
+    }),
   })
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
     function (this: Element) {
@@ -110,7 +118,7 @@ beforeEach(() => {
   )
   vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(
     function (this: Element) {
-      return this instanceof HTMLTextAreaElement ? TEXT_CONTENT_HEIGHT_PX : 0
+      return this instanceof HTMLTextAreaElement ? textContentHeight : 0
     },
   )
 })
@@ -145,6 +153,20 @@ function ChatInputInArea(
 }
 
 describe('ChatInput height cap', () => {
+  it('keeps a long draft the same height when the user pinches to zoom', () => {
+    render(<ChatInputInArea />)
+    flushFrames()
+    const textarea = screen.getByRole('textbox')
+    expect(textarea.style.height).toBe('226px')
+
+    const viewport = window.visualViewport!
+    Object.assign(viewport, { height: VIEWPORT_HEIGHT_PX / 2, scale: 2 })
+    viewport.dispatchEvent(new Event('resize'))
+    flushFrames()
+
+    expect(textarea.style.height).toBe('226px')
+  })
+
   it('shrinks the text box when an attachment grows the input area', () => {
     const { container, rerender } = render(<ChatInputInArea />)
     flushFrames()
@@ -166,6 +188,24 @@ describe('ChatInput height cap', () => {
     flushFrames()
 
     expect(textarea.style.height).toBe('126px')
+  })
+})
+
+describe('ChatInput text size', () => {
+  it('re-measures the text box when the conversation text size changes', () => {
+    const shortTextHeight = 60
+    const sameTextLargerHeight = 90
+    textContentHeight = shortTextHeight
+    render(<ChatInputInArea />)
+    flushFrames()
+    const textarea = screen.getByRole('textbox')
+    expect(textarea.style.height).toBe(`${shortTextHeight}px`)
+
+    textContentHeight = sameTextLargerHeight
+    act(() => setChatTextSize('xx-large'))
+    flushFrames()
+
+    expect(textarea.style.height).toBe(`${sameTextLargerHeight}px`)
   })
 })
 

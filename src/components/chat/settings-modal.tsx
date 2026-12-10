@@ -3,12 +3,14 @@ import { cn } from '@/components/ui/utils'
 import { UserAvatar } from '@/components/user-avatar'
 import { API_BASE_URL } from '@/config'
 import {
+  APP_STORE_SUBSCRIPTIONS_URL,
   DASHBOARD_URL,
   PRIVACY_POLICY_URL,
   TERMS_URL,
 } from '@/constants/external-links'
 import type { SettingsTab } from '@/constants/settings-tabs'
 import { useProjects } from '@/hooks/use-projects'
+import { useSubscriptionDetails } from '@/hooks/use-subscription-status'
 import { useToast } from '@/hooks/use-toast'
 import { authTokenManager, AuthTokenUnavailableError } from '@/services/auth'
 import {
@@ -27,7 +29,12 @@ import {
   describeImportFailure,
 } from '@/services/harness/import-failure-copy'
 import { deleteAllProjects } from '@/services/harness/projects'
-import { CONNECTORS_FEATURE, ERROR_CODES } from '@/services/harness/protocol'
+import {
+  ALWAYS_NOTIFY_FEATURE,
+  CONNECTORS_FEATURE,
+  ERROR_CODES,
+  KEEP_PINNED_FEATURE,
+} from '@/services/harness/protocol'
 import {
   reportProfileError,
   useHarness,
@@ -39,6 +46,11 @@ import { HarnessError } from '@/services/harness/sse'
 import { useLocalChatsSetting } from '@/services/harness/storage-mode'
 import { validateCurrentPrimaryKey } from '@/services/keys/cloud-key-preflight'
 import {
+  pushNotificationsAvailable,
+  pushPermissionDenied,
+  unregisterPushDevice,
+} from '@/services/notifications/push-notifications'
+import {
   deletePasskeyCredential,
   getLocalPasskeyCredentialId,
   getRoamingPasskeyCredentialIds,
@@ -48,6 +60,7 @@ import {
 } from '@/services/passkey'
 import { useReloadHold } from '@/services/reload-when-updated'
 import { READ_ALOUD_SPEEDS, useReadAloudSpeed } from '@/services/speech/speed'
+import { useCurrentWorkspace } from '@/services/workspaces'
 import { TINFOIL_COLORS } from '@/theme/colors'
 import {
   clearExplicitSignoutIntent,
@@ -64,16 +77,27 @@ import {
   type PersonalizationSettings,
 } from '@/utils/personalization-settings'
 import {
-  RESPONSE_LANGUAGES,
-  SYSTEM_RESPONSE_LANGUAGE,
-} from '@/utils/response-language'
-import {
   hideSignoutProgress,
   showSignoutProgress,
 } from '@/utils/signout-progress'
 import { useAuth, useUser } from '@clerk/react'
 import { Dialog } from '@headlessui/react'
 import { ArrowUpTrayIcon } from '@heroicons/react/24/outline'
+import {
+  creditsAllowed,
+  withCreditsAllowed,
+} from '@tinfoil/chat-client/api-credits-consent'
+import {
+  RESPONSE_LANGUAGES,
+  SYSTEM_RESPONSE_LANGUAGE,
+} from '@tinfoil/chat-client/response-language'
+import { DEFAULT_ACCENT, normalizeAccent } from '@tinfoil/chat-ui/accent'
+import { AccentPicker } from '@tinfoil/chat-ui/accent-picker'
+import {
+  API_CREDITS_SETTING_LABEL,
+  apiCreditsSettingDetail,
+} from '@tinfoil/chat-ui/api-credits'
+import { ToggleSwitch } from '@tinfoil/chat-ui/toggle-switch'
 import {
   TfBoxCheckmark,
   TfBoxX,
@@ -83,6 +107,7 @@ import {
   TfDownload,
   TfEye,
   TfEyeSlash,
+  TfGlobe,
   TfKey,
   TfLink,
   TfMoon,
@@ -93,7 +118,6 @@ import {
   TfPersonKey,
   TfSignIn,
   TfSunLightMode,
-  TfTrash,
 } from '@tinfoilsh/tinfoil-icons'
 import {
   TfAdjustmentToggleAnimated,
@@ -124,9 +148,16 @@ import {
   CloudSyncHealthCard,
   CloudSyncStatusLine,
 } from './cloud-sync-health-card'
+import { ConfirmedDeleteButton } from './confirmed-delete-button'
 import { ConnectorsSettings } from './connectors-settings'
 import { CONSTANTS } from './constants'
+import { useAlwaysNotify } from './hooks/use-always-notify'
 import { normalizeChatFont, type ChatFont } from './hooks/use-chat-font'
+import {
+  CHAT_TEXT_SIZES,
+  setChatTextSize,
+  useChatTextSize,
+} from './hooks/use-chat-text-size'
 import { usePromptLibrary } from './hooks/use-prompt-library'
 import { ImportFileList } from './import-file-list'
 import { MfaSettingsCard } from './mfa-settings-card'
@@ -146,9 +177,8 @@ type PersonalizationDetails = Omit<
 
 const CHARS = '0123456789ABCDEF!@#$%^&*()_+<>?/'
 
-const DELETE_ALL_CHATS_CONFIRM_PHRASE = 'delete all chats'
-const DELETE_ALL_PROJECTS_CONFIRM_PHRASE = 'delete all projects'
-const ZIP_MIME_TYPE = 'application/zip'
+const DELETE_ALL_PROJECTS_DESCRIPTION =
+  'Permanently delete every project and its documents. Chats inside projects will be detached but kept. This cannot be undone.'
 const MAX_LISTED_IMPORT_WARNINGS = 3
 // The part of a file's share of the progress bar that its cloud job fills
 // while it is processed before the next file is uploaded.
@@ -471,22 +501,25 @@ export function importResultTitle(result: ImportResult): string {
 export function getDeleteAllChatsSuccessTitle(
   isSignedIn: boolean,
   cloudDeletionCompleted: boolean,
+  keptFavorites = false,
 ): string {
-  return isSignedIn && !cloudDeletionCompleted
-    ? 'Chats deleted from this device'
-    : 'All chats deleted'
+  if (isSignedIn && !cloudDeletionCompleted)
+    return 'Chats deleted from this device'
+  return keptFavorites ? 'Chats deleted' : 'All chats deleted'
 }
 
 export function getDeleteAllChatsSuccessDescription(
   isSignedIn: boolean,
   cloudDeletionCompleted: boolean,
+  keptFavorites = false,
 ): string {
+  const chats = keptFavorites ? 'every chat but your favorites' : 'all chats'
   if (cloudDeletionCompleted) {
-    return 'Removed all chats from this device and encrypted cloud storage.'
+    return `Removed ${chats} from this device and encrypted cloud storage.`
   }
   return isSignedIn
-    ? 'Removed all chats from this device. Encrypted cloud storage was not cleared.'
-    : 'Removed all chats from this browser session.'
+    ? `Removed ${chats} from this device. Encrypted cloud storage was not cleared.`
+    : `Removed ${chats} from this browser session.`
 }
 
 const ScrambleText = ({
@@ -771,7 +804,9 @@ type SettingsModalProps = {
   onCloudSyncSetupClick?: () => void
   onChatsUpdated?: () => void | Promise<void>
   // Deletes the chats on this device, and with cloud sync the harness's.
-  onDeleteAllChats: () => Promise<{ cloudDeletionCompleted: boolean }>
+  onDeleteAllChats: (options: {
+    keepFavorites: boolean
+  }) => Promise<{ cloudDeletionCompleted: boolean }>
   onAllChatsDeleted?: () => void
   onAllProjectsDeleted?: () => void
   isSignedIn?: boolean
@@ -829,6 +864,8 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const { getToken, signOut } = useAuth()
   const { user } = useUser()
+  const workspace = useCurrentWorkspace()
+  const subscription = useSubscriptionDetails()
   // The prompt new chats start with replaces the custom default prompt, as
   // on main.
   const { builtInPresets, userPresets, defaultPreset, setDefaultPreset } =
@@ -846,6 +883,38 @@ export function SettingsModal({
   } = useHarness()
 
   const { refresh: refreshProjects } = useProjects({ autoLoad: false })
+  // Whether the account lets this workspace's API credits pay past the
+  // hourly limit, which the harness provider applies as it changes.
+  const paysWithCredits = creditsAllowed(
+    user?.unsafeMetadata,
+    api.client.workspace,
+  )
+  const [savingCreditsChoice, setSavingCreditsChoice] = useState(false)
+  const handleCreditsToggle = async (allowed: boolean) => {
+    if (!user) return
+    setSavingCreditsChoice(true)
+    try {
+      await user.update({
+        unsafeMetadata: withCreditsAllowed(
+          user.unsafeMetadata,
+          api.client.workspace,
+          allowed,
+        ),
+      })
+    } catch (cause) {
+      logError('Failed to save the choice to use API credits', cause, {
+        component: 'SettingsModal',
+        action: 'handleCreditsToggle',
+      })
+      toast({
+        title: 'Failed to save your API credits setting',
+        description: 'Please try again.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSavingCreditsChoice(false)
+    }
+  }
   // Encryption key management state
   const [isCopied, setIsCopied] = useState(false)
   const [isQRCodeExpanded, setIsQRCodeExpanded] = useState(false)
@@ -909,6 +978,9 @@ export function SettingsModal({
     false,
   )
 
+  const alwaysNotifyOffered = useSessionFeature(ALWAYS_NOTIFY_FEATURE)
+  const [alwaysNotify, handleAlwaysNotifyChange] = useAlwaysNotify()
+
   const [pixelateSidebarChatTitles, setPixelateSidebarChatTitles] =
     useProfileSetting('pixelateSidebarChatTitlesEnabled', false)
   const [browserTabChatTitle, setBrowserTabChatTitle] = useProfileSetting(
@@ -933,6 +1005,17 @@ export function SettingsModal({
     'system',
   )
   const chatFont = normalizeChatFont(chatFontSetting)
+
+  const [accentSetting, setAccent] = useProfileSetting<string>(
+    'accent',
+    DEFAULT_ACCENT,
+  )
+  const accent = normalizeAccent(accentSetting)
+  const accentLabelId = useId()
+
+  // The conversation's text size is kept on this device, not in the profile.
+  const chatTextSize = useChatTextSize()
+  const chatTextSizeLabelId = useId()
 
   const [readAloudSpeed, setReadAloudSpeed] = useReadAloudSpeed()
   const readAloudSpeedLabelId = useId()
@@ -1032,15 +1115,23 @@ export function SettingsModal({
   } | null>(null)
 
   // Danger zone state
-  const [showDeleteAllChatsConfirm, setShowDeleteAllChatsConfirm] =
-    useState(false)
   const [isDeletingAllChats, setIsDeletingAllChats] = useState(false)
-  const [deleteAllChatsConfirmText, setDeleteAllChatsConfirmText] = useState('')
-  const [showDeleteAllProjectsConfirm, setShowDeleteAllProjectsConfirm] =
-    useState(false)
+  const [keepFavoritesOnDelete, setKeepFavoritesOnDelete] = useState(true)
   const [isDeletingAllProjects, setIsDeletingAllProjects] = useState(false)
-  const [deleteAllProjectsConfirmText, setDeleteAllProjectsConfirmText] =
-    useState('')
+  // Favorites are a signed-in account's, and deleting every chat keeps
+  // them only where the harness offers it.
+  const keepPinnedOffered = useSessionFeature(KEEP_PINNED_FEATURE)
+  const canKeepFavorites = Boolean(isSignedIn) && keepPinnedOffered
+  const keepFavorites = canKeepFavorites && keepFavoritesOnDelete
+  const deleteAllChatsDescription = !isSignedIn
+    ? 'Permanently delete every chat from this browser. This cannot be undone.'
+    : cloudSyncEnabled
+      ? keepFavorites
+        ? 'Permanently delete every chat except your favorites from this device and your encrypted cloud backup. This cannot be undone.'
+        : 'Permanently delete every chat from this device and your encrypted cloud backup. This cannot be undone.'
+      : keepFavorites
+        ? 'Permanently delete every chat except your favorites from this device. This cannot be undone.'
+        : 'Permanently delete every chat from this device. This cannot be undone.'
 
   // Available personality traits
   const availableTraits = [
@@ -1282,6 +1373,23 @@ export function SettingsModal({
 
   // Billing state
   const [billingLoading, setBillingLoading] = useState(false)
+  // Who bills the plan the account holds itself, outside an organization's
+  // workspace. An unrecognized source keeps the Stripe billing lookup.
+  const ownPlanSource =
+    isPremium && !workspace ? (subscription.source ?? 'stripe') : null
+  const ownPlanEndDate =
+    ownPlanSource && subscription.endsAt
+      ? subscription.endsAt.toLocaleDateString(undefined, {
+          year: 'numeric',
+          month: 'short',
+          day: 'numeric',
+        })
+      : null
+  // An App Store plan that won't renew can be followed by a web subscription,
+  // which starts billing now; while Apple still renews, it would bill twice
+  // indefinitely.
+  const offersWebSubscription =
+    ownPlanSource === 'ios_revenuecat' && ownPlanEndDate !== null
 
   const handleManageBilling = useCallback(async () => {
     if (!getToken) return
@@ -1324,6 +1432,9 @@ export function SettingsModal({
     setIsSigningOut(true)
     showSignoutProgress()
     requestExplicitSignout()
+    // Signing out ends the credentials that remove this browser from the
+    // account's devices.
+    await unregisterPushDevice(api.lifetime.signal)
     try {
       await signOut()
     } catch (error) {
@@ -1336,11 +1447,12 @@ export function SettingsModal({
     } finally {
       setIsSigningOut(false)
     }
-  }, [signOut])
+  }, [api, signOut])
 
-  // Chats imported without cloud sync, or signed out, are kept on this
-  // device (in this tab when signed out). Claude's project files always go to
-  // the cloud, which keeps projects.
+  // Only a subscriber imports chats. Chats imported without cloud sync are
+  // kept on this device; Claude's project files always go to the cloud, which
+  // keeps projects.
+  const importsOffered = Boolean(isSignedIn && isPremium)
   const importsOnDevice = !cloudSyncEnabled
   const importTarget: ImportTarget = importsOnDevice ? 'device' : 'cloud'
 
@@ -1456,22 +1568,6 @@ export function SettingsModal({
     const selected = Array.from(event.target.files ?? [])
     event.target.value = ''
     if (selected.length === 0) return
-    if (
-      kind === 'claude-conversations' &&
-      !isPremium &&
-      selected.some(
-        (file) =>
-          file.name.toLowerCase().endsWith('.zip') ||
-          file.type === ZIP_MIME_TYPE,
-      )
-    ) {
-      toast({
-        title: 'Premium required',
-        description: 'Claude archives containing projects require Premium',
-        variant: 'destructive',
-      })
-      return
-    }
     setImportResult(null)
     const source = stagedImportSource(kind)
     setStagedImports((previous) => {
@@ -1816,34 +1912,37 @@ export function SettingsModal({
   }
 
   const handleDeleteAllChats = async () => {
-    if (
-      deleteAllChatsConfirmText.trim().toLowerCase() !==
-      DELETE_ALL_CHATS_CONFIRM_PHRASE
-    )
-      return
     setIsDeletingAllChats(true)
     try {
-      const { cloudDeletionCompleted } = await onDeleteAllChats()
+      const { cloudDeletionCompleted } = await onDeleteAllChats({
+        keepFavorites,
+      })
       onAllChatsDeleted?.()
       await refreshChatsAfter('handleDeleteAllChats')
-      setShowDeleteAllChatsConfirm(false)
-      setDeleteAllChatsConfirmText('')
       toast(
         cloudSyncEnabled || !isSignedIn
           ? {
               title: getDeleteAllChatsSuccessTitle(
                 Boolean(isSignedIn),
                 cloudDeletionCompleted,
+                keepFavorites,
               ),
               description: getDeleteAllChatsSuccessDescription(
                 Boolean(isSignedIn),
                 cloudDeletionCompleted,
+                keepFavorites,
               ),
             }
-          : {
-              title: 'All chats deleted',
-              description: 'Removed all chats from this device.',
-            },
+          : keepFavorites
+            ? {
+                title: 'Chats deleted',
+                description:
+                  'Removed every chat but your favorites from this device.',
+              }
+            : {
+                title: 'All chats deleted',
+                description: 'Removed all chats from this device.',
+              },
       )
     } catch (cause) {
       toast({
@@ -1858,19 +1957,12 @@ export function SettingsModal({
   }
 
   const handleDeleteAllProjects = async () => {
-    if (
-      deleteAllProjectsConfirmText.trim().toLowerCase() !==
-      DELETE_ALL_PROJECTS_CONFIRM_PHRASE
-    )
-      return
     setIsDeletingAllProjects(true)
     try {
       const { deleted } = await deleteAllProjects(api)
       onAllProjectsDeleted?.()
       await refreshProjects()
       await refreshChatsAfter('handleDeleteAllProjects')
-      setShowDeleteAllProjectsConfirm(false)
-      setDeleteAllProjectsConfirmText('')
       toast({
         title: 'All projects deleted',
         description: `Deleted ${deleted} ${deleted === 1 ? 'project' : 'projects'}.`,
@@ -1947,10 +2039,7 @@ export function SettingsModal({
     if (!isOpen) {
       setIsQRCodeExpanded(false)
       setShowSignOutConfirm(false)
-      setShowDeleteAllChatsConfirm(false)
-      setDeleteAllChatsConfirmText('')
-      setShowDeleteAllProjectsConfirm(false)
-      setDeleteAllProjectsConfirmText('')
+      setKeepFavoritesOnDelete(true)
       setProjectExportResult(null)
     }
   }, [isOpen])
@@ -2018,7 +2107,7 @@ ${encryptionKey.replace('key_', '')}
     },
     {
       id: 'prompts' as const,
-      label: 'Prompts',
+      label: CONSTANTS.PROMPT_LIBRARY_LABEL,
       icon: TfToolsAnimated,
     },
     ...(isSignedIn
@@ -2080,7 +2169,7 @@ ${encryptionKey.replace('key_', '')}
                     type="button"
                     onClick={handleSavePersonalization}
                     disabled={profileLocked}
-                    className="rounded-lg bg-tinfoil-oak px-3 py-1 text-sm font-medium text-brand-dark transition-colors hover:bg-tinfoil-oak-hover disabled:cursor-not-allowed disabled:opacity-50"
+                    className="rounded-lg bg-primary px-3 py-1 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     Save
                   </button>
@@ -2110,7 +2199,7 @@ ${encryptionKey.replace('key_', '')}
                 className={cn(
                   'flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors',
                   activeTab === item.id
-                    ? 'bg-primary text-primary-foreground'
+                    ? 'bg-primary text-primary-foreground ring-1 ring-inset ring-highlight hover:bg-primary-hover'
                     : 'text-content-secondary hover:bg-surface-chat/50',
                 )}
               >
@@ -2122,7 +2211,7 @@ ${encryptionKey.replace('key_', '')}
                 {item.label}
                 {item.id === 'cloud-sync' && keyLocked && (
                   <span
-                    className="h-2 w-2 shrink-0 rounded-full bg-orange-500"
+                    className="h-2 w-2 shrink-0 rounded-full bg-highlight"
                     title="Cloud sync needs attention"
                     aria-hidden="true"
                   />
@@ -2151,7 +2240,7 @@ ${encryptionKey.replace('key_', '')}
                 className={cn(
                   'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
                   activeTab === item.id
-                    ? 'bg-primary text-primary-foreground'
+                    ? 'bg-primary text-primary-foreground ring-1 ring-inset ring-highlight hover:bg-primary-hover'
                     : 'text-content-secondary hover:bg-surface-chat/50',
                 )}
               >
@@ -2163,7 +2252,7 @@ ${encryptionKey.replace('key_', '')}
                 {item.label}
                 {item.id === 'cloud-sync' && keyLocked && (
                   <span
-                    className="h-2 w-2 shrink-0 rounded-full bg-orange-500"
+                    className="h-2 w-2 shrink-0 rounded-full bg-highlight"
                     title="Cloud sync needs attention"
                     aria-hidden="true"
                   />
@@ -2187,7 +2276,7 @@ ${encryptionKey.replace('key_', '')}
                   <button
                     onClick={handleSavePersonalization}
                     disabled={profileLocked}
-                    className="rounded-lg bg-tinfoil-oak px-4 py-1.5 text-sm font-medium text-brand-dark transition-colors hover:bg-tinfoil-oak-hover disabled:cursor-not-allowed disabled:opacity-50"
+                    className="rounded-lg bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     Save
                   </button>
@@ -2207,7 +2296,7 @@ ${encryptionKey.replace('key_', '')}
           <div className="relative flex-1 overflow-y-auto p-6">
             <TextureGrid />
             {profileLocked && (
-              <p className="relative z-10 mb-6 rounded-lg border border-orange-500/30 bg-orange-500/10 p-4 font-aeonik-fono text-xs text-content-secondary">
+              <p className="relative z-10 mb-6 rounded-lg border border-highlight/30 bg-primary/10 p-4 font-aeonik-fono text-xs text-content-secondary">
                 Unlock your encryption key in Cloud Sync to change these
                 settings.
               </p>
@@ -2262,7 +2351,7 @@ ${encryptionKey.replace('key_', '')}
                             className={cn(
                               'flex flex-col items-center gap-1 rounded-lg border p-3 transition-all',
                               themeMode === theme.id
-                                ? 'border-yellow-700 bg-primary/20 dark:border-primary'
+                                ? 'border-highlight bg-primary/20'
                                 : 'border-border-subtle hover:border-border-strong',
                             )}
                           >
@@ -2283,6 +2372,30 @@ ${encryptionKey.replace('key_', '')}
                         isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
                       )}
                     >
+                      <div className="mb-3">
+                        <div
+                          id={accentLabelId}
+                          className="font-aeonik text-sm font-medium text-content-primary"
+                        >
+                          Accent color
+                        </div>
+                        <div className="font-aeonik-fono text-xs text-content-muted">
+                          Choose the color of buttons, selections and highlights
+                        </div>
+                      </div>
+                      <AccentPicker
+                        name={accentLabelId}
+                        aria-labelledby={accentLabelId}
+                        value={accent}
+                        onChange={setAccent}
+                      />
+                    </div>
+                    <div
+                      className={cn(
+                        'rounded-lg border border-border-subtle p-4',
+                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                      )}
+                    >
                       <div className="flex items-start justify-between">
                         <div className="mr-3 flex-1">
                           <div className="font-aeonik text-sm font-medium text-content-primary">
@@ -2293,19 +2406,11 @@ ${encryptionKey.replace('key_', '')}
                             them.
                           </div>
                         </div>
-                        <label className="relative inline-flex cursor-pointer items-center">
-                          <input
-                            type="checkbox"
-                            aria-label="Redact sidebar chat titles"
-                            checked={pixelateSidebarChatTitles}
-                            onChange={(e) => {
-                              const newValue = e.target.checked
-                              setPixelateSidebarChatTitles(newValue)
-                            }}
-                            className="peer sr-only"
-                          />
-                          <div className="peer h-5 w-9 rounded-full border border-border-subtle bg-content-muted/40 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-content-muted/70 after:shadow-sm after:transition-all after:content-[''] peer-checked:bg-primary peer-checked:after:translate-x-full peer-checked:after:bg-primary-foreground peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-border-strong" />
-                        </label>
+                        <ToggleSwitch
+                          aria-label="Redact sidebar chat titles"
+                          checked={pixelateSidebarChatTitles}
+                          onChange={setPixelateSidebarChatTitles}
+                        />
                       </div>
                     </div>
                     <div
@@ -2324,19 +2429,11 @@ ${encryptionKey.replace('key_', '')}
                             {CONSTANTS.BASE_DOCUMENT_TITLE}&rdquo;.
                           </div>
                         </div>
-                        <label className="relative inline-flex cursor-pointer items-center">
-                          <input
-                            type="checkbox"
-                            aria-label="Show chat title in browser tab"
-                            checked={browserTabChatTitle}
-                            onChange={(e) => {
-                              const newValue = e.target.checked
-                              setBrowserTabChatTitle(newValue)
-                            }}
-                            className="peer sr-only"
-                          />
-                          <div className="peer h-5 w-9 rounded-full border border-border-subtle bg-content-muted/40 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-content-muted/70 after:shadow-sm after:transition-all after:content-[''] peer-checked:bg-primary peer-checked:after:translate-x-full peer-checked:after:bg-primary-foreground peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-border-strong" />
-                        </label>
+                        <ToggleSwitch
+                          aria-label="Show chat title in browser tab"
+                          checked={browserTabChatTitle}
+                          onChange={setBrowserTabChatTitle}
+                        />
                       </div>
                     </div>
                   </div>
@@ -2380,9 +2477,24 @@ ${encryptionKey.replace('key_', '')}
                               fontClass: 'font-lora',
                             },
                             {
+                              id: 'book',
+                              label: 'Book',
+                              fontClass: 'font-literata',
+                            },
+                            {
                               id: 'mono',
                               label: 'Mono',
                               fontClass: 'font-aeonik-fono',
+                            },
+                            {
+                              id: 'code',
+                              label: 'Code',
+                              fontClass: 'font-openmono',
+                            },
+                            {
+                              id: 'hyperlegible',
+                              label: 'High legibility',
+                              fontClass: 'font-atkinson-hyperlegible-next',
                             },
                             {
                               id: 'dyslexic',
@@ -2397,7 +2509,7 @@ ${encryptionKey.replace('key_', '')}
                             className={cn(
                               'flex flex-col items-center gap-1 rounded-lg border p-2 transition-all',
                               chatFont === font.id
-                                ? 'border-yellow-700 bg-primary/20 dark:border-primary'
+                                ? 'border-highlight bg-primary/20'
                                 : 'border-border-subtle hover:border-border-strong',
                             )}
                           >
@@ -2413,6 +2525,54 @@ ${encryptionKey.replace('key_', '')}
                               {font.label}
                             </span>
                           </button>
+                        ))}
+                      </div>
+                    </div>
+                    {/* Text size */}
+                    <div
+                      className={cn(
+                        'rounded-lg border border-border-subtle p-4',
+                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                      )}
+                    >
+                      <div className="mb-3">
+                        <div
+                          id={chatTextSizeLabelId}
+                          className="font-aeonik text-sm font-medium text-content-primary"
+                        >
+                          Text size
+                        </div>
+                        <div className="font-aeonik-fono text-xs text-content-muted">
+                          Choose the text size for chat messages on this device
+                        </div>
+                      </div>
+                      <div
+                        role="radiogroup"
+                        aria-labelledby={chatTextSizeLabelId}
+                        className="grid grid-cols-5 gap-2"
+                      >
+                        {CHAT_TEXT_SIZES.map((size) => (
+                          <label
+                            key={size.id}
+                            className={cn(
+                              'flex h-12 cursor-pointer items-center justify-center rounded-lg border text-content-primary transition-all has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+                              size.sampleClass,
+                              chatTextSize === size.id
+                                ? 'border-highlight bg-primary/20'
+                                : 'border-border-subtle hover:border-border-strong',
+                            )}
+                          >
+                            <input
+                              type="radio"
+                              name={chatTextSizeLabelId}
+                              value={size.id}
+                              aria-label={size.label}
+                              checked={chatTextSize === size.id}
+                              onChange={() => setChatTextSize(size.id)}
+                              className="sr-only"
+                            />
+                            <span aria-hidden="true">A</span>
+                          </label>
                         ))}
                       </div>
                     </div>
@@ -2445,7 +2605,7 @@ ${encryptionKey.replace('key_', '')}
                             className={cn(
                               'cursor-pointer rounded-lg border px-2 py-1.5 text-center text-xs text-content-primary transition-all has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
                               readAloudSpeed === speed
-                                ? 'border-yellow-700 bg-primary/20 dark:border-primary'
+                                ? 'border-highlight bg-primary/20'
                                 : 'border-border-subtle hover:border-border-strong',
                             )}
                           >
@@ -2517,21 +2677,48 @@ ${encryptionKey.replace('key_', '')}
                             button. On phones, Enter always inserts a new line.
                           </div>
                         </div>
-                        <label className="relative inline-flex cursor-pointer items-center">
-                          <input
-                            type="checkbox"
-                            aria-label="Press Enter for new line"
-                            checked={enterToNewlineEnabled}
-                            onChange={(e) => {
-                              const newValue = e.target.checked
-                              setEnterToNewlineEnabled(newValue)
-                            }}
-                            className="peer sr-only"
-                          />
-                          <div className="peer h-5 w-9 rounded-full border border-border-subtle bg-content-muted/40 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-content-muted/70 after:shadow-sm after:transition-all after:content-[''] peer-checked:bg-primary peer-checked:after:translate-x-full peer-checked:after:bg-primary-foreground peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-border-strong" />
-                        </label>
+                        <ToggleSwitch
+                          aria-label="Press Enter for new line"
+                          checked={enterToNewlineEnabled}
+                          onChange={setEnterToNewlineEnabled}
+                        />
                       </div>
                     </div>
+                    {/* Always notify */}
+                    {isSignedIn &&
+                      alwaysNotifyOffered &&
+                      pushNotificationsAvailable() && (
+                        <div
+                          className={cn(
+                            'rounded-lg border border-border-subtle p-4',
+                            isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                          )}
+                        >
+                          <div className="flex items-start justify-between">
+                            <div className="mr-3 flex-1">
+                              <div className="font-aeonik text-sm font-medium text-content-primary">
+                                Always notify me
+                              </div>
+                              <div className="font-aeonik-fono text-xs text-content-muted">
+                                Get a notification when a reply takes a while,
+                                without being asked each time, on each of your
+                                devices that allows notifications.
+                              </div>
+                              {alwaysNotify && pushPermissionDenied() && (
+                                <div className="mt-1 font-aeonik-fono text-xs text-highlight">
+                                  This browser blocks notifications from
+                                  Tinfoil.
+                                </div>
+                              )}
+                            </div>
+                            <ToggleSwitch
+                              aria-label="Always notify me"
+                              checked={alwaysNotify}
+                              onChange={handleAlwaysNotifyChange}
+                            />
+                          </div>
+                        </div>
+                      )}
                   </div>
 
                   {/* Advanced Settings */}
@@ -2556,19 +2743,11 @@ ${encryptionKey.replace('key_', '')}
                               the web.
                             </div>
                           </div>
-                          <label className="relative inline-flex cursor-pointer items-center">
-                            <input
-                              type="checkbox"
-                              aria-label="Web Search"
-                              checked={webSearchAvailable}
-                              onChange={(e) => {
-                                const newValue = e.target.checked
-                                setWebSearchAvailable(newValue)
-                              }}
-                              className="peer sr-only"
-                            />
-                            <div className="peer h-5 w-9 rounded-full border border-border-subtle bg-content-muted/40 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-content-muted/70 after:shadow-sm after:transition-all after:content-[''] peer-checked:bg-primary peer-checked:after:translate-x-full peer-checked:after:bg-primary-foreground peer-focus:outline-none" />
-                          </label>
+                          <ToggleSwitch
+                            aria-label="Web Search"
+                            checked={webSearchAvailable}
+                            onChange={setWebSearchAvailable}
+                          />
                         </div>
 
                         {/* Web Search PII Detection - only meaningful while web search is on */}
@@ -2583,18 +2762,11 @@ ${encryptionKey.replace('key_', '')}
                                 information.
                               </div>
                             </div>
-                            <label className="relative inline-flex cursor-pointer items-center">
-                              <input
-                                type="checkbox"
-                                checked={piiCheckEnabled}
-                                onChange={(e) => {
-                                  const newValue = e.target.checked
-                                  setPiiCheckEnabled(newValue)
-                                }}
-                                className="peer sr-only"
-                              />
-                              <div className="peer h-5 w-9 rounded-full border border-border-subtle bg-content-muted/40 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-content-muted/70 after:shadow-sm after:transition-all after:content-[''] peer-checked:bg-primary peer-checked:after:translate-x-full peer-checked:after:bg-primary-foreground peer-focus:outline-none" />
-                            </label>
+                            <ToggleSwitch
+                              aria-label="Automatic PII Blocking"
+                              checked={piiCheckEnabled}
+                              onChange={setPiiCheckEnabled}
+                            />
                           </div>
                         )}
                       </div>
@@ -2617,18 +2789,11 @@ ${encryptionKey.replace('key_', '')}
                               to the model.
                             </div>
                           </div>
-                          <label className="relative inline-flex cursor-pointer items-center">
-                            <input
-                              type="checkbox"
-                              checked={genUIEnabled}
-                              onChange={(e) => {
-                                const newValue = e.target.checked
-                                setGenUIEnabled(newValue)
-                              }}
-                              className="peer sr-only"
-                            />
-                            <div className="peer h-5 w-9 rounded-full border border-border-subtle bg-content-muted/40 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-content-muted/70 after:shadow-sm after:transition-all after:content-[''] peer-checked:bg-primary peer-checked:after:translate-x-full peer-checked:after:bg-primary-foreground peer-focus:outline-none" />
-                          </label>
+                          <ToggleSwitch
+                            aria-label="Generative UI"
+                            checked={genUIEnabled}
+                            onChange={setGenUIEnabled}
+                          />
                         </div>
                       </div>
                     </div>
@@ -2656,18 +2821,11 @@ ${encryptionKey.replace('key_', '')}
                           off, none of these are sent to the model.
                         </div>
                       </div>
-                      <label className="relative inline-flex cursor-pointer items-center">
-                        <input
-                          type="checkbox"
-                          aria-label="Personalize responses"
-                          checked={isUsingPersonalization}
-                          onChange={(e) =>
-                            handleTogglePersonalization(e.target.checked)
-                          }
-                          className="peer sr-only"
-                        />
-                        <div className="peer h-5 w-9 rounded-full border border-border-subtle bg-content-muted/40 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-content-muted/70 after:shadow-sm after:transition-all after:content-[''] peer-checked:bg-primary peer-checked:after:translate-x-full peer-checked:after:bg-primary-foreground peer-focus:outline-none" />
-                      </label>
+                      <ToggleSwitch
+                        aria-label="Personalize responses"
+                        checked={isUsingPersonalization}
+                        onChange={handleTogglePersonalization}
+                      />
                     </div>
                   </div>
 
@@ -2930,7 +3088,7 @@ ${encryptionKey.replace('key_', '')}
 
                   <div className="space-y-3">
                     <h3 className="font-aeonik text-sm font-medium text-content-secondary">
-                      Prompt Library
+                      {CONSTANTS.PROMPT_LIBRARY_LABEL}
                     </h3>
                     <button
                       type="button"
@@ -3056,18 +3214,13 @@ ${encryptionKey.replace('key_', '')}
                             />
                           )}
                         </div>
-                        <label className="relative inline-flex cursor-pointer items-center">
-                          <input
-                            type="checkbox"
-                            aria-label="Encrypted Cloud Sync"
-                            checked={cloudSyncEnabled}
-                            onChange={(e) =>
-                              void handleCloudSyncToggle(e.target.checked)
-                            }
-                            className="peer sr-only"
-                          />
-                          <div className="peer h-5 w-9 rounded-full border border-border-subtle bg-content-muted/40 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-content-muted/70 after:shadow-sm after:transition-all after:content-[''] peer-checked:bg-primary peer-checked:after:translate-x-full peer-checked:after:bg-primary-foreground peer-focus:outline-none" />
-                        </label>
+                        <ToggleSwitch
+                          aria-label="Encrypted Cloud Sync"
+                          checked={cloudSyncEnabled}
+                          onChange={(checked) =>
+                            void handleCloudSyncToggle(checked)
+                          }
+                        />
                       </div>
                     </div>
                     {keyLocked && (
@@ -3557,22 +3710,15 @@ ${encryptionKey.replace('key_', '')}
                                 device and are never synced to the cloud.
                               </div>
                             </div>
-                            <label className="relative inline-flex cursor-pointer items-center">
-                              <input
-                                type="checkbox"
-                                aria-label="Enable local chats"
-                                checked={localChatsEnabled}
-                                onChange={(e) =>
-                                  setLocalOnlyModeEnabled(e.target.checked)
-                                }
-                                className="peer sr-only"
-                              />
-                              <div className="peer h-5 w-9 rounded-full border border-border-subtle bg-content-muted/40 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-content-muted/70 after:shadow-sm after:transition-all after:content-[''] peer-checked:bg-primary peer-checked:after:translate-x-full peer-checked:after:bg-primary-foreground peer-focus:outline-none" />
-                            </label>
+                            <ToggleSwitch
+                              aria-label="Enable local chats"
+                              checked={localChatsEnabled}
+                              onChange={setLocalOnlyModeEnabled}
+                            />
                           </div>
                           {localChatsEnabled && (
-                            <div className="rounded-md border border-orange-500/30 bg-orange-500/10 px-3 py-2">
-                              <p className="text-xs font-medium text-orange-500">
+                            <div className="rounded-md border border-highlight/30 bg-primary/10 px-3 py-2">
+                              <p className="text-xs font-medium text-highlight">
                                 Local chats will be permanently erased when you
                                 sign out. Treat local chats as temporary.
                               </p>
@@ -3607,109 +3753,40 @@ ${encryptionKey.replace('key_', '')}
                                 Delete all saved chats
                               </div>
                               <div className="font-aeonik-fono text-xs text-content-muted">
-                                {!isSignedIn
-                                  ? 'Permanently delete every chat from this browser. This cannot be undone.'
-                                  : cloudSyncEnabled
-                                    ? 'Permanently delete every chat from this device and your encrypted cloud backup. This cannot be undone.'
-                                    : 'Permanently delete every chat from this device. This cannot be undone.'}
+                                {deleteAllChatsDescription}
                               </div>
                             </div>
-                            {!showDeleteAllChatsConfirm && (
-                              <button
-                                onClick={() =>
-                                  setShowDeleteAllChatsConfirm(true)
-                                }
-                                className={cn(
-                                  'flex w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border px-3 py-2 text-sm font-medium transition-colors sm:w-52',
-                                  isDarkMode
-                                    ? 'border-red-500/40 bg-red-950/30 text-red-400 hover:bg-red-950/50'
-                                    : 'border-red-300 bg-white text-red-600 hover:bg-red-100',
-                                )}
-                              >
-                                <TfTrash
-                                  className="h-4 w-4 shrink-0"
+                            <ConfirmedDeleteButton
+                              label="Delete all saved chats"
+                              pendingLabel="Deleting…"
+                              title="Delete all saved chats?"
+                              message={deleteAllChatsDescription}
+                              isPending={isDeletingAllChats}
+                              isDarkMode={isDarkMode}
+                              onConfirm={() => void handleDeleteAllChats()}
+                            />
+                          </div>
+                          {canKeepFavorites && (
+                            <label className="flex w-fit cursor-pointer items-center gap-2">
+                              <span className="relative flex items-center">
+                                <input
+                                  type="checkbox"
+                                  checked={keepFavoritesOnDelete}
+                                  disabled={isDeletingAllChats}
+                                  onChange={(e) =>
+                                    setKeepFavoritesOnDelete(e.target.checked)
+                                  }
+                                  className="peer h-4 w-4 cursor-pointer appearance-none rounded border border-border-subtle bg-surface-chat transition-all checked:border-primary checked:bg-primary disabled:cursor-not-allowed disabled:opacity-60"
+                                />
+                                <TfBoxCheckmark
+                                  className="pointer-events-none absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 text-primary-foreground opacity-0 peer-checked:opacity-100"
                                   aria-hidden="true"
                                 />
-                                Delete all saved chats
-                              </button>
-                            )}
-                          </div>
-                          {showDeleteAllChatsConfirm && (
-                            <div className="space-y-2">
-                              <label className="block">
-                                <span className="font-aeonik-fono text-xs text-content-muted">
-                                  Type{' '}
-                                  <code className="font-mono text-content-primary">
-                                    {DELETE_ALL_CHATS_CONFIRM_PHRASE}
-                                  </code>{' '}
-                                  to confirm.
-                                </span>
-                                <input
-                                  type="text"
-                                  autoComplete="off"
-                                  autoCorrect="off"
-                                  autoCapitalize="off"
-                                  spellCheck={false}
-                                  value={deleteAllChatsConfirmText}
-                                  onChange={(e) =>
-                                    setDeleteAllChatsConfirmText(e.target.value)
-                                  }
-                                  disabled={isDeletingAllChats}
-                                  placeholder={DELETE_ALL_CHATS_CONFIRM_PHRASE}
-                                  className={cn(
-                                    'mt-1 w-full rounded-md border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500 disabled:opacity-60',
-                                    isDarkMode
-                                      ? 'border-border-strong bg-surface-chat text-content-secondary placeholder:text-content-muted'
-                                      : 'border-border-subtle bg-white text-content-primary placeholder:text-content-muted',
-                                  )}
-                                />
-                              </label>
-                              <div className="flex flex-col gap-2 sm:flex-row">
-                                <button
-                                  onClick={handleDeleteAllChats}
-                                  disabled={
-                                    isDeletingAllChats ||
-                                    deleteAllChatsConfirmText
-                                      .trim()
-                                      .toLowerCase() !==
-                                      DELETE_ALL_CHATS_CONFIRM_PHRASE
-                                  }
-                                  className={cn(
-                                    'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors',
-                                    isDarkMode
-                                      ? 'bg-red-600 text-white hover:bg-red-500 disabled:bg-red-900 disabled:text-red-300'
-                                      : 'bg-red-600 text-white hover:bg-red-700 disabled:bg-red-300 disabled:text-white/70',
-                                  )}
-                                >
-                                  {isDeletingAllChats && (
-                                    <PiSpinner
-                                      className="h-4 w-4 animate-spin"
-                                      aria-hidden="true"
-                                    />
-                                  )}
-                                  <span>
-                                    {isDeletingAllChats
-                                      ? 'Requesting…'
-                                      : 'Yes, delete all my chats'}
-                                  </span>
-                                </button>
-                                <button
-                                  onClick={() => {
-                                    setShowDeleteAllChatsConfirm(false)
-                                    setDeleteAllChatsConfirmText('')
-                                  }}
-                                  disabled={isDeletingAllChats}
-                                  className={cn(
-                                    'flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors',
-                                    isDarkMode
-                                      ? 'border-border-strong bg-surface-chat text-content-secondary hover:bg-surface-chat/80'
-                                      : 'border-border-subtle bg-white text-content-primary hover:bg-surface-chat',
-                                  )}
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            </div>
+                              </span>
+                              <span className="font-aeonik-fono text-xs text-content-secondary">
+                                Keep favorites
+                              </span>
+                            </label>
                           )}
                         </div>
                       </div>
@@ -3722,119 +3799,24 @@ ${encryptionKey.replace('key_', '')}
                             isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
                           )}
                         >
-                          <div className="space-y-3">
-                            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-                              <div>
-                                <div className="font-aeonik text-sm font-medium text-content-primary">
-                                  Delete all projects
-                                </div>
-                                <div className="font-aeonik-fono text-xs text-content-muted">
-                                  Permanently delete every project and its
-                                  documents. Chats inside projects will be
-                                  detached but kept. This cannot be undone.
-                                </div>
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+                            <div>
+                              <div className="font-aeonik text-sm font-medium text-content-primary">
+                                Delete all projects
                               </div>
-                              {!showDeleteAllProjectsConfirm && (
-                                <button
-                                  onClick={() =>
-                                    setShowDeleteAllProjectsConfirm(true)
-                                  }
-                                  className={cn(
-                                    'flex w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border px-3 py-2 text-sm font-medium transition-colors sm:w-52',
-                                    isDarkMode
-                                      ? 'border-red-500/40 bg-red-950/30 text-red-400 hover:bg-red-950/50'
-                                      : 'border-red-300 bg-white text-red-600 hover:bg-red-100',
-                                  )}
-                                >
-                                  <TfTrash
-                                    className="h-4 w-4 shrink-0"
-                                    aria-hidden="true"
-                                  />
-                                  Delete all projects
-                                </button>
-                              )}
+                              <div className="font-aeonik-fono text-xs text-content-muted">
+                                {DELETE_ALL_PROJECTS_DESCRIPTION}
+                              </div>
                             </div>
-                            {showDeleteAllProjectsConfirm && (
-                              <div className="space-y-2">
-                                <label className="block">
-                                  <span className="font-aeonik-fono text-xs text-content-muted">
-                                    Type{' '}
-                                    <code className="font-mono text-content-primary">
-                                      {DELETE_ALL_PROJECTS_CONFIRM_PHRASE}
-                                    </code>{' '}
-                                    to confirm.
-                                  </span>
-                                  <input
-                                    type="text"
-                                    autoComplete="off"
-                                    autoCorrect="off"
-                                    autoCapitalize="off"
-                                    spellCheck={false}
-                                    value={deleteAllProjectsConfirmText}
-                                    onChange={(e) =>
-                                      setDeleteAllProjectsConfirmText(
-                                        e.target.value,
-                                      )
-                                    }
-                                    disabled={isDeletingAllProjects}
-                                    placeholder={
-                                      DELETE_ALL_PROJECTS_CONFIRM_PHRASE
-                                    }
-                                    className={cn(
-                                      'mt-1 w-full rounded-md border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500 disabled:opacity-60',
-                                      isDarkMode
-                                        ? 'border-border-strong bg-surface-chat text-content-secondary placeholder:text-content-muted'
-                                        : 'border-border-subtle bg-white text-content-primary placeholder:text-content-muted',
-                                    )}
-                                  />
-                                </label>
-                                <div className="flex flex-col gap-2 sm:flex-row">
-                                  <button
-                                    onClick={handleDeleteAllProjects}
-                                    disabled={
-                                      isDeletingAllProjects ||
-                                      deleteAllProjectsConfirmText
-                                        .trim()
-                                        .toLowerCase() !==
-                                        DELETE_ALL_PROJECTS_CONFIRM_PHRASE
-                                    }
-                                    className={cn(
-                                      'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors',
-                                      isDarkMode
-                                        ? 'bg-red-600 text-white hover:bg-red-500 disabled:bg-red-900 disabled:text-red-300'
-                                        : 'bg-red-600 text-white hover:bg-red-700 disabled:bg-red-300 disabled:text-white/70',
-                                    )}
-                                  >
-                                    {isDeletingAllProjects && (
-                                      <PiSpinner
-                                        className="h-4 w-4 animate-spin"
-                                        aria-hidden="true"
-                                      />
-                                    )}
-                                    <span>
-                                      {isDeletingAllProjects
-                                        ? 'Requesting…'
-                                        : 'Yes, delete all my projects'}
-                                    </span>
-                                  </button>
-                                  <button
-                                    onClick={() => {
-                                      setShowDeleteAllProjectsConfirm(false)
-                                      setDeleteAllProjectsConfirmText('')
-                                    }}
-                                    disabled={isDeletingAllProjects}
-                                    className={cn(
-                                      'flex-1 rounded-md border px-3 py-2 text-sm font-medium transition-colors',
-                                      isDarkMode
-                                        ? 'border-border-strong bg-surface-chat text-content-secondary hover:bg-surface-chat/80'
-                                        : 'border-border-subtle bg-white text-content-primary hover:bg-surface-chat',
-                                    )}
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
-                              </div>
-                            )}
+                            <ConfirmedDeleteButton
+                              label="Delete all projects"
+                              pendingLabel="Deleting…"
+                              title="Delete all projects?"
+                              message={DELETE_ALL_PROJECTS_DESCRIPTION}
+                              isPending={isDeletingAllProjects}
+                              isDarkMode={isDarkMode}
+                              onConfirm={() => void handleDeleteAllProjects()}
+                            />
                           </div>
                         </div>
                       )}
@@ -3845,258 +3827,100 @@ ${encryptionKey.replace('key_', '')}
                     <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                       Import
                     </h3>
-                    {!isSignedIn && (
+                    {!importsOffered && (
                       <div className="font-aeonik-fono text-xs text-content-muted">
-                        You are signed out, so imported chats stay in this
-                        browser tab and are gone when you close it. Sign in to
-                        keep them.
+                        Importing chats from ChatGPT, Claude or Tinfoil requires
+                        Premium.
                       </div>
                     )}
-                    {/* ChatGPT Import */}
-                    <div
-                      className={cn(
-                        'rounded-lg border border-border-subtle',
-                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-                      )}
-                    >
-                      <ImportAccordionHeader
-                        title="Import from ChatGPT"
-                        panelId={`${importSectionId}-chatgpt`}
-                        expanded={openImportSection === 'chatgpt'}
-                        onToggle={() => toggleImportSection('chatgpt')}
-                      />
-                      {openImportSection === 'chatgpt' && (
+                    {importsOffered && (
+                      <>
+                        {/* ChatGPT Import */}
                         <div
-                          id={`${importSectionId}-chatgpt`}
-                          className="space-y-3 border-t border-border-subtle p-4"
-                        >
-                          <ImportStep step={1}>
-                            Open{' '}
-                            <a
-                              href="https://chatgpt.com/#settings/DataControls"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={cn(
-                                'hover:underline',
-                                isDarkMode
-                                  ? 'text-brand-accent-light'
-                                  : 'text-[#004444]',
-                              )}
-                            >
-                              ChatGPT Settings &gt; Data Controls
-                            </a>
-                          </ImportStep>
-                          <ImportStep step={2}>
-                            Click on &quot;Export data&quot; and confirm the
-                            export.
-                          </ImportStep>
-                          <ImportStep step={3}>
-                            {importsOnDevice
-                              ? 'Download and unzip the file you receive by email.'
-                              : 'Download the ZIP file you receive by email.'}
-                          </ImportStep>
-                          <ImportStep step={4}>
-                            {importsOnDevice ? (
-                              <>
-                                Select the{' '}
-                                <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
-                                  conversations*.json
-                                </code>{' '}
-                                files from the unzipped folder. Large exports
-                                are split into several files; select them all.
-                              </>
-                            ) : (
-                              <>
-                                Select the ZIP export to include attachments, or
-                                the{' '}
-                                <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
-                                  conversations*.json
-                                </code>{' '}
-                                files for chat text only. Large exports are
-                                split into several files; select them all.
-                              </>
-                            )}
-                          </ImportStep>
-                          <input
-                            ref={chatGptFileInputRef}
-                            type="file"
-                            accept={importsOnDevice ? '.json' : '.json,.zip'}
-                            onChange={(e) => stageImportFiles('chatgpt', e)}
-                            className="hidden"
-                            disabled={isImporting}
-                            multiple
-                          />
-                          {renderImportStatus('chatgpt') ??
-                            renderStagedImport('chatgpt') ?? (
-                              <button
-                                onClick={() =>
-                                  chatGptFileInputRef.current?.click()
-                                }
-                                disabled={isImporting}
-                                className={cn(
-                                  'mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
-                                  isImporting
-                                    ? 'cursor-not-allowed opacity-50'
-                                    : 'hover:bg-surface-chat',
-                                  isDarkMode
-                                    ? 'bg-surface-chat text-content-primary'
-                                    : 'bg-surface-sidebar text-content-primary',
-                                )}
-                              >
-                                <ArrowUpTrayIcon
-                                  className="h-4 w-4"
-                                  aria-hidden="true"
-                                />
-                                Select File
-                              </button>
-                            )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Claude Import */}
-                    <div
-                      className={cn(
-                        'rounded-lg border border-border-subtle',
-                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-                      )}
-                    >
-                      <ImportAccordionHeader
-                        title="Import from Claude"
-                        panelId={`${importSectionId}-claude`}
-                        expanded={openImportSection === 'claude'}
-                        onToggle={() => toggleImportSection('claude')}
-                      />
-                      {openImportSection === 'claude' && (
-                        <div
-                          id={`${importSectionId}-claude`}
-                          className="space-y-3 border-t border-border-subtle p-4"
-                        >
-                          <ImportStep step={1}>
-                            Open{' '}
-                            <a
-                              href="https://claude.ai/settings/data-privacy-controls"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={cn(
-                                'hover:underline',
-                                isDarkMode
-                                  ? 'text-brand-accent-light'
-                                  : 'text-[#004444]',
-                              )}
-                            >
-                              Claude Settings &gt; Privacy
-                            </a>
-                          </ImportStep>
-                          <ImportStep step={2}>
-                            Click on &quot;Export data&quot; and confirm the
-                            export.
-                          </ImportStep>
-                          <ImportStep step={3}>
-                            {isPremium && !importsOnDevice
-                              ? 'Download the ZIP file you receive by email.'
-                              : 'Download and unzip the file you receive by email.'}
-                          </ImportStep>
-                          <ImportStep step={4}>
-                            {isPremium && !importsOnDevice ? (
-                              <>
-                                Select the ZIP export with the Conversations
-                                button to include attachments. For projects,
-                                select every file in the unzipped{' '}
-                                <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
-                                  projects
-                                </code>{' '}
-                                folder. Claude exports do not record which
-                                project a chat belonged to, so project chats
-                                import as regular chats.
-                              </>
-                            ) : isPremium ? (
-                              <>
-                                Select the{' '}
-                                <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
-                                  conversations*.json
-                                </code>{' '}
-                                files from the unzipped folder, or every file in
-                                its{' '}
-                                <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
-                                  projects
-                                </code>{' '}
-                                folder. Large exports are split into several
-                                files; select them all. Claude exports do not
-                                record which project a chat belonged to, so
-                                project chats import as regular chats.
-                              </>
-                            ) : (
-                              <>
-                                Select the{' '}
-                                <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
-                                  conversations*.json
-                                </code>{' '}
-                                files from the unzipped folder. Large exports
-                                are split into several files; select them all.
-                              </>
-                            )}
-                          </ImportStep>
-                          <input
-                            ref={claudeConversationsFileInputRef}
-                            type="file"
-                            accept={
-                              isPremium && !importsOnDevice
-                                ? '.json,.zip'
-                                : '.json'
-                            }
-                            onChange={(e) =>
-                              stageImportFiles('claude-conversations', e)
-                            }
-                            className="hidden"
-                            disabled={isImporting}
-                            multiple
-                          />
-                          {isSignedIn && isPremium && (
-                            <input
-                              ref={claudeProjectsFileInputRef}
-                              type="file"
-                              accept=".json"
-                              onChange={(e) =>
-                                stageImportFiles('claude-projects', e)
-                              }
-                              className="hidden"
-                              disabled={isImporting}
-                              multiple
-                            />
+                          className={cn(
+                            'rounded-lg border border-border-subtle',
+                            isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
                           )}
-                          {renderImportStatus('claude') ??
-                            renderStagedImport('claude') ?? (
-                              <div className="mt-2 flex gap-2">
-                                <button
-                                  onClick={() =>
-                                    claudeConversationsFileInputRef.current?.click()
-                                  }
-                                  disabled={isImporting}
+                        >
+                          <ImportAccordionHeader
+                            title="Import from ChatGPT"
+                            panelId={`${importSectionId}-chatgpt`}
+                            expanded={openImportSection === 'chatgpt'}
+                            onToggle={() => toggleImportSection('chatgpt')}
+                          />
+                          {openImportSection === 'chatgpt' && (
+                            <div
+                              id={`${importSectionId}-chatgpt`}
+                              className="space-y-3 border-t border-border-subtle p-4"
+                            >
+                              <ImportStep step={1}>
+                                Open{' '}
+                                <a
+                                  href="https://chatgpt.com/#settings/DataControls"
+                                  target="_blank"
+                                  rel="noopener noreferrer"
                                   className={cn(
-                                    'flex flex-1 items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
-                                    isImporting
-                                      ? 'cursor-not-allowed opacity-50'
-                                      : 'hover:bg-surface-chat',
+                                    'hover:underline',
                                     isDarkMode
-                                      ? 'bg-surface-chat text-content-primary'
-                                      : 'bg-surface-sidebar text-content-primary',
+                                      ? 'text-brand-accent-light'
+                                      : 'text-[#004444]',
                                   )}
                                 >
-                                  <ArrowUpTrayIcon
-                                    className="h-4 w-4"
-                                    aria-hidden="true"
-                                  />
-                                  Conversations
-                                </button>
-                                {isSignedIn && isPremium && (
+                                  ChatGPT Settings &gt; Data Controls
+                                </a>
+                              </ImportStep>
+                              <ImportStep step={2}>
+                                Click on &quot;Export data&quot; and confirm the
+                                export.
+                              </ImportStep>
+                              <ImportStep step={3}>
+                                {importsOnDevice
+                                  ? 'Download and unzip the file you receive by email.'
+                                  : 'Download the ZIP file you receive by email.'}
+                              </ImportStep>
+                              <ImportStep step={4}>
+                                {importsOnDevice ? (
+                                  <>
+                                    Select the{' '}
+                                    <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
+                                      conversations*.json
+                                    </code>{' '}
+                                    files from the unzipped folder. Large
+                                    exports are split into several files; select
+                                    them all.
+                                  </>
+                                ) : (
+                                  <>
+                                    Select the ZIP export to include
+                                    attachments, or the{' '}
+                                    <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
+                                      conversations*.json
+                                    </code>{' '}
+                                    files for chat text only. Large exports are
+                                    split into several files; select them all.
+                                  </>
+                                )}
+                              </ImportStep>
+                              <input
+                                ref={chatGptFileInputRef}
+                                type="file"
+                                accept={
+                                  importsOnDevice ? '.json' : '.json,.zip'
+                                }
+                                onChange={(e) => stageImportFiles('chatgpt', e)}
+                                className="hidden"
+                                disabled={isImporting}
+                                multiple
+                              />
+                              {renderImportStatus('chatgpt') ??
+                                renderStagedImport('chatgpt') ?? (
                                   <button
                                     onClick={() =>
-                                      claudeProjectsFileInputRef.current?.click()
+                                      chatGptFileInputRef.current?.click()
                                     }
                                     disabled={isImporting}
                                     className={cn(
-                                      'flex flex-1 items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
+                                      'mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
                                       isImporting
                                         ? 'cursor-not-allowed opacity-50'
                                         : 'hover:bg-surface-chat',
@@ -4109,76 +3933,223 @@ ${encryptionKey.replace('key_', '')}
                                       className="h-4 w-4"
                                       aria-hidden="true"
                                     />
-                                    Projects
+                                    Select File
                                   </button>
                                 )}
-                              </div>
-                            )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Tinfoil Import */}
-                    <div
-                      className={cn(
-                        'rounded-lg border border-border-subtle',
-                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-                      )}
-                    >
-                      <ImportAccordionHeader
-                        title="Import from Tinfoil"
-                        panelId={`${importSectionId}-tinfoil`}
-                        expanded={openImportSection === 'tinfoil'}
-                        onToggle={() => toggleImportSection('tinfoil')}
-                      />
-                      {openImportSection === 'tinfoil' && (
-                        <div
-                          id={`${importSectionId}-tinfoil`}
-                          className="space-y-3 border-t border-border-subtle p-4"
-                        >
-                          <div className="font-aeonik-fono text-xs text-content-muted">
-                            {!isSignedIn
-                              ? 'Re-import a Tinfoil conversations export into this browser tab.'
-                              : importsOnDevice
-                                ? 'Re-import a Tinfoil conversations export. When cloud sync is off, chats and attachments stay in this browser.'
-                                : 'Re-import a Tinfoil conversations export or backup archive into your encrypted account.'}
-                          </div>
-                          <input
-                            ref={tinfoilFileInputRef}
-                            type="file"
-                            accept=".json,.zip"
-                            onChange={(event) =>
-                              void handleImportTinfoil(event)
-                            }
-                            className="hidden"
-                            disabled={isImporting}
-                          />
-                          {renderImportStatus('tinfoil') ?? (
-                            <button
-                              onClick={() =>
-                                tinfoilFileInputRef.current?.click()
-                              }
-                              disabled={isImporting}
-                              className={cn(
-                                'flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
-                                isImporting
-                                  ? 'cursor-not-allowed opacity-50'
-                                  : 'hover:bg-surface-chat',
-                                isDarkMode
-                                  ? 'bg-surface-chat text-content-primary'
-                                  : 'bg-surface-sidebar text-content-primary',
-                              )}
-                            >
-                              <ArrowUpTrayIcon
-                                className="h-4 w-4"
-                                aria-hidden="true"
-                              />
-                              Select Tinfoil Export
-                            </button>
+                            </div>
                           )}
                         </div>
-                      )}
-                    </div>
+
+                        {/* Claude Import */}
+                        <div
+                          className={cn(
+                            'rounded-lg border border-border-subtle',
+                            isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                          )}
+                        >
+                          <ImportAccordionHeader
+                            title="Import from Claude"
+                            panelId={`${importSectionId}-claude`}
+                            expanded={openImportSection === 'claude'}
+                            onToggle={() => toggleImportSection('claude')}
+                          />
+                          {openImportSection === 'claude' && (
+                            <div
+                              id={`${importSectionId}-claude`}
+                              className="space-y-3 border-t border-border-subtle p-4"
+                            >
+                              <ImportStep step={1}>
+                                Open{' '}
+                                <a
+                                  href="https://claude.ai/settings/data-privacy-controls"
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className={cn(
+                                    'hover:underline',
+                                    isDarkMode
+                                      ? 'text-brand-accent-light'
+                                      : 'text-[#004444]',
+                                  )}
+                                >
+                                  Claude Settings &gt; Privacy
+                                </a>
+                              </ImportStep>
+                              <ImportStep step={2}>
+                                Click on &quot;Export data&quot; and confirm the
+                                export.
+                              </ImportStep>
+                              <ImportStep step={3}>
+                                {!importsOnDevice
+                                  ? 'Download the ZIP file you receive by email.'
+                                  : 'Download and unzip the file you receive by email.'}
+                              </ImportStep>
+                              <ImportStep step={4}>
+                                {!importsOnDevice ? (
+                                  <>
+                                    Select the ZIP export with the Conversations
+                                    button to include attachments. For projects,
+                                    select every file in the unzipped{' '}
+                                    <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
+                                      projects
+                                    </code>{' '}
+                                    folder. Claude exports do not record which
+                                    project a chat belonged to, so project chats
+                                    import as regular chats.
+                                  </>
+                                ) : (
+                                  <>
+                                    Select the{' '}
+                                    <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
+                                      conversations*.json
+                                    </code>{' '}
+                                    files from the unzipped folder, or every
+                                    file in its{' '}
+                                    <code className="rounded bg-surface-chat px-1.5 py-0.5 font-mono text-xs">
+                                      projects
+                                    </code>{' '}
+                                    folder. Large exports are split into several
+                                    files; select them all. Claude exports do
+                                    not record which project a chat belonged to,
+                                    so project chats import as regular chats.
+                                  </>
+                                )}
+                              </ImportStep>
+                              <input
+                                ref={claudeConversationsFileInputRef}
+                                type="file"
+                                accept={
+                                  importsOnDevice ? '.json' : '.json,.zip'
+                                }
+                                onChange={(e) =>
+                                  stageImportFiles('claude-conversations', e)
+                                }
+                                className="hidden"
+                                disabled={isImporting}
+                                multiple
+                              />
+                              <input
+                                ref={claudeProjectsFileInputRef}
+                                type="file"
+                                accept=".json"
+                                onChange={(e) =>
+                                  stageImportFiles('claude-projects', e)
+                                }
+                                className="hidden"
+                                disabled={isImporting}
+                                multiple
+                              />
+                              {renderImportStatus('claude') ??
+                                renderStagedImport('claude') ?? (
+                                  <div className="mt-2 flex gap-2">
+                                    <button
+                                      onClick={() =>
+                                        claudeConversationsFileInputRef.current?.click()
+                                      }
+                                      disabled={isImporting}
+                                      className={cn(
+                                        'flex flex-1 items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
+                                        isImporting
+                                          ? 'cursor-not-allowed opacity-50'
+                                          : 'hover:bg-surface-chat',
+                                        isDarkMode
+                                          ? 'bg-surface-chat text-content-primary'
+                                          : 'bg-surface-sidebar text-content-primary',
+                                      )}
+                                    >
+                                      <ArrowUpTrayIcon
+                                        className="h-4 w-4"
+                                        aria-hidden="true"
+                                      />
+                                      Conversations
+                                    </button>
+                                    <button
+                                      onClick={() =>
+                                        claudeProjectsFileInputRef.current?.click()
+                                      }
+                                      disabled={isImporting}
+                                      className={cn(
+                                        'flex flex-1 items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
+                                        isImporting
+                                          ? 'cursor-not-allowed opacity-50'
+                                          : 'hover:bg-surface-chat',
+                                        isDarkMode
+                                          ? 'bg-surface-chat text-content-primary'
+                                          : 'bg-surface-sidebar text-content-primary',
+                                      )}
+                                    >
+                                      <ArrowUpTrayIcon
+                                        className="h-4 w-4"
+                                        aria-hidden="true"
+                                      />
+                                      Projects
+                                    </button>
+                                  </div>
+                                )}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Tinfoil Import */}
+                        <div
+                          className={cn(
+                            'rounded-lg border border-border-subtle',
+                            isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                          )}
+                        >
+                          <ImportAccordionHeader
+                            title="Import from Tinfoil"
+                            panelId={`${importSectionId}-tinfoil`}
+                            expanded={openImportSection === 'tinfoil'}
+                            onToggle={() => toggleImportSection('tinfoil')}
+                          />
+                          {openImportSection === 'tinfoil' && (
+                            <div
+                              id={`${importSectionId}-tinfoil`}
+                              className="space-y-3 border-t border-border-subtle p-4"
+                            >
+                              <div className="font-aeonik-fono text-xs text-content-muted">
+                                {importsOnDevice
+                                  ? 'Re-import a Tinfoil conversations export. When cloud sync is off, chats and attachments stay in this browser.'
+                                  : 'Re-import a Tinfoil conversations export or backup archive into your encrypted account.'}
+                              </div>
+                              <input
+                                ref={tinfoilFileInputRef}
+                                type="file"
+                                accept=".json,.zip"
+                                onChange={(event) =>
+                                  void handleImportTinfoil(event)
+                                }
+                                className="hidden"
+                                disabled={isImporting}
+                              />
+                              {renderImportStatus('tinfoil') ?? (
+                                <button
+                                  onClick={() =>
+                                    tinfoilFileInputRef.current?.click()
+                                  }
+                                  disabled={isImporting}
+                                  className={cn(
+                                    'flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
+                                    isImporting
+                                      ? 'cursor-not-allowed opacity-50'
+                                      : 'hover:bg-surface-chat',
+                                    isDarkMode
+                                      ? 'bg-surface-chat text-content-primary'
+                                      : 'bg-surface-sidebar text-content-primary',
+                                  )}
+                                >
+                                  <ArrowUpTrayIcon
+                                    className="h-4 w-4"
+                                    aria-hidden="true"
+                                  />
+                                  Select Tinfoil Export
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   {/* Export Chats */}
@@ -4384,9 +4355,11 @@ ${encryptionKey.replace('key_', '')}
                                 {isPremium ? 'Premium' : 'Free Tier'}
                               </div>
                               <div className="mt-1 font-aeonik-fono text-xs text-content-muted">
-                                {isPremium
-                                  ? 'You have access to all premium features'
-                                  : 'Upgrade to unlock premium features'}
+                                {workspace
+                                  ? `Plan provided by ${workspace.name}. Seats are managed by its admins.`
+                                  : isPremium
+                                    ? 'You have access to all premium features'
+                                    : 'Upgrade to unlock premium features'}
                               </div>
                             </div>
                             <div
@@ -4397,7 +4370,11 @@ ${encryptionKey.replace('key_', '')}
                                   : 'bg-content-muted/20 text-content-muted',
                               )}
                             >
-                              {isPremium ? 'Active' : 'Free'}
+                              {isPremium
+                                ? ownPlanEndDate
+                                  ? `Ends ${ownPlanEndDate}`
+                                  : 'Active'
+                                : 'Free'}
                             </div>
                           </div>
                           {!isPremium && (
@@ -4408,7 +4385,7 @@ ${encryptionKey.replace('key_', '')}
                               }}
                               disabled={upgradeLoading}
                               className={cn(
-                                'mt-4 w-full rounded-md bg-tinfoil-oak px-4 py-3 text-sm font-medium text-brand-dark transition-all hover:bg-tinfoil-oak-hover',
+                                'mt-4 w-full rounded-md bg-primary px-4 py-3 text-sm font-medium text-primary-foreground transition-all hover:bg-primary-hover',
                                 upgradeLoading &&
                                   'cursor-not-allowed opacity-70',
                               )}
@@ -4420,7 +4397,73 @@ ${encryptionKey.replace('key_', '')}
                           )}
                         </div>
 
-                        {isPremium && (
+                        {ownPlanSource === 'ios_revenuecat' && (
+                          <a
+                            href={APP_STORE_SUBSCRIPTIONS_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={cn(
+                              'flex w-full items-start justify-between rounded-lg border border-border-subtle p-4 transition-colors hover:bg-surface-chat',
+                              isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                            )}
+                          >
+                            <div className="text-left">
+                              <div className="flex items-center gap-3">
+                                <TfCard
+                                  className="h-5 w-5 text-content-muted"
+                                  aria-hidden="true"
+                                />
+                                <div className="font-aeonik text-sm font-medium text-content-primary">
+                                  App Store Billing
+                                </div>
+                              </div>
+                              <div className="mt-1 font-aeonik-fono text-xs text-content-muted">
+                                Billed through the App Store. Manage or cancel
+                                it from your Apple account.
+                              </div>
+                            </div>
+                            <TfExternalLinkAnimated
+                              className="h-4 w-4 text-content-muted"
+                              aria-hidden="true"
+                            />
+                          </a>
+                        )}
+
+                        {offersWebSubscription && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleUpgradeToPro()
+                            }}
+                            disabled={upgradeLoading}
+                            className={cn(
+                              'flex w-full items-start justify-between rounded-lg border border-border-subtle p-4 transition-colors hover:bg-surface-chat',
+                              isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                              upgradeLoading && 'cursor-not-allowed opacity-70',
+                            )}
+                          >
+                            <div className="text-left">
+                              <div className="flex items-center gap-3">
+                                <TfGlobe
+                                  className="h-5 w-5 text-content-muted"
+                                  aria-hidden="true"
+                                />
+                                <div className="font-aeonik text-sm font-medium text-content-primary">
+                                  {upgradeLoading
+                                    ? 'Redirecting…'
+                                    : 'Subscribe on the web'}
+                                </div>
+                              </div>
+                              <div className="mt-1 font-aeonik-fono text-xs text-content-muted">
+                                Your App Store subscription ends on{' '}
+                                {ownPlanEndDate}. Subscribing here starts web
+                                billing now.
+                              </div>
+                            </div>
+                          </button>
+                        )}
+
+                        {ownPlanSource === 'stripe' && (
                           <button
                             onClick={() => {
                               void handleManageBilling()
@@ -4465,6 +4508,36 @@ ${encryptionKey.replace('key_', '')}
                           </p>
                         )}
                       </div>
+
+                      {/* Kept within reach of an account that allowed API
+                          credits, so it can always turn them off. */}
+                      {(isPremium || paysWithCredits) && (
+                        <div
+                          className={cn(
+                            'rounded-lg border border-border-subtle p-4',
+                            isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                          )}
+                        >
+                          <div className="flex items-start justify-between">
+                            <div className="mr-3 flex-1">
+                              <div className="font-aeonik text-sm font-medium text-content-primary">
+                                {API_CREDITS_SETTING_LABEL}
+                              </div>
+                              <div className="font-aeonik-fono text-xs text-content-muted">
+                                {apiCreditsSettingDetail(workspace)}
+                              </div>
+                            </div>
+                            <ToggleSwitch
+                              aria-label={API_CREDITS_SETTING_LABEL}
+                              checked={paysWithCredits}
+                              disabled={savingCreditsChoice}
+                              onChange={(allowed) =>
+                                void handleCreditsToggle(allowed)
+                              }
+                            />
+                          </div>
+                        </div>
+                      )}
 
                       <MfaSettingsCard isDarkMode={isDarkMode} />
 
@@ -4524,7 +4597,7 @@ ${encryptionKey.replace('key_', '')}
                         </p>
                         <Link
                           href="/signin"
-                          className="mt-4 flex w-full items-center justify-center gap-2 rounded-md bg-tinfoil-oak px-4 py-2.5 text-sm font-medium text-brand-dark transition-all hover:bg-tinfoil-oak-hover"
+                          className="mt-4 flex w-full items-center justify-center gap-2 rounded-md bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-all hover:bg-primary-hover"
                         >
                           <TfSignIn className="h-4 w-4" aria-hidden="true" />
                           Sign in or sign up
@@ -4595,7 +4668,7 @@ ${encryptionKey.replace('key_', '')}
                     ? 'All local data will be cleared. You can recover your cloud chats by signing back in.'
                     : 'All local data will be cleared. You will need your encryption key to recover your cloud chats.'}
               </p>
-              <p className="font-medium text-orange-500">
+              <p className="font-medium text-highlight">
                 Your local chats will be deleted forever.
               </p>
             </div>

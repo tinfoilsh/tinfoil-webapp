@@ -1,0 +1,759 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import { BYTES_PER_MB } from '@tinfoil/chat-client/format-file-size'
+import { ERROR_ACTIONS, ERROR_CODES } from '@tinfoil/chat-client/protocol'
+import { initialChat } from '@tinfoil/chat-client/reducer'
+import { HarnessError } from '@tinfoil/chat-client/sse'
+import 'fake-indexeddb/auto'
+import { resolveObjectURL } from 'node:buffer'
+import { createElement } from 'react'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { fakeBrowser } from 'wxt/testing/fake-browser'
+import { testSession } from '../../../tests/harness-fixture'
+import { PANEL_RECONNECT_DELAYS_MS, PANEL_SETTLED_MS } from '../src/config'
+import { toWorkerSchema, type ToPanel, type View } from '../src/messages'
+import { PanelConnection } from '../src/panel-connection'
+
+vi.mock('@clerk/chrome-extension', () => ({ useUser: () => ({ user: null }) }))
+
+// Every byte value, which a recording is free to hold.
+const RECORDING = Uint8Array.from({ length: 256 }, (_, byte) => byte)
+
+type Sent = {
+  type: string
+  id?: string
+  audio?: string
+  blobUrl?: string
+  fileName?: string
+  mimeType?: string
+  token?: string | null
+  failed?: boolean
+}
+// What the panel sent over its latest connection, and the worker's side of
+// that connection.
+let sent: Sent[]
+let answer: (message: ToPanel) => void
+let disconnect: () => void
+// How many connections the panel has made.
+let connections: number
+// What a worker does with a connection as it is made.
+let onConnect: () => void
+
+beforeEach(() => {
+  sent = []
+  connections = 0
+  onConnect = () => {}
+  vi.stubGlobal('chrome', {
+    runtime: {
+      connect: () => {
+        connections++
+        sent = []
+        const port = {
+          postMessage: (message: Sent) => sent.push(message),
+          disconnect: () => {},
+          onMessage: {
+            addListener: (listener: (message: ToPanel) => void) => {
+              answer = listener
+            },
+          },
+          onDisconnect: {
+            addListener: (listener: () => void) => {
+              disconnect = listener
+            },
+          },
+        }
+        queueMicrotask(() => onConnect())
+        return port
+      },
+    },
+  })
+})
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
+
+test('the side panel sends picked, dropped and pasted files together without a typed message', async () => {
+  vi.stubGlobal('browser', fakeBrowser)
+  vi.stubGlobal('chrome', {
+    runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+  })
+  const { ChatPanel } = await import('../src/panel/chat-panel')
+  const { container } = render(
+    createElement(ChatPanel, {
+      owner: 'alice',
+      getToken: async () => 'token',
+      isDarkMode: false,
+    }),
+  )
+  const session = {
+    ...testSession,
+    composer: {
+      ...testSession.composer,
+      attachments: [
+        ...testSession.composer.attachments,
+        { accept: ['.mp3'], maxBytes: 2000 },
+      ],
+    },
+  }
+  act(() =>
+    answer({ type: 'state', view: { session, verified: true, tasks: [] } }),
+  )
+  const picker =
+    container.querySelector<HTMLInputElement>('input[type="file"]')!
+  expect(picker.accept.split(',')).toEqual(
+    expect.arrayContaining(['.txt', '.pdf']),
+  )
+  const notes = new File(['router results'], 'notes.TXT', {
+    type: 'text/plain',
+  })
+  const report = new File(['%PDF'], 'report.pdf', { type: 'application/pdf' })
+  const clip = new File(['recording'], 'clip.mp3', { type: 'audio/mpeg' })
+  fireEvent.change(picker, { target: { files: [notes] } })
+  fireEvent.drop(screen.getByRole('main'), {
+    dataTransfer: { types: ['Files'], files: [report] },
+  })
+  fireEvent.paste(screen.getByRole('textbox', { name: 'Message' }), {
+    clipboardData: { files: [clip] },
+  })
+  const files = [
+    {
+      id: 'notes',
+      kind: 'document',
+      fileName: notes.name,
+      mimeType: notes.type,
+      textContent: 'router results',
+    },
+    {
+      id: 'pdf',
+      kind: 'document',
+      fileName: report.name,
+      mimeType: report.type,
+      pages: [{ page: 1, text: 'PDF text', is_scanned: false, image: '' }],
+    },
+    {
+      id: 'audio',
+      kind: 'audio',
+      fileName: clip.name,
+      mimeType: clip.type,
+      textContent: 'The transcript',
+    },
+  ]
+  for (const attachment of files.toReversed()) {
+    const id = await waitFor(() => {
+      const upload = sent.find(
+        (entry) =>
+          entry.type === 'upload' && entry.fileName === attachment.fileName,
+      )
+      if (!upload?.id) throw new Error(`No upload for ${attachment.fileName}`)
+      return upload.id
+    })
+    await act(async () => answer({ type: 'uploaded', id, attachment }))
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  const command = sent.find((entry) => entry.type === 'command')
+  expect(toWorkerSchema.parse(command)).toMatchObject({
+    type: 'command',
+    command: { kind: 'send', content: '', attachments: files },
+  })
+  await act(async () => answer({ type: 'result', id: command!.id! }))
+  expect(screen.queryByText(notes.name)).toBeNull()
+})
+
+test('a task the hourly limit stopped counts down to the reset, and offers to go on only once it passes', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  vi.stubGlobal('browser', fakeBrowser)
+  vi.stubGlobal('chrome', {
+    runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+  })
+  const { ChatPanel } = await import('../src/panel/chat-panel')
+  render(
+    createElement(ChatPanel, {
+      owner: 'alice',
+      getToken: async () => 'token',
+      isDarkMode: false,
+    }),
+  )
+  const error = 'You have reached your 3-hour usage limit.'
+  act(() =>
+    answer({
+      type: 'state',
+      view: {
+        tasks: [],
+        verified: true,
+        task: {
+          id: 'task',
+          title: 'Stopped',
+          state: initialChat(),
+          phase: 'interrupted',
+          model: 'gpt-oss-120b',
+          effort: 'low',
+          captures: [],
+          queue: [],
+          resumes: [],
+          error,
+          quota: 'hourly',
+          resetsAt: new Date(Date.now() + 90 * 60_000).toISOString(),
+        },
+      },
+    }),
+  )
+  expect(screen.getByRole('alert')).toHaveTextContent(error)
+  expect(screen.getByText('Resets in 1h 30m')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Resume task' })).toBeNull()
+
+  act(() => vi.advanceTimersByTime(60 * 60_000))
+  expect(screen.getByText('Resets in 30m')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Resume task' })).toBeNull()
+
+  act(() => vi.advanceTimersByTime(30 * 60_000))
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Your 3-hour usage limit has reset.',
+  )
+  expect(screen.queryByText(/^Resets in/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Resume task' }))
+  expect(
+    toWorkerSchema.parse(sent.find((entry) => entry.type === 'command')),
+  ).toMatchObject({ type: 'command', command: { kind: 'resume' } })
+})
+
+test('the hourly limit gives way to the offer of API credits, and comes back only if the user declines it', async () => {
+  vi.stubGlobal('browser', fakeBrowser)
+  vi.stubGlobal('chrome', {
+    runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+  })
+  const { ChatPanel } = await import('../src/panel/chat-panel')
+  render(
+    createElement(ChatPanel, {
+      owner: 'alice',
+      getToken: async () => 'token',
+      isDarkMode: false,
+    }),
+  )
+  const error = 'You have reached your 3-hour usage limit.'
+  const until = Date.now() + 90 * 60_000
+  const limited = (credits: View['credits']): View => ({
+    tasks: [],
+    verified: true,
+    credits,
+    task: {
+      id: 'task',
+      title: 'Stopped',
+      state: initialChat(),
+      phase: 'interrupted',
+      model: 'gpt-oss-120b',
+      effort: 'low',
+      captures: [],
+      queue: [],
+      resumes: [],
+      error,
+      quota: 'hourly',
+      resetsAt: new Date(until).toISOString(),
+    },
+  })
+  const offer = () =>
+    screen.queryByRole('region', { name: 'Keep chatting with API credits?' })
+  act(() =>
+    answer({ type: 'state', view: limited({ mode: 'offered', until }) }),
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Use API credits' }))
+  expect(offer()).toBeInTheDocument()
+  expect(screen.queryByText(error)).toBeNull()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
+  expect(offer()).toBeNull()
+  expect(screen.getByText(error)).toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Use API credits' }))
+  const accept = () =>
+    fireEvent.click(
+      within(offer()!).getByRole('button', { name: 'Use API credits' }),
+    )
+  const accepted = () => {
+    const commands = sent.filter((entry) => entry.type === 'command')
+    return commands.at(-1)!
+  }
+  accept()
+  expect(toWorkerSchema.parse(accepted())).toMatchObject({
+    command: { kind: 'acceptCredits' },
+  })
+  // The offer stays answered while the worker takes it up.
+  const declining = () =>
+    within(offer()!).getByRole('button', { name: 'Not now' })
+  expect(declining()).toBeDisabled()
+  expect(screen.queryByText(error)).toBeNull()
+
+  // An acceptance that fails leaves the offer to accept again.
+  const failed = accepted()
+  act(() =>
+    answer({ type: 'result', id: failed.id!, error: 'Try again shortly.' }),
+  )
+  await waitFor(() => expect(declining()).toBeEnabled())
+  // The failure shows, and the limit still holds the task until its reset.
+  expect(screen.getByText('Try again shortly.')).toBeInTheDocument()
+  expect(screen.getByText(/^Resets in/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Resume task' })).toBeNull()
+  accept()
+  expect(accepted().id).not.toBe(failed.id)
+
+  // The credits are in use before the task the limit stopped goes on.
+  act(() =>
+    answer({ type: 'state', view: limited({ mode: 'credits', until }) }),
+  )
+  act(() => answer({ type: 'result', id: accepted().id! }))
+  await waitFor(() => expect(offer()).toBeNull())
+  expect(screen.queryByText(error)).toBeNull()
+})
+
+test('a task the hourly limit stopped without saying when it resets can be resumed', async () => {
+  vi.stubGlobal('browser', fakeBrowser)
+  vi.stubGlobal('chrome', {
+    runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+  })
+  const { ChatPanel } = await import('../src/panel/chat-panel')
+  render(
+    createElement(ChatPanel, {
+      owner: 'alice',
+      getToken: async () => 'token',
+      isDarkMode: false,
+    }),
+  )
+  act(() =>
+    answer({
+      type: 'state',
+      view: {
+        tasks: [],
+        verified: true,
+        task: {
+          id: 'task',
+          title: 'Stopped',
+          state: initialChat(),
+          phase: 'interrupted',
+          model: 'gpt-oss-120b',
+          effort: 'low',
+          captures: [],
+          queue: [],
+          resumes: [],
+          error: 'You have reached your 3-hour usage limit.',
+          quota: 'hourly',
+        },
+      },
+    }),
+  )
+  expect(screen.queryByText(/^Resets in/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Resume task' }))
+  expect(
+    toWorkerSchema.parse(sent.find((entry) => entry.type === 'command')),
+  ).toMatchObject({ type: 'command', command: { kind: 'resume' } })
+})
+
+// A task the free daily limit stopped, as the worker shows it.
+const freeLimited = (resetsAt?: string): View => ({
+  tasks: [],
+  verified: true,
+  task: {
+    id: 'task',
+    title: 'Stopped',
+    state: initialChat(),
+    phase: 'interrupted',
+    model: 'gpt-oss-120b',
+    effort: 'low',
+    captures: [],
+    queue: [],
+    resumes: [],
+    error: 'The daily quota is exhausted',
+    quota: 'free_daily',
+    ...(resetsAt ? { resetsAt } : {}),
+  },
+})
+
+test('a task the free daily limit stopped counts down to when free tasks come back and offers Premium, then offers to go on once they do', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  vi.stubGlobal('browser', fakeBrowser)
+  vi.stubGlobal('chrome', {
+    runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+  })
+  const { ChatPanel } = await import('../src/panel/chat-panel')
+  render(
+    createElement(ChatPanel, {
+      owner: 'alice',
+      getToken: async () => 'token',
+      isDarkMode: false,
+    }),
+  )
+  const resetsAt = new Date(Date.now() + 90 * 60_000).toISOString()
+  act(() => answer({ type: 'state', view: freeLimited(resetsAt) }))
+  const reached = screen.getByRole('region', {
+    name: "You've used up your free tasks",
+  })
+  expect(screen.queryByText('The daily quota is exhausted')).toBeNull()
+  expect(
+    within(reached).getByRole('link', { name: 'Upgrade to Premium' }),
+  ).toHaveAttribute('href', 'https://chat.tinfoil.sh/chat?upgrade=premium')
+  expect(within(reached).getByText('Resets in 1h 30m')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Resume task' })).toBeNull()
+
+  act(() => vi.advanceTimersByTime(90 * 60_000))
+  const lifted = screen.getByRole('region', {
+    name: 'Your free tasks are back',
+  })
+  expect(within(lifted).queryByRole('link')).toBeNull()
+  expect(screen.queryByText(/^Resets in/)).toBeNull()
+  // The task goes on only when the user asks it to.
+  expect(sent.filter((entry) => entry.type === 'command')).toEqual([])
+  fireEvent.click(within(lifted).getByRole('button', { name: 'Resume task' }))
+  expect(
+    toWorkerSchema.parse(sent.find((entry) => entry.type === 'command')),
+  ).toMatchObject({ type: 'command', command: { kind: 'resume' } })
+})
+
+test.each([undefined, 'not-a-date'])(
+  'a task the free daily limit stopped without a reset time it can read (%s) offers Premium and can be resumed',
+  async (resetsAt) => {
+    vi.stubGlobal('browser', fakeBrowser)
+    vi.stubGlobal('chrome', {
+      runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+    })
+    const { ChatPanel } = await import('../src/panel/chat-panel')
+    render(
+      createElement(ChatPanel, {
+        owner: 'alice',
+        getToken: async () => 'token',
+        isDarkMode: false,
+      }),
+    )
+    act(() => answer({ type: 'state', view: freeLimited(resetsAt) }))
+    const reached = screen.getByRole('region', {
+      name: "You've used up your free tasks",
+    })
+    expect(screen.queryByText(/^Resets in/)).toBeNull()
+    expect(
+      within(reached).getByRole('link', { name: 'Upgrade to Premium' }),
+    ).toBeInTheDocument()
+    fireEvent.click(
+      within(reached).getByRole('button', { name: 'Resume task' }),
+    )
+    expect(
+      toWorkerSchema.parse(sent.find((entry) => entry.type === 'command')),
+    ).toMatchObject({ type: 'command', command: { kind: 'resume' } })
+  },
+)
+
+function connected(token: () => Promise<string | null> = async () => 'token') {
+  const connection = new PanelConnection('alice', token)
+  const close = connection.connect()
+  return { connection, close }
+}
+
+const STATE: View = { tasks: [], verified: true }
+
+const recording = () =>
+  new File([RECORDING], 'audio.webm', { type: 'audio/webm' })
+
+// The request to transcribe, once the recording has been read to send it.
+const requested = () =>
+  vi.waitFor(() => {
+    const request = sent.find((message) => message.type === 'transcribe')
+    if (!request?.id) throw new Error('No recording was sent')
+    return { ...request, id: request.id }
+  })
+
+test('a recording reaches the worker whole and is answered with its text', async () => {
+  const { connection, close } = connected()
+  const text = connection.transcribe(recording())
+  const request = await requested()
+  expect(request.mimeType).toBe('audio/webm')
+  expect(
+    Uint8Array.from(atob(request.audio!), (byte) => byte.charCodeAt(0)),
+  ).toEqual(RECORDING)
+  answer({ type: 'transcript', id: request.id, text: 'hello there' })
+  await expect(text).resolves.toBe('hello there')
+  close()
+})
+
+test('what the chat service refused is refused in its own terms, and anything else as a plain failure', async () => {
+  const { connection, close } = connected()
+  const refused = connection.transcribe(recording()).catch((cause) => cause)
+  const first = await requested()
+  const detail = {
+    code: ERROR_CODES.badRequest,
+    action: ERROR_ACTIONS.stop,
+    message: 'The recording could not be read.',
+  }
+  answer({
+    type: 'transcript',
+    id: first.id,
+    error: detail.message,
+    refusal: { detail, status: 400 },
+  })
+  const refusal = await refused
+  expect(refusal).toBeInstanceOf(HarnessError)
+  expect(refusal).toMatchObject({ detail, status: 400 })
+
+  sent = []
+  const failed = connection.transcribe(recording()).catch((cause) => cause)
+  const second = await requested()
+  answer({ type: 'transcript', id: second.id, error: 'Sign in first.' })
+  const failure = await failed
+  expect(failure).not.toBeInstanceOf(HarnessError)
+  expect(failure).toEqual(new Error('Sign in first.'))
+  close()
+})
+
+test('a recording given up on or cut off by the worker is not left waiting', async () => {
+  const { connection, close } = connected()
+  const giveUp = new AbortController()
+  const abandoned = connection
+    .transcribe(recording(), giveUp.signal)
+    .catch((cause) => cause)
+  const first = await requested()
+  const reason = new DOMException('Timed out', 'TimeoutError')
+  giveUp.abort(reason)
+  expect(await abandoned).toBe(reason)
+  // The worker is told to give it up too, and its late answer is dropped.
+  expect(sent).toContainEqual({ type: 'cancel', id: first.id })
+  answer({ type: 'transcript', id: first.id, text: 'too late' })
+
+  sent = []
+  const cutOff = connection.transcribe(recording()).catch((cause) => cause)
+  await requested()
+  disconnect()
+  expect(await cutOff).toEqual(
+    new Error('The extension restarted before it answered. Try again.'),
+  )
+  close()
+  await expect(connection.transcribe(recording())).rejects.toThrow(
+    'Reopen the panel to reconnect.',
+  )
+})
+
+test('a file reaches the worker whole and is answered with its attachment, or why it has none', async () => {
+  const { connection, close } = connected()
+  const uploadRequested = () =>
+    vi.waitFor(() => {
+      const request = sent.find((message) => message.type === 'upload')
+      if (!request?.id) throw new Error('No file was sent')
+      return { ...request, id: request.id }
+    })
+  const picture = new File([RECORDING], 'page.png', { type: 'image/png' })
+  const uploaded = connection.upload(picture)
+  const first = await uploadRequested()
+  expect(first).toMatchObject({ fileName: 'page.png', mimeType: 'image/png' })
+  expect(
+    new Uint8Array(await resolveObjectURL(first.blobUrl!)!.arrayBuffer()),
+  ).toEqual(RECORDING)
+  const attachment = {
+    id: 'picture',
+    kind: 'image',
+    fileName: 'page.png',
+    mimeType: 'image/png',
+    thumbnail: 'thumbnail',
+    base64: 'copy',
+  }
+  answer({ type: 'uploaded', id: first.id, attachment })
+  await expect(uploaded).resolves.toEqual(attachment)
+  expect(resolveObjectURL(first.blobUrl!)).toBeUndefined()
+
+  sent = []
+  const refused = connection.upload(picture).catch((cause) => cause)
+  const second = await uploadRequested()
+  const detail = {
+    code: ERROR_CODES.attachmentUnsupported,
+    action: ERROR_ACTIONS.revise,
+    message: 'The image could not be decoded',
+  }
+  answer({
+    type: 'uploaded',
+    id: second.id,
+    error: detail.message,
+    refusal: { detail, status: 415 },
+  })
+  expect(await refused).toMatchObject({ detail, status: 415 })
+
+  sent = []
+  const cutOff = connection.upload(picture).catch((cause) => cause)
+  expect(resolveObjectURL(second.blobUrl!)).toBeUndefined()
+  const last = await uploadRequested()
+  disconnect()
+  expect(await cutOff).toEqual(
+    new Error('The extension restarted before it answered. Try again.'),
+  )
+  expect(resolveObjectURL(last.blobUrl!)).toBeUndefined()
+  close()
+})
+
+test('a 50 MiB text attachment crosses the upload port by reference and its full text can be sent', async () => {
+  const { connection, close } = connected()
+  const textContent = 'a'.repeat(50 * BYTES_PER_MB)
+  const file = new File([textContent], 'large.txt', { type: 'text/plain' })
+  const uploading = connection.upload(file)
+  const request = sent.find((entry) => entry.type === 'upload')!
+  expect(resolveObjectURL(request.blobUrl!)?.size).toBe(file.size)
+  const attachment = {
+    id: 'large',
+    kind: 'document',
+    mimeType: file.type,
+    fileName: file.name,
+    textContent,
+  }
+  answer({ type: 'uploaded', id: request.id!, attachment })
+  const ready = await uploading
+  const command = {
+    kind: 'send',
+    content: '',
+    model: 'gpt-oss-120b',
+    effort: 'low',
+    attachments: [ready],
+  }
+  expect(
+    toWorkerSchema.parse({ type: 'command', id: 'send', command }),
+  ).toMatchObject({ command })
+  close()
+})
+
+test('a connection the worker closed is made again, and what waited on the old one is answered', async () => {
+  const { connection, close } = connected()
+  expect(sent).toEqual([{ type: 'hello', owner: 'alice' }])
+  answer({ type: 'state', view: STATE })
+  const waiting = connection.command({ kind: 'new' }).catch((cause) => cause)
+  // The browser stopped the worker.
+  disconnect()
+  expect(await waiting).toEqual(
+    new Error('The extension restarted before it answered. Try again.'),
+  )
+  await vi.waitFor(() => expect(connections).toBe(2))
+  expect(sent).toEqual([{ type: 'hello', owner: 'alice' }])
+  expect(connection.snapshot().error).toBeUndefined()
+
+  // The worker it started is heard as the one before was.
+  const view: View = {
+    ...STATE,
+    tasks: [{ id: 'task', title: 'Kept', updatedAt: 1 }],
+    task: {
+      id: 'task',
+      title: 'Kept',
+      state: initialChat(),
+      phase: 'completed',
+      model: 'gpt-oss-120b',
+      effort: 'low',
+      captures: [],
+      queue: [],
+      resumes: [],
+    },
+  }
+  answer({ type: 'state', view })
+  expect(connection.snapshot()).toEqual(view)
+
+  // A panel showing a chat when its worker is stopped asks the next worker
+  // for that chat, where one newly opened asks for none.
+  disconnect()
+  await vi.waitFor(() => expect(connections).toBe(3))
+  expect(sent).toEqual([{ type: 'hello', owner: 'alice', shown: 'task' }])
+  close()
+})
+
+test('a worker that only ever closes the connection is given up on, and the panel says so', async () => {
+  vi.useFakeTimers()
+  onConnect = () => disconnect()
+  const { connection, close } = connected()
+  await vi.runAllTimersAsync()
+  // The first connection, and one after each wait.
+  expect(connections).toBe(PANEL_RECONNECT_DELAYS_MS.length + 1)
+  expect(connection.snapshot().error).toContain('Reopen the panel')
+  close()
+})
+
+test('a worker that says what it holds and then closes, again and again, is given up on too', async () => {
+  vi.useFakeTimers()
+  onConnect = () => {
+    answer({ type: 'state', view: STATE })
+    disconnect()
+  }
+  const { connection, close } = connected()
+  await vi.runAllTimersAsync()
+  expect(connections).toBe(PANEL_RECONNECT_DELAYS_MS.length + 1)
+  expect(connection.snapshot().error).toContain('Reopen the panel')
+  close()
+})
+
+test('a connection that lasted is made again at once, however often the worker is stopped', async () => {
+  vi.useFakeTimers()
+  const { connection, close } = connected()
+  const stops = PANEL_RECONNECT_DELAYS_MS.length * 2
+  for (let stop = 1; stop <= stops; stop++) {
+    answer({ type: 'state', view: STATE })
+    await vi.advanceTimersByTimeAsync(PANEL_SETTLED_MS)
+    disconnect()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(connections).toBe(stop + 1)
+  }
+  expect(connection.snapshot().error).toBeUndefined()
+  close()
+})
+
+test('a panel whose place another account took leaves it the worker, and says so', async () => {
+  vi.useFakeTimers()
+  const { connection, close } = connected()
+  answer({ type: 'state', view: STATE })
+  const waiting = connection.command({ kind: 'new' }).catch((cause) => cause)
+  answer({ type: 'replaced' })
+  disconnect()
+  await vi.runAllTimersAsync()
+  expect(connections).toBe(1)
+  expect(connection.snapshot().error).toContain('open under another account')
+  // What it was waiting on is answered with the same reason.
+  expect(await waiting).toEqual(new Error(connection.snapshot().error))
+  close()
+})
+
+test('a panel out of sight connects again only once it is looked at', async () => {
+  vi.useFakeTimers()
+  const { close } = connected()
+  answer({ type: 'state', view: STATE })
+  const visibility = vi
+    .spyOn(document, 'visibilityState', 'get')
+    .mockReturnValue('hidden')
+  disconnect()
+  await vi.runAllTimersAsync()
+  expect(connections).toBe(1)
+  visibility.mockReturnValue('visible')
+  document.dispatchEvent(new Event('visibilitychange'))
+  expect(connections).toBe(2)
+  // Looking at it again later connects no second time.
+  document.dispatchEvent(new Event('visibilitychange'))
+  expect(connections).toBe(2)
+  close()
+})
+
+test('a sign-in that could not be asked about is told apart from one that has ended', async () => {
+  let token: () => Promise<string | null> = async () => null
+  const { close } = connected(() => token())
+  const answered = () =>
+    vi.waitFor(() => {
+      const reply = sent.find((message) => message.type === 'token')
+      if (!reply) throw new Error('No token was answered')
+      return reply
+    })
+  answer({ type: 'token', id: 'ended' })
+  expect(await answered()).toEqual({ type: 'token', id: 'ended', token: null })
+
+  sent = []
+  token = async () => {
+    throw new TypeError('Failed to fetch')
+  }
+  answer({ type: 'token', id: 'unknown' })
+  expect(await answered()).toEqual({
+    type: 'token',
+    id: 'unknown',
+    token: null,
+    failed: true,
+  })
+  close()
+})

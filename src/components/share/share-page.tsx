@@ -31,6 +31,7 @@ const SHARED_CHAT_MODEL: BaseModel = {
   badges: [],
   reasoning: null,
   deprecated: false,
+  multimodal: false,
 }
 // The status with which the sync service refuses to decrypt a share.
 const SHARE_DECRYPT_REFUSED_STATUS = 400
@@ -256,7 +257,7 @@ export default function SharePage({ chatId }: { chatId?: string }) {
             </div>
             <Link
               href="/"
-              className="w-fit rounded-lg bg-tinfoil-oak px-4 py-2 text-sm font-medium text-brand-dark transition-opacity hover:opacity-90"
+              className="w-fit rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
             >
               Start your own chat
             </Link>

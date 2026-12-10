@@ -5,12 +5,14 @@ import { UI_EXPAND_PROJECT_DOCUMENTS } from '@/constants/storage-keys'
 import { useConnectors } from '@/hooks/use-connectors'
 import { useOnboarding } from '@/hooks/use-onboarding'
 import { useProjects } from '@/hooks/use-projects'
-import { useRateLimit } from '@/hooks/use-rate-limit'
+import { useChatCredits, useRateLimit } from '@/hooks/use-rate-limit'
 import { useSafeguardsReset } from '@/hooks/use-safeguards'
 import { useSubscriptionStatus } from '@/hooks/use-subscription-status'
 import { toast } from '@/hooks/use-toast'
+import { useWorkspaceChoice } from '@/hooks/use-workspace-choice'
 import { logError } from '@/utils/error-handling'
 import { useAuth, useUser } from '@clerk/react'
+import { withCreditsAllowed } from '@tinfoil/chat-client/api-credits-consent'
 import {
   TfApplicationWindow,
   TfDocumentPlus,
@@ -28,12 +30,16 @@ import { AnimatePresence, motion } from 'framer-motion'
 import Link from 'next/link'
 import { PiSpinner } from 'react-icons/pi'
 
+import { ApiCreditsConfirmation } from '@/components/chat/api-credits-confirmation'
+import { useStreamNotifyBanner } from '@/components/chat/hooks/use-stream-notify-banner'
 import {
+  ApiCreditsIndicator,
   RateLimitBanner,
   shouldShowRateLimitBanner,
 } from '@/components/chat/rate-limit-banner'
 import { SafeguardFlagBanner } from '@/components/chat/safeguard-flag-banner'
 import { StreamErrorBanner } from '@/components/chat/stream-error-banner'
+import { StreamNotifyBanner } from '@/components/chat/stream-notify-banner'
 import { classifyCloudKeySetupError } from '@/components/modals/cloud-sync-setup-mode'
 import {
   ProjectModeIndicator,
@@ -42,7 +48,7 @@ import {
 } from '@/components/project'
 import { GridTexture } from '@/components/ui/grid-texture'
 import { LogoLoading } from '@/components/ui/logo-loading'
-import { cn } from '@/components/ui/utils'
+import { cn, getUnzoomedViewportHeight } from '@/components/ui/utils'
 import { usePasskeyBackup } from '@/hooks/use-passkey-backup'
 
 import { encryptionService } from '@/services/encryption/encryption-service'
@@ -61,6 +67,7 @@ import { useRouter } from 'next/router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { SubscribePromptModal } from '../modals/subscribe-prompt-modal'
+import { WorkspaceChoiceScreen } from '../onboarding/workspace-choice-screen'
 import { UrlHashMessageHandler } from '../url-hash-message-handler'
 import { UrlHashSettingsHandler } from '../url-hash-settings-handler'
 import { ArtifactSidebar } from './artifact-sidebar'
@@ -81,20 +88,23 @@ import {
 } from './chat-scroll'
 import { ChatSidebar } from './chat-sidebar'
 import { CompactedNotice, CompactionStatus } from './compaction-status'
-import { PromptPresetSuggestions } from './components/prompt-preset-suggestions'
+import { SuggestedQuestions } from './components/suggested-questions'
 import { CONSTANTS } from './constants'
 import { DragProvider } from './drag-context'
 import { canRequestChatPin } from './favorite-view'
 import { ForkOverlay } from './fork-overlay'
+import { type ArtifactVersions } from './genui/artifact-versions-context'
 import { type QuestionAnswering } from './genui/questions-context'
 import { ArtifactRetryError } from './genui/retry'
 import {
   artifactPreviewTargetsEqual,
+  loadLatestArtifact,
   OPEN_ARTIFACT_PREVIEW_EVENT,
-  type ArtifactPreviewSidebarDetail,
   type ArtifactPreviewSidebarEventDetail,
+  type OpenedArtifactPreview,
 } from './genui/widgets/ArtifactPreview'
 import { useAutoIntelligence } from './hooks/use-auto-intelligence'
+import { useOpenedArtifact } from './hooks/use-opened-artifact'
 import { usePromptLibrary } from './hooks/use-prompt-library'
 import {
   useReasoningEffort,
@@ -102,6 +112,7 @@ import {
 } from './hooks/use-reasoning-effort'
 import { useSidebarChat } from './hooks/use-sidebar-chat'
 import { useStableHandlers } from './hooks/use-stable-handlers'
+import { useSuggestedQuestions } from './hooks/use-suggested-questions'
 import { MessageQueue } from './message-queue'
 import { ModelSelector } from './model-selector'
 import { ModelSelectorTriggerLabel } from './model-selector-trigger-label'
@@ -170,11 +181,14 @@ const OnboardingView = dynamic(
   { ssr: false },
 )
 
-import { verifyChatService } from '@/services/harness/attestation'
-import { ERROR_CODES } from '@/services/harness/protocol'
+import {
+  verifyChatService,
+  watchChatService,
+} from '@/services/harness/attestation'
+import { ERROR_CODES, QUOTA_KINDS } from '@/services/harness/protocol'
 import { reportProfileError, useHarness } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
-import { useStore } from '@/services/harness/store'
+import { createStore, useStore } from '@/services/harness/store'
 import { isAttachmentsUnavailable } from '@/services/harness/transfer'
 import type { Turn } from '@/services/harness/types'
 import { useThread } from '@/services/harness/use-thread'
@@ -192,9 +206,29 @@ import { useUIState } from './hooks/use-ui-state'
 // What a loading project's New chat does: nothing until the project opens.
 const NO_ACTION = () => {}
 
+// The `upgrade` values of a link that opens the offer of Premium.
+const UPGRADE_PROMPTS = ['projects', 'premium']
+
 // Where Escape belongs to what holds the focus rather than to the reply.
 const ESCAPE_KEEPERS =
   'input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]'
+
+// A message that waits on this page for files to finish uploading, its own
+// or those of a message sent before it, in the chat it was written in and
+// with the settings it was sent with.
+type HeldMessage = {
+  id: string
+  text: string
+  quote?: string
+  documents: ProcessedDocument[]
+  options: Turn['options']
+  // Whether the chat it was written in is still open.
+  inChat: () => boolean
+}
+
+// What a message's files send: each file's upload, in the order attached.
+const uploadsOf = (documents: ProcessedDocument[]) =>
+  documents.flatMap(({ descriptor }) => (descriptor ? [descriptor] : []))
 
 type ChatInterfaceProps = {
   initialChatId?: string | null
@@ -267,8 +301,21 @@ export function ChatInterface({
     model: chatModel,
     presetId: activePresetId,
   } = thread
+  const suggestedQuestions = useSuggestedQuestions(currentChat.id)
+  const {
+    bannerState: notifyBannerState,
+    requestNotification,
+    enableAlwaysNotify,
+    dismissBanner: dismissNotifyBanner,
+  } = useStreamNotifyBanner({
+    chat: currentChat,
+    run: thread.replyRun,
+    notify: thread.notifyWhenDone,
+  })
   // A selected chat owns its URL change until the router finishes.
   const selectionNavigation = useRef<symbol | null>(null)
+  const [workspaceChoiceSkippedForChat, setWorkspaceChoiceSkippedForChat] =
+    useState<string>()
   useEffect(() => {
     if (
       selectionNavigation.current ||
@@ -284,10 +331,12 @@ export function ChatInterface({
       isLocalOnly: currentChat.isLocalOnly,
       projectId: currentChat.projectId,
     })
-    if (window.location.pathname !== path)
+    if (window.location.pathname !== path) {
+      if (suppressIntroModals) setWorkspaceChoiceSkippedForChat(currentChat.id)
       void router
         .replace(path, undefined, { shallow: true })
         .catch(thread.report)
+    }
   }, [
     isChatHydrating,
     thread.loadFailed,
@@ -297,6 +346,7 @@ export function ChatInterface({
     currentChat.pendingSave,
     currentChat.projectId,
     initialChatId,
+    suppressIntroModals,
     router,
     thread.report,
   ])
@@ -343,7 +393,9 @@ export function ChatInterface({
             thread.errorDetail?.code === ERROR_CODES.keyMismatch
           ? 'wrong-key'
           : thread.notFound
-            ? 'not-found'
+            ? isAuthLoaded && !isSignedIn
+              ? 'not-kept'
+              : 'not-found'
             : thread.loadFailed &&
                 thread.errorDetail?.code === ERROR_CODES.localChatUnreadable
               ? 'unreadable'
@@ -377,6 +429,14 @@ export function ChatInterface({
     : null
   // A capped subscriber's cap may lift before it resets.
   const checkQuota = () => api.refresh({ credentials: true })
+  const credits = useChatCredits()
+  // The user is asked to accept the offer of API credits until this reset,
+  // as long as the control plane still makes it.
+  const [creditsAsked, setCreditsAsked] = useState<number | null>(null)
+  const creditsOffer =
+    credits?.mode === 'offered' && credits.until === creditsAsked
+      ? credits
+      : null
   const dismissStreamError = thread.dismissError
   const { isLoading: isSubscriptionLoading, chat_subscription_active } =
     useSubscriptionStatus()
@@ -439,18 +499,41 @@ export function ChatInterface({
       document.removeEventListener('keydown', dismissWithKeyboard)
     }
   }, [expandedLabel])
-  const [processedDocuments, setProcessedDocuments] = useState<
-    ProcessedDocument[]
-  >([])
+  // The composer's files and the messages held for files, which an upload
+  // that ends and a send read as they are, not as last rendered.
+  const [composerDocuments] = useState(() =>
+    createStore<ProcessedDocument[]>([]),
+  )
+  const processedDocuments = useStore(composerDocuments)
+  const [heldStore] = useState(() => createStore<HeldMessage[]>([]))
+  const heldMessages = useStore(heldStore)
   const [quote, setQuote] = useState<string | null>(null)
+  const hasDraft = !!input.trim() || !!quote || processedDocuments.length > 0
   // A reload loses the message being written: its text, quote and files.
-  useReloadHold(!!input.trim() || !!quote || processedDocuments.length > 0)
+  useReloadHold(hasDraft)
+  // It loses the messages held for their files too.
+  useReloadHold(heldMessages.length > 0)
+  // A chat opened through /newchat keeps its workspace when its first
+  // message gives it a permanent URL.
+  const workspaceChoice = useWorkspaceChoice(
+    isSignedIn &&
+      !suppressIntroModals &&
+      !(initialChatId && initialChatId === workspaceChoiceSkippedForChat)
+      ? user?.id
+      : undefined,
+  )
   // Onboarding is shown to signed-in users once their profile has loaded,
   // unless the account completed it on any device. A refused key keeps the
   // profile from loading, so the account and this device decide then.
+  // Onboarding, and the passkey prompts after it, wait for the choice of
+  // workspace, which may load the page into another.
   const { showOnboarding, isOnboardingReady, dismissOnboarding } =
     useOnboarding({
-      isAuthLoaded: isAuthLoaded && !!session && (profileReady || keyLocked),
+      isAuthLoaded:
+        isAuthLoaded &&
+        !!session &&
+        (profileReady || keyLocked) &&
+        !workspaceChoice.isPending,
       isSignedIn,
       userId: user?.id,
       hasCompletedOnboarding:
@@ -487,7 +570,8 @@ export function ChatInterface({
     CONSTANTS.ASK_SIDEBAR_WIDTH_PX,
   )
   const [artifactPreview, setArtifactPreview] =
-    useState<ArtifactPreviewSidebarDetail | null>(null)
+    useState<OpenedArtifactPreview | null>(null)
+  const openedArtifact = useOpenedArtifact(artifactPreview)
   const [activeArtifactToolCallId, setActiveArtifactToolCallId] = useState<
     string | null
   >(null)
@@ -570,6 +654,12 @@ export function ChatInterface({
   const canFork =
     !!currentChat.id && !currentChat.isTemporary && !currentChat.isBlankChat
   const canShare = !currentChat.isTemporary && currentChat.messages.length > 0
+  // The header renames the chats the sidebar does, once their store holds
+  // them. A temporary chat is titled as one, whatever it is named.
+  const canRename =
+    !currentChat.isBlankChat &&
+    !currentChat.isTemporary &&
+    !currentChat.pendingSave
   const canChat = thread.canSend && !historyProblem
   const reloadChats = () => thread.refresh()
   const loadEarlierMessages = () =>
@@ -718,28 +808,42 @@ export function ChatInterface({
   }
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault()
-    if (currentChatIsFlagged) return
-    submitComposer()
+    submitComposer(input)
   }
-  const submitComposer = () => {
-    // Files still uploading stay in the composer for the next message; files
-    // the harness cannot read are cleared with it.
-    const uploaded = processedDocuments.filter((d) => d.descriptor)
-    const text = input.trim()
-    if (isChatHydrating || (!text && !quote?.trim() && !uploaded.length)) return
-    const result = handleQuery(text, {
-      quote: quote ?? undefined,
-      attachments: uploaded.flatMap((d) =>
-        d.descriptor ? [d.descriptor] : [],
-      ),
-    })
-    if (result) {
-      setInput('')
-      setQuote(null)
-      setProcessedDocuments((previous) =>
-        previous.filter((d) => !uploaded.includes(d) && !d.isUnsupported),
-      )
+  const submitComposer = (draft: string) => {
+    if (currentChatIsFlagged) return
+    // Files the harness cannot read are cleared with the message.
+    const documents = composerDocuments.get().filter((d) => !d.isUnsupported)
+    const text = draft.trim()
+    if (isChatHydrating || (!text && !quote?.trim() && !documents.length))
+      return
+    // A message whose files still upload waits for them, and one sent while
+    // a message waits goes after it; the composer clears at once either way.
+    if (documents.some((d) => d.isUploading) || heldStore.get().length) {
+      if (promptedForQuota()) return
+      heldStore.update((held) => [
+        ...held,
+        {
+          id: crypto.randomUUID(),
+          text,
+          quote: quote ?? undefined,
+          documents,
+          options,
+          inChat: thread.track(),
+        },
+      ])
+    } else {
+      const result = handleQuery(text, {
+        quote: quote ?? undefined,
+        attachments: uploadsOf(documents),
+      })
+      if (!result) return
     }
+    setInput('')
+    setQuote(null)
+    composerDocuments.update((previous) =>
+      previous.filter((d) => !documents.includes(d) && !d.isUnsupported),
+    )
   }
   const editMessage = (index: number, content: string) => {
     void handleQuery(content, {
@@ -762,6 +866,56 @@ export function ChatInterface({
   const retryLastMessage = () => {
     if (generationBlocked) return
     void thread.retry({ options }).catch(thread.report)
+  }
+  // Once the API credits are accepted, the send the hourly limit refused
+  // goes again.
+  const acceptCredits = async () => {
+    setCreditsAsked(null)
+    let accepted: boolean
+    try {
+      accepted = await api.acceptCredits()
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === 'AbortError') return
+      logError('Failed to keep chatting with API credits', cause, {
+        component: 'ChatInterface',
+        action: 'acceptCredits',
+      })
+      toast({
+        title: 'Failed to keep chatting with API credits',
+        description:
+          cause instanceof HarnessError ? cause.message : 'Please try again.',
+        variant: 'destructive',
+      })
+      return
+    }
+    if (
+      streamError?.code === ERROR_CODES.quotaExhausted &&
+      streamError.kind === QUOTA_KINDS.hourly
+    )
+      retryLastMessage()
+    // The account keeps the choice of the offer accepted, so no device asks
+    // again in this workspace.
+    if (!accepted || !user) return
+    try {
+      await user.update({
+        unsafeMetadata: withCreditsAllowed(
+          user.unsafeMetadata,
+          api.client.workspace,
+          true,
+        ),
+      })
+    } catch (cause) {
+      logError('Failed to remember the choice to use API credits', cause, {
+        component: 'ChatInterface',
+        action: 'acceptCredits',
+      })
+      toast({
+        title: 'Your choice to use API credits was not saved',
+        description:
+          'API credits pay here, but other devices and later visits will ask again.',
+        variant: 'destructive',
+      })
+    }
   }
   const compactChat = () => {
     if (generationBlocked) return
@@ -815,6 +969,17 @@ export function ChatInterface({
       submit: () => questionActions.current.submit(),
     }),
     [canAnswer, canSubmitAnswers, thread.answerSaves, thread.sentAnswers],
+  )
+  const artifactVersions = useMemo<ArtifactVersions | undefined>(
+    () =>
+      thread.artifactVersions && currentChat.id
+        ? {
+            threadId: currentChat.id,
+            drawings: thread.artifactVersions,
+            loadLatest: (artifactId) => loadLatestArtifact(api, artifactId),
+          }
+        : undefined,
+    [thread.artifactVersions, currentChat.id, api],
   )
   // Message actions wait for the reply in progress, as on main.
   const deleteMessage = (index: number) => {
@@ -881,6 +1046,7 @@ export function ChatInterface({
     retryToolCall,
     loadImage: thread.loadImage,
     loadDocumentText: thread.documentText,
+    loadOriginalFile: thread.originalFile,
     speak: thread.speak,
   })
   // The harness ends the turns queued behind a reply it stops, so with a
@@ -897,7 +1063,7 @@ export function ChatInterface({
   const stopReply = useRef(cancelGenerationAndResumeQueue)
   stopReply.current = cancelGenerationAndResumeQueue
   useEffect(() => {
-    if (loadingState !== 'loading') return
+    if (loadingState !== 'loading' || workspaceChoice.isPending) return
     const stopWithEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing)
         return
@@ -912,10 +1078,12 @@ export function ChatInterface({
     }
     window.addEventListener('keydown', stopWithEscape)
     return () => window.removeEventListener('keydown', stopWithEscape)
-  }, [loadingState])
+  }, [loadingState, workspaceChoice.isPending])
   const queuedMessages = thread.queue
   const removeQueuedMessage = (id: string) => {
-    void thread.removeQueued(id).catch(thread.report)
+    if (heldStore.get().some((message) => message.id === id))
+      removeHeldMessage(id)
+    else void thread.removeQueued(id).catch(thread.report)
   }
   // Every favorite listed, the most recently pinned first.
   const favoriteChats = useMemo(() => {
@@ -977,7 +1145,9 @@ export function ChatInterface({
       toast({
         title: 'Failed to move chat to local',
         description: isAttachmentsUnavailable(error)
-          ? 'Some attachments in this chat could not be downloaded. Check your connection and try again.'
+          ? error instanceof HarnessError && error.detail.action === 'stop'
+            ? error.message
+            : 'Some attachments in this chat could not be downloaded. Check your connection and try again.'
           : 'Please try again.',
         variant: 'destructive',
       })
@@ -1315,34 +1485,100 @@ export function ChatInterface({
     // Only a newly flagged chat is stopped.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentChatIsFlagged, currentChat.id])
+  // The uploads under way, by the file the composer, or a message held for
+  // it, shows for each, which removing the file or the message ends.
+  const uploadsRef = useRef(new Map<string, AbortController>())
+  // The uploads end with the page, which leaves nothing to send them with.
+  useEffect(() => {
+    const uploads = uploadsRef.current
+    return () => {
+      for (const upload of uploads.values()) upload.abort()
+    }
+  }, [])
+  // An upload that ends changes its file where the file is: in the composer,
+  // or in the message held for it.
+  const changeDocument = (
+    id: string,
+    change: (document: ProcessedDocument) => ProcessedDocument,
+  ) => {
+    const changed = (documents: ProcessedDocument[]) =>
+      documents.map((d) => (d.id === id ? change(d) : d))
+    composerDocuments.update(changed)
+    heldStore.update((held) =>
+      held.map((message) =>
+        message.documents.some((d) => d.id === id)
+          ? { ...message, documents: changed(message.documents) }
+          : message,
+      ),
+    )
+  }
+  // Messages that were not sent go back to the composer, ahead of what was
+  // written since, with the files they still hold.
+  const restoreHeld = (messages: HeldMessage[]) => {
+    const ids = new Set(messages.map(({ id }) => id))
+    heldStore.update((held) => held.filter(({ id }) => !ids.has(id)))
+    const joined = (parts: (string | null | undefined)[]) =>
+      parts
+        .filter((part): part is string => !!part?.trim())
+        .join(CONSTANTS.RESTORED_MESSAGE_SEPARATOR)
+    setInput((draft) => joined([...messages.map(({ text }) => text), draft]))
+    setQuote(
+      (current) =>
+        joined([...messages.map(({ quote }) => quote), current]) || null,
+    )
+    composerDocuments.update((current) => [
+      ...messages.flatMap(({ documents }) => documents),
+      ...current,
+    ])
+  }
+  // A message held for a file that did not upload goes back to the composer
+  // without it, rather than being sent without it, and takes the messages
+  // held after it along, so none goes ahead of it.
+  const returnHeldWithout = (id: string, fileName: string, cause: unknown) => {
+    const held = heldStore.get()
+    const index = held.findIndex(({ documents }) =>
+      documents.some((d) => d.id === id),
+    )
+    if (index < 0) return false
+    const message = held[index]
+    restoreHeld([
+      { ...message, documents: message.documents.filter((d) => d.id !== id) },
+      ...held.slice(index + 1),
+    ])
+    if (!isAbort(cause))
+      toast({
+        title: 'Processing failed',
+        description: `${uploadErrorMessage(cause)} Your message is back in the message box without ${fileName}.`,
+        variant: 'destructive',
+        position: 'top-right',
+      })
+    return true
+  }
   async function processFileForChat(file: File) {
     const localId = crypto.randomUUID()
-    setProcessedDocuments((previous) => [
+    const upload = new AbortController()
+    uploadsRef.current.set(localId, upload)
+    composerDocuments.update((previous) => [
       ...previous,
       { id: localId, name: file.name, time: new Date(), isUploading: true },
     ])
     try {
-      const descriptor = await thread.upload(file)
-      setProcessedDocuments((previous) =>
-        previous.map((d) =>
-          d.id === localId
-            ? {
-                id: descriptor.id,
-                name: descriptor.fileName,
-                time: d.time,
-                attachment: attachmentView(descriptor),
-                descriptor,
-              }
-            : d,
-        ),
-      )
+      const descriptor = await thread.upload(file, upload.signal)
+      changeDocument(localId, (d) => ({
+        id: descriptor.id,
+        name: descriptor.fileName,
+        time: d.time,
+        attachment: attachmentView(descriptor),
+        descriptor,
+      }))
     } catch (cause) {
+      if (returnHeldWithout(localId, file.name, cause)) return
       // A file the harness cannot read stays, marked, until it is removed.
       if (
         cause instanceof HarnessError &&
         cause.code === ERROR_CODES.attachmentUnsupported
       ) {
-        setProcessedDocuments((previous) =>
+        composerDocuments.update((previous) =>
           previous.map((d) =>
             d.id === localId
               ? {
@@ -1356,7 +1592,7 @@ export function ChatInterface({
         )
         return
       }
-      setProcessedDocuments((previous) =>
+      composerDocuments.update((previous) =>
         previous.filter((d) => d.id !== localId),
       )
       if (cause instanceof DOMException && cause.name === 'AbortError') return
@@ -1366,6 +1602,8 @@ export function ChatInterface({
         variant: 'destructive',
         position: 'top-right',
       })
+    } finally {
+      uploadsRef.current.delete(localId)
     }
   }
   // A file added in a project, or one still loading, is offered to it.
@@ -1442,7 +1680,7 @@ export function ChatInterface({
     setShowAddToProjectModal(false)
     if (!pending) return
     if (!addToProject) {
-      for (const file of pending.files) await processFileForChat(file)
+      await Promise.all(pending.files.map(processFileForChat))
       return
     }
     // The sidebar opens to the project's documents, where every file shows
@@ -1451,13 +1689,26 @@ export function ChatInterface({
     setIsSidebarOpen(true)
     await Promise.all(pending.files.map(addFileToProject))
   }
-  const removeDocument = (id: string) =>
-    setProcessedDocuments((previous) => previous.filter((d) => d.id !== id))
+  const removeDocument = (id: string) => {
+    uploadsRef.current.get(id)?.abort()
+    composerDocuments.update((previous) => previous.filter((d) => d.id !== id))
+  }
+  // A held message removed is not sent, and its uploads end.
+  const removeHeldMessage = (id: string) => {
+    const message = heldStore.get().find((held) => held.id === id)
+    if (!message) return
+    heldStore.update((held) => held.filter((other) => other.id !== id))
+    for (const document of message.documents)
+      uploadsRef.current.get(document.id)?.abort()
+  }
   useEffect(() => {
     initializeRenderers()
     void verifyChatService()
       .then(() => setVerificationStatus('verified'))
       .catch(() => setVerificationStatus('failed'))
+    return watchChatService((verified) =>
+      setVerificationStatus(verified ? 'verified' : 'failed'),
+    )
   }, [api])
   const {
     passkeyActive,
@@ -1555,11 +1806,64 @@ export function ChatInterface({
     if (cloudSyncEnabled || !initialChatId || isLocalChatUrl) return
     setInput('')
     setQuote(null)
-    setProcessedDocuments([])
+    heldStore.set([])
+    for (const upload of uploadsRef.current.values()) upload.abort()
+    composerDocuments.set([])
     void router.replace('/', undefined, { shallow: true })
     // Only a change of the storage mode moves the view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cloudSyncEnabled])
+  // The chat the message sent last from the hold went to, until its turn
+  // has started or failed to.
+  const sentFromHold = useRef<(() => boolean) | null>(null)
+  // A held message is sent once its files have uploaded, after the messages
+  // held before it, as a message sent then is: into the queue while a reply
+  // runs. It waits while the chat takes another turn, stops its reply or
+  // has yet to send the message written as it stopped, or has yet to list a
+  // message in its queue, any of which it would otherwise race. Held
+  // messages go back to the composer once their chat closes, and so does
+  // one the chat refuses, as a refused message stays there, with those held
+  // after it. Those held after one whose turn failed to start go back too,
+  // rather than ahead of it, which the chat offers to send again. This runs
+  // after the effect that clears what a chat closed with cloud sync held.
+  useEffect(() => {
+    const held = heldStore.get()
+    const left = held.filter(({ inChat }) => !inChat())
+    if (left.length) {
+      restoreHeld(left)
+      toast({
+        title: 'Message not sent',
+        description:
+          'The chat closed before its files finished uploading, so your message is back in the message box.',
+        position: 'top-right',
+      })
+      return
+    }
+    if (
+      isChatHydrating ||
+      thread.status === 'submitting' ||
+      thread.stopping ||
+      thread.waitsForStop() ||
+      queuedMessages.some(({ sending }) => sending)
+    )
+      return
+    const sentTo = sentFromHold.current
+    sentFromHold.current = null
+    if (sentTo?.() && thread.error) {
+      restoreHeld(held)
+      return
+    }
+    const [next] = held
+    if (!next || next.documents.some((d) => d.isUploading)) return
+    heldStore.update((messages) => messages.filter(({ id }) => id !== next.id))
+    const result = handleQuery(next.text, {
+      options: next.options,
+      quote: next.quote,
+      attachments: uploadsOf(next.documents),
+    })
+    if (result) sentFromHold.current = next.inChat
+    else restoreHeld([next, ...heldStore.get()])
+  })
   // A project the address names that cannot open, because it failed to
   // load or the key is refused, leaves the address, whose chat list would
   // hide every chat outside it.
@@ -1580,11 +1884,21 @@ export function ChatInterface({
     // The address moves once the project turns out unavailable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectUnavailable])
+  // A link that asks for Premium opens the offer: a project route's, or the
+  // browser extension's at the free daily limit. A subscriber, who may follow
+  // the extension's link after upgrading, is not offered it again.
   useEffect(() => {
-    if (!router.isReady || router.query.upgrade !== 'projects') return
-    setIsSubscribePromptOpen(true)
+    const asked = router.query.upgrade
+    if (
+      !router.isReady ||
+      typeof asked !== 'string' ||
+      !UPGRADE_PROMPTS.includes(asked) ||
+      isSubscriptionLoading
+    )
+      return
+    if (!chat_subscription_active) setIsSubscribePromptOpen(true)
     void router.replace('/chat', undefined, { shallow: true })
-  }, [router])
+  }, [router, isSubscriptionLoading, chat_subscription_active])
 
   // Handle upgrade requests from error CTA buttons and quota-gated sends
   useEffect(() => {
@@ -1602,6 +1916,7 @@ export function ChatInterface({
   createNewChatRef.current = createNewChat
   // Keyboard shortcuts
   useEffect(() => {
+    if (workspaceChoice.isPending) return
     const handleKeyDown = (e: KeyboardEvent) => {
       // Cmd+. (or Ctrl+.) to toggle sidebar
       if ((e.metaKey || e.ctrlKey) && e.key === '.') {
@@ -1643,6 +1958,7 @@ export function ChatInterface({
     hasCurrentMessages,
     isSearchModalOpen,
     handleOpenSearchModal,
+    workspaceChoice.isPending,
   ])
 
   // iOS Safari keyboard fix: keep a CSS var in sync with the *visual* viewport height.
@@ -1657,7 +1973,7 @@ export function ChatInterface({
     let zoomed = false
 
     const update = () => {
-      const height = vv?.height ?? window.innerHeight
+      const height = getUnzoomedViewportHeight()
       // Pinch-zooming changes the visual viewport's height as well, and the
       // conversation should stay under the fingers instead of following it.
       const wasZoomed = zoomed
@@ -1713,7 +2029,11 @@ export function ChatInterface({
       event: CustomEvent<ArtifactPreviewSidebarEventDetail>,
     ) => {
       if (!event.detail) return
-      const { action, artifact, toolCallId } = event.detail
+      const { action, artifact, toolCallId, latestArtifactId } = event.detail
+      const opened: OpenedArtifactPreview = {
+        artifact,
+        ...(latestArtifactId ? { latestArtifactId } : {}),
+      }
       // Toggle: clicking the inline card while its artifact is already open
       // closes the sidebar instead of re-opening it.
       const sameArtifact =
@@ -1722,14 +2042,14 @@ export function ChatInterface({
         artifactPreviewTargetsEqual(
           artifactPreview,
           activeArtifactToolCallId,
-          artifact,
+          opened,
           toolCallId,
         )
       if (action === 'toggle' && sameArtifact) {
         setIsArtifactSidebarOpen(false)
         return
       }
-      setArtifactPreview(artifact)
+      setArtifactPreview(opened)
       setActiveArtifactToolCallId(toolCallId ?? null)
       setIsArtifactSidebarOpen(true)
       setIsVerifierSidebarOpen(false)
@@ -1868,13 +2188,14 @@ export function ChatInterface({
   // reply, as what it is given keeps its identity.
   const composerActions = useStableHandlers({
     submit: handleSubmit,
+    // A suggested question is sent as if typed into the empty composer.
+    askQuestion: submitComposer,
     cancelGeneration: cancelGenerationAndResumeQueue,
     focusInput: handleInputFocusWithRateLimitCheck,
     uploadFile: handleFileUpload,
     removeDocument,
     clearQuote: () => setQuote(null),
     openPromptLibrary: handleOpenPromptLibrary,
-    setActivePreset: handleSetActivePreset,
     clearPromptPreset: () => handleSetActivePreset(null),
     toggleWebSearch: handleWebSearchToggle,
     toggleResearch: handleResearchToggle,
@@ -1885,6 +2206,9 @@ export function ChatInterface({
     setThinkingEnabled,
     setAutoIntelligence,
     compact: compactChat,
+    requestNotification,
+    enableAlwaysNotify,
+    dismissNotifyBanner,
   })
   const composerConnectors = useMemo<ComposerConnectors | undefined>(
     () =>
@@ -1896,21 +2220,40 @@ export function ChatInterface({
         : undefined,
     [connectorsOffered, connectorsAvailable, composerActions],
   )
+  const notifyBanner = useMemo(
+    () => (
+      <StreamNotifyBanner
+        bannerState={notifyBannerState}
+        onNotify={composerActions.requestNotification}
+        onNotifyAlways={composerActions.enableAlwaysNotify}
+        onDismiss={composerActions.dismissNotifyBanner}
+      />
+    ),
+    [notifyBannerState, composerActions],
+  )
   const composerHeader = useMemo(
     () =>
-      // With a preset active, the preset tab attached to the input card
-      // already opens the library; the mobile Prompts button would collide
-      // with it.
-      !showChatHeader && !activePreset ? (
-        <div className="mb-3 md:hidden">
-          <PromptPresetSuggestions
-            activePreset={activePreset}
-            onSetActive={composerActions.setActivePreset}
-            onOpenLibrary={composerActions.openPromptLibrary}
-          />
-        </div>
+      !showChatHeader && !hasDraft ? (
+        <SuggestedQuestions
+          questions={suggestedQuestions}
+          onAsk={composerActions.askQuestion}
+          // With a preset active, the preset tab attached to the input card
+          // already opens the library; the mobile Prompts button would collide
+          // with it.
+          onOpenLibrary={
+            activePreset ? undefined : composerActions.openPromptLibrary
+          }
+          // Stands clear of the preset tab, which juts out above the card.
+          className={cn('md:hidden', activePreset ? 'mb-8' : 'mb-3')}
+        />
       ) : undefined,
-    [showChatHeader, activePreset, composerActions],
+    [
+      showChatHeader,
+      hasDraft,
+      activePreset,
+      suggestedQuestions,
+      composerActions,
+    ],
   )
   const modelSelectorButton = useMemo(
     () =>
@@ -2035,6 +2378,22 @@ export function ChatInterface({
     )
   }
 
+  if (workspaceChoice.isAsking)
+    return (
+      <WorkspaceChoiceScreen
+        workspaces={workspaceChoice.offered}
+        onChoose={workspaceChoice.choose}
+        onDismiss={workspaceChoice.dismiss}
+      />
+    )
+
+  if (workspaceChoice.isPending)
+    return (
+      <div role="status" aria-label="Loading workspace">
+        <LogoLoading />
+      </div>
+    )
+
   if (!session || !logoAnimDone) {
     return (
       <LogoLoading isLoading={!session} onFinished={handleLogoAnimFinished} />
@@ -2042,6 +2401,28 @@ export function ChatInterface({
   }
 
   const showChatLoading = isChatHydrating && !historyProblem
+  // The hourly limit, or the API credits that pay past it in its place.
+  const quotaNotice = (className: string, pillClassName?: string) =>
+    credits?.mode === 'credits' ? (
+      <ApiCreditsIndicator
+        until={credits.until}
+        className={className}
+        pillClassName={pillClassName}
+      />
+    ) : shouldShowRateLimitBanner(rateLimit) ? (
+      <RateLimitBanner
+        rateLimit={rateLimit}
+        onCheckAgain={checkQuota}
+        credits={credits}
+        onUseCredits={
+          credits?.mode === 'offered'
+            ? () => setCreditsAsked(credits.until)
+            : undefined
+        }
+        className={className}
+        pillClassName={pillClassName}
+      />
+    ) : null
   // A chat whose history could not open explains why in its place.
   const streamErrorBanner = streamError && !historyProblem && (
     <StreamErrorBanner
@@ -2060,6 +2441,31 @@ export function ChatInterface({
     !showChatHeader &&
     (streamError?.code === ERROR_CODES.keyRequired ||
       streamError?.code === ERROR_CODES.keyMismatch)
+  // The queue above the composer, the welcome screen's too: the messages the
+  // chat queued, then those held for their files, which were sent after.
+  const messageQueue = (
+    <MessageQueue
+      queue={[
+        ...queuedMessages,
+        ...heldMessages.map(({ id, text, quote, documents }) => ({
+          id,
+          text,
+          ...(quote ? { quote } : {}),
+          attachments: documents.flatMap((d) =>
+            d.attachment ? [d.attachment] : [],
+          ),
+          uploading: documents
+            .filter((d) => d.isUploading)
+            .map((d) => ({ id: d.id, fileName: d.name })),
+          held: true,
+        })),
+      ]}
+      onRemove={removeQueuedMessage}
+      onSend={(queueId) => {
+        void thread.sendQueued(queueId).catch(thread.report)
+      }}
+    />
+  )
 
   const hideTopControlsOnMobile =
     windowWidth < CONSTANTS.MOBILE_BREAKPOINT &&
@@ -2170,7 +2576,7 @@ export function ChatInterface({
                 className={cn(
                   'flex items-center justify-center rounded-lg border p-2.5 transition-all duration-200 disabled:cursor-wait disabled:opacity-60',
                   isTemporaryMode
-                    ? 'border-orange-500/40 bg-surface-chat-background bg-gradient-to-b from-orange-500/15 to-orange-500/15 text-orange-500 hover:from-orange-500/25 hover:to-orange-500/25'
+                    ? 'border-highlight/40 bg-primary/10 text-highlight hover:bg-primary/20'
                     : 'border-transparent bg-surface-chat-background text-content-secondary hover:border-border-subtle hover:bg-surface-chat hover:text-content-primary',
                 )}
               >
@@ -2298,7 +2704,7 @@ export function ChatInterface({
       {(isTemporaryMode || currentChat.isTemporary) && !showChatHeader && (
         <div
           inert={isSidebarCoveringChat}
-          className="pointer-events-none fixed top-[var(--app-top,0px)] z-40 flex items-center gap-1.5 rounded-br-lg bg-[hsl(18,90%,92%)] py-7 pl-16 pr-3 text-xs font-medium text-orange-600 transition-all duration-300 dark:bg-[hsl(20,40%,15%)] dark:text-orange-500 md:py-2 md:pl-3"
+          className="pointer-events-none fixed top-[var(--app-top,0px)] z-40 flex items-center gap-1.5 rounded-br-lg bg-primary py-7 pl-16 pr-3 text-xs font-medium text-primary-foreground transition-all duration-300 md:py-2 md:pl-3"
           style={{
             left: (() => {
               const isMobile = windowWidth < CONSTANTS.MOBILE_BREAKPOINT
@@ -2538,7 +2944,9 @@ export function ChatInterface({
       <ArtifactSidebar
         isOpen={isArtifactSidebarOpen}
         onClose={() => setIsArtifactSidebarOpen(false)}
-        artifact={artifactPreview}
+        artifact={openedArtifact.artifact}
+        loading={openedArtifact.loading}
+        latestFailed={openedArtifact.latestFailed}
         isDarkMode={isDarkMode}
         width={artifactSidebarWidth}
         onWidthChange={setArtifactSidebarWidth}
@@ -2709,7 +3117,7 @@ export function ChatInterface({
           className={cn(
             'relative flex h-full flex-col transition-colors',
             isTemporaryMode
-              ? 'bg-orange-500/15 p-2'
+              ? 'bg-primary/15 p-2'
               : 'bg-surface-chat-background',
           )}
         >
@@ -2724,14 +3132,7 @@ export function ChatInterface({
             {showEmptyChatGrid && <GridTexture />}
             {/* Rate Limit Banner (desktop) — on mobile this renders as a
                 floating pill above the chat input instead. */}
-            {!hasVisibleChatHeader && shouldShowRateLimitBanner(rateLimit) && (
-              <RateLimitBanner
-                rateLimit={rateLimit}
-                onCheckAgain={checkQuota}
-                isDarkMode={isDarkMode}
-                className="hidden md:flex"
-              />
-            )}
+            {!hasVisibleChatHeader && quotaNotice('hidden md:flex')}
 
             {hasVisibleChatHeader && (
               <ChatHeader
@@ -2740,18 +3141,14 @@ export function ChatInterface({
                 isLoading={showChatLoading}
                 isUnavailable={!!historyProblem}
                 isSynced={thread.synced}
+                onRename={
+                  canRename
+                    ? (title) => updateChatTitle(currentChat.id, title)
+                    : undefined
+                }
                 actions={topControls}
                 leadingAction={sidebarToggle}
-                notice={
-                  shouldShowRateLimitBanner(rateLimit) ? (
-                    <RateLimitBanner
-                      rateLimit={rateLimit}
-                      onCheckAgain={checkQuota}
-                      isDarkMode={isDarkMode}
-                      className="w-auto px-0"
-                    />
-                  ) : undefined
-                }
+                notice={quotaNotice('w-auto px-0')}
                 className="relative z-30"
               />
             )}
@@ -2883,9 +3280,11 @@ export function ChatInterface({
                       onRetryToolCall={messageActions.retryToolCall}
                       loadImage={messageActions.loadImage}
                       loadDocumentText={messageActions.loadDocumentText}
+                      loadOriginalFile={messageActions.loadOriginalFile}
                       speak={messageActions.speak}
                       questions={questionAnswering}
                       approvals={connectorApprovals}
+                      artifactVersions={artifactVersions}
                       imagesUnsaved={!isSignedIn && !isTemporaryMode}
                       earlierMessageCount={Math.max(
                         0,
@@ -2915,8 +3314,14 @@ export function ChatInterface({
                       activePromptPreset={activePreset}
                       onOpenPromptLibrary={handleOpenPromptLibrary}
                       onSelectPromptPreset={handleSetActivePreset}
+                      suggestedQuestions={suggestedQuestions}
+                      onAskSuggestedQuestion={composerActions.askQuestion}
+                      hasDraft={hasDraft}
                       composerNotice={
-                        showKeyErrorOnWelcome ? streamErrorBanner : undefined
+                        <>
+                          {showKeyErrorOnWelcome && streamErrorBanner}
+                          {messageQueue}
+                        </>
                       }
                       quote={quote}
                       onClearQuote={() => setQuote(null)}
@@ -2985,14 +3390,9 @@ export function ChatInterface({
                       onSubmit={handleSubmit}
                       className="pointer-events-auto relative z-10 mx-auto max-w-3xl px-1 @3xl/conversation:px-8"
                     >
-                      {shouldShowRateLimitBanner(rateLimit) && (
-                        <RateLimitBanner
-                          rateLimit={rateLimit}
-                          onCheckAgain={checkQuota}
-                          isDarkMode={isDarkMode}
-                          className="mb-2 flex @3xl/conversation:hidden"
-                          pillClassName="rounded-full border"
-                        />
+                      {quotaNotice(
+                        'mb-2 flex @3xl/conversation:hidden',
+                        'rounded-full border',
                       )}
                       {streamErrorBanner}
                       {isCompacting ? (
@@ -3006,13 +3406,7 @@ export function ChatInterface({
                           />
                         )
                       )}
-                      <MessageQueue
-                        queue={queuedMessages}
-                        onRemove={removeQueuedMessage}
-                        onSend={(queueId) => {
-                          void thread.sendQueued(queueId).catch(thread.report)
-                        }}
-                      />
+                      {messageQueue}
                       <ChatInput
                         key={isChatHydrating ? 'loading' : 'ready'}
                         chatId={currentChat.id}
@@ -3040,6 +3434,8 @@ export function ChatInterface({
                         onOpenPromptLibrary={composerActions.openPromptLibrary}
                         onClearPromptPreset={composerActions.clearPromptPreset}
                         mobileHeader={composerHeader}
+                        banner={notifyBanner}
+                        hideTabs={notifyBannerState !== 'hidden'}
                         hasMessages={showChatHeader}
                         modelSelectorButton={modelSelectorButton}
                         webSearchEnabled={effectiveWebSearchEnabled}
@@ -3182,6 +3578,11 @@ export function ChatInterface({
         isOpen={isSubscribePromptOpen}
         onClose={handleCloseSubscribePrompt}
         isSignedIn={!!isSignedIn}
+      />
+      <ApiCreditsConfirmation
+        offer={creditsOffer}
+        onConfirm={() => void acceptCredits()}
+        onCancel={() => setCreditsAsked(null)}
       />
     </div>
   )

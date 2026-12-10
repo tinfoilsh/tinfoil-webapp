@@ -31,6 +31,7 @@ const models: BaseModel[] = [
     badges: [],
     reasoning: null,
     deprecated: false,
+    multimodal: false,
   },
 ]
 

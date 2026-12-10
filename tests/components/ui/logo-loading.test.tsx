@@ -54,11 +54,15 @@ function ring(container: HTMLElement) {
   return container.querySelector('svg > circle')!
 }
 
-it('server-renders a bounded ring and open lock before styles load', () => {
-  const container = document.createElement('div')
-  container.innerHTML = renderToStaticMarkup(<LogoLoading />)
+it('keeps the server-rendered ring and open lock out of view before styles load', () => {
+  const html = renderToStaticMarkup(<LogoLoading />)
+  const { container } = render(
+    <div dangerouslySetInnerHTML={{ __html: html }} />,
+  )
   expect(lockPath(container)).toBe(OPEN)
   const [ring, lock] = container.querySelectorAll('svg')
+  expect(ring).not.toBeVisible()
+  expect(lock).not.toBeVisible()
   expect([ring.getAttribute('width'), ring.getAttribute('height')]).toEqual([
     '64',
     '64',

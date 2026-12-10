@@ -21,6 +21,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { client, KEY, signIn, testSession } from '../../harness-fixture'
 import { refuseFetch } from './chat-interface-fixture'
 import { chatPage } from './chat-page-mocks'
+import { replyText } from './reply-text'
 
 vi.mock('@clerk/react', async () => (await import('./chat-page-mocks')).clerk)
 vi.mock('next/router', async () => (await import('./chat-page-mocks')).router)
@@ -508,7 +509,7 @@ it('queues a message sent while the chat compacts, and streams its reply once th
     },
   )
 
-  expect(await screen.findByText('Third answer')).toBeInTheDocument()
+  expect(await screen.findByText(replyText('Third answer'))).toBeInTheDocument()
   // The queued message's reply streams as any reply does.
   expect(compactingStatus()).not.toBeInTheDocument()
   expect(
@@ -564,7 +565,7 @@ it('says the chat is compacting while a turn compacts it before the reply', asyn
       delta: 'Third answer',
     },
   )
-  expect(await screen.findByText('Third answer')).toBeInTheDocument()
+  expect(await screen.findByText(replyText('Third answer'))).toBeInTheDocument()
   expect(compactingStatus()).not.toBeInTheDocument()
   run.emit(0, {
     type: 'RUN_FINISHED',

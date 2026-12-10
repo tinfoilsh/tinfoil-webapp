@@ -1,0 +1,1661 @@
+import {
+  chromium,
+  expect,
+  test,
+  type BrowserContext,
+  type Dialog,
+  type Page,
+  type Worker,
+} from '@playwright/test'
+import type { BrowserAction, BrowserResult } from '@tinfoil/chat-client/types'
+import { build } from 'esbuild'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { createServer, type Server } from 'node:http'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type * as Driver from './driver-entry'
+import { clickToolbar } from './toolbar'
+
+declare global {
+  var browserTest: typeof Driver
+}
+const root = fileURLToPath(new URL('../..', import.meta.url))
+const extension = path.join(root, '.output/chrome-mv3')
+const MAX_SNAPSHOT_OBSERVATIONS = 10
+// Where the tip of the task's cursor lies within its picture.
+const CURSOR_TIP = { x: 6, y: 3 }
+const DEVICE_SCALE_FACTOR = 2
+const WINDOW_SIZE = '1500,1000'
+// The longest side of the picture of a viewport that a model is given.
+const MAX_PICTURE_SIDE = 1280
+// A movement the user can follow is drawn at this many places at least
+// between where it sets off and where it arrives; a jump is drawn at none.
+const PLACES_ON_THE_WAY = 5
+// A page that is drawn produces this many animation frames well within the
+// deadline; one the browser stopped drawing produces a few at most.
+const DRAWN_FRAMES = 20
+const DRAWN_FRAMES_DEADLINE_MS = 2_000
+// A document Chrome shows in its PDF viewer, and a link a page opens an app
+// with: going to either, a tab stays open and Chrome lets go of it.
+const PDF = [
+  '%PDF-1.1',
+  '1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj',
+  '2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj',
+  '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj',
+  'trailer<</Root 1 0 R>>',
+  '%%EOF',
+].join('\n')
+const APP_LINK = 'zoommtg://zoom.us/join'
+// A rich-text editor whose element has no role of its own, as a mail
+// composer's does. It keeps its own text, as editors do, and changes it only
+// as the browser reports input: what is written into its element directly is
+// lost as it draws its text again.
+const EDITOR = `<!doctype html><title>Editor</title><h1>Draft</h1>
+<div id="editor" contenteditable style="white-space:pre-wrap;min-height:80px">Notes</div>
+<button onclick="document.querySelector('output').textContent=text">Save draft</button><output></output>
+<script>
+let text = 'Notes'
+const editor = document.querySelector('#editor')
+const offset = (node, at) => {
+  const range = document.createRange()
+  range.setStart(editor, 0)
+  range.setEnd(node, at)
+  return range.toString().length
+}
+editor.addEventListener('beforeinput', (event) => {
+  event.preventDefault()
+  if (event.inputType !== 'insertText') return
+  const [target] = event.getTargetRanges()
+  text = text.slice(0, offset(target.startContainer, target.startOffset)) + event.data + text.slice(offset(target.endContainer, target.endOffset))
+  editor.textContent = text
+})
+</script>`
+// A conversation in a mail app, laid out as Proton Mail lays it out: the
+// message and the composer its reply opens are each written by the page into
+// a frame sandboxed without scripts, and the page follows what is typed in the
+// composer from outside it.
+const MAIL = `<!doctype html><title>Quarterly report | Mail</title>
+<style>.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}</style>
+<h1>Quarterly report</h1>
+<button id="reply"><svg role="img" aria-hidden="true" focusable="false" width="16" height="16"><path d="M1 8l7-7v14z"/></svg><span class="sr-only">Reply</span></button>
+<iframe title="Email content" src="about:blank" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>
+<div id="composer"></div>
+<script>
+const write = (frame, html) => {
+  const doc = frame.contentDocument
+  doc.open()
+  doc.write(html)
+  doc.close()
+  return doc
+}
+write(document.querySelector('iframe'), '<p>Could you send me the numbers?</p>')
+document.querySelector('#reply').onclick = () => {
+  const composer = document.querySelector('#composer')
+  composer.innerHTML = '<iframe title="Email composer" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe><button id="send">Send</button><output></output>'
+  const editor = write(composer.querySelector('iframe'), '<div id="rooster-editor"><div><br></div><div>Sent with Mail</div></div>').getElementById('rooster-editor')
+  editor.contentEditable = 'true'
+  const lines = () => Array.from(editor.children, (line) => line.textContent).join('\\n')
+  let draft = lines()
+  editor.addEventListener('input', () => {
+    draft = lines()
+  })
+  composer.querySelector('#send').onclick = () => {
+    composer.querySelector('output').textContent = 'Replied to Quarterly report: ' + draft
+  }
+}
+</script>`
+let server: Server
+let origin: string
+let context: BrowserContext
+let worker: Worker
+let extensionId: string
+let profile: string
+// The driver as the worker runs it, which a worker that starts in its place
+// is given too.
+let driverScript: string
+let fixturePage: Page | undefined
+// The next request for the held page, which the test releases. Held whole,
+// the page it replaces stays until then; held after its start, its document
+// commits when the request arrives and is parsed only once released.
+let held:
+  { arrived: () => void; released: Promise<void>; started: boolean } | undefined
+function holdNextPage(started: boolean) {
+  let release!: () => void
+  const released = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const arrived = new Promise<void>((resolve) => {
+    held = { arrived: resolve, released, started }
+  })
+  return { arrived, release }
+}
+
+test.beforeAll(async () => {
+  server = createServer((request, response) => {
+    if (request.url === '/doc.pdf') {
+      response.setHeader('Content-Type', 'application/pdf')
+      response.end(PDF)
+      return
+    }
+    response.setHeader('Content-Type', 'text/html')
+    if (request.url === '/join') {
+      response.end(
+        `<!doctype html><title>Join</title><h1>Joining in the app</h1><iframe src="${APP_LINK}"></iframe>`,
+      )
+      return
+    }
+    if (request.url === '/frame') {
+      response.end(
+        '<label>Frame name<input id="frame-name"></label><label>Frame password<input type="password" value="frame-secret"></label><button onclick="document.querySelector(\'output\').textContent=\'Frame saved\'">Save frame</button><output></output>',
+      )
+      return
+    }
+    if (request.url === '/next') {
+      response.end('<h1>Next page</h1>')
+      return
+    }
+    if (request.url === '/links') {
+      response.end(
+        '<!doctype html><title>Links</title><a href="/held">Technology</a><a href="#details">Details</a><h2 id="details">Details section</h2>',
+      )
+      return
+    }
+    // A held download is answered once the test releases it.
+    if (request.url === '/download') {
+      const pending = held
+      held = undefined
+      pending?.arrived()
+      void (pending?.released ?? Promise.resolve()).then(() => {
+        response.setHeader('Content-Type', 'text/csv')
+        response.setHeader(
+          'Content-Disposition',
+          'attachment; filename="report.csv"',
+        )
+        response.end('month,total\n')
+      })
+      return
+    }
+    if (request.url === '/held') {
+      const pending = held
+      held = undefined
+      const start =
+        '<!doctype html><title>Technology</title><h1>Technology</h1>'
+      if (pending?.started !== false) response.write(start)
+      pending?.arrived()
+      void (pending?.released ?? Promise.resolve()).then(() =>
+        response.end(
+          `${pending?.started === false ? start : ''}<button onclick="document.title='Late clicked'">Late button</button>`,
+        ),
+      )
+      return
+    }
+    if (request.url === '/form') {
+      response.end(
+        '<label>Card<input name="autocomplete" autocomplete="section-payment cc-number" value="sensitive-card"></label><label>Locked<input readonly value="fixed"></label><label>Count<input type="number" value="12"></label><label>Draft<input value="clear me"></label><div id="closed"></div><output></output><script>const root=document.querySelector("#closed").attachShadow({mode:"closed"});root.innerHTML="<button>Closed button</button>";root.querySelector("button").onclick=()=>document.querySelector("output").textContent="Closed clicked"</script>',
+      )
+      return
+    }
+    if (request.url === '/editor') {
+      response.end(EDITOR)
+      return
+    }
+    if (request.url === '/mail') {
+      response.end(MAIL)
+      return
+    }
+    if (request.url === '/moving') {
+      response.end(
+        `<!doctype html><title>Offer</title><iframe title="Offer" sandbox="allow-same-origin" srcdoc="<style>@keyframes sway{to{transform:translateX(40px)}}</style><button style='animation:sway .5s linear infinite alternate'>Moving offer</button>"></iframe>`,
+      )
+      return
+    }
+    if (request.url === '/long') {
+      response.end(
+        '<button>Top</button><div style="height:2000px"></div><button onclick="this.textContent=\'Bottom saved\'">Bottom</button>',
+      )
+      return
+    }
+    response.end(
+      `<!doctype html><title>Browser fixture</title><label>Name<input id="name" value="Before"></label><label>Password<input type="password" value="never-send-this"></label><button id="save" onclick="this.dataset.clicks=String(Number(this.dataset.clicks||0)+1);document.querySelector('output').textContent='Saved '+document.querySelector('#name').value">Save</button><output></output><select aria-label="Color"><option value="red">Red</option><option value="blue">Blue</option></select><div id="shadow"></div><iframe src="/frame"></iframe><iframe src="${origin.replace('localhost', '127.0.0.1')}/frame"></iframe><canvas id="canvas" width="80" height="40"></canvas><script>const root=document.querySelector('#shadow').attachShadow({mode:'open'});root.innerHTML='<button>Shadow button</button>';root.querySelector('button').onclick=()=>document.querySelector('output').textContent='Shadow clicked';const ctx=document.querySelector('#canvas').getContext('2d');ctx.fillStyle='red';ctx.fillRect(0,0,80,40)</script>`,
+    )
+  })
+  await new Promise<void>((resolve) => server.listen(0, resolve))
+  const address = server.address()
+  if (!address || typeof address === 'string')
+    throw new Error('No fixture port')
+  origin = `http://localhost:${address.port}`
+  profile = await mkdtemp(path.join(tmpdir(), 'tinfoil-extension-test-'))
+  context = await chromium.launchPersistentContext(profile, {
+    channel: 'chromium',
+    headless: true,
+    viewport: null,
+    args: [
+      `--disable-extensions-except=${extension}`,
+      `--load-extension=${extension}`,
+      '--enable-unsafe-extension-debugging',
+      // A screen as dense and a window as large as the ones the extension is
+      // used on, where the viewport is larger than the picture a model reads.
+      `--force-device-scale-factor=${DEVICE_SCALE_FACTOR}`,
+      `--window-size=${WINDOW_SIZE}`,
+    ],
+  })
+  worker =
+    context.serviceWorkers()[0] || (await context.waitForEvent('serviceworker'))
+  extensionId = new URL(worker.url()).host
+  const bundle = await build({
+    entryPoints: [path.join(root, 'tests/browser/driver-entry.ts')],
+    bundle: true,
+    minify: true,
+    write: false,
+    format: 'iife',
+    globalName: 'browserTest',
+    target: 'chrome142',
+    define: { 'import.meta.env': '{}' },
+  })
+  driverScript = `${bundle.outputFiles[0].text}\nglobalThis.browserTest = browserTest;`
+  await worker.evaluate(driverScript)
+})
+test.afterAll(async () => {
+  await context?.close()
+  await new Promise<void>((resolve) => server?.close(() => resolve()))
+  if (profile) await rm(profile, { recursive: true, force: true })
+})
+
+test.afterEach(async () => {
+  try {
+    if (worker) await worker.evaluate(() => globalThis.browserTest?.stop())
+  } finally {
+    await fixturePage?.close()
+    fixturePage = undefined
+  }
+})
+
+async function startFixture(suffix = '', actionTimeoutMs?: number) {
+  const page = await context.newPage()
+  fixturePage = page
+  await page.goto(`${origin}${suffix}`)
+  const tabId = await worker.evaluate(
+    ({ url, actionTimeoutMs }) => browserTest.start(url, actionTimeoutMs),
+    { url: page.url(), actionTimeoutMs },
+  )
+  return { page, tabId }
+}
+
+// Keeps a page from answering for a while, as a script that does not yield
+// does. The page takes the title given once it answers again.
+const stall = (page: Page, ms: number, answered: string) =>
+  page.evaluate(
+    ({ ms, answered }) => {
+      setTimeout(() => {
+        const end = Date.now() + ms
+        while (Date.now() < end);
+        document.title = answered
+      })
+    },
+    { ms, answered },
+  )
+const titleOf = (id: number) =>
+  worker.evaluate(async (id) => (await chrome.tabs.get(id)).title, id)
+
+// The values an expression took on the page, frame by frame, while an action
+// ran.
+async function sampled(
+  page: Page,
+  expression: string,
+  during: () => Promise<unknown>,
+): Promise<number[]> {
+  await page.evaluate(`(() => {
+    const seen = (globalThis.sampled = [])
+    const frame = () => {
+      if (globalThis.sampled !== seen) return
+      seen.push(${expression})
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  })()`)
+  await during()
+  return page.evaluate(() => {
+    const scope = globalThis as { sampled?: number[] }
+    const seen = scope.sampled ?? []
+    delete scope.sampled
+    return seen
+  })
+}
+
+// At how many places a movement was drawn on its way from one to another.
+function placesBetween(values: number[], from: number, to: number) {
+  return new Set(
+    values.filter(
+      (value) => value > Math.min(from, to) && value < Math.max(from, to),
+    ),
+  ).size
+}
+
+function ref(text: string, name: string) {
+  const line = text
+    .split('\n')
+    .find(
+      (line) =>
+        /^e\d+:(?!StaticText )/.test(line) &&
+        line.includes(JSON.stringify(name)),
+    )
+  const match = line?.match(/^(e\d+):/)
+  if (!match) throw new Error(`No element named ${name}: ${text}`)
+  return match[1]
+}
+const execute = (action: BrowserAction) =>
+  worker.evaluate((action) => browserTest.execute(action), action)
+// The code of what interrupted the task, if anything did.
+const interruption = () => worker.evaluate(() => browserTest.interruption())
+
+const tabOf = (url: string) =>
+  worker.evaluate(
+    async (url) =>
+      (await chrome.tabs.query({})).find((tab) => tab.url === url)!.id!,
+    url,
+  )
+// The tab group a tab is in, if it is in one.
+const groupOf = (id: number) =>
+  worker.evaluate(async (id) => {
+    const { groupId } = await chrome.tabs.get(id)
+    if (groupId === chrome.tabGroups.TAB_GROUP_ID_NONE) return null
+    const { title, color } = await chrome.tabGroups.get(groupId)
+    return { groupId, title, color }
+  }, id)
+
+// Loads the extension again, as an update to it does: its worker stops where
+// it is, with nothing of what it held, and another starts in its place.
+async function reloadExtension() {
+  const browser = await context.browser()!.newBrowserCDPSession()
+  try {
+    ;[worker] = await Promise.all([
+      context.waitForEvent('serviceworker'),
+      browser.send('Extensions.loadUnpacked', { path: extension }),
+    ])
+  } finally {
+    await browser.detach()
+  }
+  await worker.evaluate(driverScript)
+}
+
+// The middle of an element of the page.
+async function middleOf(page: Page, selector: string) {
+  const box = (await page.locator(selector).boundingBox())!
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+}
+
+// Where a point of the page lies in a picture of its viewport.
+async function inPicture(
+  page: Page,
+  picture: { width: number; height: number },
+  point: { x: number; y: number },
+) {
+  const viewport = await page.evaluate(() => ({
+    width: innerWidth,
+    height: innerHeight,
+  }))
+  return {
+    x: (point.x * picture.width) / viewport.width,
+    y: (point.y * picture.height) / viewport.height,
+  }
+}
+
+test('real debugger actions edit fields, click, select, keep refs and stop', async () => {
+  const { page, tabId } = await startFixture()
+  const read = await execute({ action: 'read', tabId })
+  expect(read.text).not.toContain('never-send-this')
+  const oldSave = ref(read.text, 'Save')
+  const filled = await execute({
+    action: 'fill',
+    tabId,
+    ref: ref(read.text, 'Name'),
+    text: 'Ada',
+  })
+  await expect(page.locator('#name')).toHaveValue('Ada')
+  expect(filled.text).toContain('val="Ada"')
+  expect(ref(filled.text, 'Save')).toBe(oldSave)
+  const clicked = await execute({
+    action: 'click',
+    tabId,
+    ref: ref(filled.text, 'Save'),
+  })
+  await expect(page.locator('output').first()).toHaveText('Saved Ada')
+  await execute({
+    action: 'select',
+    tabId,
+    ref: ref(clicked.text, 'Color'),
+    text: 'blue',
+  })
+  await expect(page.locator('select')).toHaveValue('blue')
+  const current = await execute({ action: 'read', tabId })
+  await expect(
+    execute({
+      action: 'fill',
+      tabId,
+      ref: ref(current.text, 'Password'),
+      text: 'bad',
+    }),
+  ).rejects.toThrow('passwords')
+  const shot = await execute({ action: 'screenshot', tabId })
+  expect(Buffer.from(shot.image!, 'base64').subarray(0, 2)).toEqual(
+    Buffer.from([0xff, 0xd8]),
+  )
+  await worker.evaluate(() => browserTest.stop())
+  await expect(
+    execute({ action: 'click', tabId, ref: ref(current.text, 'Save') }),
+  ).rejects.toThrow()
+  await expect(page.locator('output').first()).toHaveText('Saved Ada')
+})
+
+test('shadow DOM and cross-origin frames expose usable references', async () => {
+  const { page, tabId } = await startFixture('/?frames')
+  let observation = await execute({ action: 'read', tabId })
+  await execute({
+    action: 'click',
+    tabId,
+    ref: ref(observation.text, 'Shadow button'),
+  })
+  await expect(page.locator('output').first()).toHaveText('Shadow clicked')
+  await expect
+    .poll(async () => {
+      observation = await execute({ action: 'read', tabId })
+      return observation.text
+        .split('\n')
+        .filter((line) => line.includes('button "Save frame"')).length
+    })
+    .toBe(2)
+  for (const index of [0, 1]) {
+    const fields = observation.text
+      .split('\n')
+      .filter((line) => line.includes('textbox "Frame name"'))
+    const field = fields[index].match(/^(e\d+):/)![1]
+    observation = await execute({
+      action: 'fill',
+      tabId,
+      ref: field,
+      text: `Frame ${index}`,
+    })
+    await expect(
+      page.frameLocator('iframe').nth(index).locator('#frame-name'),
+    ).toHaveValue(`Frame ${index}`)
+    expect(observation.text).not.toContain('frame-secret')
+    const passwords = observation.text
+      .split('\n')
+      .filter((line) => line.includes('textbox "Frame password"'))
+    const password = passwords[index].match(/^(e\d+):/)![1]
+    await expect(
+      execute({ action: 'fill', tabId, ref: password, text: 'blocked' }),
+    ).rejects.toThrow('passwords')
+    observation = await execute({ action: 'read', tabId })
+  }
+  const buttons = observation.text
+    .split('\n')
+    .filter((line) => line.includes('button "Save frame"'))
+  const target = buttons[1].match(/^(e\d+):/)![1]
+  await execute({ action: 'click', tabId, ref: target })
+  await expect(page.frameLocator('iframe').nth(1).locator('output')).toHaveText(
+    'Frame saved',
+  )
+})
+
+test('a click that navigates is answered with the page it leads to, not the one it leaves', async () => {
+  const { page, tabId } = await startFixture('/links')
+  const read = await execute({ action: 'read', tabId })
+  const next = holdNextPage(false)
+  try {
+    const clicked = worker.evaluate((action) => browserTest.attempt(action), {
+      action: 'click',
+      tabId,
+      ref: ref(read.text, 'Technology'),
+    } satisfies BrowserAction)
+    await next.arrived
+    next.release()
+    const result = await clicked
+    if (!result.ok) throw new Error(`The click failed with ${result.code}`)
+    expect(result.result.text).toContain(`| ${origin}/held |`)
+    expect(result.result.text).toContain('heading "Technology"')
+    expect(result.result.text).not.toContain('still loading')
+    // What the observation names on the new page can be acted on.
+    await execute({
+      action: 'click',
+      tabId,
+      ref: ref(result.result.text, 'Late button'),
+    })
+    await expect(page).toHaveTitle('Late clicked')
+  } finally {
+    next.release()
+  }
+})
+
+test('navigating, going back and forward, and opening a tab are each answered with the page they arrive at', async () => {
+  const { page, tabId } = await startFixture('/links')
+  const next = holdNextPage(true)
+  try {
+    const navigated = execute({
+      action: 'navigate',
+      tabId,
+      url: `${origin}/held`,
+    })
+    await next.arrived
+    next.release()
+    const arrived = (await navigated).text
+    expect(arrived).toContain(`| ${origin}/held |`)
+    expect(arrived).toContain('button "Late button"')
+  } finally {
+    next.release()
+  }
+  const back = (await execute({ action: 'back', tabId })).text
+  expect(back).toContain(`| ${origin}/links |`)
+  expect(back).toContain('link "Technology"')
+  const forward = (await execute({ action: 'forward', tabId })).text
+  expect(forward).toContain(`| ${origin}/held |`)
+  expect(forward).toContain('button "Late button"')
+  await expect(page).toHaveURL(`${origin}/held`)
+
+  const opened = (await execute({ action: 'open', url: `${origin}/next` })).text
+  expect(opened).toContain(`| ${origin}/next |`)
+  expect(opened).toContain('heading "Next page"')
+  const openedId = Number(opened.match(/^Tab (\d+)\n/)?.[1])
+  expect(openedId).not.toBe(tabId)
+  expect((await execute({ action: 'close', tabId: openedId })).text).toBe(
+    `Closed tab ${openedId}.`,
+  )
+
+  // An address that cannot be reached is a failure the model can act on.
+  expect(
+    await worker.evaluate((action) => browserTest.attempt(action), {
+      action: 'navigate',
+      tabId,
+      url: 'http://127.0.0.1:1/',
+    } satisfies BrowserAction),
+  ).toEqual({ ok: false, code: 'NAVIGATION_FAILED' })
+})
+
+test('a task goes on in a tab Chrome lets go of while it stays open, and stops once the tab closes', async () => {
+  const { page, tabId } = await startFixture('/links')
+  await execute({ action: 'read', tabId })
+  const joined = await execute({
+    action: 'navigate',
+    tabId,
+    url: `${origin}/join`,
+  })
+  expect(joined.text).toContain(`| ${origin}/join |`)
+  expect(joined.text).toContain('heading "Joining in the app"')
+  const opened = await execute({
+    action: 'navigate',
+    tabId,
+    url: `${origin}/doc.pdf`,
+  })
+  expect(opened.text).toContain(`| ${origin}/doc.pdf |`)
+  // The task goes on in the same tab without naming it.
+  const back = await execute({ action: 'back' })
+  expect(back.text).toContain(`Tab ${tabId}\n`)
+  expect(back.text).toContain('heading "Joining in the app"')
+  expect(await interruption()).toBeUndefined()
+
+  await page.close()
+  await expect.poll(interruption).toBe('CONTROL_LOST')
+})
+
+test('a tab the task opens closes as its address starts a download, and the task goes on', async () => {
+  const { tabId } = await startFixture('/?download')
+  await execute({ action: 'read', tabId })
+  const download = holdNextPage(false)
+  try {
+    const url = `${origin}/download`
+    const opened = execute({ action: 'open', url })
+    await download.arrived
+    // The task has taken the tab, and gathered it in its group, before the
+    // download begins.
+    await expect
+      .poll(() =>
+        worker.evaluate(
+          async (url) =>
+            (await chrome.tabs.query({})).find(
+              (tab) => (tab.pendingUrl || tab.url) === url,
+            )?.groupId ?? -1,
+          url,
+        ),
+      )
+      .not.toBe(-1)
+    download.release()
+    expect((await opened).text).toContain('This tab is no longer available.')
+  } finally {
+    download.release()
+  }
+  expect(await interruption()).toBeUndefined()
+  expect((await execute({ action: 'read', tabId })).text).toContain(
+    `Tab ${tabId}\n`,
+  )
+})
+
+test('a dialog in a tab the task has left stops it only once it goes back there', async () => {
+  const { page, tabId } = await startFixture('/?dialog-left')
+  await execute({ action: 'read', tabId })
+  const other = await context.newPage()
+  let dialog: Dialog | undefined
+  const showAlert = async () => {
+    const opened = page.waitForEvent('dialog')
+    await page.evaluate(() =>
+      setTimeout(() => alert('Your session expires soon')),
+    )
+    dialog = await opened
+  }
+  try {
+    await other.goto(`${origin}/next`)
+    const otherId = await tabOf(other.url())
+    await execute({ action: 'read', tabId: otherId })
+    await showAlert()
+    expect((await execute({ action: 'read', tabId: otherId })).text).toContain(
+      'heading "Next page"',
+    )
+    expect(await interruption()).toBeUndefined()
+    // The user answers the dialog, and the task goes back to the tab.
+    await dialog!.dismiss()
+    dialog = undefined
+    await page.evaluate(() => document.title)
+    expect((await execute({ action: 'read', tabId })).text).toContain(
+      `| ${page.url()} |`,
+    )
+
+    await execute({ action: 'read', tabId: otherId })
+    await showAlert()
+    expect(
+      await worker.evaluate((action) => browserTest.attempt(action), {
+        action: 'read',
+        tabId,
+      } satisfies BrowserAction),
+    ).toEqual({ ok: false, code: 'DIALOG_OPEN' })
+    expect(await interruption()).toBe('DIALOG_OPEN')
+  } finally {
+    await dialog?.dismiss()
+    await other.close()
+  }
+})
+
+test('a link within the page is followed without waiting for another document', async () => {
+  const { page, tabId } = await startFixture('/links')
+  const read = await execute({ action: 'read', tabId })
+  const followed = (
+    await execute({
+      action: 'click',
+      tabId,
+      ref: ref(read.text, 'Details'),
+    })
+  ).text
+  await expect(page).toHaveURL(`${origin}/links#details`)
+  expect(followed).toContain(`| ${origin}/links#details |`)
+  expect(followed).toContain('heading "Details section"')
+  expect(followed).not.toContain('still loading')
+})
+
+test('a frame that navigates outdates what was read inside it, not the page around it', async () => {
+  const { page, tabId } = await startFixture('/?frame-navigation')
+  const read = await execute({ action: 'read', tabId })
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const frame = document.querySelector('iframe')!
+        frame.addEventListener('load', () => resolve(), { once: true })
+        frame.src = '/next'
+      }),
+  )
+  expect(
+    await worker.evaluate((action) => browserTest.attempt(action), {
+      action: 'click',
+      tabId,
+      ref: ref(read.text, 'Save frame'),
+    } satisfies BrowserAction),
+  ).toEqual({ ok: false, code: 'STALE_ELEMENT' })
+  await execute({ action: 'click', tabId, ref: ref(read.text, 'Save') })
+  await expect(page.locator('output').first()).toHaveText('Saved Before')
+})
+
+test('unavailable tabs and arbitrary code cannot be executed', async () => {
+  const { tabId } = await startFixture('/?scope')
+  await expect(
+    execute({ action: 'read', tabId: tabId + 1000 }),
+  ).rejects.toThrow('no longer available')
+  await expect(
+    execute({ action: 'navigate', tabId, url: 'javascript:alert(1)' }),
+  ).rejects.toThrow('HTTP or HTTPS')
+  await expect(execute({ action: 'close', tabId })).rejects.toThrow(
+    'created by this task',
+  )
+})
+
+test('all web tabs are available as they open, and working in one leaves the focused window alone', async () => {
+  const { page, tabId } = await startFixture('/?all-tabs')
+  const otherURL = `${origin}/?another-window`
+  const opened = context.waitForEvent('page')
+  const otherWindow = await worker.evaluate(
+    (url) => chrome.windows.create({ url, focused: false }),
+    otherURL,
+  )
+  if (otherWindow?.id === undefined || !otherWindow.tabs?.[0]?.id)
+    throw new Error('The second browser window was not created')
+  const other = await opened
+  await other.waitForLoadState('domcontentloaded')
+  const otherId = otherWindow.tabs![0].id!
+  const restricted = await worker.evaluate(() =>
+    chrome.tabs.create({ url: 'chrome://version', active: false }),
+  )
+  const focusedWindow = () =>
+    worker.evaluate(async () => (await chrome.windows.getLastFocused()).id)
+  try {
+    const focused = await focusedWindow()
+    expect(focused).not.toBe(otherWindow.id)
+    const listed = JSON.parse((await execute({ action: 'tabs' })).text) as {
+      id: number
+      url: string
+      active: boolean
+    }[]
+    expect(listed).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: tabId, url: page.url() }),
+        expect.objectContaining({ id: otherId, url: otherURL }),
+      ]),
+    )
+    expect(listed.some((tab) => tab.id === restricted.id)).toBe(false)
+    await expect(
+      execute({ action: 'read', tabId: restricted.id }),
+    ).rejects.toThrow('HTTP or HTTPS')
+    const read = await execute({ action: 'read', tabId: otherId })
+    expect(read.text).toContain(`| ${otherURL} |`)
+    expect(await focusedWindow()).toBe(focused)
+    // The task leaves another window's tab as the user has it: its own tab
+    // there stays behind the one they brought forward.
+    const { windowId } = await worker.evaluate(
+      (id) => chrome.tabs.get(id),
+      tabId,
+    )
+    const forward = await worker.evaluate(
+      ({ windowId, url }) =>
+        chrome.tabs.create({ windowId, url, active: true }),
+      { windowId, url: `${origin}/next` },
+    )
+    try {
+      await execute({ action: 'read', tabId })
+      expect(
+        await worker.evaluate(
+          async (id) => (await chrome.tabs.get(id)).active,
+          tabId,
+        ),
+      ).toBe(false)
+    } finally {
+      await worker.evaluate((id) => chrome.tabs.remove(id), forward.id!)
+    }
+    // A tab the task has moved on from can close without stopping it.
+    await other.close()
+    expect((await execute({ action: 'read', tabId })).text).toContain(
+      `| ${page.url()} |`,
+    )
+  } finally {
+    await other.close()
+    await worker.evaluate((id) => chrome.tabs.remove(id), restricted.id!)
+  }
+})
+
+test('a task works on in its tab after the user leaves it, without pulling them back', async () => {
+  const { page, tabId } = await startFixture('/?left-behind')
+  // A page that animates must go on being drawn while it is out of view.
+  await page.evaluate(() => {
+    const style = document.createElement('style')
+    style.textContent =
+      '@keyframes spin{to{transform:rotate(360deg)}}#spinner{width:20px;height:20px;animation:spin 1s linear infinite}'
+    const spinner = document.createElement('div')
+    spinner.id = 'spinner'
+    document.head.append(style)
+    document.body.append(spinner)
+  })
+  const read = await execute({ action: 'read', tabId })
+  const elsewhere = await context.newPage()
+  try {
+    await elsewhere.goto(`${origin}/next`)
+    await elsewhere.bringToFront()
+    const front = () =>
+      worker.evaluate(async (id) => {
+        const { windowId } = await chrome.tabs.get(id)
+        return (await chrome.tabs.query({ active: true, windowId }))[0].url
+      }, tabId)
+    // Whether the page goes on drawing frames, which its animation and the
+    // task's input both wait on.
+    const draws = () =>
+      page.evaluate(
+        ({ frames, deadlineMs }) =>
+          new Promise<boolean>((resolve) => {
+            const deadline = setTimeout(() => resolve(false), deadlineMs)
+            const next = (left: number) =>
+              requestAnimationFrame(() => {
+                if (left > 1) return next(left - 1)
+                clearTimeout(deadline)
+                resolve(true)
+              })
+            next(frames)
+          }),
+        { frames: DRAWN_FRAMES, deadlineMs: DRAWN_FRAMES_DEADLINE_MS },
+      )
+    expect(await front()).toBe(`${origin}/next`)
+    expect(await draws()).toBe(true)
+    const filled = await execute({
+      action: 'fill',
+      tabId,
+      ref: ref(read.text, 'Name'),
+      text: 'Typed unseen',
+    })
+    await execute({ action: 'click', tabId, ref: ref(filled.text, 'Save') })
+    await expect(page.locator('output').first()).toHaveText(
+      'Saved Typed unseen',
+    )
+    expect((await execute({ action: 'screenshot', tabId })).image).toBeTruthy()
+    expect(await draws()).toBe(true)
+    expect(await front()).toBe(`${origin}/next`)
+
+    // A tab the task opens while the user is elsewhere opens behind theirs.
+    const opened = (await execute({ action: 'open', url: `${origin}/form` }))
+      .text
+    expect(opened).toContain(`| ${origin}/form |`)
+    expect(await front()).toBe(`${origin}/next`)
+    const openedId = Number(opened.match(/^Tab (\d+)\n/)?.[1])
+    await execute({ action: 'close', tabId: openedId })
+  } finally {
+    await elsewhere.close()
+  }
+})
+
+test('a task the user watches takes them along to the tab it moves to', async () => {
+  const { tabId } = await startFixture('/?watched')
+  await execute({ action: 'read', tabId })
+  const open = async (path: string) => {
+    const opened = (await execute({ action: 'open', url: `${origin}${path}` }))
+      .text
+    expect(opened).toContain(`| ${origin}${path} |`)
+    return Number(opened.match(/^Tab (\d+)\n/)?.[1])
+  }
+  const active = (id: number) =>
+    worker.evaluate(async (id) => (await chrome.tabs.get(id)).active, id)
+  const openedId = await open('/next')
+  expect(await active(openedId)).toBe(true)
+  await execute({ action: 'switch', tabId })
+  expect(await active(tabId)).toBe(true)
+
+  // The task goes on opening tabs after the one it worked in has gone,
+  // window and all.
+  await worker.evaluate((id) => chrome.windows.create({ tabId: id }), openedId)
+  await execute({ action: 'switch', tabId: openedId })
+  await execute({ action: 'close', tabId: openedId })
+  const laterId = await open('/form')
+  await execute({ action: 'close', tabId: laterId })
+})
+
+test('the panel beside a tab goes with the task to the tab it brings forward, and to no other', async () => {
+  const { page, tabId } = await startFixture('/?panel')
+  const width = (page: Page) => page.evaluate(() => innerWidth)
+  const fullWidth = await width(page)
+  await clickToolbar(context, extensionId, page)
+  await expect.poll(() => width(page)).toBeLessThan(fullWidth)
+  await execute({ action: 'read', tabId })
+
+  const forward = context.waitForEvent('page')
+  const opened = (await execute({ action: 'open', url: `${origin}/next` })).text
+  const openedId = Number(opened.match(/^Tab (\d+)\n/)?.[1])
+  const taken = await forward
+  let elsewhere: Page | undefined
+  try {
+    expect(
+      await worker.evaluate(
+        async (id) => (await chrome.tabs.get(id)).active,
+        openedId,
+      ),
+    ).toBe(true)
+    await expect.poll(() => width(taken)).toBeLessThan(fullWidth)
+    // The tab the panel was opened in keeps its own.
+    await execute({ action: 'switch', tabId })
+    await expect.poll(() => width(page)).toBeLessThan(fullWidth)
+    await taken.bringToFront()
+    await expect.poll(() => width(taken)).toBeLessThan(fullWidth)
+
+    // A tab the task has not worked in has none.
+    elsewhere = await context.newPage()
+    await elsewhere.goto(`${origin}/links`)
+    await expect.poll(() => width(elsewhere!)).toBe(fullWidth)
+    await page.bringToFront()
+    await expect.poll(() => width(page)).toBeLessThan(fullWidth)
+    await elsewhere.bringToFront()
+    await expect.poll(() => width(elsewhere!)).toBe(fullWidth)
+  } finally {
+    await elsewhere?.close()
+    await execute({ action: 'close', tabId: openedId })
+  }
+})
+
+test('tabs a task works in are gathered in a green Tinfoil group until it stops', async () => {
+  const { tabId } = await startFixture('/?grouped-task')
+  const pages = [await context.newPage(), await context.newPage()]
+  try {
+    await pages[0].goto(`${origin}/?grouped-second`)
+    await pages[1].goto(`${origin}/?grouped-own`)
+    const secondId = await tabOf(pages[0].url())
+    const ownId = await tabOf(pages[1].url())
+    await worker.evaluate(async (id) => {
+      const groupId = await chrome.tabs.group({ tabIds: id })
+      await chrome.tabGroups.update(groupId, { title: 'Mine', color: 'blue' })
+    }, ownId)
+    expect(await groupOf(tabId)).toBeNull()
+
+    await execute({ action: 'read', tabId })
+    const group = await groupOf(tabId)
+    expect(group).toMatchObject({ title: 'Tinfoil', color: 'green' })
+    // A tab the task has not worked in is left where it is.
+    expect(await groupOf(secondId)).toBeNull()
+    await execute({ action: 'read', tabId: secondId })
+    expect(await groupOf(secondId)).toEqual(group)
+    // A tab in a group of the user's own stays in it.
+    await execute({ action: 'read', tabId: ownId })
+    expect(await groupOf(ownId)).toMatchObject({ title: 'Mine', color: 'blue' })
+
+    await worker.evaluate(() => browserTest.stop())
+    expect(await groupOf(tabId)).toBeNull()
+    expect(await groupOf(secondId)).toBeNull()
+    expect(await groupOf(ownId)).toMatchObject({ title: 'Mine', color: 'blue' })
+  } finally {
+    await Promise.all(pages.map((tab) => tab.close()))
+  }
+})
+
+test('tabs a worker left grouped as it stopped are returned by the one that starts after it', async () => {
+  const { page, tabId } = await startFixture('/?left-grouped')
+  const own = await context.newPage()
+  try {
+    await own.goto(`${origin}/?left-own`)
+    const ownId = await tabOf(own.url())
+    // A task that ends leaves its group to a tab the user put in it.
+    await execute({ action: 'read', tabId })
+    const ended = (await groupOf(tabId))!
+    await worker.evaluate(
+      ({ ownId, groupId }) => chrome.tabs.group({ tabIds: ownId, groupId }),
+      { ownId, groupId: ended.groupId },
+    )
+    await worker.evaluate(() => browserTest.stop())
+    expect(await groupOf(tabId)).toBeNull()
+    expect(await groupOf(ownId)).toEqual(ended)
+
+    // The worker stops with the next task under way, which nothing then ends.
+    await worker.evaluate((url) => browserTest.start(url), page.url())
+    await execute({ action: 'read', tabId })
+    const left = await groupOf(tabId)
+    expect(left).toMatchObject({ title: 'Tinfoil', color: 'green' })
+    expect(left!.groupId).not.toBe(ended.groupId)
+    await reloadExtension()
+
+    await expect
+      .poll(() =>
+        worker.evaluate(
+          async (id) => (await chrome.tabs.get(id)).groupId,
+          tabId,
+        ),
+      )
+      .not.toBe(left!.groupId)
+    expect(await groupOf(tabId)).toBeNull()
+    expect(await groupOf(ownId)).toEqual(ended)
+  } finally {
+    await own.close()
+  }
+})
+
+test('a group noted as another is forgotten is returned by the worker that starts after', async () => {
+  const { page } = await startFixture('/?noted-forgotten')
+  const other = await context.newPage()
+  try {
+    await other.goto(`${origin}/?noted-other`)
+    const [forgottenId, notedId] = [
+      await tabOf(page.url()),
+      await tabOf(other.url()),
+    ]
+    const [forgotten, noted] = await worker.evaluate(
+      (ids) => Promise.all(ids.map((id) => chrome.tabs.group({ tabIds: id }))),
+      [forgottenId, notedId],
+    )
+    await worker.evaluate(
+      (group) => browserTest.noteTaskGroup(group),
+      forgotten,
+    )
+    // A worker that is starting forgets a group as a task notes another.
+    await worker.evaluate(
+      ({ forgotten, noted }) =>
+        Promise.all([
+          browserTest.forgetTaskGroups([forgotten]),
+          browserTest.noteTaskGroup(noted),
+        ]),
+      { forgotten, noted },
+    )
+    await reloadExtension()
+
+    await expect
+      .poll(() =>
+        worker.evaluate(
+          async (id) => (await chrome.tabs.get(id)).groupId,
+          notedId,
+        ),
+      )
+      .not.toBe(noted)
+    expect(await groupOf(notedId)).toBeNull()
+    expect(await groupOf(forgottenId)).toMatchObject({ groupId: forgotten })
+  } finally {
+    await other.close()
+  }
+})
+
+test('a tab the task closes has left the task group by the time it closes', async () => {
+  await startFixture('/?closing-grouped')
+  const opened = (await execute({ action: 'open', url: `${origin}/next` })).text
+  const openedId = Number(opened.match(/^Tab (\d+)\n/)?.[1])
+  expect(await groupOf(openedId)).toMatchObject({
+    title: 'Tinfoil',
+    color: 'green',
+  })
+  // Whether the tab is out of its group as Chrome is asked to close it.
+  const ungroupedFirst = await worker.evaluate(async (id) => {
+    const remove = chrome.tabs.remove
+    let groupId: number | undefined
+    chrome.tabs.remove = (async (tabs: number) => {
+      groupId = (await chrome.tabs.get(id)).groupId
+      return remove(tabs)
+    }) as typeof remove
+    try {
+      await browserTest.execute({ action: 'close', tabId: id })
+    } finally {
+      chrome.tabs.remove = remove
+    }
+    return groupId === chrome.tabGroups.TAB_GROUP_ID_NONE
+  }, openedId)
+  expect(ungroupedFirst).toBe(true)
+  expect(
+    await worker.evaluate(async () =>
+      (await chrome.tabs.query({})).map((tab) => tab.id),
+    ),
+  ).not.toContain(openedId)
+})
+
+// The time an action is given in the tests of a page that does not answer,
+// and how long such a page keeps from answering: well past that time.
+const ACTION_LIMIT_MS = 500
+const STALL_MS = 5 * ACTION_LIMIT_MS
+
+test('an action a page keeps waiting is given up, and the task goes on in the page once it answers', async () => {
+  const { page, tabId } = await startFixture('/long', ACTION_LIMIT_MS)
+  await execute({ action: 'read', tabId })
+  await stall(page, STALL_MS, 'Answered')
+  expect(
+    await worker.evaluate((action) => browserTest.attempt(action), {
+      action: 'scroll',
+      tabId,
+      direction: 'down',
+    } satisfies BrowserAction),
+  ).toEqual({ ok: false, code: 'ACTION_TIMED_OUT' })
+  // The action was given up while the page had yet to answer.
+  expect(await titleOf(tabId)).not.toBe('Answered')
+
+  await expect(page).toHaveTitle('Answered')
+  expect((await execute({ action: 'read', tabId })).text).toContain(
+    'button "Top"',
+  )
+})
+
+test('a page that does not answer as the task takes it is taken afresh once it does', async () => {
+  const { page, tabId } = await startFixture('/next', ACTION_LIMIT_MS)
+  await stall(page, STALL_MS, 'Answered')
+  expect(
+    await worker.evaluate((action) => browserTest.attempt(action), {
+      action: 'read',
+      tabId,
+    } satisfies BrowserAction),
+  ).toEqual({ ok: false, code: 'ACTION_TIMED_OUT' })
+  expect(await titleOf(tabId)).not.toBe('Answered')
+
+  await expect(page).toHaveTitle('Answered')
+  expect((await execute({ action: 'read', tabId })).text).toContain(
+    'heading "Next page"',
+  )
+})
+
+test('a task ends without waiting on a page that does not answer', async () => {
+  const { page, tabId } = await startFixture('/long')
+  await execute({ action: 'read', tabId })
+  // Longer than a page is given to take the task's mark off.
+  await stall(page, 8_000, 'Answered')
+  await worker.evaluate(() => browserTest.stop())
+  expect(await titleOf(tabId)).not.toBe('Answered')
+  // The page is given back all the same: the browser no longer answers the
+  // task for it.
+  expect(
+    await worker.evaluate(
+      (id) =>
+        chrome.debugger.sendCommand({ tabId: id }, 'Target.getTargetInfo').then(
+          () => true,
+          () => false,
+        ),
+      tabId,
+    ),
+  ).toBe(false)
+})
+
+test('a cursor on the page shows where the task points, out of what it captures, until the task stops', async () => {
+  const { page, tabId } = await startFixture('/?cursor')
+  const tip = () =>
+    page.evaluate(async (tip) => {
+      const host = document.querySelector('tinfoil-cursor')
+      const arrow = host?.shadowRoot?.getElementById('arrow')
+      if (!host || !arrow || getComputedStyle(arrow).display === 'none')
+        return null
+      // The cursor is measured once it has come to rest.
+      await Promise.all(
+        arrow.getAnimations().map((animation) => animation.finished),
+      )
+      const box = arrow.getBoundingClientRect()
+      return {
+        x: box.left + tip.x,
+        y: box.top + tip.y,
+        takesInput: getComputedStyle(host).pointerEvents !== 'none',
+      }
+    }, CURSOR_TIP)
+  const read = await execute({ action: 'read', tabId })
+  expect(await tip()).toBeNull()
+  const saved = await execute({
+    action: 'click',
+    tabId,
+    ref: ref(read.text, 'Save'),
+  })
+  await expect(page.locator('output').first()).toHaveText('Saved Before')
+  const save = await middleOf(page, '#save')
+  const onSave = (await tip())!
+  expect(onSave.takesInput).toBe(false)
+  expect(Math.abs(onSave.x - save.x)).toBeLessThan(1)
+  expect(Math.abs(onSave.y - save.y)).toBeLessThan(1)
+
+  // The cursor is seen on its way to the next place the task points.
+  const shadow = await middleOf(page, '#shadow button')
+  const path = await sampled(
+    page,
+    `document.querySelector('tinfoil-cursor').shadowRoot.getElementById('arrow').getBoundingClientRect().left + ${CURSOR_TIP.x}`,
+    () =>
+      execute({
+        action: 'hover',
+        tabId,
+        ref: ref(saved.text, 'Shadow button'),
+      }),
+  )
+  expect(Math.abs((await tip())!.x - shadow.x)).toBeLessThan(1)
+  expect(placesBetween(path, save.x, shadow.x)).toBeGreaterThanOrEqual(
+    PLACES_ON_THE_WAY,
+  )
+
+  // A capture leaves the cursor out, so one taken with the cursor on the
+  // button still matches the page after the cursor has left for the canvas.
+  await page.locator('#canvas').evaluate((canvas) =>
+    canvas.addEventListener('click', () => {
+      document.title = 'Canvas clicked'
+    }),
+  )
+  const canvas = await middleOf(page, '#canvas')
+  let clicked = false
+  for (
+    let observation = 0;
+    observation < MAX_SNAPSHOT_OBSERVATIONS && !clicked;
+    observation++
+  ) {
+    const current = await execute({ action: 'read', tabId })
+    await execute({ action: 'hover', tabId, ref: ref(current.text, 'Save') })
+    const shot = await worker.evaluate(
+      (id) => browserTest.attempt({ action: 'screenshot', tabId: id }),
+      tabId,
+    )
+    if (!shot.ok) {
+      expect(shot.code).toBe('PAGE_CHANGED')
+      continue
+    }
+    const info = JSON.parse(shot.result.text) as {
+      screenshotId: string
+      width: number
+      height: number
+    }
+    const result = await worker.evaluate(
+      (action) => browserTest.attempt(action),
+      {
+        action: 'click',
+        tabId,
+        screenshotId: info.screenshotId,
+        ...(await inPicture(page, info, canvas)),
+      } as BrowserAction,
+    )
+    if (result.ok) clicked = true
+    else expect(result.code).toBe('STALE_SCREENSHOT')
+  }
+  expect(clicked).toBe(true)
+  await expect(page).toHaveTitle('Canvas clicked')
+  const onCanvas = (await tip())!
+  expect(Math.abs(onCanvas.x - canvas.x)).toBeLessThan(1)
+  expect(Math.abs(onCanvas.y - canvas.y)).toBeLessThan(1)
+
+  await worker.evaluate(() => browserTest.stop())
+  expect(await tip()).toBeNull()
+})
+
+test('a tab the task works in glows around its edge, for as long as the task works there', async () => {
+  const { page, tabId } = await startFixture('/?marked')
+  const mark = (of: Page = page) =>
+    of.evaluate(() => {
+      const tree = document.querySelector('tinfoil-cursor')?.shadowRoot
+      if (!tree) return null
+      const { x, y, width, height } = tree
+        .getElementById('glow')!
+        .getBoundingClientRect()
+      return {
+        glow: { x, y, width, height },
+        pointing:
+          getComputedStyle(tree.getElementById('arrow')!).display !== 'none',
+        page: {
+          x: 0,
+          y: 0,
+          width: document.documentElement.clientWidth,
+          height: document.documentElement.clientHeight,
+        },
+      }
+    })
+  expect(await mark()).toBeNull()
+  // A mark a task before this one left on the page, as it drew it, is not
+  // taken for this task's.
+  await page.evaluate(() => {
+    const left = document.createElement('tinfoil-cursor')
+    left.attachShadow({ mode: 'open' }).append(document.createElement('div'))
+    document.documentElement.append(left)
+  })
+
+  // The mark is there from the task's first look at the page, before it has
+  // pointed at anything.
+  await execute({ action: 'read', tabId })
+  expect(await page.locator('tinfoil-cursor').count()).toBe(1)
+  const shown = (await mark())!
+  expect(shown.glow).toEqual(shown.page)
+  expect(shown.pointing).toBe(false)
+
+  // The mark goes with the task to the tab it works in next, and leaves
+  // with the task.
+  const next = await context.newPage()
+  try {
+    await next.goto(`${origin}/next`)
+    const nextId = await worker.evaluate(
+      async (url) =>
+        (await chrome.tabs.query({})).find((tab) => tab.url === url)!.id!,
+      next.url(),
+    )
+    await execute({ action: 'read', tabId: nextId })
+    expect(await mark()).toBeNull()
+    const moved = (await mark(next))!
+    expect(moved.glow).toEqual(moved.page)
+    await worker.evaluate(() => browserTest.stop())
+    expect(await mark(next)).toBeNull()
+  } finally {
+    await next.close()
+  }
+})
+
+test('a task can visit more tabs than it keeps attached and releases every attachment when stopped', async () => {
+  const { page, tabId } = await startFixture('/?many-tabs-0')
+  const extra: Page[] = []
+  const ids = [tabId]
+  const TAB_COUNT = 10
+  try {
+    for (let index = 1; index < TAB_COUNT; index++) {
+      const tab = await context.newPage()
+      extra.push(tab)
+      await tab.goto(`${origin}/?many-tabs-${index}`)
+      ids.push(
+        await worker.evaluate(
+          async (url) =>
+            (await chrome.tabs.query({})).find((tab) => tab.url === url)!.id!,
+          tab.url(),
+        ),
+      )
+    }
+    const listed = JSON.parse((await execute({ action: 'tabs' })).text) as {
+      id: number
+    }[]
+    expect(ids.every((id) => listed.some((tab) => tab.id === id))).toBe(true)
+    for (const id of ids)
+      expect((await execute({ action: 'read', tabId: id })).text).toContain(
+        `Tab ${id}\n# Browser fixture |`,
+      )
+    const attached = () =>
+      worker.evaluate(async (ids) => {
+        const connected = await Promise.all(
+          ids.map(async (id) => {
+            try {
+              await chrome.debugger.sendCommand(
+                { tabId: id },
+                'Page.getFrameTree',
+              )
+              return id
+            } catch {
+              return null
+            }
+          }),
+        )
+        return connected.filter((id) => id !== null).sort()
+      }, ids)
+    expect(await attached()).toEqual(ids.slice(2).sort())
+    expect((await execute({ action: 'read', tabId })).text).toContain(
+      `| ${page.url()} |`,
+    )
+    expect(await attached()).toEqual([...ids.slice(3), tabId].sort())
+    await worker.evaluate(() => browserTest.stop())
+    expect(await attached()).toEqual([])
+    await expect(page).toHaveURL(`${origin}/?many-tabs-0`)
+  } finally {
+    await Promise.all(extra.map((tab) => tab.close()))
+  }
+})
+
+test('a screenshot pictures the viewport as it is drawn, and is made smaller for the model by the extension', async () => {
+  const { page, tabId } = await startFixture('/?undisturbed')
+  await execute({ action: 'read', tabId })
+  // What the browser is asked to capture.
+  await worker.evaluate(() => {
+    const scope = globalThis as { captures?: unknown[]; restore?: () => void }
+    const send = chrome.debugger.sendCommand
+    scope.captures = []
+    scope.restore = () => {
+      chrome.debugger.sendCommand = send
+    }
+    chrome.debugger.sendCommand = ((...request: unknown[]) => {
+      if (request[1] === 'Page.captureScreenshot')
+        scope.captures!.push(request[2])
+      return Reflect.apply(send, chrome.debugger, request)
+    }) as typeof send
+  })
+  try {
+    const picture = JSON.parse(
+      (await execute({ action: 'screenshot', tabId })).text,
+    ) as { width: number; height: number }
+    // The screen holds more than the model is given a picture of.
+    expect(
+      await page.evaluate(
+        () => Math.max(innerWidth, innerHeight) * devicePixelRatio,
+      ),
+    ).toBeGreaterThan(MAX_PICTURE_SIDE)
+    expect(Math.max(picture.width, picture.height)).toBe(MAX_PICTURE_SIDE)
+    // To capture a part of the viewport, or the viewport at another size,
+    // the browser draws the page again on the screen the user is looking
+    // at, which they see as a flash. It is asked for neither, however often
+    // a viewport still settling has it capture again.
+    const captures = await worker.evaluate(
+      () => (globalThis as { captures?: object[] }).captures ?? [],
+    )
+    expect(captures.length).toBeGreaterThan(0)
+    expect(captures.filter((capture) => 'clip' in capture)).toEqual([])
+  } finally {
+    await worker.evaluate(() =>
+      (globalThis as { restore?: () => void }).restore?.(),
+    )
+  }
+})
+
+test('coordinate actions use the captured viewport and reject changed screenshots', async () => {
+  const { page, tabId } = await startFixture('/?pixels')
+  const capture = async () => {
+    for (
+      let observation = 0;
+      observation < MAX_SNAPSHOT_OBSERVATIONS;
+      observation++
+    ) {
+      const result = await worker.evaluate(
+        (id) => browserTest.attempt({ action: 'screenshot', tabId: id }),
+        tabId,
+      )
+      if (result.ok)
+        return JSON.parse(result.result.text) as {
+          screenshotId: string
+          width: number
+          height: number
+        }
+      expect(result.code).toBe('PAGE_CHANGED')
+    }
+    throw new Error('The fixture never produced a stable viewport')
+  }
+  let x = 0
+  let y = 0
+  let clicked = false
+  for (
+    let observation = 0;
+    observation < MAX_SNAPSHOT_OBSERVATIONS;
+    observation++
+  ) {
+    await expect(page.locator('output').first()).toHaveText('')
+    expect(await page.locator('#save').getAttribute('data-clicks')).toBeNull()
+    const info = await capture()
+    ;({ x, y } = await inPicture(page, info, await middleOf(page, '#save')))
+    const result = await worker.evaluate(
+      (action) => browserTest.attempt(action),
+      {
+        action: 'click',
+        tabId,
+        screenshotId: info.screenshotId,
+        x,
+        y,
+      } as BrowserAction,
+    )
+    if (result.ok) {
+      clicked = true
+      break
+    }
+    expect(result.code).toBe('STALE_SCREENSHOT')
+  }
+  if (!clicked)
+    throw new Error(
+      'The fixture stayed stale; no coordinate click was dispatched',
+    )
+  await expect(page.locator('output').first()).toHaveText('Saved Before')
+  await expect(page.locator('#save')).toHaveAttribute('data-clicks', '1')
+  const next = await capture()
+  await page.locator('#save').evaluate((button) => {
+    button.style.transform = 'translateX(100px)'
+  })
+  await expect(
+    execute({ action: 'click', tabId, screenshotId: next.screenshotId, x, y }),
+  ).rejects.toThrow('visible page changed')
+  const canvasShot = await capture()
+  await page.locator('canvas').evaluate((canvas) => {
+    if (!(canvas instanceof HTMLCanvasElement))
+      throw new Error('Missing canvas fixture')
+    const context = canvas.getContext('2d')!
+    context.fillStyle = 'blue'
+    context.fillRect(0, 0, canvas.width, canvas.height)
+  })
+  await expect(
+    execute({
+      action: 'click',
+      tabId,
+      screenshotId: canvasShot.screenshotId,
+      x,
+      y,
+    }),
+  ).rejects.toThrow('visible page changed')
+  await expect(page.locator('#save')).toHaveAttribute('data-clicks', '1')
+})
+
+test('long pages are read whole and offscreen targets are scrolled into view', async () => {
+  const { page, tabId } = await startFixture('/long')
+  const read = await execute({ action: 'read', tabId })
+  expect(read.text).toContain('button "Top"')
+  expect(read.text).toContain('button "Bottom"')
+  // The page is seen to move when the task scrolls it, and again when the
+  // task brings a target that is out of view into it.
+  const offset = () => page.evaluate(() => scrollY)
+  let scrolled!: BrowserResult
+  const scrolling = await sampled(page, 'scrollY', async () => {
+    scrolled = await execute({ action: 'scroll', tabId, direction: 'down' })
+  })
+  // References outlast the scroll.
+  expect(ref(scrolled.text, 'Bottom')).toBe(ref(read.text, 'Bottom'))
+  const scrolledTo = await offset()
+  expect(scrolledTo).toBeGreaterThan(0)
+  expect(placesBetween(scrolling, 0, scrolledTo)).toBeGreaterThanOrEqual(
+    PLACES_ON_THE_WAY,
+  )
+  const gliding = await sampled(page, 'scrollY', () =>
+    execute({ action: 'click', tabId, ref: ref(read.text, 'Bottom') }),
+  )
+  await expect(
+    page.getByRole('button', { name: 'Bottom saved' }),
+  ).toBeInViewport()
+  expect(await offset()).toBeGreaterThan(scrolledTo)
+  expect(
+    placesBetween(gliding, scrolledTo, await offset()),
+  ).toBeGreaterThanOrEqual(PLACES_ON_THE_WAY)
+})
+
+test('form observations protect payment values and actions handle readonly and closed-shadow controls', async () => {
+  const { page, tabId } = await startFixture('/form')
+  const observation = await execute({ action: 'read', tabId })
+  expect(observation.text).not.toContain('sensitive-card')
+  await expect(
+    execute({
+      action: 'fill',
+      tabId,
+      ref: ref(observation.text, 'Locked'),
+      text: 'overwrite',
+    }),
+  ).rejects.toThrow('not an editable')
+  await execute({
+    action: 'click',
+    tabId,
+    ref: ref(observation.text, 'Closed button'),
+  })
+  await expect(page.locator('output')).toHaveText('Closed clicked')
+  await expect(page.getByLabel('Locked')).toHaveValue('fixed')
+  const current = await execute({ action: 'read', tabId })
+  const filled = await execute({
+    action: 'fill',
+    tabId,
+    ref: ref(current.text, 'Count'),
+    text: '34',
+  })
+  await expect(page.getByLabel('Count')).toHaveValue('34')
+  await execute({
+    action: 'fill',
+    tabId,
+    ref: ref(filled.text, 'Draft'),
+    text: '',
+  })
+  await expect(page.getByLabel('Draft')).toHaveValue('')
+})
+
+test('a rich-text editor is read as a textbox and filled through the input a user gives', async () => {
+  const { page, tabId } = await startFixture('/editor')
+  const read = await execute({ action: 'read', tabId })
+  const editor = read.text.match(/^(e\d+):textbox val="Notes"$/m)?.[1]
+  if (!editor) throw new Error(`No editor: ${read.text}`)
+  const written = 'Hi Ada,\n\nHere are the numbers.'
+  const filled = await execute({
+    action: 'fill',
+    tabId,
+    ref: editor,
+    text: written,
+  })
+  await execute({ action: 'click', tabId, ref: ref(filled.text, 'Save draft') })
+  await expect.poll(() => page.locator('output').textContent()).toBe(written)
+})
+
+test('a reply is written in a composer framed without scripts and sent from it', async () => {
+  const { page, tabId } = await startFixture('/mail')
+  const read = await execute({ action: 'read', tabId })
+  expect(read.text).toContain('StaticText "Could you send me the numbers?"')
+  const opened = await execute({
+    action: 'click',
+    tabId,
+    ref: ref(read.text, 'Reply'),
+  })
+  // The composer's frame holds one textbox, its body, and nothing else.
+  const lines = opened.text.split('\n')
+  const frame = lines.findIndex((line) =>
+    line.includes('Iframe "Email composer"'),
+  )
+  const body = lines[frame + 1]?.match(/^(e\d+):textbox val=/)?.[1]
+  if (frame < 0 || !body) throw new Error(`No composer: ${opened.text}`)
+  expect(lines[frame + 2]).toMatch(/^e\d+:button "Send"$/)
+  const reply = 'Hi Ada,\n\nHere are the numbers.'
+  const filled = await execute({
+    action: 'fill',
+    tabId,
+    ref: body,
+    text: reply,
+  })
+  await execute({ action: 'click', tabId, ref: ref(filled.text, 'Send') })
+  await expect
+    .poll(() => page.locator('output').textContent())
+    .toBe(`Replied to Quarterly report: ${reply}`)
+})
+
+// The time an action is given in a test of an element that never comes to
+// rest: well past the time it is given to.
+const SETTLE_LIMIT_MS = 10_000
+
+test('an element that keeps moving in a frame without scripts is reported before the action is given up', async () => {
+  const { tabId } = await startFixture('/moving', SETTLE_LIMIT_MS)
+  const read = await execute({ action: 'read', tabId })
+  expect(
+    await worker.evaluate((action) => browserTest.attempt(action), {
+      action: 'click',
+      tabId,
+      ref: ref(read.text, 'Moving offer'),
+    } satisfies BrowserAction),
+  ).toEqual({ ok: false, code: 'ELEMENT_UNAVAILABLE' })
+})
+
+test('a parent-page overlay prevents clicking an iframe control', async () => {
+  const { page, tabId } = await startFixture('/?overlay')
+  const observed = await execute({ action: 'read', tabId })
+  const buttons = observed.text
+    .split('\n')
+    .filter((line) => line.includes('button "Save frame"'))
+  expect(buttons).toHaveLength(2)
+  await page.evaluate(() => {
+    const overlay = document.createElement('button')
+    overlay.textContent = 'Overlay'
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:9999'
+    overlay.onclick = () => {
+      document.querySelector('output')!.textContent = 'Wrong target clicked'
+    }
+    document.body.append(overlay)
+  })
+  for (const button of buttons) {
+    const target = button.match(/^(e\d+):/)![1]
+    await expect(
+      execute({ action: 'click', tabId, ref: target }),
+    ).rejects.toThrow('covered')
+  }
+  await expect(page.locator('output').first()).toHaveText('')
+  await expect(page.frameLocator('iframe').nth(0).locator('output')).toHaveText(
+    '',
+  )
+  await expect(page.frameLocator('iframe').nth(1).locator('output')).toHaveText(
+    '',
+  )
+})
+
+test('a hidden reference fails before input rather than reporting an uncertain action', async () => {
+  const { page, tabId } = await startFixture('/?hidden')
+  const observation = await execute({ action: 'read', tabId })
+  const target = ref(observation.text, 'Save')
+  await page.locator('#save').evaluate((button) => {
+    button.style.display = 'none'
+  })
+  const result = await worker.evaluate(
+    (action) => browserTest.attempt(action),
+    { action: 'click', tabId, ref: target } as BrowserAction,
+  )
+  expect(result).toEqual({ ok: false, code: 'ELEMENT_UNAVAILABLE' })
+  expect(await page.locator('#save').getAttribute('data-clicks')).toBeNull()
+  await expect(page.locator('output').first()).toHaveText('')
+})

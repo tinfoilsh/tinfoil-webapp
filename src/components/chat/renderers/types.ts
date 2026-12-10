@@ -14,9 +14,6 @@ export type ProcessedDocument = {
   attachment?: Attachment // The resolved attachment for this document
   // What the upload returned, which the message that uses it sends.
   descriptor?: AttachmentDescriptor
-  isImageDescription?: boolean // True if content is from multimodal image description
-  hasDescription?: boolean // True if a multimodal description has been generated
-  isGeneratingDescription?: boolean // True while generating image description
 }
 
 export interface MessageRenderProps {

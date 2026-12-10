@@ -1,5 +1,4 @@
 import {
-  formatResetCountdown,
   formatTokenCount,
   RateLimitUsage,
 } from '@/components/chat/rate-limit-usage'
@@ -13,6 +12,7 @@ import {
   renderHook,
   screen,
 } from '@testing-library/react'
+import { formatResetCountdown } from '@tinfoil/chat-ui/reset-countdown'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { client, testSession } from '../../harness-fixture'
 
@@ -143,7 +143,7 @@ describe('RateLimitUsage', () => {
     expect(container).toBeEmptyDOMElement()
 
     rerender(<RateLimitUsage isPremium />)
-    expect(screen.getByText('Hourly usage')).toBeInTheDocument()
+    expect(screen.getByText('3-hour usage')).toBeInTheDocument()
     expect(screen.getByText('0 / 2M')).toBeInTheDocument()
 
     rerender(<RateLimitUsage isPremium={false} />)

@@ -18,7 +18,8 @@ import {
   waitFor,
   within,
 } from '@testing-library/react'
-import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { MotionGlobalConfig } from 'framer-motion'
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { client, signIn, testSession } from '../../harness-fixture'
 import { resetChatStoresAroundEachTest } from '../../services/harness/thread-fixture'
 import { refuseFetch } from './chat-interface-fixture'
@@ -112,10 +113,19 @@ function held<T>() {
 }
 
 resetChatStoresAroundEachTest()
-// The lazy settings modal loads before the tests, so opening it is not timed
-// with loading its module.
+// The setup modal's steps swap at once instead of animating, so no test
+// waits on time.
+beforeAll(() => {
+  MotionGlobalConfig.skipAnimations = true
+})
+afterAll(() => {
+  MotionGlobalConfig.skipAnimations = false
+})
+// The lazy settings and cloud sync setup modals load before the tests, so
+// opening them is not timed with loading their modules.
 beforeAll(async () => {
   await import('@/components/chat/settings-modal')
+  await import('@/components/modals/cloud-sync-setup-modal')
 })
 beforeEach(() => {
   const setAttribute = HTMLIFrameElement.prototype.setAttribute

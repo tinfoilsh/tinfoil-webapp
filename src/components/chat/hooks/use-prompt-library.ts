@@ -136,7 +136,6 @@ export function usePromptLibrary() {
       const p = allPresets.find((p) => p.id === id)
       return p ? createUserPreset({ ...p, name: `${p.name} (copy)` }) : null
     },
-    favoritePresets,
     isFavorite: (id: string) => favoritePresetIds.includes(id),
     // Only favorites that are still prompts take a slot, so one deleted on
     // another device does not block adding another.

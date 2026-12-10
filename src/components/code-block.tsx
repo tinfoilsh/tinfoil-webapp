@@ -496,9 +496,9 @@ const JsonTreeNode = ({
   const hasChildren = entries.length > 0
 
   const getValueDisplay = () => {
-    if (data === null) return <span className="text-orange-400">null</span>
+    if (data === null) return <span className="text-highlight">null</span>
     if (typeof data === 'boolean')
-      return <span className="text-orange-400">{String(data)}</span>
+      return <span className="text-highlight">{String(data)}</span>
     if (typeof data === 'number')
       return <span className="text-blue-400">{data}</span>
     if (typeof data === 'string')
@@ -876,7 +876,7 @@ export const CodeBlock = memo(function CodeBlock({
           customStyle={{
             borderRadius: '0.5rem',
             margin: 0,
-            fontSize: '0.875rem',
+            fontSize: 'calc(0.875rem * var(--chat-text-scale, 1))',
             background: isDarkMode
               ? `hsl(var(--surface-chat-background))`
               : `hsl(var(--surface-card))`,

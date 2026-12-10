@@ -906,3 +906,57 @@ describe('moving a chat from this device to the cloud', () => {
     expect(result.current.chats.map((chat) => chat.id)).toEqual([CHAT_ID])
   })
 })
+
+describe('deleting every chat but the favorites', () => {
+  const CLOUD_FAVORITE_ID = '8233746417000_3e6a9c74-1c4d-4b9f-8f3c-7d8e9fa0b122'
+  const CLOUD_OTHER_ID = '8233746416000_4f7bad85-2d5e-4cae-9a4d-8e9fa0b1c233'
+
+  it('keeps the favorites stored in the cloud and on this device', async () => {
+    signIn({ cloud: true })
+    const deviceFavorite = storedThread(OTHER_ID, {
+      title: 'Seeds',
+      titleState: 'manual',
+      createdAt: '2026-04-02T09:00:00Z',
+      pinned: true,
+    })
+    await localThreadStore('device').update(CHAT_ID, () => deviceCopy)
+    await localThreadStore('device').update(OTHER_ID, () => deviceFavorite)
+    const cloudFavorite = {
+      ...summary(CLOUD_FAVORITE_ID, 'Recipes'),
+      pinned: true,
+    }
+    let cloud = [cloudFavorite, summary(CLOUD_OTHER_ID, 'Errands')]
+    client.post.mockImplementation(
+      async (path: string, input: { keepPinned?: boolean }) => {
+        if (path === '/v1/threads/list')
+          return { threads: cloud, nextCursor: null, pinned: [cloudFavorite] }
+        if (path === '/v1/threads/delete-all') {
+          if (input.keepPinned) cloud = [cloudFavorite]
+          return { deleted: 1 }
+        }
+        throw new Error(`Unexpected ${path}`)
+      },
+    )
+    const { result } = await renderThreads(cloud)
+
+    await act(async () => {
+      await result.current.removeAll({ keepFavorites: true })
+    })
+
+    // The harness keeps the account's favorites, and the replies of the
+    // favorites this device kept.
+    expect(transfers()).toEqual([
+      ['/v1/threads/delete-all', { key: KEY, keepPinned: true }],
+      ['/v1/threads/delete-all', { local: true, keep: [OTHER_ID] }],
+    ])
+    expect(await stored(CHAT_ID)).toBeNull()
+    expect(await stored(OTHER_ID)).toEqual(deviceFavorite)
+    await waitFor(() =>
+      expect(result.current.chats.map((chat) => chat.id)).toEqual([
+        OTHER_ID,
+        CLOUD_FAVORITE_ID,
+      ]),
+    )
+    expect(result.current.favoriteIds).toEqual([CLOUD_FAVORITE_ID, OTHER_ID])
+  })
+})

@@ -1,11 +1,32 @@
 import { ChatInterface } from '@/components/chat/chat-interface'
 import { ProjectProvider } from '@/components/project/project-provider'
-import { USER_PREFS_LOCAL_PROFILE } from '@/constants/storage-keys'
+import {
+  USER_PREFS_LOCAL_PROFILE,
+  WORKSPACE_LAST_USED,
+  WORKSPACE_SELECTED,
+} from '@/constants/storage-keys'
+import { authTokenManager } from '@/services/auth'
 import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { MotionGlobalConfig } from 'framer-motion'
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 import { client, signIn, testSession } from '../../harness-fixture'
 import { resetChatStoresAroundEachTest } from '../../services/harness/thread-fixture'
 import { refuseFetch } from './chat-interface-fixture'
@@ -112,6 +133,9 @@ beforeEach(async () => {
   // The onboarding chunk is loaded, so it shows as soon as the page asks.
   await import('@/components/onboarding/onboarding-view')
 })
+afterEach(() => {
+  authTokenManager.reset()
+})
 
 function view() {
   return (
@@ -121,7 +145,7 @@ function view() {
   )
 }
 
-// Lets the page settle: its effects, and a lazily shown onboarding.
+// Lets the page settle its effects.
 async function settle() {
   await screen.findByRole('textbox', { name: 'Message' })
   for (let i = 0; i < 3; i++)
@@ -140,6 +164,14 @@ it.each([
   signIn({ profile: {} })
   render(view())
   await settle()
+  // React reveals the lazily loaded onboarding a moment after its fallback,
+  // so the page has decided once onboarding shows or passkey prompts start.
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('heading', { name: 'Why Tinfoil Chat' }) ??
+        passkeyStart.initialized,
+    ).toBeTruthy(),
+  )
   expect(
     screen.queryByRole('heading', { name: 'Why Tinfoil Chat' }) !== null,
   ).toBe(shown)
@@ -246,4 +278,227 @@ it('finishes onboarding quietly while the key is refused', async () => {
   expect(
     screen.queryByText('Your encryption key is locked'),
   ).not.toBeInTheDocument()
+})
+
+describe('choosing a workspace', () => {
+  const ACME = { org: 'org_acme', name: 'Acme' }
+  const LAPSED = { org: 'org_lapsed', name: 'Lapsed' }
+  const selection = (userId: string, workspace: typeof ACME | null) =>
+    JSON.stringify({ userId, workspace })
+
+  beforeEach(() => {
+    authTokenManager.initialize(async () => 'clerk-jwt')
+    vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+  })
+
+  // Lists the account's seats once `answered` settles; without seats the
+  // list fails to load.
+  function listSeats(
+    seats: Array<{ org: string; name: string; active: boolean }> | null,
+    answered: Promise<unknown> = Promise.resolve(),
+  ) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL) => {
+        if (!String(url).endsWith('/api/chat/workspaces'))
+          throw new Error(`Unexpected request: ${url}`)
+        await answered
+        if (!seats) return new Response(null, { status: 503 })
+        return Response.json({
+          workspaces: seats.map(({ org, name, active }) => ({
+            org_id: org,
+            name,
+            slug: name.toLowerCase(),
+            active,
+          })),
+        })
+      }),
+    )
+  }
+
+  const question = () =>
+    screen.queryByRole('main', { name: 'Choose a workspace' })
+  const onboarding = () =>
+    screen.queryByRole('heading', { name: 'Why Tinfoil Chat' })
+
+  it.each([
+    [
+      'choosing it',
+      (page: HTMLElement) =>
+        fireEvent.click(
+          within(page).getByRole('button', { name: /^Personal/ }),
+        ),
+    ],
+    [
+      'continuing in the current workspace',
+      (page: HTMLElement) =>
+        fireEvent.click(
+          within(page).getByRole('button', {
+            name: 'Continue in current workspace',
+          }),
+        ),
+    ],
+  ])(
+    'asks before onboarding and keeps the open workspace on %s',
+    async (_, keep) => {
+      let answer!: () => void
+      listSeats(
+        [
+          { ...ACME, active: true },
+          { ...LAPSED, active: false },
+        ],
+        new Promise<void>((resolve) => {
+          answer = resolve
+        }),
+      )
+      signIn({ profile: {} })
+      render(view())
+      await screen.findByRole('status', { name: 'Loading workspace' })
+      expect(onboarding()).not.toBeInTheDocument()
+      expect(passkeyStart.initialized).toBe(false)
+
+      await act(async () => answer())
+      const page = await screen.findByRole('main', {
+        name: 'Choose a workspace',
+      })
+      expect(
+        within(page).getByRole('button', { name: /^Acme/ }),
+      ).toBeInTheDocument()
+      expect(
+        within(page).queryByRole('button', { name: /^Lapsed/ }),
+      ).not.toBeInTheDocument()
+      expect(onboarding()).not.toBeInTheDocument()
+
+      fireEvent.keyDown(page, { key: 'Escape' })
+      expect(question()).toBe(page)
+      expect(localStorage.getItem(WORKSPACE_LAST_USED)).toBeNull()
+      expect(
+        screen.queryByRole('textbox', { name: 'Message' }),
+      ).not.toBeInTheDocument()
+      keep(page)
+
+      await screen.findByRole('heading', { name: 'Why Tinfoil Chat' })
+      await waitFor(() => expect(question()).not.toBeInTheDocument())
+      expect(localStorage.getItem(WORKSPACE_LAST_USED)).toBe(
+        selection('alice', null),
+      )
+      expect(window.location.assign).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([
+    [
+      'asks when the device has only the choice of another user',
+      selection('bob', ACME),
+      [{ ...ACME, active: true }],
+      true,
+    ],
+    [
+      'does not ask a user who chose the personal workspace',
+      selection('alice', null),
+      [{ ...ACME, active: true }],
+      false,
+    ],
+    [
+      'does not ask a user who chose an organization workspace',
+      selection('alice', ACME),
+      [{ ...ACME, active: true }],
+      false,
+    ],
+    [
+      'does not ask a user whose seats are all inactive',
+      null,
+      [{ ...LAPSED, active: false }],
+      false,
+    ],
+    ['does not ask while the seats cannot load', null, null, false],
+  ])('%s', async (_, chosen, seats, asked) => {
+    if (chosen) localStorage.setItem(WORKSPACE_LAST_USED, chosen)
+    listSeats(seats)
+    signIn({ profile: {} })
+    render(view())
+    await waitFor(() => expect(question() ?? onboarding()).not.toBeNull())
+    expect(question() !== null).toBe(asked)
+  })
+
+  it('offers a workspace on returning home from a new chat that skipped the choice', async () => {
+    listSeats([{ ...ACME, active: true }])
+    signIn({ profile: {} })
+    const { rerender } = render(
+      <ProjectProvider>
+        <ChatInterface suppressIntroModals />
+      </ProjectProvider>,
+    )
+    await screen.findByRole('textbox', { name: 'Message' })
+    expect(question()).not.toBeInTheDocument()
+
+    rerender(view())
+    await screen.findByRole('main', { name: 'Choose a workspace' })
+  })
+
+  it('loads the page into the organization workspace chosen, before any first-run prompt', async () => {
+    listSeats([{ ...ACME, active: true }])
+    signIn({ profile: {} })
+    render(view())
+    const page = await screen.findByRole('main', {
+      name: 'Choose a workspace',
+    })
+
+    fireEvent.click(within(page).getByRole('button', { name: /^Acme/ }))
+
+    expect(window.location.assign).toHaveBeenCalledExactlyOnceWith('/')
+    expect(localStorage.getItem(WORKSPACE_LAST_USED)).toBe(
+      selection('alice', ACME),
+    )
+    expect(sessionStorage.getItem(WORKSPACE_SELECTED)).toBe(
+      selection('alice', ACME),
+    )
+    await waitFor(() => expect(question()).not.toBeInTheDocument())
+    await screen.findByRole('status', { name: 'Loading workspace' })
+    expect(onboarding()).not.toBeInTheDocument()
+    expect(passkeyStart.initialized).toBe(false)
+  })
+
+  it.each([
+    [
+      'the open workspace',
+      /^Personal/,
+      'Failed to record the chosen workspace',
+      'keepChosenWorkspace',
+    ],
+    [
+      'another workspace',
+      /^Acme/,
+      'Failed to switch workspaces',
+      'switchWorkspace',
+    ],
+  ])(
+    'keeps the open workspace when the device cannot record the choice of %s',
+    async (_, button, message, action) => {
+      const setItem = localStorage.setItem.bind(localStorage)
+      vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+        if (key === WORKSPACE_LAST_USED)
+          throw new DOMException('Storage is full', 'QuotaExceededError')
+        setItem(key, value)
+      })
+      listSeats([{ ...ACME, active: true }])
+      signIn({ profile: {} })
+      errorHandling.logError.mockClear()
+      render(view())
+      const page = await screen.findByRole('main', {
+        name: 'Choose a workspace',
+      })
+
+      fireEvent.click(within(page).getByRole('button', { name: button }))
+
+      await screen.findByRole('heading', { name: 'Why Tinfoil Chat' })
+      expect(errorHandling.logError).toHaveBeenCalledExactlyOnceWith(
+        message,
+        expect.objectContaining({ name: 'QuotaExceededError' }),
+        { component: 'workspaces', action },
+      )
+      expect(localStorage.getItem(WORKSPACE_LAST_USED)).toBeNull()
+      expect(window.location.assign).not.toHaveBeenCalled()
+    },
+  )
 })

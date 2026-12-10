@@ -4,6 +4,7 @@ export default function Document() {
   return (
     <Html lang="en" data-theme="light" className="overflow-x-hidden">
       <Head>
+        <meta name="color-scheme" content="light dark" />
         {/* Theme and --app-height must apply before first paint, so
             this is a plain parser-blocking script (beforeInteractive would defer
             it); see public/js/boot.js. */}

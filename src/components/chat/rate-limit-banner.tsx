@@ -4,19 +4,31 @@ import { cn } from '@/components/ui/utils'
 import { DAILY_RATE_LIMIT_MESSAGE } from '@/constants/rate-limits'
 import type { RateLimit as RateLimitInfo } from '@/services/harness/types'
 import { logError } from '@/utils/error-handling'
+import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
+import { USAGE_LIMIT_WINDOW } from '@tinfoil/chat-client/usage-limit'
+import {
+  apiCreditsIndicator,
+  creditsUnavailableNote,
+  USE_API_CREDITS,
+} from '@tinfoil/chat-ui/api-credits'
 import { useState } from 'react'
 
 const RATE_LIMIT_WARNING_THRESHOLD = 3
+const WRAPPER_CLASS_NAME =
+  'pointer-events-none relative z-10 flex w-full flex-none justify-center px-3'
 
 interface RateLimitBannerProps {
   rateLimit: RateLimitInfo & { remaining: number }
-  isDarkMode: boolean
   /** Tailwind classes applied to the outer wrapper (positioning, visibility). */
   className?: string
   /** Tailwind classes applied to the inner pill (e.g. corner radius). */
   pillClassName?: string
   /** Reads the quota again, as a capped subscriber's may lift early. */
   onCheckAgain?: () => Promise<unknown>
+  /** What the control plane says of paying with API credits at the hourly limit. */
+  credits?: Readonly<ChatCredits> | null
+  /** Asks the user to keep chatting with the API credits offered. */
+  onUseCredits?: () => void
 }
 
 // A subscriber has no request quota until the hourly cap refuses requests.
@@ -40,15 +52,20 @@ function formatResetTime(resetsAt?: string): string | null {
 
 export function RateLimitBanner({
   rateLimit,
-  isDarkMode,
   className,
   pillClassName,
   onCheckAgain,
+  credits,
+  onUseCredits,
 }: RateLimitBannerProps) {
   const [isChecking, setIsChecking] = useState(false)
   const exhausted = rateLimit.remaining <= 0
   const isHourly = rateLimit.kind === 'hourly'
   const resetLabel = formatResetTime(rateLimit.resetsAt)
+  const creditsNote =
+    isHourly && credits?.mode === 'unavailable'
+      ? creditsUnavailableNote(credits.reason)
+      : undefined
 
   const checkAgain = async () => {
     if (!onCheckAgain) return
@@ -67,30 +84,44 @@ export function RateLimitBanner({
   }
 
   return (
-    <div
-      className={cn(
-        'pointer-events-none relative z-10 flex w-full flex-none justify-center px-3',
-        className,
-      )}
-    >
+    <div className={cn(WRAPPER_CLASS_NAME, className)}>
       <div
         role="status"
         aria-live={exhausted ? 'assertive' : 'polite'}
         className={cn(
-          'pointer-events-auto flex items-center gap-2 rounded-b-xl border-x border-b px-4 py-1.5 transition-colors',
-          isDarkMode
-            ? 'border-amber-500/30 bg-amber-950/20 text-amber-400'
-            : 'border-amber-300 bg-amber-50 text-amber-600',
+          'pointer-events-auto flex items-center gap-2 rounded-b-xl border-x border-b border-highlight/30 bg-primary/10 px-4 py-1.5 text-highlight transition-colors',
           pillClassName,
         )}
       >
         <span className="font-aeonik text-xs font-medium">
           {isHourly
-            ? `You've reached your hourly usage limit${resetLabel ? ` — resets at ${resetLabel}` : ''}`
+            ? `You've reached your ${USAGE_LIMIT_WINDOW} usage limit${resetLabel ? ` — resets at ${resetLabel}` : ''}`
             : exhausted
               ? DAILY_RATE_LIMIT_MESSAGE
               : `You have ${rateLimit.remaining} free request${rateLimit.remaining === 1 ? '' : 's'} left today`}
         </span>
+        {creditsNote &&
+          (creditsNote.href ? (
+            <a
+              href={creditsNote.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-aeonik text-xs text-link underline underline-offset-2"
+            >
+              {creditsNote.text}
+            </a>
+          ) : (
+            <span className="font-aeonik text-xs">{creditsNote.text}</span>
+          ))}
+        {isHourly && credits?.mode === 'offered' && onUseCredits && (
+          <button
+            type="button"
+            onClick={onUseCredits}
+            className="shrink-0 font-aeonik text-xs font-medium underline underline-offset-2"
+          >
+            {USE_API_CREDITS}
+          </button>
+        )}
         {isHourly && onCheckAgain && (
           <button
             type="button"
@@ -101,6 +132,34 @@ export function RateLimitBanner({
             {isChecking ? 'Checking…' : 'Check again'}
           </button>
         )}
+      </div>
+    </div>
+  )
+}
+
+// Takes the hourly limit's place while chat is paid with API credits.
+export function ApiCreditsIndicator({
+  until,
+  className,
+  pillClassName,
+}: {
+  until: number
+  className?: string
+  pillClassName?: string
+}) {
+  return (
+    <div className={cn(WRAPPER_CLASS_NAME, className)}>
+      <div
+        role="status"
+        aria-live="polite"
+        className={cn(
+          'pointer-events-auto flex items-center gap-2 rounded-b-xl border-x border-b border-highlight/30 bg-surface-chat-background px-4 py-1.5 text-content-secondary transition-colors',
+          pillClassName,
+        )}
+      >
+        <span className="font-aeonik text-xs">
+          {apiCreditsIndicator(until)}
+        </span>
       </div>
     </div>
   )

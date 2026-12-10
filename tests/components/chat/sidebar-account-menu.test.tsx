@@ -1,7 +1,15 @@
 import { CONSTANTS } from '@/components/chat/constants'
 import { SidebarAccountMenu } from '@/components/chat/sidebar-account-menu'
 import { PRIVACY_POLICY_URL, TERMS_URL } from '@/constants/external-links'
+import {
+  AUTH_ACTIVE_USER_ID,
+  USER_ENCRYPTION_KEY,
+  WORKSPACE_LAST_USED,
+  WORKSPACE_SELECTED,
+} from '@/constants/storage-keys'
+import { authTokenManager } from '@/services/auth'
 import { publish } from '@/services/harness/runtime'
+import { enterWorkspace } from '@/services/workspaces'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -200,7 +208,7 @@ describe('SidebarAccountMenu', () => {
     )
     renderMenu({ isPremium: true })
     fireEvent.click(screen.getByRole('button', { name: 'Ada' }))
-    expect(screen.getByText('Hourly usage')).toBeInTheDocument()
+    expect(screen.getByText('3-hour usage')).toBeInTheDocument()
     expect(screen.getByText('500K / 2M')).toBeInTheDocument()
     cleanup()
 
@@ -208,7 +216,7 @@ describe('SidebarAccountMenu', () => {
       renderMenu({ isPremium: true, ...overrides })
       fireEvent.click(screen.getByRole('button', { name: /Ada|Menu/ }))
       expect(screen.getByRole('menu')).toBeInTheDocument()
-      expect(screen.queryByText('Hourly usage')).not.toBeInTheDocument()
+      expect(screen.queryByText('3-hour usage')).not.toBeInTheDocument()
       cleanup()
     }
   })
@@ -434,5 +442,152 @@ describe('SidebarAccountMenu', () => {
       fireEvent.click(trigger, { detail: 1 })
       expect(trigger).toHaveAttribute('aria-expanded', 'false')
     })
+  })
+})
+
+describe('the workspace switcher', () => {
+  const ACME = { org: 'org_acme', name: 'Acme' }
+  const PERSONAL_KEY = `key_${'a1'.repeat(32)}`
+  const ACME_KEY = `key_${'b2'.repeat(32)}`
+  let workspacesAnswer: unknown
+
+  beforeEach(() => {
+    userState = {
+      user: {
+        id: 'user_alice',
+        firstName: 'Ada',
+        emailAddresses: [{ emailAddress: 'ada@example.com' }],
+      },
+    }
+    stubMatchMedia(false)
+    authTokenManager.initialize(async () => 'clerk')
+    workspacesAnswer = {
+      workspaces: [
+        { org_id: 'org_acme', name: 'Acme', slug: 'acme', active: true },
+        { org_id: 'org_lapsed', name: 'Lapsed', slug: 'lapsed', active: false },
+      ],
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => Response.json(workspacesAnswer)),
+    )
+    vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+    localStorage.setItem(AUTH_ACTIVE_USER_ID, 'user_alice')
+    localStorage.setItem(USER_ENCRYPTION_KEY, PERSONAL_KEY)
+    localStorage.setItem(`${USER_ENCRYPTION_KEY}:${ACME.org}`, ACME_KEY)
+  })
+  afterEach(() => {
+    cleanup()
+    authTokenManager.reset()
+  })
+
+  const option = (name: string) =>
+    screen.findByRole('menuitemradio', { name: new RegExp(`^${name}`) })
+
+  it('opens another workspace without clearing the data of any', async () => {
+    renderMenu()
+    fireEvent.click(screen.getByRole('button', { name: /Ada/ }))
+
+    expect(await option('Personal')).toHaveAttribute('aria-checked', 'true')
+    expect(await option('Lapsed')).toBeDisabled()
+    expect(await option('Lapsed')).toHaveTextContent('Seat inactive')
+    fireEvent.click(await option('Acme'))
+
+    expect(window.location.assign).toHaveBeenCalledExactlyOnceWith('/')
+    const selection = JSON.stringify({ userId: 'user_alice', workspace: ACME })
+    expect(sessionStorage.getItem(WORKSPACE_SELECTED)).toBe(selection)
+    expect(localStorage.getItem(WORKSPACE_LAST_USED)).toBe(selection)
+    expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBe(PERSONAL_KEY)
+    expect(localStorage.getItem(`${USER_ENCRYPTION_KEY}:${ACME.org}`)).toBe(
+      ACME_KEY,
+    )
+    expect(localStorage.getItem(AUTH_ACTIVE_USER_ID)).toBe('user_alice')
+    expect(
+      new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers).get(
+        'Authorization',
+      ),
+    ).toBe('Bearer clerk')
+    expect(String(vi.mocked(fetch).mock.calls[0][0])).toMatch(
+      /\/api\/chat\/workspaces$/,
+    )
+  })
+
+  it('stays in the open workspace, as does the tab on reload, when the device cannot record the switch', async () => {
+    sessionStorage.setItem(
+      WORKSPACE_SELECTED,
+      JSON.stringify({ userId: 'user_alice', workspace: null }),
+    )
+    const setItem = localStorage.setItem.bind(localStorage)
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === WORKSPACE_LAST_USED)
+        throw new DOMException('Storage is full', 'QuotaExceededError')
+      setItem(key, value)
+    })
+    renderMenu()
+    fireEvent.click(screen.getByRole('button', { name: /Ada/ }))
+    fireEvent.click(await option('Acme'))
+
+    expect(window.location.assign).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem(WORKSPACE_SELECTED)).toBe(
+      JSON.stringify({ userId: 'user_alice', workspace: null }),
+    )
+  })
+
+  it('names the open organization workspace and goes back to the personal one', async () => {
+    enterWorkspace({ ...ACME, userId: 'user_alice' })
+    renderMenu()
+    const trigger = screen.getByRole('button', { name: /Ada/ })
+    expect(trigger).toHaveTextContent('Acme')
+    fireEvent.click(trigger)
+
+    expect(await option('Acme')).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(await option('Personal'))
+
+    expect(sessionStorage.getItem(WORKSPACE_SELECTED)).toBe(
+      JSON.stringify({ userId: 'user_alice', workspace: null }),
+    )
+    expect(localStorage.getItem(`${USER_ENCRYPTION_KEY}:${ACME.org}`)).toBe(
+      ACME_KEY,
+    )
+  })
+
+  it('does not offer a workspace whose id the chat service would refuse', async () => {
+    workspacesAnswer = {
+      workspaces: [
+        { org_id: 'org_acme', name: 'Acme', slug: 'acme', active: true },
+        { org_id: 'org_bad id', name: 'Bad', slug: 'bad', active: true },
+      ],
+    }
+    renderMenu()
+    fireEvent.click(screen.getByRole('button', { name: /Ada/ }))
+
+    expect(await option('Acme')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitemradio', { name: /^Bad/ }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('loads the seats again when the window regains focus', async () => {
+    workspacesAnswer = {
+      workspaces: [
+        { org_id: 'org_acme', name: 'Acme', slug: 'acme', active: true },
+      ],
+    }
+    renderMenu()
+    fireEvent.click(screen.getByRole('button', { name: /Ada/ }))
+    expect(await option('Acme')).toHaveAttribute('aria-checked', 'false')
+    expect(
+      screen.queryByRole('menuitemradio', { name: /^Beta/ }),
+    ).not.toBeInTheDocument()
+
+    workspacesAnswer = {
+      workspaces: [
+        { org_id: 'org_acme', name: 'Acme', slug: 'acme', active: true },
+        { org_id: 'org_beta', name: 'Beta', slug: 'beta', active: true },
+      ],
+    }
+    fireEvent.focus(window)
+
+    expect(await option('Beta')).toHaveAttribute('aria-checked', 'false')
   })
 })

@@ -1,0 +1,492 @@
+import { API_BASE_URL } from '@/config'
+import { authTokenManager } from '@/services/auth'
+import {
+  notifyWhenReplyReady,
+  PUSH_REVOKE_TIMEOUT_MS,
+  revokePushRegistration,
+  unregisterPushDevice,
+} from '@/services/notifications/push-notifications'
+import { REPLY_TAG_RETENTION_MS } from '@/services/notifications/reply-tags'
+import { IDBKeyRange as FakeIDBKeyRange, IDBFactory } from 'fake-indexeddb'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  fcm,
+  FCM_TOKEN,
+  FIREBASE_VAPID_KEY,
+  held,
+  installPushBrowser,
+} from './push-fixture'
+import { storedReplyTags } from './reply-tags-fixture'
+
+vi.mock('@/config', async (original) => {
+  const { FIREBASE_CONFIG, FIREBASE_VAPID_KEY } = await import('./push-fixture')
+  return {
+    ...(await original<typeof import('@/config')>()),
+    FIREBASE_CONFIG,
+    FIREBASE_VAPID_KEY,
+  }
+})
+vi.mock('firebase/app', () => ({ initializeApp: () => ({ name: 'app' }) }))
+vi.mock('firebase/messaging', async () => (await import('./push-fixture')).fcm)
+vi.mock('@/utils/error-handling', () => ({
+  logError: vi.fn(),
+  logInfo: vi.fn(),
+  logWarning: vi.fn(),
+}))
+
+const DEVICES_URL = `${API_BASE_URL}/api/notifications/devices`
+const TAG_PATTERN = /^[A-Za-z0-9_-]{16,64}$/
+const CHAT_PATH = '/chat/chat-1'
+
+// The control plane, which answers as a real fetch does for a request whose
+// signal has aborted.
+function controlplane(
+  respond: () => Response | Promise<Response> = () =>
+    new Response(null, { status: 204 }),
+) {
+  const requests = vi.fn(async (_url: string, init: RequestInit) => {
+    init.signal?.throwIfAborted()
+    return respond()
+  })
+  vi.stubGlobal('fetch', requests)
+  return requests
+}
+
+const signInAs = (account: string) =>
+  authTokenManager.initialize(async () => `${account}-token`)
+
+// The requests the control plane received, with whose credentials.
+const devicesRequests = (requests: ReturnType<typeof controlplane>) =>
+  requests.mock.calls.map(([url, init]) => ({
+    url,
+    method: init.method,
+    authorization: (init.headers as Record<string, string>).Authorization,
+    body: JSON.parse(init.body as string),
+  }))
+
+function ask(
+  overrides: Partial<Parameters<typeof notifyWhenReplyReady>[0]> = {},
+) {
+  const notify = vi.fn(async (_tag: string, _device: string) => true)
+  const outcome = notifyWhenReplyReady({
+    userId: 'alice',
+    session: new AbortController().signal,
+    path: CHAT_PATH,
+    notify,
+    ...overrides,
+  })
+  return { outcome, notify }
+}
+
+beforeEach(() => {
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  vi.stubGlobal('IDBKeyRange', FakeIDBKeyRange)
+  signInAs('alice')
+})
+
+afterEach(async () => {
+  // Forgets the device registration the page made.
+  await revokePushRegistration()
+  authTokenManager.reset()
+  vi.useRealTimers()
+})
+
+describe('asking to be notified of a reply', () => {
+  it('opens the permission prompt at once and does nothing until it is answered', async () => {
+    const browser = installPushBrowser()
+    const answered = held<NotificationPermission>()
+    browser.requestPermission.mockReturnValue(answered.promise)
+    const requests = controlplane()
+
+    const { outcome, notify } = ask()
+
+    expect(browser.requestPermission).toHaveBeenCalledOnce()
+    await Promise.resolve()
+    expect(browser.serviceWorker.register).not.toHaveBeenCalled()
+    expect(fcm.getToken).not.toHaveBeenCalled()
+    expect(requests).not.toHaveBeenCalled()
+
+    browser.state.permission = 'granted'
+    answered.resolve('granted')
+    await expect(outcome).resolves.toBe('confirmed')
+    expect(notify).toHaveBeenCalledOnce()
+  })
+
+  it('registers the browser, records the chat under a tag and asks under that tag', async () => {
+    const browser = installPushBrowser()
+    const requests = controlplane()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const asked = Date.now()
+
+    const { outcome, notify } = ask()
+
+    await expect(outcome).resolves.toBe('confirmed')
+    expect(browser.serviceWorker.register.mock.calls).toEqual([
+      ['/firebase-messaging-sw.js', { scope: '/push/' }],
+    ])
+    expect(fcm.getToken.mock.calls).toEqual([
+      [
+        browser.messaging,
+        {
+          vapidKey: FIREBASE_VAPID_KEY,
+          serviceWorkerRegistration: browser.registration,
+        },
+      ],
+    ])
+    expect(devicesRequests(requests)).toEqual([
+      {
+        url: DEVICES_URL,
+        method: 'POST',
+        authorization: 'Bearer alice-token',
+        body: { token: FCM_TOKEN },
+      },
+    ])
+    const [[tag, device]] = notify.mock.calls
+    expect(tag).toMatch(TAG_PATTERN)
+    // The chat service is asked to notify this browser alone.
+    expect(device).toBe(FCM_TOKEN)
+    expect(await storedReplyTags()).toEqual([
+      { tag, path: CHAT_PATH, expiresAt: asked + REPLY_TAG_RETENTION_MS },
+    ])
+  })
+
+  it('waits for a worker that is still installing before subscribing it', async () => {
+    const browser = installPushBrowser()
+    controlplane()
+    const listeners = new Set<() => void>()
+    const worker = {
+      state: 'installing',
+      addEventListener(_type: string, listener: () => void) {
+        listeners.add(listener)
+      },
+      removeEventListener(_type: string, listener: () => void) {
+        listeners.delete(listener)
+      },
+    }
+    browser.serviceWorker.register.mockResolvedValue({
+      ...browser.registration,
+      active: null,
+      installing: worker,
+    })
+
+    const { outcome } = ask()
+    await vi.waitFor(() => expect(listeners.size).toBe(1))
+    worker.state = 'installed'
+    listeners.forEach((listener) => listener())
+    await Promise.resolve()
+    expect(fcm.getToken).not.toHaveBeenCalled()
+
+    worker.state = 'activated'
+    listeners.forEach((listener) => listener())
+
+    await expect(outcome).resolves.toBe('confirmed')
+    expect(fcm.getToken).toHaveBeenCalledOnce()
+  })
+
+  it('registers a token once for an account on a page, and again for another account', async () => {
+    installPushBrowser()
+    const requests = controlplane()
+
+    await ask().outcome
+    const second = ask()
+    await second.outcome
+    expect(devicesRequests(requests)).toHaveLength(1)
+    expect(second.notify).toHaveBeenCalledOnce()
+
+    signInAs('bob')
+    await ask({ userId: 'bob' }).outcome
+    expect(
+      devicesRequests(requests).map(({ authorization }) => authorization),
+    ).toEqual(['Bearer alice-token', 'Bearer bob-token'])
+  })
+
+  it('fails without registering anything when permission is refused', async () => {
+    const browser = installPushBrowser({ answer: 'denied' })
+    const requests = controlplane()
+
+    const { outcome, notify } = ask()
+
+    await expect(outcome).resolves.toBe('failed')
+    expect(browser.serviceWorker.register).not.toHaveBeenCalled()
+    expect(requests).not.toHaveBeenCalled()
+    expect(notify).not.toHaveBeenCalled()
+    expect(await storedReplyTags()).toEqual([])
+  })
+
+  it('fails without asking the chat service when the control plane has no push service', async () => {
+    installPushBrowser()
+    const requests = controlplane(() => new Response(null, { status: 503 }))
+
+    const { outcome, notify } = ask()
+
+    await expect(outcome).resolves.toBe('failed')
+    expect(requests).toHaveBeenCalledOnce()
+    expect(notify).not.toHaveBeenCalled()
+    expect(await storedReplyTags()).toEqual([])
+  })
+
+  it.each([
+    [
+      'fails when the chat service refuses',
+      async (): Promise<boolean> => {
+        throw new Error('refused')
+      },
+      'failed',
+    ],
+    [
+      'needs no notification for a run that is ending',
+      async (): Promise<boolean> => false,
+      'unneeded',
+    ],
+  ] as const)(
+    '%s, and forgets the tag it recorded',
+    async (_name, answer, expected) => {
+      installPushBrowser()
+      controlplane()
+      let recorded: unknown[] = []
+      const notify = vi.fn(async (_tag: string, _device: string) => {
+        recorded = await storedReplyTags()
+        return answer()
+      })
+
+      const { outcome } = ask({ notify })
+
+      await expect(outcome).resolves.toBe(expected)
+      expect(recorded).toEqual([
+        expect.objectContaining({ tag: notify.mock.calls[0][0] }),
+      ])
+      expect(await storedReplyTags()).toEqual([])
+    },
+  )
+})
+
+describe('an account change while a notification is being set up', () => {
+  // Another account takes the browser, as the session provider does it.
+  function switchToBob(session: AbortController) {
+    session.abort(new DOMException('Account changed', 'AbortError'))
+    authTokenManager.reset()
+    signInAs('bob')
+  }
+
+  it('registers nothing and asks nothing when it happens while the prompt is open', async () => {
+    const browser = installPushBrowser()
+    const answered = held<NotificationPermission>()
+    browser.requestPermission.mockReturnValue(answered.promise)
+    const requests = controlplane()
+    const session = new AbortController()
+
+    const { outcome, notify } = ask({ session: session.signal })
+    switchToBob(session)
+    browser.state.permission = 'granted'
+    answered.resolve('granted')
+
+    await expect(outcome).resolves.toBe('failed')
+    expect(browser.serviceWorker.register).not.toHaveBeenCalled()
+    expect(requests).not.toHaveBeenCalled()
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('does not register the device under the next account when it happens while FCM answers', async () => {
+    installPushBrowser()
+    const token = held<string>()
+    fcm.getToken.mockReturnValue(token.promise)
+    const requests = controlplane()
+    const session = new AbortController()
+
+    const { outcome, notify } = ask({ session: session.signal })
+    await vi.waitFor(() => expect(fcm.getToken).toHaveBeenCalledOnce())
+    switchToBob(session)
+    token.resolve(FCM_TOKEN)
+
+    await expect(outcome).resolves.toBe('failed')
+    expect(requests).not.toHaveBeenCalled()
+    expect(notify).not.toHaveBeenCalled()
+    expect(await storedReplyTags()).toEqual([])
+  })
+
+  it('does not send the next account’s credentials when it happens as the credentials are read', async () => {
+    installPushBrowser()
+    const credentials = held<string>()
+    authTokenManager.initialize(() => credentials.promise)
+    const requests = controlplane()
+    const session = new AbortController()
+
+    const { outcome, notify } = ask({ session: session.signal })
+    await vi.waitFor(() => expect(fcm.getToken).toHaveBeenCalledOnce())
+    switchToBob(session)
+    credentials.resolve('alice-token')
+
+    await expect(outcome).resolves.toBe('failed')
+    expect(requests).not.toHaveBeenCalled()
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('does not ask the chat service or report success when it happens while the control plane answers', async () => {
+    installPushBrowser()
+    const answer = held<Response>()
+    const requests = controlplane(() => answer.promise)
+    const session = new AbortController()
+
+    const { outcome, notify } = ask({ session: session.signal })
+    await vi.waitFor(() => expect(requests).toHaveBeenCalledOnce())
+    switchToBob(session)
+    answer.resolve(new Response(null, { status: 204 }))
+
+    await expect(outcome).resolves.toBe('failed')
+    expect(
+      devicesRequests(requests).map(({ authorization }) => authorization),
+    ).toEqual(['Bearer alice-token'])
+    expect(notify).not.toHaveBeenCalled()
+    expect(await storedReplyTags()).toEqual([])
+  })
+
+  it('reports failure and forgets the tag when it happens while the chat service answers', async () => {
+    installPushBrowser()
+    controlplane()
+    const answer = held<boolean>()
+    const session = new AbortController()
+    const notify = vi.fn(() => answer.promise)
+
+    const { outcome } = ask({ session: session.signal, notify })
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledOnce())
+    expect(await storedReplyTags()).toHaveLength(1)
+    switchToBob(session)
+    answer.resolve(true)
+
+    await expect(outcome).resolves.toBe('failed')
+    expect(await storedReplyTags()).toEqual([])
+  })
+})
+
+describe('revoking the browser’s push registration', () => {
+  it('has FCM delete the token and ends the subscription, with no account’s credentials', async () => {
+    const browser = installPushBrowser({
+      permission: 'granted',
+      registered: true,
+    })
+    const requests = controlplane()
+    signInAs('bob')
+
+    await revokePushRegistration()
+
+    expect(browser.state.token).toBeNull()
+    expect(browser.state.subscribed).toBe(false)
+    expect(fcm.deleteToken.mock.calls).toEqual([[browser.messaging]])
+    expect(requests).not.toHaveBeenCalled()
+  })
+
+  it('ends the subscription when FCM cannot be reached', async () => {
+    const browser = installPushBrowser({
+      permission: 'granted',
+      registered: true,
+    })
+    fcm.deleteToken.mockRejectedValue(new TypeError('Failed to fetch'))
+
+    await revokePushRegistration()
+
+    expect(fcm.deleteToken).toHaveBeenCalledOnce()
+    expect(browser.state.subscribed).toBe(false)
+  })
+
+  it('ends the subscription once FCM has not answered by the deadline', async () => {
+    const browser = installPushBrowser({
+      permission: 'granted',
+      registered: true,
+    })
+    const asked = held()
+    fcm.deleteToken.mockImplementation(() => {
+      asked.resolve()
+      return held<boolean>().promise
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let revoked = false
+
+    const revoking = revokePushRegistration().then(() => {
+      revoked = true
+    })
+    await asked.promise
+    await vi.advanceTimersByTimeAsync(PUSH_REVOKE_TIMEOUT_MS - 1)
+    expect(revoked).toBe(false)
+    expect(browser.state.subscribed).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(1)
+    await revoking
+
+    expect(browser.state.subscribed).toBe(false)
+  })
+
+  it('ends the subscription without a prompt when permission was taken back', async () => {
+    const browser = installPushBrowser({
+      permission: 'default',
+      registered: true,
+    })
+
+    await revokePushRegistration()
+
+    expect(browser.requestPermission).not.toHaveBeenCalled()
+    expect(fcm.getToken).not.toHaveBeenCalled()
+    expect(browser.state.subscribed).toBe(false)
+  })
+
+  it('touches nothing in a browser that never registered', async () => {
+    const browser = installPushBrowser({ permission: 'granted' })
+
+    await revokePushRegistration()
+
+    expect(fcm.getToken).not.toHaveBeenCalled()
+    expect(fcm.deleteToken).not.toHaveBeenCalled()
+    expect(browser.serviceWorker.register).not.toHaveBeenCalled()
+    expect(browser.state.subscribed).toBe(false)
+  })
+})
+
+describe('removing the browser from an account’s devices before it signs out', () => {
+  it('names the browser’s token with the account’s credentials', async () => {
+    installPushBrowser({ permission: 'granted', registered: true })
+    const requests = controlplane()
+
+    await unregisterPushDevice(new AbortController().signal)
+
+    expect(devicesRequests(requests)).toEqual([
+      {
+        url: DEVICES_URL,
+        method: 'DELETE',
+        authorization: 'Bearer alice-token',
+        body: { token: FCM_TOKEN },
+      },
+    ])
+  })
+
+  it('sends nothing once the account’s session has ended', async () => {
+    installPushBrowser({ permission: 'granted', registered: true })
+    const requests = controlplane()
+    const session = new AbortController()
+    session.abort(new DOMException('Account changed', 'AbortError'))
+    authTokenManager.reset()
+    signInAs('bob')
+
+    await unregisterPushDevice(session.signal)
+
+    expect(requests).not.toHaveBeenCalled()
+  })
+
+  it('sends nothing from a browser that never registered', async () => {
+    installPushBrowser({ permission: 'granted' })
+    const requests = controlplane()
+
+    await unregisterPushDevice(new AbortController().signal)
+
+    expect(requests).not.toHaveBeenCalled()
+    expect(fcm.getToken).not.toHaveBeenCalled()
+  })
+
+  it('lets the sign-out go on when the control plane refuses', async () => {
+    installPushBrowser({ permission: 'granted', registered: true })
+    const requests = controlplane(() => new Response(null, { status: 500 }))
+
+    await expect(
+      unregisterPushDevice(new AbortController().signal),
+    ).resolves.toBeUndefined()
+    expect(requests).toHaveBeenCalledOnce()
+  })
+})

@@ -26,12 +26,18 @@ import { CONSTANTS } from './constants'
 import {
   DocumentTextProvider,
   type LoadDocumentText,
+  type LoadOriginalFile,
 } from './document-text-context'
+import {
+  ArtifactVersionsContext,
+  type ArtifactVersions,
+} from './genui/artifact-versions-context'
 import {
   QuestionsContext,
   type QuestionAnswering,
 } from './genui/questions-context'
 import type { ReasoningEffort } from './hooks/use-reasoning-effort'
+import type { SuggestedQuestion } from './hooks/use-suggested-questions'
 import { ImageGalleryProvider } from './image-gallery-context'
 import { MessageRendererHost } from './message-renderer-host'
 import { PrintableChat } from './PrintableChat'
@@ -95,9 +101,11 @@ type ChatMessagesProps = {
     toolCallId: string,
   ) => Promise<boolean>
   // Reads a full-size image for the gallery, which shows thumbnails without
-  // it, and the text of a document whose message does not carry it.
+  // it, the text of a document whose message does not carry it, and the
+  // file an attachment was uploaded as.
   loadImage?: (attachment: Attachment, signal: AbortSignal) => Promise<Blob>
   loadDocumentText?: LoadDocumentText
+  loadOriginalFile?: LoadOriginalFile
   speak?: Speak
   // What the chat's questions widgets can do; without it they take no
   // answers.
@@ -105,6 +113,9 @@ type ChatMessagesProps = {
   // Answers the calls of the reply running now that wait for the user's
   // approval; without it they take none.
   approvals?: ConnectorApproving
+  // The versions the chat's artifact cards follow; without them each card
+  // shows the version it drew.
+  artifactVersions?: ArtifactVersions
   // The chat keeps its images only while the page is open.
   imagesUnsaved?: boolean
   // Messages before those shown: how many, and loading them, which resolves
@@ -127,6 +138,11 @@ type ChatMessagesProps = {
   activePromptPreset?: PromptPreset | null
   onOpenPromptLibrary?: () => void
   onSelectPromptPreset?: (presetId: string | null) => void
+  // Questions the welcome screen offers to send as the first message, while
+  // the composer holds no draft.
+  suggestedQuestions?: readonly SuggestedQuestion[]
+  onAskSuggestedQuestion?: (question: string) => void
+  hasDraft?: boolean
   // Shown above the welcome screen's composer, as an error from a send.
   composerNotice?: React.ReactNode
   quote?: string | null
@@ -330,9 +346,11 @@ export function ChatMessages({
   onRetryToolCall,
   loadImage,
   loadDocumentText,
+  loadOriginalFile,
   speak,
   questions,
   approvals,
+  artifactVersions,
   imagesUnsaved = false,
   earlierMessageCount = 0,
   loadEarlierMessages,
@@ -352,6 +370,9 @@ export function ChatMessages({
   activePromptPreset,
   onOpenPromptLibrary,
   onSelectPromptPreset,
+  suggestedQuestions,
+  onAskSuggestedQuestion,
+  hasDraft,
   composerNotice,
   quote,
   onClearQuote,
@@ -547,6 +568,9 @@ export function ChatMessages({
         activePromptPreset={activePromptPreset}
         onOpenPromptLibrary={onOpenPromptLibrary}
         onSelectPromptPreset={onSelectPromptPreset}
+        suggestedQuestions={suggestedQuestions}
+        onAskSuggestedQuestion={readOnly ? undefined : onAskSuggestedQuestion}
+        hasDraft={hasDraft}
         composerNotice={composerNotice}
         quote={quote}
         onClearQuote={onClearQuote}
@@ -576,8 +600,12 @@ export function ChatMessages({
       key={chatId}
       messages={messages}
       loadImage={loadImage}
+      loadOriginal={loadOriginalFile}
     >
-      <DocumentTextProvider load={loadDocumentText}>
+      <DocumentTextProvider
+        load={loadDocumentText}
+        loadOriginal={loadOriginalFile}
+      >
         <SpeechProvider speak={readOnly ? undefined : speak}>
           {/* Not a live region: ChatAnnouncer reads each finished response once.
           role="log" implies aria-live="polite", which would read the
@@ -608,42 +636,49 @@ export function ChatMessages({
                 <ConnectorApprovalsContext.Provider
                   value={readOnly ? null : (approvals ?? null)}
                 >
-                  {messages.map((message, index) => {
-                    const compaction = message.id
-                      ? compactions[message.id]
-                      : undefined
-                    return (
-                      <React.Fragment key={message.id ?? `${chatId}-${index}`}>
-                        {compaction && (
-                          <CompactionMarker
-                            id={compaction.id}
-                            isRunning={compaction.isRunning}
-                            summary={compaction.summary}
-                            messageCount={compaction.messageCount}
-                            startedAt={compaction.startedAt}
-                            outOfContext={index < contextStart}
-                          />
-                        )}
-                        <ChatMessage
-                          message={message}
-                          messageIndex={index}
-                          model={currentModel}
-                          isDarkMode={isDarkMode}
-                          isLastMessage={index === messages.length - 1}
-                          isStreaming={
-                            index === messages.length - 1 && isStreamingResponse
-                          }
-                          activeArtifactToolCallId={getMessageActiveArtifactToolCallId(
-                            message,
-                            activeArtifactToolCallId,
+                  <ArtifactVersionsContext.Provider
+                    value={artifactVersions ?? null}
+                  >
+                    {messages.map((message, index) => {
+                      const compaction = message.id
+                        ? compactions[message.id]
+                        : undefined
+                      return (
+                        <React.Fragment
+                          key={message.id ?? `${chatId}-${index}`}
+                        >
+                          {compaction && (
+                            <CompactionMarker
+                              id={compaction.id}
+                              isRunning={compaction.isRunning}
+                              summary={compaction.summary}
+                              messageCount={compaction.messageCount}
+                              startedAt={compaction.startedAt}
+                              outOfContext={index < contextStart}
+                            />
                           )}
-                          hideActions={readOnly}
-                          outOfContext={index < contextStart}
-                          {...messageActions}
-                        />
-                      </React.Fragment>
-                    )
-                  })}
+                          <ChatMessage
+                            message={message}
+                            messageIndex={index}
+                            model={currentModel}
+                            isDarkMode={isDarkMode}
+                            isLastMessage={index === messages.length - 1}
+                            isStreaming={
+                              index === messages.length - 1 &&
+                              isStreamingResponse
+                            }
+                            activeArtifactToolCallId={getMessageActiveArtifactToolCallId(
+                              message,
+                              activeArtifactToolCallId,
+                            )}
+                            hideActions={readOnly}
+                            outOfContext={index < contextStart}
+                            {...messageActions}
+                          />
+                        </React.Fragment>
+                      )
+                    })}
+                  </ArtifactVersionsContext.Provider>
                 </ConnectorApprovalsContext.Provider>
               </QuestionsContext.Provider>
             </UnsavedImagesProvider>

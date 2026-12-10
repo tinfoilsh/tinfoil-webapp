@@ -2,11 +2,13 @@ import { ChatInterface } from '@/components/chat/chat-interface'
 import { PLACEHOLDER_CHAT_TITLE } from '@/constants/chat'
 import { UI_SIDEBAR_OPEN } from '@/constants/storage-keys'
 import { readChatListCache } from '@/services/harness/chat-list-cache'
+import { setChatOrder } from '@/services/harness/chat-order'
 import { localThreadStore } from '@/services/harness/local-threads'
 import { publish } from '@/services/harness/runtime'
 import type {
   Frame,
   HarnessEvent,
+  Session,
   Thread,
   ThreadSummary,
   Turn,
@@ -20,13 +22,14 @@ import {
   within,
 } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { client, KEY, signIn } from '../../harness-fixture'
+import { client, KEY, signIn, testSession } from '../../harness-fixture'
 import {
   resetChatStoresAroundEachTest,
   storedThread,
 } from '../../services/harness/thread-fixture'
 import { refuseFetch } from './chat-interface-fixture'
 import { chatPage, errorHandling } from './chat-page-mocks'
+import { replyText } from './reply-text'
 
 const page = vi.hoisted(() => ({ toast: vi.fn() }))
 
@@ -257,7 +260,7 @@ it('lists a new stored chat before the server responds and updates it in place',
       delta: 'Here it is.',
     },
   )
-  await screen.findByText('Here it is.')
+  await screen.findByText(replyText('Here it is.'))
   const untitled = await row('Untitled')
   expect(untitled).toBe(pending)
   expect(untitled).toHaveAttribute('href', `/chat/${threadId}`)
@@ -409,6 +412,181 @@ it('moves a chat to the top of the list as soon as a message is sent', async () 
   await send('More please')
   expect(listedOrder()).toEqual(['/chat/older-chat', '/chat/newer-chat'])
   runs.end()
+})
+
+// A harness that lists the stored chats in the order a listing names.
+const sortingSession: Session = {
+  ...testSession,
+  features: { ...testSession.features, threadSort: true },
+}
+
+it('keeps a chat in its place in the created order when a message is sent', async () => {
+  signIn({ cloud: true, session: sortingSession })
+  setChatOrder('created')
+  const runs = scriptRuns()
+  const older = cloudChat('older-chat', 'Older chat', '2026-10-20T12:00:00Z')
+  const newer = cloudChat('newer-chat', 'Newer chat', '2026-10-22T12:00:00Z')
+  client.post.mockImplementation(async (path) => {
+    if (path === '/v1/threads/list')
+      return { threads: [summaryOf(newer), summaryOf(older)], nextCursor: null }
+    if (path === '/v1/threads/get') return structuredClone(older)
+    throw new Error(`Unexpected request: ${path}`)
+  })
+  render(<ChatInterface initialChatId={older.id} suppressIntroModals />)
+  await screen.findByText('Older chat conversation')
+  expect(listedOrder()).toEqual(['/chat/newer-chat', '/chat/older-chat'])
+
+  await send('More please')
+  await waitFor(() => expect(runs.turns).toHaveLength(1))
+  expect(listedOrder()).toEqual(['/chat/newer-chat', '/chat/older-chat'])
+  // Ordered by activity, the chat just sent to is the most recent.
+  act(() => setChatOrder('activity'))
+  await waitFor(() =>
+    expect(listedOrder()).toEqual(['/chat/older-chat', '/chat/newer-chat']),
+  )
+  runs.end()
+})
+
+it('lists a new chat first in the created order', async () => {
+  signIn({ cloud: true, session: sortingSession })
+  setChatOrder('created')
+  const runs = scriptRuns()
+  const older = cloudChat('older-chat', 'Older chat', '2026-10-20T12:00:00Z')
+  const newer = cloudChat('newer-chat', 'Newer chat', '2026-10-22T12:00:00Z')
+  client.post.mockImplementation(async (path) => {
+    if (path === '/v1/threads/list')
+      return { threads: [summaryOf(newer), summaryOf(older)], nextCursor: null }
+    throw new Error(`Unexpected request: ${path}`)
+  })
+  render(<ChatInterface suppressIntroModals />)
+  await row('Newer chat')
+  expect(listedOrder()).toEqual(['/chat/newer-chat', '/chat/older-chat'])
+
+  await send('Explain this to me')
+  await waitFor(() => expect(runs.turns).toHaveLength(1))
+  expect(listedOrder()).toEqual([
+    `/chat/${runs.turns[0].threadId}`,
+    '/chat/newer-chat',
+    '/chat/older-chat',
+  ])
+  runs.end()
+})
+
+// Two stored chats, listed in the order each listing names: the chat
+// created first is the one last active.
+function listInEitherOrder() {
+  const early = cloudChat('early-chat', 'Early chat', '2026-10-22T12:00:00Z', {
+    createdAt: '2026-10-18T12:00:00Z',
+  })
+  const late = cloudChat('late-chat', 'Late chat', '2026-10-20T12:00:00Z')
+  client.post.mockImplementation(async (path, input) => {
+    if (path === '/v1/threads/list')
+      return {
+        threads:
+          (input as { sort?: string }).sort === 'created'
+            ? [summaryOf(late), summaryOf(early)]
+            : [summaryOf(early), summaryOf(late)],
+        nextCursor: null,
+      }
+    throw new Error(`Unexpected request: ${path}`)
+  })
+}
+
+// The listings of the stored chats the harness received, as sent.
+const listings = () =>
+  client.post.mock.calls
+    .filter(([path]) => path === '/v1/threads/list')
+    .map(([, input]) => JSON.parse(JSON.stringify(input)))
+
+it('orders the chats by when each was created from the Sort chats menu, and back by activity from the keyboard', async () => {
+  signIn({ cloud: true, session: sortingSession })
+  listInEitherOrder()
+  render(<ChatInterface suppressIntroModals />)
+  await row('Early chat')
+  expect(listedOrder()).toEqual(['/chat/early-chat', '/chat/late-chat'])
+
+  const sort = screen.getByRole('button', { name: 'Sort chats' })
+  fireEvent.click(sort)
+  const menu = await screen.findByRole('menu', { name: 'Sort chats' })
+  expect(
+    within(menu).getByRole('menuitemradio', { name: 'Most recent' }),
+  ).toBeChecked()
+  fireEvent.click(
+    within(menu).getByRole('menuitemradio', { name: 'Date created' }),
+  )
+  await waitFor(() =>
+    expect(listedOrder()).toEqual(['/chat/late-chat', '/chat/early-chat']),
+  )
+  expect(listings()).toEqual([
+    { key: KEY, limit: 100 },
+    { key: KEY, limit: 100, sort: 'created' },
+  ])
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+
+  fireEvent.keyDown(sort, { key: 'Enter' })
+  const reopened = await screen.findByRole('menu', { name: 'Sort chats' })
+  expect(
+    within(reopened).getByRole('menuitemradio', { name: 'Date created' }),
+  ).toBeChecked()
+  fireEvent.keyDown(reopened, { key: 'Enter' })
+  await waitFor(() =>
+    expect(listedOrder()).toEqual(['/chat/early-chat', '/chat/late-chat']),
+  )
+  expect(listings().slice(2)).toEqual([{ key: KEY, limit: 100 }])
+})
+
+it('offers no Sort chats menu, and lists by activity, under a harness that lists in no other order', async () => {
+  signIn({ cloud: true })
+  setChatOrder('created')
+  listInEitherOrder()
+  render(<ChatInterface suppressIntroModals />)
+  await row('Early chat')
+
+  expect(listedOrder()).toEqual(['/chat/early-chat', '/chat/late-chat'])
+  expect(
+    screen.queryByRole('button', { name: 'Sort chats' }),
+  ).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Search chats' })).toBeVisible()
+  expect(listings()).toEqual([{ key: KEY, limit: 100 }])
+})
+
+it('lists the chats on this device by when each was created in the created order', async () => {
+  signIn({ session: sortingSession })
+  const device = localThreadStore('device')
+  // The chat created first is the one last active.
+  for (const [id, createdAt, activityAt] of [
+    ['early-chat', '2026-10-18T12:00:00Z', '2026-10-22T12:00:00Z'],
+    ['late-chat', '2026-10-20T12:00:00Z', '2026-10-20T12:00:00Z'],
+  ])
+    await device.add(
+      storedThread(id, {
+        title: id,
+        titleState: 'generated',
+        createdAt,
+        messages: [
+          {
+            id: `${id}-message`,
+            role: 'user',
+            createdAt: activityAt,
+            content: id,
+          },
+        ],
+      }),
+    )
+  render(<ChatInterface suppressIntroModals />)
+  await row('early-chat')
+  expect(listedOrder()).toEqual([
+    '/chat/local/early-chat',
+    '/chat/local/late-chat',
+  ])
+
+  act(() => setChatOrder('created'))
+  await waitFor(() =>
+    expect(listedOrder()).toEqual([
+      '/chat/local/late-chat',
+      '/chat/local/early-chat',
+    ]),
+  )
 })
 
 function deferred<T>() {
@@ -575,10 +753,12 @@ it('keeps the latest of two overlapping renames when their answers arrive out of
     screen.queryByRole('link', { name: /^First rename/ }),
   ).not.toBeInTheDocument()
   expect(
-    readChatListCache('alice', null)?.threads.map(({ id, title }) => ({
-      id,
-      title,
-    })),
+    readChatListCache('alice', null, 'activity')?.threads.map(
+      ({ id, title }) => ({
+        id,
+        title,
+      }),
+    ),
   ).toEqual([
     { id: alpha.id, title: 'Second rename' },
     { id: 'beta-chat', title: 'Beta chat' },
@@ -640,10 +820,12 @@ it('keeps a refused rename out of the saved list when another chat saves meanwhi
   await act(async () => changes[0].answer.reject(new Error('Refused')))
 
   expect(
-    readChatListCache('alice', null)?.threads.map(({ id, title }) => ({
-      id,
-      title,
-    })),
+    readChatListCache('alice', null, 'activity')?.threads.map(
+      ({ id, title }) => ({
+        id,
+        title,
+      }),
+    ),
   ).toEqual([
     { id: alpha.id, title: 'Alpha chat' },
     { id: beta.id, title: 'Saved rename' },

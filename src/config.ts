@@ -15,3 +15,17 @@ export const PAGINATION = { CHATS_PER_PAGE: 20 } as const
 // previews (github.com/tinfoilsh/tinfoil-webapp-sandbox).
 export const SANDBOX_ORIGIN =
   process.env.NEXT_PUBLIC_SANDBOX_ORIGIN || 'https://webapp-sandbox.tinfoil.sh'
+
+// Firebase Cloud Messaging (web push). All values are public identifiers
+// (the Firebase web config is not secret); push stays disabled when unset.
+export const FIREBASE_CONFIG = {
+  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY || '',
+  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || '',
+  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || '',
+  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || '',
+  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID || '',
+} as const
+
+// Public VAPID key ("Web Push certificates" key pair in the Firebase console).
+export const FIREBASE_VAPID_KEY =
+  process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY || ''

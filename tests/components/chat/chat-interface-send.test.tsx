@@ -29,6 +29,7 @@ import {
 } from '../../services/harness/thread-fixture'
 import { refuseFetch } from './chat-interface-fixture'
 import { chatPage } from './chat-page-mocks'
+import { replyText } from './reply-text'
 
 vi.mock('@clerk/react', async () => (await import('./chat-page-mocks')).clerk)
 vi.mock('next/router', async () => (await import('./chat-page-mocks')).router)
@@ -176,10 +177,11 @@ it.each(['/', '/newchat'])(
     chatPage.router.query = {}
     chatPage.router.replace.mockClear()
     rerender(<HomePage />)
+    const composer = await screen.findByRole('textbox', { name: /message/i })
     expect(
       screen.queryByRole('article', { name: 'You said' }),
     ).not.toBeInTheDocument()
-    expect(screen.getByRole('textbox', { name: /message/i })).toHaveValue('')
+    expect(composer).toHaveValue('')
     expect(chatPage.router.replace).not.toHaveBeenCalled()
   },
 )
@@ -643,7 +645,7 @@ it('stops a reply at once with Escape, and says the user canceled it, also once 
   const stops = answerStops()
   renderChat()
   await send()
-  await screen.findByText('The answer is')
+  await screen.findByText(replyText('The answer is'))
   // A dialog holding the focus keeps Escape for itself.
   const dialog = document.body.appendChild(document.createElement('div'))
   dialog.setAttribute('role', 'dialog')
@@ -737,7 +739,7 @@ it('stops a reply that has not started, and says so under the message', async ()
   expect(stops).toEqual([])
   await act(async () => accepted.resolve())
   expect(stops).toHaveLength(1)
-  expect(screen.queryByText('The answer is')).not.toBeInTheDocument()
+  expect(screen.queryByText(replyText('The answer is'))).not.toBeInTheDocument()
   expect(screen.getByText('Response canceled by user')).toBeInTheDocument()
 })
 
@@ -757,7 +759,7 @@ it('shows no error for a stop that arrives after the reply ended', async () => {
   })
   renderChat()
   await send()
-  await screen.findByText('The answer is')
+  await screen.findByText(replyText('The answer is'))
 
   fireEvent.click(screen.getByRole('button', { name: 'Stop generation' }))
   await waitFor(() => expect(stops).toHaveLength(1))
@@ -779,7 +781,7 @@ it('sends a message written while the reply stops once it has stopped, and keeps
   answerStops()
   renderChat()
   await send()
-  await screen.findByText('The answer is')
+  await screen.findByText(replyText('The answer is'))
   fireEvent.click(screen.getByRole('button', { name: 'Stop generation' }))
 
   const input = screen.getByRole('textbox', { name: /message/i })
@@ -851,7 +853,7 @@ it('sends a message queued behind a reply the user stops, rather than dropping i
   })
   renderChat()
   await send()
-  await screen.findByText('The answer is')
+  await screen.findByText(replyText('The answer is'))
   const threadId = (client.events.mock.calls[0][1] as Turn).threadId
   fireEvent.change(screen.getByRole('textbox', { name: /message/i }), {
     target: { value: 'That list is wrong' },
@@ -913,7 +915,7 @@ function scriptQueuedTurn(answered: Promise<void>, refusal?: HarnessError) {
 async function sendDuringReply() {
   renderChat()
   await send()
-  await screen.findByText('The answer is')
+  await screen.findByText(replyText('The answer is'))
   fireEvent.change(screen.getByRole('textbox', { name: /message/i }), {
     target: { value: 'That list is wrong' },
   })

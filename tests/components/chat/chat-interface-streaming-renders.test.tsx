@@ -15,6 +15,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { client, signIn, testSession } from '../../harness-fixture'
 import { refuseFetch } from './chat-interface-fixture'
 import { chatPage } from './chat-page-mocks'
+import { replyText } from './reply-text'
 
 vi.mock('@clerk/react', async () => (await import('./chat-page-mocks')).clerk)
 vi.mock('next/router', async () => (await import('./chat-page-mocks')).router)
@@ -222,9 +223,9 @@ it('renders only the streaming reply as it grows, not the sidebar or composer', 
   const sidebarRenders = vi.mocked(useDrag).mock.calls.length
   const composerRenders = vi.mocked(useToast).mock.calls.length
   run.emit(chunk(' reply'))
-  await screen.findByText('Streaming reply')
+  await screen.findByText(replyText('Streaming reply'))
   run.emit(chunk(' grows'))
-  await screen.findByText('Streaming reply grows')
+  await screen.findByText(replyText('Streaming reply grows'))
 
   expect(new Set(renders.mock.calls.map(([message]) => message.id))).toEqual(
     new Set(['reply']),

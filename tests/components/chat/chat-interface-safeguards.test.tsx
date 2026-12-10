@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { client, KEY, signIn } from '../../harness-fixture'
 import { refuseFetch } from './chat-interface-fixture'
+import { replyText } from './reply-text'
 
 vi.mock('@clerk/react', async () => (await import('./chat-page-mocks')).clerk)
 vi.mock('next/router', async () => (await import('./chat-page-mocks')).router)
@@ -203,7 +204,7 @@ describe('a chat the safeguards flagged', () => {
       await held
     })
     render(<ChatInterface initialChatId={THREAD_ID} />)
-    await screen.findByText('Hello there')
+    await screen.findByText(replyText('Hello there'))
     await waitFor(() =>
       expect(client.events).toHaveBeenCalledWith(
         '/v1/threads/follow',

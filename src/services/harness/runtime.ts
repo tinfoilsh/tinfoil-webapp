@@ -6,11 +6,13 @@ import {
   USER_PREFS_PENDING_PROFILE_MERGE,
 } from '@/constants/storage-keys'
 import { encryptionService } from '@/services/encryption/encryption-service'
+import { workspaceStorageKey } from '@/services/workspaces'
 import {
   CLOUD_SYNC_SETTING_CHANGED_EVENT,
   isCloudSyncEnabled,
 } from '@/utils/cloud-sync-settings'
 import { logError } from '@/utils/error-handling'
+import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
 import { HarnessClient } from './client'
 import {
   clearCloudProfileCache,
@@ -40,6 +42,7 @@ import type {
   Session,
   TokenBudget,
 } from './types'
+import { UploadQueue } from './upload-queue'
 
 export type Profile = Record<string, any>
 
@@ -113,6 +116,9 @@ type View = {
   profileReady: boolean
   // The account's quota as the session and its runs last reported it.
   rateLimit?: RateLimit
+  // Paying for chat with API credits past the hourly limit, as the control
+  // plane last reported it.
+  credits?: ChatCredits
 }
 
 const CHANGE_POLL_MS = 20_000
@@ -165,9 +171,17 @@ export interface RequestOptions {
   keyless?: boolean
 }
 
+// The uploads that take one of the harness's upload slots, which wait their
+// turn in this tab's queue. Transcriptions go at once.
+const QUEUED_UPLOADS: ReadonlySet<HarnessRoute> = new Set([
+  ROUTES.attachmentUpload,
+  ROUTES.projectDocumentUpload,
+])
+
 export class HarnessAPI {
   readonly lifetime = new AbortController()
   private contentLifetime = new AbortController()
+  private readonly uploads = new UploadQueue()
   private profileVersion = 0
   private profileWrites: Promise<unknown> = Promise.resolve()
   private profileSource: 'cloud' | 'local' | null = null
@@ -291,6 +305,10 @@ export class HarnessAPI {
       if (active === this && !this.lifetime.signal.aborted)
         publish({ rateLimit })
     }
+    client.onCredits = (credits) => {
+      if (active === this && !this.lifetime.signal.aborted)
+        publish({ credits: credits ?? undefined })
+    }
   }
   key() {
     this.lifetime.signal.throwIfAborted()
@@ -356,14 +374,24 @@ export class HarnessAPI {
         : path === ROUTES.projectDocumentUpload
           ? view.session?.composer.projectDocuments
           : undefined
+    const picked = file
     if (groups) file = await prepareUpload(file, groups)
+    const original =
+      key.key && view.session?.features.imageOriginals && file !== picked
+        ? picked
+        : undefined
     requestSignal.throwIfAborted()
-    const result = await this.client.upload<T>(
-      path,
-      file,
-      { ...key, ...fields },
-      requestSignal,
-    )
+    const send = () =>
+      this.client.upload<T>(
+        path,
+        file,
+        { ...key, ...fields },
+        requestSignal,
+        ...(original ? [original] : []),
+      )
+    const result = await (QUEUED_UPLOADS.has(path)
+      ? this.uploads.send(send, requestSignal)
+      : send())
     requestSignal.throwIfAborted()
     return result
   }
@@ -448,6 +476,12 @@ export class HarnessAPI {
     })
   }
 
+  // Pays for chat with the workspace owner's API credits past the hourly
+  // limit from now on, as the user accepted the control plane's offer.
+  acceptCredits() {
+    return this.client.acceptCredits(this.lifetime.signal)
+  }
+
   async refresh({ credentials = false }: { credentials?: boolean } = {}) {
     // A refusal reaches the view as the quota it reports, and the requests
     // that need chat access.
@@ -475,7 +509,11 @@ export class HarnessAPI {
   // once. A profile changed while it was upgraded is upgraded on a later
   // load.
   private async upgradeLocalProfile(profile: Profile, version: number) {
-    if (localStorage.getItem(USER_PREFS_LOCAL_PROFILE_UPGRADED) === 'true')
+    if (
+      localStorage.getItem(
+        workspaceStorageKey(USER_PREFS_LOCAL_PROFILE_UPGRADED),
+      ) === 'true'
+    )
       return
     if (Object.keys(profile).length) {
       const sent = JSON.stringify(profile)
@@ -488,7 +526,10 @@ export class HarnessAPI {
       const saved = saveLocalProfile(upgraded.profile, true)
       if (version === this.profileVersion) this.showProfile(saved)
     }
-    localStorage.setItem(USER_PREFS_LOCAL_PROFILE_UPGRADED, 'true')
+    localStorage.setItem(
+      workspaceStorageKey(USER_PREFS_LOCAL_PROFILE_UPGRADED),
+      'true',
+    )
   }
   async refreshProfile({ background = false }: { background?: boolean } = {}) {
     const version = ++this.profileVersion
@@ -507,7 +548,9 @@ export class HarnessAPI {
     if (!background) publish({ keyLocked: false, error: undefined })
     try {
       const local =
-        localStorage.getItem(USER_PREFS_PENDING_PROFILE_MERGE) === this.userId
+        localStorage.getItem(
+          workspaceStorageKey(USER_PREFS_PENDING_PROFILE_MERGE),
+        ) === this.userId
           ? loadLocalProfile()
           : undefined
       const profile = local
@@ -519,7 +562,9 @@ export class HarnessAPI {
       if (version === this.profileVersion) {
         if (local) {
           clearLocalProfileChanges()
-          localStorage.removeItem(USER_PREFS_PENDING_PROFILE_MERGE)
+          localStorage.removeItem(
+            workspaceStorageKey(USER_PREFS_PENDING_PROFILE_MERGE),
+          )
         }
         this.profileSource = 'cloud'
         this.showProfile(profile, {
@@ -560,9 +605,15 @@ export class HarnessAPI {
     this.changeTokens = undefined
     if (!this.cloud && this.userId && isCloudSyncEnabled()) {
       try {
-        localStorage.setItem(USER_PREFS_PENDING_PROFILE_MERGE, this.userId)
+        localStorage.setItem(
+          workspaceStorageKey(USER_PREFS_PENDING_PROFILE_MERGE),
+          this.userId,
+        )
       } catch (cause) {
-        localStorage.setItem(SETTINGS_CLOUD_SYNC_ENABLED, 'false')
+        localStorage.setItem(
+          workspaceStorageKey(SETTINGS_CLOUD_SYNC_ENABLED),
+          'false',
+        )
         throw cause
       }
     }
@@ -571,10 +622,15 @@ export class HarnessAPI {
     if (!this.cloud && this.profileSource === 'cloud' && view.profileReady) {
       saveLocalProfile(view.profile, true)
       clearLocalProfileChanges()
-      localStorage.setItem(USER_PREFS_LOCAL_PROFILE_UPGRADED, 'true')
+      localStorage.setItem(
+        workspaceStorageKey(USER_PREFS_LOCAL_PROFILE_UPGRADED),
+        'true',
+      )
     }
     if (!this.cloud) {
-      localStorage.removeItem(USER_PREFS_PENDING_PROFILE_MERGE)
+      localStorage.removeItem(
+        workspaceStorageKey(USER_PREFS_PENDING_PROFILE_MERGE),
+      )
       clearCloudProfileCache(this.userId)
     }
     this.invalidateKey()
@@ -684,8 +740,12 @@ function followStorage(api: HarnessAPI) {
     void api.storageModeChanged().catch(reportHarnessError)
   }
   const storageChanged = (event: StorageEvent) => {
-    if (event.key === SETTINGS_CLOUD_SYNC_ENABLED) modeChanged()
-    else if (event.key === USER_PREFS_LOCAL_PROFILE && !api.cloud)
+    if (event.key === workspaceStorageKey(SETTINGS_CLOUD_SYNC_ENABLED))
+      modeChanged()
+    else if (
+      event.key === workspaceStorageKey(USER_PREFS_LOCAL_PROFILE) &&
+      !api.cloud
+    )
       void api.refreshProfile().catch(reportHarnessError)
   }
   window.addEventListener(CLOUD_SYNC_SETTING_CHANGED_EVENT, modeChanged)

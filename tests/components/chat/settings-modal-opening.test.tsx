@@ -1,12 +1,21 @@
+import { useAccentSync } from '@/components/chat/hooks/use-accent'
+import { useChatFontSync } from '@/components/chat/hooks/use-chat-font'
+import { useChatTextSizeSync } from '@/components/chat/hooks/use-chat-text-size'
 import { SettingsModal } from '@/components/chat/settings-modal'
+import { API_BASE_URL } from '@/config'
 import {
+  SETTINGS_ACCENT,
+  SETTINGS_CHAT_FONT,
+  SETTINGS_CHAT_TEXT_SIZE,
   SETTINGS_CLOUD_SYNC_ENABLED,
   SETTINGS_CLOUD_SYNC_EXPLICITLY_DISABLED,
   SETTINGS_LOCAL_ONLY_MODE_ENABLED,
   USER_PREFS_LOCAL_PROFILE,
 } from '@/constants/storage-keys'
+import { authTokenManager } from '@/services/auth'
 import { getView, harnessAPI, publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
+import { enterWorkspace } from '@/services/workspaces'
 import {
   act,
   fireEvent,
@@ -16,10 +25,27 @@ import {
   within,
 } from '@testing-library/react'
 import { useState } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest'
 import { client, KEY, signIn, testSession } from '../../harness-fixture'
+import {
+  FCM_TOKEN,
+  held,
+  installPushBrowser,
+} from '../../services/notifications/push-fixture'
 
-const authState = vi.hoisted(() => ({ isSignedIn: false }))
+const authState = vi.hoisted(() => ({
+  isSignedIn: false,
+  token: null as string | null,
+  publicMetadata: {} as Record<string, unknown>,
+}))
 const toasts = vi.hoisted(() => vi.fn())
 const signOut = vi.hoisted(() => vi.fn(async () => {}))
 
@@ -31,14 +57,31 @@ vi.mock('@/hooks/use-toast', () => ({
 vi.mock('@clerk/react', () => ({
   useReverification: (callback: unknown) => callback,
   useAuth: () => ({
-    getToken: async () => null,
+    getToken: async () => authState.token,
     signOut,
     isSignedIn: authState.isSignedIn,
   }),
   useUser: () => ({
-    user: authState.isSignedIn ? { id: 'settings-user' } : null,
+    user: authState.isSignedIn
+      ? { id: 'settings-user', publicMetadata: authState.publicMetadata }
+      : null,
   }),
 }))
+
+vi.mock('@/config', async (original) => {
+  const { FIREBASE_CONFIG, FIREBASE_VAPID_KEY } =
+    await import('../../services/notifications/push-fixture')
+  return {
+    ...(await original<typeof import('@/config')>()),
+    FIREBASE_CONFIG,
+    FIREBASE_VAPID_KEY,
+  }
+})
+vi.mock('firebase/app', () => ({ initializeApp: () => ({ name: 'app' }) }))
+vi.mock(
+  'firebase/messaging',
+  async () => (await import('../../services/notifications/push-fixture')).fcm,
+)
 
 vi.mock('@/services/passkey', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/passkey')>()),
@@ -54,6 +97,11 @@ vi.mock('@/services/keys/cloud-key-preflight', async (importOriginal) => ({
     remoteState: 'exists',
   }),
 }))
+
+beforeEach(() => {
+  authState.token = null
+  authState.publicMetadata = {}
+})
 
 function Harness(props: Partial<Parameters<typeof SettingsModal>[0]> = {}) {
   return (
@@ -73,14 +121,30 @@ function Harness(props: Partial<Parameters<typeof SettingsModal>[0]> = {}) {
   )
 }
 
+// A session from a harness that keeps always being notified with the profile.
+const alwaysNotifySession = {
+  ...testSession,
+  features: { ...testSession.features, alwaysNotify: true },
+}
+
+// Answers each profile update as the harness does, with the fields saved.
+function answerProfileUpdates() {
+  client.post.mockImplementation(async (path: string, input) => {
+    if (path !== '/v1/profile/update')
+      throw new Error(`Unexpected harness request: ${path}`)
+    return { ...(input as { patch: object }).patch }
+  })
+}
+
 describe('settings opening', () => {
   beforeEach(() => {
     authState.isSignedIn = false
     toasts.mockReset()
     signOut.mockReset().mockResolvedValue(undefined)
+    document.documentElement.removeAttribute('data-chat-font')
   })
 
-  it("lets a signed-out visitor delete, import and export this browser's chats but not reach account data", () => {
+  it("lets a signed-out visitor delete and export this browser's chats but not import them or reach account data", () => {
     render(
       <Harness
         initialTab="data"
@@ -101,16 +165,11 @@ describe('settings opening', () => {
         'Permanently delete every chat from this browser. This cannot be undone.',
       ),
     ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Export Chats' })).toBeEnabled()
     for (const name of [
       'Import from ChatGPT',
+      'Import from Claude',
       'Import from Tinfoil',
-      'Export Chats',
-    ])
-      expect(screen.getByRole('button', { name })).toBeEnabled()
-    fireEvent.click(screen.getByRole('button', { name: 'Import from Claude' }))
-    expect(screen.getByRole('button', { name: 'Conversations' })).toBeEnabled()
-    for (const name of [
-      'Projects',
       'Cloud Sync',
       'Delete all projects',
       'Export Projects for Claude',
@@ -118,13 +177,83 @@ describe('settings opening', () => {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
   })
 
+  it.each([
+    { label: 'Book', font: 'book' },
+    { label: 'Code', font: 'code' },
+    { label: 'High legibility', font: 'hyperlegible' },
+  ])(
+    'keeps the $label chat font chosen in settings in the profile and shows chats in it',
+    async ({ label, font }) => {
+      signIn({ cloud: true })
+      answerProfileUpdates()
+      // The app applies the profile's font around every page.
+      function App() {
+        useChatFontSync()
+        return <Harness initialTab="chat" />
+      }
+      render(<App />)
+      expect(document.documentElement).toHaveAttribute(
+        'data-chat-font',
+        'system',
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: `Aa ${label}` }))
+
+      await waitFor(() =>
+        expect(document.documentElement).toHaveAttribute(
+          'data-chat-font',
+          font,
+        ),
+      )
+      expect(client.post).toHaveBeenCalledExactlyOnceWith(
+        '/v1/profile/update',
+        { key: KEY, patch: { chatFont: font } },
+        expect.any(AbortSignal),
+      )
+      expect(getView().profile.chatFont).toBe(font)
+      expect(localStorage.getItem(SETTINGS_CHAT_FONT)).toBe(font)
+    },
+  )
+
+  it('keeps the accent chosen in settings in the profile and colors the page with it', async () => {
+    signIn({ cloud: true })
+    answerProfileUpdates()
+    onTestFinished(() =>
+      document.documentElement.removeAttribute('data-accent'),
+    )
+    // The app applies the profile's accent around every page.
+    function App() {
+      useAccentSync()
+      return <Harness initialTab="general" />
+    }
+    render(<App />)
+    const accents = screen.getByRole('radiogroup', { name: 'Accent color' })
+    expect(within(accents).getByRole('radio', { name: 'Teal' })).toBeChecked()
+    expect(document.documentElement).toHaveAttribute('data-accent', 'teal')
+
+    fireEvent.click(within(accents).getByRole('radio', { name: 'Twilight' }))
+
+    await waitFor(() =>
+      expect(document.documentElement).toHaveAttribute(
+        'data-accent',
+        'twilight',
+      ),
+    )
+    expect(
+      within(accents).getByRole('radio', { name: 'Twilight' }),
+    ).toBeChecked()
+    expect(client.post).toHaveBeenCalledExactlyOnceWith(
+      '/v1/profile/update',
+      { key: KEY, patch: { accent: 'twilight' } },
+      expect.any(AbortSignal),
+    )
+    expect(getView().profile.accent).toBe('twilight')
+    expect(localStorage.getItem(SETTINGS_ACCENT)).toBe('twilight')
+  })
+
   it('keeps the read aloud speed chosen in settings in the profile', async () => {
     signIn({ cloud: true })
-    client.post.mockImplementation(async (path: string, input) => {
-      if (path !== '/v1/profile/update')
-        throw new Error(`Unexpected harness request: ${path}`)
-      return { ...(input as { patch: object }).patch }
-    })
+    answerProfileUpdates()
     render(<Harness initialTab="chat" />)
     const speeds = screen.getByRole('radiogroup', { name: 'Read aloud speed' })
     expect(within(speeds).getByRole('radio', { name: '1×' })).toBeChecked()
@@ -140,6 +269,107 @@ describe('settings opening', () => {
       expect.any(AbortSignal),
     )
     expect(getView().profile.readAloudSpeed).toBe(1.5)
+  })
+
+  it('does not offer always being notified with a harness that cannot keep it', () => {
+    installPushBrowser()
+    signIn({ cloud: true })
+    render(<Harness initialTab="chat" isSignedIn />)
+
+    expect(
+      screen.getByRole('checkbox', { name: 'Press Enter for new line' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('checkbox', { name: 'Always notify me' }),
+    ).toBeNull()
+  })
+
+  it('keeps always being notified in the profile, asking this browser for permission as it is turned on', async () => {
+    const browser = installPushBrowser()
+    signIn({ cloud: true, session: alwaysNotifySession })
+    answerProfileUpdates()
+    render(<Harness initialTab="chat" isSignedIn />)
+    const alwaysNotify = screen.getByRole('checkbox', {
+      name: 'Always notify me',
+    })
+    expect(alwaysNotify).not.toBeChecked()
+
+    fireEvent.click(alwaysNotify)
+
+    // Only the click can open the prompt.
+    expect(browser.requestPermission).toHaveBeenCalledOnce()
+    await waitFor(() => expect(alwaysNotify).toBeChecked())
+    expect(client.post).toHaveBeenCalledExactlyOnceWith(
+      '/v1/profile/update',
+      { key: KEY, patch: { alwaysNotifyEnabled: true } },
+      expect.any(AbortSignal),
+    )
+    expect(getView().profile.alwaysNotifyEnabled).toBe(true)
+  })
+
+  it('says whether this browser blocks notifications as it answers and as settings open again', async () => {
+    const browser = installPushBrowser()
+    const answered = held<NotificationPermission>()
+    browser.requestPermission.mockReturnValue(answered.promise)
+    signIn({ cloud: true, session: alwaysNotifySession })
+    answerProfileUpdates()
+    const { rerender } = render(<Harness initialTab="chat" isSignedIn />)
+    const alwaysNotify = screen.getByRole('checkbox', {
+      name: 'Always notify me',
+    })
+    const blocked = 'This browser blocks notifications from Tinfoil.'
+
+    fireEvent.click(alwaysNotify)
+    // The setting is saved while the prompt still waits for the user.
+    await waitFor(() => expect(alwaysNotify).toBeChecked())
+    expect(screen.queryByText(blocked)).toBeNull()
+
+    browser.state.permission = 'denied'
+    await act(async () => answered.resolve('denied'))
+    expect(await screen.findByText(blocked)).toBeInTheDocument()
+
+    // The user allows notifications in the browser's settings meanwhile.
+    browser.state.permission = 'granted'
+    rerender(<Harness initialTab="chat" isSignedIn isOpen={false} />)
+    rerender(<Harness initialTab="chat" isSignedIn />)
+    expect(screen.queryByText(blocked)).toBeNull()
+  })
+
+  it('keeps the text size chosen in settings on this device, out of the profile', async () => {
+    signIn({ cloud: true })
+    onTestFinished(() =>
+      document.documentElement.removeAttribute('data-chat-text-size'),
+    )
+    // The app applies the saved size to the page around every route.
+    function Page() {
+      useChatTextSizeSync()
+      return <Harness initialTab="chat" />
+    }
+    render(<Page />)
+    const sizes = screen.getByRole('radiogroup', { name: 'Text size' })
+    expect(within(sizes).getByRole('radio', { name: 'Default' })).toBeChecked()
+    expect(document.documentElement).not.toHaveAttribute('data-chat-text-size')
+
+    fireEvent.click(within(sizes).getByRole('radio', { name: 'Largest' }))
+
+    expect(within(sizes).getByRole('radio', { name: 'Largest' })).toBeChecked()
+    expect(
+      within(sizes).getByRole('radio', { name: 'Default' }),
+    ).not.toBeChecked()
+    expect(document.documentElement).toHaveAttribute(
+      'data-chat-text-size',
+      'xx-large',
+    )
+    expect(localStorage.getItem(SETTINGS_CHAT_TEXT_SIZE)).toBe('xx-large')
+
+    fireEvent.click(within(sizes).getByRole('radio', { name: 'Default' }))
+
+    expect(within(sizes).getByRole('radio', { name: 'Default' })).toBeChecked()
+    expect(document.documentElement).not.toHaveAttribute('data-chat-text-size')
+    expect(localStorage.getItem(SETTINGS_CHAT_TEXT_SIZE)).toBe('default')
+    expect(getView().profile).toEqual({})
+    await act(async () => {})
+    expect(client.post).not.toHaveBeenCalled()
   })
 
   it('requires confirmation before signing out with device chats', async () => {
@@ -172,6 +402,45 @@ describe('settings opening', () => {
       ),
     )
     await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1))
+  })
+
+  it('removes this browser from the account’s notification devices before signing out ends its credentials', async () => {
+    authState.isSignedIn = true
+    signIn({ cloud: false })
+    authTokenManager.initialize(async () => 'alice-token')
+    onTestFinished(() => authTokenManager.reset())
+    installPushBrowser({ permission: 'granted', registered: true })
+    const answer = held<Response>()
+    const controlplane = vi.fn(
+      (_url: string, _init: RequestInit) => answer.promise,
+    )
+    vi.stubGlobal('fetch', controlplane)
+    render(<Harness initialTab="account" isSignedIn />)
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    fireEvent.click(
+      within(await screen.findByRole('dialog', { name: 'Sign Out' })).getByRole(
+        'button',
+        { name: 'Sign Out' },
+      ),
+    )
+
+    await waitFor(() => expect(controlplane).toHaveBeenCalledOnce())
+    const [url, init] = controlplane.mock.calls[0]
+    expect([
+      url,
+      init.method,
+      (init.headers as Record<string, string>).Authorization,
+      init.body,
+    ]).toEqual([
+      `${API_BASE_URL}/api/notifications/devices`,
+      'DELETE',
+      'Bearer alice-token',
+      JSON.stringify({ token: FCM_TOKEN }),
+    ])
+    expect(signOut).not.toHaveBeenCalled()
+
+    await act(async () => answer.resolve(new Response(null, { status: 204 })))
+    await waitFor(() => expect(signOut).toHaveBeenCalledOnce())
   })
 
   it.each([
@@ -208,8 +477,32 @@ describe('settings opening', () => {
     },
   )
 
+  it.each([
+    [null, 'You have access to all premium features', true],
+    [
+      { org: 'org_acme', name: 'Acme' },
+      'Plan provided by Acme. Seats are managed by its admins.',
+      false,
+    ],
+  ])(
+    'offers billing only for a plan the user pays for (workspace: %o)',
+    (workspace, plan, billing) => {
+      authState.isSignedIn = true
+      enterWorkspace(workspace && { ...workspace, userId: 'settings-user' })
+      signIn({ cloud: true })
+      render(<Harness initialTab="account" isSignedIn isPremium />)
+      expect(screen.getByText(plan)).toBeInTheDocument()
+      expect(
+        screen.queryAllByRole('button', { name: /Manage Billing/ }),
+      ).toHaveLength(billing ? 1 : 0)
+      expect(
+        screen.queryByRole('button', { name: 'Subscribe to Premium' }),
+      ).not.toBeInTheDocument()
+    },
+  )
+
   it.each([false, true])(
-    'offers imports and exports to every account and project transfers to subscribers (premium: %s)',
+    'offers exports to every account, and imports and project transfers to subscribers (premium: %s)',
     (isPremium) => {
       authState.isSignedIn = true
       signIn({ cloud: true })
@@ -227,21 +520,20 @@ describe('settings opening', () => {
       expect(
         screen.getByRole('button', { name: 'Delete all projects' }),
       ).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Export Chats' })).toBeEnabled()
       for (const name of [
         'Import from ChatGPT',
+        'Import from Claude',
         'Import from Tinfoil',
-        'Export Chats',
       ])
-        expect(screen.getByRole('button', { name })).toBeEnabled()
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Import from Claude' }),
-      )
-      expect(
-        screen.getByRole('button', { name: 'Conversations' }),
-      ).toBeEnabled()
-      expect(Boolean(screen.queryByRole('button', { name: 'Projects' }))).toBe(
-        isPremium,
-      )
+        expect(Boolean(screen.queryByRole('button', { name }))).toBe(isPremium)
+      if (isPremium) {
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Import from Claude' }),
+        )
+        for (const name of ['Conversations', 'Projects'])
+          expect(screen.getByRole('button', { name })).toBeEnabled()
+      }
       expect(
         Boolean(
           screen.queryByRole('button', { name: 'Export Projects for Claude' }),
@@ -381,15 +673,18 @@ describe('settings opening', () => {
       fireEvent.click(
         screen.getByRole('button', { name: 'Delete all saved chats' }),
       )
-      fireEvent.change(screen.getByPlaceholderText('delete all chats'), {
-        target: { value: 'delete all chats' },
-      })
       fireEvent.click(
-        screen.getByRole('button', { name: 'Yes, delete all my chats' }),
+        within(
+          await screen.findByRole('dialog', {
+            name: 'Delete all saved chats?',
+          }),
+        ).getByRole('button', { name: 'Delete' }),
       )
 
       await waitFor(() => expect(onAllChatsDeleted).toHaveBeenCalledOnce())
-      expect(onDeleteAllChats).toHaveBeenCalledOnce()
+      expect(onDeleteAllChats).toHaveBeenCalledExactlyOnceWith({
+        keepFavorites: false,
+      })
       expect(toasts).toHaveBeenCalledExactlyOnceWith({
         title: 'All chats deleted',
         description: 'Removed all chats from this device.',
@@ -498,6 +793,235 @@ describe('settings opening', () => {
         screen.queryByRole('checkbox', { name: 'Enable local chats' }),
       ).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('settings billing', () => {
+  const STRIPE_CHAT_PORTAL = 'https://billing.stripe.com/p/session/chat'
+  // The end of the paid period, a month after the clock the tests run at.
+  const PERIOD_END = '2027-01-07T12:00:00Z'
+
+  beforeEach(() => {
+    vi.useFakeTimers({
+      toFake: ['Date'],
+      now: new Date('2026-12-07T12:00:00Z'),
+    })
+    authState.isSignedIn = true
+    authState.token = 'alice-token'
+    signIn({ cloud: true })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  // Records the addresses the page is sent to instead of leaving it.
+  function interceptNavigation() {
+    const navigations: string[] = []
+    const { origin, pathname, search, hash, href } = window.location
+    vi.spyOn(window, 'location', 'get').mockReturnValue({
+      origin,
+      pathname,
+      search,
+      hash,
+      get href() {
+        return href
+      },
+      set href(url: string) {
+        navigations.push(url)
+      },
+    } as Location)
+    return navigations
+  }
+
+  // Keeps the test browser from following a link once the page's own click
+  // handlers have run.
+  function stayOnPage() {
+    const preventNavigation = (event: Event) => event.preventDefault()
+    document.addEventListener('click', preventNavigation)
+    onTestFinished(() =>
+      document.removeEventListener('click', preventNavigation),
+    )
+  }
+
+  it.each([
+    { source: 'stripe' },
+    { source: undefined },
+    { source: 'google_play' },
+  ])(
+    'opens the Stripe billing portal of the chat subscription (source: $source)',
+    async ({ source }) => {
+      authState.publicMetadata = {
+        chat_subscription_status: 'active',
+        chat_subscription_source: source,
+      }
+      const controlplane = vi.fn(
+        async (_url: string, _init: RequestInit) =>
+          new Response(
+            JSON.stringify({
+              subscriptions: [
+                {
+                  product_name: 'Tinfoil API',
+                  manage_url: 'https://billing.stripe.com/p/session/api',
+                },
+                {
+                  product_name: 'Tinfoil Chat',
+                  manage_url: STRIPE_CHAT_PORTAL,
+                },
+              ],
+            }),
+          ),
+      )
+      vi.stubGlobal('fetch', controlplane)
+      render(<Harness initialTab="account" isSignedIn isPremium />)
+      const navigations = interceptNavigation()
+      expect(
+        screen.queryByRole('link', { name: /App Store/ }),
+      ).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: /Manage Billing/ }))
+
+      await waitFor(() => expect(navigations).toEqual([STRIPE_CHAT_PORTAL]))
+      expect(controlplane).toHaveBeenCalledExactlyOnceWith(
+        `${API_BASE_URL}/api/billing/subscriptions`,
+        { headers: { Authorization: 'Bearer alice-token' } },
+      )
+    },
+  )
+
+  it('sends an App Store subscriber to Apple to manage billing, without the Stripe lookup', async () => {
+    authState.publicMetadata = {
+      chat_subscription_status: 'active',
+      chat_subscription_source: 'ios_revenuecat',
+    }
+    const controlplane = vi.fn()
+    vi.stubGlobal('fetch', controlplane)
+    stayOnPage()
+    render(<Harness initialTab="account" isSignedIn isPremium />)
+    expect(
+      screen.queryByRole('button', { name: /Manage Billing/ }),
+    ).not.toBeInTheDocument()
+    const appStore = screen.getByRole('link', { name: /App Store Billing/ })
+    expect(appStore).toHaveAttribute(
+      'href',
+      'https://apps.apple.com/account/subscriptions',
+    )
+    expect(appStore).toHaveAttribute('target', '_blank')
+    expect(appStore).toHaveAttribute('rel', 'noopener noreferrer')
+
+    fireEvent.click(appStore)
+    await act(async () => {})
+
+    expect(controlplane).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { plan: 'granted by Tinfoil', source: 'backoffice', workspace: null },
+    {
+      plan: 'provided by an organization',
+      source: 'ios_revenuecat',
+      workspace: { org: 'org_acme', name: 'Acme', userId: 'settings-user' },
+    },
+  ])('offers no billing for a plan $plan', ({ source, workspace }) => {
+    authState.publicMetadata = {
+      chat_subscription_status: 'active',
+      chat_subscription_source: source,
+    }
+    enterWorkspace(workspace)
+    render(<Harness initialTab="account" isSignedIn isPremium />)
+    expect(screen.getByText('Premium')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Manage Billing/ }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: /App Store/ }),
+    ).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { source: 'stripe', status: 'active', webSubscription: false },
+    { source: 'ios_revenuecat', status: 'active', webSubscription: true },
+    { source: 'backoffice', status: 'canceled', webSubscription: false },
+  ])(
+    'shows when a $source plan ends once it stops renewing ($status)',
+    ({ source, status, webSubscription }) => {
+      const subscribeOnTheWeb = () =>
+        screen.queryByRole('button', { name: /Subscribe on the web/ })
+      authState.publicMetadata = {
+        chat_subscription_status: 'active',
+        chat_subscription_source: source,
+      }
+      const { rerender } = render(
+        <Harness initialTab="account" isSignedIn isPremium />,
+      )
+      expect(screen.getByText('Active')).toBeInTheDocument()
+      expect(screen.queryByText(/^Ends /)).not.toBeInTheDocument()
+      expect(subscribeOnTheWeb()).not.toBeInTheDocument()
+
+      // Renewal is turned off; the plan stays active until the period ends.
+      authState.publicMetadata = {
+        chat_subscription_status: status,
+        chat_subscription_source: source,
+        chat_subscription_expires_at: PERIOD_END,
+      }
+      rerender(<Harness initialTab="account" isSignedIn isPremium />)
+
+      expect(screen.getByText('Ends Jan 7, 2027')).toBeInTheDocument()
+      expect(screen.queryByText('Active')).not.toBeInTheDocument()
+      expect(Boolean(subscribeOnTheWeb())).toBe(webSubscription)
+    },
+  )
+
+  it('starts web checkout for an App Store subscriber whose plan will not renew', async () => {
+    const STRIPE_CHECKOUT = 'https://checkout.stripe.com/c/pay/cs_chat'
+    authTokenManager.initialize(async () => 'alice-token')
+    onTestFinished(() => authTokenManager.reset())
+    authState.publicMetadata = {
+      chat_subscription_status: 'active',
+      chat_subscription_source: 'ios_revenuecat',
+      chat_subscription_expires_at: PERIOD_END,
+    }
+    const controlplane = vi.fn(
+      async (_url: string, _init: RequestInit) =>
+        new Response(JSON.stringify({ url: STRIPE_CHECKOUT })),
+    )
+    vi.stubGlobal('fetch', controlplane)
+    render(<Harness initialTab="account" isSignedIn isPremium />)
+    const navigations = interceptNavigation()
+    expect(
+      screen.getByRole('link', { name: /App Store Billing/ }),
+    ).toBeInTheDocument()
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Subscribe on the web/ }),
+    )
+
+    await waitFor(() => expect(navigations).toEqual([STRIPE_CHECKOUT]))
+    expect(controlplane).toHaveBeenCalledExactlyOnceWith(
+      `${API_BASE_URL}/api/billing/chat-checkout-link?returnUrl=http%3A%2F%2Flocalhost%3A3000`,
+      { headers: { Authorization: 'Bearer alice-token' } },
+    )
+  })
+
+  it("keeps an organization's seat apart from the account's own App Store plan", () => {
+    authState.publicMetadata = {
+      chat_subscription_status: 'active',
+      chat_subscription_source: 'ios_revenuecat',
+      chat_subscription_expires_at: PERIOD_END,
+    }
+    enterWorkspace({ org: 'org_acme', name: 'Acme', userId: 'settings-user' })
+    render(<Harness initialTab="account" isSignedIn isPremium />)
+
+    expect(
+      screen.getByText(
+        'Plan provided by Acme. Seats are managed by its admins.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Active')).toBeInTheDocument()
+    expect(screen.queryByText(/^Ends /)).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Subscribe on the web/ }),
+    ).not.toBeInTheDocument()
   })
 })
 

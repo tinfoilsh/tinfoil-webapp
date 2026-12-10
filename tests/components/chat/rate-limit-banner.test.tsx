@@ -47,7 +47,6 @@ describe('RateLimitBanner', () => {
     render(
       <RateLimitBanner
         rateLimit={{ kind: 'free_daily', maxRequests: 10, remaining: 1 }}
-        isDarkMode={false}
       />,
     )
     const status = screen.getByRole('status')
@@ -65,7 +64,6 @@ describe('RateLimitBanner', () => {
           kind: 'free_daily',
         }}
         onCheckAgain={vi.fn()}
-        isDarkMode={false}
       />,
     )
     const status = screen.getByRole('status')
@@ -77,11 +75,11 @@ describe('RateLimitBanner', () => {
   it.each([
     {
       resetsAt: RESET_AT,
-      text: /^You've reached your hourly usage limit — resets at \d{1,2}:\d{2}/,
+      text: /^You've reached your 3-hour usage limit — resets at \d{1,2}:\d{2}/,
     },
     {
       resetsAt: 'not-a-date',
-      text: /^You've reached your hourly usage limit$/,
+      text: /^You've reached your 3-hour usage limit$/,
     },
   ])(
     'shows when an hourly limit resets only for a valid time: $resetsAt',
@@ -94,10 +92,50 @@ describe('RateLimitBanner', () => {
             resetsAt,
             kind: 'hourly',
           }}
-          isDarkMode={false}
         />,
       )
       expect(screen.getByRole('status')).toHaveTextContent(text)
+    },
+  )
+
+  it.each([
+    {
+      kind: 'hourly',
+      reason: 'insufficient_credits',
+      note: 'Add API credits to keep chatting now.',
+      linked: true,
+    },
+    {
+      kind: 'hourly',
+      reason: 'spend_limit',
+      note: 'Your API spend limit has been reached.',
+      linked: false,
+    },
+    { kind: 'hourly', reason: 'restricted', note: null, linked: false },
+    {
+      kind: 'free_daily',
+      reason: 'insufficient_credits',
+      note: null,
+      linked: false,
+    },
+  ] as const)(
+    'says what the user can do about a $kind limit the owner cannot pay past ($reason)',
+    ({ kind, reason, note, linked }) => {
+      render(
+        <RateLimitBanner
+          rateLimit={{ kind, maxRequests: 3, remaining: 0, resetsAt: RESET_AT }}
+          credits={{ mode: 'unavailable', reason }}
+        />,
+      )
+      const status = screen.getByRole('status')
+      if (note) expect(status).toHaveTextContent(note)
+      else expect(status).not.toHaveTextContent(/API (credits|spend)/)
+      if (linked)
+        expect(screen.getByRole('link', { name: note })).toHaveAttribute(
+          'href',
+          'https://dash.tinfoil.sh/?tab=billing#credits',
+        )
+      else expect(screen.queryByRole('link')).not.toBeInTheDocument()
     },
   )
 })
@@ -117,7 +155,6 @@ describe('hourly limit recheck', () => {
     return shouldShowRateLimitBanner(rateLimit) ? (
       <RateLimitBanner
         rateLimit={rateLimit}
-        isDarkMode={false}
         onCheckAgain={() => harnessAPI().refresh()}
       />
     ) : null
@@ -139,7 +176,7 @@ describe('hourly limit recheck', () => {
 
   it('rechecks the session, disables duplicate clicks, and removes the banner when access returns', async () => {
     render(<LiveBanner />)
-    expect(screen.getByRole('status')).toHaveTextContent('hourly usage limit')
+    expect(screen.getByRole('status')).toHaveTextContent('3-hour usage limit')
     let respond!: (value: unknown) => void
     session.mockImplementationOnce(
       () =>
@@ -174,7 +211,7 @@ describe('hourly limit recheck', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
     })
 
-    expect(screen.getByRole('status')).toHaveTextContent('hourly usage limit')
+    expect(screen.getByRole('status')).toHaveTextContent('3-hour usage limit')
     expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled()
   })
 })

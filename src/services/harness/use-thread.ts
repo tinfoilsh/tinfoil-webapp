@@ -11,13 +11,17 @@ import {
   encryptionService,
 } from '@/services/encryption/encryption-service'
 import { useReloadHold } from '@/services/reload-when-updated'
+import { workspaceStorageKey } from '@/services/workspaces'
 import { uint8ArrayToBase64 } from '@/utils/binary-codec'
 import { logError } from '@/utils/error-handling'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { chatActions } from './chat-actions'
 import { useChatList } from './chat-list'
+import { useChatOrder } from './chat-order'
 import { chatTurns } from './chat-turns'
+import { uploadsAsImage } from './composer'
 import { deviceThreads, storeCutOff, storeRun } from './device-threads'
+import { drawsArtifact, FollowedArtifacts } from './followed-artifacts'
 import { localThreadStore, memoryThreadStore } from './local-threads'
 import { OpenAttachments } from './open-attachments'
 import {
@@ -27,7 +31,12 @@ import {
   type OpenChatResult,
   type PresetChoice,
 } from './open-chat'
-import { ERROR_ACTIONS, ERROR_CODES, ROUTES } from './protocol'
+import {
+  ARTIFACT_VERSIONS_FEATURE,
+  ERROR_ACTIONS,
+  ERROR_CODES,
+  ROUTES,
+} from './protocol'
 import { useHarness } from './provider'
 import {
   AnswerSaves,
@@ -59,6 +68,7 @@ import {
   compactedView,
   compactionViews,
   lastActive,
+  listedTime,
   messageView,
   queuedAttachmentViews,
   shownMessages,
@@ -112,7 +122,7 @@ export function useThread(
       controller: new RunController(
         api,
         {},
-        `harness-run:${api.userId ?? 'anonymous'}`,
+        workspaceStorageKey(`harness-run:${api.userId ?? 'anonymous'}`),
       ),
       attachments: new OpenAttachments(),
       moving: new Map<string, Promise<unknown>>(),
@@ -122,6 +132,10 @@ export function useThread(
   )
   // The answers picked in questions widgets that are not saved yet.
   const [answers] = useState(() => new AnswerSaves())
+  // The latest versions of the artifacts each stored chat drew.
+  const [followed] = useState(() => new FollowedArtifacts(api))
+  // How many times the open chat was read again as its revision changed.
+  const [rereads, setRereads] = useState(0)
   // The view of each message, kept until the message, whether it streams,
   // the reasoning summaries, why its reply stopped or whether it researches
   // change, so a message that did not change keeps its view.
@@ -188,11 +202,13 @@ export function useThread(
     () => localThreadStore(api.userId ? 'device' : 'tab'),
     [api.userId],
   )
+  const { order } = useChatOrder()
   const list = useChatList({
     api,
     cloud,
     keyReady,
     projectId,
+    order,
     device,
     revision: chatRevision,
   })
@@ -533,6 +549,7 @@ export function useThread(
         ...(compacted ? { compacted } : {}),
       })
       refreshedChat.current = { id, revision: chatRevision }
+      setRereads((count) => count + 1)
       patch({
         model: thread.model,
         chosenPresetId: thread.presetId ?? null,
@@ -623,6 +640,7 @@ export function useThread(
       if (nextKey === currentKey) return
       currentKey = nextKey
       clearCloud()
+      followed.clear()
       if (onDevice(open.get())) return
       reset()
       opened.current = null
@@ -633,14 +651,37 @@ export function useThread(
       window.removeEventListener(ENCRYPTION_KEY_CHANGED_EVENT, clear)
       reset()
     }
-  }, [reset, clearCloud, open, controller])
+  }, [reset, clearCloud, followed, open, controller])
   // Converts a file into the descriptor the turn that uses it sends. An
   // image's descriptor carries the copy the harness gives models; the file
-  // itself is kept apart, to show and download.
-  async function upload(file: File): Promise<AttachmentDescriptor> {
+  // itself is kept apart, to show and download. The harness keeps the file a
+  // stored chat attaches as it was uploaded, which the unlocked content key
+  // lets it, and the descriptor names where.
+  async function upload(
+    file: File,
+    signal?: AbortSignal,
+  ): Promise<AttachmentDescriptor> {
+    if (
+      cloud &&
+      !onDevice(open.get()) &&
+      !keyReady &&
+      session?.features.imageOriginals
+    ) {
+      throw new HarnessError({
+        code: ERROR_CODES.keyRequired,
+        action: ERROR_ACTIONS.unlock,
+        message:
+          'Unlock cloud sync before attaching a file so its original can be kept.',
+      })
+    }
+    const keepsOriginal =
+      !onDevice(open.get()) &&
+      keyReady &&
+      (session?.features.imageOriginals === true ||
+        !uploadsAsImage(file, session?.composer.attachments))
     const { attachment } = await api.upload<{
       attachment: AttachmentDescriptor
-    }>(ROUTES.attachmentUpload, file, {}, { keyless: true })
+    }>(ROUTES.attachmentUpload, file, {}, { keyless: !keepsOriginal, signal })
     if (attachment.kind === 'image')
       attachments.originals.set(attachment.id, {
         base64: uint8ArrayToBase64(new Uint8Array(await file.arrayBuffer())),
@@ -687,6 +728,21 @@ export function useThread(
   // A compaction the user asked for runs without a reply of its own.
   const compacting = running && !!state.compactTurn
   const isLocalChat = local && !temporary
+  // The open stored chat follows the artifacts its replies drew to their
+  // latest versions, which the harness reads as the chat shows, once a run
+  // of it ends, and once the chat is read again.
+  const followedChat =
+    session?.features[ARTIFACT_VERSIONS_FEATURE] === true &&
+    !!id &&
+    !onDevice(openState) &&
+    keyReady
+      ? id
+      : null
+  const drawn = useMemo(() => drawsArtifact(state.messages), [state.messages])
+  useEffect(() => {
+    if (followedChat && drawn && !running) void followed.read(followedChat)
+  }, [followed, followedChat, drawn, running, rereads])
+  const followedChats = useStore(followed.chats)
   const shownList = shownMessages(state.messages)
   // A reply the user stopped shows as stopped at once, before the harness
   // ends it: the reply, or the message it had not begun answering.
@@ -839,10 +895,12 @@ export function useThread(
         pendingSave: unsaved === id,
         projectId: isLocalChat ? undefined : (projectId ?? undefined),
       })
+    const listedAt = listedTime(order)
     return listed
       .map((chat) => recent(liveRun(chat)))
-      .sort((a, b) => lastActive(b) - lastActive(a))
+      .sort((a, b) => listedAt(b) - listedAt(a))
   }, [
+    order,
     listsCloud,
     cloudListed,
     pinnedListed,
@@ -964,6 +1022,19 @@ export function useThread(
     running,
     // The user stopped the reply, which has not ended yet.
     stopping: isStopping(state),
+    // Whether a message sent while the reply stopped still waits to go,
+    // which it does until a moment after the reply shows as stopped.
+    waitsForStop: () => controller.holding,
+    // The run streaming the open chat's reply, once it started and until it
+    // ends or the user stops it. A compaction streams no reply.
+    replyRun:
+      id &&
+      state.runId &&
+      state.status === 'streaming' &&
+      !state.stopping &&
+      !compacting
+        ? { threadId: id, runId: state.runId }
+        : null,
     // The harness stores the open chat as it shows: it opened from the
     // harness, or its last run ended once the harness saved it.
     synced:
@@ -1003,6 +1074,9 @@ export function useThread(
     // what its questions last sent the model of each widget's answers.
     answerSaves: (id && answerSaves[id]) || NO_ANSWER_SAVES,
     sentAnswers: sent,
+    // The versions the open stored chat's replies drew, by drawing, as the
+    // harness last followed them to their latest versions.
+    artifactVersions: followedChat ? followedChats[followedChat] : undefined,
     queue,
     contextUsage: summary?.contextUsage ?? undefined,
     error: failure?.message || state.error?.message || '',
@@ -1021,6 +1095,19 @@ export function useThread(
     retryLocalChatList: list.retryDevice,
     report,
     open: openChat,
+    // Tells later whether the chat open now is still open, or opening again:
+    // a new chat stays open through its first turn, and any other chat
+    // opening, or a new one, closes it.
+    track: () => {
+      const shown = controller.track()
+      const { id } = open.get()
+      return () => {
+        const current = open.get()
+        return (
+          shown() || (!!id && (current.id === id || current.loadingId === id))
+        )
+      }
+    },
     ...turns,
     send(fields?: Partial<Turn>) {
       const current = open.get()
@@ -1059,6 +1146,10 @@ export function useThread(
     upload,
     loadImage: (attachment: UIAttachment, signal?: AbortSignal) =>
       openStore().image(open.get().id, attachment, signal),
+    // The file an attachment of the open chat was uploaded as, which the
+    // harness keeps for the chats it stores.
+    originalFile: (attachment: UIAttachment): Promise<Blob> =>
+      openStore().original(open.get().id, attachment),
     // The audio of a message of the open chat, read aloud by the harness.
     async speak(messageId: string, signal: AbortSignal): Promise<Response> {
       const threadId = open.get().id

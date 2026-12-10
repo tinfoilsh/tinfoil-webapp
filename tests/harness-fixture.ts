@@ -7,7 +7,10 @@ import type { HarnessClient } from '@/services/harness/client'
 import { REJOIN_DELAYS_MS } from '@/services/harness/run-controller'
 import { activateAPI, HarnessAPI, publish } from '@/services/harness/runtime'
 import type { RateLimit, Session } from '@/services/harness/types'
+import { workspaceStorageKey } from '@/services/workspaces'
 import { act } from '@testing-library/react'
+import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
+import type { VerificationReport, VerificationReportJSON } from 'tinfoil'
 import { onTestFinished, vi, type Mock } from 'vitest'
 
 // The enclave seals every answer the harness gives, refusals included.
@@ -33,6 +36,7 @@ export const testSession: Session = {
       badges: [],
       reasoning: null,
       deprecated: false,
+      multimodal: true,
       auto: true,
     },
     {
@@ -44,6 +48,7 @@ export const testSession: Session = {
       badges: [],
       reasoning: null,
       deprecated: false,
+      multimodal: false,
     },
   ],
   auto: {
@@ -59,7 +64,7 @@ export const testSession: Session = {
   rateLimit: { kind: null, maxRequests: 100, remaining: 100 },
   composer: {
     attachments: [
-      { accept: ['.png'], maxBytes: 1000 },
+      { accept: ['.png'], maxBytes: 1000, imageMaxSide: 2048 },
       { accept: ['.pdf', '.txt'], maxBytes: 2000 },
     ],
     projectDocuments: [{ accept: ['.pdf', '.md', '.txt'], maxBytes: 500 }],
@@ -78,20 +83,45 @@ export const testSession: Session = {
   },
 }
 
+// A verification report as the SDK gives it, for its JSON form and the keys
+// its verified facts endorse. The SDK's reports come only from verifying a
+// document, so a test stands in for one.
+export function fakeReport(
+  json: VerificationReportJSON,
+  keys: { tlsPublicKeyFP?: string; hpkePublicKey?: string } = {},
+): VerificationReport {
+  return {
+    steps: [],
+    metadata: {} as VerificationReport['metadata'],
+    verifiedFacts: json.verified_facts ? keys : undefined,
+    toJSON: () => json,
+  } as unknown as VerificationReport
+}
+
 // What verifying the fake harness's enclave proves, as the SDK reports it:
 // an AMD enclave whose launch measurement is the one its release fixes.
 const LAUNCH = 'ab'.repeat(48)
-export const VERIFICATION = {
-  tlsPublicKeyFP: '11'.repeat(32),
-  hpkePublicKey: '22'.repeat(32),
-  toJSON: () => ({
-    codeDigest: '33'.repeat(32),
-    codeTag: 'v1.0.0',
-    configRepo: 'tinfoilsh/confidential-tinfoil-harness',
-    codeMeasurement: { platform: 'sev-snp', launch: LAUNCH },
-    enclaveMeasurement: { platform: 'sev-snp', launch: LAUNCH },
-  }),
-}
+export const VERIFICATION = fakeReport(
+  {
+    schema_version: 1,
+    steps: [
+      { layer: 'envelope', status: 'passed' },
+      { layer: 'provenance', status: 'passed' },
+      { layer: 'quote', status: 'passed' },
+      { layer: 'policy', status: 'passed' },
+    ],
+    verified_facts: {
+      config_repo: 'tinfoilsh/confidential-tinfoil-harness',
+      code_digest: '33'.repeat(32),
+      code_tag: 'v1.0.0',
+      code_measurement: { platform: 'sev-snp', launch: LAUNCH },
+      enclave_measurement: { platform: 'sev-snp', launch: LAUNCH },
+      crypto_material: [],
+    },
+    metadata: { verified_at: '2026-04-01T09:00:00Z', host: 'harness.example' },
+  },
+  { tlsPublicKeyFP: '11'.repeat(32), hpkePublicKey: '22'.repeat(32) },
+)
 
 // The harness's answer to /v1/keys/migrate-all: the sync service's newly
 // started migration job.
@@ -110,6 +140,10 @@ export const MIGRATION_STARTED = {
 export interface FakeClient {
   enclave: string
   verify: Mock
+  // Takes a watcher of later verifications, which a test tells of one
+  // through `verificationWatchers`.
+  watchVerification: Mock
+  workspace: string | null
   events: Mock
   post: Mock
   upload: Mock
@@ -119,8 +153,16 @@ export interface FakeClient {
   // Mints the account's chat access again; a test reports the quota the
   // control plane answers with through onRateLimit.
   renewCredential: Mock
+  // Accepts the API credits offered and mints the account's chat access
+  // again; a test reports what the control plane answers through onCredits.
+  acceptCredits: Mock
+  // Whether the account lets API credits pay past the hourly limit.
+  allowCredits: Mock
   locate: Mock
+  // A client of another workspace, which a test scripts.
+  forWorkspace: Mock
   onRateLimit?: (rateLimit: RateLimit) => void
+  onCredits?: (credits: ChatCredits | null) => void
 }
 
 // Answers a signed-in client's mint of its chat access as the control plane
@@ -162,6 +204,10 @@ function unexpected(path: string): never {
 // until the test scripts it.
 export let client: FakeClient
 
+type VerificationWatcher = Parameters<HarnessClient['watchVerification']>[0]
+// The watchers of later verifications that the page holds.
+export const verificationWatchers = new Set<VerificationWatcher>()
+
 // Signs an account in to a fake harness, as HarnessProvider does. The
 // account's content key is unlocked unless `locked`; a signed-out visitor
 // has none.
@@ -180,15 +226,24 @@ export function signIn({
 } = {}) {
   if (userId) {
     localStorage.setItem(AUTH_ACTIVE_USER_ID, userId)
-    localStorage.setItem(SETTINGS_CLOUD_SYNC_ENABLED, String(cloud))
+    localStorage.setItem(
+      workspaceStorageKey(SETTINGS_CLOUD_SYNC_ENABLED),
+      String(cloud),
+    )
   }
   ;(userId ? localStorage : sessionStorage).setItem(
-    `${PROMPT_CACHE_SECRET_PREFIX}:${encodeURIComponent(userId ?? 'anonymous')}`,
+    `${workspaceStorageKey(PROMPT_CACHE_SECRET_PREFIX)}:${encodeURIComponent(userId ?? 'anonymous')}`,
     CACHE_SECRET,
   )
+  verificationWatchers.clear()
   client = {
     enclave: 'harness.example',
+    workspace: null,
     verify: vi.fn(async () => VERIFICATION),
+    watchVerification: vi.fn((watcher: VerificationWatcher) => {
+      verificationWatchers.add(watcher)
+      return () => verificationWatchers.delete(watcher)
+    }),
     events: vi.fn(async function* (path: string): AsyncGenerator<never> {
       unexpected(path)
     }),
@@ -200,7 +255,12 @@ export function signIn({
     stream: vi.fn(async (path: string) => unexpected(path)),
     multipart: vi.fn(async (path: string) => unexpected(path)),
     renewCredential: vi.fn(async () => {}),
+    acceptCredits: vi.fn(async () => {}),
+    allowCredits: vi.fn(),
     locate: vi.fn(),
+    forWorkspace: vi.fn((workspace: string | null) =>
+      unexpected(`client of workspace ${workspace}`),
+    ),
   }
   const api = new HarnessAPI(client as unknown as HarnessClient, userId)
   const unlocked = !!userId && !locked
