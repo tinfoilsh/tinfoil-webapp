@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { createPortal } from 'react-dom'
 import { ReadAloudButton } from './renderers/components/ReadAloudButton'
 
 type PopoverPosition = {
@@ -198,7 +199,10 @@ export function QuoteSelectionPopover({
 
   if (!enabled || !position) return null
 
-  return (
+  // The position is relative to the window, but inside a transformed
+  // ancestor such as an open sidebar a fixed element is placed relative to
+  // that ancestor, so the toolbar renders on the body instead.
+  return createPortal(
     <div
       ref={popoverRef}
       role="toolbar"
@@ -235,6 +239,7 @@ export function QuoteSelectionPopover({
         </button>
       )}
       <ReadAloudButton content={selectedText} variant="menu" />
-    </div>
+    </div>,
+    document.body,
   )
 }

@@ -360,7 +360,7 @@ describe.each(['custom', 'default'])(
       'quotes a %s message through the real Ask sidebar host',
       (role) => {
         const onQuote = vi.fn()
-        render(
+        const { container } = render(
           <AskSidebar
             isOpen
             onClose={() => {}}
@@ -384,6 +384,9 @@ describe.each(['custom', 'default'])(
         const range = window.getSelection()!.getRangeAt(0)
         range.setStart(screen.getByRole('article'), 0)
         flushFrames()
+        // The open sidebar is transformed, so a toolbar inside it would be
+        // placed relative to the sidebar instead of the window.
+        expect(container).not.toContainElement(screen.getByRole('toolbar'))
         fireEvent.click(screen.getByRole('button', { name: 'Quote' }))
         expect(onQuote).toHaveBeenCalledWith('Sidebar selection')
       },

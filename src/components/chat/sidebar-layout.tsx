@@ -13,26 +13,38 @@ export const SIDEBAR_PANEL_ID = 'sidebar-panel'
 
 /** Where the chat starts beside the open sidebar, gaps included. */
 export const SIDEBAR_OPEN_OFFSET_PX =
-  CONSTANTS.CHAT_SIDEBAR_WIDTH_PX + 2 * CONSTANTS.CHAT_SIDEBAR_INSET_PX
+  CONSTANTS.CHAT_SIDEBAR_WIDTH_PX + 2 * CONSTANTS.SIDEBAR_INSET_PX
 
 /** Where the chat starts beside the collapsed rail, gaps included. */
 export const SIDEBAR_COLLAPSED_OFFSET_PX =
-  CONSTANTS.CHAT_SIDEBAR_COLLAPSED_WIDTH_PX +
-  2 * CONSTANTS.CHAT_SIDEBAR_INSET_PX
+  CONSTANTS.CHAT_SIDEBAR_COLLAPSED_WIDTH_PX + 2 * CONSTANTS.SIDEBAR_INSET_PX
 
-// The rail and the expanded panel are matching cards that float inside the
-// window. A hidden card moves past the window edge and drops its shadow so
-// none of it shows in the gap.
+/** Where the chat ends beside an open right sidebar, gaps included. */
+export function rightSidebarOffsetPx(width: number): number {
+  return width + 2 * CONSTANTS.SIDEBAR_INSET_PX
+}
+
+// The rail, the expanded panel, and the right sidebars are matching cards
+// that float inside the window. A hidden card moves past the window edge and
+// drops its shadow so none of it shows in the gap.
 const FLOATING_SIDEBAR_CLASS_NAME =
   'fixed flex flex-col rounded-2xl border border-border-subtle bg-surface-sidebar text-content-primary'
 const FLOATING_SIDEBAR_SHOWN_CLASS_NAME = 'translate-x-0 shadow-md'
 const FLOATING_SIDEBAR_HIDDEN_CLASS_NAME =
   'translate-x-[var(--sidebar-hidden-offset)] shadow-none'
 const FLOATING_SIDEBAR_STYLE = {
-  top: CONSTANTS.CHAT_SIDEBAR_INSET_PX,
-  left: CONSTANTS.CHAT_SIDEBAR_INSET_PX,
-  height: `calc(100dvh - ${2 * CONSTANTS.CHAT_SIDEBAR_INSET_PX}px)`,
-  '--sidebar-hidden-offset': `calc(-100% - ${CONSTANTS.CHAT_SIDEBAR_INSET_PX}px)`,
+  top: CONSTANTS.SIDEBAR_INSET_PX,
+  height: `calc(100dvh - ${2 * CONSTANTS.SIDEBAR_INSET_PX}px)`,
+} as CSSProperties
+const FLOATING_LEFT_SIDEBAR_STYLE = {
+  ...FLOATING_SIDEBAR_STYLE,
+  left: CONSTANTS.SIDEBAR_INSET_PX,
+  '--sidebar-hidden-offset': `calc(-100% - ${CONSTANTS.SIDEBAR_INSET_PX}px)`,
+} as CSSProperties
+const FLOATING_RIGHT_SIDEBAR_STYLE = {
+  ...FLOATING_SIDEBAR_STYLE,
+  right: CONSTANTS.SIDEBAR_INSET_PX,
+  '--sidebar-hidden-offset': `calc(100% + ${CONSTANTS.SIDEBAR_INSET_PX}px)`,
 } as CSSProperties
 
 // Controls that open the sidebar carry `data-sidebar-toggle` so focus can
@@ -74,7 +86,7 @@ export function SidebarRail({
         className,
       )}
       style={{
-        ...FLOATING_SIDEBAR_STYLE,
+        ...FLOATING_LEFT_SIDEBAR_STYLE,
         width: CONSTANTS.CHAT_SIDEBAR_COLLAPSED_WIDTH_PX,
         ...style,
       }}
@@ -167,13 +179,42 @@ export function SidebarPanel({
         className,
       )}
       style={{
-        ...FLOATING_SIDEBAR_STYLE,
+        ...FLOATING_LEFT_SIDEBAR_STYLE,
         width: isMobile
           ? CONSTANTS.MOBILE_SIDEBAR_WIDTH
           : CONSTANTS.CHAT_SIDEBAR_WIDTH_PX,
         maxWidth: CONSTANTS.CHAT_SIDEBAR_WIDTH_PX,
         ...style,
       }}
+    />
+  )
+}
+
+type RightSidebarPanelProps = ComponentPropsWithoutRef<'div'> & {
+  isOpen: boolean
+}
+
+export function RightSidebarPanel({
+  isOpen,
+  className,
+  style,
+  ...props
+}: RightSidebarPanelProps) {
+  return (
+    <div
+      {...props}
+      aria-hidden={!isOpen}
+      inert={!isOpen}
+      className={cn(
+        'z-40',
+        FLOATING_SIDEBAR_CLASS_NAME,
+        CONSTANTS.SIDEBAR_LAYOUT_TRANSITION_CLASS_NAME,
+        isOpen
+          ? FLOATING_SIDEBAR_SHOWN_CLASS_NAME
+          : FLOATING_SIDEBAR_HIDDEN_CLASS_NAME,
+        className,
+      )}
+      style={{ ...FLOATING_RIGHT_SIDEBAR_STYLE, ...style }}
     />
   )
 }

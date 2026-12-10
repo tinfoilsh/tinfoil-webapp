@@ -122,6 +122,7 @@ import { initializeRenderers } from './renderers/client'
 import type { ProcessedDocument } from './renderers/types'
 import type { SettingsTab } from './settings-modal'
 import {
+  rightSidebarOffsetPx,
   SIDEBAR_COLLAPSED_OFFSET_PX,
   SIDEBAR_OPEN_OFFSET_PX,
   SIDEBAR_PANEL_ID,
@@ -2440,6 +2441,18 @@ export function ChatInterface({
   const isSidebarCoveringChat =
     isSidebarOpen && windowWidth < CONSTANTS.MOBILE_BREAKPOINT
 
+  // Below the mobile breakpoint a right sidebar covers the chat instead.
+  const chatRightOffsetPx =
+    windowWidth < CONSTANTS.MOBILE_BREAKPOINT
+      ? 0
+      : isArtifactSidebarOpen
+        ? rightSidebarOffsetPx(artifactSidebarWidth)
+        : isAskSidebarOpen
+          ? rightSidebarOffsetPx(CONSTANTS.ASK_SIDEBAR_WIDTH_PX)
+          : isVerifierSidebarOpen
+            ? rightSidebarOffsetPx(CONSTANTS.VERIFIER_SIDEBAR_WIDTH_PX)
+            : 0
+
   const hasVisibleChatHeader = showChatHeader && !hideTopControlsOnMobile
   const sidebarToggle = windowWidth < CONSTANTS.SINGLE_SIDEBAR_BREAKPOINT &&
     !isSidebarOpen &&
@@ -2690,18 +2703,9 @@ export function ChatInterface({
           chat has messages they move into the chat header. */}
       {!showChatHeader && !hideTopControlsOnMobile && (
         <div
-          className="fixed top-[calc(var(--app-top,0px)_+_1rem)] z-50 flex gap-2 transition-all duration-300"
+          className="fixed top-[calc(var(--app-top,0px)_+_1rem)] z-50 mr-4 flex gap-2 transition-all duration-300"
           style={{
-            right:
-              windowWidth >= CONSTANTS.MOBILE_BREAKPOINT
-                ? isArtifactSidebarOpen
-                  ? `${artifactSidebarWidth + 24}px`
-                  : isAskSidebarOpen
-                    ? `${CONSTANTS.ASK_SIDEBAR_WIDTH_PX + 24}px`
-                    : isVerifierSidebarOpen
-                      ? `${CONSTANTS.VERIFIER_SIDEBAR_WIDTH_PX + 24}px`
-                      : '16px'
-                : '16px',
+            right: `${chatRightOffsetPx}px`,
           }}
         >
           {topControls}
@@ -3045,16 +3049,7 @@ export function ChatInterface({
           CONSTANTS.SIDEBAR_LAYOUT_TRANSITION_CLASS_NAME,
         )}
         style={{
-          right:
-            windowWidth >= CONSTANTS.MOBILE_BREAKPOINT
-              ? isArtifactSidebarOpen
-                ? `${artifactSidebarWidth}px`
-                : isAskSidebarOpen
-                  ? `${CONSTANTS.ASK_SIDEBAR_WIDTH_PX}px`
-                  : isVerifierSidebarOpen
-                    ? `${CONSTANTS.VERIFIER_SIDEBAR_WIDTH_PX}px`
-                    : '0'
-              : '0',
+          right: `${chatRightOffsetPx}px`,
           bottom: 0,
           left:
             windowWidth >= CONSTANTS.MOBILE_BREAKPOINT

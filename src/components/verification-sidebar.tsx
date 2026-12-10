@@ -4,6 +4,7 @@ import type { VerificationDocument } from '@tinfoil/chat-client/verification-doc
 import { TfBoxX } from '@tinfoilsh/tinfoil-icons'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CONSTANTS } from './chat/constants'
+import { RightSidebarPanel } from './chat/sidebar-layout'
 
 const VERIFICATION_CENTER_BASE_URL = 'https://verification-center.tinfoil.sh'
 const VERIFICATION_CENTER_ORIGIN = new URL(VERIFICATION_CENTER_BASE_URL).origin
@@ -149,11 +150,9 @@ export function VerifierSidebar({
 
   return (
     <>
-      <div
-        inert={!isOpen}
-        className={`${
-          isOpen ? 'translate-x-0' : 'translate-x-full'
-        } fixed right-0 top-0 z-40 flex h-full overflow-hidden border-l border-border-subtle bg-surface-sidebar font-aeonik transition-all duration-200 ease-in-out`}
+      <RightSidebarPanel
+        isOpen={isOpen}
+        className="overflow-hidden font-aeonik"
         style={{
           width: CONSTANTS.MOBILE_SIDEBAR_WIDTH,
           maxWidth: `${CONSTANTS.VERIFIER_SIDEBAR_WIDTH_PX}px`,
@@ -184,7 +183,7 @@ export function VerifierSidebar({
             <TfBoxX className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
-      </div>
+      </RightSidebarPanel>
 
       {isOpen && (
         <div
