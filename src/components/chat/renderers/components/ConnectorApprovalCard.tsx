@@ -140,7 +140,7 @@ export function ConnectorApprovalCard({
           disabled={disabled}
           className={cn(
             BUTTON_CLASS_NAME,
-            'bg-tinfoil-oak text-brand-dark hover:bg-tinfoil-oak-hover',
+            'bg-primary text-primary-foreground hover:bg-primary-hover',
           )}
         >
           {sending === 'once' && (
