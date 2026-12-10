@@ -74,8 +74,9 @@ type ChatInputProps = {
   onClearQuote?: () => void
   isTemporaryMode?: boolean
   activePromptPreset?: PromptPreset | null
+  promptPresets?: readonly PromptPreset[]
   onOpenPromptLibrary?: () => void
-  onClearPromptPreset?: () => void
+  onSelectPromptPreset?: (id: string | null) => void
   contextUsage?: ContextUsage
   // Compacting the open chat on request.
   canCompact?: boolean
@@ -119,8 +120,9 @@ export const ChatInput = memo(function ChatInput({
   onClearQuote,
   isTemporaryMode,
   activePromptPreset,
+  promptPresets,
   onOpenPromptLibrary,
-  onClearPromptPreset,
+  onSelectPromptPreset,
   contextUsage,
   canCompact = false,
   compacting = false,
@@ -400,6 +402,13 @@ export const ChatInput = memo(function ChatInput({
       // controls keep their own row below it.
       stacked={showResearchChip}
       enterToNewline={enterToNewline}
+      promptPicker={
+        onSelectPromptPreset &&
+        promptPresets && {
+          presets: promptPresets,
+          onSelect: onSelectPromptPreset,
+        }
+      }
       onListKeyDown={handleListKeyDown}
       onPaste={handlePaste}
       hasAttachedContent={Boolean(quote) || hasSubmittableDocuments}
@@ -490,10 +499,10 @@ export const ChatInput = memo(function ChatInput({
                             {activePromptPreset.name}
                           </span>
                         </button>
-                        {onClearPromptPreset && (
+                        {onSelectPromptPreset && (
                           <button
                             type="button"
-                            onClick={onClearPromptPreset}
+                            onClick={() => onSelectPromptPreset(null)}
                             aria-label="Stop using this prompt"
                             className="ml-0.5 rounded-full p-0.5 transition-colors hover:text-content-primary"
                           >
@@ -698,6 +707,7 @@ export const ChatInput = memo(function ChatInput({
                         aria-hidden="true"
                       />
                       Change system prompt
+                      <kbd className="ml-auto text-content-muted">@</kbd>
                     </button>
                   )}
                   {onWebSearchToggle && (

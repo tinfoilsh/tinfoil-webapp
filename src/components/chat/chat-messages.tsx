@@ -127,6 +127,7 @@ type ChatMessagesProps = {
   setAutoIntelligence: (level: AutoIntelligenceLevelId) => void
   isTemporaryMode?: boolean
   activePromptPreset?: PromptPreset | null
+  promptPresets?: readonly PromptPreset[]
   onOpenPromptLibrary?: () => void
   onSelectPromptPreset?: (presetId: string | null) => void
   // Questions the welcome screen offers to send as the first message, while
@@ -357,6 +358,7 @@ export function ChatMessages({
   setAutoIntelligence,
   isTemporaryMode,
   activePromptPreset,
+  promptPresets,
   onOpenPromptLibrary,
   onSelectPromptPreset,
   suggestedQuestions,
@@ -554,6 +556,7 @@ export function ChatMessages({
         setAutoIntelligence={setAutoIntelligence}
         isTemporaryMode={isTemporaryMode}
         activePromptPreset={activePromptPreset}
+        promptPresets={promptPresets}
         onOpenPromptLibrary={onOpenPromptLibrary}
         onSelectPromptPreset={onSelectPromptPreset}
         suggestedQuestions={suggestedQuestions}
