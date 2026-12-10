@@ -1,4 +1,3 @@
-import { cn } from '@/components/ui/utils'
 import { findSelectableModel, type BaseModel } from '@/config/models'
 import { speakText } from '@/services/harness/speech'
 import { TfBoxX } from '@tinfoilsh/tinfoil-icons'
@@ -9,6 +8,7 @@ import { CONSTANTS } from './constants'
 import type { SidebarChatState } from './hooks/use-sidebar-chat'
 import { MessageRendererHost } from './message-renderer-host'
 import { QuoteSelectionPopover } from './quote-selection-popover'
+import { RightSidebarPanel } from './sidebar-layout'
 import { SpeechProvider } from './speech-context'
 import type { AIModel, Message } from './types'
 
@@ -80,17 +80,13 @@ export function AskSidebar({
 
   return (
     <SpeechProvider speak={speak}>
-      <div
-        className={cn(
-          'fixed right-0 top-0 z-40 flex h-full flex-col border-l border-border-subtle bg-surface-chat-background font-aeonik transition-transform duration-200 ease-in-out',
-          isOpen ? 'translate-x-0' : 'translate-x-full',
-        )}
+      <RightSidebarPanel
+        isOpen={isOpen}
+        className="overflow-hidden font-aeonik"
         style={{
           width: CONSTANTS.MOBILE_SIDEBAR_WIDTH,
           maxWidth: `${CONSTANTS.ASK_SIDEBAR_WIDTH_PX}px`,
         }}
-        inert={!isOpen}
-        aria-hidden={!isOpen}
       >
         {/* Header */}
         <div className="flex flex-shrink-0 items-center justify-between border-b border-border-subtle px-4 py-3">
@@ -146,7 +142,7 @@ export function AskSidebar({
             </div>
           )}
         </div>
-      </div>
+      </RightSidebarPanel>
 
       {/* Mobile overlay */}
       {isOpen && (

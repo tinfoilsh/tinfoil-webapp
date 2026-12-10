@@ -27,8 +27,8 @@ export const CONSTANTS = {
   // Sidebar widths
   CHAT_SIDEBAR_WIDTH_PX: 300,
   CHAT_SIDEBAR_COLLAPSED_WIDTH_PX: 48,
-  // The chat sidebar floats this far from the window edges and from the chat.
-  CHAT_SIDEBAR_INSET_PX: 8,
+  // Sidebars float this far from the window edges and from the chat.
+  SIDEBAR_INSET_PX: 8,
   MOBILE_SIDEBAR_WIDTH: '85vw',
   // Sidebar geometry and the adjacent chat area share one transition.
   SIDEBAR_LAYOUT_TRANSITION_CLASS_NAME:

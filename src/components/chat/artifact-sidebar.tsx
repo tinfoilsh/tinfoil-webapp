@@ -24,6 +24,7 @@ import {
 } from 'react'
 import { PiSpinner } from 'react-icons/pi'
 import { CONSTANTS } from './constants'
+import { RightSidebarPanel } from './sidebar-layout'
 
 const LOADING_LATEST_VERSION = 'Loading the latest version…'
 
@@ -54,21 +55,7 @@ export function ArtifactSidebar({
 }: ArtifactSidebarProps) {
   const startXRef = useRef(0)
   const startWidthRef = useRef(width)
-  const panelRef = useRef<HTMLDivElement | null>(null)
   const [isResizing, setIsResizing] = useState(false)
-
-  // `inert` keeps the off-screen panel out of the tab order while still
-  // allowing the slide-in transition. React 18 does not type the JSX
-  // attribute so we toggle it imperatively.
-  useEffect(() => {
-    const panel = panelRef.current
-    if (!panel) return
-    if (isOpen) {
-      panel.removeAttribute('inert')
-    } else {
-      panel.setAttribute('inert', '')
-    }
-  }, [isOpen])
 
   const clampWidth = useCallback((nextWidth: number) => {
     return Math.min(
@@ -131,12 +118,9 @@ export function ArtifactSidebar({
 
   return (
     <>
-      <div
-        ref={panelRef}
-        className={cn(
-          'fixed right-0 top-0 z-40 flex h-full flex-col border-l border-border-subtle bg-surface-chat-background font-aeonik transition-transform duration-200 ease-in-out',
-          isOpen ? 'translate-x-0' : 'translate-x-full',
-        )}
+      <RightSidebarPanel
+        isOpen={isOpen}
+        className="font-aeonik"
         style={
           isResizable
             ? { width: `${width}px` }
@@ -145,7 +129,6 @@ export function ArtifactSidebar({
                 maxWidth: `${CONSTANTS.ARTIFACT_SIDEBAR_WIDTH_PX}px`,
               }
         }
-        aria-hidden={!isOpen}
       >
         {isResizable && isOpen && (
           <div
@@ -173,7 +156,7 @@ export function ArtifactSidebar({
           </div>
         )}
 
-        {/* Same padding and button box as the chat header so the two align. */}
+        {/* Same padding and button box as the chat header so the two match. */}
         <div className="flex flex-shrink-0 items-center justify-between border-b border-border-subtle px-4 py-2.5">
           <div className="flex items-center gap-2 text-content-primary">
             <TfEye className="h-5 w-5" aria-hidden="true" />
@@ -189,7 +172,9 @@ export function ArtifactSidebar({
           </button>
         </div>
 
-        <div className="flex min-h-0 flex-1">
+        {/* The body clips to the card's rounded corners itself, since the
+            card cannot clip without cutting off the resize handle. */}
+        <div className="flex min-h-0 flex-1 overflow-hidden rounded-b-[inherit]">
           {loading ? (
             <p
               role="status"
@@ -226,7 +211,7 @@ export function ArtifactSidebar({
             </div>
           )}
         </div>
-      </div>
+      </RightSidebarPanel>
 
       {isOpen && (
         <div
