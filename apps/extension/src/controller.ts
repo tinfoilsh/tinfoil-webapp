@@ -88,6 +88,11 @@ const OPEN_ELSEWHERE =
 // page the question is about.
 const PAGE_ACCESS_INSTRUCTIONS =
   'The user writes to you from a panel beside the web page they have open, and what they ask is usually about that page. Before you answer, look at the page: call browser_action with action "text" for what the page says, or "read" for what can be done on it, and no tabId, which works in the tab they are looking at. Answer without looking only when the request plainly has nothing to do with a page, such as a greeting or a question about what you just said. Do not answer from memory about what a page says, and do not ask the user to paste or describe what you can read yourself. If the page cannot be read or an action fails, and the request needs it, explain the reason the browser returned and what the user can do next. Do not guess why access failed or silently use a different tab.'
+// What the model is told of a task it cannot finish alone: a model not told
+// to ask fills in what it does not know, or stops without saying what it
+// needs.
+const ASK_INSTRUCTIONS =
+  'When a task cannot go on without something only the user knows or can decide, such as a detail a form requires or a choice between options, do not guess it, make it up, or leave the task unfinished without saying so. Stop and ask for it in your reply: say what the page needs, ask one short question for each thing you are missing, and name the options where the page offers some. The user answers in this chat, and you go on from the page as it is then.'
 
 // The panel displays names and thumbnails. Extracted documents stay in the
 // worker instead of crossing the Chrome port with every streamed update.
@@ -674,6 +679,7 @@ export class TaskController {
         additionalContext: [
           task.prompt?.instructions,
           PAGE_ACCESS_INSTRUCTIONS,
+          ASK_INSTRUCTIONS,
           `For web searches, use browser_action with action "open", url "${SEARCH_DESTINATION}", and text containing the plain search terms. The extension opens the results in ${engine}, the user's chosen engine. Open ordinary links by URL.`,
         ]
           .filter(Boolean)
