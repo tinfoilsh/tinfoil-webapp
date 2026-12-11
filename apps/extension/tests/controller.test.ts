@@ -38,6 +38,8 @@ const session: Session = {
   features: { ...testSession.features, browserTools: true },
   models: [{ ...testSession.models[1], id: MODEL }],
 }
+// The secret the account keeps for its prompt cache.
+const CACHE_SECRET = 'c'.repeat(64)
 const close: (() => Promise<void>)[] = []
 afterEach(async () => {
   for (const finish of close.splice(0)) await finish()
@@ -56,6 +58,7 @@ function setup(offered: Session = session) {
   let reviewActions: boolean | Error = false
   let replyLanguage = SYSTEM_RESPONSE_LANGUAGE
   let creditsAllowed = false
+  let cacheSecret = async () => CACHE_SECRET
   const library: PromptLibrary = { prompts: [], defaultId: null }
   // What the controller last gave a browser it took: what stops its work,
   // and where it says what interrupted it.
@@ -91,6 +94,7 @@ function setup(offered: Session = session) {
       allowCredits: async () => {
         creditsAllowed = true
       },
+      cacheSecret: () => cacheSecret(),
     },
     (signal, interrupted) => {
       taken = { signal, interrupted }
@@ -137,6 +141,9 @@ function setup(offered: Session = session) {
     },
     setReplyLanguage: (value: string) => {
       replyLanguage = value
+    },
+    setCacheSecret: (read: () => Promise<string>) => {
+      cacheSecret = read
     },
   }
 }
@@ -1072,6 +1079,40 @@ test('each turn asks for replies in the language chosen when it is sent', async 
     SYSTEM_RESPONSE_LANGUAGE,
     'French',
   ])
+})
+
+test('every turn sends the prompt cache secret the account keeps, and is sent without one that cannot be read', async () => {
+  const { controller, until, setCacheSecret } = setup()
+  const sent: Turn[] = []
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    sent.push(turn)
+    yield started(turn)
+    yield ended(turn)
+  })
+  const settled = (count: number) =>
+    until((view) => sent.length === count && view.task?.phase === 'completed')
+  await controller.initialize()
+  await controller.command(send)
+  await settled(1)
+  await controller.command(send)
+  await settled(2)
+  // Another chat of the account's reads from the same cache.
+  await controller.command({ kind: 'new' })
+  await controller.command(send)
+  await settled(3)
+  expect(sent[2].threadId).not.toBe(sent[0].threadId)
+  expect(sent.map(({ options }) => options?.cacheSecret)).toEqual([
+    CACHE_SECRET,
+    CACHE_SECRET,
+    CACHE_SECRET,
+  ])
+
+  setCacheSecret(async () => {
+    throw new Error('Storage is unavailable')
+  })
+  await controller.command(send)
+  await settled(4)
+  expect(sent[3].options).not.toHaveProperty('cacheSecret')
 })
 
 test('stopping during review prevents execution and collects the canceled thread', async () => {

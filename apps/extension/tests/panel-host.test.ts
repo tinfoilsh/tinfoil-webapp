@@ -75,6 +75,7 @@ function setup(store = new TaskStore(crypto.randomUUID())) {
             promptLibrary: async () => ({ prompts: [], defaultId: null }),
             creditsAllowed: async () => false,
             allowCredits: async () => {},
+            cacheSecret: async () => 'c'.repeat(64),
           },
           (_signal, _interrupted, _engine, chat) => {
             browsers.push({ windowId: window(), chat })

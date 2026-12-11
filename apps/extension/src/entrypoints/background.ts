@@ -18,6 +18,7 @@ import {
   browserAllowed,
   catalog,
   chosenSearchEngine,
+  keptCacheSecret,
   privacyVerified,
   promptLibrary,
   replyLanguage,
@@ -50,6 +51,7 @@ export default defineBackground(() => {
             },
             allowCredits: () =>
               apiCreditsAllowed.setValue({ owner, allowed: true }),
+            cacheSecret: () => keptCacheSecret(owner),
           },
           // A task starts in the tab shown by the window its chat was last
           // written to from, and the panels it opens show its chat.

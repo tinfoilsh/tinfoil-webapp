@@ -143,6 +143,8 @@ export interface TaskSettings {
   // letting them, which its Clerk metadata keeps.
   creditsAllowed: () => Promise<boolean>
   allowCredits: () => Promise<void>
+  // The secret the account keeps, which scopes its prompt cache.
+  cacheSecret: () => Promise<string>
 }
 
 // What the model is told of a browser action the user did not let Tinfoil
@@ -645,6 +647,12 @@ export class TaskController {
     // A turn past the hourly limit is paid with API credits where the
     // account lets them pay, without asking.
     this.client.allowCredits(await this.settings.creditsAllowed())
+    // A turn sent without the account's secret shares a cache with the other
+    // turns of its chat only, and is sent all the same.
+    const cacheSecret = await this.settings.cacheSecret().catch((cause) => {
+      logError('Unable to read the prompt cache secret', cause)
+      return undefined
+    })
     check()
     task.lastPrompt = lastPrompt
     task.model = input.model
@@ -694,7 +702,7 @@ export class TaskController {
         genUI: false,
         locale: navigator.language,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        cacheSecret: randomSecret(),
+        ...(cacheSecret ? { cacheSecret } : {}),
       },
       browser: { executorId: crypto.randomUUID(), token: randomSecret() },
     }
