@@ -396,6 +396,17 @@ export interface paths {
      *     carries the answers that changed, which is how the model reads them.
      *     A widget, question or option the chat no longer holds is refused with
      *     REVISION_CONFLICT.
+     *
+     *     A question whose `freeText` argument is true also takes an answer the
+     *     user writes, which a client draws a field for and saves as written,
+     *     only while the session's features.writtenAnswers is true. A
+     *     single-choice question holds an option or a written answer: saving
+     *     one removes the other, and a request that names both for it is
+     *     refused. Any other question keeps what the user wrote beside the
+     *     options picked. A written answer to a question that takes none is
+     *     refused with REVISION_CONFLICT. A request names a question in answers
+     *     or in written. A client that draws no field shows such a question's
+     *     options alone.
      */
     post: operations['messageAnswer']
     delete?: never
@@ -1495,7 +1506,7 @@ export interface components {
       profileDefaults: components['schemas']['Profile']
       composer: components['schemas']['Composer']
       presets: components['schemas']['Preset'][]
-      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. */
+      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. */
       features: {
         [key: string]: boolean
       }
@@ -2327,6 +2338,8 @@ export interface components {
       /** @description False for a question left unanswered. An answered question may have nothing selected, as a checklist with nothing ticked. */
       answered: boolean
       selected: components['schemas']['QuestionOption'][]
+      /** @description What the user wrote in answer, where they wrote something. */
+      written?: string
     }
     QuestionOption: {
       id: string
@@ -2359,9 +2372,13 @@ export interface components {
       endedAt?: number
       /** @description How long a reasoning step thought, in seconds. */
       duration?: number
-      /** @description Of a questions widget's call, the ids of the options the user picked, by question id. A question absent from it is unanswered. */
+      /** @description Of a questions widget's call, the ids of the options the user picked, by question id. A question absent from it and from written is unanswered. */
       answers?: {
         [key: string]: string[]
+      }
+      /** @description Of a questions widget's call, what the user wrote in answer to the questions whose freeText argument is true, by question id. */
+      written?: {
+        [key: string]: string
       }
       /** @description The widget's current declaration refuses the call's arguments, so the client offers to regenerate them. */
       invalidArguments?: boolean
@@ -3565,9 +3582,13 @@ export interface operations {
           messageId: components['schemas']['Identifier']
           /** @description The questions widget's call. */
           toolCallId: string
-          /** @description By question id, the ids of the options picked, or null to leave the question unanswered. A single-choice question takes one option. */
-          answers: {
+          /** @description By question id, the ids of the options picked, or null to leave the question unanswered, as it then is unless the user wrote an answer. A single-choice question takes one option. */
+          answers?: {
             [key: string]: string[] | null
+          }
+          /** @description By question id, what the user wrote in answer, or null to take it back. It says something other than white space, in at most 2000 Unicode code points. */
+          written?: {
+            [key: string]: string | null
           }
         }
       }

@@ -54,7 +54,7 @@ export type TimelineBlock = Schemas['Block']
 // question sent the model of them; and the change a save makes to them.
 export type SavedAnswers = NonNullable<TimelineBlock['answers']>
 export type WidgetAnswers = Schemas['WidgetAnswers']
-export type AnswerChanges = MessageAnswer['answers']
+export type AnswerChanges = NonNullable<MessageAnswer['answers']>
 
 // An attachment of a message as this client shows it. A device chat's may
 // hold the bytes this device keeps for it, and a stored chat's says whether
