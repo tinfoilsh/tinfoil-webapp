@@ -355,6 +355,13 @@ const execute = (action: BrowserAction) =>
   worker.evaluate((action) => browserTest.execute(action), action)
 // The code of what interrupted the task, if anything did.
 const interruption = () => worker.evaluate(() => browserTest.interruption())
+// Has the task open a tab on a page of the fixture's. Returns the tab, once
+// the task has arrived at the page.
+async function openTab(path: string) {
+  const text = (await execute({ action: 'open', url: `${origin}${path}` })).text
+  expect(text).toContain(`| ${origin}${path} |`)
+  return Number(text.match(/^Tab (\d+)\n/)?.[1])
+}
 
 const tabOf = (url: string) =>
   worker.evaluate(
@@ -1041,9 +1048,7 @@ test('a task starts in the tab the window of its chat shows, whichever window th
 
     // A tab the task opens before it has worked in any opens there too.
     await worker.evaluate((url) => browserTest.start(url), page.url())
-    const first = (await execute({ action: 'open', url: `${origin}/next` }))
-      .text
-    const firstId = Number(first.match(/^Tab (\d+)\n/)?.[1])
+    const firstId = await openTab('/next')
     expect(
       (await worker.evaluate((id) => chrome.tabs.get(id), firstId)).windowId,
     ).toBe(windowId)
@@ -1057,24 +1062,30 @@ test('a task goes on opening tabs after the window its chat was written to from 
   const { tabId } = await startFixture('/?elsewhere')
   const written = `${origin}/?written-from`
   const opened = context.waitForEvent('page')
-  const home = await worker.evaluate(
+  await worker.evaluate(
     (url) => chrome.windows.create({ url, focused: false }),
     written,
   )
-  await (await opened).waitForLoadState('domcontentloaded')
-  // The task starts in that window, and works in a tab of another.
-  await worker.evaluate((url) => browserTest.start(url), written)
-  await execute({ action: 'read', tabId })
-  const open = async (path: string) => {
-    const text = (await execute({ action: 'open', url: `${origin}${path}` }))
-      .text
-    expect(text).toContain(`| ${origin}${path} |`)
-    return Number(text.match(/^Tab (\d+)\n/)?.[1])
-  }
-  await execute({ action: 'close', tabId: await open('/next') })
-  await worker.evaluate((id) => chrome.windows.remove(id), home!.id!)
+  const home = await opened
+  try {
+    await home.waitForLoadState('domcontentloaded')
+    // The task starts in that window, and works in a tab of another.
+    await worker.evaluate((url) => browserTest.start(url), written)
+    await execute({ action: 'read', tabId })
+    await execute({ action: 'close', tabId: await openTab('/next') })
+    // The window closes with its only tab.
+    await home.close()
 
-  await execute({ action: 'close', tabId: await open('/form') })
+    await execute({ action: 'close', tabId: await openTab('/form') })
+  } finally {
+    const left = [written, `${origin}/next`, `${origin}/form`]
+    await Promise.all(
+      context
+        .pages()
+        .filter((page) => left.includes(page.url()))
+        .map((page) => page.close()),
+    )
+  }
 })
 
 test('a task works on in its tab after the user leaves it, without pulling them back', async () => {
@@ -1147,15 +1158,9 @@ test('a task works on in its tab after the user leaves it, without pulling them 
 test('a task the user watches takes them along to the tab it moves to', async () => {
   const { tabId } = await startFixture('/?watched')
   await execute({ action: 'read', tabId })
-  const open = async (path: string) => {
-    const opened = (await execute({ action: 'open', url: `${origin}${path}` }))
-      .text
-    expect(opened).toContain(`| ${origin}${path} |`)
-    return Number(opened.match(/^Tab (\d+)\n/)?.[1])
-  }
   const active = (id: number) =>
     worker.evaluate(async (id) => (await chrome.tabs.get(id)).active, id)
-  const openedId = await open('/next')
+  const openedId = await openTab('/next')
   expect(await active(openedId)).toBe(true)
   await execute({ action: 'switch', tabId })
   expect(await active(tabId)).toBe(true)
@@ -1165,7 +1170,7 @@ test('a task the user watches takes them along to the tab it moves to', async ()
   await worker.evaluate((id) => chrome.windows.create({ tabId: id }), openedId)
   await execute({ action: 'switch', tabId: openedId })
   await execute({ action: 'close', tabId: openedId })
-  const laterId = await open('/form')
+  const laterId = await openTab('/form')
   await execute({ action: 'close', tabId: laterId })
 })
 
