@@ -1,15 +1,22 @@
 import { DEFAULT_CHAT_TITLE } from '@/constants/chat'
-import { PROMPT_CACHE_SECRET_PREFIX } from '@/constants/storage-keys'
+import {
+  PROMPT_CACHE_SECRET_PREFIX,
+  SETTINGS_CLOUD_SYNC_ENABLED,
+  USER_PREFS_LOCAL_PROFILE,
+  USER_PREFS_LOCAL_PROFILE_UPGRADED,
+} from '@/constants/storage-keys'
 import type { FollowRequest } from '@/services/harness/client'
 import { localThreadStore } from '@/services/harness/local-threads'
 import type { OpenChatResult } from '@/services/harness/open-chat'
 import { REJOIN_DELAYS_MS } from '@/services/harness/run-controller'
+import { getView } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import type {
   AttachmentDescriptor,
   Frame,
   Message,
   RunMetadata,
+  Session,
   StoredThread,
   ThreadMessage,
   Turn,
@@ -3527,6 +3534,272 @@ describe('the prompt cache secret', () => {
     expect(
       localStorage.getItem(`${PROMPT_CACHE_SECRET_PREFIX}:anonymous`),
     ).toBeNull()
+  })
+
+  // The session of a harness whose profile keeps the secret, and of an older
+  // one.
+  const OLDER: Session = { ...testSession, widgets: ['render_chart'] }
+  const KEEPS_SECRET: Session = {
+    ...OLDER,
+    features: { ...OLDER.features, promptCacheSecret: true },
+  }
+  // Secrets the account's other devices saved to its profile.
+  const ACCOUNT_SECRET = 'fedcba9876543210'.repeat(4)
+  const LATER_SECRET = '0f1e2d3c4b5a6978'.repeat(4)
+
+  // The harness answers with its session and the profile it stores for the
+  // account, and holds each update of the profile for the test to answer.
+  function harnessStoring(
+    profile: Record<string, unknown>,
+    session: Session = KEEPS_SECRET,
+  ) {
+    const harness = {
+      profile,
+      merges: [] as unknown[],
+      updates: [] as {
+        input: unknown
+        answer(stored: Record<string, unknown>): void
+      }[],
+    }
+    client.post.mockImplementation(async (path: string, input: unknown) => {
+      if (path === '/v1/session') return structuredClone(session)
+      if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+      if (path === '/v1/profile/get') return harness.profile
+      if (path === '/v1/profile/merge') {
+        harness.merges.push(input)
+        return harness.profile
+      }
+      if (path === '/v1/profile/update')
+        return new Promise((resolve) => {
+          const answer = (stored: Record<string, unknown>) => {
+            harness.profile = stored
+            resolve(stored)
+          }
+          harness.updates.push({ input, answer })
+        })
+      throw new Error(`Unexpected ${path}`)
+    })
+    return harness
+  }
+
+  // A stored chat's run, which ends at once.
+  const storedRun = (_path: string, input: Turn) =>
+    frames(
+      {
+        type: 'RUN_STARTED',
+        threadId: input.threadId!,
+        runId: input.clientRequestId,
+        instance: 'instance-1',
+      },
+      {
+        type: 'RUN_FINISHED',
+        threadId: input.threadId!,
+        runId: input.clientRequestId,
+        metadata: {},
+      },
+    )()
+  // A device chat's run, which returns the chat with nothing added.
+  const deviceRunOf = (_path: string, input: Turn) =>
+    deviceRun(
+      input.threadId!,
+      returnedThread(input.threadId!, { lastRequestId: input.clientRequestId }),
+      input.clientRequestId,
+    )()
+
+  // Sends a turn in a new chat, and returns it as the harness received it.
+  async function sendTurn(content: string, { temporary = false } = {}) {
+    const sent = client.events.mock.calls.length
+    const { result, unmount } = renderHook(() => useThread())
+    await waitFor(() => expect(result.current.model).toBe('test-model'))
+    if (temporary) act(() => result.current.setTemporary(true))
+    await act(() => result.current.send({ content }))
+    unmount()
+    expect(client.events).toHaveBeenCalledTimes(sent + 1)
+    return turn(sent)
+  }
+
+  it("is the one the account's stored profile holds, as each read returns it, while cloud sync is on", async () => {
+    const api = signInTo({ cloud: true, session: OLDER })
+    const harness = harnessStoring({
+      nickname: 'Sam',
+      promptCacheSecret: ACCOUNT_SECRET,
+    })
+    client.events.mockImplementation(storedRun)
+    await act(() => api.refresh())
+
+    expect(await sendTurn('first')).toEqual({
+      clientRequestId: expect.any(String),
+      threadId: expect.stringMatching(REVERSE_ID),
+      key: KEY,
+      kind: 'send',
+      content: 'first',
+      widgets: ['render_chart'],
+      options: {
+        model: 'test-model',
+        timezone: expect.any(String),
+        cacheSecret: ACCOUNT_SECRET,
+      },
+    })
+
+    // Another device saved a secret since.
+    harness.profile = { nickname: 'Sam', promptCacheSecret: LATER_SECRET }
+    await act(() => api.refreshProfile())
+
+    expect((await sendTurn('second')).options?.cacheSecret).toBe(LATER_SECRET)
+    expect(harness.updates).toEqual([])
+    expect(secretOf('alice')).toBe(CACHE_SECRET)
+
+    // Without cloud sync this device keeps the account's settings, and
+    // sends its own secret again.
+    localStorage.setItem(SETTINGS_CLOUD_SYNC_ENABLED, 'false')
+    await act(() => api.storageModeChanged())
+    client.events.mockImplementation(deviceRunOf)
+
+    expect(getView().profile).toEqual(harness.profile)
+    expect((await sendTurn('third')).options?.cacheSecret).toBe(CACHE_SECRET)
+  })
+
+  it('is saved from this browser to a stored profile without one, and sent meanwhile', async () => {
+    // The session read before the profile tells what the harness keeps.
+    const api = signInTo({ cloud: true, session: OLDER })
+    const harness = harnessStoring({ nickname: 'Sam' })
+    client.events.mockImplementation(storedRun)
+
+    await act(() => api.refresh())
+
+    await waitFor(() => expect(harness.updates).toHaveLength(1))
+    expect(harness.updates[0].input).toEqual({
+      key: KEY,
+      patch: { promptCacheSecret: CACHE_SECRET },
+    })
+    expect((await sendTurn('while saving')).options?.cacheSecret).toBe(
+      CACHE_SECRET,
+    )
+
+    const saved = { nickname: 'Sam', promptCacheSecret: CACHE_SECRET }
+    await act(async () => harness.updates[0].answer(saved))
+
+    expect(getView().profile).toEqual(saved)
+    expect((await sendTurn('once saved')).options?.cacheSecret).toBe(
+      CACHE_SECRET,
+    )
+
+    // A profile that holds one is left as it is.
+    await act(() => api.refreshProfile())
+    expect((await sendTurn('later')).options?.cacheSecret).toBe(CACHE_SECRET)
+    expect(harness.updates).toHaveLength(1)
+    expect(secretOf('alice')).toBe(CACHE_SECRET)
+  })
+
+  it("stays this browser's own with a harness that does not keep it", async () => {
+    // The harness that answers is older than the one this page last read its
+    // session from.
+    const api = signInTo({ cloud: true, session: KEEPS_SECRET })
+    const harness = harnessStoring({ nickname: 'Sam' }, OLDER)
+    client.events.mockImplementation(storedRun)
+
+    await act(() => api.refresh())
+
+    expect((await sendTurn('hello')).options?.cacheSecret).toBe(CACHE_SECRET)
+    expect(harness.updates).toEqual([])
+    expect(getView().profile).toEqual({ nickname: 'Sam' })
+  })
+
+  it("stays this browser's own when the profile's has another form", async () => {
+    // An older harness keeps a field it does not name as it was saved.
+    const api = signInTo({ cloud: true, session: OLDER })
+    const harness = harnessStoring({}, OLDER)
+    client.events.mockImplementation(storedRun)
+
+    for (const malformed of [
+      ACCOUNT_SECRET.toUpperCase(),
+      `${ACCOUNT_SECRET}00`,
+      ACCOUNT_SECRET.slice(2),
+    ]) {
+      harness.profile = { promptCacheSecret: malformed }
+      await act(() => api.refreshProfile())
+      expect(getView().profile).toEqual({ promptCacheSecret: malformed })
+
+      expect((await sendTurn('hello')).options?.cacheSecret).toBe(CACHE_SECRET)
+    }
+  })
+
+  it('is saved to no profile without cloud sync, and to the account’s once sync is turned on', async () => {
+    const settings = { nickname: 'Sam' }
+    localStorage.setItem(USER_PREFS_LOCAL_PROFILE, JSON.stringify(settings))
+    localStorage.setItem(USER_PREFS_LOCAL_PROFILE_UPGRADED, 'true')
+    const api = signInTo({ session: OLDER })
+    const harness = harnessStoring(settings)
+    client.events.mockImplementation(deviceRunOf)
+    await act(() => api.refresh())
+
+    const sent = await sendTurn('on this device')
+
+    expect(sent.options?.cacheSecret).toBe(CACHE_SECRET)
+    expect(sent.profile).toEqual(settings)
+    expect(JSON.parse(localStorage.getItem(USER_PREFS_LOCAL_PROFILE)!)).toEqual(
+      settings,
+    )
+    expect(harness).toMatchObject({ merges: [], updates: [] })
+
+    localStorage.setItem(SETTINGS_CLOUD_SYNC_ENABLED, 'true')
+    await act(() => api.storageModeChanged())
+
+    await waitFor(() => expect(harness.updates).toHaveLength(1))
+    expect(harness.merges).toEqual([
+      { key: KEY, profile: settings, changedFields: [] },
+    ])
+    expect(harness.updates[0].input).toEqual({
+      key: KEY,
+      patch: { promptCacheSecret: CACHE_SECRET },
+    })
+  })
+
+  it("stays this browser's own while the account's key is locked", async () => {
+    const kept = { nickname: 'Sam', promptCacheSecret: ACCOUNT_SECRET }
+    const api = signInTo({ cloud: true, session: OLDER })
+    harnessStoring(kept)
+    client.events.mockImplementation(deviceRunOf)
+    await act(() => api.refresh())
+    expect(
+      (await sendTurn('unlocked', { temporary: true })).options?.cacheSecret,
+    ).toBe(ACCOUNT_SECRET)
+
+    // The key is locked, so this device shows the profile it kept.
+    vi.mocked(api.key).mockRestore()
+    client.post.mockClear()
+    await act(async () => {
+      api.invalidateKey()
+      await api.refreshProfile()
+    })
+    expect(getView()).toMatchObject({
+      profile: kept,
+      keyLocked: true,
+      profileReady: false,
+    })
+
+    const sent = await sendTurn('locked', { temporary: true })
+
+    expect(sent.options?.cacheSecret).toBe(CACHE_SECRET)
+    expect(client.post).not.toHaveBeenCalled()
+  })
+
+  it("stays a visitor's own for the tab, and is saved to no profile", async () => {
+    const api = signInTo({ userId: null, session: OLDER })
+    const harness = harnessStoring({})
+    client.events.mockImplementation(deviceRunOf)
+    await act(() => api.refresh())
+
+    const sent = await sendTurn('hello')
+
+    expect(sent.options?.cacheSecret).toBe(CACHE_SECRET)
+    expect(
+      sessionStorage.getItem(`${PROMPT_CACHE_SECRET_PREFIX}:anonymous`),
+    ).toBe(CACHE_SECRET)
+    expect(secretOf('anonymous')).toBeNull()
+    expect(sent.profile).toEqual({})
+    expect(localStorage.getItem(USER_PREFS_LOCAL_PROFILE)).toBeNull()
+    expect(harness).toMatchObject({ merges: [], updates: [] })
   })
 })
 

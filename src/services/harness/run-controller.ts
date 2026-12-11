@@ -358,7 +358,7 @@ export class RunController {
     let view = attached() || !options.state ? this.view.get() : options.state
     const sent =
       'clientRequestId' in input
-        ? scopedTurn(input, this.api.userId)
+        ? scopedTurn(input, this.api.cacheSecret())
         : resumed(input, view.cursors[input.runId])
     // A turn the user stopped before its run started is stopped once the run
     // names itself.

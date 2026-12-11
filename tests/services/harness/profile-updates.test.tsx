@@ -17,6 +17,8 @@ import {
   HarnessAPI,
   harnessAPI,
 } from '@/services/harness/runtime'
+import { HarnessError } from '@/services/harness/sse'
+import { logError } from '@/utils/error-handling'
 import {
   act,
   render,
@@ -24,14 +26,24 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { client, KEY, signIn } from '../../harness-fixture'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import {
+  CACHE_SECRET,
+  client,
+  KEY,
+  signIn,
+  testSession,
+} from '../../harness-fixture'
 
 vi.mock('@/utils/error-handling', () => ({
   logError: vi.fn(),
   logInfo: vi.fn(),
   logWarning: vi.fn(),
 }))
+
+beforeEach(() => {
+  vi.mocked(logError).mockReset()
+})
 
 // The toast module keeps its toasts across tests.
 afterEach(() => {
@@ -40,8 +52,10 @@ afterEach(() => {
   unmount()
 })
 
-// Each profile update waits for the test to answer or refuse it.
-function holdProfileUpdates() {
+// Each profile update waits for the test to answer or refuse it. The
+// harness answers a read of the profile with the one it stores, when the
+// test names one.
+function holdProfileUpdates(stored?: Record<string, unknown>) {
   const updates: {
     input: unknown
     answer(profile: Record<string, unknown>): void
@@ -50,6 +64,7 @@ function holdProfileUpdates() {
   client.post.mockImplementation(
     (path: string, input: unknown) =>
       new Promise((answer, refuse) => {
+        if (stored && path === '/v1/profile/get') return answer(stored)
         if (path !== '/v1/profile/update') throw new Error(`Unexpected ${path}`)
         updates.push({ input, answer, refuse })
       }),
@@ -136,6 +151,55 @@ it('takes back a favorite prompt the harness refused and says so', async () => {
 
   expect(result.current.favoritePresetIds).toEqual([])
   expect(screen.getByText('Failed to save settings')).toBeInTheDocument()
+})
+
+it('says nothing when the harness refuses the prompt cache secret this browser saves, and saves it at the next read', async () => {
+  const stored = { nickname: 'Sam' }
+  const api = signIn({
+    cloud: true,
+    session: {
+      ...testSession,
+      features: { ...testSession.features, promptCacheSecret: true },
+    },
+  })
+  const updates = holdProfileUpdates(stored)
+  const save = { key: KEY, patch: { promptCacheSecret: CACHE_SECRET } }
+  render(<Toaster />)
+
+  await act(() => api.refreshProfile())
+  await waitFor(() => expect(updates).toHaveLength(1))
+  expect(updates[0].input).toEqual(save)
+  const refusal = new HarnessError(
+    { code: 'RATE_LIMITED', action: 'retry', message: 'Try again shortly' },
+    429,
+  )
+  await act(async () => updates[0].refuse(refusal))
+
+  expect(screen.queryByText('Failed to save settings')).not.toBeInTheDocument()
+  expect(getView().error).toBeUndefined()
+  expect(getView()).toMatchObject({ keyReady: true, profileReady: true })
+  expect(getView().profile).toEqual(stored)
+  // The refusal is logged, without the secret.
+  expect(vi.mocked(logError).mock.calls).toEqual([
+    [expect.any(String), refusal, expect.anything()],
+  ])
+  expect(JSON.stringify(vi.mocked(logError).mock.calls)).not.toContain(
+    CACHE_SECRET,
+  )
+  // Nothing reads the profile or saves the secret again by itself.
+  expect(client.post.mock.calls.map(([path]) => path)).toEqual([
+    '/v1/profile/get',
+    '/v1/profile/update',
+  ])
+
+  await act(() => api.refreshProfile())
+  await waitFor(() => expect(updates).toHaveLength(2))
+  expect(updates[1].input).toEqual(save)
+  const saved = { ...stored, promptCacheSecret: CACHE_SECRET }
+  await act(async () => updates[1].answer(saved))
+
+  expect(getView().profile).toEqual(saved)
+  expect(logError).toHaveBeenCalledTimes(1)
 })
 
 // The page loads again for an account, whose harness answers as before.
