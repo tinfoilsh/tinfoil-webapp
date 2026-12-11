@@ -27,8 +27,14 @@ import {
   saveLocalProfile,
 } from './local-profile'
 import {
+  isPromptCacheSecret,
+  PROMPT_CACHE_SECRET_FIELD,
+  promptCacheSecret,
+} from './prompt-cache-secret'
+import {
   ERROR_ACTIONS,
   ERROR_CODES,
+  PROMPT_CACHE_SECRET_FEATURE,
   ROUTES,
   type HarnessRoute,
 } from './protocol'
@@ -332,6 +338,16 @@ export class HarnessAPI {
     const key = keyless ? undefined : this.key()
     return key ? { key } : {}
   }
+  // The secret a turn scopes its prompt cache with: the one in the profile
+  // the harness stores for the account, which its other devices send too,
+  // while that profile is the one shown, and otherwise this browser's own.
+  cacheSecret(): string | undefined {
+    const shared =
+      this.profileSource === 'cloud' && view.profileReady
+        ? view.profile[PROMPT_CACHE_SECRET_FIELD]
+        : undefined
+    return isPromptCacheSecret(shared) ? shared : promptCacheSecret(this.userId)
+  }
   async post<T>(
     path: HarnessRoute,
     input: object = {},
@@ -526,6 +542,29 @@ export class HarnessAPI {
       'true',
     )
   }
+  // An account whose stored profile holds no prompt cache secret is given
+  // this browser's, where the harness keeps one, for its other devices to
+  // read. Turns send that secret meanwhile, so nothing waits for the save,
+  // and one that fails shows nothing: the next read of the profile saves it
+  // again.
+  private sharePromptCacheSecret(stored: Profile) {
+    if (
+      view.session?.features[PROMPT_CACHE_SECRET_FEATURE] !== true ||
+      isPromptCacheSecret(stored[PROMPT_CACHE_SECRET_FIELD])
+    )
+      return
+    const secret = promptCacheSecret(this.userId)
+    if (!secret) return
+    void this.saveProfile({ [PROMPT_CACHE_SECRET_FIELD]: secret }).catch(
+      (cause) => {
+        if (cause instanceof DOMException && cause.name === 'AbortError') return
+        logError('Failed to save the prompt cache secret', cause, {
+          component: 'HarnessAPI',
+          action: 'sharePromptCacheSecret',
+        })
+      },
+    )
+  }
   async refreshProfile({ background = false }: { background?: boolean } = {}) {
     const version = ++this.profileVersion
     if (!this.cloud) {
@@ -569,6 +608,7 @@ export class HarnessAPI {
           error: undefined,
         })
         writeCloudProfileCache(this.userId, profile)
+        this.sharePromptCacheSecret(profile)
       }
     } catch (cause) {
       this.lifetime.signal.throwIfAborted()

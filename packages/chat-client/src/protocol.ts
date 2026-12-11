@@ -95,6 +95,9 @@ export const ARTIFACT_VERSIONS_FEATURE = 'artifactVersions'
 // The session feature under which the profile keeps alwaysNotifyEnabled; a
 // harness without it refuses a profile change that names it.
 export const ALWAYS_NOTIFY_FEATURE = 'alwaysNotify'
+// The session feature under which the profile keeps promptCacheSecret; a
+// harness without it refuses a profile change that names it.
+export const PROMPT_CACHE_SECRET_FEATURE = 'promptCacheSecret'
 
 // The longest chat title the harness keeps, which it refuses a rename past.
 export const MAX_TITLE_LENGTH = 256
