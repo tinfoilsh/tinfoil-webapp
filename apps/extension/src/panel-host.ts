@@ -127,12 +127,10 @@ export class PanelHost {
   }
 
   // Stops the tasks of a window: those of the chats its panels show, and of
-  // the chats last written to from it, which are at work there. Stops every
-  // task where no window is named.
-  stop(windowId?: number) {
+  // the chats last written to from it, which are at work there.
+  stop(windowId: number) {
     for (const chat of this.current?.chats ?? [])
       if (
-        windowId === undefined ||
         chat.windowId === windowId ||
         [...chat.panels.values()].includes(windowId)
       )
@@ -254,26 +252,45 @@ export class PanelHost {
     })
   }
 
-  // Carries out what a panel asks. A chat open for other panels is theirs
-  // too: the panel that opens it joins them, leaving the chat it showed and
-  // stopping its task, as a panel does that opens any other chat; and the
-  // panel that deletes it has it deleted where it is open.
+  // Carries out what a panel asks. A panel that moves on to another chat, a
+  // new one or one of the account's, leaves the chat it showed to the panels
+  // still showing it, its task stopped, as a panel alone on its chat stops
+  // the task it moves on from. The chat it moves on to may be open for other
+  // panels, which it then joins. A chat is deleted where it is open.
   private async command(joined: Joined, panel: Panel, command: Command) {
     const { account, chat } = joined
     const open =
       command.kind === 'select' || command.kind === 'delete'
         ? this.showing(account, command.id)
         : undefined
-    if (!open || open === chat) {
+    if (command.kind === 'delete' && open && open !== chat)
+      return open.controller.command(command)
+    // A panel alone on its chat opens another in its place.
+    const moves =
+      (command.kind === 'new' || command.kind === 'select') &&
+      open !== chat &&
+      (open !== undefined || chat.panels.size > 1)
+    if (!moves) {
       chat.windowId = joined.windowId
       return chat.controller.command(command)
     }
-    if (command.kind === 'delete') return open.controller.command(command)
+    const to =
+      open ??
+      this.chat(
+        account,
+        joined.windowId,
+        command.kind === 'select' ? command.id : undefined,
+      )
     chat.panels.delete(panel)
-    open.panels.set(panel, joined.windowId)
-    open.windowId = joined.windowId
-    joined.chat = open
-    if (open.view) panel.send({ type: 'state', view: open.view })
+    to.panels.set(panel, joined.windowId)
+    to.windowId = joined.windowId
+    joined.chat = to
+    // A chat that is still opening has nothing to show: the panel shows no
+    // chat until it has, not the one it left.
+    panel.send({
+      type: 'state',
+      view: to.view ?? { tasks: chat.view?.tasks ?? [], verified: false },
+    })
     if (chat.panels.size) this.stopTask(chat)
     else this.vacated(account, chat)
   }

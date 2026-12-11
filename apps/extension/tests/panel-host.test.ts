@@ -235,6 +235,19 @@ async function another(
   return { panel, service: opened.at(-1)!.service }
 }
 
+// Another panel the user opened, whose own chat is replying too.
+async function alsoReplying(
+  host: PanelHost,
+  opened: ReturnType<typeof setup>['opened'],
+  windowId = WINDOW,
+) {
+  const { panel, service } = await another(host, opened, windowId)
+  const run = heldRun(service)
+  panel.say({ type: 'command', id: 'send', command: send })
+  await panel.until((view) => view.task?.phase === 'running' && !!run.turn)
+  return { panel, run, chat: run.turn!.threadId }
+}
+
 // What the worker answered a request of a panel's.
 const answered = (panel: ReturnType<typeof connect>, id: string) =>
   vi.waitFor(() => {
@@ -280,6 +293,26 @@ test('a panel the user opens has a chat of its own, and replies go on side by si
   expect(first.view()?.task?.id).toBe(chat)
 })
 
+test('a chat that becomes the last changed comes first in the list of every panel', async () => {
+  const { host, opened, first, run, chat } = await replying()
+  run.finish()
+  await first.until((view) => view.task?.phase === 'completed')
+  const {
+    panel: second,
+    run: beside,
+    chat: later,
+  } = await alsoReplying(host, opened)
+  beside.finish()
+  await second.until((view) => view.task?.phase === 'completed')
+  expect(second.view()?.tasks.map(({ id }) => id)).toEqual([later, chat])
+
+  const next = heldRun(opened[0].service)
+  first.say({ type: 'command', id: 'send', command: send })
+  await first.until((view) => view.task?.phase === 'running' && !!next.turn)
+  const listed = await second.until((view) => view.tasks[0]?.id === chat)
+  expect(listed.tasks.map(({ id }) => id)).toEqual([chat, later])
+})
+
 test('a panel that opens on a chat another shows joins it, and what either asks shows in both', async () => {
   const { host, opened, first, run, chat } = await replying()
   const second = openedOn(host, chat)
@@ -304,10 +337,7 @@ test('a panel that opens on a chat another shows joins it, and what either asks 
 
 test('a panel that picks a chat open for another joins it there, and its own chat closes', async () => {
   const { host, opened, first, run, chat } = await replying()
-  const { panel: second, service } = await another(host, opened)
-  const beside = heldRun(service)
-  second.say({ type: 'command', id: 'send', command: send })
-  await second.until((view) => view.task?.phase === 'running' && !!beside.turn)
+  const { panel: second } = await alsoReplying(host, opened)
 
   second.say({
     type: 'command',
@@ -335,17 +365,14 @@ test('a panel that leaves a chat others show for another stops the reply it leav
   const { host, opened, first, chat } = await replying()
   const joined = openedOn(host, chat)
   await joined.until((view) => view.task?.phase === 'running')
-  const { panel: other, service } = await another(host, opened)
-  const beside = heldRun(service)
-  other.say({ type: 'command', id: 'send', command: send })
-  await other.until((view) => view.task?.phase === 'running' && !!beside.turn)
+  const { chat: other } = await alsoReplying(host, opened)
 
   joined.say({
     type: 'command',
     id: 'select',
-    command: { kind: 'select', id: beside.turn!.threadId },
+    command: { kind: 'select', id: other },
   })
-  await joined.until((view) => view.task?.id === beside.turn!.threadId)
+  await joined.until((view) => view.task?.id === other)
   expect(joined.view()?.task?.phase).toBe('running')
   // The chat it left stays open for the panel still showing it.
   const left = await first.until((view) => view.task?.phase === 'interrupted')
@@ -355,10 +382,7 @@ test('a panel that leaves a chat others show for another stops the reply it leav
 
 test('a chat deleted from another panel is deleted where it is open', async () => {
   const { host, opened, first, chat } = await replying()
-  const { panel: second, service } = await another(host, opened)
-  const beside = heldRun(service)
-  second.say({ type: 'command', id: 'send', command: send })
-  await second.until((view) => view.task?.phase === 'running' && !!beside.turn)
+  const { panel: second, chat: own } = await alsoReplying(host, opened)
 
   second.say({
     type: 'command',
@@ -373,13 +397,8 @@ test('a chat deleted from another panel is deleted where it is open', async () =
   // that deleted it goes on.
   expect(first.view()?.task).toBeUndefined()
   await second.until((view) => view.tasks.length === 1)
-  expect(second.view()?.tasks.map(({ id }) => id)).toEqual([
-    beside.turn!.threadId,
-  ])
-  expect(second.view()?.task).toMatchObject({
-    id: beside.turn!.threadId,
-    phase: 'running',
-  })
+  expect(second.view()?.tasks.map(({ id }) => id)).toEqual([own])
+  expect(second.view()?.task).toMatchObject({ id: own, phase: 'running' })
 })
 
 test('a chat stays open, and its reply goes on, until the last of its panels closes', async () => {
@@ -406,10 +425,7 @@ test('a chat stays open, and its reply goes on, until the last of its panels clo
 
 test('a chat closes with the last of its panels, and the other chats stay open', async () => {
   const { host, opened, shared, first, chat } = await replying()
-  const { panel: second, service } = await another(host, opened)
-  const beside = heldRun(service)
-  second.say({ type: 'command', id: 'send', command: send })
-  await second.until((view) => view.task?.phase === 'running' && !!beside.turn)
+  const { panel: second, run: beside } = await alsoReplying(host, opened)
 
   first.leave()
   await vi.waitFor(() => expect(opened[0].service.dispose).toHaveBeenCalled())
@@ -502,10 +518,7 @@ test('another account takes the place of the chats open, whose panels are each t
 
 test('stopping the tasks of a window leaves those of other windows at work', async () => {
   const { host, opened, first, run, chat } = await replying()
-  const { panel: second, service } = await another(host, opened, OTHER_WINDOW)
-  const beside = heldRun(service)
-  second.say({ type: 'command', id: 'send', command: send })
-  await second.until((view) => view.task?.phase === 'running' && !!beside.turn)
+  const { panel: second } = await alsoReplying(host, opened, OTHER_WINDOW)
 
   host.stop(OTHER_WINDOW)
   await second.until((view) => view.task?.phase === 'interrupted')
@@ -520,16 +533,76 @@ test('stopping the tasks of a window leaves those of other windows at work', asy
   expect(run.turn!.threadId).toBe(chat)
 })
 
-test('stopping the tasks without naming a window stops every one', async () => {
-  const { host, opened, first } = await replying()
-  const { panel: second, service } = await another(host, opened, OTHER_WINDOW)
-  const beside = heldRun(service)
-  second.say({ type: 'command', id: 'send', command: send })
-  await second.until((view) => view.task?.phase === 'running' && !!beside.turn)
+test('a panel that starts a new chat leaves the chat it shared to the panels still showing it', async () => {
+  const { host, opened, first, chat } = await replying()
+  const joined = openedOn(host, chat)
+  await joined.until((view) => view.task?.phase === 'running')
 
-  host.stop()
-  await first.until((view) => view.task?.phase === 'interrupted')
-  await second.until((view) => view.task?.phase === 'interrupted')
+  joined.say({ type: 'command', id: 'new', command: { kind: 'new' } })
+  expect(await answered(joined, 'new')).toEqual({ type: 'result', id: 'new' })
+  // It shows no chat at once, and the chat it left lists among the others.
+  expect(joined.view()?.task).toBeUndefined()
+  expect(joined.view()?.tasks.map(({ id }) => id)).toEqual([chat])
+  await joined.until((view) => !!view.session)
+  expect(opened).toHaveLength(2)
+  // The reply it left is stopped, as one is that its only panel leaves.
+  const left = await first.until((view) => view.task?.phase === 'interrupted')
+  expect(left.task?.id).toBe(chat)
+  expect(opened[0].service.dispose).not.toHaveBeenCalled()
+
+  const own = heldRun(opened[1].service)
+  joined.say({ type: 'command', id: 'send', command: send })
+  await joined.until((view) => view.task?.phase === 'running' && !!own.turn)
+  expect(own.turn!.threadId).not.toBe(chat)
+  expect(first.view()?.task?.id).toBe(chat)
+})
+
+test('a panel alone on its chat opens another in its place', async () => {
+  const { opened, first, run, chat } = await replying()
+  run.finish()
+  await first.until((view) => view.task?.phase === 'completed')
+
+  first.say({ type: 'command', id: 'new', command: { kind: 'new' } })
+  await first.until((view) => !view.task)
+  const next = heldRun(opened[0].service)
+  first.say({ type: 'command', id: 'send', command: send })
+  await first.until((view) => view.task?.phase === 'running' && !!next.turn)
+  expect(next.turn!.threadId).not.toBe(chat)
+  next.finish()
+  await first.until((view) => view.task?.phase === 'completed')
+
+  first.say({
+    type: 'command',
+    id: 'select',
+    command: { kind: 'select', id: chat },
+  })
+  await first.until((view) => view.task?.id === chat)
+  expect(opened).toHaveLength(1)
+  expect(opened[0].service.dispose).not.toHaveBeenCalled()
+})
+
+test('a panel that picks a chat no panel shows opens it for itself, leaving the chat it shared', async () => {
+  const { host, opened, first, run, chat: earlier } = await replying()
+  run.finish()
+  await first.until((view) => view.task?.phase === 'completed')
+  first.say({ type: 'command', id: 'new', command: { kind: 'new' } })
+  await first.until((view) => !view.task)
+  const later = heldRun(opened[0].service)
+  first.say({ type: 'command', id: 'send', command: send })
+  await first.until((view) => view.task?.phase === 'running' && !!later.turn)
+  const joined = openedOn(host, later.turn!.threadId)
+  await joined.until((view) => view.task?.phase === 'running')
+
+  joined.say({
+    type: 'command',
+    id: 'select',
+    command: { kind: 'select', id: earlier },
+  })
+  const picked = await joined.until((view) => view.task?.id === earlier)
+  expect(picked.task?.phase).toBe('completed')
+  expect(opened).toHaveLength(2)
+  const left = await first.until((view) => view.task?.phase === 'interrupted')
+  expect(left.task?.id).toBe(later.turn!.threadId)
 })
 
 test('each chat a stopped worker cut off is taken up again for the panels that show it', async () => {

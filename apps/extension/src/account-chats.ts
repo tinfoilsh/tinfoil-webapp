@@ -93,15 +93,23 @@ export class AccountChats {
   }
 
   // Keeps a chat as it was saved where it is open. The other open chats are
-  // told of a chat they do not list yet, and of one whose title changed.
+  // told of what changes the list they show: a chat they do not list yet,
+  // one whose title changed, and one that now comes before a chat it came
+  // after. A chat that stays the last changed is saved with every event of
+  // its reply, which changes nothing they list.
   saved(task: Task, by: object) {
     const known = this.summaries.get(task.id)
+    const overtakes =
+      !!known &&
+      [...this.summaries.values()].some(
+        (other) => other.id !== task.id && other.updatedAt > known.updatedAt,
+      )
     this.summaries.set(task.id, {
       id: task.id,
       title: task.title,
       updatedAt: task.updatedAt,
     })
-    if (!known || known.title !== task.title) this.tell(by)
+    if (!known || known.title !== task.title || overtakes) this.tell(by)
   }
 
   // Drops a chat that was deleted where it was open.

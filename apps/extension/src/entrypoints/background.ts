@@ -123,9 +123,22 @@ export default defineBackground(() => {
   void releaseLeftTabs().catch((cause) =>
     logError('Unable to give back the tabs a task left under control', cause),
   )
-  // The shortcut stops the tasks of the window it is pressed in.
+  // The shortcut stops the tasks of the window it is pressed in. Chrome names
+  // no tab where the window in front has none, and the tasks stopped are then
+  // those of the browser window last in front.
   chrome.commands.onCommand.addListener((command, tab) => {
-    if (command === 'stop-task') panels.stop(tab?.windowId)
+    if (command !== 'stop-task') return
+    void (
+      tab
+        ? Promise.resolve(tab.windowId)
+        : chrome.windows.getLastFocused().then(({ id }) => id)
+    )
+      .then((windowId) => {
+        if (windowId !== undefined) panels.stop(windowId)
+      })
+      .catch((cause) =>
+        logError('Unable to stop the tasks of the window in front', cause),
+      )
   })
   chrome.runtime.onConnect.addListener((port) => {
     const sender = port.sender
