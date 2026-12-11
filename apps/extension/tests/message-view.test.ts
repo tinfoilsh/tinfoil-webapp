@@ -398,3 +398,166 @@ test('a hidden message does not show, and its reply is still waited for', () => 
     screen.getByRole('status', { name: 'Waiting for response' }),
   ).toBeVisible()
 })
+
+// The questions a reply asks the user in a card.
+const CARD = JSON.stringify({
+  title: 'Shipping',
+  questions: [
+    {
+      id: 'speed',
+      prompt: 'Which delivery?',
+      selection: 'single',
+      freeText: true,
+      options: [
+        { id: 'standard', label: 'Standard' },
+        { id: 'express', label: 'Express' },
+      ],
+    },
+    {
+      id: 'extras',
+      prompt: 'Any extras?',
+      selection: 'multiple',
+      options: [
+        { id: 'wrap', label: 'Gift wrap' },
+        { id: 'note', label: 'Gift note' },
+      ],
+    },
+  ],
+})
+const ask = (fields: object) => ({
+  id: 'ask',
+  toolCallId: 'ask',
+  type: 'tool_call',
+  name: 'render_questions',
+  ...fields,
+})
+
+test('a reply shows the questions it asks once their call is whole, with the answers the call holds', () => {
+  const questions = () => screen.queryAllByRole('group')
+  // The call's arguments are still on their way.
+  const view = render(
+    show({ ...REPLY, timeline: [ask({ arguments: '' })] }, true),
+  )
+  expect(questions()).toEqual([])
+  view.rerender(
+    show({ ...REPLY, timeline: [ask({ arguments: CARD.slice(0, 40) })] }, true),
+  )
+  expect(questions()).toEqual([])
+  expect(screen.queryByText(/could not be shown/)).not.toBeInTheDocument()
+
+  view.rerender(
+    show({
+      ...REPLY,
+      timeline: [
+        ask({
+          arguments: CARD,
+          answers: { extras: ['note'] },
+          written: { speed: 'Overnight' },
+        }),
+      ],
+    }),
+  )
+  expect(questions().map((group) => group.textContent)).toEqual([
+    expect.stringContaining('Which delivery?'),
+    expect.stringContaining('Any extras?'),
+  ])
+  expect(screen.getByText('Shipping')).toBeVisible()
+  expect(screen.getByText('2 of 2 answered')).toBeVisible()
+  const [speed, extras] = questions()
+  expect(
+    within(speed)
+      .getAllByRole('radio')
+      .map((option) => (option as HTMLInputElement).checked),
+  ).toEqual([false, false])
+  expect(within(speed).getByText('Overnight')).toBeVisible()
+  expect(
+    within(extras).getByRole('checkbox', { name: 'Gift wrap' }),
+  ).not.toBeChecked()
+  expect(
+    within(extras).getByRole('checkbox', { name: 'Gift note' }),
+  ).toBeChecked()
+  // A chat that is not open to answers shows them, and takes none.
+  expect(
+    within(extras).getByRole('checkbox', { name: 'Gift wrap' }),
+  ).toBeDisabled()
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Submit answers' }),
+  ).not.toBeInTheDocument()
+})
+
+test('questions that cannot be shown say so once their reply has ended, unless the reply asked them again', () => {
+  const refused = ask({ arguments: CARD, invalidArguments: true })
+  const unshown = () => screen.queryByText(/could not be shown/)
+  // The model may yet ask again.
+  const view = render(show({ ...REPLY, timeline: [refused] }, true))
+  expect(unshown()).not.toBeInTheDocument()
+  expect(screen.queryAllByRole('group')).toEqual([])
+
+  view.rerender(show({ ...REPLY, timeline: [refused] }))
+  expect(unshown()).toBeVisible()
+  expect(screen.queryAllByRole('group')).toEqual([])
+  // Arguments that are not a card's are not shown as one either.
+  view.rerender(
+    show({ ...REPLY, timeline: [ask({ arguments: '{"questions":[]}' })] }),
+  )
+  expect(unshown()).toBeVisible()
+  expect(screen.queryAllByRole('group')).toEqual([])
+
+  view.rerender(
+    show({
+      ...REPLY,
+      timeline: [
+        refused,
+        { ...ask({ arguments: CARD }), id: 'again', toolCallId: 'again' },
+      ],
+    }),
+  )
+  expect(unshown()).not.toBeInTheDocument()
+  expect(screen.getAllByRole('group')).toHaveLength(2)
+})
+
+test('a message shows the answers it sent, and one that sent answers alone shows nothing else', () => {
+  const answers = [
+    {
+      toolCallId: 'ask',
+      title: 'Shipping',
+      questions: [
+        {
+          id: 'speed',
+          prompt: 'Which delivery?',
+          answered: true,
+          selected: [{ id: 'express', label: 'Express' }],
+          written: 'Before noon',
+        },
+        { id: 'extras', prompt: 'Any extras?', answered: false, selected: [] },
+      ],
+    },
+  ]
+  const sent: Message = {
+    id: 'answers',
+    role: 'user',
+    createdAt: '2026-11-13T00:00:00Z',
+    content: '',
+    answers,
+  }
+  const view = render(show(sent))
+  const message = view.container.firstElementChild!
+  expect(message.children).toHaveLength(1)
+  const shown = screen.getByRole('group')
+  expect(shown).toHaveTextContent('Answered 1 of 2 questions')
+  expect(
+    [...shown.querySelectorAll('li')].map((question) => question.textContent),
+  ).toEqual([
+    'Which delivery?Express, “Before noon”',
+    'Any extras?Not answered',
+  ])
+
+  // A message of text that sent answers shows both.
+  view.rerender(show({ ...sent, content: 'And wrap it' }))
+  expect(view.container.firstElementChild!.children).toHaveLength(2)
+  expect(screen.getByText('And wrap it')).toBeVisible()
+  expect(screen.getByRole('group')).toHaveTextContent(
+    'Answered 1 of 2 questions',
+  )
+})

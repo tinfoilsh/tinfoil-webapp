@@ -1,4 +1,6 @@
 import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
+import { MAX_WRITTEN_ANSWER_LENGTH } from '@tinfoil/chat-client/protocol'
+import type { AnswerSaveStatus } from '@tinfoil/chat-client/question-answers'
 import type { ChatState } from '@tinfoil/chat-client/reducer'
 import type {
   AttachmentDescriptor,
@@ -11,8 +13,12 @@ import { z } from 'zod'
 import {
   MAX_DOCUMENT_CHARS,
   MAX_FILE_NAME_CHARS,
+  MAX_IDENTIFIER_CHARS,
   MAX_MESSAGE_ATTACHMENTS,
   MAX_PROMPT_CHARS,
+  MAX_QUESTION_ID_CHARS,
+  MAX_QUESTION_OPTIONS,
+  MAX_QUESTIONS,
   MAX_RECORDING_CHARS,
   MAX_UPLOAD_CHARS,
 } from './config'
@@ -60,8 +66,19 @@ export const attachmentSchema = z
   })
 export type SentAttachment = z.infer<typeof attachmentSchema>
 
+const identifier = z.string().min(1).max(MAX_IDENTIFIER_CHARS)
+// Changes to the answers of a questions card, by question id, of no more
+// questions than a card asks.
+const answerChanges = <Value extends z.ZodType>(value: Value) =>
+  z
+    .record(z.string().min(1).max(MAX_QUESTION_ID_CHARS), value.nullable())
+    .refine((changes) => Object.keys(changes).length <= MAX_QUESTIONS)
+
 export const commandSchema = z
   .discriminatedUnion('kind', [
+    // A message of text, files, or both. One of neither sends the model the
+    // answers the user gave in the chat's questions cards, alone, which the
+    // worker refuses of a chat that has none to send.
     z.object({
       kind: z.literal('send'),
       content: z.string().trim().max(MAX_PROMPT_CHARS),
@@ -91,14 +108,31 @@ export const commandSchema = z
     z.object({ kind: z.literal('removeQueued'), id: z.string() }),
     // The user accepted the API credits offered at the hourly limit.
     z.object({ kind: z.literal('acceptCredits') }),
+    // The user changed their answers in a questions card of a reply: by
+    // question id, the options picked or what they wrote, or null to take
+    // either back.
+    z.object({
+      kind: z.literal('answer'),
+      messageId: identifier,
+      toolCallId: identifier,
+      answers: answerChanges(
+        z
+          .array(z.string().min(1).max(MAX_QUESTION_ID_CHARS))
+          .max(MAX_QUESTION_OPTIONS),
+      ).optional(),
+      written: answerChanges(
+        z.string().trim().min(1).max(MAX_WRITTEN_ANSWER_LENGTH),
+      ).optional(),
+    }),
+    // The answers a save failed to keep are saved again.
+    z.object({ kind: z.literal('retryAnswers') }),
   ])
-  // A message holds text, images, or both.
+  // A change of answers names a question.
   .refine(
     (command) =>
-      command.kind !== 'send' ||
-      !!command.content ||
-      !!command.attachments?.length,
-    'A message needs text or an attachment.',
+      command.kind !== 'answer' ||
+      Object.keys({ ...command.answers, ...command.written }).length > 0,
+    'A change of answers names a question.',
   )
 export type Command = z.infer<typeof commandSchema>
 
@@ -132,6 +166,12 @@ export interface View {
     queue: QueuedMessage[]
     // The messages that resumed the task, which the chat does not show.
     resumes: string[]
+    // The questions cards that take answers now, by widget call: those of
+    // the chat as this device keeps it, while no reply is under way.
+    answerable: string[]
+    // The save of each questions card's answers that is under way or
+    // failed, by widget call. The chat shows those answers meanwhile.
+    answerSaves: Record<string, AnswerSaveStatus>
   }
   pending?: BrowserToolRequest & { preview: string }
   // The task waits for the user to let Tinfoil use their browser.
