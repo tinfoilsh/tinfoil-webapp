@@ -264,43 +264,56 @@ function ModelSection({ isDarkMode }: { isDarkMode: boolean }) {
   )
 }
 
-function PersonalizationSection({ owner }: { owner?: string }) {
+function PersonalizationSection({
+  account,
+  isDarkMode,
+}: {
+  account: Account
+  isDarkMode: boolean
+}) {
   const [engine, setEngine] = useSetting(chosenSearchEngine)
   return (
     <>
-      <Group title="Saved prompts">
-        <div className={CARD_CLASS_NAME}>
-          {owner ? (
-            <SavedPrompts key={owner} owner={owner} />
-          ) : (
-            <p className={DETAIL_CLASS_NAME}>
-              Sign in to manage your saved prompts.
-            </p>
-          )}
-        </div>
-      </Group>
-      <Group title="Web search">
-        <div className={CARD_CLASS_NAME}>
-          <Setting
-            label="Search engine"
-            detail="Used for web searches in the side panel. Your Chrome default stays the same."
-          >
-            <select
-              aria-label="Search engine"
-              value={engine}
-              disabled={!engine}
-              className="rounded-lg border border-border-subtle bg-surface-raised p-2 text-sm"
-              onChange={(event) =>
-                setEngine(event.target.value as SearchEngine)
-              }
+      {account !== 'loading' && account !== 'unconfigured' && (
+        <Group title="Saved prompts">
+          <div className={CARD_CLASS_NAME}>
+            {typeof account === 'object' ? (
+              <SavedPrompts
+                key={account.user.id}
+                owner={account.user.id}
+                isDarkMode={isDarkMode}
+              />
+            ) : (
+              <p className={DETAIL_CLASS_NAME}>
+                Sign in to manage your saved prompts.
+              </p>
+            )}
+          </div>
+        </Group>
+      )}
+      {engine !== undefined && (
+        <Group title="Web search">
+          <div className={CARD_CLASS_NAME}>
+            <Setting
+              label="Search engine"
+              detail="Used for web searches in the side panel. Your Chrome default stays the same."
             >
-              {Object.keys(SEARCH_ENGINES).map((name) => (
-                <option key={name}>{name}</option>
-              ))}
-            </select>
-          </Setting>
-        </div>
-      </Group>
+              <select
+                aria-label="Search engine"
+                value={engine}
+                className="rounded-lg border border-border-subtle bg-surface-raised p-2 text-sm"
+                onChange={(event) =>
+                  setEngine(event.target.value as SearchEngine)
+                }
+              >
+                {Object.keys(SEARCH_ENGINES).map((name) => (
+                  <option key={name}>{name}</option>
+                ))}
+              </select>
+            </Setting>
+          </div>
+        </Group>
+      )}
     </>
   )
 }
@@ -613,7 +626,10 @@ export function SettingsPage({ account }: { account: Account }) {
             {section.id === 'account' && <AccountSection account={account} />}
             {section.id === 'model' && <ModelSection isDarkMode={isDarkMode} />}
             {section.id === 'personalization' && (
-              <PersonalizationSection owner={signedIn?.user.id} />
+              <PersonalizationSection
+                account={account}
+                isDarkMode={isDarkMode}
+              />
             )}
             {section.id === 'appearance' && <AppearanceSection />}
             {section.id === 'permissions' && <PermissionsSection />}

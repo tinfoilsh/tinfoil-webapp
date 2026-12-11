@@ -1,3 +1,4 @@
+import { DeleteConfirmation } from '@tinfoil/chat-ui/delete-confirmation'
 import { useState } from 'react'
 import { MAX_PROMPT_CHARS } from '../config'
 import {
@@ -13,11 +14,30 @@ const FIELD =
 const BUTTON =
   'rounded-lg border border-border-subtle px-3 py-1.5 hover:bg-surface-muted'
 
-export function SavedPrompts({ owner }: { owner: string }) {
+function requireUnchangedPrompt(stored: PromptLibrary, original: NamedPrompt) {
+  const current = stored.prompts.find((prompt) => prompt.id === original.id)
+  if (!current) throw new Error('This prompt was deleted in another window.')
+  if (
+    current.name !== original.name ||
+    current.instructions !== original.instructions
+  )
+    throw new Error(
+      'This prompt changed in another window. Cancel and reopen it to edit the latest version.',
+    )
+}
+
+export function SavedPrompts({
+  owner,
+  isDarkMode,
+}: {
+  owner: string
+  isDarkMode: boolean
+}) {
   const library = usePromptLibrary(owner)
   const [draft, setDraft] = useState<NamedPrompt>()
   const [original, setOriginal] = useState<NamedPrompt>()
   const [busy, setBusy] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [error, setError] = useState('')
   if (!library) return null
 
@@ -92,6 +112,31 @@ export function SavedPrompts({ owner }: { owner: string }) {
             Add prompt
           </button>
         </>
+      ) : deleting && original ? (
+        <div className="space-y-2">
+          <p>Delete “{original.name}”?</p>
+          <div className="relative h-10">
+            <DeleteConfirmation
+              isDarkMode={isDarkMode}
+              onCancel={() => setDeleting(false)}
+              onConfirm={() => {
+                setDeleting(false)
+                void update((stored) => {
+                  requireUnchangedPrompt(stored, original)
+                  return {
+                    defaultId:
+                      stored.defaultId === original.id
+                        ? null
+                        : stored.defaultId,
+                    prompts: stored.prompts.filter(
+                      (prompt) => prompt.id !== original.id,
+                    ),
+                  }
+                })
+              }}
+            />
+          </div>
+        </div>
       ) : (
         <form
           className="space-y-3"
@@ -103,18 +148,18 @@ export function SavedPrompts({ owner }: { owner: string }) {
               instructions: draft.instructions.trim(),
             }
             void update((stored) => {
+              if (original) requireUnchangedPrompt(stored, original)
+              if (
+                stored.prompts.some(
+                  (prompt) =>
+                    prompt.id !== saved.id &&
+                    prompt.name.trim().toLowerCase() ===
+                      saved.name.toLowerCase(),
+                )
+              )
+                throw new Error('Another prompt already uses that name.')
               if (!original)
                 return { ...stored, prompts: [...stored.prompts, saved] }
-              const current = stored.prompts.find(
-                (prompt) => prompt.id === original.id,
-              )
-              if (
-                current?.name !== original.name ||
-                current.instructions !== original.instructions
-              )
-                throw new Error(
-                  'This prompt changed in another window. Cancel and reopen it to edit the latest version.',
-                )
               return {
                 ...stored,
                 prompts: stored.prompts.map((prompt) =>
@@ -169,17 +214,7 @@ export function SavedPrompts({ owner }: { owner: string }) {
               <button
                 type="button"
                 className={BUTTON}
-                onClick={() =>
-                  void update((stored) => ({
-                    defaultId:
-                      stored.defaultId === original.id
-                        ? null
-                        : stored.defaultId,
-                    prompts: stored.prompts.filter(
-                      (prompt) => prompt.id !== original.id,
-                    ),
-                  }))
-                }
+                onClick={() => setDeleting(true)}
               >
                 Delete prompt
               </button>

@@ -81,9 +81,14 @@ export function controllableTabURL(tab: chrome.tabs.Tab): string {
     reason = 'The extension cannot control extension pages.'
   else if (url.protocol === 'file:')
     reason = 'The extension cannot control local files.'
+  else if (!['https:', 'http:'].includes(url.protocol))
+    reason = 'The extension can control only HTTP and HTTPS pages.'
+  else if (url.username || url.password)
+    reason =
+      'The extension cannot control pages with credentials in their address.'
   else if (url.hostname === WEB_STORE_HOST)
     reason = 'Chrome protects the Chrome Web Store from extension control.'
-  else return webURL(value)
+  else return url.href
   throw new BrowserError(
     'PAGE_UNAVAILABLE',
     `${reason} Switch to a regular website and continue in this chat.`,
