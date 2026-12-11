@@ -1053,6 +1053,30 @@ test('a task starts in the tab the window of its chat shows, whichever window th
   }
 })
 
+test('a task goes on opening tabs after the window its chat was written to from has closed', async () => {
+  const { tabId } = await startFixture('/?elsewhere')
+  const written = `${origin}/?written-from`
+  const opened = context.waitForEvent('page')
+  const home = await worker.evaluate(
+    (url) => chrome.windows.create({ url, focused: false }),
+    written,
+  )
+  await (await opened).waitForLoadState('domcontentloaded')
+  // The task starts in that window, and works in a tab of another.
+  await worker.evaluate((url) => browserTest.start(url), written)
+  await execute({ action: 'read', tabId })
+  const open = async (path: string) => {
+    const text = (await execute({ action: 'open', url: `${origin}${path}` }))
+      .text
+    expect(text).toContain(`| ${origin}${path} |`)
+    return Number(text.match(/^Tab (\d+)\n/)?.[1])
+  }
+  await execute({ action: 'close', tabId: await open('/next') })
+  await worker.evaluate((id) => chrome.windows.remove(id), home!.id!)
+
+  await execute({ action: 'close', tabId: await open('/form') })
+})
+
 test('a task works on in its tab after the user leaves it, without pulling them back', async () => {
   const { page, tabId } = await startFixture('/?left-behind')
   // A page that animates must go on being drawn while it is out of view.

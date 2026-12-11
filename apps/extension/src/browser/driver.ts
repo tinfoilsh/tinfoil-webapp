@@ -358,6 +358,9 @@ export class BrowserDriver {
   // from works on where they are not looking, and no other window's tab
   // changes for it. It starts in the window its chat was written to from.
   private shown: { windowId: number; active: boolean }
+  // Where the task's first tab opens, until the task has worked in a tab:
+  // the window its chat was written to from.
+  private home?: { windowId: number }
   private closed = false
   private readonly onEvent = (
     source: Session,
@@ -478,6 +481,7 @@ export class BrowserDriver {
   ) {
     this.signal = stopped
     this.shown = { windowId, active: true }
+    this.home = { windowId }
     chrome.debugger.onEvent.addListener(this.onEvent)
     chrome.debugger.onDetach.addListener(this.onDetach)
   }
@@ -980,6 +984,7 @@ export class BrowserDriver {
     }
     const previous = this.currentTabId
     this.currentTabId = id
+    this.home = undefined
     if (page.dialog) {
       const open = dialogOpen()
       this.interrupted(open)
@@ -1003,8 +1008,7 @@ export class BrowserDriver {
 
   // Where the tab the task works in is, and whether its window shows it.
   // A tab that is gone leaves what was last seen of it, which says no more
-  // where a tab can go: its window may be gone with it. A tab then opens in
-  // the window the task's chat was written to from.
+  // where a tab can go: its window may be gone with it.
   private async lastShown() {
     if (this.currentTabId !== undefined)
       try {
@@ -1016,7 +1020,7 @@ export class BrowserDriver {
       } catch {
         this.check()
       }
-    return { ...this.shown, beside: { windowId: this.windowId } }
+    return { ...this.shown, beside: this.home }
   }
 
   // Brings a tab forward in its window, and with it the panel showing beside
