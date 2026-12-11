@@ -2,12 +2,16 @@ import type { HarnessClient } from '@tinfoil/chat-client/client'
 import type { HarnessRoute } from '@tinfoil/chat-client/protocol'
 import { initialChat } from '@tinfoil/chat-client/reducer'
 import { SYSTEM_RESPONSE_LANGUAGE } from '@tinfoil/chat-client/response-language'
+import { HarnessError } from '@tinfoil/chat-client/sse'
 import type {
   BrowserToolRequest,
   Frame,
+  SavedAnswers,
   Session,
+  StoredThread,
   ThreadMessage,
   Turn,
+  WrittenAnswers,
 } from '@tinfoil/chat-client/types'
 import 'fake-indexeddb/auto'
 import { AttestationError, VerificationError } from 'tinfoil'
@@ -1874,4 +1878,659 @@ test('a waiting message keeps its images and scanned pages until it is sent or r
     expect.not.objectContaining({ base64: expect.anything() }),
     expect.not.objectContaining({ base64: expect.anything() }),
   ])
+})
+
+// The questions a reply asks the user in a card: which delivery, of which
+// one option is the answer, and which extras, of which any number are.
+const CARD = JSON.stringify({
+  title: 'Shipping',
+  questions: [
+    {
+      id: 'speed',
+      prompt: 'Which delivery?',
+      selection: 'single',
+      freeText: true,
+      options: [
+        { id: 'standard', label: 'Standard' },
+        { id: 'express', label: 'Express' },
+      ],
+    },
+    {
+      id: 'extras',
+      prompt: 'Any extras?',
+      selection: 'multiple',
+      freeText: true,
+      options: [
+        { id: 'wrap', label: 'Gift wrap' },
+        { id: 'note', label: 'Gift note' },
+      ],
+    },
+  ],
+})
+// A chat service that offers the card, and takes what the user writes in
+// answer to a question.
+const asking: Session = {
+  ...session,
+  widgets: ['render_questions'],
+  features: { ...session.features, writtenAnswers: true },
+}
+// The record of a chat whose reply asked the card, with the answers the
+// card holds and the messages sent since.
+function askedRecord(
+  threadId: string,
+  given: { answers?: SavedAnswers; written?: WrittenAnswers } = {},
+  later: ThreadMessage[] = [],
+): StoredThread {
+  return {
+    ...storedThread(threadId, {
+      title: 'Browser task',
+      model: MODEL,
+      messages: [
+        {
+          id: 'question',
+          role: 'user',
+          content: send.content,
+          createdAt: '2026-11-12T00:00:00Z',
+        },
+        {
+          id: 'reply',
+          role: 'assistant',
+          content: '',
+          createdAt: '2026-11-12T00:00:01Z',
+          timeline: [
+            {
+              id: 'ask',
+              toolCallId: 'ask',
+              type: 'tool_call',
+              name: 'render_questions',
+              arguments: CARD,
+              complete: true,
+              ...given,
+            },
+          ],
+        },
+        ...later,
+      ],
+    }),
+    recordVersion: 2,
+  }
+}
+function finished(turn: Turn, thread: StoredThread): Frame {
+  return {
+    id: 9,
+    event: {
+      type: 'RUN_FINISHED',
+      threadId: turn.threadId,
+      runId: 'run',
+      metadata: { thread: { ...thread, recordVersion: 2 } },
+    },
+  }
+}
+// Scripts a first run whose reply asks the card, as the chat service streams
+// its call, and later runs that end with the record the test gives each, or
+// the one their turn sent. Holds the turns the runs began with.
+function askingRuns(later: (turn: Turn) => StoredThread | undefined) {
+  const turns: Turn[] = []
+  client.events.mockImplementation(async function* (_path: string, turn: Turn) {
+    turns.push(turn)
+    yield started(turn)
+    if (turns.length > 1) {
+      yield finished(turn, later(turn) ?? (turn.thread as StoredThread))
+      return
+    }
+    yield {
+      id: 1,
+      event: {
+        type: 'TOOL_CALL_START',
+        toolCallId: 'ask',
+        toolCallName: 'render_questions',
+        parentMessageId: 'reply',
+      },
+    } satisfies Frame
+    yield {
+      id: 2,
+      event: { type: 'TOOL_CALL_ARGS', toolCallId: 'ask', delta: CARD },
+    } satisfies Frame
+    yield {
+      id: 3,
+      event: { type: 'TOOL_CALL_END', toolCallId: 'ask' },
+    } satisfies Frame
+    yield finished(turn, askedRecord(turn.threadId))
+  })
+  return turns
+}
+// A chat at rest whose reply asked the card. The chat service answers each
+// save of answers when the test settles it, with the record the test gives.
+async function asked(
+  offered: Session = asking,
+  later: (turn: Turn) => StoredThread | undefined = () => undefined,
+) {
+  const chat = setup(offered)
+  const turns = askingRuns(later)
+  const saves: {
+    input: unknown
+    resolve: (thread: StoredThread) => void
+    reject: (cause: unknown) => void
+  }[] = []
+  answerPosts({
+    '/v1/threads/messages/answer': (input) =>
+      new Promise((resolve, reject) =>
+        saves.push({
+          // The request as it was made: the chat goes on changing its
+          // record.
+          input: structuredClone(input),
+          resolve: (thread) => resolve({ thread }),
+          reject,
+        }),
+      ),
+  })
+  await chat.controller.initialize()
+  await chat.controller.command(send)
+  const view = await chat.until((view) => view.task?.phase === 'completed')
+  const id = view.task!.id
+  const answer = (changes: {
+    answers?: Record<string, string[] | null>
+    written?: Record<string, string | null>
+  }) =>
+    chat.controller.command({
+      kind: 'answer',
+      messageId: 'reply',
+      toolCallId: 'ask',
+      ...changes,
+    })
+  // The save the chat service is asked for, by the order it was asked in.
+  const save = (index: number) =>
+    vi.waitFor(() => {
+      if (!saves[index]) throw new Error(`No save ${index} yet`)
+      return saves[index]
+    })
+  const body = (
+    changes: object,
+    thread: StoredThread = askedRecord(id),
+  ): object => ({
+    threadId: id,
+    messageId: 'reply',
+    toolCallId: 'ask',
+    ...changes,
+    local: true,
+    thread,
+  })
+  return { ...chat, turns, saves, id, answer, save, body }
+}
+// What a view shows the card holds, and of its save.
+const shownCard = (view: View) => {
+  const block = view.task?.state.messages
+    .find(({ id }) => id === 'reply')
+    ?.timeline?.find(({ id }) => id === 'ask')
+  return {
+    answers: block?.answers,
+    written: block?.written,
+    save: view.task?.answerSaves.ask,
+  }
+}
+const REFUSED = new HarnessError(
+  {
+    code: 'REVISION_CONFLICT',
+    action: 'reload',
+    message: 'The question no longer offers that option',
+  },
+  409,
+)
+
+test('a turn offers the model the card to ask the user in, and tells it to, only where the chat service offers the card and takes written answers', async () => {
+  const offered = setup(asking)
+  const withCard = failingRuns()
+  await offered.controller.initialize()
+  for (const count of [1, 2]) {
+    await offered.controller.command(send)
+    await offered.until(
+      (view) => withCard.length === count && view.task?.phase === 'completed',
+    )
+  }
+  expect(withCard[0].widgets).toEqual(['render_questions'])
+  expect(withCard[0].options?.genUI).toBe(true)
+  const told = withCard[0].profile?.additionalContext
+  expect(told).toContain('call render_questions once')
+  expect(told).toContain('end your reply')
+  expect(told).not.toContain('ask for it in your reply')
+  // A chat's turns tell the model the same, to the letter, so that the
+  // prompt they share stays cached.
+  expect(withCard[1].threadId).toBe(withCard[0].threadId)
+  expect(withCard[1].profile?.additionalContext).toBe(told)
+  expect(withCard[1].widgets).toEqual(['render_questions'])
+
+  // A card that takes no written answer cannot hold what a task needs.
+  for (const without of [session, { ...asking, features: session.features }]) {
+    const plain = setup(without)
+    const withoutCard = failingRuns()
+    await plain.controller.initialize()
+    await plain.controller.command(send)
+    await plain.until((view) => view.task?.phase === 'completed')
+    expect(withoutCard[0].widgets).toEqual([])
+    expect(withoutCard[0].options?.genUI).toBe(false)
+    const asksInText = withoutCard[0].profile?.additionalContext
+    expect(asksInText).toContain('ask for it in your reply')
+    expect(asksInText).not.toContain('render_questions')
+  }
+})
+
+test('an option picked and an answer written are saved to the record the chat keeps, which the next turn sends', async () => {
+  const { until, store, id, answer, save, body, turns, controller } =
+    await asked()
+  const ready = await until((view) => view.task?.answerable.length === 1)
+  expect(ready.task?.answerable).toEqual(['ask'])
+
+  await answer({ answers: { extras: ['note', 'wrap'] } })
+  const first = await save(0)
+  expect(first.input).toEqual(body({ answers: { extras: ['note', 'wrap'] } }))
+  // The answers show while they are saved.
+  expect(shownCard(await until((view) => !!shownCard(view).save))).toEqual({
+    answers: { extras: ['note', 'wrap'] },
+    written: undefined,
+    save: 'saving',
+  })
+  // The chat service keeps the options in the order the question offers
+  // them, and the chat shows its record.
+  const picked = askedRecord(id, { answers: { extras: ['wrap', 'note'] } })
+  first.resolve(picked)
+  const saved = await until(
+    (view) => !shownCard(view).save && !!shownCard(view).answers,
+  )
+  expect(shownCard(saved).answers).toEqual({ extras: ['wrap', 'note'] })
+  expect((await store.get('alice', id))?.thread).toEqual(picked)
+
+  await answer({ written: { speed: 'Overnight' } })
+  const second = await save(1)
+  expect(second.input).toEqual(
+    body({ written: { speed: 'Overnight' } }, picked),
+  )
+  const written = askedRecord(id, {
+    answers: { extras: ['wrap', 'note'] },
+    written: { speed: 'Overnight' },
+  })
+  second.resolve(written)
+  await until((view) => !!shownCard(view).written && !shownCard(view).save)
+
+  // The worker starts again on the chat, which holds the answers still.
+  const again = setup(asking)
+  await again.store.put((await store.get('alice', id))!)
+  await again.controller.initialize(undefined, id)
+  const reopened = await again.until(
+    (view) => !!view.session && view.task?.id === id,
+  )
+  expect(shownCard(reopened)).toEqual({
+    answers: { extras: ['wrap', 'note'] },
+    written: { speed: 'Overnight' },
+    save: undefined,
+  })
+  expect(reopened.task?.answerable).toEqual(['ask'])
+
+  await controller.command({ ...send, content: 'Go on' })
+  await until((view) => turns.length === 2 && view.task?.phase === 'completed')
+  expect(turns[1]).toMatchObject({ content: 'Go on', local: true })
+  expect(turns[1].thread).toEqual(written)
+})
+
+test('answers given while a save is under way are saved together after it, a question of one choice never with both an option and a written answer', async () => {
+  const { until, id, answer, save, saves, body } = await asked()
+  await answer({ answers: { speed: ['express'] } })
+  const first = await save(0)
+  // What the card sends as the user ticks an extra, picks another delivery,
+  // and then writes one in its place.
+  await answer({ answers: { extras: ['wrap'] } })
+  await answer({ answers: { speed: ['standard'] } })
+  await answer({ answers: { speed: null }, written: { speed: 'Overnight' } })
+  const waiting = await until(
+    (view) => shownCard(view).written?.speed === 'Overnight',
+  )
+  expect(shownCard(waiting)).toEqual({
+    answers: { extras: ['wrap'] },
+    written: { speed: 'Overnight' },
+    save: 'saving',
+  })
+  expect(saves).toHaveLength(1)
+
+  // The first save's answer knows only its own pick.
+  const picked = askedRecord(id, { answers: { speed: ['express'] } })
+  first.resolve(picked)
+  const second = await save(1)
+  expect(second.input).toEqual(
+    body(
+      {
+        answers: { speed: null, extras: ['wrap'] },
+        written: { speed: 'Overnight' },
+      },
+      picked,
+    ),
+  )
+  const merged = {
+    answers: { extras: ['wrap'] },
+    written: { speed: 'Overnight' },
+  }
+  expect(shownCard(await until((view) => !!view.task))).toEqual({
+    ...merged,
+    save: 'saving',
+  })
+  second.resolve(askedRecord(id, merged))
+  const saved = await until((view) => !shownCard(view).save)
+  expect(shownCard(saved)).toEqual({ ...merged, save: undefined })
+  expect(saves).toHaveLength(2)
+})
+
+test('answers a save failed to keep stay shown to save again, and those the chat service refuses are dropped', async () => {
+  const { until, store, id, answer, save, saves, body, controller, turns } =
+    await asked()
+  await answer({ answers: { speed: ['express'] } })
+  ;(await save(0)).reject(new TypeError('Failed to fetch'))
+  const failed = await until((view) => shownCard(view).save === 'failed')
+  expect(shownCard(failed).answers).toEqual({ speed: ['express'] })
+  expect((await store.get('alice', id))?.thread).toEqual(askedRecord(id))
+  expect(saves).toHaveLength(1)
+
+  // A message goes with the answers or not at all: it has them saved
+  // again first, and is not sent while they cannot be.
+  const going = controller.command({ ...send, content: 'Go on' })
+  ;(await save(1)).reject(new TypeError('Failed to fetch'))
+  await expect(going).rejects.toThrow('Failed to fetch')
+  expect(turns).toHaveLength(1)
+  expect(shownCard(await until((view) => !!view.task))).toEqual({
+    answers: { speed: ['express'] },
+    written: undefined,
+    save: 'failed',
+  })
+
+  await controller.command({ kind: 'retryAnswers' })
+  const retried = await save(2)
+  expect(retried.input).toEqual(body({ answers: { speed: ['express'] } }))
+  const picked = askedRecord(id, { answers: { speed: ['express'] } })
+  retried.resolve(picked)
+  await until((view) => !shownCard(view).save)
+
+  // The card no longer offers the option another answer picks.
+  await answer({ answers: { extras: ['note'] } })
+  const refused = await save(3)
+  await until((view) => !!shownCard(view).answers?.extras)
+  refused.reject(REFUSED)
+  const dropped = await until(
+    (view) => !shownCard(view).save && !shownCard(view).answers?.extras,
+  )
+  expect(shownCard(dropped)).toEqual({
+    answers: { speed: ['express'] },
+    written: undefined,
+    save: undefined,
+  })
+  expect((await store.get('alice', id))?.thread).toEqual(picked)
+  // Nothing is left to save again.
+  await controller.command({ kind: 'retryAnswers' })
+  await controller.command({ ...send, content: 'Go on' })
+  await until((view) => turns.length === 2 && view.task?.phase === 'completed')
+  expect(turns[1].thread).toEqual(picked)
+  expect(saves).toHaveLength(4)
+})
+
+test('a message of neither text nor files sends the answers alone once they are saved, and is refused of a chat with none to send', async () => {
+  // What the chat service records of the message that sent the answers.
+  const sentAnswers = [
+    {
+      toolCallId: 'ask',
+      title: 'Shipping',
+      questions: [
+        {
+          id: 'speed',
+          prompt: 'Which delivery?',
+          answered: true,
+          selected: [{ id: 'express', label: 'Express' }],
+        },
+        {
+          id: 'extras',
+          prompt: 'Any extras?',
+          answered: true,
+          selected: [],
+          written: 'A ribbon',
+        },
+      ],
+    },
+  ]
+  const given = {
+    answers: { speed: ['express'] },
+    written: { extras: 'A ribbon' },
+  }
+  const { until, store, id, answer, save, saves, turns, controller, views } =
+    await asked(asking, (turn) =>
+      askedRecord(turn.threadId, given, [
+        {
+          id: turn.clientRequestId,
+          role: 'user',
+          content: '',
+          createdAt: '2026-11-12T00:01:00Z',
+          answers: sentAnswers,
+        },
+      ]),
+    )
+  const nothing = { ...send, content: '' }
+  // The card is not answered yet.
+  await expect(controller.command(nothing)).rejects.toThrow(
+    'answer a question to send',
+  )
+  expect(turns).toHaveLength(1)
+
+  // The turn waits for the record to hold the answers: it has a save that
+  // failed made again, and is not sent while the answers cannot be saved.
+  await answer(given)
+  const unsaved = controller.command(nothing)
+  ;(await save(0)).reject(new TypeError('Failed to fetch'))
+  ;(await save(1)).reject(new TypeError('Failed to fetch'))
+  await expect(unsaved).rejects.toThrow('Failed to fetch')
+  expect(shownCard(await until((view) => !!view.task))).toEqual({
+    ...given,
+    save: 'failed',
+  })
+  expect(turns).toHaveLength(1)
+
+  const sending = controller.command(nothing)
+  const answered = askedRecord(id, given)
+  ;(await save(2)).resolve(answered)
+  await sending
+  await vi.waitFor(() => expect(turns).toHaveLength(2))
+  expect(turns[1]).toMatchObject({ kind: 'send', content: '', local: true })
+  expect(turns[1].thread).toEqual(answered)
+  expect(turns[1]).not.toHaveProperty('attachments')
+  expect(saves).toHaveLength(3)
+  // The message shows the answers it sends at once.
+  const shown = views.find((view) =>
+    view.task?.state.messages.some(
+      (message) => message.id === turns[1].clientRequestId,
+    ),
+  )
+  expect(shown?.task?.state.messages.at(-1)).toEqual({
+    id: turns[1].clientRequestId,
+    role: 'user',
+    content: '',
+    createdAt: expect.any(String),
+    answers: sentAnswers,
+  })
+  await until((view) => turns.length === 2 && view.task?.phase === 'completed')
+  // A task taken up again is still told the request the answers were for.
+  expect((await store.get('alice', id))?.lastPrompt).toBe(send.content)
+
+  // The answers were sent as they are, so nothing is left to send.
+  await expect(controller.command(nothing)).rejects.toThrow(
+    'answer a question to send',
+  )
+  expect(turns).toHaveLength(2)
+})
+
+test('a new chat, and a chat whose reply is under way, take no message of neither text nor files', async () => {
+  const { controller, until } = setup(asking)
+  const runs = heldRuns()
+  await controller.initialize()
+  const nothing = { ...send, content: '' }
+  await expect(controller.command(nothing)).rejects.toThrow(
+    'answer a question to send',
+  )
+  expect(runs.turns).toEqual([])
+
+  await controller.command(send)
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(1))
+  await expect(controller.command(nothing)).rejects.toThrow(
+    'answer a question to send',
+  )
+  const running = await until((view) => view.task?.phase === 'running')
+  expect(running.task?.queue).toEqual([])
+  runs.finish(0)
+  await until((view) => view.task?.phase === 'completed')
+  expect(runs.turns).toHaveLength(1)
+})
+
+test('a chat takes answers only at rest, to the cards its record holds', async () => {
+  const { until, answer, saves, controller, views } = await asked()
+  // The reply that asked was under way until it ended.
+  expect(
+    views
+      .filter((view) => view.task?.phase === 'running')
+      .flatMap((view) => view.task!.answerable),
+  ).toEqual([])
+  await until((view) => view.task?.answerable.length === 1)
+  await expect(
+    controller.command({
+      kind: 'answer',
+      messageId: 'reply',
+      toolCallId: 'another',
+      answers: { speed: ['express'] },
+    }),
+  ).rejects.toThrow('cannot be answered')
+  await expect(
+    controller.command({
+      kind: 'answer',
+      messageId: 'question',
+      toolCallId: 'ask',
+      answers: { speed: ['express'] },
+    }),
+  ).rejects.toThrow('cannot be answered')
+
+  const held = Promise.withResolvers<void>()
+  client.events.mockImplementation(async function* (
+    _path: string,
+    turn: Turn,
+    signal: AbortSignal,
+  ) {
+    yield started(turn)
+    signal.throwIfAborted()
+    signal.addEventListener('abort', () => held.reject(signal.reason), {
+      once: true,
+    })
+    await held.promise
+    yield finished(turn, turn.thread as StoredThread)
+  })
+  await controller.command({ ...send, content: 'Go on' })
+  const running = await until((view) => view.task?.phase === 'running')
+  expect(running.task?.answerable).toEqual([])
+  await expect(answer({ answers: { speed: ['express'] } })).rejects.toThrow(
+    'cannot be answered',
+  )
+  held.resolve()
+  const rested = await until((view) => view.task?.phase === 'completed')
+  expect(rested.task?.answerable).toEqual(['ask'])
+  expect(saves).toEqual([])
+})
+
+test('a chat takes no answers while a run of it is left to join again, or before the chat service is verified', async () => {
+  const stored = (
+    id: string,
+    receipt?: { runId: string; instance: string },
+  ) => ({
+    id,
+    owner: 'alice',
+    title: 'Asked',
+    updatedAt: 1,
+    state: initialChat(),
+    phase: 'interrupted' as const,
+    lastPrompt: send.content,
+    model: MODEL,
+    effort: 'low' as const,
+    thread: askedRecord(id),
+    ...(receipt ? { receipt } : {}),
+  })
+  const answer = {
+    kind: 'answer' as const,
+    messageId: 'reply',
+    toolCallId: 'ask',
+    answers: { speed: ['express'] },
+  }
+  const { controller, until, store } = setup(asking)
+  await store.put(stored('rested'))
+  await store.put(stored('cut-off', { runId: 'run', instance: 'instance' }))
+  await controller.initialize()
+  await controller.command({ kind: 'select', id: 'rested' })
+  const rested = await until((view) => view.task?.id === 'rested')
+  expect(rested.task?.answerable).toEqual(['ask'])
+  // The run a stopped worker left may still end, and its chat with it.
+  await controller.command({ kind: 'select', id: 'cut-off' })
+  const cutOff = await until((view) => view.task?.id === 'cut-off')
+  expect(cutOff.task?.answerable).toEqual([])
+  await expect(controller.command(answer)).rejects.toThrow('cannot be answered')
+
+  const unverified = setup(asking)
+  client.verify.mockRejectedValue(new TypeError('Failed to fetch'))
+  await unverified.store.put(stored('rested'))
+  await unverified.controller.initialize()
+  await unverified.controller.command({ kind: 'select', id: 'rested' })
+  const unknown = await unverified.until((view) => view.task?.id === 'rested')
+  expect(unknown.verified).toBe(false)
+  expect(unknown.task?.answerable).toEqual([])
+  await expect(unverified.controller.command(answer)).rejects.toThrow(
+    'cannot be answered',
+  )
+  expect(client.post.mock.calls.map(([path]) => path)).toEqual(['/v1/session'])
+})
+
+test('what the user writes is not sent to a chat service that does not take it', async () => {
+  const { until, id, answer, save, saves, body } = await asked({
+    ...asking,
+    features: session.features,
+  })
+  await until((view) => view.task?.answerable.length === 1)
+  await expect(answer({ written: { speed: 'Overnight' } })).rejects.toThrow(
+    'takes no written answer',
+  )
+  await expect(
+    answer({ answers: { extras: ['wrap'] }, written: { extras: 'A ribbon' } }),
+  ).rejects.toThrow('takes no written answer')
+  expect(saves).toEqual([])
+
+  // The options it offers are still picked.
+  await answer({ answers: { extras: ['wrap'] } })
+  const picked = await save(0)
+  expect(picked.input).toEqual(body({ answers: { extras: ['wrap'] } }))
+  picked.resolve(askedRecord(id, { answers: { extras: ['wrap'] } }))
+  await until((view) => !shownCard(view).save && !!shownCard(view).answers)
+  expect(saves).toHaveLength(1)
+})
+
+test('a chat left for another first saves the answers given in it, and a chat deleted keeps none', async () => {
+  const { until, store, id, answer, save, saves, controller, views } =
+    await asked()
+  await answer({ answers: { speed: ['express'] } })
+  const leaving = controller.command({ kind: 'new' })
+  const picked = askedRecord(id, { answers: { speed: ['express'] } })
+  ;(await save(0)).resolve(picked)
+  await leaving
+  expect((await until((view) => !view.task)).task).toBeUndefined()
+  expect((await store.get('alice', id))?.thread).toEqual(picked)
+
+  await controller.command({ kind: 'select', id })
+  await until((view) => view.task?.answerable.length === 1)
+  await answer({ answers: { extras: ['note'] } })
+  const late = await save(1)
+  // An answer that waits for the save under way.
+  await answer({ answers: { extras: ['note', 'wrap'] } })
+  await controller.command({ kind: 'delete', id })
+  const seen = views.length
+  late.resolve(
+    askedRecord(id, { answers: { speed: ['express'], extras: ['note'] } }),
+  )
+  // The saves have ended once the chat no longer shows one under way.
+  await vi.waitFor(() => expect(views.length).toBeGreaterThan(seen))
+  expect(await store.get('alice', id)).toBeUndefined()
+  expect(saves).toHaveLength(2)
 })

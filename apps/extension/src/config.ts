@@ -42,6 +42,13 @@ export const MAX_UPLOAD_CHARS = 48_000_000
 export const MAX_DOCUMENT_CHARS = 50 * BYTES_PER_MB
 export const MAX_FILE_NAME_CHARS = 255
 export const MAX_MESSAGE_ATTACHMENTS = 10
+// The longest id of a message or a tool call the panel names to the worker.
+export const MAX_IDENTIFIER_CHARS = 200
+// The most questions a questions card asks and options one of them offers,
+// and the longest id of either, as the chat service declares the card.
+export const MAX_QUESTIONS = 50
+export const MAX_QUESTION_OPTIONS = 20
+export const MAX_QUESTION_ID_CHARS = 64
 
 export function randomSecret(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>

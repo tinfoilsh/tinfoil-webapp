@@ -8,7 +8,13 @@ import { acceptOf } from '@tinfoil/chat-client/composer'
 import { Dictation } from '@tinfoil/chat-client/dictation'
 import { logError } from '@tinfoil/chat-client/logging'
 import { DEFAULT_EFFORT } from '@tinfoil/chat-client/models'
-import { QUOTA_KINDS, unanswered } from '@tinfoil/chat-client/protocol'
+import {
+  QUOTA_KINDS,
+  unanswered,
+  WRITTEN_ANSWERS_FEATURE,
+} from '@tinfoil/chat-client/protocol'
+import { sentAnswers, withAnswers } from '@tinfoil/chat-client/question-answers'
+import type { Message } from '@tinfoil/chat-client/types'
 import { USAGE_LIMIT_WINDOW } from '@tinfoil/chat-client/usage-limit'
 import {
   ADD_API_CREDITS,
@@ -54,6 +60,7 @@ import { Conversation } from '../message-view'
 import type { Command, View } from '../messages'
 import { browserModels, turnModel } from '../model-choice'
 import { PanelConnection } from '../panel-connection'
+import { AnsweringProvider, type Answering } from '../questions-view'
 import {
   apiCreditsAllowed,
   catalog,
@@ -100,6 +107,8 @@ const HEADER_BUTTON_CLASS_NAME =
   'flex items-center justify-center rounded-lg border border-transparent bg-surface-chat-background p-2.5 text-content-secondary transition-all duration-200 hover:border-border-subtle hover:bg-surface-chat hover:text-content-primary'
 const NO_CAPTURES: string[] = []
 const NO_RESUMES: string[] = []
+const NO_ANSWERABLE: string[] = []
+const NO_ANSWER_SAVES: Answering['saves'] = {}
 // The panel reads the pictures a chat keeps of its browser actions where the
 // worker put them, on this device.
 let kept: TaskStore | undefined
@@ -374,8 +383,16 @@ export function ChatPanel({
   const composerRef = useRef<ComposerHandle>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const following = useRef(true)
+  // The chat with the answers the user just gave in a questions card, which
+  // show at once, until the worker next says what the chat holds.
+  const [answered, setAnswered] = useState<{
+    view: View
+    messages: Message[]
+  }>()
   const task = view.task
-  const messages = task?.state.messages ?? []
+  const shown = (held: typeof answered) =>
+    (held?.view === view ? held.messages : task?.state.messages) ?? []
+  const messages = shown(answered)
   const hasMessages = messages.length > 0
   const busy = !!task && ['running', 'review'].includes(task.phase)
   const problem = error || view.error || task?.error
@@ -567,6 +584,34 @@ export function ChatPanel({
     void rememberCredits()
     return true
   }
+  // Has the worker send a message as the chat's next turn. Returns whether
+  // it took the message.
+  const send = async (
+    message: Pick<
+      Extract<Command, { kind: 'send' }>,
+      'content' | 'promptId' | 'attachments'
+    >,
+  ) => {
+    setSending(true)
+    setError('')
+    try {
+      await connection.command({
+        kind: 'send',
+        ...message,
+        effort: effort ?? DEFAULT_EFFORT,
+        ...turn,
+      })
+      following.current = true
+      return true
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : 'Could not send the message.',
+      )
+      return false
+    } finally {
+      setSending(false)
+    }
+  }
   const submit = async (draft = input) => {
     const content = draft.trim()
     const attached = drafted.attachments.filter(({ attachment }) => attachment)
@@ -577,34 +622,47 @@ export function ChatPanel({
       )
       return
     }
-    setSending(true)
-    setError('')
-    try {
-      await connection.command({
-        kind: 'send',
-        content,
-        ...(!task && promptId !== undefined ? { promptId } : {}),
-        ...(attached.length
-          ? {
-              attachments: attached.flatMap(
-                ({ attachment }) => attachment ?? [],
-              ),
-            }
-          : {}),
-        effort: effort ?? DEFAULT_EFFORT,
-        ...turn,
-      })
-      setInput('')
-      setPromptChoice(undefined)
-      drafted.take(attached)
-      following.current = true
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : 'Could not send the message.',
+    const taken = await send({
+      content,
+      ...(!task && promptId !== undefined ? { promptId } : {}),
+      ...(attached.length
+        ? {
+            attachments: attached.flatMap(({ attachment }) => attachment ?? []),
+          }
+        : {}),
+    })
+    if (!taken) return
+    setInput('')
+    setPromptChoice(undefined)
+    drafted.take(attached)
+  }
+  // The chat's questions cards take answers while the worker says so and no
+  // message is on its way. A card's button sends the model the answers
+  // alone, in a message of neither text nor files, which only a card whose
+  // answers are not sent yet offers: what is drafted in the composer stays
+  // there for its own message.
+  const answering: Answering = {
+    canAnswer: !sending,
+    canSubmit: !sending,
+    canWrite: view.session?.features[WRITTEN_ANSWERS_FEATURE] === true,
+    saves: task?.answerSaves ?? NO_ANSWER_SAVES,
+    sent: sentAnswers(messages),
+    answerable: task?.answerable ?? NO_ANSWERABLE,
+    answer: (messageId, toolCallId, changes) => {
+      setAnswered((held) => ({
+        view,
+        messages: withAnswers(shown(held), messageId, toolCallId, changes),
+      }))
+      void command({ kind: 'answer', messageId, toolCallId, ...changes }).then(
+        (kept) => {
+          if (!kept) setAnswered(undefined)
+        },
       )
-    } finally {
-      setSending(false)
-    }
+    },
+    retry: () => void command({ kind: 'retryAnswers' }),
+    submit: () => {
+      if (!sending) void send({ content: '' })
+    },
   }
 
   return (
@@ -679,12 +737,14 @@ export function ChatPanel({
       >
         {hasMessages ? (
           <CapturesProvider value={captures}>
-            <Conversation
-              messages={messages}
-              hidden={task?.resumes ?? NO_RESUMES}
-              busy={busy}
-              isDarkMode={isDarkMode}
-            />
+            <AnsweringProvider value={answering}>
+              <Conversation
+                messages={messages}
+                hidden={task?.resumes ?? NO_RESUMES}
+                busy={busy}
+                isDarkMode={isDarkMode}
+              />
+            </AnsweringProvider>
           </CapturesProvider>
         ) : (
           <div className="flex min-h-full w-full flex-col items-center justify-center px-8 py-10">

@@ -10,9 +10,17 @@ import { logError } from '@tinfoil/chat-client/logging'
 import {
   ERROR_ACTIONS,
   ERROR_CODES,
+  invalidResponse,
+  QUESTIONS_WIDGET,
   QUOTA_KINDS,
   ROUTES,
+  WRITTEN_ANSWERS_FEATURE,
 } from '@tinfoil/chat-client/protocol'
+import {
+  AnswerSaves,
+  type AnswerSaveStatus,
+  type SaveAnswers,
+} from '@tinfoil/chat-client/question-answers'
 import {
   initialChat,
   isTerminal,
@@ -26,6 +34,7 @@ import type {
   Frame,
   HarnessErrorBody,
   Session,
+  StoredThread,
   TerminalEvent,
   Turn,
 } from '@tinfoil/chat-client/types'
@@ -50,6 +59,12 @@ import {
 } from './browser/search'
 import { DEFAULT_MODEL, randomSecret, RECONNECT_DELAYS_MS } from './config'
 import type { Command, View } from './messages'
+import {
+  callId,
+  pendingAnswers,
+  questionsOf,
+  withRecordedAnswers,
+} from './questions'
 import type { PromptLibrary } from './settings'
 import { TaskStore, type QueuedMessage, type Task } from './storage'
 
@@ -83,6 +98,11 @@ const RESUMING = 'The task was interrupted. Picking it back up…'
 const NO_LONGER_QUEUED = 'That message is no longer waiting to be sent.'
 const OPEN_ELSEWHERE =
   'That chat is being opened in another panel. Open it again to join it there.'
+const NOTHING_TO_SEND =
+  'Write a message, attach a file, or answer a question to send.'
+const NOT_ANSWERABLE = 'That question cannot be answered right now.'
+const NO_WRITTEN_ANSWERS = 'That question takes no written answer.'
+const NO_SAVES: Record<string, AnswerSaveStatus> = {}
 // What the model is told of where the user is: a model told only that it
 // may use the browser answers from what it knows, without looking at the
 // page the question is about.
@@ -93,6 +113,11 @@ const PAGE_ACCESS_INSTRUCTIONS =
 // needs.
 const ASK_INSTRUCTIONS =
   'When a task cannot go on without something only the user knows or can decide, such as a detail a form requires or a choice between options, do not guess it, make it up, or leave the task unfinished without saying so. Stop and ask for it in your reply: say what the page needs, ask one short question for each thing you are missing, and name the options where the page offers some. The user answers in this chat, and you go on from the page as it is then.'
+// What the model is told of such a task where the panel shows its questions
+// as a card the user answers in: a model not told to end its reply there
+// goes on in the browser without the answers, which reach it only with the
+// user's next message.
+const ASK_IN_CARD_INSTRUCTIONS = `When a task cannot go on without something only the user knows or can decide, such as a detail a form requires or a choice between options, do not guess it, make it up, or leave the task unfinished without saying so. Say in a sentence what the page needs, then call ${QUESTIONS_WIDGET} once with every question you have: a short prompt for each thing you are missing, the options the page offers where it offers some and the likeliest answers where it offers none, and freeText set to true on every question whose options may not cover the answer, which is most of them here. Then end your reply without doing anything more in the browser: the answers arrive with the user's next message, and you go on from the page as it is then.`
 
 // The panel displays names and thumbnails. Extracted documents stay in the
 // worker instead of crossing the Chrome port with every streamed update.
@@ -182,6 +207,9 @@ export class TaskController {
   private generation = 0
   private transitions: Promise<void> = Promise.resolve()
   private credits?: ChatCredits
+  // The answers the user gave in questions cards that their chats' records
+  // do not hold yet, which the chats show meanwhile.
+  private readonly answers = new AnswerSaves()
 
   constructor(
     private readonly client: HarnessClient,
@@ -198,6 +226,7 @@ export class TaskController {
       void this.emit()
     }
     chats.watch(this, () => void this.emit())
+    this.answers.status.subscribe(() => void this.emit())
   }
 
   // Opens on a new chat, or on the chat a panel that lost its connection was
@@ -289,7 +318,9 @@ export class TaskController {
         promptName: task.prompt?.name,
         state: {
           ...task.state,
-          messages: task.state.messages.map(withAttachmentPreviews),
+          messages: this.answers
+            .overlay(task.id, task.state.messages)
+            .map(withAttachmentPreviews),
         },
         phase: task.phase,
         model: task.model,
@@ -298,6 +329,8 @@ export class TaskController {
         captures: task.captures ?? [],
         queue: task.queue?.map(withAttachmentPreviews) ?? [],
         resumes: task.resumes ?? [],
+        answerable: [...this.answerable(task).keys()],
+        answerSaves: this.answers.status.get()[task.id] ?? NO_SAVES,
         error: task.error,
         quota: this.quotaOf(task),
         resetsAt: this.stoppedBy(task)?.resetsAt,
@@ -374,11 +407,22 @@ export class TaskController {
     switch (command.kind) {
       case 'send':
         if (this.active && this.task && this.replying(this.task)) {
+          // Nothing waits for the reply but a message: the answers given
+          // before it went with the message it answers.
+          if (sendsNothing(command)) throw new Error(NOTHING_TO_SEND)
           await this.enqueue(this.task, command)
           return
         }
         await this.stopActive()
-        await this.begin(command, generation, command.content)
+        // A message of answers alone goes on with the request they answer
+        // for, which a task taken up again is told.
+        await this.begin(
+          command,
+          generation,
+          sendsNothing(command)
+            ? (this.task?.lastPrompt ?? '')
+            : command.content,
+        )
         return
       case 'sendQueued': {
         const queued = this.queued(command.id)
@@ -468,10 +512,43 @@ export class TaskController {
           await this.handle({ kind: 'resume' }, generation)
         return
       }
+      case 'answer': {
+        const { kind: _kind, messageId, toolCallId, ...changes } = command
+        const task = this.task
+        if (!task || this.answerable(task).get(toolCallId) !== messageId)
+          throw new Error(NOT_ANSWERABLE)
+        if (
+          changes.written &&
+          this.session?.features[WRITTEN_ANSWERS_FEATURE] !== true
+        )
+          throw new Error(NO_WRITTEN_ANSWERS)
+        this.keepAnswers(
+          task,
+          this.answers.pick(
+            task.id,
+            messageId,
+            toolCallId,
+            changes,
+            this.answerSaver(task.id),
+          ),
+        )
+        return
+      }
+      case 'retryAnswers':
+        if (this.task)
+          this.keepAnswers(this.task, this.answers.flush(this.task.id))
+        return
       case 'new':
       case 'select':
       case 'delete': {
         await this.stopActive()
+        // A chat another takes the place of first saves the answers given
+        // in it, as far as it can. One that is deleted keeps none.
+        const left = this.task
+        if (left && !(command.kind === 'delete' && command.id === left.id))
+          await this.answersSaved(left, this.answers.flush(left.id)).catch(
+            (cause) => logError('Unable to save answers to questions', cause),
+          )
         this.checkGeneration(generation)
         // A chat open for other panels is joined where it is open, and not
         // opened twice.
@@ -491,6 +568,83 @@ export class TaskController {
         await this.emit()
       }
     }
+  }
+
+  // The questions cards of a chat that take answers now, each widget call
+  // with the reply it is in: those the chat's record holds, as the chat
+  // service changes the record, once the service is verified and while no
+  // reply of the chat is under way or left to join again, whose end
+  // replaces the record.
+  private answerable(task: Task): Map<string, string> {
+    const calls = new Map<string, string>()
+    if (!this.verified || this.active || task.receipt) return calls
+    for (const message of task.thread?.messages ?? [])
+      if (message.role === 'assistant')
+        for (const block of message.timeline ?? [])
+          if (questionsOf(block)) calls.set(callId(block), message.id)
+    return calls
+  }
+
+  // Saves answers given in a chat while it is the one open: the chat
+  // service applies them to the record this device sends it, and answers
+  // with the record changed, which the chat keeps, and shows the answers of.
+  // A chat deleted or closed meanwhile keeps nothing.
+  private answerSaver(id: string): SaveAnswers {
+    return async (messageId, toolCallId, changes) => {
+      const task = this.task
+      if (task?.id !== id) return
+      const { thread } = await this.client.post<{ thread?: StoredThread }>(
+        ROUTES.messageAnswer,
+        {
+          threadId: id,
+          messageId,
+          toolCallId,
+          ...changes,
+          local: true,
+          thread: task.thread,
+        },
+      )
+      if (!thread) throw new HarnessError(invalidResponse())
+      if (this.disposed || this.task !== task) return
+      task.thread = thread
+      task.state = {
+        ...task.state,
+        messages: withRecordedAnswers(
+          task.state.messages,
+          thread.messages,
+          messageId,
+          toolCallId,
+        ),
+      }
+      await this.save(task)
+    }
+  }
+
+  // Waits for a save of a chat's answers, and for the saves of what it then
+  // still holds unsaved. Answers the chat service refuses because the chat
+  // no longer holds their card or its options are forgotten, and the chat
+  // shows the card as its record holds it. Any other failure leaves the
+  // answers shown and their card saying so, to save again, and is thrown.
+  private async answersSaved(task: Task, saving: Promise<void> | undefined) {
+    for (; saving; saving = this.answers.flush(task.id)) {
+      try {
+        await saving
+      } catch (cause) {
+        if (
+          !(cause instanceof HarnessError) ||
+          cause.detail.action !== ERROR_ACTIONS.reload
+        )
+          throw cause
+        this.answers.forgetFailed(task.id)
+      }
+    }
+  }
+
+  // Has a chat's answers saved without waiting for it.
+  private keepAnswers(task: Task, saving: Promise<void> | undefined) {
+    void this.answersSaved(task, saving).catch((cause) =>
+      logError('Unable to save answers to questions', cause),
+    )
   }
 
   // Whether the chat's reply is under way, which a message sent meanwhile
@@ -617,6 +771,19 @@ export class TaskController {
       )
     const autoIntelligence = this.autoLevel(input)
     const sent = input.attachments ?? []
+    // The model is offered the card it asks the user in where the chat
+    // service offers it and takes what the user writes in it: what a task
+    // needs is rarely among options a model can list.
+    const asksInCard =
+      this.session.widgets.includes(QUESTIONS_WIDGET) &&
+      this.session.features[WRITTEN_ANSWERS_FEATURE] === true
+    // The chat service sends the model the answers the chat's record holds
+    // with the turn's message, so the turn waits for those still being
+    // saved.
+    if (chat) await this.answersSaved(chat, this.answers.flush(chat.id))
+    const answered = pendingAnswers(chat?.thread?.messages ?? [])
+    if (sendsNothing(input) && !answered.length)
+      throw new Error(NOTHING_TO_SEND)
     const task: Task =
       chat ??
       ({
@@ -687,27 +854,27 @@ export class TaskController {
         additionalContext: [
           task.prompt?.instructions,
           PAGE_ACCESS_INSTRUCTIONS,
-          ASK_INSTRUCTIONS,
+          asksInCard ? ASK_IN_CARD_INSTRUCTIONS : ASK_INSTRUCTIONS,
           `For web searches, use browser_action with action "open", url "${SEARCH_DESTINATION}", and text containing the plain search terms. The extension opens the results in ${engine}, the user's chosen engine. Open ordinary links by URL.`,
         ]
           .filter(Boolean)
           .join('\n\n'),
       },
-      widgets: [],
+      widgets: asksInCard ? [QUESTIONS_WIDGET] : [],
       options: {
         model: input.model,
         reasoningEffort: input.effort,
         ...(autoIntelligence ? { autoIntelligence } : {}),
         webSearch: false,
-        genUI: false,
+        genUI: asksInCard,
         locale: navigator.language,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         ...(cacheSecret ? { cacheSecret } : {}),
       },
       browser: { executorId: crypto.randomUUID(), token: randomSecret() },
     }
-    // The message shows at once, until the run's first window of the chat
-    // replaces its messages.
+    // The message shows at once, with the answers it sends, until the run's
+    // first window of the chat replaces its messages.
     task.state = {
       ...task.state,
       messages: [
@@ -718,6 +885,7 @@ export class TaskController {
           content: input.content,
           createdAt: new Date().toISOString(),
           ...(sent.length ? { attachments: sent.map(withoutBytes) } : {}),
+          ...(answered.length ? { answers: answered } : {}),
         },
       ],
     }
@@ -1285,6 +1453,11 @@ function resumableAfter(
     ? undefined
     : Math.max(asked, RESUME_DELAY_MS)
 }
+
+// Whether a message holds neither text nor a file, and so sends only the
+// answers the user gave in the chat's questions cards.
+const sendsNothing = (input: Send) =>
+  !input.content && !input.attachments?.length
 
 // A message that waited for the reply, as it is sent.
 const sendOf = ({ id: _id, ...message }: QueuedMessage): Send => ({

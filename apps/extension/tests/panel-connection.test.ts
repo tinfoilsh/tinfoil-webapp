@@ -203,6 +203,8 @@ test('a task the hourly limit stopped counts down to the reset, and offers to go
           captures: [],
           queue: [],
           resumes: [],
+          answerable: [],
+          answerSaves: {},
           error,
           quota: 'hourly',
           resetsAt: new Date(Date.now() + 90 * 60_000).toISOString(),
@@ -259,6 +261,8 @@ test('the hourly limit gives way to the offer of API credits, and comes back onl
       captures: [],
       queue: [],
       resumes: [],
+      answerable: [],
+      answerSaves: {},
       error,
       quota: 'hourly',
       resetsAt: new Date(until).toISOString(),
@@ -348,6 +352,8 @@ test('a task the hourly limit stopped without saying when it resets can be resum
           captures: [],
           queue: [],
           resumes: [],
+          answerable: [],
+          answerSaves: {},
           error: 'You have reached your 3-hour usage limit.',
           quota: 'hourly',
         },
@@ -375,6 +381,8 @@ const freeLimited = (resetsAt?: string): View => ({
     captures: [],
     queue: [],
     resumes: [],
+    answerable: [],
+    answerSaves: {},
     error: 'The daily quota is exhausted',
     quota: 'free_daily',
     ...(resetsAt ? { resetsAt } : {}),
@@ -658,6 +666,8 @@ test('a connection the worker closed is made again, and what waited on the old o
       captures: [],
       queue: [],
       resumes: [],
+      answerable: [],
+      answerSaves: {},
     },
   }
   answer({ type: 'state', view })
@@ -787,4 +797,367 @@ test('a sign-in that could not be asked about is told apart from one that has en
     failed: true,
   })
   close()
+})
+
+// The questions a reply asks the user in a card: which delivery, of which
+// one option is the answer, and which extras, of which any number are.
+const CARD = JSON.stringify({
+  title: 'Shipping',
+  questions: [
+    {
+      id: 'speed',
+      prompt: 'Which delivery?',
+      selection: 'single',
+      freeText: true,
+      options: [
+        { id: 'standard', label: 'Standard' },
+        { id: 'express', label: 'Express' },
+      ],
+    },
+    {
+      id: 'extras',
+      prompt: 'Any extras?',
+      selection: 'multiple',
+      freeText: true,
+      options: [
+        { id: 'wrap', label: 'Gift wrap' },
+        { id: 'note', label: 'Gift note' },
+      ],
+    },
+  ],
+})
+// What the worker tells the panel of a chat whose reply asked the card: the
+// answers the card holds, and what the chat lets the user do with it.
+function askedView(
+  given: {
+    answers?: Record<string, string[]>
+    written?: Record<string, string>
+  } = {},
+  {
+    phase = 'completed',
+    answerable = ['ask'],
+    answerSaves = {},
+    writtenAnswers = true,
+    later = [],
+  }: {
+    phase?: NonNullable<View['task']>['phase']
+    answerable?: string[]
+    answerSaves?: NonNullable<View['task']>['answerSaves']
+    writtenAnswers?: boolean
+    later?: NonNullable<View['task']>['state']['messages']
+  } = {},
+): View {
+  return {
+    session: {
+      ...testSession,
+      features: { ...testSession.features, writtenAnswers },
+    },
+    verified: true,
+    tasks: [],
+    task: {
+      id: 'task',
+      title: 'Order',
+      state: {
+        ...initialChat(),
+        messages: [
+          {
+            id: 'question',
+            role: 'user',
+            content: 'Order the book',
+            createdAt: '2026-11-13T00:00:00Z',
+          },
+          {
+            id: 'reply',
+            role: 'assistant',
+            createdAt: '2026-11-13T00:00:01Z',
+            timeline: [
+              {
+                id: 'ask',
+                toolCallId: 'ask',
+                type: 'tool_call',
+                name: 'render_questions',
+                arguments: CARD,
+                complete: true,
+                ...given,
+              },
+            ],
+          },
+          ...later,
+        ],
+      },
+      phase,
+      model: 'gpt-oss-120b',
+      effort: 'low',
+      captures: [],
+      queue: [],
+      resumes: [],
+      answerable,
+      answerSaves,
+    },
+  }
+}
+// The panel, showing what the worker tells it, with what it asks of the
+// worker.
+async function panelShowing(view: View) {
+  vi.stubGlobal('browser', fakeBrowser)
+  vi.stubGlobal('chrome', {
+    runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+  })
+  const { ChatPanel } = await import('../src/panel/chat-panel')
+  render(
+    createElement(ChatPanel, {
+      owner: 'alice',
+      windowId: WINDOW,
+      getToken: async () => 'token',
+      isDarkMode: false,
+    }),
+  )
+  const show = (next: View) => act(() => answer({ type: 'state', view: next }))
+  show(view)
+  const commands = () =>
+    sent.flatMap((entry) => {
+      const message = toWorkerSchema.parse(entry)
+      return message.type === 'command' ? [message.command] : []
+    })
+  const question = (name: RegExp) => within(screen.getByRole('group', { name }))
+  return {
+    show,
+    commands,
+    speed: () => question(/Which delivery/),
+    extras: () => question(/Any extras/),
+    submit: () => screen.getByRole('button', { name: 'Submit answers' }),
+  }
+}
+const answerOf = (changes: object) => ({
+  kind: 'answer',
+  messageId: 'reply',
+  toolCallId: 'ask',
+  ...changes,
+})
+
+test('the card shows the answers and the save the chat holds, and has the worker keep what the user picks and writes', async () => {
+  const { show, commands, speed, extras, submit } = await panelShowing(
+    askedView({ answers: { extras: ['wrap'] } }),
+  )
+  expect(screen.getByText('Shipping')).toBeVisible()
+  expect(screen.getByText('1 of 2 answered')).toBeVisible()
+  expect(speed().getByRole('radio', { name: 'Standard' })).not.toBeChecked()
+  expect(speed().getByRole('radio', { name: 'Express' })).not.toBeChecked()
+  expect(extras().getByRole('checkbox', { name: 'Gift wrap' })).toBeChecked()
+  expect(
+    extras().getByRole('checkbox', { name: 'Gift note' }),
+  ).not.toBeChecked()
+  expect(
+    screen.getByText('Saved. Your answers are sent with your next message.'),
+  ).toBeVisible()
+  expect(submit()).toBeEnabled()
+
+  fireEvent.click(speed().getByRole('radio', { name: 'Express' }))
+  fireEvent.click(extras().getByRole('checkbox', { name: 'Gift note' }))
+  expect(commands()).toEqual([
+    answerOf({ answers: { speed: ['express'] } }),
+    answerOf({ answers: { extras: ['wrap', 'note'] } }),
+  ])
+  // The answers show at once, before the worker says it holds them.
+  expect(speed().getByRole('radio', { name: 'Express' })).toBeChecked()
+  expect(extras().getByRole('checkbox', { name: 'Gift note' })).toBeChecked()
+  expect(screen.getByText('2 of 2 answered')).toBeVisible()
+  // The worker shows the answers while it saves them.
+  show(
+    askedView(
+      { answers: { speed: ['express'], extras: ['wrap', 'note'] } },
+      { answerSaves: { ask: 'saving' } },
+    ),
+  )
+  expect(speed().getByRole('radio', { name: 'Express' })).toBeChecked()
+  expect(screen.getByText('2 of 2 answered')).toBeVisible()
+  expect(screen.getByText('Saving…')).toBeVisible()
+
+  // Writing an answer to a question of one choice takes its option back,
+  // and the answer is saved as the field is left.
+  const own = speed().getByRole('textbox', { name: 'Your own answer' })
+  fireEvent.change(own, { target: { value: ' Overnight ' } })
+  expect(speed().getByRole('radio', { name: 'Express' })).not.toBeChecked()
+  expect(commands()).toHaveLength(2)
+  fireEvent.blur(own)
+  expect(commands().at(-1)).toEqual(
+    answerOf({ answers: { speed: null }, written: { speed: 'Overnight' } }),
+  )
+  show(
+    askedView(
+      {
+        answers: { extras: ['wrap', 'note'] },
+        written: { speed: 'Overnight' },
+      },
+      { answerSaves: { ask: 'failed' } },
+    ),
+  )
+  expect(speed().getByRole('textbox')).toHaveValue('Overnight')
+  expect(screen.getByText(/could not be saved/)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(commands().at(-1)).toEqual({ kind: 'retryAnswers' })
+
+  // Picking an option in its place clears what was written.
+  fireEvent.click(speed().getByRole('radio', { name: 'Standard' }))
+  expect(commands().at(-1)).toEqual(
+    answerOf({ answers: { speed: ['standard'] }, written: { speed: null } }),
+  )
+  // A checklist keeps its options beside what is written, which Enter
+  // saves without sending the answers.
+  const more = extras().getByRole('textbox', { name: 'Your own answer' })
+  fireEvent.change(more, { target: { value: 'A ribbon' } })
+  fireEvent.keyDown(more, { key: 'Enter' })
+  expect(commands().at(-1)).toEqual(
+    answerOf({ written: { extras: 'A ribbon' } }),
+  )
+  expect(commands().some(({ kind }) => kind === 'send')).toBe(false)
+  expect(more).toHaveValue('A ribbon')
+  expect(speed().getByRole('radio', { name: 'Standard' })).toBeChecked()
+
+  // What the worker then says the chat holds takes the place of what the
+  // panel showed meanwhile.
+  show(
+    askedView({
+      answers: { extras: ['wrap', 'note'] },
+      written: { speed: 'Overnight' },
+    }),
+  )
+  expect(speed().getByRole('radio', { name: 'Standard' })).not.toBeChecked()
+  expect(speed().getByRole('textbox')).toHaveValue('Overnight')
+  expect(extras().getByRole('textbox')).toHaveValue('')
+})
+
+test("the card's button saves what its fields hold and sends the answers alone, until they are sent", async () => {
+  const given = { answers: { extras: ['wrap'] } }
+  const { show, commands, speed, extras, submit } = await panelShowing(
+    askedView(given),
+  )
+  const draft = screen.getByRole('textbox', { name: 'Message' })
+  fireEvent.change(draft, { target: { value: 'Also add a bookmark' } })
+  fireEvent.change(speed().getByRole('textbox'), {
+    target: { value: 'Overnight' },
+  })
+  fireEvent.change(extras().getByRole('textbox'), {
+    target: { value: 'A ribbon' },
+  })
+  fireEvent.click(submit())
+  expect(commands()).toEqual([
+    answerOf({ written: { speed: 'Overnight' } }),
+    answerOf({ written: { extras: 'A ribbon' } }),
+    {
+      kind: 'send',
+      content: '',
+      model: 'auto',
+      autoIntelligence: testSession.auto.default,
+      effort: 'medium',
+    },
+  ])
+  // Each field goes on showing what it held.
+  expect(speed().getByText('Overnight')).toBeVisible()
+  expect(extras().getByText('A ribbon')).toBeVisible()
+  // What was drafted in the composer waits for its own message.
+  const sending = sent.findLast((entry) => entry.type === 'command')!
+  await act(async () => answer({ type: 'result', id: sending.id! }))
+  expect(draft).toHaveValue('Also add a bookmark')
+
+  // The message that sent the answers holds them as they are.
+  const answered = { ...given, written: { speed: 'Overnight' } }
+  show(
+    askedView(answered, {
+      later: [
+        {
+          id: 'answers',
+          role: 'user',
+          content: '',
+          createdAt: '2026-11-13T00:01:00Z',
+          answers: [
+            {
+              toolCallId: 'ask',
+              title: 'Shipping',
+              questions: [
+                {
+                  id: 'speed',
+                  prompt: 'Which delivery?',
+                  answered: true,
+                  selected: [],
+                  written: 'Overnight',
+                },
+                {
+                  id: 'extras',
+                  prompt: 'Any extras?',
+                  answered: true,
+                  selected: [{ id: 'wrap', label: 'Gift wrap' }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    }),
+  )
+  expect(screen.getByText('Your answers were sent.')).toBeVisible()
+  expect(submit()).toBeDisabled()
+  expect(screen.getByText('Answered 2 of 2 questions')).toBeVisible()
+  // An answer changed since is there to send again.
+  show(
+    askedView(
+      { ...answered, answers: { extras: ['wrap', 'note'] } },
+      { later: [] },
+    ),
+  )
+  expect(submit()).toBeEnabled()
+})
+
+test('the card takes no answers while the task runs, and no written answer where the chat service takes none', async () => {
+  const given = {
+    answers: { extras: ['wrap'] },
+    written: { speed: 'Overnight' },
+  }
+  const { show, commands, speed, extras, submit } = await panelShowing(
+    askedView(given, {
+      phase: 'running',
+      answerable: [],
+      later: [
+        {
+          id: 'next',
+          role: 'user',
+          content: 'Go on',
+          createdAt: '2026-11-13T00:01:00Z',
+        },
+      ],
+    }),
+  )
+  const note = () => extras().getByRole('checkbox', { name: 'Gift note' })
+  expect(note()).toBeDisabled()
+  expect(submit()).toBeDisabled()
+  expect(screen.queryByRole('textbox', { name: 'Your own answer' })).toBeNull()
+  // What the user wrote still shows.
+  expect(speed().getByText('Overnight')).toBeVisible()
+  fireEvent.click(note())
+  fireEvent.click(submit())
+  expect(commands()).toEqual([])
+
+  // The chat rests, with a chat service that takes no written answers.
+  show(askedView(given, { writtenAnswers: false }))
+  expect(note()).toBeEnabled()
+  expect(screen.queryByRole('textbox', { name: 'Your own answer' })).toBeNull()
+  expect(speed().getByText('Overnight')).toBeVisible()
+  fireEvent.click(note())
+  expect(commands()).toEqual([
+    answerOf({ answers: { extras: ['wrap', 'note'] } }),
+  ])
+  expect(note()).toBeChecked()
+  // An answer the worker refuses is taken back, and the panel says why.
+  const refused = sent.findLast((entry) => entry.type === 'command')!
+  await act(async () =>
+    answer({
+      type: 'result',
+      id: refused.id!,
+      error: 'That question cannot be answered right now.',
+    }),
+  )
+  expect(note()).not.toBeChecked()
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'That question cannot be answered right now.',
+  )
 })

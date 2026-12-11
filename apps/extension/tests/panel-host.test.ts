@@ -649,3 +649,188 @@ test('each chat a stopped worker cut off is taken up again for the panels that s
     (await beside.until((view) => view.task?.phase === 'completed')).task?.id,
   ).toBe('first')
 })
+
+// The questions a reply asks the user in a card.
+const CARD = JSON.stringify({
+  questions: [
+    {
+      id: 'speed',
+      prompt: 'Which delivery?',
+      selection: 'single',
+      freeText: true,
+      options: [
+        { id: 'standard', label: 'Standard' },
+        { id: 'express', label: 'Express' },
+      ],
+    },
+  ],
+})
+// A panel the user opened, whose chat is at rest after a reply that asked
+// the card. The chat service answers a save of answers once the test says
+// what the chat's record then holds answered.
+async function asked() {
+  const { host, opened } = setup()
+  const first = connect(host)
+  first.say({ type: 'hello', owner: 'alice', windowId: WINDOW })
+  await first.until((view) => !!view.session)
+  const { service } = opened[0]
+  const record = (chat: string, answers?: Record<string, string[]>) => ({
+    ...storedThread(chat, {
+      model: MODEL,
+      messages: [
+        {
+          id: 'reply',
+          role: 'assistant',
+          content: '',
+          createdAt: '2026-11-12T00:00:01Z',
+          timeline: [
+            {
+              id: 'ask',
+              toolCallId: 'ask',
+              type: 'tool_call',
+              name: 'render_questions',
+              arguments: CARD,
+              complete: true,
+              ...(answers ? { answers } : {}),
+            },
+          ],
+        },
+      ],
+    }),
+    recordVersion: 2,
+  })
+  service.events.mockImplementation(async function* (
+    _path: string,
+    turn: Turn,
+  ): AsyncGenerator<Frame> {
+    const events: Frame['event'][] = [
+      {
+        type: 'RUN_STARTED',
+        threadId: turn.threadId,
+        runId: 'run',
+        instance: 'instance',
+      },
+      {
+        type: 'TOOL_CALL_START',
+        toolCallId: 'ask',
+        toolCallName: 'render_questions',
+        parentMessageId: 'reply',
+      },
+      { type: 'TOOL_CALL_ARGS', toolCallId: 'ask', delta: CARD },
+      { type: 'TOOL_CALL_END', toolCallId: 'ask' },
+      {
+        type: 'RUN_FINISHED',
+        threadId: turn.threadId,
+        runId: 'run',
+        metadata: { thread: record(turn.threadId) },
+      },
+    ]
+    for (const [id, event] of events.entries()) yield { id, event }
+  })
+  const saves: unknown[] = []
+  const saved = Promise.withResolvers<Record<string, string[]>>()
+  const answer = service.post.getMockImplementation()!
+  service.post.mockImplementation(
+    async (path: string, input: { threadId: string }, ...rest: unknown[]) => {
+      if (path !== '/v1/threads/messages/answer')
+        return answer(path, input, ...rest)
+      saves.push(input)
+      return { thread: record(input.threadId, await saved.promise) }
+    },
+  )
+  first.say({ type: 'command', id: 'send', command: send })
+  const view = await first.until((view) => view.task?.answerable.length === 1)
+  return { host, first, chat: view.task!.id, saves, saved }
+}
+// What a panel shows the card holds, and of its save.
+const shownCard = (panel: ReturnType<typeof connect>) => {
+  const task = panel.view()?.task
+  const block = task?.state.messages
+    .find(({ id }) => id === 'reply')
+    ?.timeline?.find(({ id }) => id === 'ask')
+  return { answers: block?.answers, save: task?.answerSaves.ask }
+}
+
+test('an answer given in one panel of a chat shows in every panel of it, as it is saved and once it is', async () => {
+  const { host, first, chat, saves, saved } = await asked()
+  const second = openedOn(host, chat)
+  await second.until((view) => view.task?.answerable.length === 1)
+
+  second.say({
+    type: 'command',
+    id: 'answer',
+    command: {
+      kind: 'answer',
+      messageId: 'reply',
+      toolCallId: 'ask',
+      answers: { speed: ['express'] },
+    },
+  })
+  expect(await answered(second, 'answer')).toEqual({
+    type: 'result',
+    id: 'answer',
+  })
+  await first.until((view) => view.task?.answerSaves.ask === 'saving')
+  expect(shownCard(first)).toEqual({
+    answers: { speed: ['express'] },
+    save: 'saving',
+  })
+  expect(second.view()).toEqual(first.view())
+
+  saved.resolve({ speed: ['express'] })
+  await first.until((view) => !view.task?.answerSaves.ask)
+  expect(shownCard(first)).toEqual({
+    answers: { speed: ['express'] },
+    save: undefined,
+  })
+  await vi.waitFor(() => expect(second.view()).toEqual(first.view()))
+  expect(saves).toHaveLength(1)
+})
+
+test.each([
+  ['a written answer that says nothing', { written: { speed: '  ' } }],
+  [
+    'a written answer longer than the chat service takes',
+    { written: { speed: 'a'.repeat(2001) } },
+  ],
+  [
+    'more options than a question offers',
+    { answers: { speed: Array.from({ length: 21 }, (_, at) => `o${at}`) } },
+  ],
+  ['a change that names no question', { answers: {} }],
+])('a panel is refused %s', async (_what, changes) => {
+  const { first, saves } = await asked()
+  first.say({
+    type: 'command',
+    id: 'answer',
+    command: {
+      kind: 'answer',
+      messageId: 'reply',
+      toolCallId: 'ask',
+      ...changes,
+    },
+  })
+  expect(await answered(first, 'answer')).toEqual({
+    type: 'result',
+    id: 'answer',
+    error: 'That request could not be understood.',
+  })
+  // As many options as a question may offer are saved.
+  const most = Array.from({ length: 20 }, (_, at) => `o${at}`)
+  first.say({
+    type: 'command',
+    id: 'allowed',
+    command: {
+      kind: 'answer',
+      messageId: 'reply',
+      toolCallId: 'ask',
+      answers: { speed: most },
+    },
+  })
+  expect(await answered(first, 'allowed')).toEqual({
+    type: 'result',
+    id: 'allowed',
+  })
+  await vi.waitFor(() => expect(saves).toHaveLength(1))
+  expect(saves[0]).toMatchObject({ answers: { speed: most } })
+})

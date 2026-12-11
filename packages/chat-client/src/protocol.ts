@@ -72,6 +72,9 @@ export type HarnessRoute = (typeof ROUTES)[keyof typeof ROUTES]
 
 // Every widget the harness declares is named with this prefix.
 export const WIDGET_PREFIX = 'render_'
+// The widget whose questions the user answers in place, and whose answers
+// the harness sends the model with the user's next message.
+export const QUESTIONS_WIDGET = 'render_questions'
 
 // The role of a compaction marker: a summary of the messages before it,
 // which the model reads in their place.

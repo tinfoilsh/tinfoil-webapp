@@ -4,6 +4,8 @@ import {
   MessageMetadata,
   USER_MESSAGE_BUBBLE_CLASS_NAME,
 } from '@tinfoil/chat-ui/message'
+import type { QuestionsArgs } from '@tinfoil/chat-ui/questions-card'
+import { SentAnswers } from '@tinfoil/chat-ui/sent-answers'
 import {
   StreamingMarkdown,
   type MarkdownComponents,
@@ -21,6 +23,8 @@ import {
 } from './browser-steps'
 import { webURL } from './browser/schema'
 import { JPEG_SOURCE_PREFIX } from './captures'
+import { isQuestionsCall, questionsOf } from './questions'
+import { Questions, QuestionsUnshown } from './questions-view'
 
 const REMARK_PLUGINS = [remarkGfm]
 const REHYPE_PLUGINS: [] = []
@@ -56,6 +60,8 @@ const MARKDOWN_COMPONENTS: MarkdownComponents = {
 type Segment =
   | { kind: 'work'; key: string; blocks: WorkBlock[] }
   | { kind: 'content'; block: TimelineBlock }
+  | { kind: 'questions'; block: TimelineBlock; asked: QuestionsArgs }
+  | { kind: 'unshown'; block: TimelineBlock }
 
 const isWork = (block: TimelineBlock) =>
   block.type === 'thinking' ||
@@ -66,11 +72,12 @@ const isWork = (block: TimelineBlock) =>
 const isInvisible = (block: TimelineBlock, running: boolean) =>
   block.type === 'tool_call' ? false : !block.content?.trim() && !running
 
-// A reply's timeline as it shows: its text, and each run of thinking and
-// browser steps between that text.
+// A reply's timeline as it shows: its text, the questions it asks the user,
+// and each run of thinking and browser steps between them.
 function segments(timeline: TimelineBlock[], streaming: boolean): Segment[] {
   const shown: Segment[] = []
   const connecting = connectingStep(timeline)
+  const asks = timeline.some(questionsOf)
   timeline.forEach((block, index) => {
     const last = streaming && index === timeline.length - 1
     // A reply thinks only in its last block, and a browser step runs until
@@ -82,6 +89,15 @@ function segments(timeline: TimelineBlock[], streaming: boolean): Segment[] {
     if (isInvisible(block, running)) return
     if (block.type === 'content') {
       shown.push({ kind: 'content', block })
+      return
+    }
+    if (isQuestionsCall(block)) {
+      const asked = questionsOf(block)
+      if (asked) shown.push({ kind: 'questions', block, asked })
+      // A call that asks nothing shows nothing while the reply may still
+      // complete it, or ask again as the chat service tells a model whose
+      // call it refused. A reply that ended without asking says so.
+      else if (!streaming && !asks) shown.push({ kind: 'unshown', block })
       return
     }
     // A block of a type or a tool this client does not know has no view.
@@ -157,6 +173,11 @@ export function MessageView({
             )}
           </div>
         )}
+        {!!message.answers?.length && (
+          <div className="flex w-full justify-end px-4 pt-2">
+            <SentAnswers answers={message.answers} />
+          </div>
+        )}
         {message.content && (
           <div className="flex w-full justify-end px-4 pt-2">
             <div className="flex max-w-[95%] flex-col">
@@ -195,6 +216,18 @@ export function MessageView({
               streaming={streaming && index === shown.length - 1}
             />
           )
+        if (segment.kind === 'questions')
+          return (
+            <Questions
+              key={segment.block.id}
+              block={segment.block}
+              asked={segment.asked}
+              messageId={message.id}
+              streaming={streaming}
+            />
+          )
+        if (segment.kind === 'unshown')
+          return <QuestionsUnshown key={segment.block.id} />
         const isActive = streaming && index === shown.length - 1
         const [only] = segment.blocks
         return (
