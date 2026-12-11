@@ -40,6 +40,23 @@ test.afterAll(async () => {
 const fill = (locator: Locator) =>
   locator.evaluate((element) => getComputedStyle(element).backgroundColor)
 
+test('the search engine defaults to DuckDuckGo and persists a new choice', async () => {
+  const settings = await context.newPage()
+  try {
+    await settings.goto(
+      `chrome-extension://${extensionId}/options.html#personalization`,
+    )
+    const engine = settings.getByRole('combobox', { name: 'Search engine' })
+    await expect(engine).toBeEnabled()
+    await expect(engine).toHaveValue('DuckDuckGo')
+    await engine.selectOption('Brave')
+    await settings.reload()
+    await expect(engine).toHaveValue('Brave')
+  } finally {
+    await settings.close()
+  }
+})
+
 test('an accent chosen in settings colors the settings page in both color schemes and opens the side panel in it', async () => {
   const settings = await context.newPage()
   await settings.goto(

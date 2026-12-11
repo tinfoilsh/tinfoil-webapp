@@ -60,6 +60,7 @@ import {
   chosenAutoLevel,
   chosenEffort,
   chosenModel,
+  usePromptLibrary,
   useSetting,
 } from '../settings'
 import { TaskStore } from '../storage'
@@ -351,6 +352,12 @@ export function ChatPanel({
   const [effort, setEffort] = useSetting(chosenEffort)
   const [autoLevel, setAutoLevel] = useSetting(chosenAutoLevel)
   const [lastOffered] = useSetting(catalog)
+  const library = usePromptLibrary(owner)
+  const [promptChoice, setPromptChoice] = useState<string | null>()
+  const promptId =
+    promptChoice && !library?.prompts.some(({ id }) => id === promptChoice)
+      ? undefined
+      : promptChoice
   const [chatsOpen, setChatsOpen] = useState(false)
   const [verificationOpen, setVerificationOpen] = useState(false)
   // The user is asked to accept the offer of API credits until this reset,
@@ -570,6 +577,7 @@ export function ChatPanel({
       await connection.command({
         kind: 'send',
         content,
+        ...(!task && promptId !== undefined ? { promptId } : {}),
         ...(attached.length
           ? {
               attachments: attached.flatMap(
@@ -581,6 +589,7 @@ export function ChatPanel({
         ...turn,
       })
       setInput('')
+      setPromptChoice(undefined)
       drafted.take(attached)
       following.current = true
     } catch (cause) {
@@ -616,7 +625,10 @@ export function ChatPanel({
             className={HEADER_BUTTON_CLASS_NAME}
             aria-label="New chat"
             title="New chat"
-            onClick={() => void command({ kind: 'new' })}
+            onClick={() => {
+              setPromptChoice(undefined)
+              void command({ kind: 'new' })
+            }}
           >
             <TfPlusAnimated className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -678,6 +690,28 @@ export function ChatPanel({
               tabs.
             </p>
             <div className="mt-8 flex w-full max-w-sm flex-col gap-2">
+              {!task && !!library?.prompts.length && (
+                <label className="mb-2 flex items-center justify-between gap-2 text-sm text-content-secondary">
+                  Saved prompt
+                  <select
+                    className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-surface-raised p-2"
+                    value={
+                      (promptId === undefined ? library.defaultId : promptId) ??
+                      ''
+                    }
+                    onChange={(event) =>
+                      setPromptChoice(event.target.value || null)
+                    }
+                  >
+                    <option value="">No prompt</option>
+                    {library.prompts.map(({ id, name }) => (
+                      <option key={id} value={id}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {SUGGESTIONS.map((text) => (
                 <button
                   type="button"
@@ -855,6 +889,11 @@ export function ChatPanel({
             onSend={(id) => void command({ kind: 'sendQueued', id })}
             onRemove={(id) => void command({ kind: 'removeQueued', id })}
           />
+          {task?.promptName && (
+            <p className="truncate px-3 text-xs text-content-muted">
+              Prompt: {task.promptName}
+            </p>
+          )}
           <div className="mb-2 flex items-center justify-between gap-2 px-3">
             <PrivacyStatus
               view={view}

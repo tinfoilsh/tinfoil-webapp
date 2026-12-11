@@ -20,7 +20,8 @@ import {
   topmostModal,
 } from './element'
 import { BrowserError, FRAME_UNAVAILABLE, outcomeUnknown } from './errors'
-import { actionSchema, webURL } from './schema'
+import { actionSchema, controllableTabURL, webURL } from './schema'
+import { DEFAULT_SEARCH_ENGINE, openURL } from './search'
 import {
   type AXInput,
   BYTES_PER_TOKEN,
@@ -268,12 +269,14 @@ type Page = {
     parameters: Protocol.Page.CaptureScreenshotRequest
   }
 }
-export type TabInfo = {
-  id: number
-  title: string
-  url: string
-  active: boolean
-}
+type TabInfo =
+  | {
+      id: number
+      title: string
+      url: string
+      active: boolean
+    }
+  | { active: true; unavailable: string }
 
 export class BrowserDriver {
   private readonly pages = new Map<number, Page>()
@@ -399,6 +402,7 @@ export class BrowserDriver {
     private readonly stopped: AbortSignal,
     private readonly interrupted: (cause: BrowserError) => void,
     private readonly actionTimeoutMs = ACTION_TIMEOUT_MS,
+    private readonly searchEngine = DEFAULT_SEARCH_ENGINE,
   ) {
     this.signal = stopped
     chrome.debugger.onEvent.addListener(this.onEvent)
@@ -615,7 +619,15 @@ export class BrowserDriver {
       await this.leave(oldest, left)
     }
     this.check()
-    await chrome.debugger.attach({ tabId }, PROTOCOL_VERSION)
+    try {
+      await chrome.debugger.attach({ tabId }, PROTOCOL_VERSION)
+    } catch (cause) {
+      throw new BrowserError(
+        'ATTACH_FAILED',
+        'Chrome did not let Tinfoil connect to this tab. If DevTools is open on it, close DevTools, then try again in this chat.',
+        { cause },
+      )
+    }
     const root: Target = { session: { tabId } }
     const page: Page = {
       targets: new Map([['', root]]),
@@ -857,7 +869,7 @@ export class BrowserDriver {
         'This tab is no longer available. List the tabs again.',
       )
     }
-    webURL(tab.pendingUrl || tab.url || '')
+    controllableTabURL(tab)
     let page: Page
     try {
       await this.attach(id)
@@ -1008,8 +1020,10 @@ export class BrowserDriver {
       if (tab.id === undefined) continue
       let url: string
       try {
-        url = webURL(tab.pendingUrl || tab.url || '')
-      } catch {
+        url = controllableTabURL(tab)
+      } catch (cause) {
+        if (tab.id === focused[0]?.id && cause instanceof BrowserError)
+          tabs.push({ active: true, unavailable: cause.message })
         continue
       }
       tabs.push({
@@ -1028,7 +1042,7 @@ export class BrowserDriver {
 
   private async preview(action: BrowserAction): Promise<string> {
     if (action.action === 'open')
-      return `Open a new tab: ${webURL(action.url || '')}`
+      return `Open a new tab: ${openURL(action, this.searchEngine)}`
     const [id, page] = await this.page(action.tabId)
     const tab = await chrome.tabs.get(id)
     const target = action.ref ? page.refs.get(action.ref) : undefined
@@ -1933,7 +1947,7 @@ export class BrowserDriver {
     if (action.action === 'tabs')
       return { text: JSON.stringify(await this.tabs()) }
     if (action.action === 'open') {
-      const url = webURL(action.url || '')
+      const url = openURL(action, this.searchEngine)
       // The tab opens beside the one the task works in, in front only where
       // that one was.
       const { active, beside } = await this.lastShown()
