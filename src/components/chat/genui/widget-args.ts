@@ -491,6 +491,10 @@ export interface RenderQuestionsArgs {
       id: string
       label: string
     }[]
+    /**
+     * `true` to also give the user a field to write an answer of their own, in place of an option of a `single` question or beside the options of a `multiple` one. Set it when the options may not cover what the user would answer, as when you ask what they want or need; leave it out of a quiz
+     */
+    freeText?: boolean
   }[]
 }
 
