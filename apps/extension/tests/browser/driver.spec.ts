@@ -813,9 +813,12 @@ test('all web tabs are available as they open, and working in one leaves the foc
       ]),
     )
     expect(listed.some((tab) => tab.id === restricted.id)).toBe(false)
-    await expect(
-      execute({ action: 'read', tabId: restricted.id }),
-    ).rejects.toThrow('HTTP or HTTPS')
+    expect(
+      await worker.evaluate(
+        (tabId) => browserTest.attempt({ action: 'read', tabId }),
+        restricted.id!,
+      ),
+    ).toEqual({ ok: false, code: 'PAGE_UNAVAILABLE' })
     const read = await execute({ action: 'read', tabId: otherId })
     expect(read.text).toContain(`| ${otherURL} |`)
     expect(await focusedWindow()).toBe(focused)
