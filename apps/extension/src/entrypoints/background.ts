@@ -1,6 +1,7 @@
 import { HarnessClient } from '@tinfoil/chat-client/client'
 import { logError } from '@tinfoil/chat-client/logging'
 import { defineBackground } from 'wxt/utils/define-background'
+import { releaseLeftTabs } from '../browser/driver'
 import { releaseLeftGroups } from '../browser/task-groups'
 import {
   CONTROLPLANE_URL,
@@ -98,6 +99,10 @@ export default defineBackground(() => {
   // the worker before it.
   void releaseLeftGroups().catch((cause) =>
     logError('Unable to return the tabs a task left grouped', cause),
+  )
+  // So were the tabs still under its control.
+  void releaseLeftTabs().catch((cause) =>
+    logError('Unable to give back the tabs a task left under control', cause),
   )
   chrome.commands.onCommand.addListener((command) => {
     if (command === 'stop-task') panels.stop()

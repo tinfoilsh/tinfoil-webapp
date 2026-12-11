@@ -49,6 +49,22 @@ export async function attempt(action: BrowserAction) {
     return { ok: false as const, code: cause.code }
   }
 }
+// What becomes of an action of another task's, at work beside the one under
+// test.
+export async function elsewhere(action: BrowserAction) {
+  const abort = new AbortController()
+  const driver = new BrowserDriver(abort.signal, () => {})
+  try {
+    await driver.execute(action)
+    return { ok: true as const }
+  } catch (cause) {
+    if (!(cause instanceof BrowserError)) throw cause
+    return { ok: false as const, code: cause.code }
+  } finally {
+    abort.abort()
+    await driver.dispose()
+  }
+}
 // The code of what interrupted the task, if anything did.
 export function interruption() {
   return task?.interruption

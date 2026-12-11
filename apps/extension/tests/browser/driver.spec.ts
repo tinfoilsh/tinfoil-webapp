@@ -9,7 +9,7 @@ import {
 } from '@playwright/test'
 import type { BrowserAction, BrowserResult } from '@tinfoil/chat-client/types'
 import { build } from 'esbuild'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -385,6 +385,92 @@ async function reloadExtension() {
   await worker.evaluate(driverScript)
 }
 
+// Stops the extension's worker where it is, as the browser may with a task
+// under way, and starts it again. Unlike an extension loaded again, the
+// extension keeps what the browser held for it.
+async function restartWorker() {
+  const page = await context.newPage()
+  try {
+    await page.goto(`chrome-extension://${extensionId}/options.html`)
+    const session = await context.newCDPSession(page)
+    const statuses = new Map<string, string>()
+    session.on('ServiceWorker.workerVersionUpdated', ({ versions }) => {
+      // A version an extension loaded again has replaced runs no more.
+      for (const version of versions)
+        if (version.status === 'redundant') statuses.delete(version.versionId)
+        else statuses.set(version.versionId, version.runningStatus)
+    })
+    const all = (status: string) => () =>
+      statuses.size > 0 &&
+      [...statuses.values()].every((running) => running === status)
+    await session.send('ServiceWorker.enable')
+    await expect.poll(all('running')).toBe(true)
+    for (const versionId of statuses.keys())
+      await session.send('ServiceWorker.stopWorker', { versionId })
+    await expect.poll(all('stopped')).toBe(true)
+    // A connection from one of the extension's pages starts its worker.
+    await page.evaluate(() => {
+      chrome.runtime.connect()
+    })
+    await expect.poll(all('running')).toBe(true)
+  } finally {
+    await page.close()
+  }
+  await expect
+    .poll(async () => {
+      for (const started of context.serviceWorkers()) {
+        if (new URL(started.url()).host !== extensionId) continue
+        if (!(await started.evaluate(() => true).catch(() => false))) continue
+        worker = started
+        return true
+      }
+      return false
+    })
+    .toBe(true)
+  await worker.evaluate(driverScript)
+}
+
+// Whether the extension has a tab under its control.
+const controls = (id: number) =>
+  worker.evaluate(
+    (id) =>
+      chrome.debugger.sendCommand({ tabId: id }, 'Page.getFrameTree').then(
+        () => true,
+        () => false,
+      ),
+    id,
+  )
+
+// Installs an extension of someone else's, a page of which a web page can
+// frame, as a password manager's menu is framed in the page it fills.
+async function installMenuExtension() {
+  const directory = await mkdtemp(path.join(tmpdir(), 'tinfoil-menu-'))
+  await writeFile(
+    path.join(directory, 'manifest.json'),
+    JSON.stringify({
+      manifest_version: 3,
+      name: 'Menu',
+      version: '1',
+      web_accessible_resources: [
+        { resources: ['menu.html'], matches: ['<all_urls>'] },
+      ],
+    }),
+  )
+  await writeFile(path.join(directory, 'menu.html'), '<button>Fill</button>')
+  const browser = await context.browser()!.newBrowserCDPSession()
+  try {
+    const { id } = await browser.send('Extensions.loadUnpacked', {
+      path: directory,
+    })
+    return {
+      menu: `chrome-extension://${id}/menu.html`,
+      remove: () => rm(directory, { recursive: true, force: true }),
+    }
+  } finally {
+    await browser.detach()
+  }
+}
+
 // The middle of an element of the page.
 async function middleOf(page: Page, selector: string) {
   const box = (await page.locator(selector).boundingBox())!
@@ -651,6 +737,69 @@ test('a task goes on in a tab Chrome lets go of while it stays open, and stops o
 
   await page.close()
   await expect.poll(interruption).toBe('CONTROL_LOST')
+})
+
+test('a task is told in Chrome’s words why a tab is refused it, and goes on in the tab once it is not', async () => {
+  const { menu, remove } = await installMenuExtension()
+  try {
+    const { page, tabId } = await startFixture('/?framed-menu')
+    await execute({ action: 'read', tabId })
+    // Chrome passes no command on to a tab while another extension's page is
+    // framed in it, and connects to it no more.
+    await page.evaluate((menu) => {
+      const frame = document.createElement('iframe')
+      frame.src = menu
+      document.body.append(frame)
+    }, menu)
+    await expect.poll(() => controls(tabId)).toBe(false)
+    await expect(execute({ action: 'read', tabId })).rejects.toThrow(
+      'Cannot access a chrome-extension:// URL of different extension',
+    )
+    expect(
+      await worker.evaluate(
+        (tabId) => browserTest.attempt({ action: 'read', tabId }),
+        tabId,
+      ),
+    ).toEqual({ ok: false, code: 'ATTACH_FAILED' })
+    expect(await interruption()).toBeUndefined()
+
+    await page.evaluate(() =>
+      document.querySelector('iframe[src^="chrome-extension:"]')!.remove(),
+    )
+    const read = await execute({ action: 'read', tabId })
+    await execute({ action: 'click', tabId, ref: ref(read.text, 'Save') })
+    await expect(page.locator('output').first()).toHaveText('Saved Before')
+  } finally {
+    await remove()
+  }
+})
+
+test('a tab left under control by a task whose worker stopped is taken by the task that works in it next', async () => {
+  const { tabId } = await startFixture('/?left-controlled')
+  // What a worker that stops with a task under way leaves of the task: its
+  // session on the tab, which nothing ends.
+  await worker.evaluate(
+    (tabId) => chrome.debugger.attach({ tabId }, '1.3'),
+    tabId,
+  )
+  expect((await execute({ action: 'read', tabId })).text).toContain('Save')
+})
+
+test('a tab a task works in is refused to another task, and stays the first one’s', async () => {
+  const { page, tabId } = await startFixture('/?one-task')
+  const read = await execute({ action: 'read', tabId })
+  const elsewhere = () =>
+    worker.evaluate(
+      (tabId) => browserTest.elsewhere({ action: 'read', tabId }),
+      tabId,
+    )
+  expect(await elsewhere()).toEqual({ ok: false, code: 'TAB_IN_USE' })
+  await execute({ action: 'click', tabId, ref: ref(read.text, 'Save') })
+  await expect(page.locator('output').first()).toHaveText('Saved Before')
+
+  // The tab is another task's to take once the first has ended.
+  await worker.evaluate(() => browserTest.stop())
+  expect(await elsewhere()).toEqual({ ok: true })
 })
 
 test('a tab the task opens closes as its address starts a download, and the task goes on', async () => {
@@ -1060,6 +1209,16 @@ test('tabs a worker left grouped as it stopped are returned by the one that star
   } finally {
     await own.close()
   }
+})
+
+test('tabs a worker left under control as it stopped are given back by the one that starts after it', async () => {
+  const { page, tabId } = await startFixture('/?left-under-control')
+  await execute({ action: 'read', tabId })
+  expect(await page.locator('tinfoil-cursor').count()).toBe(1)
+  await restartWorker()
+
+  await expect.poll(() => controls(tabId)).toBe(false)
+  expect(await page.locator('tinfoil-cursor').count()).toBe(0)
 })
 
 test('a group noted as another is forgotten is returned by the worker that starts after', async () => {

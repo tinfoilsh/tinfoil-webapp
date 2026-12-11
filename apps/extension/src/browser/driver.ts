@@ -104,6 +104,72 @@ const SAME_DOCUMENT_NAVIGATIONS: ReadonlySet<string> = new Set([
   'sameDocument',
   'historySameDocument',
 ])
+// The tabs the tasks at work in this worker control, by the task that has
+// each. Chrome connects an extension to a tab once, so a tab is one task's at
+// a time.
+const controlled = new Map<number, BrowserDriver>()
+
+// Why Chrome refused a tab, in its own words. It refuses one that holds a
+// frame no extension may inspect, as what another extension shows on a page
+// is: it connects to the tab no more, and passes no command on to it.
+const attachFailed = (cause: unknown) =>
+  new BrowserError(
+    'ATTACH_FAILED',
+    `Chrome did not let Tinfoil connect to this tab${cause instanceof Error && cause.message ? ` ("${cause.message}")` : ''}. This most often happens while another extension shows something on the page, such as a password manager's menu. Close it, or turn that extension off for this site, then try again in this chat.`,
+    { cause },
+  )
+
+// Connects Chrome's debugger to a tab no task of this worker has. A session
+// the extension still has there was left by a task whose worker stopped under
+// it, and Chrome refuses another beside it: that one is ended, and the tab
+// connected to again.
+async function connect(tabId: number) {
+  const attach = () => chrome.debugger.attach({ tabId }, PROTOCOL_VERSION)
+  try {
+    await attach()
+  } catch (cause) {
+    const left = await chrome.debugger.detach({ tabId }).then(
+      () => true,
+      () => false,
+    )
+    if (!left) throw attachFailed(cause)
+    await attach().catch((again) => {
+      throw attachFailed(again)
+    })
+  }
+}
+
+// Takes the task's mark off a page that is being given back. A page that
+// does not answer keeps the mark, and is given back all the same.
+async function clearMark(tabId: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([
+    chrome.debugger
+      .sendCommand({ tabId }, 'Runtime.evaluate', {
+        expression: `(${removeMark.toString()})(${JSON.stringify(CURSOR_TAG)})`,
+      })
+      .catch(() => undefined),
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, UNMARK_TIMEOUT_MS)
+    }),
+  ])
+  clearTimeout(timer)
+}
+
+// Gives back the tabs a worker left under control as it stopped with a task
+// under way, for the worker that starts after it: without the task's mark,
+// and no longer controlled. A tab a task of this worker has taken meanwhile
+// is that task's.
+export async function releaseLeftTabs() {
+  await Promise.all(
+    (await chrome.debugger.getTargets()).map(async ({ tabId, attached }) => {
+      if (tabId === undefined || !attached || controlled.has(tabId)) return
+      await clearMark(tabId)
+      if (!controlled.has(tabId))
+        await chrome.debugger.detach({ tabId }).catch(() => undefined)
+    }),
+  )
+}
 // The picture of the viewport the model is given, made from what the browser
 // drew of it: without what lies beside the viewport, a scroll bar among it,
 // and no larger than the model reads.
@@ -355,6 +421,7 @@ export class BrowserDriver {
     ) {
       const page = this.pages.get(source.tabId)
       this.pages.delete(source.tabId)
+      this.cede(source.tabId)
       for (const moved of [...(page?.waiters ?? [])]) moved()
       if (source.tabId === this.currentTabId) {
         const tabId = source.tabId
@@ -609,24 +676,46 @@ export class BrowserDriver {
     })
   }
 
+  // Whether Chrome passes the task's commands on to a tab. It passes none
+  // on to a tab it has let go of, nor to one it refuses for now. The browser
+  // answers this one itself, so a page that is kept waiting, as by a dialog
+  // it opened, does not keep the task waiting too.
+  private async answers(tabId: number) {
+    try {
+      await this.send({ tabId }, 'Target.getTargetInfo')
+      return true
+    } catch {
+      this.check()
+      return false
+    }
+  }
+
   private async attach(tabId: number) {
     this.check()
-    if (this.pages.has(tabId)) return
-    if (this.pages.size >= MAX_ATTACHED_TABS) {
+    // A tab of the task's that no longer answers is connected to again, which
+    // tells one Chrome let go of from one it refuses. A tab it refuses stays
+    // the task's, which goes on in it once Chrome passes its commands on.
+    const held = this.pages.has(tabId)
+    if (held && (await this.answers(tabId))) return
+    const holder = controlled.get(tabId)
+    if (holder && holder !== this)
+      throw new BrowserError(
+        'TAB_IN_USE',
+        'Another Tinfoil chat is working in this tab. Work in another tab, or wait for that chat to finish.',
+      )
+    if (!held && this.pages.size >= MAX_ATTACHED_TABS) {
       const oldest = this.pages.keys().next().value!
       const left = this.pages.get(oldest)
       this.pages.delete(oldest)
       await this.leave(oldest, left)
     }
     this.check()
+    controlled.set(tabId, this)
     try {
-      await chrome.debugger.attach({ tabId }, PROTOCOL_VERSION)
+      await connect(tabId)
     } catch (cause) {
-      throw new BrowserError(
-        'ATTACH_FAILED',
-        'Chrome did not let Tinfoil connect to this tab. If DevTools is open on it, close DevTools, then try again in this chat.',
-        { cause },
-      )
+      if (!this.pages.has(tabId)) this.cede(tabId)
+      throw cause
     }
     const root: Target = { session: { tabId } }
     const page: Page = {
@@ -648,9 +737,15 @@ export class BrowserDriver {
       if (this.pages.get(tabId) === page) {
         this.pages.delete(tabId)
         await chrome.debugger.detach({ tabId }).catch(() => undefined)
+        this.cede(tabId)
       }
       throw cause
     }
+  }
+
+  // Leaves a tab the task no longer controls to the task that takes it next.
+  private cede(tabId: number) {
+    if (controlled.get(tabId) === this) controlled.delete(tabId)
   }
 
   // Begins to follow a page the task has just taken.
@@ -689,23 +784,12 @@ export class BrowserDriver {
 
   // Gives a page back: without the task's mark, and no longer controlled.
   private async leave(tabId: number, page: Page | undefined) {
-    if (page?.marked) {
-      // A page that does not answer keeps the mark, and is given back all
-      // the same.
-      let timer: ReturnType<typeof setTimeout> | undefined
-      await Promise.race([
-        chrome.debugger
-          .sendCommand({ tabId }, 'Runtime.evaluate', {
-            expression: `(${removeMark.toString()})(${JSON.stringify(CURSOR_TAG)})`,
-          })
-          .catch(() => undefined),
-        new Promise((resolve) => {
-          timer = setTimeout(resolve, UNMARK_TIMEOUT_MS)
-        }),
-      ])
-      clearTimeout(timer)
+    try {
+      if (page?.marked) await clearMark(tabId)
+      await chrome.debugger.detach({ tabId })
+    } finally {
+      this.cede(tabId)
     }
-    await chrome.debugger.detach({ tabId })
   }
 
   // Shows the user the tab the task works in, by a glow around its edge,
@@ -2045,6 +2129,7 @@ export class BrowserDriver {
           logError('Unable to ungroup a tab the task closes', cause),
         )
         await this.dispatched(() => chrome.tabs.remove(id))
+        this.cede(id)
         this.created.delete(id)
         this.grouped.delete(id)
         this.currentTabId = undefined
