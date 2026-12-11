@@ -5,7 +5,7 @@ import {
 } from '@tinfoil/chat-client/models'
 import { SYSTEM_RESPONSE_LANGUAGE } from '@tinfoil/chat-client/response-language'
 import { DEFAULT_ACCENT, type Accent } from '@tinfoil/chat-ui/accent'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { storage, type WxtStorageItem } from 'wxt/utils/storage'
 import { DEFAULT_SEARCH_ENGINE, type SearchEngine } from './browser/search'
 import type { Catalog } from './model-choice'
@@ -48,6 +48,39 @@ export const chosenSearchEngine = storage.defineItem<SearchEngine>(
   'local:searchEngine',
   { fallback: DEFAULT_SEARCH_ENGINE },
 )
+
+export interface NamedPrompt {
+  id: string
+  name: string
+  instructions: string
+}
+
+export interface PromptLibrary {
+  prompts: NamedPrompt[]
+  defaultId: string | null
+}
+
+export const promptLibrary = (owner: string) =>
+  storage.defineItem<PromptLibrary>(`local:prompts:${owner}`, {
+    fallback: { prompts: [], defaultId: null },
+  })
+
+export function usePromptLibrary(owner: string) {
+  const item = useMemo(() => promptLibrary(owner), [owner])
+  const [library] = useSetting(item)
+  return library
+}
+
+// Two open settings pages can edit different prompts in the same library.
+export async function editPromptLibrary(
+  owner: string,
+  change: (stored: PromptLibrary) => PromptLibrary,
+) {
+  const item = promptLibrary(owner)
+  await navigator.locks.request(item.key, async () => {
+    await item.setValue(change(await item.getValue()))
+  })
+}
 
 // The language replies are written in. The browser's language applies while
 // it is the system's.

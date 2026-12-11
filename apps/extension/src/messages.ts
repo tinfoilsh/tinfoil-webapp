@@ -65,6 +65,7 @@ export const commandSchema = z
     z.object({
       kind: z.literal('send'),
       content: z.string().trim().max(MAX_PROMPT_CHARS),
+      promptId: z.uuid().nullable().optional(),
       attachments: z
         .array(attachmentSchema)
         .max(MAX_MESSAGE_ATTACHMENTS)
@@ -111,6 +112,7 @@ export interface View {
   task?: {
     id: string
     title: string
+    promptName?: string
     state: ChatState
     phase: TaskPhase
     model: string

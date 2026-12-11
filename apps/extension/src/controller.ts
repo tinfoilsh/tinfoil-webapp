@@ -49,6 +49,7 @@ import {
 } from './browser/search'
 import { DEFAULT_MODEL, randomSecret, RECONNECT_DELAYS_MS } from './config'
 import type { Command, View } from './messages'
+import type { PromptLibrary } from './settings'
 import {
   TaskStore,
   type QueuedMessage,
@@ -138,6 +139,7 @@ export interface TaskSettings {
   // The language replies are written in.
   replyLanguage: () => Promise<string>
   searchEngine: () => Promise<SearchEngine>
+  promptLibrary: () => Promise<PromptLibrary>
   // Whether the account lets API credits pay past the hourly limit, and
   // letting them, which its Clerk metadata keeps.
   creditsAllowed: () => Promise<boolean>
@@ -294,6 +296,7 @@ export class TaskController {
       task: task && {
         id: task.id,
         title: task.title,
+        promptName: task.prompt?.name,
         state: {
           ...task.state,
           messages: task.state.messages.map(withAttachmentPreviews),
@@ -619,7 +622,7 @@ export class TaskController {
       )
     const autoIntelligence = this.autoLevel(input)
     const sent = input.attachments ?? []
-    const task =
+    const task: Task =
       chat ??
       ({
         id: `${Date.now()}_${crypto.randomUUID()}`,
@@ -632,6 +635,17 @@ export class TaskController {
         model: DEFAULT_MODEL,
         effort: 'medium',
       } satisfies Task)
+    if (!chat && input.promptId !== null) {
+      const library = await this.settings.promptLibrary()
+      const id = input.promptId ?? library.defaultId
+      if (id) {
+        task.prompt = library.prompts.find((prompt) => prompt.id === id)
+        if (!task.prompt)
+          throw new Error(
+            'That saved prompt is no longer available. Choose another prompt.',
+          )
+      }
+    }
     const held = await this.store.images(this.owner, task.id)
     const language = await this.settings.replyLanguage()
     const engine = await this.settings.searchEngine()
@@ -669,7 +683,13 @@ export class TaskController {
         : {}),
       profile: {
         language,
-        additionalContext: `${PAGE_ACCESS_INSTRUCTIONS}\nFor web searches, use browser_action with action "open", url "${SEARCH_DESTINATION}", and text containing the plain search terms. The extension opens the results in ${engine}, the user's chosen engine. Open ordinary links by URL.`,
+        additionalContext: [
+          task.prompt?.instructions,
+          PAGE_ACCESS_INSTRUCTIONS,
+          `For web searches, use browser_action with action "open", url "${SEARCH_DESTINATION}", and text containing the plain search terms. The extension opens the results in ${engine}, the user's chosen engine. Open ordinary links by URL.`,
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
       },
       widgets: [],
       options: {

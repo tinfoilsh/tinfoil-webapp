@@ -27,6 +27,7 @@ import {
 } from '../src/browser/errors'
 import { TaskController } from '../src/controller'
 import type { View } from '../src/messages'
+import type { PromptLibrary } from '../src/settings'
 import { TaskStore } from '../src/storage'
 
 const MODEL = 'gpt-oss-120b'
@@ -54,6 +55,7 @@ function setup(offered: Session = session) {
   let reviewActions: boolean | Error = false
   let replyLanguage = SYSTEM_RESPONSE_LANGUAGE
   let creditsAllowed = false
+  const library: PromptLibrary = { prompts: [], defaultId: null }
   // What the controller last gave a browser it took: what stops its work,
   // and where it says what interrupted it.
   let taken:
@@ -82,6 +84,7 @@ function setup(offered: Session = session) {
       },
       replyLanguage: async () => replyLanguage,
       searchEngine: async () => 'Brave',
+      promptLibrary: async () => library,
       creditsAllowed: async () => creditsAllowed,
       allowCredits: async () => {
         creditsAllowed = true
@@ -112,6 +115,7 @@ function setup(offered: Session = session) {
     await store.close()
   })
   return {
+    library,
     store,
     controller,
     views,
@@ -1000,6 +1004,50 @@ test('a turn on Auto works at a level the session offers, its default when none 
   await controller.command({ ...send, autoIntelligence: 'low' })
   await settled(3)
   expect(sent[2].options).not.toHaveProperty('autoIntelligence')
+})
+
+test('new chats use the default, a selected prompt, or none; reopening a chat keeps its original instructions', async () => {
+  const { controller, until, library } = setup()
+  const research = {
+    id: crypto.randomUUID(),
+    name: 'Research',
+    instructions: 'Cite the primary sources.',
+  }
+  const forms = {
+    id: crypto.randomUUID(),
+    name: 'Forms',
+    instructions: 'Summarize the fields before filling them.',
+  }
+  library.prompts = [research, forms]
+  library.defaultId = research.id
+  const turns = failingRuns()
+  async function message(promptId?: string | null) {
+    const count = turns.length + 1
+    await controller.command({ ...send, promptId })
+    await until(
+      (view) => turns.length === count && view.task?.phase === 'completed',
+    )
+    return turns[count - 1]
+  }
+  await controller.initialize()
+  const first = await message()
+  expect(first.profile?.additionalContext).toContain(research.instructions)
+  expect(first.profile?.additionalContext).not.toContain(forms.instructions)
+  await controller.command({ kind: 'new' })
+  const overridden = await message(forms.id)
+  expect(overridden.profile?.additionalContext).toContain(forms.instructions)
+  expect(overridden.profile?.additionalContext).not.toContain(
+    research.instructions,
+  )
+  await controller.command({ kind: 'new' })
+  const plain = await message(null)
+  expect(plain.profile?.additionalContext).not.toContain(research.instructions)
+  library.prompts = [research]
+  await controller.command({ kind: 'select', id: overridden.threadId })
+  const reopened = await message()
+  expect(reopened.threadId).toBe(overridden.threadId)
+  expect(reopened.profile?.additionalContext).toContain(forms.instructions)
+  expect(reopened.content).toBe(send.content)
 })
 
 test('each turn asks for replies in the language chosen when it is sent', async () => {

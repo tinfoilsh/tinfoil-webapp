@@ -16,6 +16,7 @@ import {
   catalog,
   chosenSearchEngine,
   privacyVerified,
+  promptLibrary,
   replyLanguage,
   reviewActions,
 } from '../settings'
@@ -36,6 +37,7 @@ export default defineBackground(() => {
           reviewActions: () => reviewActions.getValue(),
           replyLanguage: () => replyLanguage.getValue(),
           searchEngine: () => chosenSearchEngine.getValue(),
+          promptLibrary: () => promptLibrary(owner).getValue(),
           creditsAllowed: async () => {
             const kept = await apiCreditsAllowed.getValue()
             return kept?.owner === owner && kept.allowed

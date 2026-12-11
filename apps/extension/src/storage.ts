@@ -9,6 +9,7 @@ import type {
 import { openDB, unwrap, type DBSchema, type IDBPDatabase } from 'idb'
 import { outcomeUnknown } from './browser/errors'
 import type { SearchEngine } from './browser/search'
+import type { NamedPrompt } from './settings'
 
 const DATABASE_NAME = 'tinfoil-browser'
 const DATABASE_VERSION = 5
@@ -36,6 +37,7 @@ export interface Task {
   phase: TaskPhase
   lastPrompt: string
   searchEngine?: SearchEngine
+  prompt?: NamedPrompt
   model: string
   effort: 'low' | 'medium' | 'high'
   // How hard the router's choice of model works, when the model is Auto.
