@@ -1,4 +1,8 @@
-import type { SavedAnswers, WidgetAnswers } from '@/services/harness/types'
+import type {
+  SavedAnswers,
+  WidgetAnswers,
+  WrittenAnswers,
+} from '@/services/harness/types'
 
 export type URLCitation = {
   title: string
@@ -83,8 +87,10 @@ export type TimelineToolCallBlock = TimelineTiming & {
   progress?: unknown[]
   // The harness found the stored arguments no longer match the widget.
   invalidArguments?: boolean
-  // The options the user picked in a questions widget.
+  // The options the user picked in a questions widget, and what they wrote
+  // in answer to its questions.
   answers?: SavedAnswers
+  written?: WrittenAnswers
 }
 
 export type TimelineBlock =

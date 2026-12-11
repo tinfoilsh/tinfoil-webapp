@@ -332,11 +332,11 @@ export function deviceThreads({
       })
       return changed && localThreadView(changed)
     },
-    async answerQuestions(threadId, messageId, toolCallId, answers) {
+    async answerQuestions(threadId, messageId, toolCallId, changes) {
       const changed = await change(
         threadId,
         ROUTES.messageAnswer,
-        { threadId, messageId, toolCallId, answers },
+        { threadId, messageId, toolCallId, ...changes },
         (thread) => sendable(thread, messageId),
       )
       return changed && localThreadView(changed)

@@ -2,10 +2,13 @@ import type { WidgetAnswers } from '@/services/harness/types'
 
 type AnsweredQuestion = WidgetAnswers['questions'][number]
 
+// What a question was answered with: the options picked, then what the user
+// wrote, in quotes that set it off from them.
 function answerOf(question: AnsweredQuestion): string {
   if (!question.answered) return 'Not answered'
-  if (!question.selected.length) return 'None selected'
-  return question.selected.map((option) => option.label).join(', ')
+  const given = question.selected.map((option) => option.label)
+  if (question.written) given.push(`“${question.written}”`)
+  return given.length ? given.join(', ') : 'None selected'
 }
 
 // The answers to questions widgets a user message sent the model, folded

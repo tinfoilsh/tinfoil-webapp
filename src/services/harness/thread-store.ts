@@ -70,12 +70,13 @@ export interface ThreadStore {
     messageId: string,
     content: string,
   ): Promise<Thread | null>
-  // Saves the options picked in a questions widget of a reply.
+  // Saves the options picked, and what was written, in a questions widget
+  // of a reply.
   answerQuestions(
     threadId: string,
     messageId: string,
     toolCallId: string,
-    answers: AnswerChanges,
+    changes: AnswerChanges,
   ): Promise<Thread | null>
   share(threadId: string): Promise<string>
   // The audio of a message read aloud, as one stream.
@@ -166,8 +167,7 @@ export function cloudThreads(
       messageId: string
       content?: string
       toolCallId?: string
-      answers?: AnswerChanges
-    },
+    } & AnswerChanges,
   ) => {
     const thread = await api.post<Thread>(path, input)
     if (!deleted.has(input.threadId)) list.replace(summaryOf(thread))
@@ -219,12 +219,12 @@ export function cloudThreads(
       changeMessage(ROUTES.messageDelete, { threadId, messageId }),
     editReply: (threadId, messageId, content) =>
       changeMessage(ROUTES.messageUpdate, { threadId, messageId, content }),
-    answerQuestions: (threadId, messageId, toolCallId, answers) =>
+    answerQuestions: (threadId, messageId, toolCallId, changes) =>
       changeMessage(ROUTES.messageAnswer, {
         threadId,
         messageId,
         toolCallId,
-        answers,
+        ...changes,
       }),
     async share(threadId) {
       const { url } = await api.post<{ url: string }>(ROUTES.share, {

@@ -62,6 +62,7 @@ function GenUIWidgetContent({
   messageId,
   result,
   answers,
+  written,
   toolName,
   input,
   isActive,
@@ -72,6 +73,7 @@ function GenUIWidgetContent({
   messageId?: string
   result?: unknown
   answers?: GenUIToolCall['answers']
+  written?: GenUIToolCall['written']
   toolName: string
   input: unknown
   isActive: boolean
@@ -86,6 +88,7 @@ function GenUIWidgetContent({
     messageId,
     result,
     answers,
+    written,
   })
   if (rendered === null) throw new Error('Widget render returned null')
   return rendered
@@ -160,6 +163,7 @@ export const GenUIToolCallRenderer = memo(function GenUIToolCallRenderer({
                 <GenUIWidgetContent
                   result={tc.result}
                   answers={tc.answers}
+                  written={tc.written}
                   messageId={messageId}
                   toolCallId={tc.id}
                   toolName={tc.name}

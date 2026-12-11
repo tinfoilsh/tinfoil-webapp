@@ -2266,7 +2266,9 @@ describe('a compacted chat the harness takes from its latest compaction marker',
       client.post.mockResolvedValueOnce({ thread: compacted(sent) })
 
       await act(() =>
-        result.current.answerQuestions(messageId, 'quiz', { q1: ['a'] }),
+        result.current.answerQuestions(messageId, 'quiz', {
+          answers: { q1: ['a'] },
+        }),
       )
 
       expect(client.post).toHaveBeenCalledExactlyOnceWith(

@@ -448,9 +448,9 @@ export function chatActions({
           ),
       )
     },
-    // Saves options the user picked in a questions widget of the open chat.
-    // They show at once, and stay shown while they wait for the chat's
-    // earlier saves.
+    // Saves options the user picked, and what they wrote, in a questions
+    // widget of the open chat. They show at once, and stay shown while they
+    // wait for the chat's earlier saves.
     answerQuestions(
       messageId: string,
       toolCallId: string,
