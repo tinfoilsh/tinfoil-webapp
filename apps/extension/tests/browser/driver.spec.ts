@@ -276,14 +276,15 @@ async function startFixture(
   suffix = '',
   actionTimeoutMs?: number,
   engine?: SearchEngine,
+  panelPath?: string,
 ) {
   const page = await context.newPage()
   fixturePage = page
   await page.goto(`${origin}${suffix}`)
   const tabId = await worker.evaluate(
-    ({ url, actionTimeoutMs, engine }) =>
-      browserTest.start(url, actionTimeoutMs, engine),
-    { url: page.url(), actionTimeoutMs, engine },
+    ({ url, actionTimeoutMs, engine, panelPath }) =>
+      browserTest.start(url, actionTimeoutMs, engine, panelPath),
+    { url: page.url(), actionTimeoutMs, engine, panelPath },
   )
   return { page, tabId }
 }
@@ -1004,6 +1005,54 @@ test('all web tabs are available as they open, and working in one leaves the foc
   }
 })
 
+test('a task starts in the tab the window of its chat shows, whichever window the user used last', async () => {
+  const { page, tabId } = await startFixture('/?own-window')
+  const usedLast = `${origin}/?used-last`
+  const opened = context.waitForEvent('page')
+  const otherWindow = await worker.evaluate(
+    (url) => chrome.windows.create({ url, focused: true }),
+    usedLast,
+  )
+  const other = await opened
+  await other.waitForLoadState('domcontentloaded')
+  try {
+    const { windowId } = await worker.evaluate(
+      (id) => chrome.tabs.get(id),
+      tabId,
+    )
+    expect(otherWindow?.id).not.toBe(windowId)
+    await expect
+      .poll(() =>
+        worker.evaluate(async () => (await chrome.windows.getLastFocused()).id),
+      )
+      .toBe(otherWindow!.id)
+
+    const read = await execute({ action: 'read' })
+    expect(read.text).toContain(`Tab ${tabId}\n`)
+    expect(read.text).toContain(`| ${page.url()} |`)
+    const listed = JSON.parse((await execute({ action: 'tabs' })).text) as {
+      id: number
+      active: boolean
+    }[]
+    expect(listed.map((tab) => tab.id)).toContain(otherWindow!.tabs![0].id)
+    expect(listed.filter((tab) => tab.active).map((tab) => tab.id)).toEqual([
+      tabId,
+    ])
+
+    // A tab the task opens before it has worked in any opens there too.
+    await worker.evaluate((url) => browserTest.start(url), page.url())
+    const first = (await execute({ action: 'open', url: `${origin}/next` }))
+      .text
+    const firstId = Number(first.match(/^Tab (\d+)\n/)?.[1])
+    expect(
+      (await worker.evaluate((id) => chrome.tabs.get(id), firstId)).windowId,
+    ).toBe(windowId)
+    await execute({ action: 'close', tabId: firstId })
+  } finally {
+    await other.close()
+  }
+})
+
 test('a task works on in its tab after the user leaves it, without pulling them back', async () => {
   const { page, tabId } = await startFixture('/?left-behind')
   // A page that animates must go on being drawn while it is out of view.
@@ -1097,7 +1146,23 @@ test('a task the user watches takes them along to the tab it moves to', async ()
 })
 
 test('the panel beside a tab goes with the task to the tab it brings forward, and to no other', async () => {
-  const { page, tabId } = await startFixture('/?panel')
+  // The panel of the task's chat, as the task gives it to a tab.
+  const ofTask = 'sidepanel.html?chat=task'
+  const { page, tabId } = await startFixture(
+    '/?panel',
+    undefined,
+    undefined,
+    ofTask,
+  )
+  const panels = async () =>
+    (
+      await worker.evaluate(() =>
+        chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] }),
+      )
+    )
+      .map(({ documentUrl }) => documentUrl)
+      .sort()
+  const panel = (path: string) => `chrome-extension://${extensionId}/${path}`
   const width = (page: Page) => page.evaluate(() => innerWidth)
   const fullWidth = await width(page)
   await clickToolbar(context, extensionId, page)
@@ -1117,6 +1182,11 @@ test('the panel beside a tab goes with the task to the tab it brings forward, an
       ),
     ).toBe(true)
     await expect.poll(() => width(taken)).toBeLessThan(fullWidth)
+    // The panel the task gave the tab opens on the task's chat, beside the
+    // one the user opened.
+    await expect
+      .poll(panels)
+      .toEqual([panel('sidepanel.html'), panel(ofTask)].sort())
     // The tab the panel was opened in keeps its own.
     await execute({ action: 'switch', tabId })
     await expect.poll(() => width(page)).toBeLessThan(fullWidth)

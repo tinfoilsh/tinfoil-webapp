@@ -20,6 +20,7 @@ import {
   VERIFICATION,
 } from '../../../tests/harness-fixture'
 import { storedThread } from '../../../tests/services/harness/thread-fixture'
+import { AccountChats } from '../src/account-chats'
 import {
   BrowserError,
   browserFailure,
@@ -71,6 +72,7 @@ function setup(offered: Session = session) {
     fake as unknown as HarnessClient,
     'alice',
     store,
+    new AccountChats(store, 'alice'),
     (view) => {
       views.push(structuredClone(view))
       for (const observe of observers) observe(view)

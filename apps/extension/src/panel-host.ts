@@ -7,6 +7,7 @@ import { errorText, type TaskController } from './controller'
 import {
   requestEnvelopeSchema,
   toWorkerSchema,
+  type Command,
   type Failure,
   type ToPanel,
   type View,
@@ -39,7 +40,7 @@ const failureOf = (cause: unknown): Failure => ({
 
 type GetToken = (options?: { skipCache?: boolean }) => Promise<string | null>
 
-// A panel connected to the worker, as the tasks it shows hold it.
+// A panel connected to the worker, as the chat it shows holds it.
 interface Panel {
   send: (message: ToPanel) => void
   // Asks the panel for its sign-in. It has none when its sign-in has ended,
@@ -54,24 +55,56 @@ interface Panel {
   replaced: () => void
 }
 
-// An account's tasks, open in the worker, and the panels that show them.
-interface Account {
-  owner: string
+// Opens one of an account's chats, which asks the account's panels for their
+// sign-in, tells its own what to show, and starts its tasks in the window it
+// was last written to from.
+type OpenChat = (
+  getToken: GetToken,
+  publish: (view: View) => void,
+  window: () => number,
+) => TaskController
+
+// A chat open in the worker, and the panels that show it: the panel the user
+// opened it in, and those its task opened beside the tabs it brought forward.
+interface OpenedChat {
   controller: TaskController
-  // The panel last heard from comes last, and is the one asked for a
-  // sign-in.
-  panels: Set<Panel>
+  // Its panels, each with the window it is in.
+  panels: Map<Panel, number>
+  // The window the chat was last written to from.
+  windowId: number
+  // The chat it is opening on, until it has opened.
+  opening?: string
   // What the panels were last told to show, which a panel joining them is
   // told too.
   view?: View
+}
+
+// An account's chats, open in the worker.
+interface Account {
+  owner: string
+  open: OpenChat
+  chats: Set<OpenedChat>
+  // The panels of every chat. The panel last heard from comes last, and is
+  // the one asked for a sign-in.
+  panels: Set<Panel>
   // The sign-in a panel last gave, which the tasks are closed with once no
   // panel is left to ask.
   lastToken: string | null
 }
 
+// What a panel has joined once it has said whose it is: the chat it shows,
+// and the window it is in.
+interface Joined {
+  account: Account
+  chat: OpenedChat
+  windowId: number
+}
+
 // The worker's side of the panels' connections. Each tab has a panel of its
-// own, so an account's tasks are open once for all of its panels to show:
-// a task goes on as the user moves between them, until the last one closes.
+// own, and a panel the user opens has a chat of its own, so that tasks go on
+// side by side. A task takes its chat along: the panels it opens beside the
+// tabs it brings forward show the chat too, and the task goes on as the user
+// moves between them, until the last one closes.
 export class PanelHost {
   private current?: Account
   // The controllers still closing, which the next one waits for: two would
@@ -79,13 +112,8 @@ export class PanelHost {
   private closing: Promise<void> = Promise.resolve()
 
   constructor(
-    // Opens an account's tasks, which ask its panels for their sign-in and
-    // tell them what to show.
-    private readonly open: (
-      owner: string,
-      getToken: GetToken,
-      publish: (view: View) => void,
-    ) => TaskController,
+    // Opens an account's chats, one at a time.
+    private readonly account: (owner: string) => OpenChat,
     // Writes what the settings page shows of an account's session.
     private readonly share: (view: Pick<View, 'session' | 'verified'>) => void,
   ) {}
@@ -98,31 +126,73 @@ export class PanelHost {
     return closed
   }
 
-  stop() {
-    void this.current?.controller
+  // Stops the tasks of a window: those of the chats its panels show, and of
+  // the chats last written to from it, which are at work there. Stops every
+  // task where no window is named.
+  stop(windowId?: number) {
+    for (const chat of this.current?.chats ?? [])
+      if (
+        windowId === undefined ||
+        chat.windowId === windowId ||
+        [...chat.panels.values()].includes(windowId)
+      )
+        this.stopTask(chat)
+  }
+
+  private stopTask({ controller }: OpenedChat) {
+    void controller
       .stop()
       .catch((cause) => logError('Unable to stop task', cause))
   }
 
-  // Opens an account's tasks for the first of its panels, in place of those
+  // Opens an account's chats for the first of its panels, in place of those
   // another account has open.
-  private begin(owner: string, panel: Panel, shown?: string) {
+  private begin(owner: string) {
     const previous = this.current
+    const account: Account = {
+      owner,
+      open: this.account(owner),
+      chats: new Set(),
+      panels: new Set(),
+      lastToken: null,
+    }
+    this.current = account
+    if (previous) {
+      const panels = [...previous.panels]
+      const chats = [...previous.chats]
+      previous.panels.clear()
+      previous.chats.clear()
+      for (const chat of chats) chat.panels.clear()
+      for (const left of panels) left.leave()
+      // A panel whose place is taken is told so, as it would otherwise
+      // connect again and take it back.
+      void Promise.all(
+        chats.map(({ controller }) => this.close(controller)),
+      ).then(() => {
+        previous.lastToken = null
+        for (const left of panels) left.replaced()
+      })
+    }
+    return account
+  }
+
+  // Opens a chat for a panel in a window: a new one, or the one the panel
+  // shows.
+  private chat(account: Account, windowId: number, shown?: string) {
     // What the settings page shows of the account's session: the models it
     // offers and whether the service was verified, written as they change.
     // The first is always written, over what the tasks open before left.
     let shared: Pick<View, 'session' | 'verified'> | undefined
     const show = (view: View) => {
-      account.view = view
-      for (const showing of account.panels)
+      chat.view = view
+      for (const showing of chat.panels.keys())
         showing.send({ type: 'state', view })
     }
-    const account: Account = {
-      owner,
-      panels: new Set([panel]),
-      lastToken: null,
-      controller: this.open(
-        owner,
+    const chat: OpenedChat = {
+      panels: new Map(),
+      windowId,
+      opening: shown,
+      controller: account.open(
         async (options) => {
           for (;;) {
             const asked = [...account.panels].at(-1)
@@ -140,7 +210,7 @@ export class PanelHost {
         (view) => {
           show(view)
           if (
-            !account.panels.size ||
+            !chat.panels.size ||
             (shared &&
               view.session === shared.session &&
               view.verified === shared.verified)
@@ -149,31 +219,68 @@ export class PanelHost {
           shared = { session: view.session, verified: view.verified }
           this.share(shared)
         },
+        () => chat.windowId,
       ),
     }
-    this.current = account
-    if (previous) {
-      const panels = [...previous.panels]
-      previous.panels.clear()
-      for (const left of panels) left.leave()
-      // A panel whose place is taken is told so, as it would otherwise
-      // connect again and take it back.
-      void this.close(previous.controller).then(() => {
-        previous.lastToken = null
-        for (const left of panels) left.replaced()
-      })
-    }
-    void account.controller
+    account.chats.add(chat)
+    void chat.controller
       .initialize(this.closing, shown)
       .catch((cause) =>
         show({ tasks: [], verified: false, error: errorText(cause) }),
       )
-    return account
+      .finally(() => {
+        chat.opening = undefined
+      })
+    return chat
+  }
+
+  // The chat open on one of the account's chats, or opening on it.
+  private showing(account: Account, id: string) {
+    return [...account.chats].find(
+      (chat) => chat.opening === id || chat.controller.shows(id),
+    )
+  }
+
+  // Closes a chat the last of its panels has left, and the account's chats
+  // with the last of them.
+  private vacated(account: Account, chat: OpenedChat) {
+    if (chat.panels.size || !account.chats.delete(chat)) return
+    const closed = this.close(chat.controller)
+    if (account.chats.size || this.current !== account) return
+    this.current = undefined
+    this.share({ verified: false })
+    void closed.then(() => {
+      account.lastToken = null
+    })
+  }
+
+  // Carries out what a panel asks. A chat open for other panels is theirs
+  // too: the panel that opens it joins them, leaving the chat it showed and
+  // stopping its task, as a panel does that opens any other chat; and the
+  // panel that deletes it has it deleted where it is open.
+  private async command(joined: Joined, panel: Panel, command: Command) {
+    const { account, chat } = joined
+    const open =
+      command.kind === 'select' || command.kind === 'delete'
+        ? this.showing(account, command.id)
+        : undefined
+    if (!open || open === chat) {
+      chat.windowId = joined.windowId
+      return chat.controller.command(command)
+    }
+    if (command.kind === 'delete') return open.controller.command(command)
+    chat.panels.delete(panel)
+    open.panels.set(panel, joined.windowId)
+    open.windowId = joined.windowId
+    joined.chat = open
+    if (open.view) panel.send({ type: 'state', view: open.view })
+    if (chat.panels.size) this.stopTask(chat)
+    else this.vacated(account, chat)
   }
 
   connect(port: chrome.runtime.Port) {
     let disconnected = false
-    let account: Account | undefined
+    let joined: Joined | undefined
     // The recordings being transcribed and the files being uploaded for this
     // panel, to give up when it does.
     const working = new Map<string, AbortController>()
@@ -249,23 +356,32 @@ export class PanelHost {
         return
       }
       const message = parsed.data
-      if (account?.panels.delete(panel)) account.panels.add(panel)
+      if (joined?.account.panels.delete(panel)) joined.account.panels.add(panel)
       if (message.type === 'token') {
         tokens.get(message.id)?.resolve(message.token, message.failed)
         tokens.delete(message.id)
         return
       }
       if (message.type === 'hello') {
-        if (account) return
-        if (this.current?.owner === message.owner) {
-          account = this.current
-          account.panels.add(panel)
-          if (account.view) send({ type: 'state', view: account.view })
-        } else account = this.begin(message.owner, panel, message.shown)
+        if (joined) return
+        const account =
+          this.current?.owner === message.owner
+            ? this.current
+            : this.begin(message.owner)
+        account.panels.add(panel)
+        // The chat a panel shows may be open already: for the panel beside
+        // the tab its task was in before, or one that connected again first.
+        const chat =
+          (message.shown !== undefined &&
+            this.showing(account, message.shown)) ||
+          this.chat(account, message.windowId, message.shown)
+        chat.panels.set(panel, message.windowId)
+        joined = { account, chat, windowId: message.windowId }
+        if (chat.view) send({ type: 'state', view: chat.view })
       } else if (message.type === 'command') {
         void (
-          account
-            ? account.controller.command(message.command)
+          joined
+            ? this.command(joined, panel, message.command)
             : Promise.reject(new Error('Sign in first.'))
         ).then(
           () => send({ type: 'result', id: message.id }),
@@ -280,8 +396,8 @@ export class PanelHost {
         // failure.
         void Promise.resolve()
           .then(() => {
-            if (!account) throw signedOut()
-            return account.controller.transcribe(
+            if (!joined) throw signedOut()
+            return joined.chat.controller.transcribe(
               new File([bytesOf(audio)], DICTATION.FILE_NAME, {
                 type: mimeType,
               }),
@@ -301,10 +417,10 @@ export class PanelHost {
         working.set(id, given)
         void Promise.resolve()
           .then(async () => {
-            if (!account) throw signedOut()
+            if (!joined) throw signedOut()
             const response = await fetch(blobUrl, { signal: given.signal })
             if (!response.ok) throw new Error(`Could not read ${fileName}.`)
-            return account.controller.upload(
+            return joined.chat.controller.upload(
               new File([await response.blob()], fileName, { type: mimeType }),
               given.signal,
             )
@@ -319,15 +435,10 @@ export class PanelHost {
       }
     })
     port.onDisconnect.addListener(() => {
-      account?.panels.delete(panel)
+      joined?.account.panels.delete(panel)
+      joined?.chat.panels.delete(panel)
       panel.leave()
-      const left = account
-      if (!left || left.panels.size || this.current !== left) return
-      this.current = undefined
-      this.share({ verified: false })
-      void this.close(left.controller).then(() => {
-        left.lastToken = null
-      })
+      if (joined) this.vacated(joined.account, joined.chat)
     })
   }
 }

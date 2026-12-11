@@ -175,7 +175,10 @@ export const toWorkerSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('hello'),
     owner: z.string().min(1).max(200),
-    // The chat a panel that lost its connection was showing.
+    // The window the panel is in, where the tasks of its chat start.
+    windowId: z.number().int(),
+    // The chat a panel that lost its connection was showing, or the one a
+    // task opened it on.
     shown: z.string().min(1).max(200).optional(),
   }),
   z.object({

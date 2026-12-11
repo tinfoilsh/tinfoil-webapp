@@ -2,7 +2,6 @@ import { logError } from '@tinfoil/chat-client/logging'
 import type { BrowserAction, BrowserResult } from '@tinfoil/chat-client/types'
 import type { Protocol } from 'devtools-protocol'
 import type { ProtocolMapping } from 'devtools-protocol/types/protocol-mapping'
-import { PANEL_PATH } from '../config'
 import {
   chooseOption,
   glideIntoView,
@@ -37,6 +36,8 @@ const PROTOCOL_VERSION = '1.3'
 // The tab group that gathers the tabs a task works in.
 const TASK_GROUP_TITLE = 'Tinfoil'
 const TASK_GROUP_COLOR = 'green'
+// What tasks take turns holding as each brings a tab forward.
+const PANEL_FORWARD_LOCK = 'panelForward'
 // The cursor that shows the user where a task points on a page.
 const CURSOR_TAG = 'tinfoil-cursor'
 // How the task's mark on a page looks: Deep Teal, with a lighter glow that
@@ -355,8 +356,8 @@ export class BrowserDriver {
   // whether that tab was the one the window showed. A task takes the place
   // of its own tab in a window that shows it; one the user has turned away
   // from works on where they are not looking, and no other window's tab
-  // changes for it.
-  private shown: { windowId?: number; active: boolean } = { active: true }
+  // changes for it. It starts in the window its chat was written to from.
+  private shown: { windowId: number; active: boolean }
   private closed = false
   private readonly onEvent = (
     source: Session,
@@ -468,10 +469,15 @@ export class BrowserDriver {
   constructor(
     private readonly stopped: AbortSignal,
     private readonly interrupted: (cause: BrowserError) => void,
+    // The window the task's chat was last written to from.
+    private readonly windowId: number,
+    // The panel that shows the task's chat, as a tab is given it.
+    private readonly panelPath: string,
     private readonly actionTimeoutMs = ACTION_TIMEOUT_MS,
     private readonly searchEngine = DEFAULT_SEARCH_ENGINE,
   ) {
     this.signal = stopped
+    this.shown = { windowId, active: true }
     chrome.debugger.onEvent.addListener(this.onEvent)
     chrome.debugger.onDetach.addListener(this.onDetach)
   }
@@ -934,11 +940,7 @@ export class BrowserDriver {
 
   private async page(tabId: number | undefined): Promise<[number, Page]> {
     this.check()
-    const id =
-      tabId ??
-      this.currentTabId ??
-      (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]
-        ?.id
+    const id = tabId ?? this.currentTabId ?? (await this.lookedAt())?.id
     if (id === undefined)
       throw new BrowserError(
         'TAB_UNAVAILABLE',
@@ -963,11 +965,7 @@ export class BrowserDriver {
       this.pages.set(id, page)
       if (id !== this.currentTabId) {
         const shown = await this.lastShown()
-        if (
-          !tab.active &&
-          shown.active &&
-          (shown.windowId === undefined || shown.windowId === tab.windowId)
-        )
+        if (!tab.active && shown.active && shown.windowId === tab.windowId)
           await this.bringForward(id)
       }
     } catch (cause) {
@@ -995,9 +993,18 @@ export class BrowserDriver {
     return [id, page]
   }
 
+  // The tab the user is looking at in the window the task's chat was written
+  // to from, whichever window they used last.
+  private async lookedAt() {
+    return (
+      await chrome.tabs.query({ active: true, windowId: this.windowId })
+    )[0]
+  }
+
   // Where the tab the task works in is, and whether its window shows it.
   // A tab that is gone leaves what was last seen of it, which says no more
-  // where a tab can go: its window may be gone with it.
+  // where a tab can go: its window may be gone with it. A tab then opens in
+  // the window the task's chat was written to from.
   private async lastShown() {
     if (this.currentTabId !== undefined)
       try {
@@ -1009,27 +1016,31 @@ export class BrowserDriver {
       } catch {
         this.check()
       }
-    return { ...this.shown, beside: undefined }
+    return { ...this.shown, beside: { windowId: this.windowId } }
   }
 
   // Brings a tab forward in its window, and with it the panel showing beside
   // the tab it takes the place of. Chrome keeps a panel open from one tab to
   // the next only for an extension with a panel open to every tab, and shows
-  // the next tab's own in its place. So the tab is given a panel, and the
-  // extension has one open to every tab for as long as the tab takes to come
-  // forward.
+  // the next tab's own in its place. So the tab is given a panel, which opens
+  // on the task's chat, and the extension has one open to every tab for as
+  // long as the tab takes to come forward.
   private async bringForward(tabId: number) {
     await chrome.sidePanel.setOptions({
       tabId,
-      path: PANEL_PATH,
+      path: this.panelPath,
       enabled: true,
     })
-    await chrome.sidePanel.setOptions({ path: PANEL_PATH, enabled: true })
-    try {
-      await chrome.tabs.update(tabId, { active: true })
-    } finally {
-      await chrome.sidePanel.setOptions({ enabled: false })
-    }
+    // One task at a time has its panel open to every tab, so that another
+    // task does not close it under a tab still coming forward.
+    await navigator.locks.request(PANEL_FORWARD_LOCK, async () => {
+      await chrome.sidePanel.setOptions({ path: this.panelPath, enabled: true })
+      try {
+        await chrome.tabs.update(tabId, { active: true })
+      } finally {
+        await chrome.sidePanel.setOptions({ enabled: false })
+      }
+    })
   }
 
   // Marks a tab the task works in by gathering it in the task's tab group.
@@ -1094,9 +1105,9 @@ export class BrowserDriver {
 
   async tabs(): Promise<TabInfo[]> {
     this.check()
-    const [all, focused] = await Promise.all([
+    const [all, lookedAt] = await Promise.all([
       chrome.tabs.query({}),
-      chrome.tabs.query({ active: true, lastFocusedWindow: true }),
+      this.lookedAt(),
     ])
     this.check()
     const tabs: TabInfo[] = []
@@ -1106,7 +1117,7 @@ export class BrowserDriver {
       try {
         url = controllableTabURL(tab)
       } catch (cause) {
-        if (tab.id === focused[0]?.id && cause instanceof BrowserError)
+        if (tab.id === lookedAt?.id && cause instanceof BrowserError)
           tabs.push({ active: true, unavailable: cause.message })
         continue
       }
@@ -1114,7 +1125,7 @@ export class BrowserDriver {
         id: tab.id,
         title: tab.title || '',
         url,
-        active: tab.id === focused[0]?.id,
+        active: tab.id === lookedAt?.id,
       })
     }
     return tabs

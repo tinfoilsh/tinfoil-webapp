@@ -33,7 +33,8 @@ import {
   verifyAndDocument,
   type VerificationDocument,
 } from '@tinfoil/chat-client/verification-document'
-import { BrowserDriver } from './browser/driver'
+import { CUT_OFF, type AccountChats } from './account-chats'
+import type { BrowserDriver } from './browser/driver'
 import {
   BrowserError,
   browserFailure,
@@ -50,23 +51,11 @@ import {
 import { DEFAULT_MODEL, randomSecret, RECONNECT_DELAYS_MS } from './config'
 import type { Command, View } from './messages'
 import type { PromptLibrary } from './settings'
-import {
-  TaskStore,
-  type QueuedMessage,
-  type Task,
-  type TaskPhase,
-} from './storage'
+import { TaskStore, type QueuedMessage, type Task } from './storage'
 
 const TITLE_CHARS = 80
 const CANCEL_TIMEOUT_MS = 15_000
 const MAX_ACTION_WAIT_MS = 5 * 60_000
-// The phases a task rests in. A task stored in any other, as one this build
-// no longer has, was cut off when the extension last stopped.
-const SETTLED_PHASES: ReadonlySet<string> = new Set<TaskPhase>([
-  'idle',
-  'completed',
-  'interrupted',
-])
 const RESUME_PROMPT =
   'Continue my previous task. First observe the current browser state. Reconcile any action that may already have completed before taking another action.'
 const MS_PER_SECOND = 1000
@@ -87,13 +76,13 @@ const MAX_FRUITLESS_RESUMES = 2
 const RESUME_DELAY_MS = 2_000
 const MAX_RESUME_DELAY_MS = 60_000
 const STOPPED = 'Task stopped. Check the page before continuing.'
-const CUT_OFF =
-  'This task was interrupted. Resume to reconnect, or send a new instruction after checking the page.'
 // What a task says of a setback it is getting over by itself.
 const RECONNECTING = 'Connection interrupted. Reconnecting…'
 const RESUMING = 'The task was interrupted. Picking it back up…'
 
 const NO_LONGER_QUEUED = 'That message is no longer waiting to be sent.'
+const OPEN_ELSEWHERE =
+  'That chat is being opened in another panel. Open it again to join it there.'
 const PAGE_ACCESS_INSTRUCTIONS =
   'For a task involving the current page, check the open tabs with browser_action before saying you cannot access it. If the active tab is unavailable or an action fails, explain the reason the browser returned and what the user can do next. Do not guess why access failed or silently use a different tab.'
 
@@ -127,6 +116,8 @@ type CreateBrowser = (
   signal: AbortSignal,
   interrupted: (cause: BrowserError) => void,
   engine: SearchEngine,
+  // The chat the browser works for.
+  chat: string,
 ) => BrowserExecutor
 
 // The user's settings, read as a task needs them.
@@ -180,25 +171,23 @@ export class TaskController {
   private resuming = false
   private generation = 0
   private transitions: Promise<void> = Promise.resolve()
-  private readonly summaries = new Map<string, View['tasks'][number]>()
   private credits?: ChatCredits
 
   constructor(
     private readonly client: HarnessClient,
     private readonly owner: string,
     private readonly store: TaskStore,
+    // What the chat shares with the others the account has open.
+    private readonly chats: AccountChats,
     private readonly publish: (view: View) => void,
     private readonly settings: TaskSettings,
-    private readonly createBrowser: CreateBrowser = (
-      signal,
-      interrupted,
-      engine,
-    ) => new BrowserDriver(signal, interrupted, undefined, engine),
+    private readonly createBrowser: CreateBrowser,
   ) {
     client.onCredits = (credits) => {
       this.credits = credits ?? undefined
       void this.emit()
     }
+    chats.watch(this, () => void this.emit())
   }
 
   // Opens on a new chat, or on the chat a panel that lost its connection was
@@ -215,26 +204,14 @@ export class TaskController {
   }
 
   private async load(shown?: string) {
-    const tasks = await this.store.list(this.owner)
+    await this.chats.read()
     // The chat the panel was showing had its task under way when the worker
     // before this one stopped.
-    let cutOff = false
-    for (const summary of tasks) {
-      this.summaries.set(summary.id, {
-        id: summary.id,
-        title: summary.title,
-        updatedAt: summary.updatedAt,
-      })
-      if (!SETTLED_PHASES.has(summary.phase)) {
-        const task = await this.store.get(this.owner, summary.id)
-        if (!task) continue
-        task.phase = 'interrupted'
-        task.error = CUT_OFF
-        await this.store.put(task)
-        cutOff ||= task.id === shown
-      }
-    }
-    this.task = shown ? await this.store.get(this.owner, shown) : undefined
+    const cutOff = !!shown && this.chats.cutOff(shown)
+    this.task =
+      shown && this.chats.open(shown, this)
+        ? await this.store.get(this.owner, shown)
+        : undefined
     // The panel is still open on the task, so the task goes on in it.
     const left = cutOff ? this.task : undefined
     if (left) {
@@ -282,6 +259,11 @@ export class TaskController {
     this.verified = true
   }
 
+  // Whether a chat is the one open here.
+  shows(id: string): boolean {
+    return this.task?.id === id
+  }
+
   private async emit() {
     if (this.disposed) return
     const task = this.task
@@ -290,9 +272,7 @@ export class TaskController {
       verified: this.verified,
       verification: this.verification,
       error: this.error,
-      tasks: [...this.summaries.values()].sort(
-        (a, b) => b.updatedAt - a.updatedAt,
-      ),
+      tasks: this.chats.listed(),
       task: task && {
         id: task.id,
         title: task.title,
@@ -357,11 +337,7 @@ export class TaskController {
   private async save(task: Task) {
     task.updatedAt = Date.now()
     await this.store.put(task)
-    this.summaries.set(task.id, {
-      id: task.id,
-      title: task.title,
-      updatedAt: task.updatedAt,
-    })
+    this.chats.saved(task, this)
     await this.emit()
   }
 
@@ -484,18 +460,26 @@ export class TaskController {
       }
       case 'new':
       case 'select':
-      case 'delete':
+      case 'delete': {
         await this.stopActive()
         this.checkGeneration(generation)
+        // A chat open for other panels is joined where it is open, and not
+        // opened twice.
+        const opened = command.kind === 'new' ? undefined : command.id
+        if (opened !== undefined && !this.chats.open(opened, this))
+          throw new Error(OPEN_ELSEWHERE)
+        if (this.task && this.task.id !== opened)
+          this.chats.close(this.task.id, this)
         if (command.kind === 'delete') {
           await this.store.delete(this.owner, command.id)
-          this.summaries.delete(command.id)
+          this.chats.deleted(command.id, this)
         }
         this.task =
           command.kind === 'select'
             ? await this.store.get(this.owner, command.id)
             : undefined
         await this.emit()
+      }
     }
   }
 
@@ -594,6 +578,7 @@ export class TaskController {
       options,
     )
     this.task = task
+    this.chats.open(task.id, this)
     this.launch(task, turn)
   }
 
@@ -807,6 +792,7 @@ export class TaskController {
         going,
         (cause) => cut.abort(cause),
         task.searchEngine ?? DEFAULT_SEARCH_ENGINE,
+        task.id,
       )
       if (task.receipt) this.client.locate(task.id, task.receipt.instance)
       let next = turn
@@ -1234,7 +1220,11 @@ export class TaskController {
   }
   async dispose() {
     this.disposed = true
-    await this.stop()
+    try {
+      await this.stop()
+    } finally {
+      this.chats.leave(this)
+    }
     this.client.dispose()
   }
 }

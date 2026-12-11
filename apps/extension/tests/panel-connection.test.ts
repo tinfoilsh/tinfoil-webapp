@@ -25,10 +25,13 @@ vi.mock('@clerk/chrome-extension', () => ({ useUser: () => ({ user: null }) }))
 
 // Every byte value, which a recording is free to hold.
 const RECORDING = Uint8Array.from({ length: 256 }, (_, byte) => byte)
+// The window the panel is in.
+const WINDOW = 7
 
 type Sent = {
   type: string
   id?: string
+  windowId?: number
   audio?: string
   blobUrl?: string
   fileName?: string
@@ -89,6 +92,7 @@ test('the side panel sends picked, dropped and pasted files together without a t
   const { container } = render(
     createElement(ChatPanel, {
       owner: 'alice',
+      windowId: WINDOW,
       getToken: async () => 'token',
       isDarkMode: false,
     }),
@@ -177,6 +181,7 @@ test('a task the hourly limit stopped counts down to the reset, and offers to go
   render(
     createElement(ChatPanel, {
       owner: 'alice',
+      windowId: WINDOW,
       getToken: async () => 'token',
       isDarkMode: false,
     }),
@@ -233,6 +238,7 @@ test('the hourly limit gives way to the offer of API credits, and comes back onl
   render(
     createElement(ChatPanel, {
       owner: 'alice',
+      windowId: WINDOW,
       getToken: async () => 'token',
       isDarkMode: false,
     }),
@@ -321,6 +327,7 @@ test('a task the hourly limit stopped without saying when it resets can be resum
   render(
     createElement(ChatPanel, {
       owner: 'alice',
+      windowId: WINDOW,
       getToken: async () => 'token',
       isDarkMode: false,
     }),
@@ -384,6 +391,7 @@ test('a task the free daily limit stopped counts down to when free tasks come ba
   render(
     createElement(ChatPanel, {
       owner: 'alice',
+      windowId: WINDOW,
       getToken: async () => 'token',
       isDarkMode: false,
     }),
@@ -425,6 +433,7 @@ test.each([undefined, 'not-a-date'])(
     render(
       createElement(ChatPanel, {
         owner: 'alice',
+        windowId: WINDOW,
         getToken: async () => 'token',
         isDarkMode: false,
       }),
@@ -446,8 +455,11 @@ test.each([undefined, 'not-a-date'])(
   },
 )
 
-function connected(token: () => Promise<string | null> = async () => 'token') {
-  const connection = new PanelConnection('alice', token)
+function connected(
+  token: () => Promise<string | null> = async () => 'token',
+  opens?: string,
+) {
+  const connection = new PanelConnection('alice', WINDOW, token, opens)
   const close = connection.connect()
   return { connection, close }
 }
@@ -620,7 +632,7 @@ test('a 50 MiB text attachment crosses the upload port by reference and its full
 
 test('a connection the worker closed is made again, and what waited on the old one is answered', async () => {
   const { connection, close } = connected()
-  expect(sent).toEqual([{ type: 'hello', owner: 'alice' }])
+  expect(sent).toEqual([{ type: 'hello', owner: 'alice', windowId: WINDOW }])
   answer({ type: 'state', view: STATE })
   const waiting = connection.command({ kind: 'new' }).catch((cause) => cause)
   // The browser stopped the worker.
@@ -629,7 +641,7 @@ test('a connection the worker closed is made again, and what waited on the old o
     new Error('The extension restarted before it answered. Try again.'),
   )
   await vi.waitFor(() => expect(connections).toBe(2))
-  expect(sent).toEqual([{ type: 'hello', owner: 'alice' }])
+  expect(sent).toEqual([{ type: 'hello', owner: 'alice', windowId: WINDOW }])
   expect(connection.snapshot().error).toBeUndefined()
 
   // The worker it started is heard as the one before was.
@@ -655,7 +667,26 @@ test('a connection the worker closed is made again, and what waited on the old o
   // for that chat, where one newly opened asks for none.
   disconnect()
   await vi.waitFor(() => expect(connections).toBe(3))
-  expect(sent).toEqual([{ type: 'hello', owner: 'alice', shown: 'task' }])
+  expect(sent).toEqual([
+    { type: 'hello', owner: 'alice', windowId: WINDOW, shown: 'task' },
+  ])
+  close()
+})
+
+test('a panel a task opened asks for the task’s chat, until the worker has told it what to show', async () => {
+  const { close } = connected(undefined, 'task')
+  const asked = { type: 'hello', owner: 'alice', windowId: WINDOW }
+  expect(sent).toEqual([{ ...asked, shown: 'task' }])
+  // The worker stopped before it answered.
+  disconnect()
+  await vi.waitFor(() => expect(connections).toBe(2))
+  expect(sent).toEqual([{ ...asked, shown: 'task' }])
+
+  // The chat has since given way to a new one, which the panel shows.
+  answer({ type: 'state', view: STATE })
+  disconnect()
+  await vi.waitFor(() => expect(connections).toBe(3))
+  expect(sent).toEqual([asked])
   close()
 })
 
