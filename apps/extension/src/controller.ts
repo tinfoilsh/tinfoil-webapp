@@ -83,8 +83,11 @@ const RESUMING = 'The task was interrupted. Picking it back up…'
 const NO_LONGER_QUEUED = 'That message is no longer waiting to be sent.'
 const OPEN_ELSEWHERE =
   'That chat is being opened in another panel. Open it again to join it there.'
+// What the model is told of where the user is: a model told only that it
+// may use the browser answers from what it knows, without looking at the
+// page the question is about.
 const PAGE_ACCESS_INSTRUCTIONS =
-  'For a task involving the current page, check the open tabs with browser_action before saying you cannot access it. If the active tab is unavailable or an action fails, explain the reason the browser returned and what the user can do next. Do not guess why access failed or silently use a different tab.'
+  'The user writes to you from a panel beside the web page they have open, and what they ask is usually about that page. Before you answer, look at the page: call browser_action with action "text" for what the page says, or "read" for what can be done on it, and no tabId, which works in the tab they are looking at. Answer without looking only when the request plainly has nothing to do with a page, such as a greeting or a question about what you just said. Do not answer from memory about what a page says, and do not ask the user to paste or describe what you can read yourself. If the page cannot be read or an action fails, and the request needs it, explain the reason the browser returned and what the user can do next. Do not guess why access failed or silently use a different tab.'
 
 // The panel displays names and thumbnails. Extracted documents stay in the
 // worker instead of crossing the Chrome port with every streamed update.
