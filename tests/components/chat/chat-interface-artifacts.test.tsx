@@ -414,6 +414,32 @@ it('keeps an artifact it cannot draw in the list, and opens no sidebar for it', 
   ).toBeEnabled()
 })
 
+it('opens a code file from the list highlighted in its language', async () => {
+  const script = artifact(weekend, 'call_script', '00000000000000a7', {
+    title: 'Packing script',
+    sourceType: 'code',
+  })
+  routes['/v1/artifacts/list'] = () => listing([script])
+  routes['/v1/artifacts/get'] = () =>
+    opened(script, {
+      type: 'code',
+      code: 'print("pack light")',
+      language: 'python',
+      filename: 'pack.py',
+    })
+  render(page())
+  const dialog = await openAllArtifacts()
+  expect(await within(dialog).findByRole('listitem')).toHaveTextContent(
+    'Packing scriptCode file · Weekend plans · 3d ago',
+  )
+
+  fireEvent.click(within(dialog).getByText('Packing script'))
+
+  expect(await screen.findByLabelText('Code block, python')).toHaveTextContent(
+    'print("pack light")',
+  )
+})
+
 it('says why the list could not be read, and reads it again when asked', async () => {
   routes['/v1/artifacts/list'] = () => {
     throw new HarnessError({
@@ -850,6 +876,66 @@ it('shows the version a card drew, and says so, when its latest version cannot l
   expect(requested('/v1/artifacts/get')).toEqual([
     { key: KEY, artifactId: packing.artifactId },
   ])
+})
+
+// A render_artifact_preview call that drew a circle of a color.
+const circleDrawing = (
+  toolCallId: string,
+  artifactId: string,
+  title: string,
+  fill: string,
+): TimelineBlock => ({
+  id: toolCallId,
+  type: 'tool_call',
+  toolCallId,
+  name: 'render_artifact_preview',
+  arguments: JSON.stringify({
+    title,
+    source: {
+      type: 'svg',
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle r="4" fill="${fill}"/></svg>`,
+    },
+  }),
+  complete: true,
+  result: { artifactId },
+})
+
+it('shows the picture a card drew, opens it from the picture, and shows none for a version revised since', async () => {
+  signInTo({ artifactVersions: true })
+  const circleId = '00000000000000a8'
+  const blueCircle = artifact(weekend, 'call_blue', circleId, {
+    messageId: REPLY_ID,
+    title: 'Blue circle',
+    sourceType: 'svg',
+  })
+  routes['/v1/threads/get'] = () =>
+    weekendChat(
+      circleDrawing('call_red', circleId, 'Red circle', 'red'),
+      circleDrawing('call_blue', circleId, 'Blue circle', 'blue'),
+    )
+  routes['/v1/artifacts/thread'] = () => ({
+    artifacts: [
+      version('call_red', circleId, blueCircle),
+      version('call_blue', circleId),
+    ],
+  })
+  render(chatView(weekend.id))
+  const revisedCard = await artifactCard(/Updated later in this chat/)
+  const drawnCard = screen.getByRole('button', {
+    name: /^Blue circle SVG image/,
+  })
+
+  // Both cards are titled for the blue circle, and only the one that drew
+  // it shows a picture.
+  const pictures = screen.getAllByRole('button', { name: 'Open Blue circle' })
+  expect(pictures).toHaveLength(1)
+
+  fireEvent.click(pictures[0])
+
+  await screen.findByRole('button', { name: 'Close artifact sidebar' })
+  expect(drawnCard).toHaveAttribute('aria-pressed', 'true')
+  expect(revisedCard).toHaveAttribute('aria-pressed', 'false')
+  expect(requested('/v1/artifacts/get')).toEqual([])
 })
 
 it("follows no chat's artifacts from a harness that keeps no versions", async () => {

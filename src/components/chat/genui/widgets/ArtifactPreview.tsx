@@ -7,17 +7,21 @@
  * and shows the full artifact in a right-side slide-over via
  * `ArtifactPreviewPanel`.
  *
- * Supported source types: `url`, `html`, `markdown`, `svg`, `mermaid`.
+ * Supported source types: `url`, `html`, `markdown`, `svg`, `mermaid`,
+ * `code`. The card of an `svg` or `mermaid` artifact shows its picture.
  */
 import { CONSTANTS } from '@/components/chat/constants'
 import { artifactMarkdownComponents } from '@/components/chat/renderers/components/markdown-components'
 import { MessageContent } from '@/components/chat/renderers/components/MessageContent'
+import { CodeBlock } from '@/components/code-block'
 import CopyButton from '@/components/copy-button'
+import { MermaidPreview } from '@/components/preview/mermaid-preview'
 import {
   SandboxUnavailable,
   useSandboxRunner,
   type SandboxRun,
 } from '@/components/preview/sandbox-frame'
+import { SvgPreview } from '@/components/preview/svg-preview'
 import { usePreviewInstanceId } from '@/components/preview/use-preview-messages'
 import {
   Card,
@@ -167,9 +171,29 @@ export function artifactSourceLabel(type: string): string {
       return 'HTML artifact'
     case 'markdown':
       return 'Markdown artifact'
+    case 'svg':
+      return 'SVG image'
+    case 'mermaid':
+      return 'Mermaid diagram'
+    case 'code':
+      return 'Code file'
     default:
       return 'Artifact'
   }
+}
+
+const SOURCE_TYPES: ReadonlySet<string> = new Set<ArtifactSource['type']>([
+  'url',
+  'html',
+  'markdown',
+  'svg',
+  'mermaid',
+  'code',
+])
+
+// Whether the card in the chat shows the artifact's picture.
+function isPicture(source: ArtifactSource): boolean {
+  return source.type === 'svg' || source.type === 'mermaid'
 }
 
 function getSourceLabel(source: ArtifactSource): string {
@@ -201,10 +225,17 @@ export function artifactPreviewFromArguments(
     )
   )
     return null
-  const { type } = parsed.source
+  const { type, language, filename } = parsed.source
   if (
-    (type !== 'url' && type !== 'html' && type !== 'markdown') ||
+    typeof type !== 'string' ||
+    !SOURCE_TYPES.has(type) ||
     typeof parsed.source[type] !== 'string'
+  )
+    return null
+  if (
+    type === 'code' &&
+    (typeof language !== 'string' ||
+      (filename !== undefined && typeof filename !== 'string'))
   )
     return null
   const { title, description, source, footer } =
@@ -231,15 +262,23 @@ function sourceToCopyString(source: ArtifactSource): string {
       return source.html
     case 'markdown':
       return source.markdown
+    case 'svg':
+      return source.svg
+    case 'mermaid':
+      return source.mermaid
+    case 'code':
+      return source.code
   }
 }
+
+const safeFilename = (name: string) =>
+  name.trim().replace(/[^\w.-]+/g, '-') || 'artifact'
 
 function sourceToDownload(
   source: ArtifactSource,
   title: string | undefined,
 ): { content: string; mimeType: string; filename: string } {
-  const base =
-    (title ?? 'artifact').trim().replace(/[^\w.-]+/g, '-') || 'artifact'
+  const base = safeFilename(title ?? 'artifact')
   switch (source.type) {
     case 'url':
       return {
@@ -258,6 +297,26 @@ function sourceToDownload(
         content: source.markdown,
         mimeType: 'text/markdown;charset=utf-8',
         filename: `${base}.md`,
+      }
+    case 'svg':
+      return {
+        content: source.svg,
+        mimeType: 'image/svg+xml;charset=utf-8',
+        filename: `${base}.svg`,
+      }
+    case 'mermaid':
+      return {
+        content: source.mermaid,
+        mimeType: 'text/plain;charset=utf-8',
+        filename: `${base}.mmd`,
+      }
+    case 'code':
+      return {
+        content: source.code,
+        mimeType: 'text/plain;charset=utf-8',
+        filename: source.filename
+          ? safeFilename(source.filename)
+          : `${base}.txt`,
       }
   }
 }
@@ -411,12 +470,43 @@ function Preview({
           />
         </div>
       )
+    case 'svg':
+      // Drawn as an image, which runs no script and loads nothing.
+      return (
+        <SvgPreview
+          code={source.svg}
+          className={className ?? SVG_PREVIEW_CLASS_NAME}
+          imageClassName="h-auto w-full"
+        />
+      )
+    case 'mermaid':
+      return (
+        <MermaidPreview
+          code={source.mermaid}
+          isDarkMode={isDarkMode}
+          className={className}
+        />
+      )
+    case 'code':
+      return (
+        <div className={className}>
+          <CodeBlock
+            code={source.code}
+            language={source.language}
+            isDarkMode={isDarkMode}
+          />
+        </div>
+      )
   }
 }
 
 // The colors a chat reply's markdown takes, in light and dark mode alike.
 const MARKDOWN_PREVIEW_CLASS_NAME =
   'prose prose-sm max-w-none text-content-primary prose-headings:text-content-primary prose-strong:text-content-primary prose-code:text-content-primary prose-a:text-blue-500 hover:prose-a:text-blue-600 prose-pre:bg-transparent prose-pre:p-0'
+
+// Pictures are drawn on white, as most are drawn to be seen.
+const SVG_PREVIEW_CLASS_NAME =
+  'flex w-full items-center justify-center rounded-md bg-white p-3'
 
 function getSidebarPreviewClassName(source: ArtifactSource): string {
   switch (source.type) {
@@ -425,6 +515,12 @@ function getSidebarPreviewClassName(source: ArtifactSource): string {
       return 'h-full w-full border-0 bg-white'
     case 'markdown':
       return cn(MARKDOWN_PREVIEW_CLASS_NAME, 'h-full overflow-auto px-4 py-3')
+    case 'svg':
+      return 'flex h-full w-full items-start justify-center overflow-auto bg-white p-4'
+    case 'mermaid':
+      return 'h-full w-full overflow-auto p-4'
+    case 'code':
+      return 'h-full w-full overflow-auto px-4'
   }
 }
 
@@ -571,6 +667,35 @@ export function ArtifactPreviewPanel({
   )
 }
 
+// The picture a card shows of an image or diagram artifact. The card shows
+// it inert, under a button that opens the artifact.
+function CardPicture({
+  source,
+  isDarkMode,
+}: {
+  source: ArtifactSource
+  isDarkMode: boolean
+}) {
+  switch (source.type) {
+    case 'svg':
+      return (
+        <SvgPreview
+          code={source.svg}
+          className="flex w-full justify-center border-b border-border-subtle bg-white p-3"
+          imageClassName="h-auto max-h-80 w-full object-contain"
+        />
+      )
+    case 'mermaid':
+      return (
+        <div className="max-h-80 overflow-hidden border-b border-border-subtle p-3">
+          <MermaidPreview code={source.mermaid} isDarkMode={isDarkMode} />
+        </div>
+      )
+    default:
+      return null
+  }
+}
+
 /**
  * Full-width inline card shown in the chat scroll. The row itself is a
  * single click target that toggles the artifact sidebar, with a separate
@@ -584,12 +709,14 @@ function ArtifactPreviewInlineCard({
   isSelected = false,
   shouldAutoOpen,
   isStreaming,
+  isDarkMode = true,
   toolCallId,
   messageId,
 }: RenderArtifactPreviewArgs & {
   isSelected?: boolean
   shouldAutoOpen?: boolean
   isStreaming?: boolean
+  isDarkMode?: boolean
   toolCallId?: string
   messageId?: string
 }) {
@@ -658,26 +785,37 @@ function ArtifactPreviewInlineCard({
     openArtifactPreviewSidebar(detail, 'open', toolCallId)
   }, [detail, shouldAutoOpen, toolCallId])
 
+  const toggle = () =>
+    openArtifactPreviewSidebar(detail, 'toggle', toolCallId, followedArtifactId)
+
   return (
     <>
       <div
         className={cn(
-          'my-3 flex w-full items-center rounded-lg border bg-surface-card text-left transition-colors',
+          'my-3 flex w-full flex-wrap items-center overflow-hidden rounded-lg border bg-surface-card text-left transition-colors',
           isSelected
             ? 'border-highlight bg-primary/20'
             : 'border-border-subtle hover:bg-surface-chat-background',
         )}
       >
+        {/* A card that follows its artifact to a later version shows no
+            picture, which would be of the version it drew. */}
+        {!latest && isPicture(source) && (
+          <div className="relative w-full basis-full">
+            <div inert>
+              <CardPicture source={source} isDarkMode={isDarkMode} />
+            </div>
+            <button
+              type="button"
+              onClick={toggle}
+              className="absolute inset-0 cursor-pointer"
+              aria-label={`Open ${displayTitle}`}
+            />
+          </div>
+        )}
         <button
           type="button"
-          onClick={() =>
-            openArtifactPreviewSidebar(
-              detail,
-              'toggle',
-              toolCallId,
-              followedArtifactId,
-            )
-          }
+          onClick={toggle}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-4 self-stretch px-4 py-4 text-left"
           aria-pressed={isSelected}
         >
@@ -720,12 +858,16 @@ function ArtifactPreviewInlineCard({
 
 export const widget = defineGenUIWidget({
   name: 'render_artifact_preview',
-  render: (args, { isActive, isStreaming, toolCallId, messageId }) => (
+  render: (
+    args,
+    { isActive, isStreaming, isDarkMode, toolCallId, messageId },
+  ) => (
     <ArtifactPreviewInlineCard
       {...args}
       isSelected={isActive}
       shouldAutoOpen={isStreaming}
       isStreaming={isStreaming}
+      isDarkMode={isDarkMode}
       toolCallId={toolCallId}
       messageId={messageId}
     />

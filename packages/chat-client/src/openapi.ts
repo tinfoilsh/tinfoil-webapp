@@ -69,7 +69,7 @@ export interface paths {
     put?: never
     /**
      * Read the revisions of stored data
-     * @description Revisions of the account's stored chats, profile and projects, which change when another device writes them.
+     * @description Revisions of the account's stored chats, profile, projects and connectors, which change when another device writes them. A connector's also changes when the harness refreshes its sign-in.
      */
     post: operations['changes']
     delete?: never
@@ -89,7 +89,7 @@ export interface paths {
     put?: never
     /**
      * Run a turn
-     * @description Starts a run that carries out one user action on a chat, and streams it. While the enclave is low on memory, a new turn is refused with SERVICE_BUSY and a retryAfter, so the replies already running can finish; a request sent again for a turn already started still follows its run.
+     * @description Starts a run that carries out one user action on a chat, and streams it. A run lasts at most thirty minutes; one whose time runs out ends with RUN_TIMEOUT, keeping what it replied. While the enclave is low on memory, a new turn is refused with SERVICE_BUSY and a retryAfter, so the replies already running can finish; a request sent again for a turn already started still follows its run.
      */
     post: operations['turn']
     delete?: never
@@ -119,6 +119,32 @@ export interface paths {
      *     this run only; events and the returned thread carry the text alone.
      */
     post: operations['browserResult']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/threads/approve': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Answer a call that waits for approval
+     * @description A call to a connector's tool that the user asked to approve waits for
+     *     their answer: its display's connector.approval is pending, with the id
+     *     the answer names and the time it expires. Approving runs the call;
+     *     declining it, or not answering in time, tells the model the user did
+     *     not let it run. The same answer sent again is accepted; a different
+     *     one, or an answer to a call not waiting, is refused with
+     *     REVISION_CONFLICT.
+     */
+    post: operations['approve']
     delete?: never
     options?: never
     head?: never
@@ -839,6 +865,149 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/v1/connectors/list': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /** List the account's connectors */
+    post: operations['connectorsList']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/connectors/add': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Connect a server
+     * @description Connects the MCP server at url. A server that needs no sign-in is
+     *     connected with its tools. One that does is added signed out, with the
+     *     page the client sends the user to: the harness registers itself with
+     *     the server's authorization server, by its client metadata document
+     *     where the server reads one and dynamically otherwise, and keeps the
+     *     sign-in pending until the user comes back to the client's callback
+     *     with the code and state the client sends to connectors/complete.
+     *     A server that signs in only clients registered in advance is refused
+     *     with CONNECTOR_UNSUPPORTED, and one that does not answer as an MCP
+     *     server with CONNECTOR_UNREACHABLE.
+     */
+    post: operations['connectorsAdd']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/connectors/authorize': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Sign in to a connector again
+     * @description Starts a new sign-in to the connector, whose tokens stay until the sign-in replaces them. A server that no longer asks for one is connected without it, and no page is returned.
+     */
+    post: operations['connectorsAuthorize']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/connectors/complete': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Finish signing in to a connector
+     * @description Sends what the user came back from the sign-in page with, the code, the state and the issuer when the authorization server names one. The harness checks the state against the sign-in pending, trades the code for tokens, which never leave the enclave, and lists the server's tools. A mismatched, expired or refused sign-in is refused with CONNECTOR_SIGN_IN_FAILED.
+     */
+    post: operations['connectorsComplete']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/connectors/update': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /** Change a connector's name, whether chats use it, and what its tools may do */
+    post: operations['connectorsUpdate']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/connectors/refresh': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * List a connector's tools again
+     * @description Lists the tools the server offers now, keeping the permissions given to those it offered before, but that a tool allowed while it only read asks first once its server no longer says it does. A connector whose authorization server no longer accepts its tokens is refused with CONNECTOR_SIGNED_OUT and listed as signedOut.
+     */
+    post: operations['connectorsRefresh']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/connectors/delete': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Remove a connector
+     * @description Removes the connector and asks its authorization server to revoke its tokens.
+     */
+    post: operations['connectorsDelete']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/v1/keys/current': {
     parameters: {
       query?: never
@@ -1250,6 +1419,12 @@ export interface components {
           | 'BROWSER_TIMEOUT'
           | 'CHAT_FLAGGED'
           | 'COMPACTION_FAILED'
+          | 'CONNECTOR_LIMIT'
+          | 'CONNECTOR_NOT_FOUND'
+          | 'CONNECTOR_SIGN_IN_FAILED'
+          | 'CONNECTOR_SIGNED_OUT'
+          | 'CONNECTOR_UNREACHABLE'
+          | 'CONNECTOR_UNSUPPORTED'
           | 'CONTEXT_TOO_LARGE'
           | 'CREDENTIAL_REQUIRED'
           | 'IMPORT_INVALID'
@@ -1273,6 +1448,7 @@ export interface components {
           | 'RUN_IN_FLIGHT'
           | 'RUN_LOG_FULL'
           | 'RUN_NOT_FOUND'
+          | 'RUN_TIMEOUT'
           | 'SEARCH_INDEX_FAILED'
           | 'SEAT_REQUIRED'
           | 'SERVICE_BUSY'
@@ -1319,7 +1495,7 @@ export interface components {
       profileDefaults: components['schemas']['Profile']
       composer: components['schemas']['Composer']
       presets: components['schemas']['Preset'][]
-      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. */
+      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. */
       features: {
         [key: string]: boolean
       }
@@ -1455,7 +1631,8 @@ export interface components {
      *     executor identity and secret for each turn. The token is sent only in
      *     sealed bodies, never in prompts, events or persistent chat records.
      *     Browser actions run sequentially, as many as the turn's task takes
-     *     within the run's time. Only the first browser action of each model
+     *     within the run's time. A client carries on a task that outlasts it
+     *     with a new turn. Only the first browser action of each model
      *     response runs: the harness drops the others, and sends no event for
      *     them. Each waits at
      *     most five minutes for its executor; a timeout ends the run with
@@ -1594,6 +1771,16 @@ export interface components {
        *     read it as its report alone.
        */
       research?: boolean
+      /**
+       * @description The turn offers the model the tools of the account's enabled,
+       *     signed-in connectors. A client sends it only while the session's
+       *     features.connectors is true, and only if it shows connector calls
+       *     and answers their approvals with threads/approve: without it, no
+       *     connector is called, so no call waits on an approval the client
+       *     cannot show. It applies to a stored chat's send, edit, regenerate,
+       *     continue or retry, and not to a research or browser turn.
+       */
+      connectors?: boolean
       /** @description 256 random bits the client keeps, hex encoded, which scope the model enclaves' prompt cache to the client. Turns without one share a cache only within their chat. */
       cacheSecret?: string
     }
@@ -2179,7 +2366,7 @@ export interface components {
       /** @description The widget's current declaration refuses the call's arguments, so the client offers to regenerate them. */
       invalidArguments?: boolean
     }
-    /** @description What a web search or page fetch shows, kept current while it runs. */
+    /** @description What a web search, page fetch or call to a connector's tool shows, kept current while it runs. An ACTIVITY_DELTA's display replaces the call's. */
     ToolDisplay: {
       query?: string
       url?: string
@@ -2189,6 +2376,55 @@ export interface components {
         title: string
         snippet?: string
       }[]
+      connector?: components['schemas']['ConnectorCall']
+    }
+    /** @description The connector a call reached, the tool's name on its server, and the user's approval when the call needs one. */
+    ConnectorCall: {
+      id: string
+      name: string
+      url: string
+      tool: string
+      title?: string
+      approval?: components['schemas']['ToolApproval']
+    }
+    /** @description The user's answer to a call that needs it. A pending approval names the id threads/approve answers it under and when it expires; the call waits until then. */
+    ToolApproval: {
+      id?: string
+      /** @description A client shows a status it does not know as declined. */
+      status: ('pending' | 'approved' | 'declined' | 'expired') | string
+      expiresAt?: components['schemas']['Timestamp']
+    }
+    /** @description What a connector's tool may do in a chat. A reply reads it as each call is made. When a server offers a reply a tool its connector does not list, the reply lists the tool as ask. A tool allowed while its server said it only reads becomes ask once the server no longer says so. A client shows a permission it does not know as ask. */
+    ToolPermission: ('allow' | 'ask' | 'off') | string
+    /** @description A server the account connected, without anything it signs in with, which never leaves the enclave. */
+    Connector: {
+      id: string
+      name: string
+      url: string
+      /** @description Whether chats call its tools. */
+      enabled: boolean
+      /** @description Whether its tools can be called, or the user must sign in first. A client shows a status it does not know as signedOut. */
+      status: ('connected' | 'signedOut') | string
+      /** @description Whether the server asks the user to sign in. */
+      signIn: boolean
+      createdAt: string
+      updatedAt: string
+      tools: {
+        name: string
+        title?: string
+        description?: string
+        /** @description The server says the tool changes nothing. */
+        readOnly?: boolean
+        permission: components['schemas']['ToolPermission']
+      }[]
+    }
+    ApprovalInput: {
+      /** @description The account's content key, base64. */
+      key?: string
+      threadId: components['schemas']['Identifier']
+      runId: string
+      approvalId: string
+      approved: boolean
     }
     /** @description Where a web search or page fetch stands. A client shows a status it does not know as completed. */
     ToolStatus: ('running' | 'completed' | 'failed') | string
@@ -2599,7 +2835,8 @@ export interface components {
       /** @description Empty when the call gave none. */
       title: string
       /** @description The kind of source the artifact shows. A client shows one of a kind it does not know as a generic artifact. */
-      sourceType: ('url' | 'html' | 'markdown') | string
+      sourceType:
+        ('url' | 'html' | 'markdown' | 'svg' | 'mermaid' | 'code') | string
       /** @description When the reply was written, as the message records it. */
       createdAt: string
     }
@@ -2792,6 +3029,19 @@ export interface components {
         'application/json': components['schemas']['Project']
       }
     }
+    /** @description The connector, and the page that signs the user in to it when it needs that. */
+    ConnectorAnswer: {
+      headers: {
+        [name: string]: unknown
+      }
+      content: {
+        'application/json': {
+          connector: components['schemas']['Connector']
+          /** @description The authorization server's page the client sends the user to. Present only while a sign-in the route started is pending. */
+          authorizationUrl?: string
+        }
+      }
+    }
   }
   parameters: {
     /** @description The cursor of the last event of the run the client applied. The stream resumes after it, and starts from the run's first event without it; either starts with a checkpoint when the harness no longer holds the events that follow. A cursor the run never sent is refused. */
@@ -2888,6 +3138,8 @@ export interface operations {
             chats: string
             profile: string
             projects: string
+            /** @description Absent from a harness that keeps no connectors. */
+            connectors?: string
           }
         }
       }
@@ -2928,6 +3180,37 @@ export interface operations {
     }
     responses: {
       /** @description The result was accepted. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': {
+            /** @constant */
+            accepted: true
+          }
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  approve: {
+    parameters: {
+      query?: never
+      header?: {
+        /** @description The instance a run's RUN_STARTED named. A deployment of several harnesses routes a request about the run to it by this header, which says nothing about the caller. */
+        'X-Tinfoil-Harness-Instance'?: components['parameters']['HarnessInstance']
+      }
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ApprovalInput']
+      }
+    }
+    responses: {
+      /** @description The answer was accepted. */
       200: {
         headers: {
           [name: string]: unknown
@@ -4031,6 +4314,159 @@ export interface operations {
           }
         }
       }
+      default: components['responses']['Error']
+    }
+  }
+  connectorsList: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['Keyed']
+      }
+    }
+    responses: {
+      /** @description The account's connectors, the oldest first. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': {
+            connectors: components['schemas']['Connector'][]
+          }
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  connectorsAdd: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description The account's content key, base64. */
+          key?: string
+          /** @description 1 to 64 characters. */
+          name: string
+          /** @description A public HTTPS address on the standard port. */
+          url: string
+        }
+      }
+    }
+    responses: {
+      200: components['responses']['ConnectorAnswer']
+      default: components['responses']['Error']
+    }
+  }
+  connectorsAuthorize: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['KeyedId']
+      }
+    }
+    responses: {
+      200: components['responses']['ConnectorAnswer']
+      default: components['responses']['Error']
+    }
+  }
+  connectorsComplete: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description The account's content key, base64. */
+          key?: string
+          id: components['schemas']['Identifier']
+          code: string
+          state: string
+          iss?: string
+        }
+      }
+    }
+    responses: {
+      200: components['responses']['ConnectorAnswer']
+      default: components['responses']['Error']
+    }
+  }
+  connectorsUpdate: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description The account's content key, base64. */
+          key?: string
+          id: components['schemas']['Identifier']
+          name?: string
+          enabled?: boolean
+          /** @description A permission for each tool named. A tool the connector no longer offers is refused with REVISION_CONFLICT. */
+          tools?: {
+            [key: string]: components['schemas']['ToolPermission']
+          }
+        }
+      }
+    }
+    responses: {
+      200: components['responses']['ConnectorAnswer']
+      default: components['responses']['Error']
+    }
+  }
+  connectorsRefresh: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['KeyedId']
+      }
+    }
+    responses: {
+      200: components['responses']['ConnectorAnswer']
+      default: components['responses']['Error']
+    }
+  }
+  connectorsDelete: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['KeyedId']
+      }
+    }
+    responses: {
+      200: components['responses']['Empty']
       default: components['responses']['Error']
     }
   }
