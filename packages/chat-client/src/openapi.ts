@@ -1495,7 +1495,7 @@ export interface components {
       profileDefaults: components['schemas']['Profile']
       composer: components['schemas']['Composer']
       presets: components['schemas']['Preset'][]
-      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. */
+      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. */
       features: {
         [key: string]: boolean
       }
@@ -1781,7 +1781,7 @@ export interface components {
        *     continue or retry, and not to a research or browser turn.
        */
       connectors?: boolean
-      /** @description 256 random bits the client keeps, hex encoded, which scope the model enclaves' prompt cache to the client. Turns without one share a cache only within their chat. */
+      /** @description 256 random bits the client keeps, hex encoded, which scope the model enclaves' prompt cache to the client. Turns without one share a cache only within their chat. A signed-in client that reads the account's profile sends the profile's promptCacheSecret, which the account's other clients send too. */
       cacheSecret?: string
     }
     /** @description An upload's attachment as a turn sends it back, or the id alone of one the chat already holds. */
@@ -2702,6 +2702,8 @@ export interface components {
       alwaysNotifyEnabled?: boolean
       /** @description How fast replies are read aloud, as the speed a speech request sends. */
       readAloudSpeed?: number
+      /** @description The secret the account's clients send as a turn's options.cacheSecret, so that they share one prompt cache: 256 random bits, hex encoded. Only a client draws it, and the harness never sets one: a client that finds none saves its own, and the account's other clients read it. A client saves one only while the session's features.promptCacheSecret is true. */
+      promptCacheSecret?: string
       hasSeenOnboarding?: boolean
       hasSeenWebSearchIntro?: boolean
       dismissed?: {
@@ -2751,6 +2753,8 @@ export interface components {
       alwaysNotifyEnabled?: boolean
       /** @description How fast replies are read aloud, as the speed a speech request sends. */
       readAloudSpeed?: number
+      /** @description The secret the account's clients send as a turn's options.cacheSecret, so that they share one prompt cache: 256 random bits, hex encoded. Only a client draws it, and the harness never sets one: a client that finds none saves its own, and the account's other clients read it. A client saves one only while the session's features.promptCacheSecret is true. */
+      promptCacheSecret?: string
       hasSeenOnboarding?: boolean
       hasSeenWebSearchIntro?: boolean
       dismissed?: {
@@ -3890,6 +3894,7 @@ export interface operations {
             enterToNewlineEnabled?: boolean
             alwaysNotifyEnabled?: boolean
             readAloudSpeed?: number
+            promptCacheSecret?: string
             hasSeenOnboarding?: boolean
             hasSeenWebSearchIntro?: boolean
             dismissed?: {
