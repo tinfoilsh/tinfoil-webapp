@@ -88,6 +88,8 @@ const RECONNECTING = 'Connection interrupted. Reconnecting…'
 const RESUMING = 'The task was interrupted. Picking it back up…'
 
 const NO_LONGER_QUEUED = 'That message is no longer waiting to be sent.'
+const PAGE_ACCESS_INSTRUCTIONS =
+  'For a task involving the current page, check the open tabs with browser_action before saying you cannot access it. If the active tab is unavailable or an action fails, explain the reason the browser returned and what the user can do next. Do not guess why access failed or silently use a different tab.'
 
 // The panel displays names and thumbnails. Extracted documents stay in the
 // worker instead of crossing the Chrome port with every streamed update.
@@ -653,7 +655,7 @@ export class TaskController {
             },
           }
         : {}),
-      profile: { language },
+      profile: { language, additionalContext: PAGE_ACCESS_INSTRUCTIONS },
       widgets: [],
       options: {
         model: input.model,

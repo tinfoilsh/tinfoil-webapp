@@ -1017,9 +1017,9 @@ test('each turn asks for replies in the language chosen when it is sent', async 
   setReplyLanguage('French')
   await controller.command(send)
   await settled(2)
-  expect(sent.map(({ profile }) => profile)).toEqual([
-    { language: SYSTEM_RESPONSE_LANGUAGE },
-    { language: 'French' },
+  expect(sent.map(({ profile }) => profile?.language)).toEqual([
+    SYSTEM_RESPONSE_LANGUAGE,
+    'French',
   ])
 })
 

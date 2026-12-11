@@ -68,6 +68,28 @@ export function webURL(value: string): string {
   return url.href
 }
 
+const WEB_STORE_HOST = 'chromewebstore.google.com'
+
+export function controllableTabURL(tab: chrome.tabs.Tab): string {
+  const value = tab.pendingUrl || tab.url || ''
+  const url = URL.parse(value)
+  let reason: string
+  if (!url) reason = 'Chrome did not provide the address of this tab.'
+  else if (url.protocol === 'chrome:' || url.protocol === 'chrome-untrusted:')
+    reason = 'Chrome protects its internal pages from extension control.'
+  else if (url.protocol === 'chrome-extension:')
+    reason = 'The extension cannot control extension pages.'
+  else if (url.protocol === 'file:')
+    reason = 'The extension cannot control local files.'
+  else if (url.hostname === WEB_STORE_HOST)
+    reason = 'Chrome protects the Chrome Web Store from extension control.'
+  else return webURL(value)
+  throw new BrowserError(
+    'PAGE_UNAVAILABLE',
+    `${reason} Switch to a regular website and continue in this chat.`,
+  )
+}
+
 const READ_ACTIONS = new Set<BrowserAction['action']>([
   'tabs',
   'read',

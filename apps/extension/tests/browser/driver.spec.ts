@@ -401,6 +401,29 @@ async function inPicture(
   }
 }
 
+test('the browser explains an inaccessible active tab without exposing its address and can continue after navigation', async () => {
+  const { page, tabId } = await startFixture()
+  await page.goto('chrome://settings/')
+  await page.bringToFront()
+  const listed = JSON.parse((await execute({ action: 'tabs' })).text)
+  expect(listed.filter((tab: { active: boolean }) => tab.active)).toEqual([
+    {
+      active: true,
+      unavailable: expect.stringContaining(
+        'Chrome protects its internal pages',
+      ),
+    },
+  ])
+  expect(
+    await worker.evaluate(
+      (tabId) => browserTest.attempt({ action: 'read', tabId }),
+      tabId,
+    ),
+  ).toEqual({ ok: false, code: 'PAGE_UNAVAILABLE' })
+  await page.goto(origin)
+  expect((await execute({ action: 'read', tabId })).text).toContain('Save')
+})
+
 test('real debugger actions edit fields, click, select, keep refs and stop', async () => {
   const { page, tabId } = await startFixture()
   const read = await execute({ action: 'read', tabId })

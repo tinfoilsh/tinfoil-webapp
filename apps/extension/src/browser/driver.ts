@@ -20,7 +20,7 @@ import {
   topmostModal,
 } from './element'
 import { BrowserError, FRAME_UNAVAILABLE, outcomeUnknown } from './errors'
-import { actionSchema, webURL } from './schema'
+import { actionSchema, controllableTabURL, webURL } from './schema'
 import {
   type AXInput,
   BYTES_PER_TOKEN,
@@ -268,12 +268,14 @@ type Page = {
     parameters: Protocol.Page.CaptureScreenshotRequest
   }
 }
-export type TabInfo = {
-  id: number
-  title: string
-  url: string
-  active: boolean
-}
+type TabInfo =
+  | {
+      id: number
+      title: string
+      url: string
+      active: boolean
+    }
+  | { active: true; unavailable: string }
 
 export class BrowserDriver {
   private readonly pages = new Map<number, Page>()
@@ -615,7 +617,15 @@ export class BrowserDriver {
       await this.leave(oldest, left)
     }
     this.check()
-    await chrome.debugger.attach({ tabId }, PROTOCOL_VERSION)
+    try {
+      await chrome.debugger.attach({ tabId }, PROTOCOL_VERSION)
+    } catch (cause) {
+      throw new BrowserError(
+        'ATTACH_FAILED',
+        'Chrome did not let Tinfoil connect to this tab. If DevTools is open on it, close DevTools, then try again in this chat.',
+        { cause },
+      )
+    }
     const root: Target = { session: { tabId } }
     const page: Page = {
       targets: new Map([['', root]]),
@@ -857,7 +867,7 @@ export class BrowserDriver {
         'This tab is no longer available. List the tabs again.',
       )
     }
-    webURL(tab.pendingUrl || tab.url || '')
+    controllableTabURL(tab)
     let page: Page
     try {
       await this.attach(id)
@@ -1008,8 +1018,10 @@ export class BrowserDriver {
       if (tab.id === undefined) continue
       let url: string
       try {
-        url = webURL(tab.pendingUrl || tab.url || '')
-      } catch {
+        url = controllableTabURL(tab)
+      } catch (cause) {
+        if (tab.id === focused[0]?.id && cause instanceof BrowserError)
+          tabs.push({ active: true, unavailable: cause.message })
         continue
       }
       tabs.push({
