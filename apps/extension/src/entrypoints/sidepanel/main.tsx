@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import {
   CLERK_FRONTEND_API,
   CLERK_PUBLISHABLE_KEY,
+  PANEL_CHAT_PARAM,
   WEB_SIGN_IN_URL,
 } from '../../config'
 import { ChatPanel } from '../../panel/chat-panel'
@@ -13,7 +14,12 @@ import { SignInSetup } from '../../ui/sign-in-setup'
 import '../../ui/styles'
 import { useAccent, useDarkMode } from '../../ui/theme'
 import { useWebSession } from '../../ui/web-session'
+import { useWindowId } from '../../ui/window'
 import { sessionToken } from '../../web-session'
+
+// The chat the panel opens on, where a task opened it.
+const OPENS =
+  new URLSearchParams(location.search).get(PANEL_CHAT_PARAM) ?? undefined
 
 // What the panel shows in place of the chat: opening, signing in, or setup.
 function Notice({
@@ -33,11 +39,12 @@ function Notice({
 
 function SignedInApp({ isDarkMode }: { isDarkMode: boolean }) {
   const { isLoaded, userId, clerk, signInError } = useWebSession()
+  const windowId = useWindowId()
   const getToken = useCallback(
     (options?: { skipCache?: boolean }) => sessionToken(clerk, userId, options),
     [clerk, userId],
   )
-  if (!isLoaded)
+  if (!isLoaded || windowId === undefined)
     return (
       <Notice isDarkMode={isDarkMode}>
         <p role="status" className="text-sm text-content-secondary">
@@ -70,6 +77,8 @@ function SignedInApp({ isDarkMode }: { isDarkMode: boolean }) {
     <ChatPanel
       key={userId}
       owner={userId}
+      windowId={windowId}
+      opens={OPENS}
       getToken={getToken}
       isDarkMode={isDarkMode}
     />

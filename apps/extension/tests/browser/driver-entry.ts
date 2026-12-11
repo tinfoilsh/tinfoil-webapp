@@ -8,12 +8,17 @@ export { forgetTaskGroups, noteTaskGroup } from '../../src/browser/task-groups'
 let task:
   | { driver: BrowserDriver; abort: AbortController; interruption?: string }
   | undefined
+// The panel of a task whose chat no test opens.
+const PANEL = 'sidepanel.html'
 export async function start(
   url: string,
   actionTimeoutMs?: number,
   engine?: SearchEngine,
+  panelPath = PANEL,
 ) {
   await stop()
+  const tab = (await chrome.tabs.query({})).find((tab) => tab.url === url)
+  if (!tab?.id) throw new Error('Fixture tab missing')
   const abort = new AbortController()
   const started: NonNullable<typeof task> = {
     driver: new BrowserDriver(
@@ -22,20 +27,15 @@ export async function start(
         started.interruption = cause.code
         abort.abort(cause)
       },
+      tab.windowId,
+      panelPath,
       actionTimeoutMs,
       engine,
     ),
     abort,
   }
   task = started
-  try {
-    const tab = (await chrome.tabs.query({})).find((tab) => tab.url === url)
-    if (!tab?.id) throw new Error('Fixture tab missing')
-    return tab.id
-  } catch (cause) {
-    await stop()
-    throw cause
-  }
+  return tab.id
 }
 export async function execute(action: BrowserAction) {
   if (!task) throw new Error('Browser control is stopped')
@@ -47,6 +47,23 @@ export async function attempt(action: BrowserAction) {
   } catch (cause) {
     if (!(cause instanceof BrowserError)) throw cause
     return { ok: false as const, code: cause.code }
+  }
+}
+// What becomes of an action of another task's, at work beside the one under
+// test.
+export async function elsewhere(action: BrowserAction & { tabId: number }) {
+  const abort = new AbortController()
+  const { windowId } = await chrome.tabs.get(action.tabId)
+  const driver = new BrowserDriver(abort.signal, () => {}, windowId, PANEL)
+  try {
+    await driver.execute(action)
+    return { ok: true as const }
+  } catch (cause) {
+    if (!(cause instanceof BrowserError)) throw cause
+    return { ok: false as const, code: cause.code }
+  } finally {
+    abort.abort()
+    await driver.dispose()
   }
 }
 // The code of what interrupted the task, if anything did.

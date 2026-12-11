@@ -33,7 +33,8 @@ import {
   verifyAndDocument,
   type VerificationDocument,
 } from '@tinfoil/chat-client/verification-document'
-import { BrowserDriver } from './browser/driver'
+import { CUT_OFF, type AccountChats } from './account-chats'
+import type { BrowserDriver } from './browser/driver'
 import {
   BrowserError,
   browserFailure,
@@ -50,23 +51,11 @@ import {
 import { DEFAULT_MODEL, randomSecret, RECONNECT_DELAYS_MS } from './config'
 import type { Command, View } from './messages'
 import type { PromptLibrary } from './settings'
-import {
-  TaskStore,
-  type QueuedMessage,
-  type Task,
-  type TaskPhase,
-} from './storage'
+import { TaskStore, type QueuedMessage, type Task } from './storage'
 
 const TITLE_CHARS = 80
 const CANCEL_TIMEOUT_MS = 15_000
 const MAX_ACTION_WAIT_MS = 5 * 60_000
-// The phases a task rests in. A task stored in any other, as one this build
-// no longer has, was cut off when the extension last stopped.
-const SETTLED_PHASES: ReadonlySet<string> = new Set<TaskPhase>([
-  'idle',
-  'completed',
-  'interrupted',
-])
 const RESUME_PROMPT =
   'Continue my previous task. First observe the current browser state. Reconcile any action that may already have completed before taking another action.'
 const MS_PER_SECOND = 1000
@@ -87,15 +76,23 @@ const MAX_FRUITLESS_RESUMES = 2
 const RESUME_DELAY_MS = 2_000
 const MAX_RESUME_DELAY_MS = 60_000
 const STOPPED = 'Task stopped. Check the page before continuing.'
-const CUT_OFF =
-  'This task was interrupted. Resume to reconnect, or send a new instruction after checking the page.'
 // What a task says of a setback it is getting over by itself.
 const RECONNECTING = 'Connection interrupted. Reconnecting…'
 const RESUMING = 'The task was interrupted. Picking it back up…'
 
 const NO_LONGER_QUEUED = 'That message is no longer waiting to be sent.'
+const OPEN_ELSEWHERE =
+  'That chat is being opened in another panel. Open it again to join it there.'
+// What the model is told of where the user is: a model told only that it
+// may use the browser answers from what it knows, without looking at the
+// page the question is about.
 const PAGE_ACCESS_INSTRUCTIONS =
-  'For a task involving the current page, check the open tabs with browser_action before saying you cannot access it. If the active tab is unavailable or an action fails, explain the reason the browser returned and what the user can do next. Do not guess why access failed or silently use a different tab.'
+  'The user writes to you from a panel beside the web page they have open, and what they ask is usually about that page. Before you answer, look at the page: call browser_action with action "text" for what the page says, or "read" for what can be done on it, and no tabId, which works in the tab they are looking at. Answer without looking only when the request plainly has nothing to do with a page, such as a greeting or a question about what you just said. Do not answer from memory about what a page says, and do not ask the user to paste or describe what you can read yourself. If the page cannot be read or an action fails, and the request needs it, explain the reason the browser returned and what the user can do next. Do not guess why access failed or silently use a different tab.'
+// What the model is told of a task it cannot finish alone: a model not told
+// to ask fills in what it does not know, or stops without saying what it
+// needs.
+const ASK_INSTRUCTIONS =
+  'When a task cannot go on without something only the user knows or can decide, such as a detail a form requires or a choice between options, do not guess it, make it up, or leave the task unfinished without saying so. Stop and ask for it in your reply: say what the page needs, ask one short question for each thing you are missing, and name the options where the page offers some. The user answers in this chat, and you go on from the page as it is then.'
 
 // The panel displays names and thumbnails. Extracted documents stay in the
 // worker instead of crossing the Chrome port with every streamed update.
@@ -127,6 +124,8 @@ type CreateBrowser = (
   signal: AbortSignal,
   interrupted: (cause: BrowserError) => void,
   engine: SearchEngine,
+  // The chat the browser works for.
+  chat: string,
 ) => BrowserExecutor
 
 // The user's settings, read as a task needs them.
@@ -144,6 +143,8 @@ export interface TaskSettings {
   // letting them, which its Clerk metadata keeps.
   creditsAllowed: () => Promise<boolean>
   allowCredits: () => Promise<void>
+  // The secret the account keeps, which scopes its prompt cache.
+  cacheSecret: () => Promise<string>
 }
 
 // What the model is told of a browser action the user did not let Tinfoil
@@ -180,25 +181,23 @@ export class TaskController {
   private resuming = false
   private generation = 0
   private transitions: Promise<void> = Promise.resolve()
-  private readonly summaries = new Map<string, View['tasks'][number]>()
   private credits?: ChatCredits
 
   constructor(
     private readonly client: HarnessClient,
     private readonly owner: string,
     private readonly store: TaskStore,
+    // What the chat shares with the others the account has open.
+    private readonly chats: AccountChats,
     private readonly publish: (view: View) => void,
     private readonly settings: TaskSettings,
-    private readonly createBrowser: CreateBrowser = (
-      signal,
-      interrupted,
-      engine,
-    ) => new BrowserDriver(signal, interrupted, undefined, engine),
+    private readonly createBrowser: CreateBrowser,
   ) {
     client.onCredits = (credits) => {
       this.credits = credits ?? undefined
       void this.emit()
     }
+    chats.watch(this, () => void this.emit())
   }
 
   // Opens on a new chat, or on the chat a panel that lost its connection was
@@ -215,26 +214,14 @@ export class TaskController {
   }
 
   private async load(shown?: string) {
-    const tasks = await this.store.list(this.owner)
+    await this.chats.read()
     // The chat the panel was showing had its task under way when the worker
     // before this one stopped.
-    let cutOff = false
-    for (const summary of tasks) {
-      this.summaries.set(summary.id, {
-        id: summary.id,
-        title: summary.title,
-        updatedAt: summary.updatedAt,
-      })
-      if (!SETTLED_PHASES.has(summary.phase)) {
-        const task = await this.store.get(this.owner, summary.id)
-        if (!task) continue
-        task.phase = 'interrupted'
-        task.error = CUT_OFF
-        await this.store.put(task)
-        cutOff ||= task.id === shown
-      }
-    }
-    this.task = shown ? await this.store.get(this.owner, shown) : undefined
+    const cutOff = !!shown && this.chats.cutOff(shown)
+    this.task =
+      shown && this.chats.open(shown, this)
+        ? await this.store.get(this.owner, shown)
+        : undefined
     // The panel is still open on the task, so the task goes on in it.
     const left = cutOff ? this.task : undefined
     if (left) {
@@ -282,6 +269,11 @@ export class TaskController {
     this.verified = true
   }
 
+  // Whether a chat is the one open here.
+  shows(id: string): boolean {
+    return this.task?.id === id
+  }
+
   private async emit() {
     if (this.disposed) return
     const task = this.task
@@ -290,9 +282,7 @@ export class TaskController {
       verified: this.verified,
       verification: this.verification,
       error: this.error,
-      tasks: [...this.summaries.values()].sort(
-        (a, b) => b.updatedAt - a.updatedAt,
-      ),
+      tasks: this.chats.listed(),
       task: task && {
         id: task.id,
         title: task.title,
@@ -357,11 +347,7 @@ export class TaskController {
   private async save(task: Task) {
     task.updatedAt = Date.now()
     await this.store.put(task)
-    this.summaries.set(task.id, {
-      id: task.id,
-      title: task.title,
-      updatedAt: task.updatedAt,
-    })
+    this.chats.saved(task, this)
     await this.emit()
   }
 
@@ -484,18 +470,26 @@ export class TaskController {
       }
       case 'new':
       case 'select':
-      case 'delete':
+      case 'delete': {
         await this.stopActive()
         this.checkGeneration(generation)
+        // A chat open for other panels is joined where it is open, and not
+        // opened twice.
+        const opened = command.kind === 'new' ? undefined : command.id
+        if (opened !== undefined && !this.chats.open(opened, this))
+          throw new Error(OPEN_ELSEWHERE)
+        if (this.task && this.task.id !== opened)
+          this.chats.close(this.task.id, this)
         if (command.kind === 'delete') {
           await this.store.delete(this.owner, command.id)
-          this.summaries.delete(command.id)
+          this.chats.deleted(command.id, this)
         }
         this.task =
           command.kind === 'select'
             ? await this.store.get(this.owner, command.id)
             : undefined
         await this.emit()
+      }
     }
   }
 
@@ -594,6 +588,7 @@ export class TaskController {
       options,
     )
     this.task = task
+    this.chats.open(task.id, this)
     this.launch(task, turn)
   }
 
@@ -652,6 +647,12 @@ export class TaskController {
     // A turn past the hourly limit is paid with API credits where the
     // account lets them pay, without asking.
     this.client.allowCredits(await this.settings.creditsAllowed())
+    // A turn sent without the account's secret shares a cache with the other
+    // turns of its chat only, and is sent all the same.
+    const cacheSecret = await this.settings.cacheSecret().catch((cause) => {
+      logError('Unable to read the prompt cache secret', cause)
+      return undefined
+    })
     check()
     task.lastPrompt = lastPrompt
     task.model = input.model
@@ -686,6 +687,7 @@ export class TaskController {
         additionalContext: [
           task.prompt?.instructions,
           PAGE_ACCESS_INSTRUCTIONS,
+          ASK_INSTRUCTIONS,
           `For web searches, use browser_action with action "open", url "${SEARCH_DESTINATION}", and text containing the plain search terms. The extension opens the results in ${engine}, the user's chosen engine. Open ordinary links by URL.`,
         ]
           .filter(Boolean)
@@ -700,7 +702,7 @@ export class TaskController {
         genUI: false,
         locale: navigator.language,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        cacheSecret: randomSecret(),
+        ...(cacheSecret ? { cacheSecret } : {}),
       },
       browser: { executorId: crypto.randomUUID(), token: randomSecret() },
     }
@@ -807,6 +809,7 @@ export class TaskController {
         going,
         (cause) => cut.abort(cause),
         task.searchEngine ?? DEFAULT_SEARCH_ENGINE,
+        task.id,
       )
       if (task.receipt) this.client.locate(task.id, task.receipt.instance)
       let next = turn
@@ -1234,7 +1237,11 @@ export class TaskController {
   }
   async dispose() {
     this.disposed = true
-    await this.stop()
+    try {
+      await this.stop()
+    } finally {
+      this.chats.leave(this)
+    }
     this.client.dispose()
   }
 }

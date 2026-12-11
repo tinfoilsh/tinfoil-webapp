@@ -13,6 +13,9 @@ export const WEB_SIGN_IN_URL = new URL('/signin', WEBAPP_URL).href
 export const WEB_UPGRADE_URL = new URL('/chat?upgrade=premium', WEBAPP_URL).href
 export const PANEL_PORT = 'tinfoil-panel'
 export const PANEL_PATH = 'sidepanel.html'
+// Names, in the address of a panel a task opens beside a tab it brings
+// forward, the chat the panel opens on: the task's.
+export const PANEL_CHAT_PARAM = 'chat'
 export const VERIFICATION_CENTER_URL = 'https://verification-center.tinfoil.sh'
 export const TOKEN_TIMEOUT_MS = 30_000
 export const PANEL_HEARTBEAT_MS = 20_000

@@ -50,11 +50,18 @@ export class PanelConnection {
       reject: (cause: unknown) => void
     }
   >()
+  // The worker has told the panel what to show.
+  private told = false
   constructor(
     private readonly owner: string,
+    // The window the panel is in, where the tasks of its chat start.
+    private readonly windowId: number,
     private readonly token: (options?: {
       skipCache?: boolean
     }) => Promise<string | null>,
+    // The chat the panel opens on, where a task opened it beside a tab it
+    // brought forward. A panel the user opens has a new chat.
+    private readonly opens?: string,
   ) {}
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -103,7 +110,10 @@ export class PanelConnection {
         port.disconnect()
       }
       port.onMessage.addListener((message: ToPanel) => {
-        if (message.type === 'state') this.update(message.view)
+        if (message.type === 'state') {
+          this.told = true
+          this.update(message.view)
+        }
         if (message.type === 'replaced') replaced = true
         if (message.type === 'result') {
           const pending = this.pending.get(message.id)
@@ -175,10 +185,11 @@ export class PanelConnection {
           )
       })
       // A panel that lost its connection goes on in the chat it shows.
-      const shown = this.view.task?.id
+      const shown = this.told ? this.view.task?.id : this.opens
       port.postMessage({
         type: 'hello',
         owner: this.owner,
+        windowId: this.windowId,
         ...(shown ? { shown } : {}),
       })
     }

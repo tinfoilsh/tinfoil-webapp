@@ -1,4 +1,5 @@
 import type { HarnessClient } from '@tinfoil/chat-client/client'
+import { initialChat } from '@tinfoil/chat-client/reducer'
 import { SYSTEM_RESPONSE_LANGUAGE } from '@tinfoil/chat-client/response-language'
 import type { Frame, Session, Turn } from '@tinfoil/chat-client/types'
 import 'fake-indexeddb/auto'
@@ -10,12 +11,16 @@ import {
   type FakeClient,
 } from '../../../tests/harness-fixture'
 import { storedThread } from '../../../tests/services/harness/thread-fixture'
+import { AccountChats } from '../src/account-chats'
 import { TaskController } from '../src/controller'
 import type { ToPanel, View } from '../src/messages'
 import { PanelHost } from '../src/panel-host'
-import { TaskStore } from '../src/storage'
+import { TaskStore, type Task } from '../src/storage'
 
 const MODEL = 'gpt-oss-120b'
+// Two windows of the browser.
+const WINDOW = 1
+const OTHER_WINDOW = 2
 const send = {
   kind: 'send' as const,
   content: 'Save the form',
@@ -27,51 +32,64 @@ afterEach(async () => {
   for (const finish of close.splice(0)) await finish()
 })
 
-// A worker's host, with the chats it opened: whose they are, the chat
-// service they talk to, and how they ask for a sign-in.
-function setup() {
-  const store = new TaskStore(crypto.randomUUID())
+// A worker's host, with the chats it opened: whose they are, the chat service
+// they talk to, how they ask for a sign-in, and the browsers their tasks
+// took, each with the window it starts in and the chat its panels open on.
+// The store is that of the worker before it, where one is given.
+function setup(store = new TaskStore(crypto.randomUUID())) {
   const opened: {
     owner: string
     service: FakeClient & { dispose: ReturnType<typeof vi.fn> }
     getToken: (options?: { skipCache?: boolean }) => Promise<string | null>
+    browsers: { windowId: number; chat: string }[]
   }[] = []
   const shared: Pick<View, 'session' | 'verified'>[] = []
   const controllers: TaskController[] = []
   const host = new PanelHost(
-    (owner, getToken, publish) => {
-      const session: Session = {
-        ...testSession,
-        user: { id: owner, anonymous: false },
-        features: { ...testSession.features, browserTools: true },
-        models: [{ ...testSession.models[1], id: MODEL }],
+    (owner) => {
+      const chats = new AccountChats(store, owner)
+      return (getToken, publish, window) => {
+        const session: Session = {
+          ...testSession,
+          user: { id: owner, anonymous: false },
+          features: { ...testSession.features, browserTools: true },
+          models: [{ ...testSession.models[1], id: MODEL }],
+        }
+        signIn({ userId: owner, session })
+        // A copy, as signing the next chat in disposes of the client the
+        // fixture holds for this one.
+        const service = { ...client, dispose: vi.fn() }
+        const browsers: { windowId: number; chat: string }[] = []
+        const controller = new TaskController(
+          service as unknown as HarnessClient,
+          owner,
+          store,
+          chats,
+          publish,
+          {
+            browserAllowed: async () => true,
+            allowBrowser: async () => {},
+            reviewActions: async () => false,
+            replyLanguage: async () => SYSTEM_RESPONSE_LANGUAGE,
+            searchEngine: async () => 'DuckDuckGo',
+            promptLibrary: async () => ({ prompts: [], defaultId: null }),
+            creditsAllowed: async () => false,
+            allowCredits: async () => {},
+            cacheSecret: async () => 'c'.repeat(64),
+          },
+          (_signal, _interrupted, _engine, chat) => {
+            browsers.push({ windowId: window(), chat })
+            return {
+              execute: async () => ({ text: 'Saved' }),
+              describe: async () => 'Click Save',
+              dispose: async () => {},
+            }
+          },
+        )
+        opened.push({ owner, service, getToken, browsers })
+        controllers.push(controller)
+        return controller
       }
-      signIn({ userId: owner, session })
-      const service = Object.assign(client, { dispose: vi.fn() })
-      const controller = new TaskController(
-        service as unknown as HarnessClient,
-        owner,
-        store,
-        publish,
-        {
-          browserAllowed: async () => true,
-          allowBrowser: async () => {},
-          reviewActions: async () => false,
-          replyLanguage: async () => SYSTEM_RESPONSE_LANGUAGE,
-          searchEngine: async () => 'DuckDuckGo',
-          promptLibrary: async () => ({ prompts: [], defaultId: null }),
-          creditsAllowed: async () => false,
-          allowCredits: async () => {},
-        },
-        () => ({
-          execute: async () => ({ text: 'Saved' }),
-          describe: async () => 'Click Save',
-          dispose: async () => {},
-        }),
-      )
-      opened.push({ owner, service, getToken })
-      controllers.push(controller)
-      return controller
     },
     (view) => shared.push(view),
   )
@@ -79,7 +97,7 @@ function setup() {
     for (const controller of controllers) await controller.dispose()
     await store.close()
   })
-  return { host, opened, shared }
+  return { host, opened, shared, store }
 }
 
 // A panel's connection, as the worker holds it.
@@ -185,59 +203,207 @@ function heldRun(service: FakeClient) {
   return run
 }
 
-// A panel of an account's whose chats are open and replying.
+// A panel the user opened, whose chat is replying.
 async function replying() {
   const { host, opened, shared } = setup()
   const first = connect(host)
-  first.say({ type: 'hello', owner: 'alice' })
+  first.say({ type: 'hello', owner: 'alice', windowId: WINDOW })
   await first.until((view) => !!view.session)
   const run = heldRun(opened[0].service)
   first.say({ type: 'command', id: 'send', command: send })
   await first.until((view) => view.task?.phase === 'running' && !!run.turn)
-  return { host, opened, shared, first, run }
+  return { host, opened, shared, first, run, chat: run.turn!.threadId }
 }
 
-test('a second panel of an account shows the chats its first has open, and the reply under way goes on in both', async () => {
-  const { host, opened, first, run } = await replying()
-  const second = connect(host)
-  second.say({ type: 'hello', owner: 'alice' })
+// A panel that opens on a chat, as one does that a task opens beside a tab
+// it brings forward.
+function openedOn(host: PanelHost, chat: string, windowId = WINDOW) {
+  const panel = connect(host)
+  panel.say({ type: 'hello', owner: 'alice', windowId, shown: chat })
+  return panel
+}
+
+// Another panel the user opened, with the chat service of its own chat.
+async function another(
+  host: PanelHost,
+  opened: ReturnType<typeof setup>['opened'],
+  windowId = WINDOW,
+) {
+  const panel = connect(host)
+  panel.say({ type: 'hello', owner: 'alice', windowId })
+  await panel.until((view) => !!view.session)
+  return { panel, service: opened.at(-1)!.service }
+}
+
+// Another panel the user opened, whose own chat is replying too.
+async function alsoReplying(
+  host: PanelHost,
+  opened: ReturnType<typeof setup>['opened'],
+  windowId = WINDOW,
+) {
+  const { panel, service } = await another(host, opened, windowId)
+  const run = heldRun(service)
+  panel.say({ type: 'command', id: 'send', command: send })
+  await panel.until((view) => view.task?.phase === 'running' && !!run.turn)
+  return { panel, run, chat: run.turn!.threadId }
+}
+
+// What the worker answered a request of a panel's.
+const answered = (panel: ReturnType<typeof connect>, id: string) =>
+  vi.waitFor(() => {
+    const result = panel.received.find(
+      (message) => message.type === 'result' && message.id === id,
+    )
+    if (!result) throw new Error('Not answered yet')
+    return result
+  })
+
+test('a panel the user opens has a chat of its own, and replies go on side by side', async () => {
+  const { host, opened, first, run, chat } = await replying()
+  const { panel: second, service } = await another(host, opened)
+  // It opens on a new chat, and lists the chat of the first.
+  expect(second.view()?.task).toBeUndefined()
+  expect(second.view()?.tasks.map(({ id }) => id)).toEqual([chat])
+  expect(opened.map(({ owner }) => owner)).toEqual(['alice', 'alice'])
+
+  const beside = heldRun(service)
+  second.say({
+    type: 'command',
+    id: 'send',
+    command: { ...send, content: 'Book the room' },
+  })
+  await second.until((view) => view.task?.phase === 'running' && !!beside.turn)
+  expect(beside.turn!.threadId).not.toBe(chat)
+  expect(first.view()?.task).toMatchObject({ id: chat, phase: 'running' })
+  // The first panel lists the chat the second began.
+  const listed = await first.until((view) => view.tasks.length === 2)
+  expect(listed.tasks.map(({ id }) => id).sort()).toEqual(
+    [chat, beside.turn!.threadId].sort(),
+  )
+
+  run.finish()
+  await first.until((view) => view.task?.phase === 'completed')
+  expect(second.view()?.task).toMatchObject({
+    id: beside.turn!.threadId,
+    phase: 'running',
+  })
+  beside.finish()
+  const done = await second.until((view) => view.task?.phase === 'completed')
+  expect(done.task?.error).toBeUndefined()
+  expect(first.view()?.task?.id).toBe(chat)
+})
+
+test('a chat that becomes the last changed comes first in the list of every panel', async () => {
+  const { host, opened, first, run, chat } = await replying()
+  run.finish()
+  await first.until((view) => view.task?.phase === 'completed')
+  const {
+    panel: second,
+    run: beside,
+    chat: later,
+  } = await alsoReplying(host, opened)
+  beside.finish()
+  await second.until((view) => view.task?.phase === 'completed')
+  expect(second.view()?.tasks.map(({ id }) => id)).toEqual([later, chat])
+
+  const next = heldRun(opened[0].service)
+  first.say({ type: 'command', id: 'send', command: send })
+  await first.until((view) => view.task?.phase === 'running' && !!next.turn)
+  const listed = await second.until((view) => view.tasks[0]?.id === chat)
+  expect(listed.tasks.map(({ id }) => id)).toEqual([chat, later])
+})
+
+test('a panel that opens on a chat another shows joins it, and what either asks shows in both', async () => {
+  const { host, opened, first, run, chat } = await replying()
+  const second = openedOn(host, chat)
   await second.until((view) => view.task?.phase === 'running')
   await vi.waitFor(() => expect(second.view()).toEqual(first.view()))
-  expect(opened.map(({ owner }) => owner)).toEqual(['alice'])
+  expect(opened).toHaveLength(1)
   expect(first.received).not.toContainEqual({ type: 'replaced' })
   expect(first.disconnect).not.toHaveBeenCalled()
 
-  run.finish()
-  const done = await second.until((view) => view.task?.phase === 'completed')
-  expect(done.task?.error).toBeUndefined()
-  await vi.waitFor(() => expect(first.view()).toEqual(second.view()))
+  second.say({ type: 'command', id: 'stop', command: { kind: 'stop' } })
+  await first.until((view) => view.task?.phase === 'interrupted')
+  expect(await answered(second, 'stop')).toEqual({ type: 'result', id: 'stop' })
+  expect(second.view()).toEqual(first.view())
+  expect(run.turn!.threadId).toBe(chat)
 
-  // A panel that joins chats at rest is shown them without waiting for them
-  // to change.
-  const third = connect(host)
-  third.say({ type: 'hello', owner: 'alice' })
-  expect(third.view()?.task?.phase).toBe('completed')
+  // A panel that joins a chat at rest is shown it without waiting for it to
+  // change.
+  const third = openedOn(host, chat)
+  expect(third.view()?.task?.phase).toBe('interrupted')
   expect(third.view()).toEqual(second.view())
 })
 
-test('what one panel asks of the chats shows in the others', async () => {
-  const { host, first } = await replying()
-  const second = connect(host)
-  second.say({ type: 'hello', owner: 'alice' })
-  await second.until((view) => view.task?.phase === 'running')
-  second.say({ type: 'command', id: 'stop', command: { kind: 'stop' } })
-  await first.until((view) => view.task?.phase === 'interrupted')
-  await vi.waitFor(() =>
-    expect(second.received).toContainEqual({ type: 'result', id: 'stop' }),
-  )
-  expect(second.view()?.task?.phase).toBe('interrupted')
+test('a panel that picks a chat open for another joins it there, and its own chat closes', async () => {
+  const { host, opened, first, run, chat } = await replying()
+  const { panel: second } = await alsoReplying(host, opened)
+
+  second.say({
+    type: 'command',
+    id: 'select',
+    command: { kind: 'select', id: chat },
+  })
+  expect(await answered(second, 'select')).toEqual({
+    type: 'result',
+    id: 'select',
+  })
   expect(second.view()).toEqual(first.view())
+  expect(second.view()?.task).toMatchObject({ id: chat, phase: 'running' })
+  // The chat it left had no other panel, so it closed, and its reply
+  // stopped.
+  await vi.waitFor(() => expect(opened[1].service.dispose).toHaveBeenCalled())
+  expect(opened[0].service.dispose).not.toHaveBeenCalled()
+  expect(opened).toHaveLength(2)
+
+  run.finish()
+  await second.until((view) => view.task?.phase === 'completed')
+  await vi.waitFor(() => expect(first.view()).toEqual(second.view()))
 })
 
-test('chats stay open, and their reply goes on, until the last of their panels closes', async () => {
-  const { host, opened, shared, first, run } = await replying()
-  const second = connect(host)
-  second.say({ type: 'hello', owner: 'alice' })
+test('a panel that leaves a chat others show for another stops the reply it leaves', async () => {
+  const { host, opened, first, chat } = await replying()
+  const joined = openedOn(host, chat)
+  await joined.until((view) => view.task?.phase === 'running')
+  const { chat: other } = await alsoReplying(host, opened)
+
+  joined.say({
+    type: 'command',
+    id: 'select',
+    command: { kind: 'select', id: other },
+  })
+  await joined.until((view) => view.task?.id === other)
+  expect(joined.view()?.task?.phase).toBe('running')
+  // The chat it left stays open for the panel still showing it.
+  const left = await first.until((view) => view.task?.phase === 'interrupted')
+  expect(left.task?.id).toBe(chat)
+  expect(opened[0].service.dispose).not.toHaveBeenCalled()
+})
+
+test('a chat deleted from another panel is deleted where it is open', async () => {
+  const { host, opened, first, chat } = await replying()
+  const { panel: second, chat: own } = await alsoReplying(host, opened)
+
+  second.say({
+    type: 'command',
+    id: 'delete',
+    command: { kind: 'delete', id: chat },
+  })
+  expect(await answered(second, 'delete')).toEqual({
+    type: 'result',
+    id: 'delete',
+  })
+  // The panel that showed it is on a new chat, and the chat of the panel
+  // that deleted it goes on.
+  expect(first.view()?.task).toBeUndefined()
+  await second.until((view) => view.tasks.length === 1)
+  expect(second.view()?.tasks.map(({ id }) => id)).toEqual([own])
+  expect(second.view()?.task).toMatchObject({ id: own, phase: 'running' })
+})
+
+test('a chat stays open, and its reply goes on, until the last of its panels closes', async () => {
+  const { host, opened, shared, first, run, chat } = await replying()
+  const second = openedOn(host, chat)
   await second.until((view) => view.task?.phase === 'running')
 
   first.leave()
@@ -252,17 +418,60 @@ test('chats stay open, and their reply goes on, until the last of their panels c
   expect(shared.at(-1)).toEqual({ verified: false })
   // The next panel of the account opens its chats again.
   const third = connect(host)
-  third.say({ type: 'hello', owner: 'alice' })
+  third.say({ type: 'hello', owner: 'alice', windowId: WINDOW })
   await third.until((view) => !!view.session)
   expect(opened.map(({ owner }) => owner)).toEqual(['alice', 'alice'])
+})
+
+test('a chat closes with the last of its panels, and the other chats stay open', async () => {
+  const { host, opened, shared, first, chat } = await replying()
+  const { panel: second, run: beside } = await alsoReplying(host, opened)
+
+  first.leave()
+  await vi.waitFor(() => expect(opened[0].service.dispose).toHaveBeenCalled())
+  expect(opened[1].service.dispose).not.toHaveBeenCalled()
+  expect(shared.at(-1)).toMatchObject({ verified: true })
+  beside.finish()
+  const done = await second.until((view) => view.task?.phase === 'completed')
+  expect(done.task?.error).toBeUndefined()
+  // The chat that closed, its reply stopped, is another panel's to open.
+  second.say({
+    type: 'command',
+    id: 'select',
+    command: { kind: 'select', id: chat },
+  })
+  const taken = await second.until((view) => view.task?.id === chat)
+  expect(taken.task?.phase).toBe('interrupted')
+  expect(opened).toHaveLength(2)
+
+  second.leave()
+  await vi.waitFor(() => expect(opened[1].service.dispose).toHaveBeenCalled())
+  expect(shared.at(-1)).toEqual({ verified: false })
+})
+
+test('a task starts in the window its chat was last written to from, and its panels open on its chat', async () => {
+  const { host, opened, first, run, chat } = await replying()
+  expect(opened[0].browsers).toEqual([{ windowId: WINDOW, chat }])
+  run.finish()
+  await first.until((view) => view.task?.phase === 'completed')
+
+  const elsewhere = openedOn(host, chat, OTHER_WINDOW)
+  await elsewhere.until((view) => view.task?.phase === 'completed')
+  const next = heldRun(opened[0].service)
+  elsewhere.say({ type: 'command', id: 'send', command: send })
+  await elsewhere.until((view) => view.task?.phase === 'running' && !!next.turn)
+  expect(opened[0].browsers).toEqual([
+    { windowId: WINDOW, chat },
+    { windowId: OTHER_WINDOW, chat },
+  ])
 })
 
 test('a sign-in is asked of the panel last heard from, and of another when that one leaves without answering', async () => {
   const { host, opened } = setup()
   const first = connect(host)
-  first.say({ type: 'hello', owner: 'alice' })
+  first.say({ type: 'hello', owner: 'alice', windowId: WINDOW })
   const second = connect(host)
-  second.say({ type: 'hello', owner: 'alice' })
+  second.say({ type: 'hello', owner: 'alice', windowId: WINDOW })
   const { getToken } = opened[0]
 
   const fromSecond = getToken()
@@ -287,21 +496,156 @@ test('a sign-in is asked of the panel last heard from, and of another when that 
 })
 
 test('another account takes the place of the chats open, whose panels are each told so', async () => {
-  const { host, opened, first } = await replying()
-  const second = connect(host)
-  second.say({ type: 'hello', owner: 'alice' })
+  const { host, opened, first, chat } = await replying()
+  const second = openedOn(host, chat)
   await second.until((view) => view.task?.phase === 'running')
+  const { panel: third } = await another(host, opened)
 
   const other = connect(host)
-  other.say({ type: 'hello', owner: 'bob' })
+  other.say({ type: 'hello', owner: 'bob', windowId: WINDOW })
   const shown = await other.until((view) => !!view.session)
   expect(shown.session?.user.id).toBe('bob')
   expect(shown.task).toBeUndefined()
-  expect(opened.map(({ owner }) => owner)).toEqual(['alice', 'bob'])
+  expect(opened.map(({ owner }) => owner)).toEqual(['alice', 'alice', 'bob'])
   expect(opened[0].service.dispose).toHaveBeenCalled()
-  for (const panel of [first, second]) {
+  expect(opened[1].service.dispose).toHaveBeenCalled()
+  for (const panel of [first, second, third]) {
     expect(panel.received.at(-1)).toEqual({ type: 'replaced' })
     expect(panel.disconnect).toHaveBeenCalled()
   }
   expect(other.received).not.toContainEqual({ type: 'replaced' })
+})
+
+test('stopping the tasks of a window leaves those of other windows at work', async () => {
+  const { host, opened, first, run, chat } = await replying()
+  const { panel: second } = await alsoReplying(host, opened, OTHER_WINDOW)
+
+  host.stop(OTHER_WINDOW)
+  await second.until((view) => view.task?.phase === 'interrupted')
+  expect(first.view()?.task).toMatchObject({ id: chat, phase: 'running' })
+
+  // A chat shown in a window is stopped from it too, wherever it was last
+  // written to from.
+  const shown = openedOn(host, chat, OTHER_WINDOW)
+  await shown.until((view) => view.task?.phase === 'running')
+  host.stop(OTHER_WINDOW)
+  await first.until((view) => view.task?.phase === 'interrupted')
+  expect(run.turn!.threadId).toBe(chat)
+})
+
+test('a panel that starts a new chat leaves the chat it shared to the panels still showing it', async () => {
+  const { host, opened, first, chat } = await replying()
+  const joined = openedOn(host, chat)
+  await joined.until((view) => view.task?.phase === 'running')
+
+  joined.say({ type: 'command', id: 'new', command: { kind: 'new' } })
+  expect(await answered(joined, 'new')).toEqual({ type: 'result', id: 'new' })
+  // It shows no chat at once, and the chat it left lists among the others.
+  expect(joined.view()?.task).toBeUndefined()
+  expect(joined.view()?.tasks.map(({ id }) => id)).toEqual([chat])
+  await joined.until((view) => !!view.session)
+  expect(opened).toHaveLength(2)
+  // The reply it left is stopped, as one is that its only panel leaves.
+  const left = await first.until((view) => view.task?.phase === 'interrupted')
+  expect(left.task?.id).toBe(chat)
+  expect(opened[0].service.dispose).not.toHaveBeenCalled()
+
+  const own = heldRun(opened[1].service)
+  joined.say({ type: 'command', id: 'send', command: send })
+  await joined.until((view) => view.task?.phase === 'running' && !!own.turn)
+  expect(own.turn!.threadId).not.toBe(chat)
+  expect(first.view()?.task?.id).toBe(chat)
+})
+
+test('a panel alone on its chat opens another in its place', async () => {
+  const { opened, first, run, chat } = await replying()
+  run.finish()
+  await first.until((view) => view.task?.phase === 'completed')
+
+  first.say({ type: 'command', id: 'new', command: { kind: 'new' } })
+  await first.until((view) => !view.task)
+  const next = heldRun(opened[0].service)
+  first.say({ type: 'command', id: 'send', command: send })
+  await first.until((view) => view.task?.phase === 'running' && !!next.turn)
+  expect(next.turn!.threadId).not.toBe(chat)
+  next.finish()
+  await first.until((view) => view.task?.phase === 'completed')
+
+  first.say({
+    type: 'command',
+    id: 'select',
+    command: { kind: 'select', id: chat },
+  })
+  await first.until((view) => view.task?.id === chat)
+  expect(opened).toHaveLength(1)
+  expect(opened[0].service.dispose).not.toHaveBeenCalled()
+})
+
+test('a panel that picks a chat no panel shows opens it for itself, leaving the chat it shared', async () => {
+  const { host, opened, first, run, chat: earlier } = await replying()
+  run.finish()
+  await first.until((view) => view.task?.phase === 'completed')
+  first.say({ type: 'command', id: 'new', command: { kind: 'new' } })
+  await first.until((view) => !view.task)
+  const later = heldRun(opened[0].service)
+  first.say({ type: 'command', id: 'send', command: send })
+  await first.until((view) => view.task?.phase === 'running' && !!later.turn)
+  const joined = openedOn(host, later.turn!.threadId)
+  await joined.until((view) => view.task?.phase === 'running')
+
+  joined.say({
+    type: 'command',
+    id: 'select',
+    command: { kind: 'select', id: earlier },
+  })
+  const picked = await joined.until((view) => view.task?.id === earlier)
+  expect(picked.task?.phase).toBe('completed')
+  expect(opened).toHaveLength(2)
+  const left = await first.until((view) => view.task?.phase === 'interrupted')
+  expect(left.task?.id).toBe(later.turn!.threadId)
+})
+
+test('each chat a stopped worker cut off is taken up again for the panels that show it', async () => {
+  const store = new TaskStore(crypto.randomUUID())
+  // What a worker that stops with two tasks under way leaves of them.
+  const cutOff = (id: string): Task => ({
+    id,
+    owner: 'alice',
+    title: id,
+    updatedAt: 1,
+    state: initialChat(),
+    phase: 'running',
+    lastPrompt: 'Save the form',
+    model: MODEL,
+    effort: 'low',
+  })
+  await store.put(cutOff('first'))
+  await store.put(cutOff('second'))
+  const { host, opened } = setup(store)
+  const first = openedOn(host, 'first')
+  const firstRun = heldRun(opened[0].service)
+  const second = openedOn(host, 'second')
+  const secondRun = heldRun(opened[1].service)
+  // A panel that showed the same chat as another joins it as it opens.
+  const beside = openedOn(host, 'first')
+  expect(opened).toHaveLength(2)
+
+  await first.until((view) => view.task?.phase === 'running' && !!firstRun.turn)
+  await second.until(
+    (view) => view.task?.phase === 'running' && !!secondRun.turn,
+  )
+  expect(firstRun.turn!.threadId).toBe('first')
+  expect(secondRun.turn!.threadId).toBe('second')
+  await beside.until((view) => view.task?.id === 'first')
+  firstRun.finish()
+  secondRun.finish()
+  expect(
+    (await first.until((view) => view.task?.phase === 'completed')).task?.id,
+  ).toBe('first')
+  expect(
+    (await second.until((view) => view.task?.phase === 'completed')).task?.id,
+  ).toBe('second')
+  expect(
+    (await beside.until((view) => view.task?.phase === 'completed')).task?.id,
+  ).toBe('first')
 })

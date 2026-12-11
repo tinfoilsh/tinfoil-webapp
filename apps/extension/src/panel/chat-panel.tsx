@@ -332,16 +332,22 @@ function ReviewCard({
 
 export function ChatPanel({
   owner,
+  windowId,
+  opens,
   getToken,
   isDarkMode,
 }: {
   owner: string
+  // The window the panel is in.
+  windowId: number
+  // The chat the panel opens on, where a task opened it.
+  opens?: string
   getToken: (options?: { skipCache?: boolean }) => Promise<string | null>
   isDarkMode: boolean
 }) {
   const connection = useMemo(
-    () => new PanelConnection(owner, getToken),
-    [owner, getToken],
+    () => new PanelConnection(owner, windowId, getToken, opens),
+    [owner, windowId, getToken, opens],
   )
   const view = useSyncExternalStore(connection.subscribe, connection.snapshot)
   const { user } = useUser()

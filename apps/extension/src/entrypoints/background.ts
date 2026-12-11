@@ -1,10 +1,13 @@
 import { HarnessClient } from '@tinfoil/chat-client/client'
 import { logError } from '@tinfoil/chat-client/logging'
 import { defineBackground } from 'wxt/utils/define-background'
+import { AccountChats } from '../account-chats'
+import { BrowserDriver, releaseLeftTabs } from '../browser/driver'
 import { releaseLeftGroups } from '../browser/task-groups'
 import {
   CONTROLPLANE_URL,
   HARNESS_URL,
+  PANEL_CHAT_PARAM,
   PANEL_PATH,
   PANEL_PORT,
 } from '../config'
@@ -15,6 +18,7 @@ import {
   browserAllowed,
   catalog,
   chosenSearchEngine,
+  keptCacheSecret,
   privacyVerified,
   promptLibrary,
   replyLanguage,
@@ -25,27 +29,43 @@ import { TaskStore } from '../storage'
 export default defineBackground(() => {
   const store = new TaskStore()
   const panels = new PanelHost(
-    (owner, getToken, publish) =>
-      new TaskController(
-        new HarnessClient(HARNESS_URL, getToken, undefined, CONTROLPLANE_URL),
-        owner,
-        store,
-        publish,
-        {
-          browserAllowed: () => browserAllowed.getValue(),
-          allowBrowser: () => browserAllowed.setValue(true),
-          reviewActions: () => reviewActions.getValue(),
-          replyLanguage: () => replyLanguage.getValue(),
-          searchEngine: () => chosenSearchEngine.getValue(),
-          promptLibrary: () => promptLibrary(owner).getValue(),
-          creditsAllowed: async () => {
-            const kept = await apiCreditsAllowed.getValue()
-            return kept?.owner === owner && kept.allowed
+    (owner) => {
+      const chats = new AccountChats(store, owner)
+      return (getToken, publish, window) =>
+        new TaskController(
+          new HarnessClient(HARNESS_URL, getToken, undefined, CONTROLPLANE_URL),
+          owner,
+          store,
+          chats,
+          publish,
+          {
+            browserAllowed: () => browserAllowed.getValue(),
+            allowBrowser: () => browserAllowed.setValue(true),
+            reviewActions: () => reviewActions.getValue(),
+            replyLanguage: () => replyLanguage.getValue(),
+            searchEngine: () => chosenSearchEngine.getValue(),
+            promptLibrary: () => promptLibrary(owner).getValue(),
+            creditsAllowed: async () => {
+              const kept = await apiCreditsAllowed.getValue()
+              return kept?.owner === owner && kept.allowed
+            },
+            allowCredits: () =>
+              apiCreditsAllowed.setValue({ owner, allowed: true }),
+            cacheSecret: () => keptCacheSecret(owner),
           },
-          allowCredits: () =>
-            apiCreditsAllowed.setValue({ owner, allowed: true }),
-        },
-      ),
+          // A task starts in the tab shown by the window its chat was last
+          // written to from, and the panels it opens show its chat.
+          (signal, interrupted, engine, chat) =>
+            new BrowserDriver(
+              signal,
+              interrupted,
+              window(),
+              `${PANEL_PATH}?${new URLSearchParams({ [PANEL_CHAT_PARAM]: chat })}`,
+              undefined,
+              engine,
+            ),
+        )
+    },
     ({ session, verified }) =>
       void Promise.all([
         privacyVerified.setValue(verified),
@@ -99,8 +119,26 @@ export default defineBackground(() => {
   void releaseLeftGroups().catch((cause) =>
     logError('Unable to return the tabs a task left grouped', cause),
   )
-  chrome.commands.onCommand.addListener((command) => {
-    if (command === 'stop-task') panels.stop()
+  // So were the tabs still under its control.
+  void releaseLeftTabs().catch((cause) =>
+    logError('Unable to give back the tabs a task left under control', cause),
+  )
+  // The shortcut stops the tasks of the window it is pressed in. Chrome names
+  // no tab where the window in front has none, and the tasks stopped are then
+  // those of the browser window last in front.
+  chrome.commands.onCommand.addListener((command, tab) => {
+    if (command !== 'stop-task') return
+    void (
+      tab
+        ? Promise.resolve(tab.windowId)
+        : chrome.windows.getLastFocused().then(({ id }) => id)
+    )
+      .then((windowId) => {
+        if (windowId !== undefined) panels.stop(windowId)
+      })
+      .catch((cause) =>
+        logError('Unable to stop the tasks of the window in front', cause),
+      )
   })
   chrome.runtime.onConnect.addListener((port) => {
     const sender = port.sender

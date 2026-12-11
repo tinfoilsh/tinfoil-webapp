@@ -8,6 +8,7 @@ import { DEFAULT_ACCENT, type Accent } from '@tinfoil/chat-ui/accent'
 import { useEffect, useMemo, useState } from 'react'
 import { storage, type WxtStorageItem } from 'wxt/utils/storage'
 import { DEFAULT_SEARCH_ENGINE, type SearchEngine } from './browser/search'
+import { randomSecret } from './config'
 import type { Catalog } from './model-choice'
 
 // Whether the user let Tinfoil read their tabs and act in them. A task asks
@@ -80,6 +81,25 @@ export async function editPromptLibrary(
   await navigator.locks.request(item.key, async () => {
     await item.setValue(change(await item.getValue()))
   })
+}
+
+const CACHE_SECRET = /^[0-9a-f]{64}$/
+const promptCacheSecret = (owner: string) =>
+  storage.defineItem<string | null>(`local:promptCacheSecret:${owner}`, {
+    fallback: null,
+  })
+
+// The secret that scopes an account's prompt cache at the model enclaves,
+// which the extension keeps once it has drawn it. Turns that send the same
+// one read from the same cache, so a turn reads anew only what the chat has
+// gained since the turn before it.
+export async function keptCacheSecret(owner: string): Promise<string> {
+  const item = promptCacheSecret(owner)
+  const kept = await item.getValue()
+  if (kept && CACHE_SECRET.test(kept)) return kept
+  const secret = randomSecret()
+  await item.setValue(secret)
+  return secret
 }
 
 // The language replies are written in. The browser's language applies while
