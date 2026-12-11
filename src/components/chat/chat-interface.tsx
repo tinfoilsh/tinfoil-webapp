@@ -184,7 +184,11 @@ import {
   verifyChatService,
   watchChatService,
 } from '@/services/harness/attestation'
-import { ERROR_CODES, QUOTA_KINDS } from '@/services/harness/protocol'
+import {
+  ERROR_CODES,
+  QUOTA_KINDS,
+  WRITTEN_ANSWERS_FEATURE,
+} from '@/services/harness/protocol'
 import { reportProfileError, useHarness } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
 import { createStore, useStore } from '@/services/harness/store'
@@ -929,10 +933,12 @@ export function ChatInterface({
   })
   const canAnswer = canChangeMessages && !isStreaming && !currentChatIsFlagged
   const canSubmitAnswers = canChat && !isStreaming && !generationBlocked
+  const canWriteAnswers = session?.features[WRITTEN_ANSWERS_FEATURE] === true
   const questionAnswering = useMemo<QuestionAnswering>(
     () => ({
       canAnswer,
       canSubmit: canSubmitAnswers,
+      canWrite: canWriteAnswers,
       saves: thread.answerSaves,
       sent: thread.sentAnswers,
       answer: (messageId, toolCallId, changes) =>
@@ -940,7 +946,13 @@ export function ChatInterface({
       retry: () => void questionActions.current.retry(),
       submit: () => questionActions.current.submit(),
     }),
-    [canAnswer, canSubmitAnswers, thread.answerSaves, thread.sentAnswers],
+    [
+      canAnswer,
+      canSubmitAnswers,
+      canWriteAnswers,
+      thread.answerSaves,
+      thread.sentAnswers,
+    ],
   )
   const artifactVersions = useMemo<ArtifactVersions | undefined>(
     () =>

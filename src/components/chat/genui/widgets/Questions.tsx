@@ -1,7 +1,14 @@
 import { Card } from '@/components/ui/card'
 import { cn } from '@/components/ui/utils'
-import { sameAnswers } from '@/services/harness/question-answers'
-import { useContext } from 'react'
+import { MAX_WRITTEN_ANSWER_LENGTH } from '@/services/harness/protocol'
+import {
+  answeredQuestions,
+  changedAnswers,
+  sameAnswers,
+} from '@/services/harness/question-answers'
+import type { AnswerChanges, GivenAnswers } from '@/services/harness/types'
+import { useContext, useState } from 'react'
+import { isImeComposition } from '../../keyboard-utils'
 import { QuestionsContext } from '../questions-context'
 import { defineGenUIWidget, type GenUIRenderContext } from '../types'
 import type { RenderQuestionsArgs } from '../widget-args'
@@ -27,26 +34,88 @@ function toggled(
   return ordered.length ? ordered : null
 }
 
+// The change that saves what a question's field holds, or null when the
+// widget already holds it. A field left blank takes the written answer back.
+// A single-choice question holds an option or a written answer, so a change
+// that gives it one takes the other back: the changes that wait for a save
+// then never give it both together, which the harness refuses.
+function writing(
+  question: Question,
+  given: GivenAnswers,
+  draft: string,
+): AnswerChanges | null {
+  const text = draft.trim()
+  if (text === (given.written?.[question.id] ?? '')) return null
+  return {
+    ...(text && question.selection === 'single' && given.answers?.[question.id]
+      ? { answers: { [question.id]: null } }
+      : {}),
+    written: { [question.id]: text || null },
+  }
+}
+
 function QuestionsCard({
   args: { title, questions },
-  ctx: { toolCallId, messageId, answers, isStreaming },
+  ctx: { toolCallId, messageId, answers, written, isStreaming },
 }: {
   args: RenderQuestionsArgs
   ctx: GenUIRenderContext
 }) {
   const answering = useContext(QuestionsContext)
   const editable = !!answering?.canAnswer && !isStreaming
+  const writable = editable && !!answering?.canWrite
+  // What the user is writing in each question's field, by question id. A
+  // field saves when the user leaves it, not as they type.
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
   const save = toolCallId ? answering?.saves[toolCallId] : undefined
-  const answered = questions.filter(
-    (question) => answers?.[question.id] !== undefined,
-  ).length
-  const unsent =
-    !!toolCallId && !sameAnswers(answers, answering?.sent[toolCallId])
+  const given: GivenAnswers = { answers, written }
+  const drafted = (question: Question) =>
+    writable && drafts[question.id] !== undefined
+      ? writing(question, given, drafts[question.id])
+      : null
+  // The answers as saving the fields would leave them, which the card shows.
+  const shown = questions.reduce((held, question) => {
+    const changes = drafted(question)
+    return changes ? changedAnswers(held, changes) : held
+  }, given)
+  const answered = (held: GivenAnswers) => {
+    const ids = answeredQuestions(held)
+    return questions.filter((question) => ids.has(question.id)).length
+  }
+  const sent = toolCallId ? answering?.sent[toolCallId] : undefined
+  const unsent = !!toolCallId && !sameAnswers(given, sent)
+  const forgetDraft = (question: Question) =>
+    setDrafts(({ [question.id]: _draft, ...rest }) => rest)
   const pick = (question: Question, optionId: string) => {
     if (!editable || !answering || !messageId || !toolCallId) return
+    const picked = toggled(
+      question,
+      shown.answers?.[question.id] ?? [],
+      optionId,
+    )
+    // An option picked for a single-choice question takes the place of what
+    // was written for it, saved or still in its field.
+    const replaces = !!picked && question.selection === 'single'
+    if (replaces) forgetDraft(question)
     answering.answer(messageId, toolCallId, {
-      [question.id]: toggled(question, answers?.[question.id] ?? [], optionId),
+      answers: { [question.id]: picked },
+      ...(replaces && writable && written?.[question.id] !== undefined
+        ? { written: { [question.id]: null } }
+        : {}),
     })
+  }
+  const write = (question: Question) => {
+    if (drafts[question.id] === undefined) return
+    const changes = drafted(question)
+    forgetDraft(question)
+    if (changes && answering && messageId && toolCallId)
+      answering.answer(messageId, toolCallId, changes)
+  }
+  // A click may leave the focus in a field, as a tap does on some devices,
+  // so the button saves what the fields hold before it sends the answers.
+  const submit = () => {
+    questions.forEach(write)
+    answering?.submit()
   }
   const status =
     save === 'saving'
@@ -55,7 +124,7 @@ function QuestionsCard({
         ? 'Your answers could not be saved.'
         : unsent
           ? 'Saved. Your answers are sent with your next message.'
-          : answered
+          : answered(given)
             ? 'Your answers were sent.'
             : null
 
@@ -69,12 +138,13 @@ function QuestionsCard({
             </p>
           )}
           <p className="text-xs text-content-muted">
-            {answered} of {questions.length} answered
+            {answered(shown)} of {questions.length} answered
           </p>
         </div>
         {questions.map((question, index) => {
-          const picked = answers?.[question.id] ?? []
+          const picked = shown.answers?.[question.id] ?? []
           const single = question.selection === 'single'
+          const text = drafts[question.id] ?? written?.[question.id] ?? ''
           return (
             <fieldset
               key={question.id}
@@ -118,6 +188,44 @@ function QuestionsCard({
                   </label>
                 )
               })}
+              {writable && question.freeText ? (
+                <input
+                  type="text"
+                  aria-label="Your own answer"
+                  placeholder={
+                    single ? 'Or write your own answer' : 'Add your own'
+                  }
+                  value={text}
+                  maxLength={MAX_WRITTEN_ANSWER_LENGTH}
+                  onChange={(event) =>
+                    setDrafts((held) => ({
+                      ...held,
+                      [question.id]: event.target.value,
+                    }))
+                  }
+                  onBlur={() => write(question)}
+                  // Enter saves the answer, and leaves sending the answers
+                  // to the button.
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter' || isImeComposition(event)) return
+                    event.preventDefault()
+                    write(question)
+                  }}
+                  className={cn(
+                    'w-full rounded-lg border px-3 py-2 text-sm text-content-primary transition-colors placeholder:text-content-muted hover:border-content-primary/40 focus:outline-none focus:ring-2 focus:ring-ring',
+                    text.trim()
+                      ? 'border-content-primary/50 bg-surface-chat-background'
+                      : 'border-border-subtle bg-transparent',
+                  )}
+                />
+              ) : (
+                written?.[question.id] !== undefined && (
+                  <p className="whitespace-pre-wrap break-words rounded-lg border border-content-primary/50 bg-surface-chat-background px-3 py-2 text-sm text-content-primary">
+                    <span className="sr-only">Written answer: </span>
+                    {written[question.id]}
+                  </p>
+                )
+              )}
             </fieldset>
           )
         })}
@@ -138,8 +246,12 @@ function QuestionsCard({
             {!isStreaming && (
               <button
                 type="button"
-                onClick={answering.submit}
-                disabled={!answering.canSubmit || !unsent}
+                onClick={submit}
+                disabled={
+                  !answering.canSubmit ||
+                  !toolCallId ||
+                  sameAnswers(shown, sent)
+                }
                 className="rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-default disabled:opacity-50"
               >
                 Submit answers

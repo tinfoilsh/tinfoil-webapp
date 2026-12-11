@@ -499,6 +499,7 @@ const DefaultMessageComponent = ({
                         result: block.result,
                         invalidArguments: block.invalidArguments,
                         answers: block.answers,
+                        written: block.written,
                       },
                     ]}
                     messageId={message.id}

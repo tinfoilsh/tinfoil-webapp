@@ -50,11 +50,15 @@ export type ToolActivity = Partial<Schemas['ToolActivity']> &
   Pick<Schemas['ToolActivity'], 'output'>
 export type TimelineBlock = Schemas['Block']
 
-// The options the user picked in a questions widget, by question id; what a
-// question sent the model of them; and the change a save makes to them.
+// The options the user picked in a questions widget, by question id; what
+// they wrote in answer to its questions, by question id; both, as the
+// widget's call holds them; what a question sent the model of them; and the
+// change a save makes to them.
 export type SavedAnswers = NonNullable<TimelineBlock['answers']>
+export type WrittenAnswers = NonNullable<TimelineBlock['written']>
+export type GivenAnswers = Pick<TimelineBlock, 'answers' | 'written'>
 export type WidgetAnswers = Schemas['WidgetAnswers']
-export type AnswerChanges = NonNullable<MessageAnswer['answers']>
+export type AnswerChanges = Pick<MessageAnswer, 'answers' | 'written'>
 
 // An attachment of a message as this client shows it. A device chat's may
 // hold the bytes this device keeps for it, and a stored chat's says whether

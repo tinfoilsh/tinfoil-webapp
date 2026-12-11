@@ -57,8 +57,8 @@ import { createStore, useStore } from './store'
 import { cloudThreads, type AskContext, type ThreadStore } from './thread-store'
 import type {
   AttachmentDescriptor,
+  GivenAnswers,
   QueueItem,
-  SavedAnswers,
   Thread,
   Turn,
   Message as WireMessage,
@@ -501,7 +501,7 @@ export function useThread(
   // answers, the same while that does not change.
   const sentKey = JSON.stringify(sentAnswers(state.messages))
   const sent = useMemo(
-    (): Record<string, SavedAnswers> => JSON.parse(sentKey),
+    (): Record<string, GivenAnswers> => JSON.parse(sentKey),
     [sentKey],
   )
   const refreshedChat = useRef<{ id: string; revision: string } | null>(null)

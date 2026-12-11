@@ -3,12 +3,14 @@ import { localThreadStore } from '@/services/harness/local-threads'
 import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import type {
+  AnswerChanges,
   Frame,
   Message,
   SavedAnswers,
   Thread,
   ThreadMessage,
   Turn,
+  WrittenAnswers,
 } from '@/services/harness/types'
 import { useThread } from '@/services/harness/use-thread'
 import { act, renderHook, waitFor } from '@testing-library/react'
@@ -32,6 +34,7 @@ const QUIZ = JSON.stringify({
       id: 'q1',
       prompt: 'A red curb means',
       selection: 'single',
+      freeText: true,
       options: [
         { id: 'a', label: 'No stopping' },
         { id: 'b', label: 'Buses only' },
@@ -41,6 +44,7 @@ const QUIZ = JSON.stringify({
       id: 'q2',
       prompt: 'Which lights are on at night?',
       selection: 'multiple',
+      freeText: true,
       options: [
         { id: 'x', label: 'Headlights' },
         { id: 'y', label: 'Hazards' },
@@ -50,7 +54,10 @@ const QUIZ = JSON.stringify({
 })
 
 // A chat whose reply asks the quiz, answered as given.
-const quiz = (answers?: SavedAnswers): ThreadMessage[] => [
+const quiz = (
+  answers?: SavedAnswers,
+  written?: WrittenAnswers,
+): ThreadMessage[] => [
   {
     id: 'u1',
     role: 'user',
@@ -72,6 +79,7 @@ const quiz = (answers?: SavedAnswers): ThreadMessage[] => [
         arguments: QUIZ,
         complete: true,
         ...(answers ? { answers } : {}),
+        ...(written ? { written } : {}),
       },
     ],
   },
@@ -146,23 +154,23 @@ const posted = (path: string) =>
   client.post.mock.calls
     .filter(([called]) => called === path)
     .map(([, input]) => input)
-const saveOf = (answers: Record<string, string[] | null>) => ({
+const saveOf = (changes: AnswerChanges) => ({
   key: KEY,
   threadId: THREAD_ID,
   messageId: 'a1',
   toolCallId: 'quiz',
-  answers,
+  ...changes,
 })
 
 type Hook = ReturnType<typeof renderHook<ReturnType<typeof useThread>, void>>
 
-// The answers the open chat shows in the quiz.
-const shownAnswers = ({ result }: Hook) =>
-  (
-    result.current.chat.messages[1].timeline?.find(
-      (block) => block.type === 'tool_call',
-    ) as TimelineToolCallBlock | undefined
-  )?.answers
+// The answers the open chat shows in the quiz, and what it shows written.
+const shownQuiz = ({ result }: Hook) =>
+  result.current.chat.messages[1].timeline?.find(
+    (block) => block.type === 'tool_call',
+  ) as TimelineToolCallBlock | undefined
+const shownAnswers = (hook: Hook) => shownQuiz(hook)?.answers
+const shownWritten = (hook: Hook) => shownQuiz(hook)?.written
 
 // Opens the stored quiz. The harness answers each save of answers with the
 // next of `saves`, held until the test settles it.
@@ -193,14 +201,20 @@ describe('answering the questions of a stored chat', () => {
     const { hook, saves } = await openCloud()
 
     act(() => {
-      void hook.result.current.answerQuestions('a1', 'quiz', { q1: ['b'] })
+      void hook.result.current.answerQuestions('a1', 'quiz', {
+        answers: { q1: ['b'] },
+      })
     })
     expect(shownAnswers(hook)).toEqual({ q1: ['b'] })
     expect(hook.result.current.answerSaves).toEqual({ quiz: 'saving' })
     await waitFor(() => expect(saves).toHaveLength(1))
     act(() => {
-      void hook.result.current.answerQuestions('a1', 'quiz', { q2: ['x'] })
-      void hook.result.current.answerQuestions('a1', 'quiz', { q1: null })
+      void hook.result.current.answerQuestions('a1', 'quiz', {
+        answers: { q2: ['x'] },
+      })
+      void hook.result.current.answerQuestions('a1', 'quiz', {
+        answers: { q1: null },
+      })
     })
     // The first save's answer knows only its own pick.
     await act(async () => saves[0].resolve(cloudThread(quiz({ q1: ['b'] }))))
@@ -209,17 +223,62 @@ describe('answering the questions of a stored chat', () => {
     await act(async () => saves[1].resolve(cloudThread(quiz({ q2: ['x'] }))))
 
     expect(posted('/v1/threads/messages/answer')).toEqual([
-      saveOf({ q1: ['b'] }),
-      saveOf({ q2: ['x'], q1: null }),
+      saveOf({ answers: { q1: ['b'] } }),
+      saveOf({ answers: { q2: ['x'], q1: null } }),
     ])
     expect(shownAnswers(hook)).toEqual({ q2: ['x'] })
+    expect(hook.result.current.answerSaves).toEqual({})
+  })
+
+  it('saves what was written during a save with the picks made meanwhile, and nothing the save held already', async () => {
+    const { hook, saves } = await openCloud()
+    const answer = (changes: AnswerChanges) =>
+      void hook.result.current.answerQuestions('a1', 'quiz', changes)
+
+    act(() => answer({ written: { q1: 'No stopping at all' } }))
+    expect(shownWritten(hook)).toEqual({ q1: 'No stopping at all' })
+    expect(hook.result.current.answerSaves).toEqual({ quiz: 'saving' })
+    await waitFor(() => expect(saves).toHaveLength(1))
+    act(() => {
+      answer({ written: { q2: 'Fog lights' } })
+      answer({ answers: { q2: ['x'] } })
+      answer({ written: { q1: 'Taxis only' } })
+      // The save out already holds this answer.
+      answer({ written: { q1: 'No stopping at all' } })
+    })
+    // The first save's answer knows only what it saved.
+    await act(async () =>
+      saves[0].resolve(
+        cloudThread(quiz(undefined, { q1: 'No stopping at all' })),
+      ),
+    )
+    expect(shownAnswers(hook)).toEqual({ q2: ['x'] })
+    expect(shownWritten(hook)).toEqual({
+      q1: 'No stopping at all',
+      q2: 'Fog lights',
+    })
+    await waitFor(() => expect(saves).toHaveLength(2))
+    await act(async () =>
+      saves[1].resolve(
+        cloudThread(
+          quiz({ q2: ['x'] }, { q1: 'No stopping at all', q2: 'Fog lights' }),
+        ),
+      ),
+    )
+
+    expect(posted('/v1/threads/messages/answer')).toStrictEqual([
+      saveOf({ written: { q1: 'No stopping at all' } }),
+      saveOf({ answers: { q2: ['x'] }, written: { q2: 'Fog lights' } }),
+    ])
     expect(hook.result.current.answerSaves).toEqual({})
   })
 
   it('sends a question only once the answers picked before it are saved', async () => {
     const { hook, saves } = await openCloud()
     act(() => {
-      void hook.result.current.answerQuestions('a1', 'quiz', { q1: ['b'] })
+      void hook.result.current.answerQuestions('a1', 'quiz', {
+        answers: { q1: ['b'] },
+      })
     })
     await waitFor(() => expect(saves).toHaveLength(1))
     client.events.mockImplementationOnce(answeredRun(quiz().map(wire)))
@@ -251,7 +310,7 @@ describe('answering the questions of a stored chat', () => {
     let answering!: Promise<void>
     act(() => {
       answering = hook.result.current.answerQuestions('a1', 'quiz', {
-        q1: ['b'],
+        answers: { q1: ['b'] },
       })
     })
     await waitFor(() => expect(saves).toHaveLength(1))
@@ -286,7 +345,7 @@ describe('answering the questions of a stored chat', () => {
     let answering!: Promise<void>
     act(() => {
       answering = hook.result.current.answerQuestions('a1', 'quiz', {
-        q1: ['b'],
+        answers: { q1: ['b'] },
       })
     })
     await waitFor(() => expect(saves).toHaveLength(1))
@@ -315,7 +374,7 @@ describe('answering the questions of a stored chat', () => {
     let answering!: Promise<void>
     act(() => {
       answering = hook.result.current.answerQuestions('a1', 'quiz', {
-        q2: ['y'],
+        answers: { q2: ['y'] },
       })
     })
     await waitFor(() => expect(saves).toHaveLength(1))
@@ -336,6 +395,35 @@ describe('answering the questions of a stored chat', () => {
     expect(hook.result.current.answerSaves).toEqual({ quiz: 'failed' })
   })
 
+  it('keeps showing a written answer it failed to save, in place of the option it replaced, when the chat is read again', async () => {
+    const { hook, saves } = await openCloud(() =>
+      cloudThread(quiz({ q1: ['a'], q2: ['x'] })),
+    )
+    let answering!: Promise<void>
+    act(() => {
+      answering = hook.result.current.answerQuestions('a1', 'quiz', {
+        answers: { q1: null },
+        written: { q1: 'Taxis only' },
+      })
+    })
+    await waitFor(() => expect(saves).toHaveLength(1))
+    await act(async () => {
+      saves[0].reject(new TypeError('Failed to fetch'))
+      await answering
+    })
+    const reads = () =>
+      client.post.mock.calls.filter(([path]) => path === '/v1/threads/get')
+        .length
+    const before = reads()
+
+    await act(async () => publish({ chatRevision: 'changed' }))
+    await waitFor(() => expect(reads()).toBe(before + 1))
+
+    expect(shownAnswers(hook)).toEqual({ q2: ['x'] })
+    expect(shownWritten(hook)).toEqual({ q1: 'Taxis only' })
+    expect(hook.result.current.answerSaves).toEqual({ quiz: 'failed' })
+  })
+
   it('keeps answers saved while the chat is read again', async () => {
     // The chat opens at once; each later read of it waits for the test.
     const reads: ((thread: Thread) => void)[] = []
@@ -352,7 +440,9 @@ describe('answering the questions of a stored chat', () => {
     await waitFor(() => expect(reads).toHaveLength(1))
 
     act(() => {
-      void hook.result.current.answerQuestions('a1', 'quiz', { q1: ['b'] })
+      void hook.result.current.answerQuestions('a1', 'quiz', {
+        answers: { q1: ['b'] },
+      })
     })
     await waitFor(() => expect(saves).toHaveLength(1))
     await act(async () => saves[0].resolve(cloudThread(quiz({ q1: ['b'] }))))
@@ -366,11 +456,11 @@ describe('answering the questions of a stored chat', () => {
 })
 
 describe('answering the questions of a chat on this device', () => {
-  const localThread = (answers?: SavedAnswers) =>
+  const localThread = (answers?: SavedAnswers, written?: WrittenAnswers) =>
     storedThread(THREAD_ID, {
       title: 'Quiz',
       titleState: 'generated',
-      messages: quiz(answers),
+      messages: quiz(answers, written),
     })
 
   it('saves the chat the harness answers with, which the next question sends', async () => {
@@ -384,7 +474,9 @@ describe('answering the questions of a chat on this device', () => {
     client.post.mockResolvedValueOnce({ thread: answered })
 
     await act(() =>
-      result.current.answerQuestions('a1', 'quiz', { q2: ['x', 'y'] }),
+      result.current.answerQuestions('a1', 'quiz', {
+        answers: { q2: ['x', 'y'] },
+      }),
     )
 
     expect(client.post).toHaveBeenCalledExactlyOnceWith(
@@ -402,6 +494,44 @@ describe('answering the questions of a chat on this device', () => {
     expect(await localThreadStore('device').get(THREAD_ID)).toEqual(answered)
     client.events.mockImplementationOnce(answeredRun(quiz().map(wire)))
     await act(() => result.current.send({ content: '' }))
+    expect(turn().thread).toEqual(answered)
+  })
+
+  it('saves what the user wrote, and keeps the chat as the harness answers with it', async () => {
+    signIn({ cloud: false, session })
+    await localThreadStore('device').update(THREAD_ID, () => localThread())
+    const hook = renderHook(() => useThread(THREAD_ID, null, { local: true }))
+    await waitFor(() =>
+      expect(hook.result.current.chat.messages).toHaveLength(2),
+    )
+    const answered = {
+      ...localThread(undefined, { q1: 'Taxis only' }),
+      recordVersion: 1,
+    }
+    client.post.mockResolvedValueOnce({ thread: answered })
+
+    await act(() =>
+      hook.result.current.answerQuestions('a1', 'quiz', {
+        written: { q1: 'Taxis only' },
+      }),
+    )
+
+    expect(client.post).toHaveBeenCalledOnce()
+    expect(client.post.mock.calls[0].slice(0, 2)).toStrictEqual([
+      '/v1/threads/messages/answer',
+      {
+        threadId: THREAD_ID,
+        messageId: 'a1',
+        toolCallId: 'quiz',
+        written: { q1: 'Taxis only' },
+        local: true,
+        thread: localThread(),
+      },
+    ])
+    expect(await localThreadStore('device').get(THREAD_ID)).toEqual(answered)
+    expect(shownWritten(hook)).toEqual({ q1: 'Taxis only' })
+    client.events.mockImplementationOnce(answeredRun(quiz().map(wire)))
+    await act(() => hook.result.current.send({ content: '' }))
     expect(turn().thread).toEqual(answered)
   })
 })

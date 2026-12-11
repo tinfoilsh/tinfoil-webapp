@@ -300,3 +300,79 @@ it('offers no download of a shared document whose share does not name its upload
     screen.queryByRole('button', { name: 'Download original' }),
   ).not.toBeInTheDocument()
 })
+
+it('shows what was written in answer to a shared question, and takes no answer', () => {
+  render(
+    <SharedChatView
+      model={model}
+      isDarkMode={false}
+      chatData={{
+        title: 'Shared chat',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        messages: [
+          {
+            id: 'u1',
+            role: 'user',
+            content: 'Plan my trip',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            id: 'a1',
+            role: 'assistant',
+            createdAt: '2026-01-01T00:00:01.000Z',
+            timeline: [
+              {
+                id: 'survey',
+                toolCallId: 'survey',
+                type: 'tool_call',
+                name: 'render_questions',
+                arguments: JSON.stringify({
+                  questions: [
+                    {
+                      id: 'q1',
+                      prompt: 'How do you travel?',
+                      selection: 'single',
+                      freeText: true,
+                      options: [{ id: 'a', label: 'By car' }],
+                    },
+                    {
+                      id: 'q2',
+                      prompt: 'What do you pack?',
+                      selection: 'multiple',
+                      freeText: true,
+                      options: [{ id: 'x', label: 'Maps' }],
+                    },
+                    {
+                      id: 'q3',
+                      prompt: 'Window or aisle?',
+                      selection: 'single',
+                      freeText: true,
+                      options: [{ id: 'm', label: 'Window' }],
+                    },
+                  ],
+                }),
+                complete: true,
+                answers: { q2: ['x'] },
+                written: { q1: 'By train', q2: 'and a tent' },
+              },
+            ],
+          },
+        ],
+      }}
+    />,
+  )
+
+  const asked = (prompt: string) =>
+    screen.getByRole('group', { name: (name) => name.includes(prompt) })
+  expect(asked('How do you travel?')).toHaveTextContent(
+    'By carWritten answer: By train',
+  )
+  expect(asked('What do you pack?')).toHaveTextContent(
+    'MapsWritten answer: and a tent',
+  )
+  expect(asked('Window or aisle?')).not.toHaveTextContent('Written answer')
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  expect(screen.getByRole('checkbox', { name: 'Maps' })).toBeChecked()
+  expect(screen.getByRole('checkbox', { name: 'Maps' })).toBeDisabled()
+  expect(screen.getByText('2 of 3 answered')).toBeInTheDocument()
+})

@@ -1,7 +1,7 @@
 // Browser renderers. Tool declarations, prompts, and argument validation
 // live in the harness, which sends a widget's arguments once they match its
 // declaration.
-import type { SavedAnswers } from '@/services/harness/types'
+import type { SavedAnswers, WrittenAnswers } from '@/services/harness/types'
 import type { JSX } from 'react'
 import type { WidgetArgs } from './widget-args'
 
@@ -32,9 +32,11 @@ export interface GenUIRenderContext {
   isDarkMode?: boolean
   isStreaming?: boolean
   toolCallId?: string
-  // The reply the call is in, and the options the user picked in it.
+  // The reply the call is in, the options the user picked in it, and what
+  // they wrote in answer to its questions.
   messageId?: string
   answers?: SavedAnswers
+  written?: WrittenAnswers
 }
 
 export interface GenUIWidget<Args = any> {
@@ -59,4 +61,5 @@ export interface GenUIToolCall {
   // The harness found the stored arguments no longer match the widget.
   invalidArguments?: boolean
   answers?: SavedAnswers
+  written?: WrittenAnswers
 }

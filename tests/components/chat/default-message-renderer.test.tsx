@@ -1469,6 +1469,65 @@ describe('DefaultMessageRenderer work traces', () => {
     expect(screen.queryByText('Deep research')).not.toBeInTheDocument()
   })
 
+  it('shows what the user wrote in answer to the questions a message sent', () => {
+    const { container } = renderReply(
+      {
+        id: 'u1',
+        role: 'user',
+        createdAt: '2026-08-07T00:00:00.000Z',
+        content: '',
+        answers: [
+          {
+            toolCallId: 'call_questions',
+            title: 'Trip',
+            questions: [
+              {
+                id: 'q1',
+                prompt: 'How do you travel?',
+                answered: true,
+                selected: [],
+                written: 'By train',
+              },
+              {
+                id: 'q2',
+                prompt: 'What do you pack?',
+                answered: true,
+                selected: [
+                  { id: 'x', label: 'Maps' },
+                  { id: 'y', label: 'Snacks' },
+                ],
+                written: 'and a tent',
+              },
+              {
+                id: 'q3',
+                prompt: 'Which stops?',
+                answered: true,
+                selected: [],
+              },
+              {
+                id: 'q4',
+                prompt: 'Window or aisle?',
+                answered: false,
+                selected: [],
+              },
+            ],
+          },
+        ],
+      },
+      false,
+    )
+
+    expect(screen.getByText('Answered 3 of 4 questions')).toBeInTheDocument()
+    expect(
+      [...container.querySelectorAll('li')].map((item) => item.textContent),
+    ).toEqual([
+      'How do you travel?“By train”',
+      'What do you pack?Maps, Snacks, “and a tent”',
+      'Which stops?None selected',
+      'Window or aisle?Not answered',
+    ])
+  })
+
   it('shows each page back-to-back reads asked for, and which failed', () => {
     const fetch = (
       id: string,

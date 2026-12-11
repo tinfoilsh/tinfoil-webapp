@@ -98,9 +98,16 @@ export const ALWAYS_NOTIFY_FEATURE = 'alwaysNotify'
 // The session feature under which the profile keeps promptCacheSecret; a
 // harness without it refuses a profile change that names it.
 export const PROMPT_CACHE_SECRET_FEATURE = 'promptCacheSecret'
+// The session feature under which the harness takes what the user wrote in
+// answer to a question; a harness without it refuses an answer that names
+// written.
+export const WRITTEN_ANSWERS_FEATURE = 'writtenAnswers'
 
 // The longest chat title the harness keeps, which it refuses a rename past.
 export const MAX_TITLE_LENGTH = 256
+// The longest answer the harness takes written to a question, which it
+// counts in Unicode code points. A string's length is never less.
+export const MAX_WRITTEN_ANSWER_LENGTH = 2000
 
 // A run's stream: a turn starts one, and following one replays it.
 export type RunRoute = typeof ROUTES.turn | typeof ROUTES.follow
