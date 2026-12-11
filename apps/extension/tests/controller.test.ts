@@ -81,6 +81,7 @@ function setup(offered: Session = session) {
         return reviewActions
       },
       replyLanguage: async () => replyLanguage,
+      searchEngine: async () => 'Brave',
       creditsAllowed: async () => creditsAllowed,
       allowCredits: async () => {
         creditsAllowed = true

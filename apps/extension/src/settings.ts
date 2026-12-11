@@ -7,6 +7,7 @@ import { SYSTEM_RESPONSE_LANGUAGE } from '@tinfoil/chat-client/response-language
 import { DEFAULT_ACCENT, type Accent } from '@tinfoil/chat-ui/accent'
 import { useEffect, useState } from 'react'
 import { storage, type WxtStorageItem } from 'wxt/utils/storage'
+import { DEFAULT_SEARCH_ENGINE, type SearchEngine } from './browser/search'
 import type { Catalog } from './model-choice'
 
 // Whether the user let Tinfoil read their tabs and act in them. A task asks
@@ -41,6 +42,11 @@ export const chosenEffort = storage.defineItem<ReasoningEffort>(
 export const chosenAutoLevel = storage.defineItem<string | null>(
   'local:autoIntelligence',
   { fallback: null },
+)
+
+export const chosenSearchEngine = storage.defineItem<SearchEngine>(
+  'local:searchEngine',
+  { fallback: DEFAULT_SEARCH_ENGINE },
 )
 
 // The language replies are written in. The browser's language applies while

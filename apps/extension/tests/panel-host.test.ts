@@ -58,6 +58,7 @@ function setup() {
           allowBrowser: async () => {},
           reviewActions: async () => false,
           replyLanguage: async () => SYSTEM_RESPONSE_LANGUAGE,
+          searchEngine: async () => 'DuckDuckGo',
           creditsAllowed: async () => false,
           allowCredits: async () => {},
         },

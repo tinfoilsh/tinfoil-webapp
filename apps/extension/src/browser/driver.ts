@@ -21,6 +21,7 @@ import {
 } from './element'
 import { BrowserError, FRAME_UNAVAILABLE, outcomeUnknown } from './errors'
 import { actionSchema, controllableTabURL, webURL } from './schema'
+import { DEFAULT_SEARCH_ENGINE, openURL } from './search'
 import {
   type AXInput,
   BYTES_PER_TOKEN,
@@ -401,6 +402,7 @@ export class BrowserDriver {
     private readonly stopped: AbortSignal,
     private readonly interrupted: (cause: BrowserError) => void,
     private readonly actionTimeoutMs = ACTION_TIMEOUT_MS,
+    private readonly searchEngine = DEFAULT_SEARCH_ENGINE,
   ) {
     this.signal = stopped
     chrome.debugger.onEvent.addListener(this.onEvent)
@@ -1040,7 +1042,7 @@ export class BrowserDriver {
 
   private async preview(action: BrowserAction): Promise<string> {
     if (action.action === 'open')
-      return `Open a new tab: ${webURL(action.url || '')}`
+      return `Open a new tab: ${openURL(action, this.searchEngine)}`
     const [id, page] = await this.page(action.tabId)
     const tab = await chrome.tabs.get(id)
     const target = action.ref ? page.refs.get(action.ref) : undefined
@@ -1945,7 +1947,7 @@ export class BrowserDriver {
     if (action.action === 'tabs')
       return { text: JSON.stringify(await this.tabs()) }
     if (action.action === 'open') {
-      const url = webURL(action.url || '')
+      const url = openURL(action, this.searchEngine)
       // The tab opens beside the one the task works in, in front only where
       // that one was.
       const { active, beside } = await this.lastShown()

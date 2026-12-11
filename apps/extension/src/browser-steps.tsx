@@ -3,6 +3,7 @@ import { ThinkingLabel, ThoughtProcess } from '@tinfoil/chat-ui/ThoughtProcess'
 import { StepDetails, StepHeader } from '@tinfoil/chat-ui/WorkStep'
 import { useId, useState, type ReactNode } from 'react'
 import { actionSchema } from './browser/schema'
+import { SEARCH_DESTINATION } from './browser/search'
 import { useCaptures } from './captures'
 import { ChromeLogo } from './ui/chrome-logo'
 
@@ -79,6 +80,12 @@ export function describeBrowserStep(args: string | undefined): BrowserStepView {
   const parsed = actionSchema.safeParse(parsedJSON(args ?? ''))
   if (!parsed.success) return UNKNOWN_ACTION
   const action = parsed.data
+  if (action.action === 'open' && action.url === SEARCH_DESTINATION)
+    return {
+      running: 'Searching the web',
+      done: 'Searched the web',
+      detail: action.text,
+    }
   const labels = ACTION_LABELS[action.action]
   const detail =
     action.action === 'navigate' || action.action === 'open'

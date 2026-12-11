@@ -26,6 +26,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react'
+import { SEARCH_ENGINES, type SearchEngine } from '../browser/search'
 import { WEB_SIGN_IN_URL } from '../config'
 import { browserModels, turnModel } from '../model-choice'
 import {
@@ -35,6 +36,7 @@ import {
   chosenAutoLevel,
   chosenEffort,
   chosenModel,
+  chosenSearchEngine,
   privacyVerified,
   reviewActions,
   useSetting,
@@ -48,6 +50,7 @@ import { useAccent, useDarkMode } from '../ui/theme'
 const SECTIONS = [
   { id: 'account', label: 'Account', icon: TfPersonAnimated },
   { id: 'model', label: 'Model', icon: TfCpuSmileAnimated },
+  { id: 'personalization', label: 'Personalization', icon: TfPersonAnimated },
   { id: 'appearance', label: 'Appearance', icon: TfSunLightMode },
   { id: 'permissions', label: 'Permissions', icon: TfShieldCheckAnimated },
   { id: 'privacy', label: 'Privacy', icon: TfLockLockedAnimated },
@@ -255,6 +258,32 @@ function ModelSection({ isDarkMode }: { isDarkMode: boolean }) {
             Open the Tinfoil side panel to load the models you can choose from.
           </p>
         )}
+      </div>
+    </Group>
+  )
+}
+
+function PersonalizationSection() {
+  const [engine, setEngine] = useSetting(chosenSearchEngine)
+  return (
+    <Group title="Web search">
+      <div className={CARD_CLASS_NAME}>
+        <Setting
+          label="Search engine"
+          detail="Used for web searches in the side panel. Your Chrome default stays the same."
+        >
+          <select
+            aria-label="Search engine"
+            value={engine}
+            disabled={!engine}
+            className="rounded-lg border border-border-subtle bg-surface-raised p-2 text-sm"
+            onChange={(event) => setEngine(event.target.value as SearchEngine)}
+          >
+            {Object.keys(SEARCH_ENGINES).map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        </Setting>
       </div>
     </Group>
   )
@@ -567,6 +596,7 @@ export function SettingsPage({ account }: { account: Account }) {
           <main className="relative z-10 min-w-0 max-w-3xl space-y-6">
             {section.id === 'account' && <AccountSection account={account} />}
             {section.id === 'model' && <ModelSection isDarkMode={isDarkMode} />}
+            {section.id === 'personalization' && <PersonalizationSection />}
             {section.id === 'appearance' && <AppearanceSection />}
             {section.id === 'permissions' && <PermissionsSection />}
             {section.id === 'privacy' && <PrivacySection />}

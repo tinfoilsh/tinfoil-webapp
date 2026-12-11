@@ -14,6 +14,7 @@ import {
   apiCreditsAllowed,
   browserAllowed,
   catalog,
+  chosenSearchEngine,
   privacyVerified,
   replyLanguage,
   reviewActions,
@@ -34,6 +35,7 @@ export default defineBackground(() => {
           allowBrowser: () => browserAllowed.setValue(true),
           reviewActions: () => reviewActions.getValue(),
           replyLanguage: () => replyLanguage.getValue(),
+          searchEngine: () => chosenSearchEngine.getValue(),
           creditsAllowed: async () => {
             const kept = await apiCreditsAllowed.getValue()
             return kept?.owner === owner && kept.allowed

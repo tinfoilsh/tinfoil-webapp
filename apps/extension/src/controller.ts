@@ -42,6 +42,11 @@ import {
   outcomeUnknown,
 } from './browser/errors'
 import { changesPage } from './browser/schema'
+import {
+  DEFAULT_SEARCH_ENGINE,
+  SEARCH_DESTINATION,
+  type SearchEngine,
+} from './browser/search'
 import { DEFAULT_MODEL, randomSecret, RECONNECT_DELAYS_MS } from './config'
 import type { Command, View } from './messages'
 import {
@@ -120,6 +125,7 @@ type BrowserExecutor = Pick<BrowserDriver, 'execute' | 'describe' | 'dispose'>
 type CreateBrowser = (
   signal: AbortSignal,
   interrupted: (cause: BrowserError) => void,
+  engine: SearchEngine,
 ) => BrowserExecutor
 
 // The user's settings, read as a task needs them.
@@ -131,6 +137,7 @@ export interface TaskSettings {
   reviewActions: () => Promise<boolean>
   // The language replies are written in.
   replyLanguage: () => Promise<string>
+  searchEngine: () => Promise<SearchEngine>
   // Whether the account lets API credits pay past the hourly limit, and
   // letting them, which its Clerk metadata keeps.
   creditsAllowed: () => Promise<boolean>
@@ -180,8 +187,11 @@ export class TaskController {
     private readonly store: TaskStore,
     private readonly publish: (view: View) => void,
     private readonly settings: TaskSettings,
-    private readonly createBrowser: CreateBrowser = (signal, interrupted) =>
-      new BrowserDriver(signal, interrupted),
+    private readonly createBrowser: CreateBrowser = (
+      signal,
+      interrupted,
+      engine,
+    ) => new BrowserDriver(signal, interrupted, undefined, engine),
   ) {
     client.onCredits = (credits) => {
       this.credits = credits ?? undefined
@@ -624,12 +634,14 @@ export class TaskController {
       } satisfies Task)
     const held = await this.store.images(this.owner, task.id)
     const language = await this.settings.replyLanguage()
+    const engine = await this.settings.searchEngine()
     // A turn past the hourly limit is paid with API credits where the
     // account lets them pay, without asking.
     this.client.allowCredits(await this.settings.creditsAllowed())
     check()
     task.lastPrompt = lastPrompt
     task.model = input.model
+    task.searchEngine = engine
     task.effort = input.effort
     task.autoIntelligence = autoIntelligence
     task.error = undefined
@@ -655,7 +667,10 @@ export class TaskController {
             },
           }
         : {}),
-      profile: { language, additionalContext: PAGE_ACCESS_INSTRUCTIONS },
+      profile: {
+        language,
+        additionalContext: `${PAGE_ACCESS_INSTRUCTIONS}\nFor web searches, use browser_action with action "open", url "${SEARCH_DESTINATION}", and text containing the plain search terms. The extension opens the results in ${engine}, the user's chosen engine. Open ordinary links by URL.`,
+      },
       widgets: [],
       options: {
         model: input.model,
@@ -745,7 +760,7 @@ export class TaskController {
     // What cuts the go short without the user having stopped the task.
     const cut = new AbortController()
     const going = AbortSignal.any([signal, cut.signal])
-    const driver = this.createBrowser(going, (cause) => cut.abort(cause))
+    let driver: BrowserExecutor | undefined
     let acted = false
     let ending: TerminalEvent | undefined
     let failure: unknown
@@ -768,6 +783,11 @@ export class TaskController {
       await this.save(task)
       going.throwIfAborted()
       const access = turn?.browser ?? task.receipt?.browser
+      driver = this.createBrowser(
+        going,
+        (cause) => cut.abort(cause),
+        task.searchEngine ?? DEFAULT_SEARCH_ENGINE,
+      )
       if (task.receipt) this.client.locate(task.id, task.receipt.instance)
       let next = turn
       for (let lost = 0; ;) {
@@ -835,7 +855,7 @@ export class TaskController {
             ? STOPPED
             : errorText(cause)
       if (cause instanceof HarnessError) this.noteQuota(task, cause.detail)
-      await driver.dispose()
+      await driver?.dispose()
       if (task.receipt) {
         ending = (await this.cancelAndCollect(task)) ?? ending
         // What stopped the task here tells the user more than how the chat
@@ -844,7 +864,7 @@ export class TaskController {
       }
     } finally {
       this.resuming = false
-      await driver.dispose()
+      await driver?.dispose()
       if (!task.receipt) await this.store.clearActions(this.owner, task.id)
     }
     if (task.phase !== 'interrupted' || signal.aborted) return undefined

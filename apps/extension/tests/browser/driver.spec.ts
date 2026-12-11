@@ -14,6 +14,7 @@ import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { SearchEngine } from '../../src/browser/search'
 import type * as Driver from './driver-entry'
 import { clickToolbar } from './toolbar'
 
@@ -271,13 +272,18 @@ test.afterEach(async () => {
   }
 })
 
-async function startFixture(suffix = '', actionTimeoutMs?: number) {
+async function startFixture(
+  suffix = '',
+  actionTimeoutMs?: number,
+  engine?: SearchEngine,
+) {
   const page = await context.newPage()
   fixturePage = page
   await page.goto(`${origin}${suffix}`)
   const tabId = await worker.evaluate(
-    ({ url, actionTimeoutMs }) => browserTest.start(url, actionTimeoutMs),
-    { url: page.url(), actionTimeoutMs },
+    ({ url, actionTimeoutMs, engine }) =>
+      browserTest.start(url, actionTimeoutMs, engine),
+    { url: page.url(), actionTimeoutMs, engine },
   )
   return { page, tabId }
 }
@@ -422,6 +428,32 @@ test('the browser explains an inaccessible active tab without exposing its addre
   ).toEqual({ ok: false, code: 'PAGE_UNAVAILABLE' })
   await page.goto(origin)
   expect((await execute({ action: 'read', tabId })).text).toContain('Save')
+})
+
+test('a search opens the configured provider with the entire query as one parameter', async () => {
+  await startFixture('', undefined, 'Brave')
+  const provider = 'https://search.brave.com/**'
+  await context.route(provider, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<h1>Search results</h1>',
+    }),
+  )
+  try {
+    const [page] = await Promise.all([
+      context.waitForEvent('page'),
+      execute({ action: 'open', url: 'search:', text: 'C++ & 日本語 #1' }),
+    ])
+    try {
+      const url = new URL(page.url())
+      expect(url.origin + url.pathname).toBe('https://search.brave.com/search')
+      expect([...url.searchParams]).toEqual([['q', 'C++ & 日本語 #1']])
+    } finally {
+      await page.close()
+    }
+  } finally {
+    await context.unroute(provider)
+  }
 })
 
 test('real debugger actions edit fields, click, select, keep refs and stop', async () => {
