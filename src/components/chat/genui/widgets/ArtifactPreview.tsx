@@ -667,8 +667,8 @@ export function ArtifactPreviewPanel({
   )
 }
 
-// The picture a card shows of an image or diagram artifact. The diagram's
-// frame takes no clicks, so the card under it opens the artifact.
+// The picture a card shows of an image or diagram artifact. The card shows
+// it inert, under a button that opens the artifact.
 function CardPicture({
   source,
   isDarkMode,
@@ -687,7 +687,7 @@ function CardPicture({
       )
     case 'mermaid':
       return (
-        <div className="pointer-events-none max-h-80 overflow-hidden border-b border-border-subtle p-3">
+        <div className="max-h-80 overflow-hidden border-b border-border-subtle p-3">
           <MermaidPreview code={source.mermaid} isDarkMode={isDarkMode} />
         </div>
       )
@@ -801,14 +801,17 @@ function ArtifactPreviewInlineCard({
         {/* A card that follows its artifact to a later version shows no
             picture, which would be of the version it drew. */}
         {!latest && isPicture(source) && (
-          <button
-            type="button"
-            onClick={toggle}
-            className="block w-full basis-full cursor-pointer"
-            aria-label={`Open ${displayTitle}`}
-          >
-            <CardPicture source={source} isDarkMode={isDarkMode} />
-          </button>
+          <div className="relative w-full basis-full">
+            <div inert>
+              <CardPicture source={source} isDarkMode={isDarkMode} />
+            </div>
+            <button
+              type="button"
+              onClick={toggle}
+              className="absolute inset-0 cursor-pointer"
+              aria-label={`Open ${displayTitle}`}
+            />
+          </div>
         )}
         <button
           type="button"
