@@ -2077,7 +2077,7 @@ const REFUSED = new HarnessError(
   409,
 )
 
-test('a turn offers the model the card to ask the user in, and tells it to, only where the chat service offers the card', async () => {
+test('a turn offers the model the card to ask the user in, and tells it to, only where the chat service offers the card and takes written answers', async () => {
   const offered = setup(asking)
   const withCard = failingRuns()
   await offered.controller.initialize()
@@ -2099,16 +2099,19 @@ test('a turn offers the model the card to ask the user in, and tells it to, only
   expect(withCard[1].profile?.additionalContext).toBe(told)
   expect(withCard[1].widgets).toEqual(['render_questions'])
 
-  const plain = setup()
-  const withoutCard = failingRuns()
-  await plain.controller.initialize()
-  await plain.controller.command(send)
-  await plain.until((view) => view.task?.phase === 'completed')
-  expect(withoutCard[0].widgets).toEqual([])
-  expect(withoutCard[0].options?.genUI).toBe(false)
-  const asksInText = withoutCard[0].profile?.additionalContext
-  expect(asksInText).toContain('ask for it in your reply')
-  expect(asksInText).not.toContain('render_questions')
+  // A card that takes no written answer cannot hold what a task needs.
+  for (const without of [session, { ...asking, features: session.features }]) {
+    const plain = setup(without)
+    const withoutCard = failingRuns()
+    await plain.controller.initialize()
+    await plain.controller.command(send)
+    await plain.until((view) => view.task?.phase === 'completed')
+    expect(withoutCard[0].widgets).toEqual([])
+    expect(withoutCard[0].options?.genUI).toBe(false)
+    const asksInText = withoutCard[0].profile?.additionalContext
+    expect(asksInText).toContain('ask for it in your reply')
+    expect(asksInText).not.toContain('render_questions')
+  }
 })
 
 test('an option picked and an answer written are saved to the record the chat keeps, which the next turn sends', async () => {

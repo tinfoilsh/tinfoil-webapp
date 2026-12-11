@@ -772,8 +772,11 @@ export class TaskController {
     const autoIntelligence = this.autoLevel(input)
     const sent = input.attachments ?? []
     // The model is offered the card it asks the user in where the chat
-    // service offers it.
-    const asksInCard = this.session.widgets.includes(QUESTIONS_WIDGET)
+    // service offers it and takes what the user writes in it: what a task
+    // needs is rarely among options a model can list.
+    const asksInCard =
+      this.session.widgets.includes(QUESTIONS_WIDGET) &&
+      this.session.features[WRITTEN_ANSWERS_FEATURE] === true
     // The chat service sends the model the answers the chat's record holds
     // with the turn's message, so the turn waits for those still being
     // saved.
