@@ -99,7 +99,7 @@ export interface RenderArtifactPreviewArgs {
   title?: string
   description?: string
   /**
-   * The artifact payload. Pick the `type` that matches your content: `url` for a live site, `html` for a self-contained page, or `markdown` for rich text. For SVG illustrations and Mermaid diagrams, emit a fenced ```svg or ```mermaid code block in the regular assistant message instead — the renderer shows the source and a live preview side-by-side automatically.
+   * The artifact payload. Pick the `type` that matches your content: `svg` for a picture, illustration, icon or schematic; `mermaid` for a flowchart, sequence, state, class or entity-relationship diagram, Gantt chart or mind map; `code` for a complete source file; `html` for a self-contained interactive page; `markdown` for a long document; or `url` for a live site.
    */
   source:
     | {
@@ -122,6 +122,35 @@ export interface RenderArtifactPreviewArgs {
          * Markdown source. Use exactly {"type":"markdown","markdown":"..."}.
          */
         markdown: string
+      }
+    | {
+        type: 'svg'
+        /**
+         * One complete <svg> element with a viewBox, self-contained: no scripts, external images or web fonts. Use exactly {"type":"svg","svg":"<svg ...>...</svg>"}.
+         */
+        svg: string
+      }
+    | {
+        type: 'mermaid'
+        /**
+         * Mermaid diagram source, without a code fence. Use exactly {"type":"mermaid","mermaid":"flowchart TD\n  A --> B"}.
+         */
+        mermaid: string
+      }
+    | {
+        type: 'code'
+        /**
+         * The whole file, without a code fence.
+         */
+        code: string
+        /**
+         * The language as a code fence names it, e.g. "python" or "tsx".
+         */
+        language: string
+        /**
+         * Optional file name with its extension, e.g. "server.py".
+         */
+        filename?: string
       }
   /**
    * Optional small footnote text

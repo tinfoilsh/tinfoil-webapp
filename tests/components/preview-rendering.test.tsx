@@ -723,6 +723,42 @@ it('frames URL artifacts directly with the same sandbox permissions', () => {
   expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer')
 })
 
+it('draws SVG artifacts as images without their scripts, and Mermaid artifacts in the Mermaid page', () => {
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><script>alert(1)</script><circle r="4" fill="blue"/></svg>'
+  const { getByRole, getByTitle, rerender } = render(
+    <ArtifactPreviewPanel
+      source={{ type: 'svg', svg }}
+      title="Circle"
+      layout="sidebar"
+      isDarkMode
+    />,
+  )
+  const image = getByRole('img', { name: 'SVG preview' }) as HTMLImageElement
+  const drawn = new DOMParser().parseFromString(
+    decodeURIComponent(image.src.slice(image.src.indexOf(',') + 1)),
+    'image/svg+xml',
+  )
+  expect(drawn.querySelector('circle')?.getAttribute('fill')).toBe('blue')
+  expect(drawn.querySelector('script')).toBeNull()
+
+  rerender(
+    <ArtifactPreviewPanel
+      source={{ type: 'mermaid', mermaid: 'graph TD; A-->B' }}
+      title="Flow"
+      layout="sidebar"
+      isDarkMode
+    />,
+  )
+  expect(
+    sandboxRun(getByTitle('Mermaid preview') as HTMLIFrameElement),
+  ).toMatchObject({
+    kind: 'mermaid',
+    code: 'graph TD; A-->B',
+    isDarkMode: true,
+  })
+})
+
 it.each([
   { type: 'html', html: '<p>Press a key</p>' },
   { type: 'url', url: 'https://example.com/game' },
