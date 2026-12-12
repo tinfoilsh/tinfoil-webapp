@@ -6,6 +6,7 @@ import {
   chooseOption,
   glideIntoView,
   hideMark,
+  holdsText,
   includesHit,
   inspectElement,
   markPage,
@@ -2250,6 +2251,12 @@ export class BrowserDriver {
             )
             await this.dispatched(() => this.mouse(root, point, click))
           } else if (action.action === 'fill') {
+            const text = action.text
+            if (text === undefined)
+              throw new BrowserError(
+                'MISSING_TEXT',
+                'Provide text for fill. Use an empty string only to clear the field.',
+              )
             await this.pointAt(root, page, target)
             const typed = await this.beforeInput(async () => {
               await this.send(session, 'DOM.focus', {
@@ -2266,23 +2273,42 @@ export class BrowserDriver {
               )
               return selected.result.value === true
             })
-            const filled = await this.dispatched(() =>
-              typed
-                ? this.send(session, 'Input.insertText', {
-                    text: action.text || '',
-                  }).then(() => true)
-                : this.send(session, 'Runtime.callFunctionOn', {
-                    objectId: target.objectId,
-                    functionDeclaration: setValue.toString(),
-                    arguments: [{ value: action.text || '' }],
-                    returnByValue: true,
-                  }).then((set) => set.result.value === true),
-            )
-            if (!filled)
-              throw new BrowserError(
-                'NOT_EDITABLE',
-                'This element is not an editable field, or it does not take this value.',
+            await this.dispatched(async () => {
+              let expected = text
+              if (typed) {
+                await this.send(session, 'Input.insertText', { text })
+              } else {
+                const set = await this.send(session, 'Runtime.callFunctionOn', {
+                  objectId: target.objectId,
+                  functionDeclaration: setValue.toString(),
+                  arguments: [{ value: text }],
+                  returnByValue: true,
+                })
+                if (typeof set.result.value !== 'string')
+                  throw new BrowserError(
+                    'NOT_EDITABLE',
+                    'This element is not an editable field, or it does not take this value.',
+                  )
+                expected = set.result.value
+              }
+              const checked = await this.send(
+                session,
+                'Runtime.callFunctionOn',
+                {
+                  objectId: target.objectId,
+                  functionDeclaration: holdsText.toString(),
+                  arguments: [{ value: expected }],
+                  awaitPromise: true,
+                  returnByValue: true,
+                },
               )
+              if (checked.result.value === false)
+                throw new BrowserError(
+                  'FILL_MISMATCH',
+                  'The field does not match the requested text. Read the page before continuing.',
+                )
+              if (checked.result.value !== true) throw outcomeUnknown()
+            })
           } else if (action.action === 'select') {
             await this.pointAt(root, page, target)
             const selected = await this.dispatched(() =>

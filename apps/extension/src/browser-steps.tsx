@@ -10,17 +10,14 @@ import { ChromeLogo } from './ui/chrome-logo'
 export const BROWSER_TOOL = 'browser_action'
 
 // What a browser step's header says of it, while it runs and once it ends.
-const ACTION_LABELS: Record<
-  BrowserAction['action'],
-  { running: string; done: string }
-> = {
+const ACTION_LABELS: Record<BrowserAction['action'], BrowserStepView> = {
   tabs: { running: 'Checking open tabs', done: 'Checked open tabs' },
   read: { running: 'Reading the page', done: 'Read the page' },
   text: { running: "Reading the page's text", done: "Read the page's text" },
   screenshot: { running: 'Taking a screenshot', done: 'Took a screenshot' },
   click: { running: 'Clicking', done: 'Clicked' },
   hover: { running: 'Pointing at the page', done: 'Pointed at the page' },
-  fill: { running: 'Typing', done: 'Typed' },
+  fill: { running: 'Typing', done: 'Typed', failed: 'Typing failed' },
   select: { running: 'Choosing an option', done: 'Chose an option' },
   press: { running: 'Pressing', done: 'Pressed' },
   scroll: { running: 'Scrolling', done: 'Scrolled' },
@@ -55,6 +52,7 @@ const ACTION_LIST = new Intl.ListFormat('en', {
 export type BrowserStepView = {
   running: string
   done: string
+  failed?: string
   // What the step acts on, as its header says after the label.
   detail?: string
 }
@@ -157,7 +155,13 @@ function BrowserStepLabel({
     return <span className="font-medium">{CONNECTING_LABEL}</span>
   return (
     <span>
-      <span className="font-medium">{running ? view.running : view.done}</span>
+      <span className="font-medium">
+        {running
+          ? view.running
+          : failure && view.failed
+            ? view.failed
+            : view.done}
+      </span>
       {view.detail && <span className="font-normal"> {view.detail}</span>}
       {failure && <span className="font-normal"> — {failure}</span>}
     </span>

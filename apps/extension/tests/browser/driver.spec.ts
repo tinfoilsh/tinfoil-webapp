@@ -601,6 +601,85 @@ test('real debugger actions edit fields, click, select, keep refs and stop', asy
   await expect(page.locator('output').first()).toHaveText('Saved Ada')
 })
 
+test('a fill without text leaves the field untouched', async () => {
+  const { page, tabId } = await startFixture()
+  const read = await execute({ action: 'read', tabId })
+  const action = {
+    action: 'fill',
+    tabId,
+    ref: ref(read.text, 'Name'),
+  } satisfies BrowserAction
+  expect(await worker.evaluate((a) => browserTest.attempt(a), action)).toEqual({
+    ok: false,
+    code: 'MISSING_TEXT',
+  })
+  await expect(page.locator('#name')).toHaveValue('Before')
+  await expect(page.locator('#name')).not.toBeFocused()
+})
+
+test('a fill reports when the page blocks or only keeps part of the text', async () => {
+  const { page, tabId } = await startFixture()
+  const name = page.locator('#name')
+  await name.evaluate((element) => {
+    element.addEventListener('beforeinput', (event) => event.preventDefault(), {
+      once: true,
+    })
+  })
+  const read = await execute({ action: 'read', tabId })
+  const fill = () =>
+    worker.evaluate((a) => browserTest.attempt(a), {
+      action: 'fill',
+      tabId,
+      ref: ref(read.text, 'Name'),
+      text: 'Product 123',
+    } satisfies BrowserAction)
+  const rejected = { ok: false, code: 'FILL_MISMATCH' }
+  expect(await fill()).toEqual(rejected)
+  await expect(name).toHaveValue('Before')
+  await name.evaluate((element) => element.setAttribute('maxlength', '7'))
+  expect(await fill()).toEqual(rejected)
+  await expect(name).toHaveValue('Product')
+})
+
+test('a picker fill checks the normalized value after the page renders', async () => {
+  const { page, tabId } = await startFixture()
+  const range = page.locator('#name')
+  await range.evaluate((element: HTMLInputElement) => {
+    element.type = 'range'
+    element.min = '-100'
+    element.max = '100'
+  })
+  const read = await execute({ action: 'read', tabId })
+  const action = {
+    action: 'fill',
+    tabId,
+    ref: ref(read.text, 'Name'),
+  } satisfies BrowserAction
+  await execute({ ...action, text: '12.0' })
+  await expect(range).toHaveValue('12')
+  expect(
+    await worker.evaluate((a) => browserTest.attempt(a), {
+      ...action,
+      text: '',
+    }),
+  ).toEqual({ ok: false, code: 'NOT_EDITABLE' })
+  await expect(range).toHaveValue('12')
+  await range.evaluate((element: HTMLInputElement) => {
+    element.addEventListener('change', () => {
+      requestAnimationFrame(() => {
+        element.value = '12'
+      })
+    })
+  })
+  expect(
+    await worker.evaluate((a) => browserTest.attempt(a), {
+      ...action,
+      text: '34',
+    }),
+  ).toEqual({ ok: false, code: 'FILL_MISMATCH' })
+  await expect(range).toHaveValue('12')
+})
+
 test('shadow DOM and cross-origin frames expose usable references', async () => {
   const { page, tabId } = await startFixture('/?frames')
   let observation = await execute({ action: 'read', tabId })
