@@ -141,7 +141,7 @@ export function setValue(this: Element, value: string): string | undefined {
   // The browser puts its default in place of a value the input cannot hold.
   const held =
     this.type === 'range'
-      ? Number(this.value) === Number(value)
+      ? value.trim() !== '' && Number(this.value) === Number(value)
       : this.type === 'color'
         ? this.value === value.toLowerCase()
         : !value || this.value !== ''

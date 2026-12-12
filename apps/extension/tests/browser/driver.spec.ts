@@ -644,7 +644,11 @@ test('a fill reports when the page blocks or only keeps part of the text', async
 test('a picker fill checks the normalized value after the page renders', async () => {
   const { page, tabId } = await startFixture()
   const range = page.locator('#name')
-  await range.evaluate((element) => element.setAttribute('type', 'range'))
+  await range.evaluate((element: HTMLInputElement) => {
+    element.type = 'range'
+    element.min = '-100'
+    element.max = '100'
+  })
   const read = await execute({ action: 'read', tabId })
   const action = {
     action: 'fill',
@@ -652,6 +656,13 @@ test('a picker fill checks the normalized value after the page renders', async (
     ref: ref(read.text, 'Name'),
   } satisfies BrowserAction
   await execute({ ...action, text: '12.0' })
+  await expect(range).toHaveValue('12')
+  expect(
+    await worker.evaluate((a) => browserTest.attempt(a), {
+      ...action,
+      text: '',
+    }),
+  ).toEqual({ ok: false, code: 'NOT_EDITABLE' })
   await expect(range).toHaveValue('12')
   await range.evaluate((element: HTMLInputElement) => {
     element.addEventListener('change', () => {
