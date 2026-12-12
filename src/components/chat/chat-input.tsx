@@ -199,7 +199,7 @@ export const ChatInput = memo(function ChatInput({
   const getInputMenuItems = (): HTMLElement[] =>
     Array.from(
       inputMenuRef.current?.querySelectorAll<HTMLElement>(
-        '[role="menuitem"], [role="switch"]',
+        '[role="menuitem"], [role="menuitemcheckbox"]',
       ) ?? [],
     ).filter((item) => getComputedStyle(item).display !== 'none')
 
@@ -722,7 +722,7 @@ export const ChatInput = memo(function ChatInput({
                   {onWebSearchToggle && (
                     <button
                       type="button"
-                      role="switch"
+                      role="menuitemcheckbox"
                       aria-checked={webSearchEnabled}
                       onClick={() => {
                         onWebSearchToggle()
@@ -748,7 +748,7 @@ export const ChatInput = memo(function ChatInput({
                   {onResearchToggle && (
                     <button
                       type="button"
-                      role="switch"
+                      role="menuitemcheckbox"
                       aria-checked={researchEnabled}
                       onClick={() => {
                         onResearchToggle()
