@@ -235,14 +235,16 @@ export class TaskController {
     after: Promise<void> = Promise.resolve(),
     shown?: string,
   ): Promise<void> {
+    // A task stopped while its chat opens is not taken up again.
+    const generation = this.generation
     const pending = this.transitions
       .then(() => after)
-      .then(() => this.load(shown))
+      .then(() => this.load(generation, shown))
     this.transitions = pending.catch(() => undefined)
     return pending
   }
 
-  private async load(shown?: string) {
+  private async load(generation: number, shown?: string) {
     await this.chats.read()
     // The chat the panel was showing had its task under way when the worker
     // before this one stopped.
@@ -271,7 +273,7 @@ export class TaskController {
     if (left) {
       const resumed =
         !!this.session &&
-        (await this.handle({ kind: 'resume' }, this.generation).then(
+        (await this.handle({ kind: 'resume' }, generation).then(
           () => true,
           (cause) => {
             this.error = errorText(cause)

@@ -1679,6 +1679,54 @@ test('a task the panel still shows goes on by itself in the run its worker was s
   expect(views.filter((view) => view.task?.phase === 'interrupted')).toEqual([])
 })
 
+test('a task stopped while its chat opens is not taken up again in the run its worker was stopped in', async () => {
+  const { controller, until, store, actions } = setup()
+  const turn = {
+    threadId: 'task',
+    content: 'Save the form',
+    browser: { executorId: crypto.randomUUID(), token: 'token' },
+  } as Turn
+  await store.put({
+    id: 'task',
+    owner: 'alice',
+    title: 'Under way',
+    updatedAt: 1,
+    state: initialChat(),
+    phase: 'running',
+    lastPrompt: 'Save the form',
+    model: MODEL,
+    effort: 'low',
+    receipt: {
+      runId: 'run',
+      instance: 'instance',
+      cursor: 0,
+      browser: turn.browser,
+    },
+  })
+  // The run would go on to act in the browser.
+  client.events.mockImplementation(async function* () {
+    yield browserRequest(turn)
+    yield ended(turn)
+  })
+  // The chat service answers for the session once the test lets it.
+  const answered = Promise.withResolvers<Session>()
+  answerPosts({
+    '/v1/session': () => answered.promise,
+    '/v1/threads/browser/result': () => ({ accepted: true }),
+  })
+  const opening = controller.initialize(undefined, 'task')
+  // The chat shows its task under way before the task goes on.
+  await until((view) => view.task?.phase === 'running')
+  await controller.command({ kind: 'stop' })
+  answered.resolve(session)
+  await opening
+  const settled = await until((view) => view.task?.phase !== 'running')
+  expect(settled.task?.phase).toBe('interrupted')
+  expect(settled.task?.error).toContain('This task was interrupted')
+  expect(client.events).not.toHaveBeenCalled()
+  expect(actions()).toBe(0)
+})
+
 test('a message sent while the reply runs waits for it, and goes on from the chat the reply returns', async () => {
   const { controller, until, store } = setup()
   const runs = heldRuns()
