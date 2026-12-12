@@ -497,7 +497,6 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                 <SuggestedQuestions
                   questions={suggestedQuestions}
                   onAsk={onAskSuggestedQuestion}
-                  onOpenLibrary={onOpenPromptLibrary}
                   hidden={hasDraft}
                 />
               </motion.div>

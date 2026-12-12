@@ -304,7 +304,8 @@ export function ChatInterface({
     model: chatModel,
     presetId: activePresetId,
   } = thread
-  const suggestedQuestions = useSuggestedQuestions(currentChat.id)
+  const questions = useSuggestedQuestions(currentChat.id)
+  const suggestedQuestions = isAuthLoaded && !isSignedIn ? questions : undefined
   const {
     bannerState: notifyBannerState,
     requestNotification,
@@ -2206,16 +2207,13 @@ export function ChatInterface({
   )
   const composerHeader = useMemo(
     () =>
-      !showChatHeader && !hasDraft ? (
+      suggestedQuestions && !showChatHeader && !hasDraft ? (
         <SuggestedQuestions
           questions={suggestedQuestions}
           onAsk={composerActions.askQuestion}
           // With a preset active, the preset tab attached to the input card
           // already opens the library; the mobile Prompts button would collide
           // with it.
-          onOpenLibrary={
-            activePreset ? undefined : composerActions.openPromptLibrary
-          }
           // Stands clear of the preset tab, which juts out above the card.
           className={cn('md:hidden', activePreset ? 'mb-8' : 'mb-3')}
         />
