@@ -24,6 +24,8 @@ declare global {
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const extension = path.join(root, '.output/chrome-mv3')
 const MAX_SNAPSHOT_OBSERVATIONS = 10
+// How many tabs a task keeps under its control at once.
+const MAX_ATTACHED_TABS = 8
 // Where the tip of the task's cursor lies within its picture.
 const CURSOR_TIP = { x: 6, y: 3 }
 const DEVICE_SCALE_FACTOR = 2
@@ -808,6 +810,59 @@ test('a tab a task works in is refused to another task, and stays the first oneâ
   // The tab is another task's to take once the first has ended.
   await worker.evaluate(() => browserTest.stop())
   expect(await elsewhere()).toEqual({ ok: true })
+})
+
+test('a tab a task takes as it gives another up is refused to another task meanwhile', async () => {
+  const { tabId } = await startFixture('/?kept-0')
+  const extra: Page[] = []
+  const opened = async (suffix: string) => {
+    const page = await context.newPage()
+    extra.push(page)
+    await page.goto(`${origin}${suffix}`)
+    return tabOf(page.url())
+  }
+  try {
+    // The task keeps as many tabs as it may, so that it gives up the first
+    // of them to take another.
+    await execute({ action: 'read', tabId })
+    for (let index = 1; index < MAX_ATTACHED_TABS; index++)
+      await execute({ action: 'read', tabId: await opened(`/?kept-${index}`) })
+    const wanted = await opened('/?wanted')
+    const [meanwhile, taken] = await worker.evaluate(
+      async ({ given, wanted }) => {
+        // Chrome is held from letting go of the tab given up until the other
+        // task has asked for the one being taken.
+        const detach = chrome.debugger.detach
+        const giving = Promise.withResolvers<void>()
+        const letGo = Promise.withResolvers<void>()
+        chrome.debugger.detach = async (target: chrome.debugger.Debuggee) => {
+          if (target.tabId === given) {
+            giving.resolve()
+            await letGo.promise
+          }
+          return detach(target)
+        }
+        try {
+          const taking = browserTest.attempt({ action: 'read', tabId: wanted })
+          await giving.promise
+          const meanwhile = await browserTest.elsewhere({
+            action: 'read',
+            tabId: wanted,
+          })
+          letGo.resolve()
+          return [meanwhile, (await taking).ok] as const
+        } finally {
+          letGo.resolve()
+          chrome.debugger.detach = detach
+        }
+      },
+      { given: tabId, wanted },
+    )
+    expect(meanwhile).toEqual({ ok: false, code: 'TAB_IN_USE' })
+    expect(taken).toBe(true)
+  } finally {
+    await Promise.all(extra.map((page) => page.close()))
+  }
 })
 
 test('a tab the task opens closes as its address starts a download, and the task goes on', async () => {

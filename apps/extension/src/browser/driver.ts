@@ -713,15 +713,17 @@ export class BrowserDriver {
         'TAB_IN_USE',
         'Another Tinfoil chat is working in this tab. Work in another tab, or wait for that chat to finish.',
       )
-    if (!held && this.pages.size >= MAX_ATTACHED_TABS) {
-      const oldest = this.pages.keys().next().value!
-      const left = this.pages.get(oldest)
-      this.pages.delete(oldest)
-      await this.leave(oldest, left)
-    }
-    this.check()
+    // The tab is the task's from here, before anything is waited for, so
+    // that no other task takes it meanwhile.
     controlled.set(tabId, this)
     try {
+      if (!held && this.pages.size >= MAX_ATTACHED_TABS) {
+        const oldest = this.pages.keys().next().value!
+        const left = this.pages.get(oldest)
+        this.pages.delete(oldest)
+        await this.leave(oldest, left)
+      }
+      this.check()
       await connect(tabId)
     } catch (cause) {
       if (!this.pages.has(tabId)) this.cede(tabId)
