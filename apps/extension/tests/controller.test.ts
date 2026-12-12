@@ -1428,9 +1428,9 @@ test('a message starts its task in the tab the user was looking at as they sent 
   expect(startedIn).toEqual([7])
 })
 
-test('a task that takes itself up again goes on in the tab it last worked in', async () => {
+test('a task that takes itself up again goes on in the tab it last worked in, which its chat keeps', async () => {
   holdWaits()
-  const { controller, until, startedIn, lookAt, workIn } = setup()
+  const { controller, until, store, startedIn, lookAt, workIn } = setup()
   failingRuns({ ...MODEL_UNAVAILABLE, acts: true })
   await controller.initialize()
   lookAt(7)
@@ -1440,13 +1440,15 @@ test('a task that takes itself up again goes on in the tab it last worked in', a
   await until((view) => !!view.task?.notice)
   lookAt(9)
   await vi.advanceTimersByTimeAsync(RESUME_DELAY_MS)
-  await until((view) => view.task?.phase === 'completed')
+  const final = await until((view) => view.task?.phase === 'completed')
   expect(startedIn).toEqual([7, 12])
+  expect((await store.get('alice', final.task!.id))?.tab).toBe(12)
 })
 
-test('a chat opened in place of another starts its task where the user is looking, not in the tab of the other', async () => {
+test('a chat opened in place of another starts its task where the user is looking, not in the tab of the other or in one it worked in before', async () => {
   const { controller, until, store, startedIn, lookAt } = setup()
   failingRuns()
+  // The browser may have started again since the chat last worked in a tab.
   await store.put({
     id: 'other',
     owner: 'alice',
@@ -1457,6 +1459,7 @@ test('a chat opened in place of another starts its task where the user is lookin
     lastPrompt: 'Save the form',
     model: MODEL,
     effort: 'low',
+    tab: 3,
   })
   await controller.initialize()
   lookAt(7)
@@ -1725,8 +1728,9 @@ test.each([
   )
 })
 
-test('a task the panel still shows goes on by itself in the run its worker was stopped in', async () => {
-  const { controller, until, store, actions, views } = setup()
+test('a task the panel still shows goes on by itself in the run its worker was stopped in, and in the tab it worked in', async () => {
+  const { controller, until, store, actions, views, startedIn, lookAt } =
+    setup()
   const turn = {
     threadId: 'task',
     content: 'Save the form',
@@ -1742,6 +1746,7 @@ test('a task the panel still shows goes on by itself in the run its worker was s
     lastPrompt: 'Save the form',
     model: MODEL,
     effort: 'low',
+    tab: 12,
     receipt: {
       runId: 'run',
       instance: 'instance',
@@ -1749,6 +1754,8 @@ test('a task the panel still shows goes on by itself in the run its worker was s
       browser: turn.browser,
     },
   })
+  // The user is looking at another tab than the one the task worked in.
+  lookAt(9)
   // The worker stopped with an action begun.
   await store
     .executeOnce('alice', 'task', 'run', 'execution', async () => {
@@ -1778,6 +1785,7 @@ test('a task the panel still shows goes on by itself in the run its worker was s
       .map(([, input]) => (input as { result: { text: string } }).result),
   ).toEqual([{ text: JSON.stringify(browserFailure(outcomeUnknown())) }])
   expect(views.filter((view) => view.task?.phase === 'interrupted')).toEqual([])
+  expect(startedIn).toEqual([12])
 })
 
 test('a task stopped while its chat opens is not taken up again in the run its worker was stopped in', async () => {

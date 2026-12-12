@@ -55,6 +55,10 @@ export interface Task {
   // The messages that resumed the task, which tell the model how to go on
   // and which the chat does not show.
   resumes?: string[]
+  // The tab the task last worked in, or starts in. It tells where the task
+  // goes on once the worker it ran in has stopped, and nothing later: the
+  // browser numbers its tabs anew each time it starts.
+  tab?: number
   receipt?: {
     runId: string
     instance: string

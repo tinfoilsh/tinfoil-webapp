@@ -275,6 +275,10 @@ export class TaskController {
       left.phase = 'running'
       left.error = undefined
       this.resuming = true
+      // The panel was open before the worker stopped, so the browser has
+      // not started again since, and the tab the task worked in keeps its
+      // number.
+      this.tab = left.tab
     }
     await this.emit()
     try {
@@ -416,6 +420,14 @@ export class TaskController {
     )
     this.transitions = pending.catch(() => undefined)
     return pending
+  }
+
+  // Notes the tab a task works in, for it to go on there when it is taken
+  // up again: by this worker, or by the one that starts if this one stops.
+  private worksIn(task: Task, tab: number | undefined) {
+    if (tab === undefined) return
+    this.tab = tab
+    task.tab = tab
   }
 
   // The tab the user is looking at now, or none where it cannot be told.
@@ -869,7 +881,7 @@ export class TaskController {
       return undefined
     })
     check()
-    this.tab = tab
+    this.worksIn(task, tab)
     task.lastPrompt = lastPrompt
     task.model = input.model
     task.searchEngine = engine
@@ -1058,9 +1070,13 @@ export class TaskController {
                 browser: access,
               }
             if (event.type === 'BROWSER_TOOL_REQUEST')
-              acted =
-                (await this.browserAction(task, event, driver, going, cut)) ||
-                acted
+              try {
+                acted =
+                  (await this.browserAction(task, event, driver, going, cut)) ||
+                  acted
+              } finally {
+                this.worksIn(task, driver.tab)
+              }
             ending = this.apply(task, frame) ?? ending
             if (task.receipt && frame.id !== undefined)
               task.receipt.cursor = frame.id
@@ -1105,8 +1121,6 @@ export class TaskController {
       }
     } finally {
       this.resuming = false
-      // The task goes on from the tab it got to when it is taken up again.
-      this.tab = driver?.tab ?? this.tab
       await driver?.dispose()
       if (!task.receipt) await this.store.clearActions(this.owner, task.id)
     }
