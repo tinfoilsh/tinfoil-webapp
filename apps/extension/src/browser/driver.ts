@@ -4,19 +4,28 @@ import type { Protocol } from 'devtools-protocol'
 import type { ProtocolMapping } from 'devtools-protocol/types/protocol-mapping'
 import {
   chooseOption,
+  coverName,
+  focusedElement,
   glideIntoView,
+  hasFocus,
   hideMark,
   includesHit,
   inspectElement,
+  layMark,
   markPage,
   nodeText,
+  plainHit,
   readableText,
   removeMark,
   selectText,
   setValue,
+  shownPlainly,
+  sliderState,
   stableElement,
   stableViewport,
   topmostModal,
+  visibleCenter,
+  visibleLabel,
 } from './element'
 import { BrowserError, FRAME_UNAVAILABLE, outcomeUnknown } from './errors'
 import { actionSchema, controllableTabURL, webURL } from './schema'
@@ -86,6 +95,12 @@ const MAX_CAPTURE_ATTEMPTS = 3
 const STABLE_GEOMETRY_FRAMES = 3
 const GEOMETRY_SETTLE_TIMEOUT_MS = 2_000
 const SCROLL_DISTANCE = 600
+// The most key presses a slider is moved with to reach a value.
+const MAX_SLIDER_PRESSES = 200
+// How much of the text to be typed an action's review shows.
+const PREVIEW_TEXT_CHARS = 80
+// How many frames within frames a field typed into is followed out of.
+const MAX_FRAME_DEPTH = 10
 // A scroll is delivered as this many turns of the wheel, each drawn in a
 // frame of its own, so that the page is seen to move rather than jump.
 const SCROLL_TURNS = 24
@@ -93,6 +108,7 @@ const SCROLL_TURNS = 24
 const SCROLL_REST_FRAMES = 6
 const WAIT_TIMEOUT_MS = 3_000
 const ELEMENT_GROUP = 'tinfoil-elements'
+const FOCUS_GROUP = 'tinfoil-focus'
 const QUAD_TOLERANCE = 0.5
 const MAX_ELEMENT_OBSERVATIONS = 3
 // How long an observation waits for a navigation to reach a parsed document
@@ -254,7 +270,19 @@ const KEY_CODES = {
   ArrowLeft: 37,
   ArrowRight: 39,
   Backspace: 8,
+  Space: 32,
+  Home: 36,
+  End: 35,
 } as const
+// The keys that type a character as well as being pressed, and what the page
+// is told each one is: a space reaches it as " ".
+const KEY_TEXT: Partial<Record<keyof typeof KEY_CODES, string>> = {
+  Enter: '\r',
+  Space: ' ',
+}
+const KEY_VALUES: Partial<Record<keyof typeof KEY_CODES, string>> = {
+  Space: ' ',
+}
 
 type Session = chrome.debugger.DebuggerSession
 type ReadOptions = Pick<
@@ -290,6 +318,79 @@ const dialogOpen = () =>
     'DIALOG_OPEN',
     'A browser dialog needs your attention. Take over, then continue.',
   )
+type Inspection = ReturnType<typeof inspectElement>
+type Unavailability =
+  'detached' | 'disabled' | 'hidden' | 'outOfView' | 'covered'
+// Why an element cannot be acted on where it is, the first reason that holds.
+function unavailability(
+  state: Inspection | undefined,
+): Unavailability | undefined {
+  if (!state?.connected) return 'detached'
+  if (state.disabled) return 'disabled'
+  if (!state.visible) return 'hidden'
+  if (!state.inViewport) return 'outOfView'
+  if (state.covered) return 'covered'
+  return undefined
+}
+const UNAVAILABLE_MESSAGES: Record<
+  Exclude<Unavailability, 'covered'>,
+  string
+> = {
+  detached: 'The element is no longer on the page. Read the page again.',
+  disabled:
+    'The element is disabled. Read the page to see what it needs first.',
+  hidden:
+    'The element is hidden on the page. Read the page again, or use a control the page shows.',
+  outOfView:
+    'The element is outside the visible part of the page. It may be in a closed menu or panel: open what holds it, or scroll to it, then read the page again.',
+}
+// Tells what lies over an element by the words it shows, where it shows
+// any. The words are the page's, quoted as such.
+const coveredBy = (cover?: string) =>
+  new BrowserError(
+    'ELEMENT_UNAVAILABLE',
+    `The element is covered by another page element${cover ? ` that shows “${cover}”` : ''}. Read the page to see what covers it.`,
+  )
+const unavailable = (reason: Unavailability, cover?: string) =>
+  reason === 'covered'
+    ? coveredBy(cover)
+    : new BrowserError('ELEMENT_UNAVAILABLE', UNAVAILABLE_MESSAGES[reason])
+// The controls a page may hide under a drawing of its own, which are pointed
+// at through their label, and the actions that point at them so: those whose
+// input lands where the pointer is. Keys and typing go to the control itself.
+const STAND_IN_REASONS: ReadonlySet<Unavailability> = new Set([
+  'hidden',
+  'outOfView',
+  'covered',
+])
+const STAND_IN_ACTIONS: ReadonlySet<BrowserAction['action']> = new Set([
+  'click',
+  'hover',
+  'scroll',
+  'select',
+])
+// Whether an element's label may stand in for it. A select's value is set
+// on the select itself, not by the press on its label, so a select is acted
+// on through its label only where it has a place on the page, merely under
+// the page's drawing of it: never one the page has taken off the page.
+const standsIn = (reason: Unavailability, action: BrowserAction['action']) =>
+  STAND_IN_REASONS.has(reason) &&
+  STAND_IN_ACTIONS.has(action) &&
+  !(action === 'select' && reason === 'hidden')
+// The actions that reach an element through the focus, not at a point, so
+// that another handle of the same slider over it does not keep them out:
+// moving it, by fill or by the keys that move a slider, and nothing else.
+const SLIDER_KEYS: ReadonlySet<BrowserAction['key']> = new Set([
+  'ArrowDown',
+  'ArrowUp',
+  'ArrowLeft',
+  'ArrowRight',
+  'Home',
+  'End',
+])
+const movesSlider = (action: BrowserAction) =>
+  action.action === 'fill' ||
+  (action.action === 'press' && SLIDER_KEYS.has(action.key))
 const framed = (id: number, settled: boolean, header: string) =>
   [
     `Tab ${id}`,
@@ -323,6 +424,10 @@ type Page = {
   cursor?: Point
   // A dialog the page opened is waiting for the user.
   dialog?: boolean
+  // What had the focus in the page's own document as the task last read
+  // it, and the document it read: where it saw that typing would go. A frame
+  // that has the focus stands for any field inside it.
+  seenFocus?: { node?: string; generation: string }
   screenshot?: {
     id: string
     generation: string
@@ -352,6 +457,13 @@ export class BrowserDriver {
   private readonly groups = new Map<number, number>()
   private readonly grouped = new Map<number, number>()
   private currentTabId?: number
+  // The field that had the focus, in the document it was in, as the user
+  // reviewed typing into it, by tab, or null where none had: kept on the
+  // task, not the page, so that a tab Chrome lets go of meanwhile keeps it.
+  private readonly reviewed = new Map<
+    number,
+    { node: string; frameId: string; generation: string } | null
+  >()
   // Where the task last worked: the window, the place beside its tab, and
   // whether that tab was the one the window showed. A task takes the place
   // of its own tab in a window that shows it; one the user has turned away
@@ -404,9 +516,26 @@ export class BrowserDriver {
         })
         .catch(() => undefined)
     if (method === 'Target.detachedFromTarget') {
+      // A frame that goes away takes with it what was read inside it, and
+      // nothing of the page around it.
       const event = params as Protocol.Target.DetachedFromTargetEvent
-      page.targets.delete(event.sessionId)
-      page.refs.clear()
+      const gone = new Set([event.sessionId])
+      for (let grew = true; grew;) {
+        grew = false
+        for (const [key, target] of page.targets)
+          if (
+            !gone.has(key) &&
+            target.parent?.sessionId !== undefined &&
+            gone.has(target.parent.sessionId)
+          ) {
+            gone.add(key)
+            grew = true
+          }
+      }
+      for (const key of gone) page.targets.delete(key)
+      for (const [ref, entry] of page.refs)
+        if (gone.has(entry.target.session.sessionId ?? ''))
+          page.refs.delete(ref)
     }
     if (method === 'Page.javascriptDialogOpening') {
       page.dialog = true
@@ -858,7 +987,11 @@ export class BrowserDriver {
 
   // Moves the cursor to an element the task types in or chooses from, where
   // it can be pointed at.
-  private async pointAt(root: Session, page: Page, target: Reference) {
+  private async pointAt(
+    root: Session,
+    page: Page,
+    target: Reference & { aim?: Reference },
+  ) {
     let point: Point
     try {
       point = await this.point(target)
@@ -891,6 +1024,18 @@ export class BrowserDriver {
     page: Page,
     parameters: Protocol.Page.CaptureScreenshotRequest,
   ) {
+    return this.withoutMark(root, page, () =>
+      this.send(root, 'Page.captureScreenshot', parameters),
+    )
+  }
+
+  // Does work on the page as the page itself shows, with the task's mark,
+  // which lies over all of it, out of sight meanwhile.
+  private async withoutMark<T>(
+    root: Session,
+    page: Page,
+    work: () => Promise<T>,
+  ): Promise<T> {
     const hide = async (hidden: boolean) => {
       if (!page.marked) return false
       try {
@@ -906,7 +1051,7 @@ export class BrowserDriver {
     }
     const hidden = await hide(true)
     try {
-      return await this.send(root, 'Page.captureScreenshot', parameters)
+      return await work()
     } finally {
       if (hidden) await hide(false)
     }
@@ -1164,6 +1309,32 @@ export class BrowserDriver {
       return `Open a new tab: ${openURL(action, this.searchEngine)}`
     const [id, page] = await this.page(action.tabId)
     const tab = await chrome.tabs.get(id)
+    if (action.action === 'type') {
+      // Typing that could not be carried out is not put to the user: the
+      // model is told why instead.
+      const field = await this.focusedField(page)
+      try {
+        this.reviewed.set(id, {
+          node: nodeKey(
+            field.reference.target.session,
+            field.reference.backendId,
+          ),
+          frameId: field.reference.frameId,
+          generation: page.generation,
+        })
+        const text = Array.from(action.text ?? '')
+        const site = await this.frameSite(page, field.reference, tab)
+        return `type “${text.slice(0, PREVIEW_TEXT_CHARS).join('')}${text.length > PREVIEW_TEXT_CHARS ? '…' : ''}” into ${await this.fieldName(field.reference)}${site ? ` in a frame from ${site}` : ''} on ${tab.title || tab.url || `tab ${id}`}`
+      } finally {
+        await this.send(
+          field.reference.target.session,
+          'Runtime.releaseObjectGroup',
+          {
+            objectGroup: ELEMENT_GROUP,
+          },
+        ).catch(() => this.check())
+      }
+    }
     const target = action.ref ? page.refs.get(action.ref) : undefined
     return `${action.action}${target ? ` ${target.role} “${target.name}”` : ''} on ${tab.title || tab.url || `tab ${id}`}${action.url ? ` → ${action.url}` : ''}`
   }
@@ -1263,6 +1434,7 @@ export class BrowserDriver {
       book: page.book,
       frame: (header) => framed(id, settled, header),
     })
+    const focus = await this.mainFocus(page)
     if (page.generation !== generation)
       throw new BrowserError(
         'PAGE_CHANGED',
@@ -1271,6 +1443,7 @@ export class BrowserDriver {
     if (observation.book !== page.book) page.refs.clear()
     page.book = observation.book
     page.nodes = observation.nodes
+    page.seenFocus = { node: focus, generation }
     for (const n of observation.nodes) {
       const located = tree.located.get(n.node)
       if (located)
@@ -1619,7 +1792,11 @@ export class BrowserDriver {
     }
   }
 
-  private async element(page: Page, ref: string | undefined) {
+  private async element(
+    page: Page,
+    ref: string | undefined,
+    action: BrowserAction,
+  ): Promise<Reference & { objectId: string; aim?: Reference }> {
     const entry = ref ? page.refs.get(ref) : undefined
     if (!entry || entry.generation !== page.generation)
       throw new BrowserError(
@@ -1654,64 +1831,11 @@ export class BrowserDriver {
         'NOT_AN_ELEMENT',
         'This reference is text, not an element. Use the element around it.',
       )
-    let state: ReturnType<typeof inspectElement> | undefined
-    for (let attempt = 0; attempt < MAX_ELEMENT_OBSERVATIONS; attempt++) {
-      // The element first glides into view for the user to follow. The
-      // browser then puts it there outright, which changes nothing where the
-      // glide arrived. A covered element glides to the center, clear of
-      // sticky headers and footers.
-      if (attempt === 0 || state?.covered)
-        await this.send(entry.target.session, 'Runtime.callFunctionOn', {
-          objectId,
-          functionDeclaration: glideIntoView.toString(),
-          arguments: [
-            { value: SCROLL_REST_FRAMES },
-            { value: GEOMETRY_SETTLE_TIMEOUT_MS },
-            { value: attempt > 0 },
-          ],
-          awaitPromise: true,
-        })
-      await this.send(entry.target.session, 'DOM.scrollIntoViewIfNeeded', {
-        backendNodeId: entry.backendId,
-      })
-      const settled = await this.send(
-        entry.target.session,
-        'Runtime.callFunctionOn',
-        {
-          objectId,
-          functionDeclaration: stableElement.toString(),
-          arguments: [
-            { value: STABLE_GEOMETRY_FRAMES },
-            { value: GEOMETRY_SETTLE_TIMEOUT_MS },
-          ],
-          awaitPromise: true,
-          returnByValue: true,
-        },
-      )
-      if (settled.result.value !== true)
-        throw new BrowserError(
-          'ELEMENT_UNAVAILABLE',
-          'The element moved or disappeared. Read the page again.',
-        )
-      const inspected = await this.send(
-        entry.target.session,
-        'Runtime.callFunctionOn',
-        {
-          objectId,
-          functionDeclaration: inspectElement.toString(),
-          returnByValue: true,
-        },
-      )
-      state = inspected.exceptionDetails
-        ? undefined
-        : (inspected.result.value as ReturnType<typeof inspectElement>)
-      if (
-        !state?.connected ||
-        !state.visible ||
-        (state.inViewport && !state.covered)
-      )
-        break
-    }
+    const state = await this.settle(
+      entry.target.session,
+      objectId,
+      entry.backendId,
+    )
     const current = await this.send(
       entry.target.session,
       'Accessibility.getPartialAXTree',
@@ -1729,18 +1853,19 @@ export class BrowserDriver {
         'STALE_ELEMENT',
         'The target changed. Read the page again.',
       )
-    if (
-      !state?.connected ||
-      !state.visible ||
-      !state.inViewport ||
-      state.covered ||
-      state.disabled
-    )
-      throw new BrowserError(
-        'ELEMENT_UNAVAILABLE',
-        'The element is hidden, covered, disabled, or detached. Read the page again.',
-      )
-    if (state.sensitive)
+    const reason = unavailability(state)
+    // A control the page hides under its own drawing is pointed at through
+    // the label a person clicks, where one shows; it is still the control
+    // that is acted on.
+    const aim =
+      reason && standsIn(reason, action.action)
+        ? await this.visibleLabel(entry, objectId)
+        : undefined
+    const keyedPastTwin =
+      reason === 'covered' && !!state?.coveredByTwin && movesSlider(action)
+    if (reason && !aim && !keyedPastTwin)
+      throw unavailable(reason, state?.cover)
+    if (state?.sensitive)
       throw new BrowserError(
         'MANUAL_INPUT',
         'Enter passwords, verification codes, and payment details yourself, then continue.',
@@ -1750,20 +1875,115 @@ export class BrowserDriver {
         'STALE_ELEMENT',
         'The document changed before the action.',
       )
-    return { ...entry, objectId }
+    return { ...entry, objectId, aim }
   }
 
-  private async hitAt(session: Session, x: number, y: number) {
+  // Brings an element into view and to rest, and says what it is like there.
+  private async settle(session: Session, objectId: string, backendId: number) {
+    let state: Inspection | undefined
+    for (let attempt = 0; attempt < MAX_ELEMENT_OBSERVATIONS; attempt++) {
+      // The element first glides into view for the user to follow. The
+      // browser then puts it there outright, which changes nothing where the
+      // glide arrived. A covered element glides to the center, clear of
+      // sticky headers and footers.
+      if (attempt === 0 || state?.covered)
+        await this.send(session, 'Runtime.callFunctionOn', {
+          objectId,
+          functionDeclaration: glideIntoView.toString(),
+          arguments: [
+            { value: SCROLL_REST_FRAMES },
+            { value: GEOMETRY_SETTLE_TIMEOUT_MS },
+            { value: attempt > 0 },
+          ],
+          awaitPromise: true,
+        })
+      await this.send(session, 'DOM.scrollIntoViewIfNeeded', {
+        backendNodeId: backendId,
+      })
+      const settled = await this.send(session, 'Runtime.callFunctionOn', {
+        objectId,
+        functionDeclaration: stableElement.toString(),
+        arguments: [
+          { value: STABLE_GEOMETRY_FRAMES },
+          { value: GEOMETRY_SETTLE_TIMEOUT_MS },
+        ],
+        awaitPromise: true,
+        returnByValue: true,
+      })
+      if (settled.result.value !== true)
+        throw new BrowserError(
+          'ELEMENT_UNAVAILABLE',
+          'The element moved or disappeared. Read the page again.',
+        )
+      const inspected = await this.send(session, 'Runtime.callFunctionOn', {
+        objectId,
+        functionDeclaration: inspectElement.toString(),
+        returnByValue: true,
+      })
+      state = inspected.exceptionDetails
+        ? undefined
+        : (inspected.result.value as Inspection)
+      if (
+        !state?.connected ||
+        !state.visible ||
+        (state.inViewport && !state.covered)
+      )
+        break
+    }
+    return state
+  }
+
+  // The label of a control the page hides, as visibleLabel finds it, where
+  // the label itself can be pointed at.
+  private async visibleLabel(
+    entry: Reference,
+    objectId: string,
+  ): Promise<Reference | undefined> {
+    const session = entry.target.session
+    const found = await this.send(session, 'Runtime.callFunctionOn', {
+      objectId,
+      functionDeclaration: visibleLabel.toString(),
+      arguments: [{ value: entry.name }],
+    })
+    const label = found.exceptionDetails ? undefined : found.result.objectId
+    if (!label) return undefined
+    const { node } = await this.send(session, 'DOM.describeNode', {
+      objectId: label,
+    })
+    if (unavailability(await this.settle(session, label, node.backendNodeId)))
+      return undefined
+    return { ...entry, backendId: node.backendNodeId }
+  }
+
+  // What is hit at a point: what input there reaches, or, counting what
+  // takes no input, what shows there.
+  private async hitAt(
+    session: Session,
+    x: number,
+    y: number,
+    ignorePointerEventsNone = false,
+  ) {
     const viewport = (await this.send(session, 'Page.getLayoutMetrics'))
       .cssLayoutViewport
     return this.send(session, 'DOM.getNodeForLocation', {
       x: Math.round(x + viewport.pageX),
       y: Math.round(y + viewport.pageY),
       includeUserAgentShadowDOM: true,
+      ignorePointerEventsNone,
     })
   }
 
-  private async assertHit(entry: Reference, x: number, y: number) {
+  // Whether input at a point reaches the element: what is hit there must be
+  // the element, something in it, or a pseudo-element the page draws for one
+  // of them. Pointed at through a label, the hit must also be no other
+  // control inside the label. What is hit is read in the task's own world,
+  // where the page's scripts cannot change how it answers.
+  private async assertHit(
+    entry: Reference,
+    x: number,
+    y: number,
+    control?: Reference,
+  ) {
     const session = entry.target.session
     const hit = await this.hitAt(session, x, y)
     if (hit.frameId !== entry.frameId)
@@ -1772,34 +1992,99 @@ export class BrowserDriver {
         'The element is covered by another frame or page element.',
       )
     if (hit.backendNodeId === entry.backendId) return
-    const target = await this.send(session, 'DOM.resolveNode', {
-      backendNodeId: entry.backendId,
-      objectGroup: ELEMENT_GROUP,
-    })
-    const actual = await this.send(session, 'DOM.resolveNode', {
+    const { node } = await this.send(session, 'DOM.describeNode', {
       backendNodeId: hit.backendNodeId,
-      objectGroup: ELEMENT_GROUP,
     })
-    if (!target.object.objectId || !actual.object.objectId)
-      throw new BrowserError(
-        'ELEMENT_UNAVAILABLE',
-        'The element is no longer available.',
-      )
+    // A pseudo-element stands for the element that draws it.
+    const drawn = node.pseudoType
+      ? await this.pseudoOwner(session, entry.backendId, hit.backendNodeId)
+      : hit.backendNodeId
+    if (drawn === undefined) throw coveredBy()
+    if (drawn === entry.backendId) return
+    const world = await this.isolatedWorld(session, entry.frameId)
+    const resolve = async (backendNodeId: number) => {
+      const { objectId } = (
+        await this.send(session, 'DOM.resolveNode', {
+          backendNodeId,
+          objectGroup: ELEMENT_GROUP,
+          executionContextId: world,
+        })
+      ).object
+      if (!objectId)
+        throw new BrowserError(
+          'ELEMENT_UNAVAILABLE',
+          'The element is no longer available.',
+        )
+      return objectId
+    }
+    const target = await resolve(entry.backendId)
+    const actual = await resolve(drawn)
     const contains = await this.send(session, 'Runtime.callFunctionOn', {
-      objectId: target.object.objectId,
-      functionDeclaration: includesHit.toString(),
-      arguments: [{ objectId: actual.object.objectId }],
+      objectId: target,
+      functionDeclaration: (control ? plainHit : includesHit).toString(),
+      arguments: [
+        { objectId: actual },
+        ...(control ? [{ objectId: await resolve(control.backendId) }] : []),
+      ],
       returnByValue: true,
     })
-    if (contains.result.value !== true)
-      throw new BrowserError(
-        'ELEMENT_UNAVAILABLE',
-        'The element is covered by another page element.',
-      )
+    if (contains.result.value === true) return
+    const name = await this.send(session, 'Runtime.callFunctionOn', {
+      objectId: actual,
+      functionDeclaration: coverName.toString(),
+      returnByValue: true,
+    })
+    throw coveredBy(
+      name.exceptionDetails ? undefined : String(name.result.value ?? ''),
+    )
   }
 
-  private async point(entry: Reference): Promise<Point> {
+  // The element within a subtree that draws a pseudo-element, if one does.
+  private async pseudoOwner(
+    session: Session,
+    root: number,
+    pseudo: number,
+  ): Promise<number | undefined> {
+    const { node } = await this.send(session, 'DOM.describeNode', {
+      backendNodeId: root,
+      depth: -1,
+      pierce: true,
+    })
+    const owner = (node: Protocol.DOM.Node): number | undefined => {
+      if (node.pseudoElements?.some((part) => part.backendNodeId === pseudo))
+        return node.backendNodeId
+      for (const child of [
+        ...(node.children ?? []),
+        ...(node.shadowRoots ?? []),
+      ]) {
+        const found = owner(child)
+        if (found !== undefined) return found
+      }
+      return undefined
+    }
+    return owner(node)
+  }
+
+  // Where input for an element goes: its own center, or, for a control the
+  // page hides, the center of the label it is pointed at through.
+  private async point(
+    element: Reference & { aim?: Reference },
+  ): Promise<Point> {
+    const entry = element.aim ?? element
     const { target, backendId } = entry
+    // Input goes into a frame only where the user can see the frame: not
+    // one the page hides or fades out, as one it lays over another site to
+    // take a press meant for something else.
+    const page = this.pages.get(target.session.tabId!)
+    if (
+      page &&
+      entry.frameId !== page.mainFrame &&
+      !(await this.framesShown(page, entry, false))
+    )
+      throw new BrowserError(
+        'ELEMENT_UNAVAILABLE',
+        'The element is inside a frame the page hides or fades out, so nothing was done to it. Read the page to see what shows.',
+      )
     const quads = await this.send(target.session, 'DOM.getContentQuads', {
       backendNodeId: backendId,
     })
@@ -1811,7 +2096,7 @@ export class BrowserDriver {
       )
     let x = (q[0] + q[2] + q[4] + q[6]) / 4
     let y = (q[1] + q[3] + q[5] + q[7]) / 4
-    await this.assertHit(entry, x, y)
+    await this.assertHit(entry, x, y, element.aim && element)
     let current = target
     while (current.parent) {
       const child = await this.send(current.session, 'Page.getFrameTree')
@@ -2053,6 +2338,472 @@ export class BrowserDriver {
       )
   }
 
+  // Presses a key where the focus is, as a keyboard does.
+  private async pressKey(session: Session, pressed: keyof typeof KEY_CODES) {
+    const key = {
+      key: KEY_VALUES[pressed] ?? pressed,
+      code: pressed,
+      windowsVirtualKeyCode: KEY_CODES[pressed],
+    }
+    const text = KEY_TEXT[pressed]
+    await this.send(session, 'Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      ...key,
+      ...(text ? { text } : {}),
+    })
+    await this.send(session, 'Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      ...key,
+    })
+  }
+
+  // Moves a slider the page draws to a value with the keys a keyboard user
+  // moves it with, one press at a time, for as long as each press moves it
+  // toward the value and it keeps the focus. Says whether the element is
+  // such a slider; a native range input is set as a value instead.
+  private async slide(
+    root: Session,
+    page: Page,
+    target: Reference & { objectId: string },
+    text: string | undefined,
+  ): Promise<boolean> {
+    const session = target.target.session
+    const read = async () => {
+      const state = await this.send(session, 'Runtime.callFunctionOn', {
+        objectId: target.objectId,
+        functionDeclaration: sliderState.toString(),
+        returnByValue: true,
+      })
+      return state.exceptionDetails
+        ? null
+        : (state.result.value as ReturnType<typeof sliderState>)
+    }
+    const start = await this.beforeInput(read)
+    if (!start) return false
+    const goal = Number(text?.trim() || Number.NaN)
+    if (!Number.isFinite(goal) || goal < start.min || goal > start.max)
+      throw new BrowserError(
+        'NOT_EDITABLE',
+        `This slider takes a number between ${start.min} and ${start.max}.`,
+      )
+    await this.pointAt(root, page, target)
+    await this.beforeInput(() =>
+      this.send(session, 'DOM.focus', { backendNodeId: target.backendId }),
+    )
+    const stopped = (value: number) =>
+      new BrowserError(
+        'NOT_EDITABLE',
+        `The slider stopped moving at ${value}. Read the page to see what it allows.`,
+      )
+    await this.dispatched(async () => {
+      let state = await read()
+      // Whether the keys move this slider the other way, as on a slider
+      // laid out from right to left; whether it jumps to its ends with Home
+      // and End; and which arrows it takes, up and down or left and right.
+      let reversed = false
+      let jumps = true
+      let across = false
+      for (let presses = 0; state && state.now !== goal; presses++) {
+        const before: number = state.now
+        if (!state.focused)
+          throw new BrowserError(
+            'ELEMENT_UNAVAILABLE',
+            `The slider lost the focus at ${before}. Read the page again.`,
+          )
+        if (presses >= MAX_SLIDER_PRESSES)
+          throw new BrowserError(
+            'NOT_EDITABLE',
+            `The slider moved to ${before} and needs more steps than are taken at once. Fill it again to go on.`,
+          )
+        const up = goal > before !== reversed
+        const key =
+          jumps && !reversed && goal === state.max
+            ? 'End'
+            : jumps && !reversed && goal === state.min
+              ? 'Home'
+              : across
+                ? up
+                  ? 'ArrowRight'
+                  : 'ArrowLeft'
+                : up
+                  ? 'ArrowUp'
+                  : 'ArrowDown'
+        await this.pressKey(session, key)
+        state = await read()
+        if (!state) throw stopped(before)
+        if (state.now === before) {
+          // A key the slider does not take is not tried again.
+          if (key === 'End' || key === 'Home') jumps = false
+          else if (!across) across = true
+          else throw stopped(before)
+          continue
+        }
+        // A key that moved it away from the value, not past it, moves this
+        // slider the other way.
+        if ((state.now - before) * (goal - before) < 0) {
+          if (reversed) throw stopped(state.now)
+          reversed = true
+          continue
+        }
+        if ((before - goal) * (state.now - goal) < 0)
+          throw new BrowserError(
+            'NOT_EDITABLE',
+            `The slider moved to ${state.now}: it does not stop at ${goal}. Read the page to check this is close enough.`,
+          )
+      }
+    })
+    return true
+  }
+
+  // The element that has the focus in the tab, frame by frame, read in the
+  // task's own world. The focus is found in one frame at most; where it is
+  // found in none, or a frame could not be read, nothing is typed.
+  private async focusedField(page: Page) {
+    const found: { reference: Reference; objectId: string }[] = []
+    const read = new Set<string>()
+    for (const target of page.targets.values()) {
+      let tree: Protocol.Page.FrameTree
+      try {
+        tree = (await this.send(target.session, 'Page.getFrameTree')).frameTree
+      } catch (cause) {
+        this.check()
+        // A frame in another process can go away at any time; the page's
+        // own document cannot be read around.
+        if (!target.parent) throw cause
+        continue
+      }
+      for (const frame of frameList(tree)) {
+        if (read.has(frame.id)) continue
+        let objectId: string | undefined
+        try {
+          const focused = await this.send(target.session, 'Runtime.evaluate', {
+            expression: `(${focusedElement.toString()})()`,
+            contextId: await this.isolatedWorld(target.session, frame.id),
+            objectGroup: ELEMENT_GROUP,
+          })
+          read.add(frame.id)
+          objectId = focused.exceptionDetails
+            ? undefined
+            : focused.result.objectId
+        } catch (cause) {
+          this.check()
+          // A frame of another process is read through its own target.
+          if (cause instanceof BrowserError && cause.code === 'COMMAND_FAILED')
+            continue
+          throw cause
+        }
+        if (!objectId) continue
+        const { node } = await this.send(target.session, 'DOM.describeNode', {
+          objectId,
+        })
+        found.push({
+          objectId,
+          reference: {
+            target,
+            frameId: frame.id,
+            backendId: node.backendNodeId,
+            role: '',
+            name: '',
+            generation: page.generation,
+          },
+        })
+      }
+    }
+    if (found.length > 1)
+      throw new BrowserError(
+        'NOT_EDITABLE',
+        'The focus could not be found in one place. Click the field again, then type.',
+      )
+    if (!found.length)
+      throw new BrowserError(
+        'NOT_EDITABLE',
+        'Nothing that takes typing has focus. Click the field first, then type.',
+      )
+    return found[0]
+  }
+
+  // Types text into the element that has the focus, in place of what it
+  // holds, as fill does for an element it names. A field that takes no
+  // typing, and one for what only the user enters, is refused.
+  private async type(
+    id: number,
+    root: Session,
+    page: Page,
+    text: string | undefined,
+  ) {
+    if (!text) throw new BrowserError('MISSING_TEXT', 'Give the text to type.')
+    // What the user approved, where they review actions, is typing into the
+    // field that had the focus then.
+    const reviewed = this.reviewed.get(id)
+    this.reviewed.delete(id)
+    const { reference, objectId } = await this.beforeInput(() =>
+      this.focusedField(page),
+    )
+    const session = reference.target.session
+    const node = nodeKey(session, reference.backendId)
+    try {
+      if (
+        reviewed !== undefined &&
+        (reviewed === null ||
+          reviewed.node !== node ||
+          reviewed.frameId !== reference.frameId ||
+          reviewed.generation !== page.generation)
+      )
+        throw new BrowserError(
+          'STALE_ELEMENT',
+          'The focus moved after the action was reviewed. Click the field again, then type.',
+        )
+      // Typing goes only where the task saw the focus as it last read the
+      // page, in the document it read.
+      const focusNow = await this.mainFocus(page)
+      if (
+        page.pending ||
+        focusNow === undefined ||
+        page.seenFocus?.generation !== page.generation ||
+        page.seenFocus.node !== focusNow
+      )
+        throw new BrowserError(
+          'STALE_ELEMENT',
+          'Read the page so the field that has focus shows in it, then type.',
+        )
+      const inspected = await this.beforeInput(() =>
+        this.send(session, 'Runtime.callFunctionOn', {
+          objectId,
+          functionDeclaration: inspectElement.toString(),
+          returnByValue: true,
+        }),
+      )
+      const state = inspected.exceptionDetails
+        ? undefined
+        : (inspected.result.value as Inspection)
+      if (state?.sensitive)
+        throw new BrowserError(
+          'MANUAL_INPUT',
+          'Enter passwords, verification codes, and payment details yourself, then continue.',
+        )
+      // Typing goes only into a field the user can see, in frames they can
+      // see. One under its own label, or under a placeholder in a box the
+      // page marks as its control, is still seen; one under anything else is
+      // not.
+      const shown = await this.beforeInput(() =>
+        this.send(session, 'Runtime.callFunctionOn', {
+          objectId,
+          functionDeclaration: shownPlainly.toString(),
+          returnByValue: true,
+        }),
+      )
+      if (
+        !state?.connected ||
+        !state.visible ||
+        !state.opaque ||
+        !state.inViewport ||
+        state.disabled ||
+        (state.covered && !state.coverNear) ||
+        shown.result.value !== true ||
+        !(await this.beforeInput(() => this.framesShown(page, reference)))
+      )
+        throw new BrowserError(
+          'ELEMENT_UNAVAILABLE',
+          'The field that has focus is hidden or out of view, so nothing was typed. Click a field the page shows, then type.',
+        )
+      await this.pointAt(root, page, reference)
+      const selected = await this.beforeInput(() =>
+        this.send(session, 'Runtime.callFunctionOn', {
+          objectId,
+          functionDeclaration: selectText.toString(),
+          returnByValue: true,
+        }),
+      )
+      if (selected.result.value !== true)
+        throw new BrowserError(
+          'NOT_EDITABLE',
+          'The element that has focus does not take typing. Click the field first, then type.',
+        )
+      // The page could have moved the focus while the field was checked:
+      // what is typed goes where the focus is.
+      const still = await this.beforeInput(() =>
+        this.send(session, 'Runtime.callFunctionOn', {
+          objectId,
+          functionDeclaration: hasFocus.toString(),
+          returnByValue: true,
+        }),
+      )
+      if (still.result.value !== true)
+        throw new BrowserError(
+          'ELEMENT_UNAVAILABLE',
+          'The focus moved before typing. Click the field again, then type.',
+        )
+      await this.dispatched(() =>
+        this.send(session, 'Input.insertText', { text }),
+      )
+    } finally {
+      if (!this.signal.aborted && !this.closed)
+        await this.send(session, 'Runtime.releaseObjectGroup', {
+          objectGroup: ELEMENT_GROUP,
+        }).catch(() => this.check())
+    }
+  }
+
+  // What has the focus in the page's own document, through the shadow trees
+  // it lies in: a field, the frame a field is in, or nothing.
+  private async mainFocus(page: Page) {
+    const root = page.targets.get('')!.session
+    try {
+      const found = await this.send(root, 'Runtime.evaluate', {
+        expression:
+          '(() => { let focused = document.activeElement; while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement; return focused === document.body ? null : focused })()',
+        contextId: await this.isolatedWorld(root, page.mainFrame!),
+        objectGroup: FOCUS_GROUP,
+      })
+      const objectId = found.exceptionDetails
+        ? undefined
+        : found.result.objectId
+      if (!objectId) return ''
+      const { node } = await this.send(root, 'DOM.describeNode', { objectId })
+      return nodeKey(root, node.backendNodeId)
+    } catch (cause) {
+      this.check()
+      if (cause instanceof BrowserError) return undefined
+      throw cause
+    } finally {
+      await this.send(root, 'Runtime.releaseObjectGroup', {
+        objectGroup: FOCUS_GROUP,
+      }).catch(() => this.check())
+    }
+  }
+
+  // The site of the frame a field lies in, where it is another than the
+  // tab's.
+  private async frameSite(
+    page: Page,
+    reference: Reference,
+    tab: chrome.tabs.Tab,
+  ) {
+    if (reference.frameId === page.mainFrame) return ''
+    try {
+      const frame = frameList(
+        (await this.send(reference.target.session, 'Page.getFrameTree'))
+          .frameTree,
+      ).find((frame) => frame.id === reference.frameId)
+      const origin = frame?.securityOrigin ?? ''
+      return origin && origin !== URL.parse(tab.url ?? '')?.origin ? origin : ''
+    } catch {
+      this.check()
+      return 'another site'
+    }
+  }
+
+  // Whether every frame an element lies in shows plainly in the frame around
+  // it, with nothing over its middle, not even what takes no input.
+  private async framesShown(
+    page: Page,
+    reference: Reference,
+    // Whether a drawing that takes no input, laid over a frame's middle,
+    // counts against it, as it does for typing, where the user must see the
+    // field itself. A press lands where it is aimed, which is checked apart.
+    drawingsCount = true,
+  ) {
+    let target = reference.target
+    let frameId = reference.frameId
+    for (let depth = 0; depth < MAX_FRAME_DEPTH; depth++) {
+      if (frameId === page.mainFrame && !target.parent) return true
+      const tree = (await this.send(target.session, 'Page.getFrameTree'))
+        .frameTree
+      const frame = frameList(tree).find((frame) => frame.id === frameId)
+      const host = frame === tree.frame ? target.parent : target.session
+      if (!frame?.parentId || !host) return false
+      const owner = (await this.send(host, 'DOM.getFrameOwner', { frameId }))
+        .backendNodeId
+      const { objectId } = (
+        await this.send(host, 'DOM.resolveNode', {
+          backendNodeId: owner,
+          objectGroup: ELEMENT_GROUP,
+          executionContextId: await this.isolatedWorld(host, frame.parentId),
+        })
+      ).object
+      if (!objectId) return false
+      const shown = await this.send(host, 'Runtime.callFunctionOn', {
+        objectId,
+        functionDeclaration: shownPlainly.toString(),
+        returnByValue: true,
+      })
+      if (shown.result.value !== true) return false
+      if (!drawingsCount) {
+        if (host !== target.session) {
+          const parent = page.targets.get(host.sessionId || '')
+          if (!parent) return false
+          target = parent
+        }
+        frameId = frame.parentId
+        continue
+      }
+      const q = (
+        await this.send(host, 'DOM.getContentQuads', { backendNodeId: owner })
+      ).quads[0]
+      if (!q) return false
+      // What takes no input counts, as a drawing laid over a frame to pass
+      // for something else does; the task's own mark does not.
+      const root = page.targets.get('')!.session
+      const lay = (laid: boolean) =>
+        this.send(root, 'Runtime.evaluate', {
+          expression: `(${layMark.toString()})(${JSON.stringify(CURSOR_TAG)}, ${laid})`,
+          returnByValue: true,
+        }).catch(() => this.check())
+      await lay(false)
+      let hit: Protocol.DOM.GetNodeForLocationResponse
+      try {
+        hit = await this.hitAt(
+          host,
+          (q[0] + q[2] + q[4] + q[6]) / 4,
+          (q[1] + q[3] + q[5] + q[7]) / 4,
+          true,
+        )
+      } finally {
+        await lay(true)
+      }
+      if (hit.backendNodeId !== owner && hit.frameId !== frameId) return false
+      if (host !== target.session) {
+        const parent = page.targets.get(host.sessionId || '')
+        if (!parent) return false
+        target = parent
+      }
+      frameId = frame.parentId
+    }
+    return false
+  }
+
+  // A field as the user knows it: its role and its name, as a read gives them.
+  private async fieldName(reference: Reference) {
+    try {
+      const { nodes } = await this.send(
+        reference.target.session,
+        'Accessibility.getPartialAXTree',
+        { backendNodeId: reference.backendId, fetchRelatives: false },
+      )
+      const node = nodes.find(
+        (node) => node.backendDOMNodeId === reference.backendId,
+      )
+      const name = String(node?.name?.value ?? '')
+      const role = node ? roleOf(node) : ''
+      return `${role || 'a field'}${name ? ` “${name}”` : ''}`
+    } catch {
+      this.check()
+      return 'a field'
+    }
+  }
+
+  // The center of the open modal dialog within the viewport, if one is open.
+  private async dialogCenter(root: Session, page: Page) {
+    const center = await this.send(root, 'Runtime.evaluate', {
+      expression: `(() => { const modal = (${topmostModal.toString()}).call(document); return modal ? (${visibleCenter.toString()}).call(modal) : null })()`,
+      contextId: await this.isolatedWorld(root, page.mainFrame!),
+      returnByValue: true,
+    })
+    return center.exceptionDetails
+      ? null
+      : (center.result.value as Point | null)
+  }
+
   execute(input: BrowserAction): Promise<BrowserResult> {
     return this.limited(() => this.act(input))
   }
@@ -2085,6 +2836,8 @@ export class BrowserDriver {
     }
     const [id, page] = await this.page(action.tabId)
     const root: Session = { tabId: id }
+    // A review of typing is for the action reviewed, which comes next.
+    if (action.action !== 'type') this.reviewed.delete(id)
     if (action.action === 'read') return this.read(id, action)
     if (action.action === 'text')
       return this.settledRead(id, (tab, page, settled) =>
@@ -2182,12 +2935,21 @@ export class BrowserDriver {
             .cssLayoutViewport
         })
         const target = action.ref
-          ? await this.beforeInput(() => this.element(page, action.ref))
+          ? await this.beforeInput(() => this.element(page, action.ref, action))
           : undefined
+        // A scroll that names no element turns the wheel over the open
+        // dialog, which is all a read shows while it is open, and otherwise
+        // over the middle of the viewport.
+        const dialog = target
+          ? null
+          : await this.beforeInput(() => this.dialogCenter(root, page))
         const point = await this.aimed(root, page, false, async () =>
           target
             ? this.point(target)
-            : { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 },
+            : (dialog ?? {
+                x: viewport.clientWidth / 2,
+                y: viewport.clientHeight / 2,
+              }),
         )
         await this.dispatched(async () => {
           for (const deltaY of wheelTurns(
@@ -2238,8 +3000,12 @@ export class BrowserDriver {
           await this.dispatched(() => this.mouse(root, point, click))
           break
         }
+        if (action.action === 'type') {
+          await this.type(id, root, page, action.text)
+          break
+        }
         const target = await this.beforeInput(() =>
-          this.element(page, action.ref),
+          this.element(page, action.ref, action),
         )
         const session = target.target.session
         try {
@@ -2249,6 +3015,12 @@ export class BrowserDriver {
               this.point(target),
             )
             await this.dispatched(() => this.mouse(root, point, click))
+          } else if (
+            action.action === 'fill' &&
+            target.role === 'slider' &&
+            (await this.slide(root, page, target, action.text))
+          ) {
+            // The slider the page draws was moved with its keys.
           } else if (action.action === 'fill') {
             await this.pointAt(root, page, target)
             const typed = await this.beforeInput(async () => {
@@ -2308,22 +3080,20 @@ export class BrowserDriver {
                 backendNodeId: target.backendId,
               }),
             )
-            const key = {
-              key: pressed,
-              code: pressed,
-              windowsVirtualKeyCode: KEY_CODES[pressed],
-            }
-            await this.dispatched(async () => {
-              await this.send(session, 'Input.dispatchKeyEvent', {
-                type: 'keyDown',
-                ...key,
-                ...(pressed === 'Enter' ? { text: '\r' } : {}),
-              })
-              await this.send(session, 'Input.dispatchKeyEvent', {
-                type: 'keyUp',
-                ...key,
-              })
-            })
+            // A key goes where the focus is, which the page may have moved.
+            const focused = await this.beforeInput(() =>
+              this.send(session, 'Runtime.callFunctionOn', {
+                objectId: target.objectId,
+                functionDeclaration: hasFocus.toString(),
+                returnByValue: true,
+              }),
+            )
+            if (focused.result.value !== true)
+              throw new BrowserError(
+                'ELEMENT_UNAVAILABLE',
+                'The focus moved before the key was pressed. Read the page again.',
+              )
+            await this.dispatched(() => this.pressKey(session, pressed))
           }
         } finally {
           // The frame an element was in may be gone once it was acted on.

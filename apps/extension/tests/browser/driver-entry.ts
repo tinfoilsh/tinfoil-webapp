@@ -45,6 +45,22 @@ export async function execute(action: BrowserAction) {
   if (!task) throw new Error('Browser control is stopped')
   return task.driver.execute(action)
 }
+// What a refused action is refused with, as the model and the panel read it.
+export async function refusal(action: BrowserAction) {
+  if (!task) throw new Error('Browser control is stopped')
+  try {
+    await task.driver.execute(action)
+    return undefined
+  } catch (cause) {
+    if (!(cause instanceof BrowserError)) throw cause
+    return { code: cause.code, message: cause.message }
+  }
+}
+// What the user is shown of an action as they review it.
+export async function describe(action: BrowserAction) {
+  if (!task) throw new Error('Browser control is stopped')
+  return task.driver.describe(action)
+}
 export async function attempt(action: BrowserAction) {
   try {
     return { ok: true as const, result: await execute(action) }

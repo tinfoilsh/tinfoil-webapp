@@ -21,6 +21,7 @@ const ACTION_LABELS: Record<
   click: { running: 'Clicking', done: 'Clicked' },
   hover: { running: 'Pointing at the page', done: 'Pointed at the page' },
   fill: { running: 'Typing', done: 'Typed' },
+  type: { running: 'Typing', done: 'Typed' },
   select: { running: 'Choosing an option', done: 'Chose an option' },
   press: { running: 'Pressing', done: 'Pressed' },
   scroll: { running: 'Scrolling', done: 'Scrolled' },

@@ -1649,6 +1649,11 @@ export interface components {
      *     most five minutes for its executor; a timeout ends the run with
      *     BROWSER_TIMEOUT and leaves later actions unexecuted. Clients cancel a run when they
      *     relinquish browser control, and stop local dispatch immediately.
+     *     A response that shows the user questions with the questions widget,
+     *     when the turn's widgets name it, ends the run once they are shown, and
+     *     the harness drops a browser action the response calls after them, as
+     *     it drops those after the first: the answers reach the model with the
+     *     next send.
      */
     BrowserAccess: {
       /** Format: uuid */
@@ -1666,6 +1671,7 @@ export interface components {
         | 'click'
         | 'hover'
         | 'fill'
+        | 'type'
         | 'select'
         | 'press'
         | 'scroll'
@@ -1690,6 +1696,9 @@ export interface components {
         | 'ArrowLeft'
         | 'ArrowRight'
         | 'Backspace'
+        | 'Space'
+        | 'Home'
+        | 'End'
       /** @enum {string} */
       direction?: 'up' | 'down'
       /** @description The fresh screenshot whose pixels a coordinate action uses. */
@@ -2407,12 +2416,16 @@ export interface components {
     /** @description The user's answer to a call that needs it. A pending approval names the id threads/approve answers it under and when it expires; the call waits until then. */
     ToolApproval: {
       id?: string
-      /** @description A client shows a status it does not know as declined. */
-      status: ('pending' | 'approved' | 'declined' | 'expired') | string
+      status: components['schemas']['ToolApprovalStatus']
       expiresAt?: components['schemas']['Timestamp']
     }
+    /** @description Where the user's answer to a call stands. A client shows a status it does not know as declined. */
+    ToolApprovalStatus:
+      ('pending' | 'approved' | 'declined' | 'expired') | string
     /** @description What a connector's tool may do in a chat. A reply reads it as each call is made. When a server offers a reply a tool its connector does not list, the reply lists the tool as ask. A tool allowed while its server said it only reads becomes ask once the server no longer says so. A client shows a permission it does not know as ask. */
     ToolPermission: ('allow' | 'ask' | 'off') | string
+    /** @description Whether a connector's tools can be called, or the user must sign in first. A client shows a status it does not know as signedOut. */
+    ConnectorStatus: ('connected' | 'signedOut') | string
     /** @description A server the account connected, without anything it signs in with, which never leaves the enclave. */
     Connector: {
       id: string
@@ -2420,8 +2433,7 @@ export interface components {
       url: string
       /** @description Whether chats call its tools. */
       enabled: boolean
-      /** @description Whether its tools can be called, or the user must sign in first. A client shows a status it does not know as signedOut. */
-      status: ('connected' | 'signedOut') | string
+      status: components['schemas']['ConnectorStatus']
       /** @description Whether the server asks the user to sign in. */
       signIn: boolean
       createdAt: string

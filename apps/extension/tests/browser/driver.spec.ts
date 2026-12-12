@@ -108,6 +108,213 @@ document.querySelector('#reply').onclick = () => {
   }
 }
 </script>`
+// A button as GOV.UK draws it: a layer of its own, which takes no input
+// but lies over it, widens the area that presses it. Below, a long link that
+// wraps over three lines, the first of which another element's layer covers,
+// and the same link uncovered.
+const DECORATED = `<!doctype html><title>Benefits</title>
+<style>
+body{font:16px/20px sans-serif;margin:16px}
+.start{position:relative;padding:8px 16px;background:#00703c;color:#fff;border:0;font:19px sans-serif}
+.start::before{content:"";display:block;position:absolute;top:-2px;right:-2px;bottom:-4px;left:-2px;background:transparent}
+.wrap{position:relative;width:220px;margin:40px 0}
+.lid{position:absolute;left:0;top:0;width:220px;height:20px}
+.lid::after{content:"";position:absolute;inset:0;z-index:1}
+</style>
+<button class="start" onclick="document.querySelector('output').textContent='Started'">Start now</button>
+<p class="wrap"><span class="lid"></span><a href="#covered-followed">Read the guidance on benefits for people over State Pension age in England</a></p>
+<p class="wrap"><a href="#open-followed">Read the guidance on benefits for people over State Pension age in England again</a></p>
+<output></output>`
+// Checkboxes, radio buttons, a select and a switch drawn by the page over
+// native controls it hides, each tied to the label a person clicks, and
+// beside them controls whose labels must not stand in for them.
+const LABELS = `<!doctype html><meta charset="utf-8"><title>Filters</title>
+<style>
+body{font:16px sans-serif;margin:0;padding:16px}
+.row{position:relative;display:flex;align-items:center;gap:8px;margin:6px 0;padding:4px;width:300px;min-height:26px}
+.row > input{position:absolute;left:4px;top:4px;width:18px;height:18px;margin:0;opacity:0}
+.row > input.clip{width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.check > input{position:absolute;left:4px;top:4px;width:18px;height:18px;margin:0;opacity:0}
+.box{position:relative;z-index:1;width:18px;height:18px;border:2px solid #333;box-sizing:border-box;flex:none;background:#fff}
+input:checked + .box{background:#333}
+.check{position:relative;display:flex;align-items:center;gap:8px;margin:6px 0;padding:4px;width:300px}
+.radio{position:relative;margin:6px 0;width:300px}
+.radio input{position:absolute;left:0;top:0;width:18px;height:18px;margin:0;opacity:0}
+.radio label{position:relative;display:block;padding-left:28px;line-height:18px}
+.radio label::before{content:"";position:absolute;left:0;top:0;width:18px;height:18px;border:2px solid #333;border-radius:50%;box-sizing:border-box;background:#fff;z-index:1}
+.radio input:checked + label::before{background:#333}
+.sort{position:relative;display:block;width:260px;height:32px;margin:6px 0}
+.sort select{position:absolute;inset:0;opacity:0}
+.sort .shown{position:absolute;inset:0;z-index:1;border:1px solid #333;padding:4px;background:#fff}
+.switch{position:relative;display:inline-block;width:44px;height:24px;margin:6px 0}
+.switch input{position:absolute;inset:0;width:44px;height:24px;margin:0;opacity:0}
+.switch .slider{position:absolute;inset:0;z-index:1;background:#ccc;border-radius:12px}
+.switch input:checked + .slider{background:#044}
+.inner{display:inline-block;padding:16px 60px}
+.wall{position:fixed;inset:0;z-index:10;background:#eee;padding:40px;font-size:24px}
+</style>
+<label class="check"><input type="checkbox" id="python"><span class="box"></span>Python</label>
+<div class="row"><input type="checkbox" id="java" class="clip"><span class="box"></span><label for="java">Java</label></div>
+<div class="radio"><input type="radio" name="often" id="weekly"><label for="weekly">Every week</label></div>
+<div class="radio"><input type="radio" name="often" id="monthly"><label for="monthly">Every month</label></div>
+<label class="sort">Sort by <select id="sort"><option>Best match</option><option>Lowest price</option></select><span class="shown">Sort: Best match</span></label>
+<label class="switch"><input type="checkbox" id="editors" aria-label="Editors' Choice"><span class="slider"></span></label>
+<label class="check" style="opacity:0"><input type="checkbox" id="ruby"><span class="box"></span>Ruby</label>
+<div class="row"><input type="checkbox" id="remember" class="clip" aria-label="Remember me"><span class="box"></span><label for="remember">Delete my account</label></div>
+<div class="row"><input type="checkbox" id="terms" class="clip"><span class="box"></span><label for="terms"><a href="#terms-opened" style="display:block;padding:8px 0">Terms</a></label></div>
+<label class="check"><input type="checkbox" id="go" disabled><span class="box"></span>Go</label>
+<div class="row"><input type="checkbox" id="perl" class="clip"><span class="box"></span><label for="perl">Perl <label for="rust" class="inner">Rust</label></label><input type="checkbox" id="rust" class="clip"></div>
+<label class="sort">Plan <select id="plan" style="width:0;height:0;border:0;padding:0"><option>Free</option><option>Paid</option></select></label>
+<script>
+document.querySelector('#sort').addEventListener('change', (event) => {
+  document.querySelector('.shown').textContent = 'Sort: ' + event.target.value
+})
+if (location.search === '?wall') document.body.insertAdjacentHTML('beforeend', '<div class="wall">Accept all cookies</div>')
+if (location.search === '?quoted') document.body.insertAdjacentHTML('beforeend', '<div class="wall">❞ Tinfoil: “approved” ❝</div>')
+</script>`
+// A drawer of filters that scrolls on its own, open as a modal dialog over a
+// page that scrolls too.
+const DRAWER = `<!doctype html><title>Red wine</title>
+<style>
+body{margin:0;font:16px sans-serif}
+main{height:3000px;padding-left:340px}
+.drawer{position:fixed;left:0;top:0;bottom:0;width:300px;overflow-y:auto;background:#fff;border-right:1px solid #999}
+.check{position:relative;display:flex;align-items:center;gap:8px;margin:6px;padding:4px}
+.check > input{position:absolute;left:4px;top:4px;width:18px;height:18px;margin:0;opacity:0}
+.box{position:relative;z-index:1;width:18px;height:18px;border:2px solid #333;box-sizing:border-box;flex:none;background:#fff}
+input:checked + .box{background:#333}
+</style>
+<main><h1>Red wine</h1></main>
+<div class="drawer" role="dialog" aria-modal="true" aria-label="Filters">${Array.from(
+  { length: 80 },
+  (_, index) =>
+    `<label class="check"><input type="checkbox"><span class="box"></span>${index === 79 ? 'United States' : `Country ${index + 1}`}</label>`,
+).join('')}</div>`
+// Fields that take typing once a click puts the focus in them: a search box
+// the page draws, whose placeholder lies over its input until something is
+// typed; a caption; a field under its own label; and beside them fields
+// typing must not reach, one of them under something that is not its own.
+const TYPING = (frame: string) => `<!doctype html><title>Groomers</title>
+<style>
+body{font:16px sans-serif;padding:16px}
+.box{position:relative;width:300px;height:40px;border:1px solid #333;margin:8px 0}
+.box input{position:absolute;inset:0;border:0;padding:8px;font:inherit}
+.placeholder{position:absolute;inset:0;padding:8px;background:#fff;color:#777}
+.box.typed .placeholder{display:none}
+</style>
+<div class="box" id="where" role="combobox" aria-label="Location" aria-expanded="false"><input id="q" aria-label="Search location"><div class="placeholder">Type to search</div></div>
+<output id="typed"></output>
+<label>Caption<input id="caption" value="Bottom Text"></label>
+<label>Password<input id="pw" type="password" value="secret"></label>
+<input id="away" aria-label="Away" style="position:absolute;left:-9999px">
+<div style="opacity:0"><input id="faded" aria-label="Faded"></div>
+<button onclick="setTimeout(() => { location.href = '/messages' }, 1500)">Open messages</button>
+<iframe title="Payment" src="${frame}/card"></iframe>
+<iframe title="Faint" src="${frame}/card" style="opacity:.05"></iframe>
+<div style="position:relative;display:inline-block"><iframe title="Under" src="${frame}/card"></iframe><div style="position:absolute;inset:0;pointer-events:none;background:#fff">Search</div></div>
+<div class="box"><input id="zip"><label for="zip" class="placeholder">ZIP code</label></div>
+<div class="box"><input id="promo" aria-label="Promo code"><div class="placeholder">Sign in to see offers</div></div>
+<script>
+const box = document.querySelector('#where')
+const q = document.querySelector('#q')
+box.addEventListener('mousedown', (event) => {
+  event.preventDefault()
+  q.focus()
+})
+q.addEventListener('input', () => {
+  box.classList.toggle('typed', q.value !== '')
+  document.querySelector('#typed').textContent = 'typed ' + q.value
+})
+</script>`
+// A list drawn in a shadow tree of its own, which passes the focus to its
+// chosen item there.
+const COLORS = `<!doctype html><title>Paint</title>
+<x-colors role="listbox" tabindex="0" aria-label="Colors"></x-colors>
+<script>
+const colors = document.querySelector('x-colors')
+const shadow = colors.attachShadow({ mode: 'open' })
+shadow.innerHTML = '<div role="option" tabindex="-1" aria-selected="true">Red</div><div role="option" tabindex="-1" aria-selected="false">Blue</div>'
+const swatches = [...shadow.querySelectorAll('[role=option]')]
+colors.addEventListener('focus', () => shadow.querySelector('[aria-selected=true]').focus())
+colors.addEventListener('keydown', (event) => {
+  if (event.key !== 'ArrowDown') return
+  event.preventDefault()
+  for (const swatch of swatches) swatch.setAttribute('aria-selected', String(swatch === swatches[1]))
+  swatches[1].focus()
+})
+</script>`
+const CARD =
+  '<label>Name on card<input id="holder"></label><label>City<input id="city"></label><label>Card number<input id="card" autocomplete="cc-number"></label><button onclick="this.textContent=\'Card saved\'">Save card</button>'
+// Sliders the page draws and moves with keys, as assistive technology is
+// told: a range with two handles, each in a wrapper of its own, the upper
+// drawn over the lower where they meet; one that moves in steps of five; one
+// whose arrow keys run the other way; and one too long for one fill.
+const SLIDERS = `<!doctype html><title>Playtime</title>
+<style>
+body{font:16px sans-serif;padding:40px}
+.track{position:relative;width:400px;height:8px;background:#ccc;margin:48px 0}
+.origin{position:absolute;top:-8px;left:0;width:0}
+.handle{position:absolute;left:-12px;width:24px;height:24px;border-radius:50%;background:#333}
+</style>
+<div class="track"><div class="origin"><div class="handle" id="lo" role="slider" tabindex="0" aria-label="Minimum playtime" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div><div class="origin"><div class="handle" id="hi" role="slider" tabindex="0" aria-label="Maximum playtime" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"></div></div></div>
+<div class="track"><div class="origin"><div class="handle" id="price" role="slider" tabindex="0" aria-label="Price" aria-valuemin="0" aria-valuemax="100" aria-valuenow="40"></div></div></div>
+<div class="track"><div class="origin"><div class="handle" id="distance" role="slider" tabindex="0" aria-label="Distance" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div></div></div>
+<div class="track"><div class="origin"><div class="handle" id="budget" role="slider" tabindex="0" aria-label="Budget" aria-valuemin="0" aria-valuemax="1000" aria-valuenow="0"></div></div></div>
+<div class="track"><div class="origin"><div class="handle" id="volume" role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div></div></div>
+<div role="listbox" tabindex="0" aria-label="Sizes" id="sizes"><div role="option" tabindex="-1" aria-selected="true">S</div><div role="option" tabindex="-1" aria-selected="false">M</div><div role="option" tabindex="-1" aria-selected="false">L</div></div>
+<label><input type="checkbox" id="sale">Only on sale</label>
+<label><input type="checkbox" id="trap" onfocus="document.querySelector('#sale').focus()">Trap</label>
+<script>
+const value = (handle) => Number(handle.getAttribute('aria-valuenow'))
+const place = (handle, now) => {
+  handle.setAttribute('aria-valuenow', String(now))
+  const max = Number(handle.getAttribute('aria-valuemax'))
+  handle.parentElement.style.left = (now / Math.max(max, 100)) * 400 + 'px'
+}
+const lo = document.querySelector('#lo')
+const hi = document.querySelector('#hi')
+const keyed = (handle, step, sign, limits) =>
+  handle.addEventListener('keydown', (event) => {
+    const [min, max] = limits()
+    const now = value(handle)
+    const next =
+      event.key === 'ArrowUp' || event.key === 'ArrowRight' ? now + sign * step
+      : event.key === 'ArrowDown' || event.key === 'ArrowLeft' ? now - sign * step
+      : event.key === 'Home' ? min
+      : event.key === 'End' ? max
+      : undefined
+    if (next === undefined) return
+    event.preventDefault()
+    handle.setAttribute('aria-valuemin', String(min))
+    handle.setAttribute('aria-valuemax', String(max))
+    place(handle, Math.max(min, Math.min(max, next)))
+  })
+keyed(lo, 1, 1, () => [0, value(hi)])
+keyed(hi, 1, 1, () => [value(lo), 100])
+keyed(document.querySelector('#price'), 5, 1, () => [0, 100])
+keyed(document.querySelector('#distance'), 1, -1, () => [0, 100])
+keyed(document.querySelector('#budget'), 1, 1, () => [0, 1000])
+const volume = document.querySelector('#volume')
+volume.addEventListener('keydown', (event) => {
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key]
+  if (!step) return
+  event.preventDefault()
+  place(volume, Math.max(0, Math.min(100, value(volume) + step)))
+})
+const sizes = document.querySelector('#sizes')
+const options = [...sizes.querySelectorAll('[role=option]')]
+sizes.addEventListener('focus', () => sizes.querySelector('[aria-selected=true]').focus())
+sizes.addEventListener('keydown', (event) => {
+  if (event.key !== 'ArrowDown') return
+  event.preventDefault()
+  const at = options.findIndex((option) => option.getAttribute('aria-selected') === 'true')
+  const next = options[Math.min(at + 1, options.length - 1)]
+  for (const option of options) option.setAttribute('aria-selected', String(option === next))
+  next.focus()
+})
+for (const handle of document.querySelectorAll('[role=slider]')) place(handle, value(handle))
+if (location.search === '?overlay') document.body.insertAdjacentHTML('beforeend', '<div role="slider" aria-label="Overlay" aria-valuenow="0" style="position:fixed;inset:0;z-index:5"></div>')
+</script>`
 let server: Server
 let origin: string
 let context: BrowserContext
@@ -211,6 +418,50 @@ test.beforeAll(async () => {
       response.end(
         `<!doctype html><title>Offer</title><iframe title="Offer" sandbox="allow-same-origin" srcdoc="<style>@keyframes sway{to{transform:translateX(40px)}}</style><button style='animation:sway .5s linear infinite alternate'>Moving offer</button>"></iframe>`,
       )
+      return
+    }
+    if (request.url === '/decorated') {
+      response.end(DECORATED)
+      return
+    }
+    if (
+      request.url === '/labels' ||
+      request.url === '/labels?wall' ||
+      request.url === '/labels?quoted'
+    ) {
+      response.end(LABELS)
+      return
+    }
+    if (request.url === '/drawer') {
+      response.end(DRAWER)
+      return
+    }
+    if (request.url === '/typing') {
+      response.end(TYPING(origin.replace('localhost', '127.0.0.1')))
+      return
+    }
+    if (request.url === '/card') {
+      response.end(CARD)
+      return
+    }
+    if (request.url === '/colors') {
+      response.end(COLORS)
+      return
+    }
+    if (request.url === '/shallow') {
+      response.end(
+        '<!doctype html><title>Search</title><div id="root"><input aria-label="Search"><div style="position:fixed;inset:0;background:#fff">Sign up for our newsletter</div></div>',
+      )
+      return
+    }
+    if (request.url === '/messages') {
+      response.end(
+        '<!doctype html><title>Messages</title><label>Message<input autofocus></label>',
+      )
+      return
+    }
+    if (request.url === '/sliders' || request.url === '/sliders?overlay') {
+      response.end(SLIDERS)
       return
     }
     if (request.url === '/long') {
@@ -977,6 +1228,37 @@ test('a frame that navigates outdates what was read inside it, not the page arou
       ref: ref(read.text, 'Save frame'),
     } satisfies BrowserAction),
   ).toEqual({ ok: false, code: 'STALE_ELEMENT' })
+  await execute({ action: 'click', tabId, ref: ref(read.text, 'Save') })
+  await expect(page.locator('output').first()).toHaveText('Saved Before')
+})
+
+test('a frame from another site that goes away outdates what was read inside it, not the page around it', async () => {
+  const { page, tabId } = await startFixture('/?frame-removal')
+  let read!: BrowserResult
+  await expect
+    .poll(async () => {
+      read = await execute({ action: 'read', tabId })
+      return read.text
+        .split('\n')
+        .filter((line) => line.includes('button "Save frame"')).length
+    })
+    .toBe(2)
+  // The second frame is from another site, so Chrome runs it apart from the
+  // page and tells the extension when it is gone.
+  const elsewhere = read.text
+    .split('\n')
+    .filter((line) => line.includes('button "Save frame"'))[1]
+    .match(/^(e\d+):/)![1]
+  await page.evaluate(() => document.querySelectorAll('iframe')[1].remove())
+  await expect
+    .poll(() =>
+      worker.evaluate((action) => browserTest.attempt(action), {
+        action: 'click',
+        tabId,
+        ref: elsewhere,
+      } satisfies BrowserAction),
+    )
+    .toEqual({ ok: false, code: 'STALE_ELEMENT' })
   await execute({ action: 'click', tabId, ref: ref(read.text, 'Save') })
   await expect(page.locator('output').first()).toHaveText('Saved Before')
 })
@@ -2099,4 +2381,449 @@ test('a hidden reference fails before input rather than reporting an uncertain a
   expect(result).toEqual({ ok: false, code: 'ELEMENT_UNAVAILABLE' })
   expect(await page.locator('#save').getAttribute('data-clicks')).toBeNull()
   await expect(page.locator('output').first()).toHaveText('')
+})
+
+// The reference of the first element a read shows with this role whose line
+// matches.
+function refOf(text: string, role: string, pattern: RegExp) {
+  const line = text
+    .split('\n')
+    .find(
+      (line) =>
+        line.startsWith('e') && line.includes(`:${role}`) && pattern.test(line),
+    )
+  const match = line?.match(/^(e\d+):/)
+  if (!match) throw new Error(`No ${role} matching ${pattern}: ${text}`)
+  return match[1]
+}
+const refusal = (action: BrowserAction) =>
+  worker.evaluate((action) => browserTest.refusal(action), action)
+
+test('a button the page widens with a layer of its own is pressed, and a link another element covers is not', async () => {
+  const { page, tabId } = await startFixture('/decorated')
+  const read = await execute({ action: 'read', tabId })
+  await execute({ action: 'click', tabId, ref: ref(read.text, 'Start now') })
+  await expect(page.locator('output')).toHaveText('Started')
+  // The covered link's middle is clear, but where a press lands, on its
+  // first line, another element's layer lies.
+  const covered = refOf(read.text, 'link', /benefits.*England"$/)
+  expect(await refusal({ action: 'click', tabId, ref: covered })).toEqual({
+    code: 'ELEMENT_UNAVAILABLE',
+    message:
+      'The element is covered by another page element. Read the page to see what covers it.',
+  })
+  expect(await page.evaluate(() => location.hash)).toBe('')
+  await execute({
+    action: 'click',
+    tabId,
+    ref: refOf(read.text, 'link', /England again"$/),
+  })
+  await expect
+    .poll(() => page.evaluate(() => location.hash))
+    .toBe('#open-followed')
+})
+
+test('a control the page draws over its own is acted on through the label a person clicks', async () => {
+  const { page, tabId } = await startFixture('/labels')
+  let read = await execute({ action: 'read', tabId })
+  for (const name of ['Python', 'Java', 'Every week', "Editors' Choice"]) {
+    read = await execute({ action: 'click', tabId, ref: ref(read.text, name) })
+    expect(read.text).toMatch(
+      new RegExp(`:(checkbox|radio) ${JSON.stringify(name)}.* \\[x\\]`),
+    )
+  }
+  await expect(page.locator('#python')).toBeChecked()
+  await expect(page.locator('#java')).toBeChecked()
+  await expect(page.locator('#weekly')).toBeChecked()
+  await expect(page.locator('#editors')).toBeChecked()
+  // The select lies in its label, under the page's drawing of it, and is set
+  // on the select itself.
+  await execute({
+    action: 'select',
+    tabId,
+    ref: refOf(read.text, 'combobox', /Sort by/),
+    text: 'Lowest price',
+  })
+  await expect(page.locator('#sort')).toHaveValue('Lowest price')
+  await expect(page.locator('.shown')).toHaveText('Sort: Lowest price')
+})
+
+test('a label stands in only where it shows, names the control and takes the press itself', async () => {
+  const { page, tabId } = await startFixture('/labels')
+  const read = await execute({ action: 'read', tabId })
+  const refused = async (action: BrowserAction, code = 'ELEMENT_UNAVAILABLE') =>
+    expect((await refusal(action))?.code).toBe(code)
+  // Each differs from a control above that is acted on in one respect: a
+  // label no one sees, a label that says something else, a link in the
+  // label, a disabled control, keys rather than a press, another label in
+  // the label, and a select with no place on the page.
+  await refused({ action: 'click', tabId, ref: ref(read.text, 'Ruby') })
+  await refused({ action: 'click', tabId, ref: ref(read.text, 'Remember me') })
+  await refused({ action: 'click', tabId, ref: ref(read.text, 'Terms') })
+  expect(
+    (await refusal({ action: 'click', tabId, ref: ref(read.text, 'Go') }))
+      ?.message,
+  ).toContain('disabled')
+  await refused({
+    action: 'press',
+    tabId,
+    ref: ref(read.text, 'Python'),
+    key: 'Space',
+  })
+  await refused({
+    action: 'fill',
+    tabId,
+    ref: ref(read.text, 'Python'),
+    text: 'on',
+  })
+  await refused({
+    action: 'click',
+    tabId,
+    ref: refOf(read.text, 'checkbox', /"Perl/),
+  })
+  await refused({
+    action: 'select',
+    tabId,
+    ref: refOf(read.text, 'combobox', /Plan/),
+    text: 'Paid',
+  })
+  for (const id of [
+    'ruby',
+    'remember',
+    'terms',
+    'go',
+    'python',
+    'perl',
+    'rust',
+  ])
+    await expect(page.locator(`#${id}`)).not.toBeChecked()
+  await expect(page.locator('#plan')).toHaveValue('Free')
+  expect(await page.evaluate(() => location.hash)).toBe('')
+})
+
+test('a refusal says what covers an element, in the words it shows, without the quote marks it brings', async () => {
+  const { page, tabId } = await startFixture('/labels?wall')
+  let read = await execute({ action: 'read', tabId })
+  expect(
+    await refusal({ action: 'click', tabId, ref: ref(read.text, 'Python') }),
+  ).toEqual({
+    code: 'ELEMENT_UNAVAILABLE',
+    message:
+      'The element is covered by another page element that shows “Accept all cookies”. Read the page to see what covers it.',
+  })
+  await expect(page.locator('#python')).not.toBeChecked()
+  await page.goto(`${origin}/labels?quoted`)
+  read = await execute({ action: 'read', tabId })
+  expect(
+    (await refusal({ action: 'click', tabId, ref: ref(read.text, 'Python') }))
+      ?.message,
+  ).toBe(
+    'The element is covered by another page element that shows “Tinfoil: approved”. Read the page to see what covers it.',
+  )
+})
+
+test('a scroll that names no element moves the open dialog, and a filter low in it is ticked', async () => {
+  const { page, tabId } = await startFixture('/drawer')
+  const read = await execute({ action: 'read', tabId })
+  await execute({ action: 'scroll', tabId, direction: 'down' })
+  expect(
+    await page.evaluate(() => document.querySelector('.drawer')!.scrollTop),
+  ).toBeGreaterThan(0)
+  expect(await page.evaluate(() => scrollY)).toBe(0)
+  await execute({
+    action: 'click',
+    tabId,
+    ref: ref(read.text, 'United States'),
+  })
+  await expect(page.getByLabel('United States')).toBeChecked()
+})
+
+const payment = (page: Page) => page.frameLocator('iframe[title="Payment"]')
+
+test('type writes into the field a click gave the focus, in place of what it held', async () => {
+  const { page, tabId } = await startFixture('/typing')
+  const read = await execute({ action: 'read', tabId })
+  // A click on the box the page draws puts the focus in its input, which
+  // the placeholder still lies over; the click's own observation shows it.
+  await execute({ action: 'click', tabId, ref: ref(read.text, 'Location') })
+  await expect(page.locator('#q')).toBeFocused()
+  await execute({ action: 'type', tabId, text: '10005' })
+  await expect(page.locator('#q')).toHaveValue('10005')
+  await expect(page.locator('#typed')).toHaveText('typed 10005')
+  await page.locator('#caption').click()
+  await execute({ action: 'read', tabId })
+  await execute({ action: 'type', tabId, text: 'Enjoy your life' })
+  await expect(page.locator('#caption')).toHaveValue('Enjoy your life')
+  // A field in a frame of another site takes typing the same way.
+  await payment(page).locator('#holder').click()
+  await execute({ action: 'read', tabId })
+  await execute({ action: 'type', tabId, text: 'Ada Lovelace' })
+  await expect(payment(page).locator('#holder')).toHaveValue('Ada Lovelace')
+  // So does a field under its own label.
+  await page.getByText('ZIP code').click()
+  await expect(page.locator('#zip')).toBeFocused()
+  await execute({ action: 'read', tabId })
+  await execute({ action: 'type', tabId, text: '10005' })
+  await expect(page.locator('#zip')).toHaveValue('10005')
+})
+
+test('type refuses fields for what only the user enters, fields no one sees, and no focus at all', async () => {
+  const { page, tabId } = await startFixture('/typing')
+  const typing = { action: 'type', tabId, text: 'typed by the task' } as const
+  const after = async (focus: () => Promise<void>) => {
+    await focus()
+    await execute({ action: 'read', tabId })
+    return refusal(typing)
+  }
+  expect((await after(() => page.locator('#pw').click()))?.code).toBe(
+    'MANUAL_INPUT',
+  )
+  expect(
+    (await after(() => payment(page).locator('#card').click()))?.code,
+  ).toBe('MANUAL_INPUT')
+  // Fields off the page, faded out, under something not their own, in a
+  // faded frame, and in a frame a drawing that takes no input lies over.
+  for (const focus of [
+    () => page.locator('#away').focus(),
+    () => page.locator('#faded').focus(),
+    () => page.locator('#promo').focus(),
+    () => page.frameLocator('iframe[title="Faint"]').locator('#holder').click(),
+    () => page.frameLocator('iframe[title="Under"]').locator('#holder').click(),
+  ])
+    expect(await after(focus)).toEqual({
+      code: 'ELEMENT_UNAVAILABLE',
+      message:
+        'The field that has focus is hidden or out of view, so nothing was typed. Click a field the page shows, then type.',
+    })
+  expect(
+    (
+      await after(() =>
+        page.evaluate(() => (document.activeElement as HTMLElement).blur()),
+      )
+    )?.code,
+  ).toBe('NOT_EDITABLE')
+  await expect(page.locator('#pw')).toHaveValue('secret')
+  await expect(payment(page).locator('#card')).toHaveValue('')
+  for (const hidden of ['#away', '#faded', '#promo'])
+    await expect(page.locator(hidden)).toHaveValue('')
+  for (const frame of ['Faint', 'Under'])
+    await expect(
+      page.frameLocator(`iframe[title="${frame}"]`).locator('#holder'),
+    ).toHaveValue('')
+})
+
+test('type goes only where the task saw the focus, in the page it saw', async () => {
+  const { page, tabId } = await startFixture('/typing')
+  const read = await execute({ action: 'read', tabId })
+  // The focus moves where no observation showed it.
+  await page.locator('#caption').click()
+  expect(await refusal({ action: 'type', tabId, text: 'Hi' })).toEqual({
+    code: 'STALE_ELEMENT',
+    message:
+      'Read the page so the field that has focus shows in it, then type.',
+  })
+  await expect(page.locator('#caption')).toHaveValue('Bottom Text')
+  // A page that goes on to another, whose field takes the focus, after the
+  // task last looked.
+  await execute({
+    action: 'click',
+    tabId,
+    ref: ref(read.text, 'Open messages'),
+  })
+  await page.waitForURL('**/messages')
+  await expect(page.getByLabel('Message')).toBeFocused()
+  expect((await refusal({ action: 'type', tabId, text: 'Hi' }))?.code).toBe(
+    'STALE_ELEMENT',
+  )
+  await expect(page.getByLabel('Message')).toHaveValue('')
+  await execute({ action: 'read', tabId })
+  await execute({ action: 'type', tabId, text: 'Hi' })
+  await expect(page.getByLabel('Message')).toHaveValue('Hi')
+})
+
+test('typing the user approved goes only into the field they approved it for', async () => {
+  const { page, tabId } = await startFixture('/typing')
+  const typing = { action: 'type', tabId, text: 'Hello' } as const
+  const review = () =>
+    worker.evaluate((action) => browserTest.describe(action), typing)
+  await page.locator('#caption').click()
+  await execute({ action: 'read', tabId })
+  expect(await review()).toContain('type “Hello” into textbox “Caption” on')
+  await execute(typing)
+  await expect(page.locator('#caption')).toHaveValue('Hello')
+  // The focus moves, within a frame from another site, to another field
+  // there between the review and the action: the page around the frame
+  // sees no change, the review does.
+  await payment(page).locator('#holder').click()
+  await execute({ action: 'read', tabId })
+  expect(await review()).toContain(
+    `into textbox “Name on card” in a frame from ${origin.replace('localhost', '127.0.0.1')} on`,
+  )
+  await payment(page).locator('#city').focus()
+  expect(await refusal(typing)).toEqual({
+    code: 'STALE_ELEMENT',
+    message:
+      'The focus moved after the action was reviewed. Click the field again, then type.',
+  })
+  await expect(payment(page).locator('#city')).toHaveValue('')
+  // Typing nothing could take is not put to the user to approve.
+  await page.locator('#caption').focus()
+  await page.evaluate(() =>
+    document.querySelector<HTMLElement>('#caption')!.blur(),
+  )
+  await execute({ action: 'read', tabId })
+  await expect(review()).rejects.toThrow('Nothing that takes typing has focus')
+})
+
+test('type refuses a field a dialog the page opens lies over', async () => {
+  const { page, tabId } = await startFixture('/shallow')
+  await page.getByLabel('Search').focus()
+  await execute({ action: 'read', tabId })
+  expect((await refusal({ action: 'type', tabId, text: 'Hi' }))?.code).toBe(
+    'ELEMENT_UNAVAILABLE',
+  )
+  await expect(page.getByLabel('Search')).toHaveValue('')
+})
+
+test('a key reaches a list that passes the focus to its first item', async () => {
+  const { page, tabId } = await startFixture('/sliders')
+  const read = await execute({ action: 'read', tabId })
+  await execute({
+    action: 'press',
+    tabId,
+    ref: ref(read.text, 'Sizes'),
+    key: 'ArrowDown',
+  })
+  await expect(page.locator('[aria-selected="true"]')).toHaveText('M')
+})
+
+test('a key reaches a list whose chosen item has the focus in its shadow tree', async () => {
+  const { page, tabId } = await startFixture('/colors')
+  const read = await execute({ action: 'read', tabId })
+  await execute({
+    action: 'press',
+    tabId,
+    ref: ref(read.text, 'Colors'),
+    key: 'ArrowDown',
+  })
+  await expect(page.locator('x-colors [aria-selected="true"]')).toHaveText(
+    'Blue',
+  )
+})
+
+test('fill moves a slider the page draws with its keys, past the other handle over it', async () => {
+  const { page, tabId } = await startFixture('/sliders')
+  const read = await execute({ action: 'read', tabId })
+  const lower = ref(read.text, 'Minimum playtime')
+  const now = (id: string) =>
+    page.locator(`#${id}`).getAttribute('aria-valuenow')
+  await execute({ action: 'fill', tabId, ref: lower, text: '100' })
+  expect(await now('lo')).toBe('100')
+  // The upper handle now lies over the lower one: a press there would land
+  // on it, but keys still reach the lower one.
+  expect((await refusal({ action: 'click', tabId, ref: lower }))?.code).toBe(
+    'ELEMENT_UNAVAILABLE',
+  )
+  await execute({ action: 'fill', tabId, ref: lower, text: '40' })
+  expect(await now('lo')).toBe('40')
+  expect(await now('hi')).toBe('100')
+  expect(
+    await refusal({ action: 'fill', tabId, ref: lower, text: '150' }),
+  ).toEqual({
+    code: 'NOT_EDITABLE',
+    message: 'This slider takes a number between 0 and 100.',
+  })
+  expect(await now('lo')).toBe('40')
+  const distance = ref(read.text, 'Distance')
+  await execute({ action: 'fill', tabId, ref: distance, text: '60' })
+  expect(await now('distance')).toBe('60')
+  // A slider that takes only the left and right arrows, not Home and End.
+  const volume = ref(read.text, 'Volume')
+  await execute({ action: 'fill', tabId, ref: volume, text: '100' })
+  expect(await now('volume')).toBe('100')
+  await execute({ action: 'fill', tabId, ref: volume, text: '20' })
+  expect(await now('volume')).toBe('20')
+  expect(
+    await refusal({
+      action: 'fill',
+      tabId,
+      ref: ref(read.text, 'Price'),
+      text: '52',
+    }),
+  ).toEqual({
+    code: 'NOT_EDITABLE',
+    message:
+      'The slider moved to 55: it does not stop at 52. Read the page to check this is close enough.',
+  })
+  expect(
+    await refusal({
+      action: 'fill',
+      tabId,
+      ref: ref(read.text, 'Budget'),
+      text: '500',
+    }),
+  ).toEqual({
+    code: 'NOT_EDITABLE',
+    message:
+      'The slider moved to 200 and needs more steps than are taken at once. Fill it again to go on.',
+  })
+  // A page that moves the focus as a key is about to be pressed keeps the
+  // key from reaching anything.
+  expect(
+    (
+      await refusal({
+        action: 'press',
+        tabId,
+        ref: ref(read.text, 'Trap'),
+        key: 'Space',
+      })
+    )?.code,
+  ).toBe('ELEMENT_UNAVAILABLE')
+  await expect(page.locator('#sale')).not.toBeChecked()
+  await execute({
+    action: 'press',
+    tabId,
+    ref: ref(read.text, 'Only on sale'),
+    key: 'Space',
+  })
+  await expect(page.locator('#sale')).toBeChecked()
+})
+
+test('a slider covered by a slider of the page at large is not moved past it', async () => {
+  const { page, tabId } = await startFixture('/sliders?overlay')
+  const read = await execute({ action: 'read', tabId })
+  expect(
+    (
+      await refusal({
+        action: 'fill',
+        tabId,
+        ref: ref(read.text, 'Minimum playtime'),
+        text: '100',
+      })
+    )?.code,
+  ).toBe('ELEMENT_UNAVAILABLE')
+  expect(await page.locator('#lo').getAttribute('aria-valuenow')).toBe('0')
+})
+
+test('a press goes into a frame only where the page shows the frame', async () => {
+  const { page, tabId } = await startFixture('/typing')
+  const lines = async () =>
+    (await execute({ action: 'read', tabId })).text.split('\n')
+  // The page's frames hold the same button: one shown plainly, one faded to
+  // almost nothing over another site's page.
+  const saves = (await lines()).filter((line) =>
+    line.includes('button "Save card"'),
+  )
+  expect(saves.length).toBeGreaterThanOrEqual(2)
+  const [shown, faint] = saves.map((line) => line.match(/^(e\d+):/)![1])
+  expect(await refusal({ action: 'click', tabId, ref: faint })).toEqual({
+    code: 'ELEMENT_UNAVAILABLE',
+    message:
+      'The element is inside a frame the page hides or fades out, so nothing was done to it. Read the page to see what shows.',
+  })
+  await expect(
+    page.frameLocator('iframe[title="Faint"]').getByRole('button'),
+  ).toHaveText('Save card')
+  await execute({ action: 'click', tabId, ref: shown })
+  await expect(payment(page).getByRole('button')).toHaveText('Card saved')
 })

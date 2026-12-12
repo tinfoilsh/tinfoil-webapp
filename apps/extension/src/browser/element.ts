@@ -40,7 +40,76 @@ export function inspectElement(this: Element) {
     element =
       element.parentElement || (root instanceof ShadowRoot ? root.host : null)
   }
+  // What lies over the element, by the words it shows, as coverName reads
+  // them.
+  const cover =
+    hit && !withinTarget
+      ? (
+          hit.getAttribute('aria-label') ||
+          (hit instanceof HTMLElement ? hit.innerText : hit.textContent) ||
+          ''
+        )
+          .replace(/[\s\p{Pi}\p{Pf}"'＂″〝〞„‟❝❞]+/gu, ' ')
+          .trim()
+      : ''
+  // A slider covered only by another handle of its own, as two handles of a
+  // range are where they meet, which keys reach all the same.
+  const SLIDER = '[role="slider"], input[type="range"]'
+  const other = hit && !withinTarget ? hit.closest(SLIDER) : null
+  const html = this.ownerDocument.documentElement
+  const body = this.ownerDocument.body
+  const near = (levels: number) => {
+    const ancestors: Element[] = []
+    for (
+      let ancestor = this.parentElement;
+      ancestor &&
+      ancestor !== body &&
+      ancestor !== html &&
+      ancestors.length < levels;
+      ancestor = ancestor.parentElement
+    )
+      ancestors.push(ancestor)
+    return ancestors
+  }
+  const widget = near(3)
+  // Something no larger than the element itself, as its own placeholder or
+  // a handle beside it is, and not a dialog or a banner over the page.
+  const area = (element: Element) => {
+    const rect = element.getBoundingClientRect()
+    return rect.width * rect.height
+  }
+  const small = (element: Element | null) =>
+    !!element && area(element) <= Math.max(area(this), 1) * 2
+  // A box the page marks as one control with the field in it, as a search
+  // box it draws is.
+  const FIELD_BOX =
+    '[role="combobox"], [role="searchbox"], [role="textbox"], [role="spinbutton"]'
+  const label = hit && !withinTarget ? hit.closest('label') : null
   return {
+    cover: Array.from(cover).slice(0, 40).join(''),
+    // What lies over the element is its own, as a placeholder is: no larger
+    // than it, and in a label of it or in a box the page marks as its
+    // control. Anything else over it hides it.
+    coverNear:
+      !!hit &&
+      !withinTarget &&
+      small(hit) &&
+      ((label instanceof HTMLLabelElement && label.control === this) ||
+        near(2).some(
+          (ancestor) => ancestor.contains(hit) && ancestor.matches(FIELD_BOX),
+        )),
+    coveredByTwin:
+      !!other &&
+      other !== this &&
+      this.matches(SLIDER) &&
+      small(other) &&
+      widget.some((ancestor) => ancestor.contains(other)),
+    // Shown, as no transparent or hidden element around it keeps it from
+    // being.
+    opaque: this.checkVisibility({
+      opacityProperty: true,
+      visibilityProperty: true,
+    }),
     connected: this.isConnected,
     inViewport:
       centerX >= 0 &&
@@ -56,6 +125,206 @@ export function inspectElement(this: Element) {
     disabled: this.matches(':disabled, [aria-disabled="true"]'),
     sensitive,
   }
+}
+
+// The words a page element shows, which a refusal names it by when it lies
+// over what the task points at, as inspectElement reads them.
+export function coverName(this: Element): string {
+  const words = (
+    this.getAttribute('aria-label') ||
+    (this instanceof HTMLElement ? this.innerText : this.textContent) ||
+    ''
+  )
+    .replace(/[\s\p{Pi}\p{Pf}"'＂″〝〞„‟❝❞]+/gu, ' ')
+    .trim()
+  return Array.from(words).slice(0, 40).join('')
+}
+
+// Whether an element shows plainly where it is: within the viewport, with a
+// size, and with no more than half of it faded away by it or what holds it.
+// A field typed into and a frame it lies in must show so.
+export function shownPlainly(this: Element): boolean {
+  if (
+    !this.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+  )
+    return false
+  let opacity = 1
+  for (let element: Element | null = this; element;) {
+    opacity *= Number(getComputedStyle(element).opacity)
+    const root = element.getRootNode()
+    element =
+      element.parentElement || (root instanceof ShadowRoot ? root.host : null)
+  }
+  const box = this.getBoundingClientRect()
+  const view = this.ownerDocument.defaultView!
+  return (
+    opacity >= 0.5 &&
+    box.width > 0 &&
+    box.height > 0 &&
+    box.right > 0 &&
+    box.bottom > 0 &&
+    box.left < view.innerWidth &&
+    box.top < view.innerHeight
+  )
+}
+
+// The label a person clicks for a checkbox, radio button or select that the
+// page draws over or hides: one the browser ties to the control, that shows,
+// and whose words, if it has any, are among those the control is named by.
+// A label that says something other than what the task was told it acts on
+// is not used.
+export function visibleLabel(this: Element, name: string): Element | null {
+  const control = this
+  if (!(
+    (control instanceof HTMLInputElement &&
+      (control.type === 'checkbox' || control.type === 'radio')) ||
+    control instanceof HTMLSelectElement
+  ))
+    return null
+  // The words of a text, in any order: a control's name can hold its
+  // label's words around those of its own value.
+  const words = (text: string) =>
+    new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+  const shows = (element: Element) =>
+    element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+  // The words of a label that a person sees, apart from those of the
+  // control within it, such as a select's options.
+  const shown = (node: Node): string =>
+    node === control
+      ? ''
+      : node.nodeType === Node.TEXT_NODE
+        ? (node as Text).data
+        : node instanceof Element && shows(node)
+          ? Array.from(node.childNodes, shown).join(' ')
+          : ''
+  // The label itself shows with no more than half of it faded away.
+  const faded = (element: Element) => {
+    let opacity = 1
+    for (let current: Element | null = element; current;) {
+      opacity *= Number(getComputedStyle(current).opacity)
+      const root = current.getRootNode()
+      current =
+        current.parentElement || (root instanceof ShadowRoot ? root.host : null)
+    }
+    return opacity < 0.5
+  }
+  const named = words(name)
+  for (const label of Array.from(control.labels ?? [])) {
+    if (label.control !== control || !shows(label) || faded(label)) continue
+    if ([...words(shown(label))].every((word) => named.has(word))) return label
+  }
+  return null
+}
+
+// Whether a press on a label reaches its control the way a person's does: on
+// the label itself, or on what it holds only to show, such as words, a box or
+// a picture. Anything in it that could take the press itself, as a link,
+// another control or another label could, does not count.
+export function plainHit(
+  this: Element,
+  node: Node | null,
+  control: Element,
+): boolean {
+  const TAKES_INPUT =
+    'a[href], area[href], button, input, select, textarea, summary, details, label, audio[controls], video[controls], iframe, object, embed, [contenteditable]:not([contenteditable="false"]), [onclick], [tabindex]'
+  const SHOWN_ROLES = ['presentation', 'none', 'generic', 'img', 'text']
+  for (let current = node; current;) {
+    // The control itself takes the press as its label would pass it on.
+    if (current === this || current === control) return true
+    if (current instanceof Element) {
+      const role = current.getAttribute('role')?.trim().toLowerCase()
+      if (
+        current.matches(TAKES_INPUT) ||
+        (role !== undefined && !SHOWN_ROLES.includes(role))
+      )
+        return false
+    }
+    const root = current.getRootNode()
+    current =
+      current.parentNode || (root instanceof ShadowRoot ? root.host : null)
+  }
+  return false
+}
+
+// The element that has focus in this frame's document, through the shadow
+// trees it lies in. A frame whose focus lies in a frame within it, or which
+// does not have the focus, has none of its own.
+export function focusedElement(): Element | null {
+  if (!document.hasFocus()) return null
+  let focused = document.activeElement
+  while (focused?.shadowRoot?.activeElement)
+    focused = focused.shadowRoot.activeElement
+  if (
+    !focused ||
+    focused === document.body ||
+    focused === document.documentElement ||
+    focused instanceof HTMLIFrameElement ||
+    focused.localName === 'frame' ||
+    focused.localName === 'object' ||
+    focused.localName === 'embed'
+  )
+    return null
+  return focused
+}
+
+// Whether the element, or something in it or in its shadow trees, has the
+// focus, by the document's own record of it, which it keeps while its window
+// is in the background. A focus inside a closed shadow tree shows only at the
+// tree's host.
+export function hasFocus(this: Element): boolean {
+  let active = this.ownerDocument.activeElement
+  while (active?.shadowRoot?.activeElement)
+    active = active.shadowRoot.activeElement
+  if (!active) return false
+  for (
+    let node: Node | null = active;
+    node;
+    node = node instanceof ShadowRoot ? node.host : node.parentNode
+  )
+    if (node === this) return true
+  for (
+    let root = this.getRootNode();
+    root instanceof ShadowRoot;
+    root = root.host.getRootNode()
+  )
+    if (root.host === active) return true
+  return false
+}
+
+// The value of a slider the page draws, and the range it takes, as it tells
+// assistive technology. A native range input is set as a value instead.
+export function sliderState(this: Element) {
+  if (this instanceof HTMLInputElement) return null
+  const number = (name: string, fallback: number) => {
+    const value = this.getAttribute(name)
+    return value === null || value.trim() === '' ? fallback : Number(value)
+  }
+  const now = number('aria-valuenow', Number.NaN)
+  if (!Number.isFinite(now)) return null
+  return {
+    now,
+    min: number('aria-valuemin', 0),
+    max: number('aria-valuemax', 100),
+    focused: (() => {
+      let active = this.ownerDocument.activeElement
+      while (active?.shadowRoot?.activeElement)
+        active = active.shadowRoot.activeElement
+      return active === this
+    })(),
+  }
+}
+
+// The center of the part of an element within the viewport: of the open
+// modal dialog, where a scroll that names no element turns the wheel.
+export function visibleCenter(this: Element) {
+  const view = this.ownerDocument.defaultView!
+  const box = this.getBoundingClientRect()
+  const left = Math.max(0, box.left)
+  const right = Math.min(view.innerWidth, box.right)
+  const top = Math.max(0, box.top)
+  const bottom = Math.min(view.innerHeight, box.bottom)
+  if (right <= left || bottom <= top) return null
+  return { x: (left + right) / 2, y: (top + bottom) / 2 }
 }
 
 export function includesHit(this: Element, node: Node | null): boolean {
@@ -438,6 +707,18 @@ export function hideMark(tag: string, hidden: boolean): boolean {
       duration: FADE_MS,
       easing: 'ease-out',
     })
+  return true
+}
+
+// Takes the task's mark out of the page's layout, or puts it back: a check of
+// what lies over part of the page, counting what takes no input, would
+// otherwise find the mark, which lies over all of it.
+export function layMark(tag: string, laid: boolean): boolean {
+  const host = document.documentElement.querySelector<HTMLElement>(
+    `:scope > ${tag}`,
+  )
+  if (!host) return false
+  host.style.display = laid ? '' : 'none'
   return true
 }
 
