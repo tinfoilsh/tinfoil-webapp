@@ -16,7 +16,14 @@ import {
   withoutBytes,
   type ImagesById,
 } from '@tinfoil/chat-client/held-images'
-import { COMPACTION_ROLE, ERROR_ACTIONS, ERROR_CODES, ROUTES } from './protocol'
+import {
+  COMPACTION_ROLE,
+  ERROR_ACTIONS,
+  ERROR_CODES,
+  QUESTIONS_WIDGET,
+  ROUTES,
+} from './protocol'
+import { sameAnswers, sentAnswers } from './question-answers'
 import { harnessAPI } from './runtime'
 import { HarnessError } from './sse'
 import type {
@@ -245,12 +252,36 @@ export function shareThread(thread: StoredThread): StoredThread {
   }
 }
 
+// Whether the messages before a compaction marker hold a questions widget
+// whose answers the chat's next question sends.
+function coversUnsentAnswers(
+  messages: readonly ThreadMessage[],
+  marker: number,
+): boolean {
+  const sent = sentAnswers(messages)
+  return messages
+    .slice(0, marker)
+    .some(
+      ({ role, timeline }) =>
+        role === 'assistant' &&
+        timeline?.some(
+          (block) =>
+            block.type === 'tool_call' &&
+            block.name === QUESTIONS_WIDGET &&
+            !sameAnswers(block, sent[block.toolCallId ?? block.id]),
+        ),
+    )
+}
+
 // A chat from its latest compaction marker on: the marker, whose summary
 // covers every message before it, and the messages after it. The harness
 // reads no more of the chat, unless a request is about a message the marker
 // covers, which sends the chat whole. To answer a question it also reads the
 // exchange before that question, so a turn sends the chat whole unless an
-// earlier question follows the marker too.
+// earlier question follows the marker too. A question also sends the answers
+// the user gave to questions widgets since a message last sent them, so a
+// turn sends the chat whole while the marker covers a widget with such
+// answers.
 export function fromLatestCompaction(
   thread: StoredThread,
   about?: string,
@@ -275,7 +306,7 @@ export function fromLatestCompaction(
     ? messages.some(
         ({ role }, index) =>
           index > marker && index < question && role === 'user',
-      )
+      ) && !coversUnsentAnswers(messages, marker)
     : subject > marker
   return sent ? { ...thread, messages: messages.slice(marker) } : thread
 }
