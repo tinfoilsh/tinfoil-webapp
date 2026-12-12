@@ -235,7 +235,7 @@ it('hides the web search control and has the harness leave search out once Setti
   render(view())
   await screen.findByRole('textbox', { name: 'Message' })
   expect(
-    within(openInputOptions()).getByRole('menuitemcheckbox', {
+    within(openInputOptions()).getByRole('switch', {
       name: 'Web search',
     }),
   ).toHaveAttribute('aria-checked', 'true')
@@ -276,7 +276,7 @@ it('hides the web search control and has the harness leave search out once Setti
     ).not.toBeInTheDocument(),
   )
   expect(
-    within(openInputOptions()).queryByRole('menuitemcheckbox', {
+    within(openInputOptions()).queryByRole('switch', {
       name: 'Web search',
     }),
   ).not.toBeInTheDocument()
@@ -298,12 +298,12 @@ it('turns web search off for the open chat only, so a new chat searches again', 
   render(view())
   await screen.findByRole('textbox', { name: 'Message' })
   fireEvent.click(
-    within(openInputOptions()).getByRole('menuitemcheckbox', {
+    within(openInputOptions()).getByRole('switch', {
       name: 'Web search',
     }),
   )
   expect(
-    within(openInputOptions()).getByRole('menuitemcheckbox', {
+    within(openInputOptions()).getByRole('switch', {
       name: 'Web search',
     }),
   ).toHaveAttribute('aria-checked', 'false')
@@ -325,7 +325,7 @@ it('turns web search off for the open chat only, so a new chat searches again', 
     ).not.toBeInTheDocument(),
   )
   expect(
-    within(openInputOptions()).getByRole('menuitemcheckbox', {
+    within(openInputOptions()).getByRole('switch', {
       name: 'Web search',
     }),
   ).toHaveAttribute('aria-checked', 'true')
@@ -349,22 +349,25 @@ it('shows web search on while deep research is, and turns deep research off with
   render(view())
   await screen.findByRole('textbox', { name: 'Message' })
   const toggle = (name: string) =>
-    fireEvent.click(
-      within(openInputOptions()).getByRole('menuitemcheckbox', { name }),
-    )
+    fireEvent.click(within(openInputOptions()).getByRole('switch', { name }))
   // Whether the menu shows web search and deep research on.
   const shown = () => {
     const menu = openInputOptions()
     const checked = ['Web search', 'Deep research'].map((name) =>
-      within(menu)
-        .getByRole('menuitemcheckbox', { name })
-        .getAttribute('aria-checked'),
+      within(menu).getByRole('switch', { name }).getAttribute('aria-checked'),
     )
     fireEvent.keyDown(menu, { key: 'Escape' })
     return checked
   }
 
-  toggle('Deep research')
+  const menu = openInputOptions()
+  fireEvent.keyDown(menu, { key: 'ArrowUp' })
+  const research = within(menu).getByRole('switch', {
+    name: 'Deep research',
+    checked: false,
+  })
+  expect(research).toHaveFocus()
+  fireEvent.click(research)
   expect(shown()).toEqual(['true', 'true'])
   toggle('Web search')
   expect(shown()).toEqual(['false', 'false'])
@@ -1657,7 +1660,7 @@ it('keeps a web search setting that failed to save out of the reply error banner
   await screen.findByText('A saved question')
 
   fireEvent.click(
-    within(openInputOptions()).getByRole('menuitemcheckbox', {
+    within(openInputOptions()).getByRole('switch', {
       name: 'Web search',
     }),
   )

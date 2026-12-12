@@ -8,10 +8,10 @@ import { dictation } from '@/services/speech/dictation'
 import { logError } from '@/utils/error-handling'
 import { Composer, type ComposerHandle } from '@tinfoil/chat-ui/composer'
 import { DictationButton } from '@tinfoil/chat-ui/dictation-button'
+import { SwitchTrack } from '@tinfoil/chat-ui/toggle-switch'
 import { useDictation } from '@tinfoil/chat-ui/use-dictation'
 import {
   TfAttachment,
-  TfBoxCheckmark,
   TfBoxX,
   TfGlobe,
   TfGlobeX,
@@ -112,7 +112,7 @@ export const ChatInput = memo(function ChatInput({
   isPremium,
   hasMessages,
   modelSelectorButton,
-  webSearchEnabled,
+  webSearchEnabled = false,
   onWebSearchToggle,
   researchEnabled = false,
   onResearchToggle,
@@ -199,7 +199,7 @@ export const ChatInput = memo(function ChatInput({
   const getInputMenuItems = (): HTMLElement[] =>
     Array.from(
       inputMenuRef.current?.querySelectorAll<HTMLElement>(
-        '[role="menuitem"], [role="menuitemcheckbox"]',
+        '[role="menuitem"], [role="switch"]',
       ) ?? [],
     ).filter((item) => getComputedStyle(item).display !== 'none')
 
@@ -722,7 +722,7 @@ export const ChatInput = memo(function ChatInput({
                   {onWebSearchToggle && (
                     <button
                       type="button"
-                      role="menuitemcheckbox"
+                      role="switch"
                       aria-checked={webSearchEnabled}
                       onClick={() => {
                         onWebSearchToggle()
@@ -742,18 +742,13 @@ export const ChatInput = memo(function ChatInput({
                         />
                       )}
                       <span className="flex-1">Web search</span>
-                      {webSearchEnabled && (
-                        <TfBoxCheckmark
-                          className="h-4 w-4 text-highlight"
-                          aria-hidden="true"
-                        />
-                      )}
+                      <SwitchTrack checked={webSearchEnabled} />
                     </button>
                   )}
                   {onResearchToggle && (
                     <button
                       type="button"
-                      role="menuitemcheckbox"
+                      role="switch"
                       aria-checked={researchEnabled}
                       onClick={() => {
                         onResearchToggle()
@@ -766,12 +761,7 @@ export const ChatInput = memo(function ChatInput({
                         aria-hidden="true"
                       />
                       <span className="flex-1">Deep research</span>
-                      {researchEnabled && (
-                        <TfBoxCheckmark
-                          className="h-4 w-4 text-highlight"
-                          aria-hidden="true"
-                        />
-                      )}
+                      <SwitchTrack checked={researchEnabled} />
                     </button>
                   )}
                   {contextUsage && (

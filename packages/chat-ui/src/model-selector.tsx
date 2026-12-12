@@ -25,6 +25,7 @@ import {
 } from 'react'
 import { ModelLifecycleBadges } from './model-lifecycle-badges'
 import { SteppedSlider } from './stepped-slider'
+import { SwitchTrack } from './toggle-switch'
 import { getUnzoomedViewportHeight } from './utils'
 
 const EFFORT_OPTIONS: {
@@ -575,10 +576,7 @@ export function ModelSelector({
                   Can think for more complex tasks
                 </span>
               </div>
-              <span
-                aria-hidden="true"
-                className={`relative h-5 w-9 flex-none rounded-full border border-border-subtle transition-colors after:absolute after:left-[1px] after:top-[1px] after:h-4 after:w-4 after:rounded-full after:shadow-sm after:transition-all after:content-[''] ${thinkingEnabled ? 'bg-primary after:translate-x-full after:bg-primary-foreground' : 'bg-content-muted/40 after:bg-content-muted/70'}`}
-              />
+              <SwitchTrack checked={thinkingEnabled} />
             </button>
           </>
         )}
