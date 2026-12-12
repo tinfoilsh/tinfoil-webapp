@@ -1,4 +1,5 @@
 import { ChatInterface } from '@/components/chat/chat-interface'
+import { CONSTANTS } from '@/components/chat/constants'
 import { ProjectProvider } from '@/components/project/project-provider'
 import { Toaster } from '@/components/ui/toaster'
 import {
@@ -85,6 +86,9 @@ vi.mock(
   async () => (await import('./chat-page-mocks')).errorHandling,
 )
 
+const SIGNED_IN = { isLoaded: true, isSignedIn: true, userId: 'alice' }
+const SIGNED_OUT = { isLoaded: true, isSignedIn: false, userId: null }
+
 resetChatStoresAroundEachTest()
 // The lazy settings modal loads before the tests, so opening it is not timed
 // with loading its module.
@@ -102,6 +106,7 @@ beforeEach(() => {
     null,
   )
   vi.stubGlobal('innerWidth', 1440)
+  chatPage.auth = SIGNED_IN
   chatPage.premium = false
   chatPage.router.pathname = '/'
   chatPage.router.query = {}
@@ -1898,8 +1903,9 @@ async function suggestedQuestions() {
     .map((question) => question.textContent)
 }
 
-it('suggests three different questions for each new chat, the same while it stays open', async () => {
-  signIn()
+it('suggests three different questions for each new guest chat, the same while it stays open', async () => {
+  chatPage.auth = SIGNED_OUT
+  signIn({ userId: null })
   answerTurns()
   // Every draw lands at the end of what is left to pick from, which gives
   // three different questions only if none is picked twice.
@@ -1936,7 +1942,8 @@ it('suggests three different questions for each new chat, the same while it stay
 })
 
 it('sends a suggested question as the composer sends the same words typed', async () => {
-  signIn()
+  chatPage.auth = SIGNED_OUT
+  signIn({ userId: null })
   answerTurns()
   vi.spyOn(Math, 'random').mockReturnValue(0)
   render(view())
@@ -1969,38 +1976,50 @@ it('sends a suggested question as the composer sends the same words typed', asyn
   ).toHaveTextContent(question)
 })
 
-it('asks a free account out of daily requests to subscribe instead of sending a suggested question', async () => {
-  signIn()
-  answerTurns()
-  publish({ rateLimit: { kind: 'free_daily', maxRequests: 10, remaining: 0 } })
-  vi.spyOn(Math, 'random').mockReturnValue(0)
-  render(view())
-  const composer = await screen.findByRole('textbox', { name: 'Message' })
-  const prompt = () =>
-    screen.queryByRole('dialog', { name: 'No more free requests' })
-  fireEvent.blur(composer)
-  fireEvent.focus(composer)
-  expect(
-    await screen.findByRole('dialog', { name: 'No more free requests' }),
-  ).toBeVisible()
-  fireEvent.click(within(prompt()!).getByRole('button', { name: 'Close' }))
-  await waitFor(() => expect(prompt()).not.toBeInTheDocument())
-
-  fireEvent.click(
-    screen.getByRole('button', { name: "What's the weather near me today?" }),
+it('shows mobile starter questions only while signed out', async () => {
+  vi.stubGlobal('innerWidth', CONSTANTS.MOBILE_BREAKPOINT - 1)
+  chatPage.auth = { ...SIGNED_OUT, isLoaded: false }
+  signIn({ userId: null })
+  const { rerender } = render(view())
+  const mobile = within(
+    document.querySelector<HTMLElement>('[data-chat-input-area]')!,
   )
+  const questions = { name: 'Suggested questions' }
+  expect(mobile.getByRole('textbox', { name: 'Message' })).toBeEnabled()
+  expect(screen.queryAllByRole('list', questions)).toHaveLength(0)
 
+  chatPage.auth = SIGNED_OUT
+  rerender(view())
+  expect(await mobile.findByRole('list', questions)).toBeInTheDocument()
   expect(
-    await screen.findByRole('dialog', { name: 'No more free requests' }),
-  ).toBeVisible()
-  expect(client.events).not.toHaveBeenCalled()
+    screen.queryByRole('button', { name: 'Prompt library' }),
+  ).not.toBeInTheDocument()
+
+  chatPage.auth = SIGNED_IN
+  act(() => {
+    signIn()
+  })
+  rerender(view())
+  expect(mobile.getByRole('textbox', { name: 'Message' })).toBeEnabled()
+  expect(screen.queryAllByRole('list', questions)).toHaveLength(0)
 })
 
-it('opens the prompt library from the new chat screen', async () => {
+it('offers the prompt library through input options on a signed-in empty chat', async () => {
   signIn()
   render(view())
+  await screen.findByRole('textbox', { name: 'Message' })
+  expect(
+    screen.queryByRole('list', { name: 'Suggested questions' }),
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Prompt library' }),
+  ).not.toBeInTheDocument()
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Prompt library' }))
+  fireEvent.click(
+    within(openInputOptions()).getByRole('menuitem', {
+      name: 'Prompt library',
+    }),
+  )
 
   expect(
     await screen.findByRole('dialog', { name: 'Prompt library' }),

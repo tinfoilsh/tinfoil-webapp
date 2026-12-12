@@ -696,6 +696,7 @@ export const ChatInput = memo(function ChatInput({
                     <button
                       type="button"
                       role="menuitem"
+                      aria-haspopup="dialog"
                       onClick={() => {
                         onOpenPromptLibrary()
                         closeInputMenu(true)
@@ -706,8 +707,13 @@ export const ChatInput = memo(function ChatInput({
                         className="h-5 w-5 text-content-secondary"
                         aria-hidden="true"
                       />
-                      Change system prompt
-                      <kbd className="ml-auto text-content-muted">@</kbd>
+                      {CONSTANTS.PROMPT_LIBRARY_LABEL}
+                      <kbd
+                        aria-hidden="true"
+                        className="ml-auto text-content-muted"
+                      >
+                        @
+                      </kbd>
                     </button>
                   )}
                   {onWebSearchToggle && (
