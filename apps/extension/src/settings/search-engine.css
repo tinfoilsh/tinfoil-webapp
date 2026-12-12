@@ -1,0 +1,40 @@
+.search-engine,
+.search-engine::picker(select) {
+  appearance: base-select;
+  @apply rounded-lg border border-border-subtle bg-surface-raised text-sm text-content-primary;
+}
+
+.search-engine,
+.search-engine option {
+  @apply cursor-pointer items-center bg-no-repeat py-2;
+  background-size: 1rem;
+}
+
+.search-engine {
+  @apply min-w-40 gap-3 pl-9 pr-3 transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:w-full;
+  background-position: left 0.75rem center;
+}
+
+.search-engine::picker-icon {
+  content: '';
+  mask: url('../../../../public/icons/chevron-right.svg') center / contain
+    no-repeat;
+  @apply ml-auto h-4 w-4 rotate-90 bg-content-muted;
+}
+
+.search-engine:open::picker-icon {
+  @apply -rotate-90;
+}
+
+.search-engine::picker(select) {
+  @apply my-1 p-1 shadow-lg;
+}
+
+.search-engine option {
+  @apply rounded-md pl-8 pr-2 hover:bg-surface-muted focus:bg-surface-muted focus-visible:outline-ring;
+  background-position: left 0.5rem center;
+}
+
+.search-engine option::checkmark {
+  @apply order-last ml-auto text-highlight;
+}
