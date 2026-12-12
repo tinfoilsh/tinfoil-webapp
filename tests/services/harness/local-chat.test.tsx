@@ -1971,7 +1971,7 @@ describe('a compacted chat the harness takes from its latest compaction marker',
   const ids = (messages: readonly { id?: string }[] = []) =>
     messages.map(({ id }) => id)
 
-  async function storeCompacted(later = LATER) {
+  async function storeCompacted(later = LATER, earlier = EARLIER) {
     signInTo({
       userId: 'alice',
       locked: true,
@@ -1982,15 +1982,15 @@ describe('a compacted chat the harness takes from its latest compaction marker',
       profile: PROFILE,
     })
     await localThreadStore('device').update(SEEDED_ID, () =>
-      compacted([...EARLIER, ...later]),
+      compacted([...earlier, ...later]),
     )
   }
-  async function openCompacted(later = LATER) {
-    await storeCompacted(later)
+  async function openCompacted(later = LATER, earlier = EARLIER) {
+    await storeCompacted(later, earlier)
     const hook = renderHook(() => useThread(SEEDED_ID, null, { local: true }))
     await waitFor(() =>
       expect(hook.result.current.chat.messages).toHaveLength(
-        EARLIER.length + later.length - 1,
+        earlier.length + later.length - 1,
       ),
     )
     return hook
@@ -2199,6 +2199,87 @@ describe('a compacted chat the harness takes from its latest compaction marker',
 
     expect(ids(turn().thread?.messages)).toEqual(ids(row.sent))
   })
+
+  // A question also sends the answers the user gave to a questions widget
+  // since a message last sent them, which the harness reads only where it is
+  // sent the widget.
+  it.each([
+    {
+      widget: 'answers no message has sent',
+      written: { q1: 'By train' },
+      lastSent: undefined,
+      whole: true,
+    },
+    {
+      widget: 'the answers a later question sent',
+      written: { q1: 'By train' },
+      lastSent: 'By train',
+      whole: false,
+    },
+    {
+      widget: 'no answers',
+      written: undefined,
+      lastSent: undefined,
+      whole: false,
+    },
+  ])(
+    'sends a turn the chat whole only while the marker covers a questions widget with $widget',
+    async ({ written, lastSent, whole }) => {
+      const earlier = EARLIER.map((message) =>
+        message.id === 'a1'
+          ? {
+              ...message,
+              timeline: [
+                ...(message.timeline ?? []),
+                {
+                  id: 'quiz',
+                  toolCallId: 'quiz',
+                  type: 'tool_call' as const,
+                  name: 'render_questions',
+                  arguments:
+                    '{"questions":[{"id":"q1","prompt":"How do you travel?","selection":"single","freeText":true,"options":[{"id":"a","label":"By car"}]}]}',
+                  complete: true,
+                  ...(written ? { written } : {}),
+                },
+              ],
+            }
+          : message,
+      )
+      const later = lastSent
+        ? LATER.map((message) =>
+            message.id === 'u4'
+              ? {
+                  ...message,
+                  answers: [
+                    {
+                      toolCallId: 'quiz',
+                      questions: [
+                        {
+                          id: 'q1',
+                          prompt: 'How do you travel?',
+                          answered: true,
+                          selected: [],
+                          written: lastSent,
+                        },
+                      ],
+                    },
+                  ],
+                }
+              : message,
+          )
+        : LATER
+      const { result } = await openCompacted(later, earlier)
+      client.events.mockImplementationOnce(
+        deviceRun(SEEDED_ID, compacted([...earlier, ...later])),
+      )
+
+      await act(() => result.current.send({ content: 'fifth' }))
+
+      expect(ids(turn().thread?.messages)).toEqual(
+        ids(whole ? [...earlier, ...later] : later),
+      )
+    },
+  )
 
   it('changes its settings from that marker on, and stores the answer after the earlier messages', async () => {
     const { result } = await openCompacted()
