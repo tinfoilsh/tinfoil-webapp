@@ -144,13 +144,18 @@ function withAttachmentPreviews<
 type Send = Omit<Extract<Command, { kind: 'send' }>, 'attachments'> & {
   attachments?: AttachmentDescriptor[]
 }
-type BrowserExecutor = Pick<BrowserDriver, 'execute' | 'describe' | 'dispose'>
+type BrowserExecutor = Pick<
+  BrowserDriver,
+  'execute' | 'describe' | 'dispose' | 'tab'
+>
 type CreateBrowser = (
   signal: AbortSignal,
   interrupted: (cause: BrowserError) => void,
   engine: SearchEngine,
   // The chat the browser works for.
   chat: string,
+  // The tab the task starts in, where one is known.
+  tab: number | undefined,
 ) => BrowserExecutor
 
 // The user's settings, read as a task needs them.
@@ -210,6 +215,11 @@ export class TaskController {
   // The answers the user gave in questions cards that their chats' records
   // do not hold yet, which the chats show meanwhile.
   private readonly answers = new AnswerSaves()
+  // The tab the open chat's task starts in when it next goes on: the one the
+  // user was looking at as they sent its message, then the one it last
+  // worked in. A task whose tab is not known starts in the tab its window
+  // shows as it first acts.
+  private tab?: number
 
   constructor(
     private readonly client: HarnessClient,
@@ -220,6 +230,9 @@ export class TaskController {
     private readonly publish: (view: View) => void,
     private readonly settings: TaskSettings,
     private readonly createBrowser: CreateBrowser,
+    // The tab the user is looking at in the window the chat was last written
+    // to from, where it shows one.
+    private readonly lookedAt: () => Promise<number | undefined>,
   ) {
     client.onCredits = (credits) => {
       this.credits = credits ?? undefined
@@ -394,11 +407,23 @@ export class TaskController {
     const generation = this.generation
     if (command.kind === 'review' || command.kind === 'consent')
       return this.handle(command, generation)
-    const pending = this.transitions.then(() =>
-      this.handle(command, generation),
+    // A message is about the tab the user is looking at as they send it. By
+    // the time its turn is made, and all the more by the time the model
+    // first acts, they may have turned to another.
+    const from = command.kind === 'send' ? this.shownTab() : undefined
+    const pending = this.transitions.then(async () =>
+      this.handle(command, generation, await from),
     )
     this.transitions = pending.catch(() => undefined)
     return pending
+  }
+
+  // The tab the user is looking at now, or none where it cannot be told.
+  private shownTab(): Promise<number | undefined> {
+    return this.lookedAt().catch((cause) => {
+      logError('Unable to find the tab the user is looking at', cause)
+      return undefined
+    })
   }
 
   private checkGeneration(generation: number) {
@@ -407,7 +432,12 @@ export class TaskController {
       throw new DOMException('The task was stopped.', 'AbortError')
   }
 
-  private async handle(command: Command, generation: number): Promise<void> {
+  private async handle(
+    command: Command,
+    generation: number,
+    // The tab the user was looking at as they sent a message.
+    from?: number,
+  ): Promise<void> {
     this.checkGeneration(generation)
     switch (command.kind) {
       case 'send':
@@ -420,13 +450,15 @@ export class TaskController {
         }
         await this.stopActive()
         // A message of answers alone goes on with the request they answer
-        // for, which a task taken up again is told.
+        // for, which a task taken up again is told, and in the tab the task
+        // last worked in.
         await this.begin(
           command,
           generation,
           sendsNothing(command)
             ? (this.task?.lastPrompt ?? '')
             : command.content,
+          sendsNothing(command) ? {} : { from },
         )
         return
       case 'sendQueued': {
@@ -570,6 +602,8 @@ export class TaskController {
           command.kind === 'select'
             ? await this.store.get(this.owner, command.id)
             : undefined
+        // The task of another chat starts in a tab of its own.
+        this.tab = undefined
         await this.emit()
       }
     }
@@ -737,7 +771,7 @@ export class TaskController {
     input: Send,
     generation: number,
     lastPrompt: string,
-    options: { queued?: string; resumes?: boolean } = {},
+    options: { queued?: string; resumes?: boolean; from?: number } = {},
   ) {
     const { task, turn } = await this.compose(
       this.task,
@@ -759,9 +793,18 @@ export class TaskController {
     input: Send,
     check: () => void,
     lastPrompt: string,
-    { queued, resumes = false }: { queued?: string; resumes?: boolean } = {},
+    {
+      queued,
+      resumes = false,
+      from,
+    }: { queued?: string; resumes?: boolean; from?: number } = {},
   ): Promise<{ task: Task; turn: Turn }> {
     check()
+    // A message starts its task in the tab it was sent from. One that waited
+    // for a reply, one of answers alone and one that takes the task up again
+    // go on in the tab the task last worked in, or, where it has worked in
+    // none, in the one the user is looking at now.
+    const tab = from ?? this.tab ?? (await this.shownTab())
     if (!this.session || !this.verified) {
       this.session = await this.client.post<Session>(ROUTES.session, {})
       if (this.session.user.id !== this.owner || this.session.user.anonymous)
@@ -826,6 +869,7 @@ export class TaskController {
       return undefined
     })
     check()
+    this.tab = tab
     task.lastPrompt = lastPrompt
     task.model = input.model
     task.searchEngine = engine
@@ -983,6 +1027,7 @@ export class TaskController {
         (cause) => cut.abort(cause),
         task.searchEngine ?? DEFAULT_SEARCH_ENGINE,
         task.id,
+        this.tab,
       )
       if (task.receipt) this.client.locate(task.id, task.receipt.instance)
       let next = turn
@@ -1060,6 +1105,8 @@ export class TaskController {
       }
     } finally {
       this.resuming = false
+      // The task goes on from the tab it got to when it is taken up again.
+      this.tab = driver?.tab ?? this.tab
       await driver?.dispose()
       if (!task.receipt) await this.store.clearActions(this.owner, task.id)
     }

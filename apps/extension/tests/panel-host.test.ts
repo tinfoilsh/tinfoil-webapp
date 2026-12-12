@@ -21,6 +21,8 @@ const MODEL = 'gpt-oss-120b'
 // Two windows of the browser.
 const WINDOW = 1
 const OTHER_WINDOW = 2
+// The tab a window shows.
+const shownIn = (windowId: number) => windowId * 10
 const send = {
   kind: 'send' as const,
   content: 'Save the form',
@@ -34,14 +36,15 @@ afterEach(async () => {
 
 // A worker's host, with the chats it opened: whose they are, the chat service
 // they talk to, how they ask for a sign-in, and the browsers their tasks
-// took, each with the window it starts in and the chat its panels open on.
+// took, each with the window and the tab it starts in and the chat its panels
+// open on.
 // The store is that of the worker before it, where one is given.
 function setup(store = new TaskStore(crypto.randomUUID())) {
   const opened: {
     owner: string
     service: FakeClient & { dispose: ReturnType<typeof vi.fn> }
     getToken: (options?: { skipCache?: boolean }) => Promise<string | null>
-    browsers: { windowId: number; chat: string }[]
+    browsers: { windowId: number; tab?: number; chat: string }[]
   }[] = []
   const shared: Pick<View, 'session' | 'verified'>[] = []
   const controllers: TaskController[] = []
@@ -59,7 +62,7 @@ function setup(store = new TaskStore(crypto.randomUUID())) {
         // A copy, as signing the next chat in disposes of the client the
         // fixture holds for this one.
         const service = { ...client, dispose: vi.fn() }
-        const browsers: { windowId: number; chat: string }[] = []
+        const browsers: { windowId: number; tab?: number; chat: string }[] = []
         const controller = new TaskController(
           service as unknown as HarnessClient,
           owner,
@@ -77,14 +80,16 @@ function setup(store = new TaskStore(crypto.randomUUID())) {
             allowCredits: async () => {},
             cacheSecret: async () => 'c'.repeat(64),
           },
-          (_signal, _interrupted, _engine, chat) => {
-            browsers.push({ windowId: window(), chat })
+          (_signal, _interrupted, _engine, chat, tab) => {
+            browsers.push({ windowId: window(), tab, chat })
             return {
               execute: async () => ({ text: 'Saved' }),
               describe: async () => 'Click Save',
               dispose: async () => {},
+              tab: undefined,
             }
           },
+          async () => shownIn(window()),
         )
         opened.push({ owner, service, getToken, browsers })
         controllers.push(controller)
@@ -449,9 +454,11 @@ test('a chat closes with the last of its panels, and the other chats stay open',
   expect(shared.at(-1)).toEqual({ verified: false })
 })
 
-test('a task starts in the window its chat was last written to from, and its panels open on its chat', async () => {
+test('a task starts in the window its chat was last written to from, in the tab it shows, and its panels open on its chat', async () => {
   const { host, opened, first, run, chat } = await replying()
-  expect(opened[0].browsers).toEqual([{ windowId: WINDOW, chat }])
+  expect(opened[0].browsers).toEqual([
+    { windowId: WINDOW, tab: shownIn(WINDOW), chat },
+  ])
   run.finish()
   await first.until((view) => view.task?.phase === 'completed')
 
@@ -461,8 +468,8 @@ test('a task starts in the window its chat was last written to from, and its pan
   elsewhere.say({ type: 'command', id: 'send', command: send })
   await elsewhere.until((view) => view.task?.phase === 'running' && !!next.turn)
   expect(opened[0].browsers).toEqual([
-    { windowId: WINDOW, chat },
-    { windowId: OTHER_WINDOW, chat },
+    { windowId: WINDOW, tab: shownIn(WINDOW), chat },
+    { windowId: OTHER_WINDOW, tab: shownIn(OTHER_WINDOW), chat },
   ])
 })
 

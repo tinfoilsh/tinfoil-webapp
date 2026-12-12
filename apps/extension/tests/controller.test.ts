@@ -69,10 +69,19 @@ function setup(offered: Session = session) {
   let taken:
     | { signal: AbortSignal; interrupted: (cause: BrowserError) => void }
     | undefined
+  // The tab the user is looking at, the tab each browser the controller
+  // took was given to start in, and the tab the browsers say the task last
+  // worked in.
+  let lookedAt: number | undefined = 1
+  const startedIn: (number | undefined)[] = []
+  let worked: number | undefined
   const browser = {
     execute: async () => ({ text: `Saved ${++actions}` }),
     describe: async () => 'Click Save on the selected tab',
     dispose: async () => {},
+    get tab() {
+      return worked
+    },
   }
   const fake = Object.assign(client, { dispose: vi.fn() })
   const chats = new AccountChats(store, 'alice')
@@ -101,10 +110,12 @@ function setup(offered: Session = session) {
       },
       cacheSecret: () => cacheSecret(),
     },
-    (signal, interrupted) => {
+    (signal, interrupted, _engine, _chat, tab) => {
       taken = { signal, interrupted }
+      startedIn.push(tab)
       return browser
     },
+    async () => lookedAt,
   )
   const until = (test: (view: View) => boolean) =>
     new Promise<View>((resolve) => {
@@ -134,6 +145,13 @@ function setup(offered: Session = session) {
     until,
     browser,
     taken: () => taken!,
+    startedIn,
+    lookAt: (tab: number | undefined) => {
+      lookedAt = tab
+    },
+    workIn: (tab: number) => {
+      worked = tab
+    },
     actions: () => actions,
     browserAllowed: () => browserAllowed,
     setBrowserAllowed: (value: boolean) => {
@@ -1394,6 +1412,65 @@ test('a run the chat service fails takes itself up again after a pause, without 
   expect(views.filter((view) => view.task?.phase === 'interrupted')).toEqual([])
 })
 
+test('a message starts its task in the tab the user was looking at as they sent it', async () => {
+  const { controller, until, startedIn, lookAt } = setup()
+  failingRuns()
+  // The chat is still opening as the message is sent, and the user has
+  // turned to another tab by the time its turn is made.
+  const opened = Promise.withResolvers<void>()
+  const opening = controller.initialize(opened.promise)
+  lookAt(7)
+  const sent = controller.command(send)
+  lookAt(9)
+  opened.resolve()
+  await Promise.all([opening, sent])
+  await until((view) => view.task?.phase === 'completed')
+  expect(startedIn).toEqual([7])
+})
+
+test('a task that takes itself up again goes on in the tab it last worked in', async () => {
+  holdWaits()
+  const { controller, until, startedIn, lookAt, workIn } = setup()
+  failingRuns({ ...MODEL_UNAVAILABLE, acts: true })
+  await controller.initialize()
+  lookAt(7)
+  // The task moves on to another tab as it acts, and the user to a third.
+  workIn(12)
+  await controller.command(send)
+  await until((view) => !!view.task?.notice)
+  lookAt(9)
+  await vi.advanceTimersByTimeAsync(RESUME_DELAY_MS)
+  await until((view) => view.task?.phase === 'completed')
+  expect(startedIn).toEqual([7, 12])
+})
+
+test('a chat opened in place of another starts its task where the user is looking, not in the tab of the other', async () => {
+  const { controller, until, store, startedIn, lookAt } = setup()
+  failingRuns()
+  await store.put({
+    id: 'other',
+    owner: 'alice',
+    title: 'Other',
+    updatedAt: 1,
+    state: initialChat(),
+    phase: 'interrupted',
+    lastPrompt: 'Save the form',
+    model: MODEL,
+    effort: 'low',
+  })
+  await controller.initialize()
+  lookAt(7)
+  await controller.command(send)
+  await until((view) => view.task?.phase === 'completed')
+  await controller.command({ kind: 'select', id: 'other' })
+  lookAt(9)
+  await controller.command({ kind: 'resume' })
+  await until(
+    (view) => view.task?.id === 'other' && view.task.phase === 'completed',
+  )
+  expect(startedIn).toEqual([7, 9])
+})
+
 test('a task waits as long as the chat service asks before it takes itself up again', async () => {
   holdWaits()
   const { controller, until } = setup()
@@ -2430,6 +2507,21 @@ test('a message of neither text nor files sends the answers alone once they are 
     'answer a question to send',
   )
   expect(turns).toHaveLength(2)
+})
+
+test("the answers to a task's questions go on in the tab it works in, and a message written to it starts where the user is looking", async () => {
+  const { until, id, answer, save, turns, controller, startedIn, lookAt } =
+    await asked()
+  // The user has turned to another tab by the time they answer.
+  lookAt(5)
+  const given = { answers: { speed: ['express'] } }
+  await answer(given)
+  ;(await save(0)).resolve(askedRecord(id, given))
+  await controller.command({ ...send, content: '' })
+  await until((view) => turns.length === 2 && view.task?.phase === 'completed')
+  await controller.command(send)
+  await until((view) => turns.length === 3 && view.task?.phase === 'completed')
+  expect(startedIn).toEqual([1, 1, 5])
 })
 
 test('a new chat, and a chat whose reply is under way, take no message of neither text nor files', async () => {
