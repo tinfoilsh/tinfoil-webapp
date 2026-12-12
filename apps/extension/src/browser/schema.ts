@@ -12,6 +12,7 @@ export const actionSchema = z
       'click',
       'hover',
       'fill',
+      'type',
       'select',
       'press',
       'scroll',
@@ -37,6 +38,9 @@ export const actionSchema = z
         'ArrowLeft',
         'ArrowRight',
         'Backspace',
+        'Space',
+        'Home',
+        'End',
       ])
       .optional(),
     direction: z.enum(['up', 'down']).optional(),
