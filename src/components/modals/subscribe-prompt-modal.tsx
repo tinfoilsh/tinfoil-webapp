@@ -36,7 +36,7 @@ export function SubscribePromptModal({
 
       <p className="mt-3 text-center text-sm text-content-secondary">
         <span className="font-aeonik text-base font-semibold text-content-primary">
-          $20
+          $35
         </span>
         <span className="text-content-muted">/month</span>
         <span className="mx-2 text-content-muted">·</span>
