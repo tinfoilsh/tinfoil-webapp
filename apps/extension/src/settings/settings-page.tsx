@@ -47,6 +47,7 @@ import { ModelPicker } from '../ui/model-picker'
 import { SignInSetup } from '../ui/sign-in-setup'
 import { useAccent, useDarkMode } from '../ui/theme'
 import { SavedPrompts } from './saved-prompts'
+import './search-engine.css'
 
 const SECTIONS = [
   { id: 'account', label: 'Account', icon: TfPersonAnimated },
@@ -76,6 +77,13 @@ const COMMAND_LABELS: Record<string, string> = {
 const CARD_CLASS_NAME =
   'rounded-lg border border-border-subtle bg-white p-4 dark:bg-surface-sidebar'
 const DETAIL_CLASS_NAME = 'font-aeonik-fono text-xs text-content-muted'
+const SEARCH_ENGINE_NAMES = Object.keys(SEARCH_ENGINES) as SearchEngine[]
+const SEARCH_ENGINE_ICONS: Record<SearchEngine, string> = {
+  DuckDuckGo: 'bg-[url(/search-engines/duckduckgo.png)]',
+  Brave: 'bg-[url(/search-engines/brave.png)]',
+  Google: 'bg-[url(/search-engines/google.png)]',
+  Bing: 'bg-[url(/search-engines/bing.png)]',
+}
 
 // The account the extension is signed in to, or why it has none to show.
 export type Account =
@@ -121,14 +129,16 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 function Setting({
   label,
   detail,
+  className,
   children,
 }: {
   label: string
   detail: ReactNode
+  className?: string
   children?: ReactNode
 }) {
   return (
-    <div className="flex items-start justify-between">
+    <div className={cn('flex items-start justify-between', className)}>
       <div className="mr-3 min-w-0 flex-1">
         <div className="font-aeonik text-sm font-medium text-content-primary">
           {label}
@@ -297,17 +307,20 @@ function PersonalizationSection({
             <Setting
               label="Search engine"
               detail="Used for web searches in the side panel. Your Chrome default stays the same."
+              className="max-sm:flex-col max-sm:gap-3"
             >
               <select
                 aria-label="Search engine"
                 value={engine}
-                className="rounded-lg border border-border-subtle bg-surface-raised p-2 text-sm"
+                className={cn('search-engine', SEARCH_ENGINE_ICONS[engine])}
                 onChange={(event) =>
                   setEngine(event.target.value as SearchEngine)
                 }
               >
-                {Object.keys(SEARCH_ENGINES).map((name) => (
-                  <option key={name}>{name}</option>
+                {SEARCH_ENGINE_NAMES.map((name) => (
+                  <option key={name} className={SEARCH_ENGINE_ICONS[name]}>
+                    {name}
+                  </option>
                 ))}
               </select>
             </Setting>
