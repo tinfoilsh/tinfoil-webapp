@@ -75,11 +75,12 @@ function setup(offered: Session = session) {
     dispose: async () => {},
   }
   const fake = Object.assign(client, { dispose: vi.fn() })
+  const chats = new AccountChats(store, 'alice')
   const controller = new TaskController(
     fake as unknown as HarnessClient,
     'alice',
     store,
-    new AccountChats(store, 'alice'),
+    chats,
     (view) => {
       views.push(structuredClone(view))
       for (const observe of observers) observe(view)
@@ -127,6 +128,7 @@ function setup(offered: Session = session) {
   return {
     library,
     store,
+    chats,
     controller,
     views,
     until,
@@ -597,6 +599,28 @@ test('a panel opens on a new chat, and one that lost its connection goes on in t
   await again.controller.initialize(undefined, 'older')
   const resumed = await again.until((view) => !!view.session)
   expect(resumed.task).toMatchObject({ id: 'older', title: 'Older' })
+})
+
+test('a chat closed before the chat it opens on has opened leaves that one for another to open', async () => {
+  const { controller, store, chats } = setup()
+  await store.put({
+    id: 'task',
+    owner: 'alice',
+    title: 'Kept',
+    updatedAt: 1,
+    state: initialChat(),
+    phase: 'completed',
+    lastPrompt: 'Save the form',
+    model: MODEL,
+    effort: 'low',
+  })
+  // The chat waits for the chats closing before it, and is closed meanwhile.
+  const closing = Promise.withResolvers<void>()
+  const opening = controller.initialize(closing.promise, 'task')
+  await controller.dispose()
+  closing.resolve()
+  await opening
+  expect(chats.open('task', {})).toBe(true)
 })
 
 test('the view shows what verifying the chat service established, or where the verifier rejected it', async () => {

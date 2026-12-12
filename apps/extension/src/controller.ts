@@ -246,6 +246,9 @@ export class TaskController {
 
   private async load(generation: number, shown?: string) {
     await this.chats.read()
+    // A chat closed while it opened has left the account's chats, and opens
+    // none of them: one it opened now would stay open for no panel.
+    if (this.disposed) return
     // The chat the panel was showing had its task under way when the worker
     // before this one stopped.
     const cutOff = !!shown && this.chats.cutOff(shown)
