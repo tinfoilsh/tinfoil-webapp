@@ -114,9 +114,10 @@ const PAGE_ACCESS_INSTRUCTIONS =
 const ASK_INSTRUCTIONS =
   'When a task cannot go on without something only the user knows or can decide, such as a detail a form requires or a choice between options, do not guess it, make it up, or leave the task unfinished without saying so. Stop and ask for it in your reply: say what the page needs, ask one short question for each thing you are missing, and name the options where the page offers some. The user answers in this chat, and you go on from the page as it is then.'
 // What the model is told of such a task where the panel shows its questions
-// as a card the user answers in: a model not told to end its reply there
-// goes on in the browser without the answers, which reach it only with the
-// user's next message.
+// as a card the user answers in. The answers reach the model only with the
+// user's next message, so the harness ends the reply once the card is shown
+// and drops any browser action called after it; the model is told to end
+// its reply there so that it does not call actions that never run.
 const ASK_IN_CARD_INSTRUCTIONS = `When a task cannot go on without something only the user knows or can decide, such as a detail a form requires or a choice between options, do not guess it, make it up, or leave the task unfinished without saying so. Say in a sentence what the page needs, then call ${QUESTIONS_WIDGET} once with every question you have: a short prompt for each thing you are missing, the options the page offers where it offers some and the likeliest answers where it offers none, and freeText set to true on every question whose options may not cover the answer, which is most of them here. Then end your reply without doing anything more in the browser: the answers arrive with the user's next message, and you go on from the page as it is then.`
 
 // The panel displays names and thumbnails. Extracted documents stay in the
