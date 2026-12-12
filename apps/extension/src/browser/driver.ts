@@ -358,9 +358,11 @@ export class BrowserDriver {
   // from works on where they are not looking, and no other window's tab
   // changes for it. It starts in the window its chat was written to from.
   private shown: { windowId: number; active: boolean }
-  // Where the task's first tab opens, until the task has worked in a tab:
-  // the window its chat was written to from.
+  // Where the task's first tab opens, until the task has worked in a tab,
+  // while it has no tab to start in: the window its chat was written to from.
   private home?: { windowId: number }
+  // The tab the task last worked in, which may be gone since.
+  private worked?: number
   private closed = false
   private readonly onEvent = (
     source: Session,
@@ -474,6 +476,11 @@ export class BrowserDriver {
     private readonly interrupted: (cause: BrowserError) => void,
     // The window the task's chat was last written to from.
     private readonly windowId: number,
+    // The tab the task starts in, until it has worked in a tab: the one that
+    // window showed as the task's message was sent, or the one the task last
+    // worked in before it was cut short. A task given none starts in the tab
+    // the window shows as it first acts.
+    private start: number | undefined,
     // The panel that shows the task's chat, as a tab is given it.
     private readonly panelPath: string,
     private readonly actionTimeoutMs = ACTION_TIMEOUT_MS,
@@ -713,15 +720,17 @@ export class BrowserDriver {
         'TAB_IN_USE',
         'Another Tinfoil chat is working in this tab. Work in another tab, or wait for that chat to finish.',
       )
-    if (!held && this.pages.size >= MAX_ATTACHED_TABS) {
-      const oldest = this.pages.keys().next().value!
-      const left = this.pages.get(oldest)
-      this.pages.delete(oldest)
-      await this.leave(oldest, left)
-    }
-    this.check()
+    // The tab is the task's from here, before anything is waited for, so
+    // that no other task takes it meanwhile.
     controlled.set(tabId, this)
     try {
+      if (!held && this.pages.size >= MAX_ATTACHED_TABS) {
+        const oldest = this.pages.keys().next().value!
+        const left = this.pages.get(oldest)
+        this.pages.delete(oldest)
+        await this.leave(oldest, left)
+      }
+      this.check()
       await connect(tabId)
     } catch (cause) {
       if (!this.pages.has(tabId)) this.cede(tabId)
@@ -984,7 +993,9 @@ export class BrowserDriver {
     }
     const previous = this.currentTabId
     this.currentTabId = id
+    this.worked = id
     this.home = undefined
+    this.start = undefined
     if (page.dialog) {
       const open = dialogOpen()
       this.interrupted(open)
@@ -998,9 +1009,17 @@ export class BrowserDriver {
     return [id, page]
   }
 
-  // The tab the user is looking at in the window the task's chat was written
-  // to from, whichever window they used last.
+  // The tab the task takes for the one its user means: the tab it starts
+  // in, while that one is open, and otherwise the tab the user is looking at
+  // in the window the task's chat was written to from, whichever window they
+  // used last.
   private async lookedAt() {
+    if (this.start !== undefined)
+      try {
+        return await chrome.tabs.get(this.start)
+      } catch {
+        this.check()
+      }
     return (
       await chrome.tabs.query({ active: true, windowId: this.windowId })
     )[0]
@@ -1008,13 +1027,14 @@ export class BrowserDriver {
 
   // Where the tab the task works in is, and whether its window shows it.
   // A tab that is gone leaves what was last seen of it, which says no more
-  // where a tab can go: its window may be gone with it.
+  // where a tab can go: its window may be gone with it. The tab a task
+  // starts in stands for the one it works in until it has worked in one, so
+  // that a user who has turned away from it is not brought back.
   private async lastShown() {
-    if (this.currentTabId !== undefined)
+    const last = this.currentTabId ?? this.start
+    if (last !== undefined)
       try {
-        const { windowId, index, active } = await chrome.tabs.get(
-          this.currentTabId,
-        )
+        const { windowId, index, active } = await chrome.tabs.get(last)
         this.shown = { windowId, active }
         return { ...this.shown, beside: { windowId, index: index + 1 } }
       } catch {
@@ -2035,6 +2055,12 @@ export class BrowserDriver {
 
   execute(input: BrowserAction): Promise<BrowserResult> {
     return this.limited(() => this.act(input))
+  }
+
+  // The tab the task last worked in, for it to go on in when it is taken up
+  // again.
+  get tab(): number | undefined {
+    return this.worked
   }
 
   private async act(input: BrowserAction): Promise<BrowserResult> {

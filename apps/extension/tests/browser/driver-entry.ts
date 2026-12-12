@@ -15,6 +15,9 @@ export async function start(
   actionTimeoutMs?: number,
   engine?: SearchEngine,
   panelPath = PANEL,
+  // The task is given the fixture's tab to start in, as one whose message
+  // was sent from it is.
+  sentFromIt = false,
 ) {
   await stop()
   const tab = (await chrome.tabs.query({})).find((tab) => tab.url === url)
@@ -28,6 +31,7 @@ export async function start(
         abort.abort(cause)
       },
       tab.windowId,
+      sentFromIt ? tab.id : undefined,
       panelPath,
       actionTimeoutMs,
       engine,
@@ -54,7 +58,13 @@ export async function attempt(action: BrowserAction) {
 export async function elsewhere(action: BrowserAction & { tabId: number }) {
   const abort = new AbortController()
   const { windowId } = await chrome.tabs.get(action.tabId)
-  const driver = new BrowserDriver(abort.signal, () => {}, windowId, PANEL)
+  const driver = new BrowserDriver(
+    abort.signal,
+    () => {},
+    windowId,
+    undefined,
+    PANEL,
+  )
   try {
     await driver.execute(action)
     return { ok: true as const }

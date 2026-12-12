@@ -55,15 +55,19 @@ export default defineBackground(() => {
           },
           // A task starts in the tab shown by the window its chat was last
           // written to from, and the panels it opens show its chat.
-          (signal, interrupted, engine, chat) =>
+          (signal, interrupted, engine, chat, tab) =>
             new BrowserDriver(
               signal,
               interrupted,
               window(),
+              tab,
               `${PANEL_PATH}?${new URLSearchParams({ [PANEL_CHAT_PARAM]: chat })}`,
               undefined,
               engine,
             ),
+          async () =>
+            (await chrome.tabs.query({ active: true, windowId: window() }))[0]
+              ?.id,
         )
     },
     ({ session, verified }) =>

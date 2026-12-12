@@ -24,6 +24,8 @@ declare global {
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const extension = path.join(root, '.output/chrome-mv3')
 const MAX_SNAPSHOT_OBSERVATIONS = 10
+// How many tabs a task keeps under its control at once.
+const MAX_ATTACHED_TABS = 8
 // Where the tip of the task's cursor lies within its picture.
 const CURSOR_TIP = { x: 6, y: 3 }
 const DEVICE_SCALE_FACTOR = 2
@@ -277,14 +279,16 @@ async function startFixture(
   actionTimeoutMs?: number,
   engine?: SearchEngine,
   panelPath?: string,
+  // The task's message was sent from the fixture's tab.
+  sentFromIt?: boolean,
 ) {
   const page = await context.newPage()
   fixturePage = page
   await page.goto(`${origin}${suffix}`)
   const tabId = await worker.evaluate(
-    ({ url, actionTimeoutMs, engine, panelPath }) =>
-      browserTest.start(url, actionTimeoutMs, engine, panelPath),
-    { url: page.url(), actionTimeoutMs, engine, panelPath },
+    ({ url, actionTimeoutMs, engine, panelPath, sentFromIt }) =>
+      browserTest.start(url, actionTimeoutMs, engine, panelPath, sentFromIt),
+    { url: page.url(), actionTimeoutMs, engine, panelPath, sentFromIt },
   )
   return { page, tabId }
 }
@@ -810,6 +814,59 @@ test('a tab a task works in is refused to another task, and stays the first oneâ
   expect(await elsewhere()).toEqual({ ok: true })
 })
 
+test('a tab a task takes as it gives another up is refused to another task meanwhile', async () => {
+  const { tabId } = await startFixture('/?kept-0')
+  const extra: Page[] = []
+  const opened = async (suffix: string) => {
+    const page = await context.newPage()
+    extra.push(page)
+    await page.goto(`${origin}${suffix}`)
+    return tabOf(page.url())
+  }
+  try {
+    // The task keeps as many tabs as it may, so that it gives up the first
+    // of them to take another.
+    await execute({ action: 'read', tabId })
+    for (let index = 1; index < MAX_ATTACHED_TABS; index++)
+      await execute({ action: 'read', tabId: await opened(`/?kept-${index}`) })
+    const wanted = await opened('/?wanted')
+    const [meanwhile, taken] = await worker.evaluate(
+      async ({ given, wanted }) => {
+        // Chrome is held from letting go of the tab given up until the other
+        // task has asked for the one being taken.
+        const detach = chrome.debugger.detach
+        const giving = Promise.withResolvers<void>()
+        const letGo = Promise.withResolvers<void>()
+        chrome.debugger.detach = async (target: chrome.debugger.Debuggee) => {
+          if (target.tabId === given) {
+            giving.resolve()
+            await letGo.promise
+          }
+          return detach(target)
+        }
+        try {
+          const taking = browserTest.attempt({ action: 'read', tabId: wanted })
+          await giving.promise
+          const meanwhile = await browserTest.elsewhere({
+            action: 'read',
+            tabId: wanted,
+          })
+          letGo.resolve()
+          return [meanwhile, (await taking).ok] as const
+        } finally {
+          letGo.resolve()
+          chrome.debugger.detach = detach
+        }
+      },
+      { given: tabId, wanted },
+    )
+    expect(meanwhile).toEqual({ ok: false, code: 'TAB_IN_USE' })
+    expect(taken).toBe(true)
+  } finally {
+    await Promise.all(extra.map((page) => page.close()))
+  }
+})
+
 test('a tab the task opens closes as its address starts a download, and the task goes on', async () => {
   const { tabId } = await startFixture('/?download')
   await execute({ action: 'read', tabId })
@@ -1055,6 +1112,74 @@ test('a task starts in the tab the window of its chat shows, whichever window th
     await execute({ action: 'close', tabId: firstId })
   } finally {
     await other.close()
+  }
+})
+
+test('a task starts in the tab its message was sent from, and leaves a user who has turned to another where they are', async () => {
+  const sentFrom = () =>
+    startFixture('/?sent-from', undefined, undefined, undefined, true)
+  const { page, tabId } = await sentFrom()
+  const turnedTo = await context.newPage()
+  const shows = (id: number) =>
+    worker.evaluate(async (id) => (await chrome.tabs.get(id)).active, id)
+  try {
+    await turnedTo.goto(`${origin}/?turned-to`)
+    await turnedTo.bringToFront()
+    const elsewhere = await tabOf(turnedTo.url())
+    await expect.poll(() => shows(elsewhere)).toBe(true)
+
+    // The tab the task is told the user means is the one they wrote from.
+    const listed = JSON.parse((await execute({ action: 'tabs' })).text) as {
+      id: number
+      active: boolean
+    }[]
+    expect(listed.filter((tab) => tab.active).map((tab) => tab.id)).toEqual([
+      tabId,
+    ])
+    const read = await execute({ action: 'read' })
+    expect(read.text).toContain(`Tab ${tabId}\n`)
+    expect(read.text).toContain(`| ${page.url()} |`)
+    expect(await shows(elsewhere)).toBe(true)
+
+    // A tab the task opens before it has worked in any opens beside the one
+    // it starts in, behind the one the user is looking at.
+    await worker.evaluate(
+      (url) => browserTest.start(url, undefined, undefined, undefined, true),
+      page.url(),
+    )
+    const openedId = await openTab('/next')
+    const place = (id: number) =>
+      worker.evaluate(async (id) => {
+        const { windowId, index } = await chrome.tabs.get(id)
+        return { windowId, index }
+      }, id)
+    const from = await place(tabId)
+    expect(await place(openedId)).toEqual({ ...from, index: from.index + 1 })
+    expect(await shows(elsewhere)).toBe(true)
+    await execute({ action: 'close', tabId: openedId })
+  } finally {
+    await turnedTo.close()
+  }
+})
+
+test('a task whose tab has closed since its message was sent starts in the tab its window shows', async () => {
+  const { page } = await startFixture(
+    '/?closed-since',
+    undefined,
+    undefined,
+    undefined,
+    true,
+  )
+  const shown = await context.newPage()
+  try {
+    await shown.goto(`${origin}/?shown-now`)
+    await shown.bringToFront()
+    await page.close()
+    const read = await execute({ action: 'read' })
+    expect(read.text).toContain(`Tab ${await tabOf(shown.url())}\n`)
+    expect(read.text).toContain(`| ${shown.url()} |`)
+  } finally {
+    await shown.close()
   }
 })
 
