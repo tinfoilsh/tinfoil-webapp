@@ -86,6 +86,29 @@ export function selectText(this: Element): boolean {
   return false
 }
 
+export async function holdsText(this: Element, text: string) {
+  // A controlled field can restore its value when the page renders the edit.
+  await new Promise<number>((resolve) => requestAnimationFrame(resolve))
+  if (!this.isConnected) return
+  const expected = text.replace(/\r\n?/g, '\n')
+  if (this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement)
+    return this.value === expected
+  if (!(this instanceof HTMLElement && this.isContentEditable)) return
+
+  // Chrome can represent a blank line as a block containing a br. Both
+  // contribute a line break to innerText, and spaces may be nonbreaking.
+  const rendered = this.innerText.replaceAll('\u00a0', ' ')
+  const plain = expected.replaceAll('\u00a0', ' ')
+  return (
+    rendered === plain ||
+    rendered ===
+      plain
+        .split('\n')
+        .map((line) => line || '\n')
+        .join('\n')
+  )
+}
+
 export function chooseOption(this: Element, value: string): boolean {
   if (!(this instanceof HTMLSelectElement)) return false
   const options = Array.from(this.options).filter((option) => !option.disabled)
@@ -102,13 +125,13 @@ export function chooseOption(this: Element, value: string): boolean {
 // Inputs a value is picked in rather than typed into, set as pinchtab's fill
 // sets them: through the native setter, which frameworks that track the value
 // do not intercept.
-export function setValue(this: Element, value: string): boolean {
+export function setValue(this: Element, value: string): string | undefined {
   if (
     !(this instanceof HTMLInputElement) ||
     !/^(?:color|range|date|time|datetime-local|month|week)$/.test(this.type) ||
     this.readOnly
   )
-    return false
+    return
   const assign = Object.getOwnPropertyDescriptor(
     HTMLInputElement.prototype,
     'value',
@@ -124,11 +147,12 @@ export function setValue(this: Element, value: string): boolean {
         : !value || this.value !== ''
   if (!held) {
     assign?.call(this, before)
-    return false
+    return
   }
+  const accepted = this.value
   this.dispatchEvent(new Event('input', { bubbles: true }))
   this.dispatchEvent(new Event('change', { bubbles: true }))
-  return true
+  return accepted
 }
 
 export function stableViewport(
