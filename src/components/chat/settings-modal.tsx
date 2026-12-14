@@ -4338,7 +4338,7 @@ ${encryptionKey.replace('key_', '')}
                                 {workspace
                                   ? `Plan provided by ${workspace.name}. Seats are managed by its admins.`
                                   : isMax
-                                    ? 'Usage is shared with connected apps, including OpenCode.'
+                                    ? 'Usage is shared with connected apps, including OpenCode, Pi, Kilo Code, and omp.'
                                     : isPremium
                                       ? 'You have access to all premium features'
                                       : 'Upgrade to unlock premium features'}
@@ -4367,7 +4367,7 @@ ${encryptionKey.replace('key_', '')}
                                 className="mt-3 inline-block text-xs text-link underline"
                                 href="https://dash.tinfoil.sh/?tab=billing#subscriptions"
                               >
-                                Get Tinfoil Max for Chat and OpenCode
+                                Get Tinfoil Max for Chat and coding agents
                               </a>
                             )}
                           {!isPremium && (
