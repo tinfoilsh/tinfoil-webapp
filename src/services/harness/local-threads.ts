@@ -3,6 +3,7 @@ import { PLACEHOLDER_CHAT_TITLE } from '@/constants/chat'
 import { chatEvents } from '@/services/storage/chat-events'
 import { deletedChatsTracker } from '@/services/storage/deleted-chats-tracker'
 import {
+  guestIndexedDBStorage,
   indexedDBStorage,
   type AttachmentOriginal,
   type IndexedDBStorage,
@@ -84,6 +85,7 @@ const UPGRADE_TIMEOUT_MS = 120_000
 const QUOTA_EXCEEDED = 'QuotaExceededError'
 const READ_FAILED = 'Failed to read a chat stored on this device'
 const UPGRADE_FAILED = 'Failed to upgrade a chat stored on this device'
+const GUEST_DELETION_PREFIX = 'guest:'
 
 // How rewriting one old row as a thread ended.
 type Upgrade =
@@ -682,14 +684,73 @@ function sessionBackend(): Backend {
   }
 }
 
+// A tab restored across an update can still hold guest chats. Finish copying
+// them before resolving a local URL or listing the new database.
+function guestBackend(): Backend {
+  const database = indexedDBBackend(guestIndexedDBStorage)
+  let migration: Promise<void> | undefined
+  async function migrate() {
+    for (const { id } of sessionChatStorage.getAllChats()) {
+      if (!id) continue
+      try {
+        const thread = await localThreadStore('tab').get(id)
+        if (!thread) continue
+        if (
+          !(await database.read(id)) &&
+          !(await database.write(thread, new Map()))
+        )
+          continue
+        sessionChatStorage.deleteChat(id)
+      } catch (cause) {
+        logError('Failed to move a tab chat into guest history', cause, {
+          component: 'localThreads',
+          action: 'migrate',
+        })
+      }
+    }
+  }
+  const ready = () => {
+    if (!migration && sessionChatStorage.getAllChats().length)
+      migration = migrate()
+    return migration
+  }
+  return {
+    ...database,
+    async summaries() {
+      await ready()
+      return database.summaries()
+    },
+    async read(id) {
+      await ready()
+      return database.read(id)
+    },
+    async ids() {
+      await ready()
+      return database.ids()
+    },
+    async remove(id) {
+      await ready()
+      await database.remove(id)
+      if (sessionChatStorage.getChat(id)) sessionChatStorage.deleteChat(id)
+    },
+    async removeAll() {
+      await database.removeAll()
+      sessionChatStorage.clearAll()
+    },
+  }
+}
+
 function createStore(
   backend: Backend,
-  { durable }: { durable: boolean },
+  { durable, guest = false }: { durable: boolean; guest?: boolean },
 ): LocalThreadStore {
   const tails = new Map<string, Promise<unknown>>()
+  // Transferring a guest chat keeps its ID in the account's store.
+  const deletionId = (id: string) => (guest ? GUEST_DELETION_PREFIX + id : id)
   // Durable stores share the deletion tracker, so a run that finishes after
   // its chat was deleted cannot write the chat back.
-  const isDeleted = (id: string) => durable && deletedChatsTracker.isDeleted(id)
+  const isDeleted = (id: string) =>
+    durable && deletedChatsTracker.isDeleted(deletionId(id))
   const serialize = <T>(id: string, task: () => Promise<T>): Promise<T> => {
     const run = (tails.get(id) ?? Promise.resolve()).catch(() => {}).then(task)
     tails.set(id, run)
@@ -706,8 +767,8 @@ function createStore(
   const markDeleted = (ids: string[], deleted: boolean) => {
     if (!durable) return
     for (const id of ids)
-      if (deleted) deletedChatsTracker.markAsDeleted(id)
-      else deletedChatsTracker.removeDeletion(id)
+      if (deleted) deletedChatsTracker.markAsDeleted(deletionId(id))
+      else deletedChatsTracker.removeDeletion(deletionId(id))
   }
   // Deletes one chat, marked deleted first so a run that ends after it
   // cannot write it back. Callers serialize it with the chat's other writes.
@@ -928,18 +989,22 @@ function createStore(
   }
 }
 
-const stores = new Map<'device' | 'tab', LocalThreadStore>()
+type StorageScope = 'device' | 'guest' | 'tab'
+const stores = new Map<StorageScope, LocalThreadStore>()
 
 // Signed-in chats live in the device's IndexedDB; a signed-out visitor's live
 // in session storage and never touch IndexedDB.
-export function localThreadStore(scope: 'device' | 'tab'): LocalThreadStore {
+// The tab scope is the fallback for visitors without access to IndexedDB.
+export function localThreadStore(scope: StorageScope): LocalThreadStore {
   let store = stores.get(scope)
   if (!store) {
     store = createStore(
-      scope === 'device'
-        ? indexedDBBackend(indexedDBStorage)
-        : sessionBackend(),
-      { durable: true },
+      scope === 'guest'
+        ? guestBackend()
+        : scope === 'device'
+          ? indexedDBBackend(indexedDBStorage)
+          : sessionBackend(),
+      { durable: true, guest: scope === 'guest' },
     )
     stores.set(scope, store)
   }

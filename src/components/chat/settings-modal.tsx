@@ -516,7 +516,7 @@ export function getDeleteAllChatsSuccessDescription(
   }
   return isSignedIn
     ? `Removed ${chats} from this device. Encrypted cloud storage was not cleared.`
-    : `Removed ${chats} from this browser session.`
+    : `Removed ${chats} from this browser.`
 }
 
 const ScrambleText = ({
@@ -4143,7 +4143,7 @@ ${encryptionKey.replace('key_', '')}
                       <div className="font-aeonik-fono text-xs text-content-muted">
                         {isSignedIn
                           ? 'Export all your conversations as a ZIP archive. This format can be re-imported into Tinfoil Chat.'
-                          : 'Export the chats in this browser tab as a ZIP archive. This format can be re-imported into Tinfoil Chat.'}
+                          : 'Export the guest chats in this browser as a ZIP archive. This format can be re-imported into Tinfoil Chat.'}
                       </div>
                       <button
                         onClick={handleExportAllChats}

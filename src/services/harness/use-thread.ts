@@ -11,6 +11,7 @@ import {
   encryptionService,
 } from '@/services/encryption/encryption-service'
 import { useReloadHold } from '@/services/reload-when-updated'
+import { chatStorageScope } from '@/services/storage/indexed-db'
 import { workspaceStorageKey } from '@/services/workspaces'
 import { uint8ArrayToBase64 } from '@/utils/binary-codec'
 import { logError } from '@/utils/error-handling'
@@ -199,7 +200,7 @@ export function useThread(
     [open],
   )
   const device = useMemo(
-    () => localThreadStore(api.userId ? 'device' : 'tab'),
+    () => localThreadStore(chatStorageScope(api.userId)),
     [api.userId],
   )
   const { order } = useChatOrder()

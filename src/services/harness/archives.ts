@@ -1,4 +1,7 @@
-import type { AttachmentOriginal } from '@/services/storage/indexed-db'
+import {
+  chatStorageScope,
+  type AttachmentOriginal,
+} from '@/services/storage/indexed-db'
 import { logError } from '@/utils/error-handling'
 import { saveDownload } from '@/utils/save-download'
 import type { ZipReader } from '@zip.js/zip.js'
@@ -49,7 +52,7 @@ const EXPORT_FILENAMES: Record<ExportFormat, string> = {
 // The chats kept on this device: the account's, or a signed-out visitor's,
 // which last as long as the browser tab.
 const deviceStore = (api: HarnessAPI) =>
-  localThreadStore(api.userId ? 'device' : 'tab')
+  localThreadStore(chatStorageScope(api.userId))
 
 // The manifest a conversations export lists what it left out in.
 const EXPORT_MANIFEST = 'manifest.json'

@@ -5,6 +5,7 @@ import { useToast } from '@/hooks/use-toast'
 import { useHarness } from '@/services/harness/provider'
 import { useReloadHold } from '@/services/reload-when-updated'
 import { dictation } from '@/services/speech/dictation'
+import { chatStorageScope } from '@/services/storage/indexed-db'
 import { logError } from '@/utils/error-handling'
 import { Composer, type ComposerHandle } from '@tinfoil/chat-ui/composer'
 import { DictationButton } from '@tinfoil/chat-ui/dictation-button'
@@ -268,7 +269,7 @@ export const ChatInput = memo(function ChatInput({
   const hasAttachments = !!processedDocuments?.length
   // A signed-out visitor's chat keeps its images only while the page is open.
   const imagesUnsaved =
-    !api.userId &&
+    chatStorageScope(api.userId) === 'tab' &&
     !isTemporaryMode &&
     !!processedDocuments?.some((doc) => doc.attachment?.type === 'image')
   useEffect(() => {

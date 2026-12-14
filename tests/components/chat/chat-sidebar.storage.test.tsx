@@ -382,14 +382,15 @@ describe('chat sidebar storage modes', () => {
     })
   })
 
-  it('keeps a signed-out visitor’s chats in the browser tab', () => {
+  it('explains tab storage when IndexedDB is unavailable', () => {
     auth.isSignedIn = false
+    vi.stubGlobal('indexedDB', undefined)
     render(<Sidebar {...blankChat(true)} chats={[localChat]} />)
 
     expect(chatTitles()).toEqual([localChat.title])
     expect(
       screen.getByText(
-        'Your chats are stored temporarily in this browser tab. Create an account for persistent storage.',
+        'Your chats are stored temporarily in this browser tab.',
       ),
     ).toBeInTheDocument()
     expect(

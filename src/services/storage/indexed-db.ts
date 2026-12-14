@@ -77,6 +77,7 @@ export class AttachmentPayloadMissingError extends Error {
 }
 
 export const DB_NAME = 'tinfoil-chat'
+export const GUEST_DB_NAME = `${DB_NAME}-guest`
 export const DB_VERSION = 10
 const CHATS_STORE = 'chats'
 const MIGRATIONS_STORE = 'migrations'
@@ -1177,6 +1178,16 @@ export class IndexedDBStorage {
 }
 
 export const indexedDBStorage = new IndexedDBStorage()
+export const guestIndexedDBStorage = new IndexedDBStorage(GUEST_DB_NAME)
+
+export function chatStorageScope(userId: string | null) {
+  if (userId) return 'device'
+  try {
+    return window.indexedDB ? 'guest' : 'tab'
+  } catch {
+    return 'tab'
+  }
+}
 
 // The databases organizations' workspaces keep on this device, where the
 // browser lists its databases.

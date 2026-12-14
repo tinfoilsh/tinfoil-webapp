@@ -165,12 +165,12 @@ describe('runImports', () => {
     ).toEqual([kept])
   })
 
-  it("exports a signed-out tab's chats, never an account's chats on this device", async () => {
+  it("exports guest chats, never an account's chats on this device", async () => {
     const accountChat = storedThread('account-chat', { title: 'Account data' })
     await localThreadStore('device').add(accountChat)
     signIn({ userId: null })
     const tabChat = storedThread('tab-chat', { title: 'Tab chat' })
-    await localThreadStore('tab').add(tabChat)
+    await localThreadStore('guest').add(tabChat)
     client.multipart.mockResolvedValue(new Response(new Blob(['zip'])))
 
     expect(await exportArchive('conversations', { cloud: true })).toEqual({
