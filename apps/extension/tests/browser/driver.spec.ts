@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { SearchEngine } from '../../src/browser/search'
+import { BYTES_PER_TOKEN } from '../../src/browser/snapshot'
 import type * as Driver from './driver-entry'
 import { clickToolbar } from './toolbar'
 
@@ -109,6 +110,8 @@ document.querySelector('#reply').onclick = () => {
 }
 </script>`
 let server: Server
+let guidance: Buffer
+let guidanceLoads = 0
 let origin: string
 let context: BrowserContext
 let worker: Worker
@@ -136,6 +139,12 @@ function holdNextPage(started: boolean) {
 
 test.beforeAll(async () => {
   server = createServer((request, response) => {
+    if (request.url === '/guidance') {
+      guidanceLoads++
+      response.setHeader('Content-Type', 'application/pdf')
+      response.end(guidance)
+      return
+    }
     if (request.url === '/doc.pdf') {
       response.setHeader('Content-Type', 'application/pdf')
       response.end(PDF)
@@ -680,6 +689,70 @@ test('a picker fill checks the normalized value after the page renders', async (
   await expect(range).toHaveValue('12')
 })
 
+test('select opens the linked list, follows a rerender, and clicks only its requested option', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent(`
+    <button role="combobox" aria-label="Place of issue" aria-expanded="false" aria-controls="countries">Choose</button>
+    <div role="listbox"><div role="option" onclick="document.title='Wrong list'">Australia</div></div>
+    <div id="countries" role="listbox" hidden style="height:64px;overflow:auto"></div>
+    <output></output>
+    <script>
+      const button = document.querySelector('button')
+      const list = document.querySelector('#countries')
+      button.onclick = () => {
+        button.setAttribute('aria-expanded', 'true')
+        list.hidden = false
+        requestAnimationFrame(() => {
+          list.innerHTML = '<div style="height:500px"></div><div role="option">Australia</div>'
+        })
+      }
+      list.onscroll = () => {
+        list.onscroll = null
+        const option = list.lastElementChild
+        const fresh = option.cloneNode(true)
+        fresh.onclick = event => {
+          if (!event.isTrusted) return
+          document.querySelector('output').textContent = fresh.textContent
+          list.hidden = true
+          button.setAttribute('aria-expanded', 'false')
+          button.textContent = fresh.textContent
+        }
+        option.replaceWith(fresh)
+      }
+    </script>`)
+  const read = await execute({ action: 'read', tabId })
+  const result = await execute({
+    action: 'select',
+    tabId,
+    ref: ref(read.text, 'Place of issue'),
+    text: 'Australia',
+  })
+  await expect(page.locator('output')).toHaveText('Australia')
+  expect(result.text).toContain('combobox "Place of issue" val="Australia"')
+  expect(await page.title()).not.toBe('Wrong list')
+})
+
+test('select refuses ambiguous and disabled choices in an open list', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent(`
+    <div role="listbox" aria-label="City" onclick="this.dataset.clicked='yes'">
+      <div role="option">Springfield</div><div role="option">Springfield</div>
+      <div role="option" aria-disabled="true">Salem</div>
+    </div>`)
+  const read = await execute({ action: 'read', tabId })
+  for (const text of ['Springfield', 'Salem']) {
+    expect(
+      await worker.evaluate((a) => browserTest.attempt(a), {
+        action: 'select',
+        tabId,
+        ref: ref(read.text, 'City'),
+        text,
+      } satisfies BrowserAction),
+    ).toEqual({ ok: false, code: 'NOT_SELECTABLE' })
+  }
+  await expect(page.getByRole('listbox')).not.toHaveAttribute('data-clicked')
+})
+
 test('shadow DOM and cross-origin frames expose usable references', async () => {
   const { page, tabId } = await startFixture('/?frames')
   let observation = await execute({ action: 'read', tabId })
@@ -828,6 +901,28 @@ test('a task goes on in a tab Chrome lets go of while it stays open, and stops o
 
   await page.close()
   await expect.poll(interruption).toBe('CONTROL_LOST')
+})
+
+test('text reads a PDF from the tab across pages and forgets it after navigation', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent(
+    '<h1>Guidance notes</h1><p style="break-before:page">Complete Part B</p>',
+  )
+  guidance = await page.pdf()
+  const url = `${origin}/guidance`
+  guidanceLoads = 0
+  await page.goto(url)
+  const read = await execute({ action: 'read', tabId })
+  expect(read.text).toContain('PDF document')
+  const result = await execute({ action: 'text', tabId })
+  expect(result.text).toContain(
+    '[Page 1 of 2]\nGuidance notes\n[Page 2 of 2]\nComplete Part B',
+  )
+  expect(guidanceLoads).toBe(1)
+  await execute({ action: 'navigate', tabId, url: `${origin}/next` })
+  const next = await execute({ action: 'text', tabId, full: true })
+  expect(next.text).toContain('Next page')
+  expect(next.text).not.toContain('Guidance notes')
 })
 
 test('a task is told in Chrome’s words why a tab is refused it, and goes on in the tab once it is not', async () => {
@@ -2002,6 +2097,87 @@ test('coordinate actions use the captured viewport and reject changed screenshot
     }),
   ).rejects.toThrow('visible page changed')
   await expect(page.locator('#save')).toHaveAttribute('data-clicks', '1')
+})
+
+test('closed country pickers leave room for later fields and scoped reads page through their options', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent(`
+    <label>Country<select>${Array.from(
+      { length: 500 },
+      (_, i) => `<option>Country of issue number ${i}</option>`,
+    ).join('')}</select></label>
+    <button aria-expanded="false">Part B</button>
+    <label>Reference<input value="ABC123"></label>`)
+  const read = await execute({ action: 'read', tabId, interactive: true })
+  expect(read.text).toContain('textbox "Reference" val="ABC123"')
+  expect(read.text).toContain('button "Part B" [collapsed]')
+  expect(read.text).not.toContain(':option ')
+  const action = {
+    action: 'read',
+    tabId,
+    interactive: true,
+    selector: ref(read.text, 'Country'),
+  } satisfies BrowserAction
+  const first = await execute(action)
+  const next = first.text.match(/ref="([^"]+)"/)?.[1]
+  expect(next).toBeTruthy()
+  const second = await execute({ ...action, ref: next })
+  const all = first.text + second.text
+  expect(
+    [...all.matchAll(/:option "Country of issue number (\d+)"/g)].map((m) =>
+      Number(m[1]),
+    ),
+  ).toEqual(Array.from({ length: 500 }, (_, i) => i))
+  expect(second.text).not.toContain('more nodes')
+  expect(second.text).not.toContain('ABC123')
+})
+
+test('the retry ref recovers the first oversized field before the next page', async () => {
+  const { page, tabId } = await startFixture()
+  const maxTokens = 150
+  const value = 'x'.repeat(1000)
+  await page.setContent(`
+    <button>Start</button><label>Notes<input value="${value}"></label>
+    ${'<button>Next field</button>'.repeat(50)}`)
+  const read = await execute({
+    action: 'read',
+    tabId,
+    interactive: true,
+    maxTokens,
+  })
+  const retry = read.text.match(/retry read with ref="([^"]+)"/)?.[1]
+  expect(retry).toBeTruthy()
+  expect(read.text).toContain('more nodes')
+  expect(Buffer.byteLength(read.text)).toBeLessThanOrEqual(
+    maxTokens * BYTES_PER_TOKEN,
+  )
+  expect(read.text).not.toContain(value)
+  const recovered = await execute({
+    action: 'read',
+    tabId,
+    interactive: true,
+    ref: retry,
+  })
+  expect(recovered.text).toContain(`textbox "Notes" val="${value}"`)
+  expect(recovered.text).not.toContain('button "Start"')
+})
+
+test('a text continuation reads the remaining characters without splitting Unicode', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent('<p>abc𐐀def</p>')
+  const action = {
+    action: 'text',
+    tabId,
+    full: true,
+    maxChars: 4,
+  } satisfies BrowserAction
+  const first = await execute(action)
+  expect(first.text).toMatch(/\nabc𐐀$/)
+  const next = first.text.match(/ref="([^"]+)"/)?.[1]
+  expect(next).toBeTruthy()
+  const second = await execute({ ...action, ref: next })
+  expect(second.text).toMatch(/\ndef$/)
+  expect(second.text).not.toContain('more text')
 })
 
 test('long pages are read whole and offscreen targets are scrolled into view', async () => {

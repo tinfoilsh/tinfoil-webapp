@@ -2,6 +2,7 @@ import { logError } from '@tinfoil/chat-client/logging'
 import type { BrowserAction, BrowserResult } from '@tinfoil/chat-client/types'
 import type { Protocol } from 'devtools-protocol'
 import type { ProtocolMapping } from 'devtools-protocol/types/protocol-mapping'
+import { continueWith, startOf } from './continuation'
 import {
   chooseOption,
   glideIntoView,
@@ -9,6 +10,7 @@ import {
   holdsText,
   includesHit,
   inspectElement,
+  listOption,
   markPage,
   nodeText,
   readableText,
@@ -20,6 +22,7 @@ import {
   topmostModal,
 } from './element'
 import { BrowserError, FRAME_UNAVAILABLE, outcomeUnknown } from './errors'
+import { pdfOf, pdfText } from './pdf'
 import { actionSchema, controllableTabURL, webURL } from './schema'
 import { DEFAULT_SEARCH_ENGINE, openURL } from './search'
 import {
@@ -260,13 +263,13 @@ const KEY_CODES = {
 type Session = chrome.debugger.DebuggerSession
 type ReadOptions = Pick<
   BrowserAction,
-  'interactive' | 'diff' | 'selector' | 'maxTokens' | 'depth'
+  'interactive' | 'diff' | 'selector' | 'maxTokens' | 'depth' | 'ref'
 >
 // What an action is answered with: the page's controls and headings.
 const FOLLOW_UP: ReadOptions = { interactive: true }
-type TextOptions = Pick<BrowserAction, 'full' | 'selector' | 'maxChars'>
+type TextOptions = Pick<BrowserAction, 'full' | 'selector' | 'maxChars' | 'ref'>
 type Extraction = {
-  mode: 'readability' | 'readability_fallback' | 'raw'
+  mode: 'readability' | 'readability_fallback' | 'raw' | 'pdf'
   text: string
 }
 type Point = { x: number; y: number }
@@ -291,6 +294,11 @@ const dialogOpen = () =>
     'DIALOG_OPEN',
     'A browser dialog needs your attention. Take over, then continue.',
   )
+const notSelectable = () =>
+  new BrowserError(
+    'NOT_SELECTABLE',
+    'No unique enabled choice matched. Read the dropdown with its selector or open it and use the listbox ref and exact option label.',
+  )
 const framed = (id: number, settled: boolean, header: string) =>
   [
     `Tab ${id}`,
@@ -310,6 +318,7 @@ type Page = {
   // The main frame and the loader of its document.
   mainFrame?: string
   loaderId?: string
+  pdf?: { url: string; text?: string }
   // A navigation of the main frame to another document has begun and has
   // neither committed nor ended.
   pending: boolean
@@ -586,6 +595,7 @@ export class BrowserDriver {
         }
         page.mainFrame = frame.id
         page.loaderId = frame.loaderId
+        page.pdf = pdfOf(frame)
         page.pending = false
         // A document restored from the back/forward cache is already parsed.
         page.ready = type === 'BackForwardCacheRestore'
@@ -778,6 +788,7 @@ export class BrowserDriver {
       .frameTree
     page.mainFrame ??= frame.id
     page.loaderId ??= frame.loaderId
+    if (page.loaderId === frame.loaderId) page.pdf = pdfOf(frame)
     const tab = await chrome.tabs.get(tabId)
     // A tab names the address of its own document as pending while a frame
     // in it navigates at the browser's behest, as Chrome's PDF viewer does.
@@ -1220,6 +1231,14 @@ export class BrowserDriver {
   ): Promise<BrowserResult> {
     const generation = page.generation
     const tab = await this.tabInfo(id)
+    if (page.pdf && !options.selector)
+      return {
+        text: framed(
+          id,
+          settled,
+          `# ${tab.title || ''} | ${tab.url || ''} | PDF document; use text to read its pages`,
+        ),
+      }
     const { dialog, value: tree } = await this.withDialog(page, () =>
       this.accessibility(page),
     )
@@ -1255,6 +1274,8 @@ export class BrowserDriver {
       url: tab.url || '',
       interactive: options.interactive ?? false,
       depth: options.depth ?? NO_DEPTH_LIMIT,
+      scoped: !!options.selector,
+      start: startOf(options.ref),
       maxTokens: Math.min(
         options.maxTokens ?? MAX_SNAPSHOT_TOKENS,
         MAX_SNAPSHOT_TOKENS,
@@ -1482,15 +1503,24 @@ export class BrowserDriver {
         .replace(/ {2,}/g, ' ')
         .trim(),
     )
+    const start = startOf(options.ref)
+    const chunk = chars.slice(start, start + limit).join('')
+    // A character limit alone can exceed the harness's byte budget.
+    const { read } = new TextEncoder().encodeInto(
+      chunk,
+      new Uint8Array(MAX_TEXT_CHARS),
+    )
+    const kept = chunk.slice(0, read)
+    const next = start + Array.from(kept).length
     const truncated =
-      chars.length > limit ? ` (truncated to ${limit} chars)` : ''
+      next < chars.length ? ` (more text; ${continueWith('text', next)})` : ''
     return {
       text:
         framed(
           id,
           settled,
           `# ${tab.title || ''} | ${tab.url || ''} | ${extraction.mode}${truncated}`,
-        ) + chars.slice(0, limit).join(''),
+        ) + kept,
     }
   }
 
@@ -1537,6 +1567,34 @@ export class BrowserDriver {
   }
 
   private async documentText(page: Page, full: boolean): Promise<Extraction> {
+    const pdf = page.pdf
+    if (pdf) {
+      // The viewer's HTML is empty. Use the document Chrome already loaded,
+      // including when the original request was authenticated or a POST.
+      try {
+        pdf.text ??= await pdfText(
+          await this.send(
+            page.targets.get('')!.session,
+            'Page.getResourceContent',
+            {
+              frameId: page.mainFrame!,
+              url: pdf.url,
+            },
+          ),
+          this.signal,
+        )
+        return { mode: 'pdf', text: pdf.text }
+      } catch (cause) {
+        this.check()
+        if (cause instanceof BrowserError && cause.code !== 'COMMAND_FAILED')
+          throw cause
+        throw new BrowserError(
+          'PDF_UNAVAILABLE',
+          'The PDF is unavailable in Chrome’s cache or could not be decoded. Ask the user to attach a readable copy.',
+          { cause },
+        )
+      }
+    }
     const raw = await this.framesText(page, RAW_TEXT)
     if (full) return { mode: 'raw', text: raw }
     const readable = await this.framesText(
@@ -1988,6 +2046,43 @@ export class BrowserDriver {
     }
   }
 
+  private async optionPoint(
+    page: Page,
+    control: Reference & { objectId: string },
+    text: string,
+  ) {
+    const { session } = control.target
+    const { result } = await this.send(session, 'Runtime.callFunctionOn', {
+      objectId: control.objectId,
+      functionDeclaration: listOption.toString(),
+      arguments: [{ value: text }, { value: GEOMETRY_SETTLE_TIMEOUT_MS }],
+      awaitPromise: true,
+      objectGroup: ELEMENT_GROUP,
+    })
+    if (!result.objectId) throw notSelectable()
+    const inspected = await this.send(session, 'Runtime.callFunctionOn', {
+      objectId: result.objectId,
+      functionDeclaration: inspectElement.toString(),
+      returnByValue: true,
+    })
+    const state = inspected.result.value as
+      ReturnType<typeof inspectElement> | undefined
+    if (
+      !state?.connected ||
+      !state.visible ||
+      state.covered ||
+      state.disabled ||
+      state.sensitive ||
+      !state.inViewport ||
+      page.generation !== control.generation
+    )
+      throw notSelectable()
+    const { node } = await this.send(session, 'DOM.describeNode', {
+      objectId: result.objectId,
+    })
+    return this.point({ ...control, backendId: node.backendNodeId })
+  }
+
   private async mouse(root: Session, point: Point, click: boolean) {
     await this.send(root, 'Input.dispatchMouseEvent', {
       type: 'mouseMoved',
@@ -2310,20 +2405,29 @@ export class BrowserDriver {
               if (checked.result.value !== true) throw outcomeUnknown()
             })
           } else if (action.action === 'select') {
+            const text = action.text
+            if (text === undefined) throw notSelectable()
             await this.pointAt(root, page, target)
             const selected = await this.dispatched(() =>
               this.send(session, 'Runtime.callFunctionOn', {
                 objectId: target.objectId,
                 functionDeclaration: chooseOption.toString(),
-                arguments: [{ value: action.text || '' }],
+                arguments: [{ value: text }],
                 returnByValue: true,
               }),
             )
-            if (selected.result.value !== true)
-              throw new BrowserError(
-                'NOT_SELECTABLE',
-                'Choose an enabled option value from a select element.',
+            const choice = selected.result.value
+            if (choice !== true) {
+              if (typeof choice?.open !== 'boolean') throw notSelectable()
+              if (choice.open) {
+                const point = await this.beforeInput(() => this.point(target))
+                await this.dispatched(() => this.mouse(root, point, true))
+              }
+              const point = await this.aimed(root, page, true, () =>
+                this.optionPoint(page, target, text),
               )
+              await this.dispatched(() => this.mouse(root, point, true))
+            }
           } else if (action.action === 'press') {
             const pressed = action.key
             if (!pressed)

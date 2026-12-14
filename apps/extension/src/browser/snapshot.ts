@@ -1,4 +1,5 @@
 import type { Protocol } from 'devtools-protocol'
+import { continueWith, retryFrom } from './continuation'
 
 // What a page observation carries and how it is written, after PinchTab's
 // accessibility snapshot: https://github.com/pinchtab/pinchtab
@@ -88,6 +89,7 @@ export type SnapshotNode = {
   value: string
   depth: number
   focused: boolean
+  expanded?: boolean
   disabled: boolean
   checked?: string
   hidden: boolean
@@ -128,6 +130,7 @@ export function buildSnapshot(
   nodes: AXInput[],
   interactive: boolean,
   maxDepth: number,
+  scoped: boolean,
 ): SnapshotNode[] {
   const byId = new Map<string, AXInput>()
   const parents = new Map<string, string>()
@@ -189,6 +192,9 @@ export function buildSnapshot(
       value: n.sensitive ? (n.value ? MASKED_VALUE : '') : masked(n.value),
       depth,
       focused: property('focused') === 'true',
+      expanded: property('expanded')
+        ? property('expanded') === 'true'
+        : undefined,
       disabled: property('disabled') === 'true',
       checked: checked in CHECKED_MARKS ? checked : undefined,
       hidden: isHidden(n.id),
@@ -200,6 +206,18 @@ export function buildSnapshot(
     if (!n || visited.has(id)) return
     visited.add(id)
     if (maxDepth >= 0 && depth > maxDepth) return
+    // Chrome includes every option of a closed native picker, even though
+    // none is clickable. A read scoped to the picker shows the choices.
+    if (
+      !scoped &&
+      n.role === 'MenuListPopup' &&
+      byId
+        .get(parents.get(id) ?? '')
+        ?.properties.some(
+          (p) => p.name === 'expanded' && p.value.value === false,
+        )
+    )
+      return
     const live =
       announced ||
       n.properties.some(
@@ -262,7 +280,7 @@ export function filterSubtree(nodes: AXInput[], scope: string): AXInput[] {
 }
 
 const line = (n: SnapshotNode, marker = '') =>
-  `${n.ref}:${n.role}${n.name ? ` ${JSON.stringify(n.name)}` : ''}${n.value ? ` val=${JSON.stringify(n.value)}` : ''}${n.focused ? ' *' : ''}${n.checked ? CHECKED_MARKS[n.checked] : ''}${n.disabled ? ' -' : ''}${n.hidden ? ' [hidden]' : ''}${marker}\n`
+  `${n.ref}:${n.role}${n.name ? ` ${JSON.stringify(n.name)}` : ''}${n.value ? ` val=${JSON.stringify(n.value)}` : ''}${n.focused ? ' *' : ''}${n.checked ? CHECKED_MARKS[n.checked] : ''}${n.expanded === undefined ? '' : n.expanded ? ' [expanded]' : ' [collapsed]'}${n.disabled ? ' -' : ''}${n.hidden ? ' [hidden]' : ''}${marker}\n`
 
 const tier = (n: SnapshotNode) =>
   INTERACTIVE_ROLES.has(n.role) || n.role === 'heading'
@@ -273,24 +291,28 @@ const tier = (n: SnapshotNode) =>
 
 // Spends the budget on what can be acted on before what can be read, and
 // keeps the nodes in the order the page has them.
-function truncateToTokens(nodes: SnapshotNode[], maxTokens: number) {
-  const costs = nodes.map((n) => byteLength(line(n)))
-  if (estimateTokens(costs.reduce((sum, cost) => sum + cost, 0)) <= maxTokens)
-    return { nodes, truncated: false }
-  const keep = nodes.map(() => false)
+function truncateToTokens(
+  nodes: SnapshotNode[],
+  maxTokens: number,
+  start: number,
+) {
+  const ordered = nodes.toSorted((a, b) => tier(a) - tier(b))
+  const keep = new Set<SnapshotNode>()
   let used = 0
-  for (let current = TIER_ACTIONABLE; current <= TIER_REMAINDER; current++)
-    nodes.forEach((n, index) => {
-      if (
-        keep[index] ||
-        tier(n) !== current ||
-        estimateTokens(used + costs[index]) > maxTokens
-      )
-        return
-      keep[index] = true
-      used += costs[index]
-    })
-  return { nodes: nodes.filter((_, index) => keep[index]), truncated: true }
+  let oversized: number | undefined
+  let next = start
+  for (; next < ordered.length; next++) {
+    const node = ordered[next]
+    const cost = byteLength(line(node))
+    if (estimateTokens(cost) > maxTokens) {
+      oversized ??= next
+      continue
+    }
+    if (estimateTokens(used + cost) > maxTokens) break
+    keep.add(node)
+    used += cost
+  }
+  return { nodes: nodes.filter((n) => keep.has(n)), next, oversized }
 }
 
 // Gives each DOM node one reference for as long as the book is kept: the next
@@ -324,6 +346,7 @@ function diffSnapshot(previous: SnapshotNode[], current: SnapshotNode[]) {
       old.name !== n.name ||
       old.value !== n.value ||
       old.focused !== n.focused ||
+      old.expanded !== n.expanded ||
       old.disabled !== n.disabled ||
       old.checked !== n.checked ||
       old.hidden !== n.hidden
@@ -362,8 +385,10 @@ const header = (
   interactive: boolean,
 ) =>
   `# ${title} | ${url} | ${count} nodes${interactive ? `, interactive only; ${TEXT_HINT}` : ''}`
-const truncation = (maxTokens: number) =>
-  ` (truncated to ~${maxTokens} tokens, controls and headings before text; ${TEXT_HINT})`
+const truncation = (next: number) =>
+  ` (more nodes; ${continueWith('read', next)})`
+const omissions = (first: number) =>
+  ` (oversized nodes omitted; ${retryFrom(first)})`
 
 // The observation of a page, and what it leaves for the next one: the nodes a
 // diff is taken against, and the book of references. frame writes everything
@@ -375,12 +400,21 @@ export function observe(input: {
   interactive: boolean
   depth: number
   maxTokens: number
+  start: number
+  scoped: boolean
   diff: boolean
   previous?: SnapshotNode[]
   book?: RefBook
   frame: (header: string) => string
 }) {
-  const flat = buildSnapshot(input.nodes, input.interactive, input.depth)
+  const flat = buildSnapshot(
+    input.nodes,
+    input.interactive,
+    input.depth,
+    input.scoped,
+  )
+  const book = input.book ?? new RefBook()
+  book.rebind(flat)
   // A removed node is gone from the page, not left out to fit the budget.
   const found =
     input.diff && input.previous
@@ -391,16 +425,17 @@ export function observe(input: {
       input.frame(
         header(input.title, input.url, flat.length, input.interactive) +
           counts(found) +
-          truncation(input.maxTokens),
+          truncation(flat.length),
       ) + removedLine(found),
     ) / BYTES_PER_TOKEN,
   )
-  const { nodes, truncated } = truncateToTokens(
-    flat,
-    Math.max(input.maxTokens - reserve - 1, 0),
-  )
-  const book = input.book ?? new RefBook()
-  book.rebind(nodes)
+  const budget = input.maxTokens - reserve - 1
+  let slice = truncateToTokens(flat, Math.max(budget, 0), input.start)
+  if (slice.oversized !== undefined) {
+    const hint = Math.ceil(byteLength(omissions(flat.length)) / BYTES_PER_TOKEN)
+    slice = truncateToTokens(flat, Math.max(budget - hint, 0), input.start)
+  }
+  const { nodes, next, oversized } = slice
   const kept = new Set(nodes)
   const changes = found && {
     added: found.added.filter((n) => kept.has(n)),
@@ -412,7 +447,8 @@ export function observe(input: {
       input.frame(
         header(input.title, input.url, nodes.length, input.interactive) +
           counts(changes) +
-          (truncated ? truncation(input.maxTokens) : ''),
+          (next < flat.length ? truncation(next) : '') +
+          (oversized !== undefined ? omissions(oversized) : ''),
       ) + formatCompact(nodes, changes),
     nodes,
     book,
