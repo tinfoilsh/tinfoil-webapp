@@ -340,11 +340,12 @@ export default function SignInPage({
   // requires SSO, which Clerk reports on a sign-up for it.
   const startEnterpriseSsoSignUp = async () => {
     const { error } = await signUp.create({ emailAddress })
-    if (error || !signUp.missingFields.includes(ENTERPRISE_SSO_STRATEGY)) {
-      return false
+    if (error) return { started: false, error }
+    if (!signUp.missingFields.includes(ENTERPRISE_SSO_STRATEGY)) {
+      return { started: false, error: null }
     }
     await redirectSignUpToIdentityProvider()
-    return true
+    return { started: true, error: null }
   }
 
   const handleSsoSubmit = async (event: React.FormEvent) => {
@@ -354,17 +355,19 @@ export default function SignInPage({
       'Could not start SSO sign-in',
       'handleSsoSubmit',
       async () => {
-        const { started, error } = await startEnterpriseSso()
-        if (started) return
+        let { started, error } = await startEnterpriseSso()
         if (
           error &&
-          !hasClerkErrorCode(error, IDENTIFIER_NOT_FOUND_ERROR_CODE)
+          hasClerkErrorCode(error, IDENTIFIER_NOT_FOUND_ERROR_CODE)
         ) {
-          setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
-          return
+          ;({ started, error } = await startEnterpriseSsoSignUp())
         }
-        if (error && (await startEnterpriseSsoSignUp())) return
-        setErrorMessage(SSO_UNAVAILABLE_MESSAGE)
+        if (started) return
+        setErrorMessage(
+          error
+            ? getClerkErrorMessage(error, AUTH_ERROR_MESSAGE)
+            : SSO_UNAVAILABLE_MESSAGE,
+        )
       },
     )
   }

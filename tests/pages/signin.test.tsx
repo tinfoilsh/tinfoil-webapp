@@ -1133,11 +1133,30 @@ describe('SignInPage', () => {
       },
       message: 'Too many requests.',
     },
+    {
+      name: 'an unknown email whose sign-up Clerk refused',
+      factors: [],
+      error: {
+        errors: [
+          {
+            code: 'form_identifier_not_found',
+            longMessage: 'Could not find your account.',
+          },
+        ],
+      },
+      signUpError: {
+        errors: [
+          { code: 'too_many_requests', longMessage: 'Too many requests.' },
+        ],
+      },
+      message: 'Too many requests.',
+    },
   ])(
     'does not leave for an identity provider for $name',
-    async ({ factors, error, message }) => {
+    async ({ factors, error, signUpError, message }) => {
       auth.signIn.supportedFirstFactors = factors
       auth.signIn.create.mockResolvedValue({ error })
+      auth.signUp.create.mockResolvedValue({ error: signUpError ?? null })
 
       renderAndSubmitWorkEmail()
 
