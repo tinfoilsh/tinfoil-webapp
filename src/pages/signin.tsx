@@ -699,7 +699,16 @@ export default function SignInPage({
       return
     }
 
-    if (signIn.status === 'needs_first_factor') {
+    // A transferable verification carries an error that only says which
+    // flow continues the attempt, so it is not a failure.
+    const isTransferable = (verification: { status: string | null }) =>
+      verification.status === TRANSFERABLE_VERIFICATION_STATUS
+
+    // A sign-in handed over to a sign-up is continued there instead.
+    if (
+      signIn.status === 'needs_first_factor' &&
+      !isTransferable(signIn.firstFactorVerification)
+    ) {
       resumeAttemptedRef.current = true
       const hasEmailCode = signIn.supportedFirstFactors.some(
         (factor) => factor.strategy === 'email_code',
@@ -743,15 +752,11 @@ export default function SignInPage({
       return
     }
 
-    // A transferable verification carries an error that only says which
-    // flow continues the attempt, so it is not a failure.
     const failedVerification = [
       signIn.firstFactorVerification,
       signUp.verifications.externalAccount,
     ].find(
-      (verification) =>
-        verification.error &&
-        verification.status !== TRANSFERABLE_VERIFICATION_STATUS,
+      (verification) => verification.error && !isTransferable(verification),
     )
     if (failedVerification?.error) {
       resumeAttemptedRef.current = true

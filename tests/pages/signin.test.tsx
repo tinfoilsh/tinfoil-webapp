@@ -1354,21 +1354,27 @@ describe('SignInPage', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('finishes a sign-up handed over from a sign-in that found no account', async () => {
-    auth.router.query = { resume: '1' }
-    auth.signIn.firstFactorVerification.status = 'transferable'
-    auth.signIn.firstFactorVerification.error = {
-      code: 'external_account_not_found',
-      longMessage: 'The External Account was not found.',
-    }
-    auth.signUp.id = 'social-sign-up'
-    auth.signUp.missingFields = ['legal_accepted']
+  it.each(['needs_identifier', 'needs_first_factor'])(
+    'finishes a sign-up handed over from a %s sign-in that found no account',
+    async (status) => {
+      auth.router.query = { resume: '1' }
+      auth.signIn.status = status
+      auth.signIn.supportedFirstFactors = [{ strategy: 'enterprise_sso' }]
+      auth.signIn.firstFactorVerification.status = 'transferable'
+      auth.signIn.firstFactorVerification.error = {
+        code: 'external_account_not_found',
+        longMessage: 'The External Account was not found.',
+      }
+      auth.signUp.id = 'social-sign-up'
+      auth.signUp.missingFields = ['legal_accepted']
 
-    render(<SignInPage />)
+      render(<SignInPage />)
 
-    await screen.findByRole('heading', { name: 'Complete your account' })
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-  })
+      await screen.findByRole('heading', { name: 'Complete your account' })
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(auth.signIn.sso).not.toHaveBeenCalled()
+    },
+  )
 
   it('sends a returned sign-up to the identity provider when the organization requires SSO', async () => {
     auth.router.query = { resume: '1' }
