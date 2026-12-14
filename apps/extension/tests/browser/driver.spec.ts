@@ -2131,6 +2131,31 @@ test('closed country pickers leave room for later fields and scoped reads page t
   expect(second.text).not.toContain('ABC123')
 })
 
+test('the retry ref recovers the first oversized field before the next page', async () => {
+  const { page, tabId } = await startFixture()
+  const value = 'x'.repeat(1000)
+  await page.setContent(`
+    <button>Start</button><label>Notes<input value="${value}"></label>
+    ${'<button>Next field</button>'.repeat(50)}`)
+  const read = await execute({
+    action: 'read',
+    tabId,
+    interactive: true,
+    maxTokens: 150,
+  })
+  const retry = read.text.match(/retry read with ref="([^"]+)"/)?.[1]
+  expect(retry).toBeTruthy()
+  expect(read.text).not.toContain(value)
+  const recovered = await execute({
+    action: 'read',
+    tabId,
+    interactive: true,
+    ref: retry,
+  })
+  expect(recovered.text).toContain(`textbox "Notes" val="${value}"`)
+  expect(recovered.text).not.toContain('button "Start"')
+})
+
 test('a text continuation reads the remaining characters without splitting Unicode', async () => {
   const { page, tabId } = await startFixture()
   await page.setContent('<p>abc𐐀def</p>')

@@ -1,5 +1,5 @@
 import type { Protocol } from 'devtools-protocol'
-import { continueWith } from './continuation'
+import { continueWith, retryFrom } from './continuation'
 
 // What a page observation carries and how it is written, after PinchTab's
 // accessibility snapshot: https://github.com/pinchtab/pinchtab
@@ -299,13 +299,13 @@ function truncateToTokens(
   const ordered = nodes.toSorted((a, b) => tier(a) - tier(b))
   const keep = new Set<SnapshotNode>()
   let used = 0
-  let oversized = false
+  let oversized: number | undefined
   let next = start
   for (; next < ordered.length; next++) {
     const node = ordered[next]
     const cost = byteLength(line(node))
     if (estimateTokens(cost) > maxTokens) {
-      oversized = true
+      oversized ??= next
       continue
     }
     if (estimateTokens(used + cost) > maxTokens) break
@@ -444,8 +444,8 @@ export function observe(input: {
         header(input.title, input.url, nodes.length, input.interactive) +
           counts(changes) +
           (next < flat.length ? truncation(next) : '') +
-          (oversized
-            ? ' (oversized nodes omitted; use text or a larger maxTokens)'
+          (oversized !== undefined
+            ? ` (oversized nodes omitted; ${retryFrom(oversized)})`
             : ''),
       ) + formatCompact(nodes, changes),
     nodes,

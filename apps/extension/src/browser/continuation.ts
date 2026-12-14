@@ -15,3 +15,8 @@ export function startOf(ref?: string) {
 export function continueWith(action: 'read' | 'text', start: number) {
   return `repeat ${action} with the same options and ref="${MORE}${start}"`
 }
+
+export function retryFrom(start: number) {
+  const position = start ? `with ref="${MORE}${start}"` : 'without ref'
+  return `retry read ${position} and a larger maxTokens, or use text`
+}
