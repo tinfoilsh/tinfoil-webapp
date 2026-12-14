@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { SearchEngine } from '../../src/browser/search'
+import { BYTES_PER_TOKEN } from '../../src/browser/snapshot'
 import type * as Driver from './driver-entry'
 import { clickToolbar } from './toolbar'
 
@@ -2133,6 +2134,7 @@ test('closed country pickers leave room for later fields and scoped reads page t
 
 test('the retry ref recovers the first oversized field before the next page', async () => {
   const { page, tabId } = await startFixture()
+  const maxTokens = 150
   const value = 'x'.repeat(1000)
   await page.setContent(`
     <button>Start</button><label>Notes<input value="${value}"></label>
@@ -2141,10 +2143,14 @@ test('the retry ref recovers the first oversized field before the next page', as
     action: 'read',
     tabId,
     interactive: true,
-    maxTokens: 150,
+    maxTokens,
   })
   const retry = read.text.match(/retry read with ref="([^"]+)"/)?.[1]
   expect(retry).toBeTruthy()
+  expect(read.text).toContain('more nodes')
+  expect(Buffer.byteLength(read.text)).toBeLessThanOrEqual(
+    maxTokens * BYTES_PER_TOKEN,
+  )
   expect(read.text).not.toContain(value)
   const recovered = await execute({
     action: 'read',

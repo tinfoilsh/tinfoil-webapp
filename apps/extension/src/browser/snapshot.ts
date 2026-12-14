@@ -387,6 +387,8 @@ const header = (
   `# ${title} | ${url} | ${count} nodes${interactive ? `, interactive only; ${TEXT_HINT}` : ''}`
 const truncation = (next: number) =>
   ` (more nodes; ${continueWith('read', next)})`
+const omissions = (first: number) =>
+  ` (oversized nodes omitted; ${retryFrom(first)})`
 
 // The observation of a page, and what it leaves for the next one: the nodes a
 // diff is taken against, and the book of references. frame writes everything
@@ -427,11 +429,13 @@ export function observe(input: {
       ) + removedLine(found),
     ) / BYTES_PER_TOKEN,
   )
-  const { nodes, next, oversized } = truncateToTokens(
-    flat,
-    Math.max(input.maxTokens - reserve - 1, 0),
-    input.start,
-  )
+  const budget = input.maxTokens - reserve - 1
+  let slice = truncateToTokens(flat, Math.max(budget, 0), input.start)
+  if (slice.oversized !== undefined) {
+    const hint = Math.ceil(byteLength(omissions(flat.length)) / BYTES_PER_TOKEN)
+    slice = truncateToTokens(flat, Math.max(budget - hint, 0), input.start)
+  }
+  const { nodes, next, oversized } = slice
   const kept = new Set(nodes)
   const changes = found && {
     added: found.added.filter((n) => kept.has(n)),
@@ -444,9 +448,7 @@ export function observe(input: {
         header(input.title, input.url, nodes.length, input.interactive) +
           counts(changes) +
           (next < flat.length ? truncation(next) : '') +
-          (oversized !== undefined
-            ? ` (oversized nodes omitted; ${retryFrom(oversized)})`
-            : ''),
+          (oversized !== undefined ? omissions(oversized) : ''),
       ) + formatCompact(nodes, changes),
     nodes,
     book,
