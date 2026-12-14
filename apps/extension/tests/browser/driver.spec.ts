@@ -109,6 +109,8 @@ document.querySelector('#reply').onclick = () => {
 }
 </script>`
 let server: Server
+let guidance: Buffer
+let guidanceLoads = 0
 let origin: string
 let context: BrowserContext
 let worker: Worker
@@ -136,6 +138,12 @@ function holdNextPage(started: boolean) {
 
 test.beforeAll(async () => {
   server = createServer((request, response) => {
+    if (request.url === '/guidance') {
+      guidanceLoads++
+      response.setHeader('Content-Type', 'application/pdf')
+      response.end(guidance)
+      return
+    }
     if (request.url === '/doc.pdf') {
       response.setHeader('Content-Type', 'application/pdf')
       response.end(PDF)
@@ -828,6 +836,28 @@ test('a task goes on in a tab Chrome lets go of while it stays open, and stops o
 
   await page.close()
   await expect.poll(interruption).toBe('CONTROL_LOST')
+})
+
+test('text reads a PDF from the tab across pages and forgets it after navigation', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent(
+    '<h1>Guidance notes</h1><p style="break-before:page">Complete Part B</p>',
+  )
+  guidance = await page.pdf()
+  const url = `${origin}/guidance`
+  guidanceLoads = 0
+  await page.goto(url)
+  const read = await execute({ action: 'read', tabId })
+  expect(read.text).toContain('PDF document')
+  const result = await execute({ action: 'text', tabId })
+  expect(result.text).toContain(
+    '[Page 1 of 2]\nGuidance notes\n[Page 2 of 2]\nComplete Part B',
+  )
+  expect(guidanceLoads).toBe(1)
+  await execute({ action: 'navigate', tabId, url: `${origin}/next` })
+  const next = await execute({ action: 'text', tabId, full: true })
+  expect(next.text).toContain('Next page')
+  expect(next.text).not.toContain('Guidance notes')
 })
 
 test('a task is told in Chrome’s words why a tab is refused it, and goes on in the tab once it is not', async () => {

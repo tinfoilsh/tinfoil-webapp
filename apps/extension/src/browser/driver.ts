@@ -21,6 +21,7 @@ import {
   topmostModal,
 } from './element'
 import { BrowserError, FRAME_UNAVAILABLE, outcomeUnknown } from './errors'
+import { pdfOf, pdfText } from './pdf'
 import { actionSchema, controllableTabURL, webURL } from './schema'
 import { DEFAULT_SEARCH_ENGINE, openURL } from './search'
 import {
@@ -267,7 +268,7 @@ type ReadOptions = Pick<
 const FOLLOW_UP: ReadOptions = { interactive: true }
 type TextOptions = Pick<BrowserAction, 'full' | 'selector' | 'maxChars' | 'ref'>
 type Extraction = {
-  mode: 'readability' | 'readability_fallback' | 'raw'
+  mode: 'readability' | 'readability_fallback' | 'raw' | 'pdf'
   text: string
 }
 type Point = { x: number; y: number }
@@ -311,6 +312,7 @@ type Page = {
   // The main frame and the loader of its document.
   mainFrame?: string
   loaderId?: string
+  pdf?: { url: string; text?: string }
   // A navigation of the main frame to another document has begun and has
   // neither committed nor ended.
   pending: boolean
@@ -587,6 +589,7 @@ export class BrowserDriver {
         }
         page.mainFrame = frame.id
         page.loaderId = frame.loaderId
+        page.pdf = pdfOf(frame)
         page.pending = false
         // A document restored from the back/forward cache is already parsed.
         page.ready = type === 'BackForwardCacheRestore'
@@ -779,6 +782,7 @@ export class BrowserDriver {
       .frameTree
     page.mainFrame ??= frame.id
     page.loaderId ??= frame.loaderId
+    if (page.loaderId === frame.loaderId) page.pdf = pdfOf(frame)
     const tab = await chrome.tabs.get(tabId)
     // A tab names the address of its own document as pending while a frame
     // in it navigates at the browser's behest, as Chrome's PDF viewer does.
@@ -1221,6 +1225,14 @@ export class BrowserDriver {
   ): Promise<BrowserResult> {
     const generation = page.generation
     const tab = await this.tabInfo(id)
+    if (page.pdf && !options.selector)
+      return {
+        text: framed(
+          id,
+          settled,
+          `# ${tab.title || ''} | ${tab.url || ''} | PDF document; use text to read its pages`,
+        ),
+      }
     const { dialog, value: tree } = await this.withDialog(page, () =>
       this.accessibility(page),
     )
@@ -1549,6 +1561,34 @@ export class BrowserDriver {
   }
 
   private async documentText(page: Page, full: boolean): Promise<Extraction> {
+    const pdf = page.pdf
+    if (pdf) {
+      // The viewer's HTML is empty. Use the document Chrome already loaded,
+      // including when the original request was authenticated or a POST.
+      try {
+        pdf.text ??= await pdfText(
+          await this.send(
+            page.targets.get('')!.session,
+            'Page.getResourceContent',
+            {
+              frameId: page.mainFrame!,
+              url: pdf.url,
+            },
+          ),
+          this.signal,
+        )
+        return { mode: 'pdf', text: pdf.text }
+      } catch (cause) {
+        this.check()
+        if (cause instanceof BrowserError && cause.code !== 'COMMAND_FAILED')
+          throw cause
+        throw new BrowserError(
+          'PDF_UNAVAILABLE',
+          'The PDF is unavailable in Chrome’s cache or could not be decoded. Ask the user to attach a readable copy.',
+          { cause },
+        )
+      }
+    }
     const raw = await this.framesText(page, RAW_TEXT)
     if (full) return { mode: 'raw', text: raw }
     const readable = await this.framesText(
