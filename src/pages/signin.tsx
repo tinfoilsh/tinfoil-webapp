@@ -7,6 +7,7 @@ import { getClerkErrorMessage, hasClerkErrorCode } from '@/utils/clerk-errors'
 import { logError } from '@/utils/error-handling'
 import { sanitizeRelativeRedirect } from '@/utils/redirect-url'
 import { useAuth, useClerk, useSignIn, useSignUp } from '@clerk/react'
+import { isClerkAPIResponseError } from '@clerk/react/errors'
 import Link from 'next/link'
 import { useRouter } from 'next/router'
 import { useEffect, useRef, useState } from 'react'
@@ -28,6 +29,7 @@ const LEGAL_CONSENT_REQUIRED_MESSAGE =
 const UNSUPPORTED_REQUIREMENTS_MESSAGE =
   'Your account needs additional setup. Please contact support.'
 const ENTERPRISE_SSO_STRATEGY = 'enterprise_sso'
+const EMAIL_CODE_STRATEGY = 'email_code'
 const IDENTIFIER_NOT_FOUND_ERROR_CODE = 'form_identifier_not_found'
 const TRANSFERABLE_VERIFICATION_STATUS = 'transferable'
 const SSO_UNAVAILABLE_MESSAGE =
@@ -35,9 +37,15 @@ const SSO_UNAVAILABLE_MESSAGE =
 
 type AuthMode = 'signin' | 'signup'
 type AuthStep =
-  'email' | 'sso' | 'code' | 'details' | 'reset-email' | 'reset-password'
+  | 'email'
+  | 'sso'
+  | 'sso-bypass'
+  | 'code'
+  | 'details'
+  | 'reset-email'
+  | 'reset-password'
 type VerificationKind =
-  'primary' | 'signup' | 'mfa' | 'totp' | 'backup' | 'reset'
+  'primary' | 'bypass' | 'signup' | 'mfa' | 'totp' | 'backup' | 'reset'
 type PendingAction =
   | 'google'
   | 'apple'
@@ -121,6 +129,9 @@ export default function SignInPage({
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [emailMfaAvailable, setEmailMfaAvailable] = useState(false)
   const [backupCodeAvailable, setBackupCodeAvailable] = useState(false)
+  const [ssoBypassEmailAddressId, setSsoBypassEmailAddressId] = useState<
+    string | null
+  >(null)
 
   useEffect(() => {
     const root = document.documentElement
@@ -314,13 +325,56 @@ export default function SignInPage({
     }
   }
 
+  // An organization can let chosen members sign in with an email code when
+  // its identity provider is unavailable. Clerk reports that factor apart
+  // from the ones the sign-in supports, which only offer SSO.
+  const findSsoBypassEmailAddressId = () => {
+    for (const factor of signIn.ssoBypassFirstFactors) {
+      if (factor.strategy === EMAIL_CODE_STRATEGY) return factor.emailAddressId
+    }
+    return null
+  }
+
+  // Sends the current sign-in to its organization's identity provider, or
+  // offers an account allowed to bypass SSO the choice first.
+  const continueWithEnterpriseSso = async () => {
+    const bypassEmailAddressId = findSsoBypassEmailAddressId()
+    if (!bypassEmailAddressId) {
+      await redirectToIdentityProvider()
+      return
+    }
+    setSsoBypassEmailAddressId(bypassEmailAddressId)
+    setStep('sso-bypass')
+  }
+
+  // SignInFuture's emailCode.sendCode() only accepts an email address ID
+  // among the factors the sign-in supports, which leave out the bypass
+  // factor, so the code is requested through the sign-in resource itself,
+  // as Clerk's own sign-in component does.
+  const sendSsoBypassCode = async () => {
+    const resource = clerk.client?.signIn
+    if (!resource || !ssoBypassEmailAddressId) {
+      throw new Error('There is no sign-in that can bypass SSO')
+    }
+    try {
+      await resource.prepareFirstFactor({
+        strategy: EMAIL_CODE_STRATEGY,
+        emailAddressId: ssoBypassEmailAddressId,
+      })
+      return { error: null }
+    } catch (error) {
+      if (isClerkAPIResponseError(error)) return { error }
+      throw error
+    }
+  }
+
   // Starts a new sign-in for the email first: signIn.sso() would otherwise
   // reuse an earlier attempt made with a different email.
   const startEnterpriseSso = async () => {
     const { error } = await signIn.create({ identifier: emailAddress })
     if (error) return { started: false, error }
     if (!requiresEnterpriseSso()) return { started: false, error: null }
-    await redirectToIdentityProvider()
+    await continueWithEnterpriseSso()
     return { started: true, error: null }
   }
 
@@ -368,6 +422,33 @@ export default function SignInPage({
             ? getClerkErrorMessage(error, AUTH_ERROR_MESSAGE)
             : SSO_UNAVAILABLE_MESSAGE,
         )
+      },
+    )
+  }
+
+  const handleContinueWithSso = async () => {
+    await runAuthAction(
+      'sso',
+      'Could not start SSO sign-in',
+      'handleContinueWithSso',
+      redirectToIdentityProvider,
+    )
+  }
+
+  const handleSsoBypass = async () => {
+    await runAuthAction(
+      'resend',
+      'Could not send sign-in code',
+      'handleSsoBypass',
+      async () => {
+        const { error } = await sendSsoBypassCode()
+        if (error) {
+          setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
+          return
+        }
+        setCode('')
+        setVerificationKind('bypass')
+        setStep('code')
       },
     )
   }
@@ -470,6 +551,7 @@ export default function SignInPage({
       case 'reset':
         return signIn.resetPasswordEmailCode.verifyCode({ code })
       case 'primary':
+      case 'bypass':
         return signIn.emailCode.verifyCode({ code })
       case 'mfa':
         return signIn.mfa.verifyEmailCode({ code })
@@ -488,6 +570,8 @@ export default function SignInPage({
         return signIn.resetPasswordEmailCode.sendCode()
       case 'primary':
         return signIn.emailCode.sendCode()
+      case 'bypass':
+        return sendSsoBypassCode()
       case 'mfa':
         return signIn.mfa.sendEmailCode()
       case 'backup':
@@ -732,11 +816,14 @@ export default function SignInPage({
             getClerkErrorMessage(verificationError, AUTH_ERROR_MESSAGE),
           )
         } else if (requiresEnterpriseSso()) {
+          if (signIn.identifier) {
+            setEmailAddress(signIn.identifier)
+          }
           void runAuthAction(
             'sso',
             'Could not continue SSO sign-in',
             'resumeEnterpriseSso',
-            redirectToIdentityProvider,
+            continueWithEnterpriseSso,
           )
         } else {
           setErrorMessage(UNSUPPORTED_REQUIREMENTS_MESSAGE)
@@ -811,6 +898,7 @@ export default function SignInPage({
     setVerificationKind('primary')
     setEmailMfaAvailable(false)
     setBackupCodeAvailable(false)
+    setSsoBypassEmailAddressId(null)
     setStep('email')
   }
 
@@ -849,7 +937,7 @@ export default function SignInPage({
               ? mode === 'signup'
                 ? 'Create your account'
                 : 'Welcome back'
-              : step === 'sso'
+              : step === 'sso' || step === 'sso-bypass'
                 ? 'Continue with SSO'
                 : step === 'details'
                   ? 'Complete your account'
@@ -872,19 +960,21 @@ export default function SignInPage({
                 : 'Sign in with Google, Apple, or email'
               : step === 'sso'
                 ? 'Enter your work email to continue'
-                : step === 'details'
-                  ? 'Complete the required information below'
-                  : step === 'reset-email'
-                    ? 'Enter the email address for your account'
-                    : step === 'reset-password'
-                      ? 'Use a strong password you do not use elsewhere'
-                      : verificationKind === 'backup'
-                        ? 'Enter one of your saved recovery codes'
-                        : verificationKind === 'totp'
-                          ? 'Enter the code from your authenticator app'
-                          : verificationKind === 'signup'
-                            ? `Enter the verification code for ${emailAddress}`
-                            : `We sent a verification code to ${emailAddress}`}
+                : step === 'sso-bypass'
+                  ? 'Your organization requires single sign-on'
+                  : step === 'details'
+                    ? 'Complete the required information below'
+                    : step === 'reset-email'
+                      ? 'Enter the email address for your account'
+                      : step === 'reset-password'
+                        ? 'Use a strong password you do not use elsewhere'
+                        : verificationKind === 'backup'
+                          ? 'Enter one of your saved recovery codes'
+                          : verificationKind === 'totp'
+                            ? 'Enter the code from your authenticator app'
+                            : verificationKind === 'signup'
+                              ? `Enter the verification code for ${emailAddress}`
+                              : `We sent a verification code to ${emailAddress}`}
           </p>
         </div>
 
@@ -1142,8 +1232,54 @@ export default function SignInPage({
           </form>
         )}
 
+        {step === 'sso-bypass' && (
+          <div className="space-y-5">
+            <Button
+              type="button"
+              variant="solid"
+              size="landing"
+              chevron
+              disabled={isPending}
+              onClick={handleContinueWithSso}
+              className="w-full"
+            >
+              {pendingAction === 'sso' && (
+                <PiSpinner
+                  className="h-4 w-4 animate-spin"
+                  aria-hidden="true"
+                />
+              )}
+              Continue
+            </Button>
+            <div className="flex flex-wrap justify-center gap-4 text-sm">
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={handleSsoBypass}
+                className="text-content-secondary transition-colors hover:text-content-primary disabled:opacity-60"
+              >
+                {pendingAction === 'resend' ? 'Sending...' : "Can't use SSO?"}
+              </button>
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={startOver}
+                className="text-content-secondary transition-colors hover:text-content-primary disabled:opacity-60"
+              >
+                Use another method
+              </button>
+            </div>
+          </div>
+        )}
+
         {step === 'code' && (
           <form onSubmit={handleCodeSubmit} className="space-y-5">
+            {verificationKind === 'bypass' && (
+              <p className="rounded-lg border border-highlight/30 bg-primary/10 p-4 text-sm text-content-secondary">
+                Your organization requires single sign-on. Continuing without it
+                is recorded.
+              </p>
+            )}
             <div>
               <label
                 htmlFor="code"
