@@ -688,6 +688,70 @@ test('a picker fill checks the normalized value after the page renders', async (
   await expect(range).toHaveValue('12')
 })
 
+test('select opens the linked list, follows a rerender, and clicks only its requested option', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent(`
+    <button role="combobox" aria-label="Place of issue" aria-expanded="false" aria-controls="countries">Choose</button>
+    <div role="listbox"><div role="option" onclick="document.title='Wrong list'">Australia</div></div>
+    <div id="countries" role="listbox" hidden style="height:64px;overflow:auto"></div>
+    <output></output>
+    <script>
+      const button = document.querySelector('button')
+      const list = document.querySelector('#countries')
+      button.onclick = () => {
+        button.setAttribute('aria-expanded', 'true')
+        list.hidden = false
+        requestAnimationFrame(() => {
+          list.innerHTML = '<div style="height:500px"></div><div role="option">Australia</div>'
+        })
+      }
+      list.onscroll = () => {
+        list.onscroll = null
+        const option = list.lastElementChild
+        const fresh = option.cloneNode(true)
+        fresh.onclick = event => {
+          if (!event.isTrusted) return
+          document.querySelector('output').textContent = fresh.textContent
+          list.hidden = true
+          button.setAttribute('aria-expanded', 'false')
+          button.textContent = fresh.textContent
+        }
+        option.replaceWith(fresh)
+      }
+    </script>`)
+  const read = await execute({ action: 'read', tabId })
+  const result = await execute({
+    action: 'select',
+    tabId,
+    ref: ref(read.text, 'Place of issue'),
+    text: 'Australia',
+  })
+  await expect(page.locator('output')).toHaveText('Australia')
+  expect(result.text).toContain('combobox "Place of issue" val="Australia"')
+  expect(await page.title()).not.toBe('Wrong list')
+})
+
+test('select refuses ambiguous and disabled choices in an open list', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent(`
+    <div role="listbox" aria-label="City" onclick="this.dataset.clicked='yes'">
+      <div role="option">Springfield</div><div role="option">Springfield</div>
+      <div role="option" aria-disabled="true">Salem</div>
+    </div>`)
+  const read = await execute({ action: 'read', tabId })
+  for (const text of ['Springfield', 'Salem']) {
+    expect(
+      await worker.evaluate((a) => browserTest.attempt(a), {
+        action: 'select',
+        tabId,
+        ref: ref(read.text, 'City'),
+        text,
+      } satisfies BrowserAction),
+    ).toEqual({ ok: false, code: 'NOT_SELECTABLE' })
+  }
+  await expect(page.getByRole('listbox')).not.toHaveAttribute('data-clicked')
+})
+
 test('shadow DOM and cross-origin frames expose usable references', async () => {
   const { page, tabId } = await startFixture('/?frames')
   let observation = await execute({ action: 'read', tabId })

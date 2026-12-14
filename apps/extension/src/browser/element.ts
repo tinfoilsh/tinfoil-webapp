@@ -109,17 +109,89 @@ export async function holdsText(this: Element, text: string) {
   )
 }
 
-export function chooseOption(this: Element, value: string): boolean {
-  if (!(this instanceof HTMLSelectElement)) return false
-  const options = Array.from(this.options).filter((option) => !option.disabled)
-  const exact = options.find((option) => option.value === value)
-  const labels = options.filter((option) => option.label === value)
-  const selected = exact || (labels.length === 1 ? labels[0] : undefined)
-  if (!selected) return false
-  this.value = selected.value
+export function chooseOption(this: Element, value: string) {
+  if (!(this instanceof HTMLSelectElement)) {
+    if (this.matches('[role="listbox"]')) return { open: false }
+    if (this.matches('[role="combobox"], [aria-haspopup="listbox"]'))
+      return { open: this.ariaExpanded !== 'true' }
+    return false
+  }
+  const options = Array.from(this.options).filter(
+    (option) => !option.matches(':disabled, [aria-disabled="true"]'),
+  )
+  const exact = options.filter((option) => option.value === value)
+  const normalized = (text: string) => text.trim().replace(/\s+/g, ' ')
+  const matches = exact.length
+    ? exact
+    : options.filter((option) => normalized(option.label) === normalized(value))
+  if (matches.length !== 1) return false
+  const selected = matches[0]
+  this.selectedIndex = selected.index
   this.dispatchEvent(new Event('input', { bubbles: true }))
   this.dispatchEvent(new Event('change', { bubbles: true }))
-  return true
+  return selected.selected
+}
+
+// A popup can live outside the combobox and replace its items as it opens or
+// scrolls. Only look inside the control and the lists it explicitly owns.
+export async function listOption(
+  this: Element,
+  value: string,
+  timeoutMs: number,
+) {
+  const root = this.getRootNode()
+  if (!(root instanceof Document || root instanceof ShadowRoot)) return
+  const normalized = (text: string) => text.trim().replace(/\s+/g, ' ')
+  const label = normalized(value)
+  const deadline = performance.now() + timeoutMs
+  let previous: Element | undefined
+  while (this.isConnected && performance.now() < deadline) {
+    await new Promise<number>((resolve) => requestAnimationFrame(resolve))
+    const lists = new Set([this])
+    for (const attribute of ['aria-controls', 'aria-owns']) {
+      for (const id of this.getAttribute(attribute)?.split(/\s+/) ?? []) {
+        const list = root.getElementById(id)
+        if (list?.matches('[role="listbox"]')) lists.add(list)
+      }
+    }
+    const exact = new Set<HTMLElement>()
+    const labels = new Set<HTMLElement>()
+    for (const list of lists)
+      for (const option of list.querySelectorAll<HTMLElement>(
+        '[role="option"]',
+      )) {
+        const byValue =
+          option.getAttribute('value') === value ||
+          option.dataset.value === value
+        if (
+          !byValue &&
+          (!label || normalized(option.ariaLabel || option.innerText) !== label)
+        )
+          continue
+        if (
+          !option.checkVisibility({
+            visibilityProperty: true,
+            opacityProperty: true,
+          }) ||
+          option.closest(
+            '[aria-hidden="true"], [aria-disabled="true"], :disabled, [inert]',
+          )
+        )
+          continue
+        if (byValue) exact.add(option)
+        else labels.add(option)
+      }
+    const matches = exact.size ? exact : labels
+    if (matches.size > 1) return
+    const [option] = matches
+    if (option && option === previous) return option
+    option?.scrollIntoView({
+      block: 'nearest',
+      inline: 'nearest',
+      behavior: 'instant',
+    })
+    previous = option
+  }
 }
 
 // Inputs a value is picked in rather than typed into, set as pinchtab's fill

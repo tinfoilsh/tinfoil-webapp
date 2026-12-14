@@ -10,6 +10,7 @@ import {
   holdsText,
   includesHit,
   inspectElement,
+  listOption,
   markPage,
   nodeText,
   readableText,
@@ -292,6 +293,11 @@ const dialogOpen = () =>
   new BrowserError(
     'DIALOG_OPEN',
     'A browser dialog needs your attention. Take over, then continue.',
+  )
+const notSelectable = () =>
+  new BrowserError(
+    'NOT_SELECTABLE',
+    'No unique enabled choice matched. Read the dropdown with its selector or open it and use the listbox ref and exact option label.',
   )
 const framed = (id: number, settled: boolean, header: string) =>
   [
@@ -2040,6 +2046,43 @@ export class BrowserDriver {
     }
   }
 
+  private async optionPoint(
+    page: Page,
+    control: Reference & { objectId: string },
+    text: string,
+  ) {
+    const { session } = control.target
+    const { result } = await this.send(session, 'Runtime.callFunctionOn', {
+      objectId: control.objectId,
+      functionDeclaration: listOption.toString(),
+      arguments: [{ value: text }, { value: GEOMETRY_SETTLE_TIMEOUT_MS }],
+      awaitPromise: true,
+      objectGroup: ELEMENT_GROUP,
+    })
+    if (!result.objectId) throw notSelectable()
+    const inspected = await this.send(session, 'Runtime.callFunctionOn', {
+      objectId: result.objectId,
+      functionDeclaration: inspectElement.toString(),
+      returnByValue: true,
+    })
+    const state = inspected.result.value as
+      ReturnType<typeof inspectElement> | undefined
+    if (
+      !state?.connected ||
+      !state.visible ||
+      state.covered ||
+      state.disabled ||
+      state.sensitive ||
+      !state.inViewport ||
+      page.generation !== control.generation
+    )
+      throw notSelectable()
+    const { node } = await this.send(session, 'DOM.describeNode', {
+      objectId: result.objectId,
+    })
+    return this.point({ ...control, backendId: node.backendNodeId })
+  }
+
   private async mouse(root: Session, point: Point, click: boolean) {
     await this.send(root, 'Input.dispatchMouseEvent', {
       type: 'mouseMoved',
@@ -2362,20 +2405,29 @@ export class BrowserDriver {
               if (checked.result.value !== true) throw outcomeUnknown()
             })
           } else if (action.action === 'select') {
+            const text = action.text
+            if (text === undefined) throw notSelectable()
             await this.pointAt(root, page, target)
             const selected = await this.dispatched(() =>
               this.send(session, 'Runtime.callFunctionOn', {
                 objectId: target.objectId,
                 functionDeclaration: chooseOption.toString(),
-                arguments: [{ value: action.text || '' }],
+                arguments: [{ value: text }],
                 returnByValue: true,
               }),
             )
-            if (selected.result.value !== true)
-              throw new BrowserError(
-                'NOT_SELECTABLE',
-                'Choose an enabled option value from a select element.',
+            const choice = selected.result.value
+            if (choice !== true) {
+              if (typeof choice?.open !== 'boolean') throw notSelectable()
+              if (choice.open) {
+                const point = await this.beforeInput(() => this.point(target))
+                await this.dispatched(() => this.mouse(root, point, true))
+              }
+              const point = await this.aimed(root, page, true, () =>
+                this.optionPoint(page, target, text),
               )
+              await this.dispatched(() => this.mouse(root, point, true))
+            }
           } else if (action.action === 'press') {
             const pressed = action.key
             if (!pressed)
