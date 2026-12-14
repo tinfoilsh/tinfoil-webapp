@@ -13,6 +13,7 @@ import { useProjects } from '@/hooks/use-projects'
 import { useUpgradeToPro } from '@/hooks/use-upgrade-to-pro'
 import { useChatOrder } from '@/services/harness/chat-order'
 import { useLocalChatsSetting } from '@/services/harness/storage-mode'
+import { chatStorageScope } from '@/services/storage/indexed-db'
 import {
   hasUserSetLocalOnlyPreference,
   isLocalOnlyModeEnabled,
@@ -2024,7 +2025,11 @@ export const ChatSidebar = memo(function ChatSidebar({
                     {(!isSignedIn || cloudSyncEnabled) && (
                       <div className="font-base mx-4 min-h-[36px] pb-3 pt-3 font-aeonik-fono text-xs text-content-muted">
                         {!isSignedIn ? (
-                          'Your chats are stored temporarily in this browser tab. Create an account for persistent storage.'
+                          chatStorageScope(null) === 'tab' ? (
+                            'Your chats are stored temporarily in this browser tab.'
+                          ) : (
+                            'Chats stay in this browser and move to your account when you sign in. Use Temporary chat to leave no history.'
+                          )
                         ) : showLocalTab ? (
                           "Local chats are stored only on this device and won't sync across devices."
                         ) : (

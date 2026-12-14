@@ -24,11 +24,17 @@ export interface Chat extends Omit<ChatType, 'createdAt'> {
 export interface StoredChat extends Chat {
   isLocalOnly?: boolean
   isBlankChat?: boolean
+  pendingGuestSync?: string
 }
 
 export interface SaveChatResult {
   saved: boolean
   isLocalOnly: boolean
+}
+
+export interface ChatInsert {
+  checkOwner?: () => void
+  pendingGuestSync?: string
 }
 
 export type { StoredDictationSegment }
@@ -77,6 +83,7 @@ export class AttachmentPayloadMissingError extends Error {
 }
 
 export const DB_NAME = 'tinfoil-chat'
+export const GUEST_DB_NAME = `${DB_NAME}-guest`
 export const DB_VERSION = 10
 const CHATS_STORE = 'chats'
 const MIGRATIONS_STORE = 'migrations'
@@ -694,20 +701,23 @@ export class IndexedDBStorage {
   async saveChat(
     chat: Chat,
     originals: ReadonlyMap<string, AttachmentOriginal> = new Map(),
+    insert?: ChatInsert,
   ): Promise<SaveChatResult> {
     const chatSnapshot = snapshotChatForStorage(chat)
     return this.enqueueSave('saveChat', () =>
-      this.saveChatInternal(chatSnapshot, originals),
+      this.saveChatInternal(chatSnapshot, originals, insert),
     )
   }
 
   private async saveChatInternal(
     chat: Chat,
     originals: ReadonlyMap<string, AttachmentOriginal>,
+    insert?: ChatInsert,
   ): Promise<SaveChatResult> {
     this.assertActiveSaveGeneration()
     const db = await this.ensureDB()
     this.assertActiveSaveGeneration()
+    insert?.checkOwner?.()
 
     // Don't save blank chats to IndexedDB
     if ((chat as StoredChat).isBlankChat === true) {
@@ -773,6 +783,7 @@ export class IndexedDBStorage {
 
       getRequest.onsuccess = () => {
         const existingChat = getRequest.result as StoredChat | undefined
+        if (insert && existingChat) return
 
         const normalizedAttachments = normalizeAttachmentPayloadsInTransaction(
           chat,
@@ -793,8 +804,11 @@ export class IndexedDBStorage {
         const isLocalOnly =
           (chat as StoredChat).isLocalOnly === true ||
           existingChat?.isLocalOnly === true
+        const pendingGuestSync =
+          existingChat?.pendingGuestSync ?? insert?.pendingGuestSync
         const storedChat: StoredChat = {
           ...chat,
+          ...(pendingGuestSync ? { pendingGuestSync } : {}),
           messages: messagesForStorage as any,
           isLocalOnly,
         }
@@ -1038,6 +1052,22 @@ export class IndexedDBStorage {
     })
   }
 
+  async isGuestSyncPending(id: string, userId: string): Promise<boolean> {
+    await this.waitForSaveQueue()
+    const db = await this.ensureDB()
+    return this.protectRead(
+      new Promise<boolean>((resolve, reject) => {
+        const request = db
+          .transaction(CHAT_SUMMARIES_STORE)
+          .objectStore(CHAT_SUMMARIES_STORE)
+          .get(id)
+        request.onsuccess = () =>
+          resolve(request.result?.pendingGuestSync === userId)
+        request.onerror = () => reject(request.error)
+      }),
+    )
+  }
+
   async getChatSummaries(): Promise<StoredChat[]> {
     await this.ensureChatSummaries()
     await this.waitForSaveQueue()
@@ -1177,6 +1207,16 @@ export class IndexedDBStorage {
 }
 
 export const indexedDBStorage = new IndexedDBStorage()
+export const guestIndexedDBStorage = new IndexedDBStorage(GUEST_DB_NAME)
+
+export function chatStorageScope(userId: string | null) {
+  if (userId) return 'device'
+  try {
+    return window.indexedDB ? 'guest' : 'tab'
+  } catch {
+    return 'tab'
+  }
+}
 
 // The databases organizations' workspaces keep on this device, where the
 // browser lists its databases.

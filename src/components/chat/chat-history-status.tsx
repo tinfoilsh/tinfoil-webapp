@@ -34,7 +34,7 @@ const descriptions = {
   ],
   'not-kept': [
     'Chat no longer available',
-    'Chats started while signed out are stored temporarily in the browser tab, which browsers may clear when they restart. Sign in to keep your chats.',
+    'This chat isn’t in this browser’s guest history. If you signed in after starting it, look in your account.',
   ],
   unreadable: [
     "Couldn't open chat",

@@ -3,8 +3,10 @@ import { PLACEHOLDER_CHAT_TITLE } from '@/constants/chat'
 import { chatEvents } from '@/services/storage/chat-events'
 import { deletedChatsTracker } from '@/services/storage/deleted-chats-tracker'
 import {
+  guestIndexedDBStorage,
   indexedDBStorage,
   type AttachmentOriginal,
+  type ChatInsert,
   type IndexedDBStorage,
   type Chat as StoredChatRow,
 } from '@/services/storage/indexed-db'
@@ -62,7 +64,11 @@ export interface LocalThreadStore {
   // Stores a chat that arrives from elsewhere, such as the cloud, under its
   // own id, even one deleted from this device before. A chat already stored
   // under the id is kept, and null is returned.
-  add(thread: StoredThread, originals?: Originals): Promise<StoredThread | null>
+  add(
+    thread: StoredThread,
+    originals?: Originals,
+    insert?: ChatInsert,
+  ): Promise<StoredThread | null>
   originals(id: string, attachmentIds: readonly string[]): Promise<Originals>
   delete(id: string): Promise<void>
   deleteAll(): Promise<number>
@@ -84,6 +90,7 @@ const UPGRADE_TIMEOUT_MS = 120_000
 const QUOTA_EXCEEDED = 'QuotaExceededError'
 const READ_FAILED = 'Failed to read a chat stored on this device'
 const UPGRADE_FAILED = 'Failed to upgrade a chat stored on this device'
+const GUEST_DELETION_PREFIX = 'guest:'
 
 // How rewriting one old row as a thread ended.
 type Upgrade =
@@ -506,7 +513,11 @@ function threadOf(row: Value): StoredThread {
 interface Backend {
   summaries(): Promise<{ row: Value; messageCount: number }[]>
   read(id: string): Promise<Value | null>
-  write(thread: StoredThread, originals: Originals): Promise<boolean>
+  write(
+    thread: StoredThread,
+    originals: Originals,
+    insert?: ChatInsert,
+  ): Promise<boolean>
   originals(id: string, attachmentIds: readonly string[]): Promise<Originals>
   remove(id: string): Promise<void>
   ids(): Promise<string[]>
@@ -565,7 +576,7 @@ function indexedDBBackend(storage: IndexedDBStorage): Backend {
       const row = await storage.getChat(id)
       return row?.isLocalOnly ? obj(row) : null
     },
-    async write(thread, originals) {
+    async write(thread, originals, insert) {
       const row = rowOf(thread)
       const result = await storage.saveChat(
         {
@@ -585,6 +596,7 @@ function indexedDBBackend(storage: IndexedDBStorage): Backend {
           ),
         } as unknown as StoredChatRow,
         originals,
+        insert,
       )
       return result.saved
     },
@@ -682,14 +694,73 @@ function sessionBackend(): Backend {
   }
 }
 
+// A tab restored across an update can still hold guest chats. Finish copying
+// them before resolving a local URL or listing the new database.
+function guestBackend(): Backend {
+  const database = indexedDBBackend(guestIndexedDBStorage)
+  let migration: Promise<void> | undefined
+  async function migrate() {
+    for (const { id } of sessionChatStorage.getAllChats()) {
+      if (!id) continue
+      try {
+        const thread = await localThreadStore('tab').get(id)
+        if (!thread) continue
+        if (
+          !(await database.read(id)) &&
+          !(await database.write(thread, new Map(), {}))
+        )
+          continue
+        sessionChatStorage.deleteChat(id)
+      } catch (cause) {
+        logError('Failed to move a tab chat into guest history', cause, {
+          component: 'localThreads',
+          action: 'migrate',
+        })
+      }
+    }
+  }
+  const ready = () => {
+    if (!migration && sessionChatStorage.getAllChats().length)
+      migration = migrate()
+    return migration
+  }
+  return {
+    ...database,
+    async summaries() {
+      await ready()
+      return database.summaries()
+    },
+    async read(id) {
+      await ready()
+      return database.read(id)
+    },
+    async ids() {
+      await ready()
+      return database.ids()
+    },
+    async remove(id) {
+      await ready()
+      await database.remove(id)
+      if (sessionChatStorage.getChat(id)) sessionChatStorage.deleteChat(id)
+    },
+    async removeAll() {
+      await database.removeAll()
+      sessionChatStorage.clearAll()
+    },
+  }
+}
+
 function createStore(
   backend: Backend,
-  { durable }: { durable: boolean },
+  { durable, guest = false }: { durable: boolean; guest?: boolean },
 ): LocalThreadStore {
   const tails = new Map<string, Promise<unknown>>()
+  // Transferring a guest chat keeps its ID in the account's store.
+  const deletionId = (id: string) => (guest ? GUEST_DELETION_PREFIX + id : id)
   // Durable stores share the deletion tracker, so a run that finishes after
   // its chat was deleted cannot write the chat back.
-  const isDeleted = (id: string) => durable && deletedChatsTracker.isDeleted(id)
+  const isDeleted = (id: string) =>
+    durable && deletedChatsTracker.isDeleted(deletionId(id))
   const serialize = <T>(id: string, task: () => Promise<T>): Promise<T> => {
     const run = (tails.get(id) ?? Promise.resolve()).catch(() => {}).then(task)
     tails.set(id, run)
@@ -706,8 +777,8 @@ function createStore(
   const markDeleted = (ids: string[], deleted: boolean) => {
     if (!durable) return
     for (const id of ids)
-      if (deleted) deletedChatsTracker.markAsDeleted(id)
-      else deletedChatsTracker.removeDeletion(id)
+      if (deleted) deletedChatsTracker.markAsDeleted(deletionId(id))
+      else deletedChatsTracker.removeDeletion(deletionId(id))
   }
   // Deletes one chat, marked deleted first so a run that ends after it
   // cannot write it back. Callers serialize it with the chat's other writes.
@@ -870,12 +941,13 @@ function createStore(
         return next
       })
     },
-    add(thread, originals = new Map()) {
+    add(thread, originals = new Map(), insert = {}) {
       return serialize(thread.id, async () => {
         if (await backend.read(thread.id)) return null
+        insert.checkOwner?.()
         markDeleted([thread.id], false)
         unreadable.delete(thread.id)
-        if (!(await backend.write(thread, originals))) return null
+        if (!(await backend.write(thread, originals, insert))) return null
         emit({ reason: 'save', ids: [thread.id] })
         return thread
       })
@@ -928,18 +1000,23 @@ function createStore(
   }
 }
 
-const stores = new Map<'device' | 'tab', LocalThreadStore>()
+type StorageScope = 'device' | 'guest' | 'tab'
+const stores = new Map<StorageScope, LocalThreadStore>()
 
+// Guest history uses a separate database. In the tab-only fallback:
 // Signed-in chats live in the device's IndexedDB; a signed-out visitor's live
 // in session storage and never touch IndexedDB.
-export function localThreadStore(scope: 'device' | 'tab'): LocalThreadStore {
+// The tab scope is the fallback for visitors without access to IndexedDB.
+export function localThreadStore(scope: StorageScope): LocalThreadStore {
   let store = stores.get(scope)
   if (!store) {
     store = createStore(
-      scope === 'device'
-        ? indexedDBBackend(indexedDBStorage)
-        : sessionBackend(),
-      { durable: true },
+      scope === 'guest'
+        ? guestBackend()
+        : scope === 'device'
+          ? indexedDBBackend(indexedDBStorage)
+          : sessionBackend(),
+      { durable: true, guest: scope === 'guest' },
     )
     stores.set(scope, store)
   }

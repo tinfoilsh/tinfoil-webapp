@@ -202,7 +202,11 @@ import {
 } from '@/services/keys/cloud-key-authorization'
 import { isPrfSupported, PrfNotSupportedError } from '@/services/passkey'
 import { useReloadHold } from '@/services/reload-when-updated'
-import { indexedDBStorage } from '@/services/storage/indexed-db'
+import {
+  chatStorageScope,
+  guestIndexedDBStorage,
+  indexedDBStorage,
+} from '@/services/storage/indexed-db'
 import { hasPasskeyBackup } from '@/utils/signout-cleanup'
 import { useUIState } from './hooks/use-ui-state'
 
@@ -263,7 +267,10 @@ export function ChatInterface({
   } = useHarness()
   const { isLoaded: isAuthLoaded, isSignedIn } = useAuth()
   const { user } = useUser()
-  const databaseAccess = useStore(indexedDBStorage.access)
+  const storageScope = chatStorageScope(api.userId)
+  const databaseAccess = useStore(
+    (api.userId ? indexedDBStorage : guestIndexedDBStorage).access,
+  )
   const router = useRouter()
   const {
     isClient,
@@ -328,7 +335,8 @@ export function ChatInterface({
       !currentChat.id ||
       currentChat.isTemporary ||
       currentChat.pendingSave ||
-      currentChat.id === initialChatId
+      (currentChat.id === initialChatId &&
+        !!currentChat.isLocalOnly === isLocalChatUrl)
     )
       return
     const path = getChatPath(currentChat.id, {
@@ -350,6 +358,7 @@ export function ChatInterface({
     currentChat.pendingSave,
     currentChat.projectId,
     initialChatId,
+    isLocalChatUrl,
     suppressIntroModals,
     router,
     thread.report,
@@ -3249,7 +3258,7 @@ export function ChatInterface({
                       speak={messageActions.speak}
                       questions={questionAnswering}
                       artifactVersions={artifactVersions}
-                      imagesUnsaved={!isSignedIn && !isTemporaryMode}
+                      imagesUnsaved={storageScope === 'tab' && !isTemporaryMode}
                       earlierMessageCount={Math.max(
                         0,
                         (currentChat.messageCount ?? 0) -

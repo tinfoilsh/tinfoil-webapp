@@ -11,6 +11,7 @@ import {
   encryptionService,
 } from '@/services/encryption/encryption-service'
 import { useReloadHold } from '@/services/reload-when-updated'
+import { chatStorageScope } from '@/services/storage/indexed-db'
 import { workspaceStorageKey } from '@/services/workspaces'
 import { uint8ArrayToBase64 } from '@/utils/binary-codec'
 import { logError } from '@/utils/error-handling'
@@ -22,6 +23,7 @@ import { chatTurns } from './chat-turns'
 import { uploadsAsImage } from './composer'
 import { deviceThreads, storeCutOff, storeRun } from './device-threads'
 import { drawsArtifact, FollowedArtifacts } from './followed-artifacts'
+import { claimGuestChats, useGuestHistory } from './guest-history'
 import { localThreadStore, memoryThreadStore } from './local-threads'
 import { OpenAttachments } from './open-attachments'
 import {
@@ -199,7 +201,7 @@ export function useThread(
     [open],
   )
   const device = useMemo(
-    () => localThreadStore(api.userId ? 'device' : 'tab'),
+    () => localThreadStore(chatStorageScope(api.userId)),
     [api.userId],
   )
   const { order } = useChatOrder()
@@ -416,7 +418,12 @@ export function useThread(
     patch({ loadingId: threadId, temporary: false, local })
     try {
       const store = local ? deviceStore : cloudStore
-      const thread = await store.get(threadId)
+      let thread = await store.get(threadId)
+      if (!thread && local && api.userId && shown()) {
+        // Signing in returns to the guest chat's local URL.
+        await claimGuestChats(api)
+        thread = await store.get(threadId)
+      }
       if (!shown()) return { status: 'superseded' }
       if (!thread) {
         patch({ temporary: false, local, notFound: true, failedId: threadId })
@@ -494,6 +501,15 @@ export function useThread(
   const openState = useStore(open)
   const state = useStore(controller.view)
   const deviceRuns = useStore(controller.deviceRuns)
+  useGuestHistory(
+    api,
+    cloud &&
+      keyReady &&
+      profileReady &&
+      !openState.loadingId &&
+      !deviceRuns.size,
+    actions.moveToCloud,
+  )
   const canceledMessages = useStore(controller.canceled)
   const truncatedMessages = useStore(controller.truncated)
   const answerSaves = useStore(answers.status)

@@ -385,14 +385,14 @@ describe('exporting chats from the Data tab', () => {
     expect(screen.getByRole('status')).toHaveTextContent(leftOut)
   })
 
-  it("exports this tab's chats when signed out, never an account's chats on this device", async () => {
+  it("exports guest chats when signed out, never an account's chats on this device", async () => {
     await localThreadStore('device').update(FORK_ID, () =>
       storedThread(FORK_ID, { title: 'Account chat' }),
     )
     page.isSignedIn = false
     connect()
     const tabChat = storedThread(LOCAL_ID, { title: 'Tab chat' })
-    await localThreadStore('tab').update(LOCAL_ID, () => tabChat)
+    await localThreadStore('guest').update(LOCAL_ID, () => tabChat)
     answerExport()
     renderData()
 

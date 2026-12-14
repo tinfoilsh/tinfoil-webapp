@@ -194,7 +194,7 @@ const shownReply = (text: string) =>
     within(screen.getByRole('log', { name: 'Conversation' })).getByText(text),
   )
 
-it('offers a signed-out visitor a temporary chat that is kept out of the tab', async () => {
+it('keeps a signed-out visitor’s temporary chat out of guest history', async () => {
   chatPage.auth = { isLoaded: true, isSignedIn: false, userId: null }
   signIn({ userId: null })
   const returned = scriptDeviceRuns()
@@ -209,6 +209,7 @@ it('offers a signed-out visitor a temporary chat that is kept out of the tab', a
   expect((client.events.mock.calls[0][1] as Turn).local).toBe(true)
   expect(returned).toHaveLength(1)
   expect(sessionStorage.getItem('tinfoil-sync-session-chats')).toBeNull()
+  expect(await localThreadStore('guest').list()).toEqual([])
   expect(await rawRows('chats')).toEqual([])
 })
 
@@ -410,6 +411,64 @@ const TRIP = storedThread('trip-chat', {
       content: 'Where should we go?',
     },
   ],
+})
+
+it('follows the guest chat’s return URL through sign-in and cloud unlock', async () => {
+  await localThreadStore('guest').add(TRIP)
+  signIn({ cloud: true, locked: true })
+  const route = { initialChatId: TRIP.id, isLocalChatUrl: true }
+  const locked = render(view(route))
+  await screen.findByText('Where should we go?')
+  expect(await localThreadStore('device').get(TRIP.id)).toEqual(TRIP)
+  expect(await localThreadStore('guest').get(TRIP.id)).toBeNull()
+  expect(client.post.mock.calls.map(([path]) => path)).not.toContain(
+    '/v1/threads/import',
+  )
+  locked.unmount()
+  sessionStorage.clear()
+  const api = signIn({ cloud: true, locked: true })
+  const imported: unknown[] = []
+  const { messages, ...summary } = TRIP
+  const stored = { ...summary, messageCount: messages.length }
+  const cloudMessages = [
+    ...messages,
+    {
+      id: 'follow-up',
+      role: 'user',
+      createdAt: '2026-10-22T12:01:00Z',
+      content: 'We have a week in October.',
+    },
+  ]
+  answerChatPage({
+    '/v1/threads/import': (input) => {
+      imported.push(input)
+      return stored
+    },
+    '/v1/threads/get': () => ({
+      ...stored,
+      messages: cloudMessages,
+      messageCount: cloudMessages.length,
+      hasOlder: false,
+    }),
+  })
+  render(view(route))
+  await screen.findByText('Where should we go?')
+  expect(await localThreadStore('device').get(TRIP.id)).toEqual(TRIP)
+  expect(imported).toEqual([])
+  vi.spyOn(api, 'key').mockReturnValue(KEY)
+  act(() => publish({ keyLocked: false, keyReady: true, profileReady: true }))
+  await waitFor(() =>
+    expect(chatPage.router.replace).toHaveBeenCalledWith(
+      `/chat/${TRIP.id}`,
+      undefined,
+      { shallow: true },
+    ),
+  )
+  expect(imported).toEqual([{ key: KEY, threadId: TRIP.id, thread: TRIP }])
+  expect(await localThreadStore('guest').get(TRIP.id)).toBeNull()
+  expect(await localThreadStore('device').get(TRIP.id)).toBeNull()
+  await shownReply('We have a week in October.')
+  await shownReply('Where should we go?')
 })
 
 it('names the tab after a titled chat once it loads', async () => {
@@ -828,10 +887,10 @@ it.each([
   },
 )
 
-it('tells a signed-out visitor whose browser restarted that the tab no longer keeps the chat', async () => {
+it('reopens a signed-out chat after a restart and shows it missing only after deletion', async () => {
   chatPage.auth = { isLoaded: true, isSignedIn: false, userId: null }
   signIn({ userId: null })
-  await localThreadStore('tab').add(TRIP)
+  await localThreadStore('guest').add(TRIP)
   const route = { initialChatId: TRIP.id, isLocalChatUrl: true }
   const { unmount } = render(view(route))
   await screen.findByText('Where should we go?')
@@ -841,6 +900,10 @@ it('tells a signed-out visitor whose browser restarted that the tab no longer ke
   unmount()
   sessionStorage.clear()
   signIn({ userId: null })
+  const reopened = render(view(route))
+  await screen.findByText('Where should we go?')
+  reopened.unmount()
+  await localThreadStore('guest').delete(TRIP.id)
   render(view(route))
 
   await screen.findByRole('heading', { name: 'Chat no longer available' })
@@ -848,7 +911,7 @@ it('tells a signed-out visitor whose browser restarted that the tab no longer ke
     screen.getByRole('region', { name: 'Chat history unavailable' }),
   )
   expect(status.getByRole('alert')).toHaveTextContent(
-    'Sign in to keep your chats.',
+    'This chat isn’t in this browser’s guest history.',
   )
   expect(status.getByRole('link', { name: 'Sign in' })).toHaveAttribute(
     'href',

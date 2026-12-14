@@ -13,6 +13,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react'
+import { IDBFactory } from 'fake-indexeddb'
 import type { ComponentProps } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { signIn } from '../../harness-fixture'
@@ -382,24 +383,36 @@ describe('chat sidebar storage modes', () => {
     })
   })
 
-  it('keeps a signed-out visitor’s chats in the browser tab', () => {
-    auth.isSignedIn = false
-    render(<Sidebar {...blankChat(true)} chats={[localChat]} />)
+  it.each([
+    {
+      storage: 'guest history',
+      database: new IDBFactory(),
+      notice:
+        /Chats stay in this browser and move to your account when you sign in/,
+    },
+    {
+      storage: 'tab storage',
+      database: undefined,
+      notice: /Your chats are stored temporarily in this browser tab/,
+    },
+  ])(
+    'shows $storage without account controls when signed out',
+    ({ database, notice }) => {
+      auth.isSignedIn = false
+      vi.stubGlobal('indexedDB', database)
+      render(<Sidebar {...blankChat(true)} chats={[localChat]} />)
 
-    expect(chatTitles()).toEqual([localChat.title])
-    expect(
-      screen.getByText(
-        'Your chats are stored temporarily in this browser tab. Create an account for persistent storage.',
-      ),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: 'Enable Cloud Sync' }),
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('heading', { name: 'Favorites' }),
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: 'Pin to Favorites' }),
-    ).not.toBeInTheDocument()
-  })
+      expect(chatTitles()).toEqual([localChat.title])
+      expect(screen.getByText(notice)).toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Enable Cloud Sync' }),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('heading', { name: 'Favorites' }),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Pin to Favorites' }),
+      ).not.toBeInTheDocument()
+    },
+  )
 })
