@@ -146,7 +146,17 @@ export async function listOption(
   const deadline = performance.now() + timeoutMs
   let previous: Element | undefined
   while (this.isConnected && performance.now() < deadline) {
-    await new Promise<number>((resolve) => requestAnimationFrame(resolve))
+    const drawn = await new Promise<boolean>((resolve) => {
+      const frame = requestAnimationFrame(() => {
+        clearTimeout(timer)
+        resolve(true)
+      })
+      const timer = setTimeout(() => {
+        cancelAnimationFrame(frame)
+        resolve(false)
+      }, deadline - performance.now())
+    })
+    if (!drawn || !this.isConnected) return
     const lists = new Set([this])
     for (const attribute of ['aria-controls', 'aria-owns']) {
       for (const id of this.getAttribute(attribute)?.split(/\s+/) ?? []) {
