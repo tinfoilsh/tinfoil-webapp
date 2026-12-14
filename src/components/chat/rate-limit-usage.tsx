@@ -8,7 +8,11 @@ import type {
   RateLimit as RateLimitInfo,
   TokenBudget,
 } from '@/services/harness/types'
-import { usageLabel } from '@tinfoil/chat-client/usage-limit'
+import {
+  MAX_WINDOWS,
+  maxWindows,
+  usageLabel,
+} from '@tinfoil/chat-client/usage-limit'
 import { useResetCountdown } from '@tinfoil/chat-ui/reset-countdown'
 import { useEffect } from 'react'
 
@@ -36,7 +40,8 @@ export function hasTokenUsage(
 ): rateLimit is RateLimitInfo {
   return (
     rateLimit !== null &&
-    (rateLimit.inputTokens !== undefined ||
+    (maxWindows(rateLimit) !== undefined ||
+      rateLimit.inputTokens !== undefined ||
       rateLimit.outputTokens !== undefined)
   )
 }
@@ -107,6 +112,35 @@ export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
   }, [expiredReset])
 
   if (!isPremium || !hasTokenUsage(rateLimit)) return null
+
+  const windows = maxWindows(rateLimit)
+  if (windows) {
+    return (
+      <div className="space-y-3 px-3 py-2 text-xs text-content-primary">
+        <p className="font-aeonik font-medium">Tinfoil Max</p>
+        {windows.map(({ id, used_percent, resets_at }) => (
+          <div key={id} className="space-y-1">
+            <div className="flex justify-between gap-2">
+              <span>{MAX_WINDOWS[id]}</span>
+              <span>{Math.floor(used_percent)}% used</span>
+            </div>
+            <Progress
+              aria-label={MAX_WINDOWS[id]}
+              value={used_percent}
+              className="h-1.5"
+            />
+            <p className="text-content-muted">
+              {id === 'month' ? 'Resets' : 'Next refill'}{' '}
+              {new Date(resets_at).toLocaleString(undefined, {
+                dateStyle: 'short',
+                timeStyle: 'short',
+              })}
+            </p>
+          </div>
+        ))}
+      </div>
+    )
+  }
 
   const title = rolling ? usageLabel(rateLimit.windowHours) : 'Daily usage'
 

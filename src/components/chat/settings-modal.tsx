@@ -10,6 +10,7 @@ import {
 } from '@/constants/external-links'
 import type { SettingsTab } from '@/constants/settings-tabs'
 import { useProjects } from '@/hooks/use-projects'
+import { useRateLimit } from '@/hooks/use-rate-limit'
 import { useSubscriptionDetails } from '@/hooks/use-subscription-status'
 import { useToast } from '@/hooks/use-toast'
 import { authTokenManager, AuthTokenUnavailableError } from '@/services/auth'
@@ -90,6 +91,7 @@ import {
   RESPONSE_LANGUAGES,
   SYSTEM_RESPONSE_LANGUAGE,
 } from '@tinfoil/chat-client/response-language'
+import { maxWindows } from '@tinfoil/chat-client/usage-limit'
 import { DEFAULT_ACCENT, normalizeAccent } from '@tinfoil/chat-ui/accent'
 import { AccentPicker } from '@tinfoil/chat-ui/accent-picker'
 import {
@@ -160,6 +162,7 @@ import { ImportFileList } from './import-file-list'
 import { MfaSettingsCard } from './mfa-settings-card'
 import { NativeBackupExport } from './native-backup-export'
 import { NativeBackupRestore } from './native-backup-restore'
+import { RateLimitUsage } from './rate-limit-usage'
 import { SafeguardsSettings } from './safeguards-settings'
 import {
   canDeleteAllProjects,
@@ -863,6 +866,8 @@ export function SettingsModal({
   const { user } = useUser()
   const workspace = useCurrentWorkspace()
   const subscription = useSubscriptionDetails()
+  const rateLimit = useRateLimit()
+  const isMax = !workspace && isPremium && !!maxWindows(rateLimit)
   // The prompt new chats start with replaces the custom default prompt, as
   // on main.
   const { builtInPresets, userPresets, defaultPreset, setDefaultPreset } =
@@ -4323,14 +4328,20 @@ ${encryptionKey.replace('key_', '')}
                           <div className="flex items-start justify-between gap-3">
                             <div>
                               <div className="font-aeonik text-sm font-medium text-content-primary">
-                                {isPremium ? 'Premium' : 'Free Tier'}
+                                {isMax
+                                  ? 'Tinfoil Max'
+                                  : isPremium
+                                    ? 'Premium'
+                                    : 'Free Tier'}
                               </div>
                               <div className="mt-1 font-aeonik-fono text-xs text-content-muted">
                                 {workspace
                                   ? `Plan provided by ${workspace.name}. Seats are managed by its admins.`
-                                  : isPremium
-                                    ? 'You have access to all premium features'
-                                    : 'Upgrade to unlock premium features'}
+                                  : isMax
+                                    ? 'Usage is shared with connected apps, including OpenCode.'
+                                    : isPremium
+                                      ? 'You have access to all premium features'
+                                      : 'Upgrade to unlock premium features'}
                               </div>
                             </div>
                             <div
@@ -4348,6 +4359,17 @@ ${encryptionKey.replace('key_', '')}
                                 : 'Free'}
                             </div>
                           </div>
+                          {isMax && <RateLimitUsage isPremium={isPremium} />}
+                          {!workspace &&
+                            !isMax &&
+                            ownPlanSource !== 'ios_revenuecat' && (
+                              <a
+                                className="mt-3 inline-block text-xs text-link underline"
+                                href="https://dash.tinfoil.sh/?tab=billing#subscriptions"
+                              >
+                                Get Tinfoil Max for Chat and OpenCode
+                              </a>
+                            )}
                           {!isPremium && (
                             <button
                               type="button"

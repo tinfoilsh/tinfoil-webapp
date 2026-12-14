@@ -11,3 +11,48 @@ export function usageLabel(windowHours?: number): string {
 export function usageLimit(windowHours?: number): string {
   return `${usageLabel(windowHours).toLowerCase()} limit`
 }
+
+export const MAX_WINDOWS = {
+  session: '5 hours',
+  day: '24 hours',
+  month: 'Billing month',
+} as const
+const FULL_PERCENT = 100
+type MaxWindow = {
+  id: keyof typeof MAX_WINDOWS
+  used_percent: number
+  resets_at: string
+}
+
+// The account server attaches Max usage to a credential, outside the
+// harness protocol. Only display a complete, valid set of windows.
+export function maxWindows(value: unknown): MaxWindow[] | undefined {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !('plan' in value) ||
+    value.plan !== 'max' ||
+    !('windows' in value) ||
+    !Array.isArray(value.windows)
+  )
+    return undefined
+  const ids = Object.keys(MAX_WINDOWS)
+  const windows: unknown[] = value.windows
+  if (windows.length !== ids.length) return undefined
+  return windows.every(
+    (item, index): item is MaxWindow =>
+      !!item &&
+      typeof item === 'object' &&
+      'id' in item &&
+      item.id === ids[index] &&
+      'used_percent' in item &&
+      typeof item.used_percent === 'number' &&
+      item.used_percent >= 0 &&
+      item.used_percent <= FULL_PERCENT &&
+      'resets_at' in item &&
+      typeof item.resets_at === 'string' &&
+      Number.isFinite(Date.parse(item.resets_at)),
+  )
+    ? windows
+    : undefined
+}

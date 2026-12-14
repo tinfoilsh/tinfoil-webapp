@@ -2,7 +2,7 @@ import { DEFAULT_CONTROLPLANE_URL } from './config'
 import { ERROR_ACTIONS, ERROR_CODES } from './protocol'
 import { HarnessError } from './sse'
 import type { RateLimit, TokenBudget } from './types'
-import { isUsageWindow, usageLimit } from './usage-limit'
+import { isUsageWindow, maxWindows, usageLimit } from './usage-limit'
 
 // Chat access is minted again once it has less than this left, so no request
 // carries access about to expire. The chat service keeps a running reply's
@@ -95,6 +95,8 @@ function budget(
 function rateLimitOf(value: unknown, kind: 'hourly' | 'free_daily'): RateLimit {
   const raw = obj(value)
   const limit: RateLimit = { kind }
+  const windows = kind === 'hourly' && maxWindows(raw)
+  if (windows) Object.assign(limit, { plan: raw.plan, windows })
   const maxRequests = num(raw.max_requests)
   const remaining = num(raw.remaining)
   if (maxRequests && maxRequests > 0 && remaining !== undefined)
