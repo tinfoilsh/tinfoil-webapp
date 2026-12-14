@@ -271,12 +271,12 @@ it.each([
         action: 'wait',
         kind: 'hourly',
         message: 'Hourly limit reached.',
-        rateLimit: { kind: 'hourly', windowHours: 3, remaining: 0 },
+        rateLimit: { kind: 'hourly', windowHours: 4, remaining: 0 },
         retryAfter: 5,
       },
       429,
     ),
-    "You've reached your 3-hour usage limit.",
+    "You've reached your 4-hour usage limit.",
   ],
   // A conversion that failed downstream would only fail again.
   [

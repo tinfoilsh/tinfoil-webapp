@@ -201,7 +201,7 @@ describe('SidebarAccountMenu', () => {
       publish({
         rateLimit: {
           kind: 'hourly',
-          windowHours: 3,
+          windowHours: 5,
           inputTokens: { max: 2_000_000, used: 500_000, remaining: 1_500_000 },
           outputTokens: { max: 100_000, used: 1_000, remaining: 99_000 },
         },
@@ -209,7 +209,7 @@ describe('SidebarAccountMenu', () => {
     )
     renderMenu({ isPremium: true })
     fireEvent.click(screen.getByRole('button', { name: 'Ada' }))
-    expect(screen.getByText('3-hour usage')).toBeInTheDocument()
+    expect(screen.getByText('5-hour usage')).toBeInTheDocument()
     expect(screen.getByText('500K / 2M')).toBeInTheDocument()
     cleanup()
 
@@ -217,7 +217,7 @@ describe('SidebarAccountMenu', () => {
       renderMenu({ isPremium: true, ...overrides })
       fireEvent.click(screen.getByRole('button', { name: /Ada|Menu/ }))
       expect(screen.getByRole('menu')).toBeInTheDocument()
-      expect(screen.queryByText('3-hour usage')).not.toBeInTheDocument()
+      expect(screen.queryByText('5-hour usage')).not.toBeInTheDocument()
       cleanup()
     }
   })
