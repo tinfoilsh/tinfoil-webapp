@@ -71,6 +71,10 @@ const auth = vi.hoisted(() => {
     status: 'needs_identifier',
     supportedSecondFactors: [] as Array<{ strategy: string }>,
     supportedFirstFactors: [] as Array<{ strategy: string }>,
+    identifier: null as string | null,
+    firstFactorVerification: {
+      error: null as { code: string; longMessage: string } | null,
+    },
     create: vi.fn(),
     password: vi.fn(),
     emailCode: {
@@ -102,10 +106,14 @@ const auth = vi.hoisted(() => {
     status: 'missing_requirements',
     missingFields: [] as string[],
     unverifiedFields: [] as string[],
+    create: vi.fn(),
     update: vi.fn(),
     password: vi.fn(),
     sso: vi.fn(),
     verifications: {
+      externalAccount: {
+        error: null as { code: string; longMessage: string } | null,
+      },
       sendEmailCode: vi.fn(),
       verifyEmailCode: vi.fn(),
     },
@@ -169,6 +177,21 @@ function renderAndSubmitPasswordSignIn(password = 'account password') {
   fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
 }
 
+function renderAndSubmitWorkEmail(email = 'person@acme.example') {
+  render(<SignInPage />)
+  fireEvent.click(screen.getByRole('button', { name: 'Continue with SSO' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Work email' }), {
+    target: { value: email },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+}
+
+const ENTERPRISE_SSO_REDIRECT = {
+  strategy: 'enterprise_sso',
+  redirectCallbackUrl: '/sso-callback',
+  redirectUrl: '/',
+}
+
 function renderAndSubmitPasswordSignUp() {
   render(<SignInPage initialMode="signup" />)
   fireEvent.change(screen.getByRole('textbox', { name: 'First name' }), {
@@ -199,6 +222,9 @@ describe('SignInPage', () => {
     auth.signIn.status = 'needs_identifier'
     auth.signIn.supportedSecondFactors = []
     auth.signIn.supportedFirstFactors = []
+    auth.signIn.identifier = null
+    auth.signIn.firstFactorVerification.error = null
+    auth.signUp.verifications.externalAccount.error = null
     auth.signUp.status = 'missing_requirements'
     auth.signUp.id = undefined
     auth.signUp.missingFields = []
@@ -225,6 +251,7 @@ describe('SignInPage', () => {
     })
     auth.signIn.finalize.mockResolvedValue({ error: null })
     auth.signIn.reset.mockResolvedValue({ error: null })
+    auth.signUp.create.mockResolvedValue({ error: null })
     auth.signUp.update.mockResolvedValue({ error: null })
     auth.signUp.password.mockResolvedValue({ error: null })
     auth.signUp.sso.mockResolvedValue({ error: null })
@@ -763,6 +790,7 @@ describe('SignInPage', () => {
     const socialButtons = [
       screen.getByRole('button', { name: 'Continue with Google' }),
       screen.getByRole('button', { name: 'Continue with Apple' }),
+      screen.getByRole('button', { name: 'Continue with SSO' }),
     ]
     const emailButton = screen.getByRole('button', { name: 'Create account' })
     const emailForm = emailButton.closest('form')!
@@ -1043,4 +1071,258 @@ describe('SignInPage', () => {
       'Google sign-in is unavailable.',
     )
   })
+
+  it('starts a new sign-in for the work email before sending it to the identity provider', async () => {
+    const calls: string[] = []
+    auth.router.query = { redirect_url: '/settings' }
+    auth.signIn.id = 'attempt_for_another_email'
+    auth.signIn.create.mockImplementation(async () => {
+      calls.push('create')
+      auth.signIn.status = 'needs_first_factor'
+      auth.signIn.supportedFirstFactors = [{ strategy: 'enterprise_sso' }]
+      return { error: null }
+    })
+    auth.signIn.sso.mockImplementation(async () => {
+      calls.push('sso')
+      return { error: null }
+    })
+
+    renderAndSubmitWorkEmail()
+
+    await waitFor(() => {
+      expect(auth.signIn.sso).toHaveBeenCalledWith({
+        strategy: 'enterprise_sso',
+        redirectCallbackUrl: '/sso-callback?redirect_url=%2Fsettings',
+        redirectUrl: '/settings',
+      })
+    })
+    expect(auth.signIn.create).toHaveBeenCalledWith({
+      identifier: 'person@acme.example',
+    })
+    expect(calls).toEqual(['create', 'sso'])
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    {
+      name: 'an account that signs in another way',
+      factors: [{ strategy: 'password' }],
+      error: null,
+      message: 'Single sign-on is not set up for this email address.',
+    },
+    {
+      name: 'an unknown email, even after an earlier SSO attempt',
+      factors: [{ strategy: 'enterprise_sso' }],
+      error: {
+        errors: [
+          {
+            code: 'form_identifier_not_found',
+            longMessage: 'Could not find your account.',
+          },
+        ],
+      },
+      message: 'Single sign-on is not set up for this email address.',
+    },
+    {
+      name: 'a request Clerk refused',
+      factors: [{ strategy: 'enterprise_sso' }],
+      error: {
+        errors: [
+          { code: 'too_many_requests', longMessage: 'Too many requests.' },
+        ],
+      },
+      message: 'Too many requests.',
+    },
+    {
+      name: 'an unknown email whose sign-up Clerk refused',
+      factors: [],
+      error: {
+        errors: [
+          {
+            code: 'form_identifier_not_found',
+            longMessage: 'Could not find your account.',
+          },
+        ],
+      },
+      signUpError: {
+        errors: [
+          { code: 'too_many_requests', longMessage: 'Too many requests.' },
+        ],
+      },
+      message: 'Too many requests.',
+    },
+  ])(
+    'does not leave for an identity provider for $name',
+    async ({ factors, error, signUpError, message }) => {
+      auth.signIn.supportedFirstFactors = factors
+      auth.signIn.create.mockResolvedValue({ error })
+      auth.signUp.create.mockResolvedValue({ error: signUpError ?? null })
+
+      renderAndSubmitWorkEmail()
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(message)
+      expect(auth.signIn.sso).not.toHaveBeenCalled()
+      expect(auth.signUp.sso).not.toHaveBeenCalled()
+      expect(screen.getByRole('textbox', { name: 'Work email' })).toHaveValue(
+        'person@acme.example',
+      )
+    },
+  )
+
+  it('sends a work email without an account to the identity provider through a sign-up', async () => {
+    auth.signIn.create.mockResolvedValue({
+      error: {
+        errors: [
+          {
+            code: 'form_identifier_not_found',
+            longMessage: 'Could not find your account.',
+          },
+        ],
+      },
+    })
+    auth.signUp.create.mockImplementation(async () => {
+      auth.signUp.missingFields = ['enterprise_sso', 'legal_accepted']
+      return { error: null }
+    })
+
+    renderAndSubmitWorkEmail()
+
+    await waitFor(() => {
+      expect(auth.signUp.sso).toHaveBeenCalledWith(ENTERPRISE_SSO_REDIRECT)
+    })
+    expect(auth.signUp.create).toHaveBeenCalledWith({
+      emailAddress: 'person@acme.example',
+    })
+    expect(auth.signIn.sso).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('sends a password sign-in to the identity provider when the organization requires SSO', async () => {
+    auth.signIn.password.mockResolvedValue({
+      error: {
+        errors: [
+          {
+            code: 'strategy_for_user_invalid',
+            longMessage: 'Invalid verification strategy.',
+          },
+        ],
+      },
+    })
+    auth.signIn.create.mockImplementation(async () => {
+      auth.signIn.supportedFirstFactors = [{ strategy: 'enterprise_sso' }]
+      return { error: null }
+    })
+
+    renderAndSubmitPasswordSignIn()
+
+    await waitFor(() => {
+      expect(auth.signIn.sso).toHaveBeenCalledWith(ENTERPRISE_SSO_REDIRECT)
+    })
+    expect(auth.signIn.create).toHaveBeenCalledWith({
+      identifier: 'person@example.com',
+    })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    {
+      name: 'an account without a password that does not use SSO',
+      code: 'strategy_for_user_invalid',
+      checksForSso: true,
+    },
+    {
+      name: 'a wrong password',
+      code: 'form_password_incorrect',
+      checksForSso: false,
+    },
+  ])('keeps the password error for $name', async ({ code, checksForSso }) => {
+    auth.signIn.password.mockResolvedValue({
+      error: { errors: [{ code, longMessage: 'Password sign-in failed.' }] },
+    })
+    auth.signIn.create.mockImplementation(async () => {
+      auth.signIn.supportedFirstFactors = [{ strategy: 'oauth_google' }]
+      return { error: null }
+    })
+
+    renderAndSubmitPasswordSignIn()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Password sign-in failed.',
+    )
+    expect(auth.signIn.create).toHaveBeenCalledTimes(checksForSso ? 1 : 0)
+    expect(auth.signIn.sso).not.toHaveBeenCalled()
+  })
+
+  it('continues an email sign-up through the identity provider when the organization requires SSO', async () => {
+    auth.signUp.password.mockImplementation(async () => {
+      auth.signUp.status = 'missing_requirements'
+      auth.signUp.missingFields = ['enterprise_sso']
+      auth.signUp.unverifiedFields = ['email_address']
+      return { error: null }
+    })
+
+    renderAndSubmitPasswordSignUp()
+
+    await waitFor(() => {
+      expect(auth.signUp.sso).toHaveBeenCalledWith(ENTERPRISE_SSO_REDIRECT)
+    })
+    expect(auth.signUp.verifications.sendEmailCode).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('sends a returned sign-in that only SSO can finish to the identity provider', async () => {
+    auth.router.query = { resume: '1' }
+    auth.signIn.id = 'google_attempt'
+    auth.signIn.status = 'needs_first_factor'
+    auth.signIn.supportedFirstFactors = [{ strategy: 'enterprise_sso' }]
+
+    render(<SignInPage />)
+
+    await waitFor(() => {
+      expect(auth.signIn.sso).toHaveBeenCalledWith(ENTERPRISE_SSO_REDIRECT)
+    })
+    expect(auth.signIn.create).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('shows why the identity provider refused instead of sending the user back to it', async () => {
+    auth.router.query = { resume: '1' }
+    auth.signIn.id = 'sso_attempt'
+    auth.signIn.status = 'needs_first_factor'
+    auth.signIn.supportedFirstFactors = [{ strategy: 'enterprise_sso' }]
+    auth.signIn.firstFactorVerification.error = {
+      code: 'enterprise_sso_user_attribute_missing',
+      longMessage: 'Your identity provider did not send an email address.',
+    }
+
+    render(<SignInPage />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Your identity provider did not send an email address.',
+    )
+    expect(auth.signIn.sso).not.toHaveBeenCalled()
+  })
+
+  it.each(['sign-in', 'sign-up'] as const)(
+    'shows a failed %s returned from the provider',
+    async (attempt) => {
+      auth.router.query = { resume: '1' }
+      auth.signUp.status = 'abandoned'
+      const error = {
+        code: 'user_locked',
+        longMessage: 'Your account is locked.',
+      }
+      if (attempt === 'sign-in') {
+        auth.signIn.firstFactorVerification.error = error
+      } else {
+        auth.signUp.verifications.externalAccount.error = error
+      }
+
+      render(<SignInPage />)
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Your account is locked.',
+      )
+    },
+  )
 })
