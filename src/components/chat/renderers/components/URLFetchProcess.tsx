@@ -1,5 +1,6 @@
 import type { URLFetchState } from '@/components/chat/types'
 import { Favicon } from '@/components/ui/favicon'
+import { TfCheckmark, TfWarning, TfXmarkCircle } from '@tinfoilsh/tinfoil-icons'
 import { memo, useId, useMemo, useState } from 'react'
 import { PiSpinner } from 'react-icons/pi'
 import { StepDetails, StepHeader } from './WorkStep'
@@ -36,10 +37,54 @@ function FetchSpinner() {
   )
 }
 
+function FetchInjectionBadge({ fetch }: { fetch: URLFetchState }) {
+  if (fetch.status === 'fetching') return null
+  if (fetch.status === 'blocked' || fetch.injectionCheck === 'blocked') {
+    return (
+      <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs text-destructive/80">
+        <TfXmarkCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>Prompt injection detected</span>
+      </span>
+    )
+  }
+  if (fetch.status === 'failed' && fetch.injectionCheck === 'unavailable') {
+    return (
+      <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs text-destructive/80">
+        <TfWarning className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>Check unavailable</span>
+      </span>
+    )
+  }
+  if (fetch.status === 'completed' && fetch.injectionCheck === 'passed') {
+    return (
+      <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs text-content-primary/50">
+        <TfCheckmark
+          className="h-3.5 w-3.5 shrink-0 text-highlight"
+          aria-hidden="true"
+        />
+        <span>No prompt injection detected</span>
+      </span>
+    )
+  }
+  if (
+    fetch.status === 'completed' &&
+    (fetch.injectionCheck === 'unchecked' || fetch.injectionCheck === 'partial')
+  ) {
+    return (
+      <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs text-highlight">
+        <TfWarning className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>Content not checked</span>
+      </span>
+    )
+  }
+  return null
+}
+
 /// Single row rendering one fetched URL inside the expanded list.
 /// Always compact: the verb ("Read"/"Reading") is conveyed by the
 /// collapsible header, so rows just show favicon + host/path.
 function URLFetchRow({ fetch }: { fetch: URLFetchState }) {
+  const isError = fetch.status === 'failed' || fetch.status === 'blocked'
   return (
     <div className="flex min-h-7 items-center gap-2 text-sm">
       {fetch.status === 'fetching' ? (
@@ -49,13 +94,14 @@ function URLFetchRow({ fetch }: { fetch: URLFetchState }) {
       )}
       <span
         className={`min-w-0 truncate ${
-          fetch.status === 'failed'
+          isError
             ? 'text-content-primary/40 line-through'
             : 'text-content-primary/60'
         }`}
       >
         {getDisplayUrl(fetch.url)}
       </span>
+      <FetchInjectionBadge fetch={fetch} />
     </div>
   )
 }

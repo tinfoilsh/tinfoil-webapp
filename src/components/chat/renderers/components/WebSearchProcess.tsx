@@ -1,6 +1,7 @@
 import type { WebSearchSource, WebSearchState } from '@/components/chat/types'
 import { Favicon } from '@/components/ui/favicon'
 import { sanitizeUrl } from '@braintree/sanitize-url'
+import { TfCheckmark, TfWarning } from '@tinfoilsh/tinfoil-icons'
 import { memo, useId, useMemo, useState } from 'react'
 import { StepDetails, StepHeader } from './WorkStep'
 
@@ -49,22 +50,28 @@ function InlineSourceFavicons({ sources }: { sources: WebSearchSource[] }) {
 
 // What a search's header says of it.
 export function WebSearchLabel({ webSearch }: { webSearch: WebSearchState }) {
-  if (webSearch.status === 'blocked')
+  if (webSearch.status === 'blocked') {
+    const detail =
+      webSearch.reason ??
+      (webSearch.promptInjection?.status === 'blocked'
+        ? 'Prompt injection detected'
+        : undefined)
     return (
       <span>
         <span className="font-medium">Web search blocked</span>
-        {webSearch.reason && (
-          <span className="font-normal"> — {webSearch.reason}</span>
-        )}
+        {detail && <span className="font-normal"> — {detail}</span>}
       </span>
     )
+  }
   return (
     <span>
       <span className="font-medium">
         {webSearch.status === 'searching'
           ? 'Searching the web'
           : webSearch.status === 'failed'
-            ? 'Search failed'
+            ? webSearch.promptInjection?.status === 'unavailable'
+              ? 'Search failed — Check unavailable'
+              : 'Search failed'
             : 'Searched the web'}
       </span>
       {webSearch.query && (
@@ -72,6 +79,35 @@ export function WebSearchLabel({ webSearch }: { webSearch: WebSearchState }) {
       )}
     </span>
   )
+}
+
+function SearchInjectionSummaryBadge({
+  webSearch,
+}: {
+  webSearch: WebSearchState
+}) {
+  const pi = webSearch.promptInjection
+  if (!pi) return null
+  if (pi.status === 'passed' && (pi.passed ?? 0) > 0) {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 text-xs text-content-primary/50">
+        <TfCheckmark
+          className="h-3.5 w-3.5 shrink-0 text-highlight"
+          aria-hidden="true"
+        />
+        <span>No prompt injection detected</span>
+      </span>
+    )
+  }
+  if (pi.status === 'partial' || pi.status === 'unchecked') {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 text-xs text-highlight">
+        <TfWarning className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>Content not checked</span>
+      </span>
+    )
+  }
+  return null
 }
 
 export const WebSearchProcess = memo(function WebSearchProcess({
@@ -111,8 +147,12 @@ export const WebSearchProcess = memo(function WebSearchProcess({
         extra={
           !isSearching &&
           !isFailed &&
-          !isBlocked &&
-          hasSources && <InlineSourceFavicons sources={sourcesToShow} />
+          !isBlocked && (
+            <span className="inline-flex shrink-0 items-center gap-2">
+              {hasSources && <InlineSourceFavicons sources={sourcesToShow} />}
+              <SearchInjectionSummaryBadge webSearch={webSearch} />
+            </span>
+          )
         }
         isRunning={isSearching}
         startedAt={startedAt}
@@ -145,9 +185,29 @@ export const WebSearchProcess = memo(function WebSearchProcess({
                   className="mt-0.5 h-4 w-4 shrink-0 rounded-full"
                 />
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="text-xs opacity-50">
-                    {getDomainName(source.url)}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs opacity-50">
+                      {getDomainName(source.url)}
+                    </span>
+                    {source.injectionCheck === 'passed' && (
+                      <span className="inline-flex items-center gap-1 text-xs text-content-primary/50">
+                        <TfCheckmark
+                          className="h-3 w-3 shrink-0 text-highlight"
+                          aria-hidden="true"
+                        />
+                        <span>No prompt injection detected</span>
+                      </span>
+                    )}
+                    {source.injectionCheck === 'unchecked' && (
+                      <span className="inline-flex items-center gap-1 text-xs text-highlight">
+                        <TfWarning
+                          className="h-3 w-3 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>Not checked</span>
+                      </span>
+                    )}
+                  </div>
                   <span className="truncate font-medium">{source.title}</span>
                 </div>
               </a>

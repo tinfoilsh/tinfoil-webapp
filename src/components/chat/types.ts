@@ -16,10 +16,21 @@ export type Annotation = {
   url_citation: URLCitation
 }
 
+export type PromptInjectionCheckStatus =
+  'passed' | 'partial' | 'unchecked' | 'blocked' | 'unavailable' | 'disabled'
+
+export type PromptInjectionSummary = {
+  status: PromptInjectionCheckStatus
+  passed?: number
+  blocked?: number
+  unchecked?: number
+}
+
 export type WebSearchSource = {
   title: string
   url: string
   snippet?: string
+  injectionCheck?: PromptInjectionCheckStatus
 }
 
 export type WebSearchState = {
@@ -27,13 +38,15 @@ export type WebSearchState = {
   status: 'searching' | 'completed' | 'failed' | 'blocked'
   sources?: WebSearchSource[]
   reason?: string
+  promptInjection?: PromptInjectionSummary
 }
 
 export type URLFetchState = {
   id: string
   url: string
-  status: 'fetching' | 'completed' | 'failed'
+  status: 'fetching' | 'completed' | 'failed' | 'blocked'
   sources?: WebSearchSource[]
+  injectionCheck?: PromptInjectionCheckStatus
 }
 
 // Wall-clock stamps (epoch ms) recorded while streaming so a running step

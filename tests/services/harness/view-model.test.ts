@@ -117,6 +117,131 @@ describe('a message holding values a later harness may send', () => {
       },
     ])
   })
+
+  it('maps prompt-injection check outcomes on searches and page reads', () => {
+    const view = messageView(
+      reply([
+        {
+          id: 's',
+          type: 'tool_call',
+          toolCallId: 's',
+          name: 'web_search',
+          arguments: '{"query":"cats"}',
+          display: {
+            query: 'cats',
+            status: 'completed',
+            promptInjection: { status: 'passed', passed: 1 },
+            sources: [
+              {
+                url: 'https://cats.test',
+                title: 'Cats',
+                injectionCheck: 'passed',
+              },
+            ],
+          },
+        },
+        {
+          id: 'f',
+          type: 'tool_call',
+          toolCallId: 'f',
+          name: 'web_fetch',
+          arguments:
+            '{"urls":["https://a.test","https://u.test","https://b.test"]}',
+          display: {
+            status: 'completed',
+            promptInjection: {
+              status: 'partial',
+              passed: 1,
+              blocked: 1,
+              unchecked: 1,
+            },
+            sources: [
+              { url: 'https://a.test', title: 'A', injectionCheck: 'passed' },
+              {
+                url: 'https://u.test',
+                title: 'U',
+                injectionCheck: 'unchecked',
+              },
+            ],
+            failed: [{ url: 'https://b.test', injectionCheck: 'blocked' }],
+          },
+        },
+        {
+          id: 'f2',
+          type: 'tool_call',
+          toolCallId: 'f2',
+          name: 'web_fetch',
+          arguments: '{"urls":["https://c.test"]}',
+          display: {
+            status: 'failed',
+            promptInjection: { status: 'unavailable' },
+            sources: [],
+          },
+        },
+      ]),
+    )
+
+    expect(view.timeline).toEqual([
+      {
+        type: 'web_search',
+        id: 's',
+        state: {
+          query: 'cats',
+          status: 'completed',
+          promptInjection: { status: 'passed', passed: 1 },
+          sources: [
+            {
+              url: 'https://cats.test',
+              title: 'Cats',
+              injectionCheck: 'passed',
+            },
+          ],
+        },
+      },
+      {
+        type: 'url_fetches',
+        id: 'f',
+        fetches: [
+          {
+            id: 'f',
+            url: 'https://a.test',
+            status: 'completed',
+            injectionCheck: 'passed',
+            sources: [
+              { url: 'https://a.test', title: 'A', injectionCheck: 'passed' },
+            ],
+          },
+          {
+            id: 'f-1',
+            url: 'https://u.test',
+            status: 'completed',
+            injectionCheck: 'unchecked',
+            sources: [
+              {
+                url: 'https://u.test',
+                title: 'U',
+                injectionCheck: 'unchecked',
+              },
+            ],
+          },
+          {
+            id: 'f-2',
+            url: 'https://b.test',
+            status: 'blocked',
+            injectionCheck: 'blocked',
+            sources: [],
+          },
+          {
+            id: 'f2',
+            url: 'https://c.test',
+            status: 'failed',
+            injectionCheck: 'unavailable',
+            sources: [],
+          },
+        ],
+      },
+    ])
+  })
 })
 
 describe('the compaction markers of a chat', () => {

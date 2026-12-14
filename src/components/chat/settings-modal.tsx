@@ -3,6 +3,14 @@ import { cn } from '@/components/ui/utils'
 import { UserAvatar } from '@/components/user-avatar'
 import { API_BASE_URL } from '@/config'
 import {
+  DEFAULT_WEB_FETCH_MAX_CHARS,
+  formatWebFetchMaxChars,
+  NO_WEB_FETCH_CHAR_LIMIT,
+  PROMPT_INJECTION_FAIL_CLOSED_FEATURE,
+  WEB_FETCH_MAX_CHAR_OPTIONS,
+  WEB_FETCH_MAX_CHARS_FEATURE,
+} from '@/constants/chat'
+import {
   APP_STORE_SUBSCRIPTIONS_URL,
   DASHBOARD_URL,
   PRIVACY_POLICY_URL,
@@ -966,6 +974,19 @@ export function SettingsModal({
     'piiCheckEnabled',
     true,
   )
+
+  const promptInjectionFailClosedOffered = useSessionFeature(
+    PROMPT_INJECTION_FAIL_CLOSED_FEATURE,
+  )
+  const [promptInjectionFailClosed, setPromptInjectionFailClosed] =
+    useProfileSetting('promptInjectionFailClosed', false)
+
+  const webFetchMaxCharsOffered = useSessionFeature(WEB_FETCH_MAX_CHARS_FEATURE)
+  const [webFetchMaxChars, setWebFetchMaxChars] = useProfileSetting<number>(
+    'webFetchMaxChars',
+    DEFAULT_WEB_FETCH_MAX_CHARS,
+  )
+  const webFetchMaxCharsId = useId()
 
   // Enter inserts newline instead of sending (defaults to off)
   const [enterToNewlineEnabled, setEnterToNewlineEnabled] = useProfileSetting(
@@ -2735,8 +2756,8 @@ ${encryptionKey.replace('key_', '')}
                                 Automatic PII Blocking
                               </div>
                               <div className="font-aeonik-fono text-xs text-content-muted">
-                                Block web search queries that contain personal
-                                information.
+                                Remove personal information from outgoing web
+                                search queries.
                               </div>
                             </div>
                             <ToggleSwitch
@@ -2744,6 +2765,75 @@ ${encryptionKey.replace('key_', '')}
                               checked={piiCheckEnabled}
                               onChange={setPiiCheckEnabled}
                             />
+                          </div>
+                        )}
+
+                        {webSearchAvailable &&
+                          promptInjectionFailClosedOffered && (
+                            <div className="mt-4 flex items-start justify-between border-t border-border-subtle pt-4">
+                              <div className="mr-3 flex-1">
+                                <div className="font-aeonik text-sm font-medium text-content-primary">
+                                  Require prompt injection checks
+                                </div>
+                                <div className="font-aeonik-fono text-xs text-content-muted">
+                                  Fail web search if the prompt-injection filter
+                                  cannot be checked.
+                                </div>
+                              </div>
+                              <ToggleSwitch
+                                aria-label="Require prompt injection checks"
+                                checked={promptInjectionFailClosed}
+                                onChange={setPromptInjectionFailClosed}
+                              />
+                            </div>
+                          )}
+
+                        {webSearchAvailable && webFetchMaxCharsOffered && (
+                          <div className="mt-4 space-y-2 border-t border-border-subtle pt-4">
+                            <div>
+                              <label
+                                htmlFor={webFetchMaxCharsId}
+                                className="block font-aeonik text-sm font-medium text-content-primary"
+                              >
+                                Page truncation limit
+                              </label>
+                              <div className="font-aeonik-fono text-xs text-content-muted">
+                                Maximum text read from each fetched web page.
+                              </div>
+                            </div>
+                            <select
+                              id={webFetchMaxCharsId}
+                              value={String(webFetchMaxChars)}
+                              onChange={(e) => {
+                                const parsed = Number(e.target.value)
+                                if (
+                                  Number.isInteger(parsed) &&
+                                  (parsed === NO_WEB_FETCH_CHAR_LIMIT ||
+                                    parsed >= 1)
+                                ) {
+                                  setWebFetchMaxChars(parsed)
+                                }
+                              }}
+                              className={cn(
+                                'w-full rounded-md border py-2 pl-3 pr-8 text-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-border-strong',
+                                isDarkMode
+                                  ? 'border-border-strong bg-surface-chat text-content-secondary'
+                                  : 'border-border-subtle bg-surface-sidebar text-content-primary',
+                              )}
+                            >
+                              {!WEB_FETCH_MAX_CHAR_OPTIONS.some(
+                                (option) => option === webFetchMaxChars,
+                              ) && (
+                                <option value={String(webFetchMaxChars)}>
+                                  {formatWebFetchMaxChars(webFetchMaxChars)}
+                                </option>
+                              )}
+                              {WEB_FETCH_MAX_CHAR_OPTIONS.map((limit) => (
+                                <option key={limit} value={String(limit)}>
+                                  {formatWebFetchMaxChars(limit)}
+                                </option>
+                              ))}
+                            </select>
                           </div>
                         )}
                       </div>
