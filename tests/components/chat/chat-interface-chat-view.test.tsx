@@ -430,12 +430,26 @@ it('follows the guest chat’s return URL through sign-in and cloud unlock', asy
   const imported: unknown[] = []
   const { messages, ...summary } = TRIP
   const stored = { ...summary, messageCount: messages.length }
+  const cloudMessages = [
+    ...messages,
+    {
+      id: 'follow-up',
+      role: 'user',
+      createdAt: '2026-10-22T12:01:00Z',
+      content: 'We have a week in October.',
+    },
+  ]
   answerChatPage({
     '/v1/threads/import': (input) => {
       imported.push(input)
       return stored
     },
-    '/v1/threads/get': () => ({ ...stored, messages, hasOlder: false }),
+    '/v1/threads/get': () => ({
+      ...stored,
+      messages: cloudMessages,
+      messageCount: cloudMessages.length,
+      hasOlder: false,
+    }),
   })
   render(view(route))
   await screen.findByText('Where should we go?')
@@ -453,7 +467,8 @@ it('follows the guest chat’s return URL through sign-in and cloud unlock', asy
   expect(imported).toEqual([{ key: KEY, threadId: TRIP.id, thread: TRIP }])
   expect(await localThreadStore('guest').get(TRIP.id)).toBeNull()
   expect(await localThreadStore('device').get(TRIP.id)).toBeNull()
-  expect(screen.getByText('Where should we go?')).toBeInTheDocument()
+  await shownReply('We have a week in October.')
+  await shownReply('Where should we go?')
 })
 
 it('names the tab after a titled chat once it loads', async () => {
