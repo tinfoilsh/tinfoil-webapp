@@ -73,6 +73,7 @@ const auth = vi.hoisted(() => {
     supportedFirstFactors: [] as Array<{ strategy: string }>,
     identifier: null as string | null,
     firstFactorVerification: {
+      status: null as string | null,
       error: null as { code: string; longMessage: string } | null,
     },
     create: vi.fn(),
@@ -112,6 +113,7 @@ const auth = vi.hoisted(() => {
     sso: vi.fn(),
     verifications: {
       externalAccount: {
+        status: null as string | null,
         error: null as { code: string; longMessage: string } | null,
       },
       sendEmailCode: vi.fn(),
@@ -223,7 +225,9 @@ describe('SignInPage', () => {
     auth.signIn.supportedSecondFactors = []
     auth.signIn.supportedFirstFactors = []
     auth.signIn.identifier = null
+    auth.signIn.firstFactorVerification.status = null
     auth.signIn.firstFactorVerification.error = null
+    auth.signUp.verifications.externalAccount.status = null
     auth.signUp.verifications.externalAccount.error = null
     auth.signUp.status = 'missing_requirements'
     auth.signUp.id = undefined
@@ -832,6 +836,7 @@ describe('SignInPage', () => {
   it('waits for Clerk to load before resuming social consent', async () => {
     auth.router.query = { resume: '1' }
     auth.clerkLoaded = false
+    auth.signUp.id = 'social-sign-up'
     auth.signUp.missingFields = ['legal_accepted']
     const { rerender } = render(<SignInPage />)
 
@@ -890,6 +895,7 @@ describe('SignInPage', () => {
 
   it('collects consent together with missing social profile details', async () => {
     auth.router.query = { resume: '1' }
+    auth.signUp.id = 'social-sign-up'
     auth.signUp.missingFields = ['first_name', 'last_name', 'legal_accepted']
     render(<SignInPage />)
 
@@ -927,6 +933,7 @@ describe('SignInPage', () => {
 
   it('does not ask again when Clerk has already recorded social consent', async () => {
     auth.router.query = { resume: '1' }
+    auth.signUp.id = 'social-sign-up'
     auth.signUp.missingFields = ['first_name']
     render(<SignInPage />)
 
@@ -956,6 +963,7 @@ describe('SignInPage', () => {
 
   it('keeps a failed consent update retryable without restarting SSO', async () => {
     auth.router.query = { resume: '1' }
+    auth.signUp.id = 'social-sign-up'
     auth.signUp.missingFields = ['legal_accepted']
     auth.signUp.update.mockResolvedValueOnce({
       error: { longMessage: 'Could not save your consent. Please try again.' },
@@ -992,6 +1000,7 @@ describe('SignInPage', () => {
 
   it('does not finalize when consent is accepted but requirements remain', async () => {
     auth.router.query = { resume: '1' }
+    auth.signUp.id = 'social-sign-up'
     auth.signUp.missingFields = ['legal_accepted']
     render(<SignInPage />)
 
@@ -1307,22 +1316,88 @@ describe('SignInPage', () => {
     'shows a failed %s returned from the provider',
     async (attempt) => {
       auth.router.query = { resume: '1' }
-      auth.signUp.status = 'abandoned'
       const error = {
-        code: 'user_locked',
-        longMessage: 'Your account is locked.',
+        code: 'oauth_access_denied',
+        longMessage: 'You did not grant access to your Google account.',
       }
       if (attempt === 'sign-in') {
+        auth.signIn.firstFactorVerification.status = 'unverified'
         auth.signIn.firstFactorVerification.error = error
       } else {
+        auth.signUp.id = 'social-sign-up'
+        auth.signUp.verifications.externalAccount.status = 'unverified'
         auth.signUp.verifications.externalAccount.error = error
       }
 
       render(<SignInPage />)
 
       expect(await screen.findByRole('alert')).toHaveTextContent(
-        'Your account is locked.',
+        'You did not grant access to your Google account.',
       )
+      expect(
+        screen.queryByRole('heading', { name: 'Complete your account' }),
+      ).not.toBeInTheDocument()
     },
   )
+
+  it('shows the sign-in form when a resumed callback left nothing to continue', async () => {
+    auth.router.query = { resume: '1' }
+
+    render(<SignInPage />)
+
+    expect(
+      await screen.findByRole('button', { name: 'Continue with Google' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: 'Complete your account' }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('finishes a sign-up handed over from a sign-in that found no account', async () => {
+    auth.router.query = { resume: '1' }
+    auth.signIn.firstFactorVerification.status = 'transferable'
+    auth.signIn.firstFactorVerification.error = {
+      code: 'external_account_not_found',
+      longMessage: 'The External Account was not found.',
+    }
+    auth.signUp.id = 'social-sign-up'
+    auth.signUp.missingFields = ['legal_accepted']
+
+    render(<SignInPage />)
+
+    await screen.findByRole('heading', { name: 'Complete your account' })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('sends a returned sign-up to the identity provider when the organization requires SSO', async () => {
+    auth.router.query = { resume: '1' }
+    auth.signUp.id = 'social-sign-up'
+    auth.signUp.missingFields = ['enterprise_sso', 'legal_accepted']
+
+    render(<SignInPage />)
+
+    await waitFor(() => {
+      expect(auth.signUp.sso).toHaveBeenCalledWith(ENTERPRISE_SSO_REDIRECT)
+    })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('shows why a returned sign-up failed instead of sending it back to the identity provider', async () => {
+    auth.router.query = { resume: '1' }
+    auth.signUp.id = 'sso-sign-up'
+    auth.signUp.missingFields = ['enterprise_sso']
+    auth.signUp.verifications.externalAccount.status = 'unverified'
+    auth.signUp.verifications.externalAccount.error = {
+      code: 'enterprise_sso_user_attribute_missing',
+      longMessage: 'Your identity provider did not send an email address.',
+    }
+
+    render(<SignInPage />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Your identity provider did not send an email address.',
+    )
+    expect(auth.signUp.sso).not.toHaveBeenCalled()
+  })
 })
