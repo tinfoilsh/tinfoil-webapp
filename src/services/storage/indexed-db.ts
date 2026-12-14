@@ -24,6 +24,7 @@ export interface Chat extends Omit<ChatType, 'createdAt'> {
 export interface StoredChat extends Chat {
   isLocalOnly?: boolean
   isBlankChat?: boolean
+  pendingGuestSync?: string
 }
 
 export interface SaveChatResult {
@@ -695,16 +696,18 @@ export class IndexedDBStorage {
   async saveChat(
     chat: Chat,
     originals: ReadonlyMap<string, AttachmentOriginal> = new Map(),
+    insertOnly = false,
   ): Promise<SaveChatResult> {
     const chatSnapshot = snapshotChatForStorage(chat)
     return this.enqueueSave('saveChat', () =>
-      this.saveChatInternal(chatSnapshot, originals),
+      this.saveChatInternal(chatSnapshot, originals, insertOnly),
     )
   }
 
   private async saveChatInternal(
     chat: Chat,
     originals: ReadonlyMap<string, AttachmentOriginal>,
+    insertOnly: boolean,
   ): Promise<SaveChatResult> {
     this.assertActiveSaveGeneration()
     const db = await this.ensureDB()
@@ -774,6 +777,7 @@ export class IndexedDBStorage {
 
       getRequest.onsuccess = () => {
         const existingChat = getRequest.result as StoredChat | undefined
+        if (insertOnly && existingChat) return
 
         const normalizedAttachments = normalizeAttachmentPayloadsInTransaction(
           chat,
@@ -796,6 +800,9 @@ export class IndexedDBStorage {
           existingChat?.isLocalOnly === true
         const storedChat: StoredChat = {
           ...chat,
+          ...(existingChat?.pendingGuestSync
+            ? { pendingGuestSync: existingChat.pendingGuestSync }
+            : {}),
           messages: messagesForStorage as any,
           isLocalOnly,
         }
@@ -1037,6 +1044,22 @@ export class IndexedDBStorage {
         countRequest.onerror = () => reject(new Error('Failed to count chats'))
       })
     })
+  }
+
+  async isGuestSyncPending(id: string, userId: string): Promise<boolean> {
+    await this.waitForSaveQueue()
+    const db = await this.ensureDB()
+    return this.protectRead(
+      new Promise<boolean>((resolve, reject) => {
+        const request = db
+          .transaction(CHAT_SUMMARIES_STORE)
+          .objectStore(CHAT_SUMMARIES_STORE)
+          .get(id)
+        request.onsuccess = () =>
+          resolve(request.result?.pendingGuestSync === userId)
+        request.onerror = () => reject(request.error)
+      }),
+    )
   }
 
   async getChatSummaries(): Promise<StoredChat[]> {

@@ -168,10 +168,13 @@ export async function moveThreadOnDevice(
   from: LocalThreadStore,
   to: LocalThreadStore,
   threadId: string,
+  claim?: { checkOwner: () => void; pendingGuestSync?: string },
 ): Promise<StoredThread> {
   const { thread, originals } = await deviceCopy(from, threadId)
-  const saved = await to.add(thread, originals)
+  claim?.checkOwner()
+  const saved = await to.add(thread, originals, claim?.pendingGuestSync)
   if (!saved) throw alreadyOnDevice()
+  claim?.checkOwner()
   await from.delete(threadId)
   return saved
 }
@@ -190,6 +193,12 @@ export async function moveThreadToCloud(
     threadId,
     thread: original,
   })
+  if (summary?.id !== threadId)
+    throw new HarnessError({
+      code: ERROR_CODES.upstreamRefused,
+      action: ERROR_ACTIONS.retry,
+      message: 'The chat service did not confirm the imported chat.',
+    })
   try {
     await store.delete(threadId)
   } catch (cause) {

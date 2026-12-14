@@ -63,7 +63,11 @@ export interface LocalThreadStore {
   // Stores a chat that arrives from elsewhere, such as the cloud, under its
   // own id, even one deleted from this device before. A chat already stored
   // under the id is kept, and null is returned.
-  add(thread: StoredThread, originals?: Originals): Promise<StoredThread | null>
+  add(
+    thread: StoredThread,
+    originals?: Originals,
+    pendingGuestSync?: string,
+  ): Promise<StoredThread | null>
   originals(id: string, attachmentIds: readonly string[]): Promise<Originals>
   delete(id: string): Promise<void>
   deleteAll(): Promise<number>
@@ -508,7 +512,11 @@ function threadOf(row: Value): StoredThread {
 interface Backend {
   summaries(): Promise<{ row: Value; messageCount: number }[]>
   read(id: string): Promise<Value | null>
-  write(thread: StoredThread, originals: Originals): Promise<boolean>
+  write(
+    thread: StoredThread,
+    originals: Originals,
+    insert?: { pendingGuestSync?: string },
+  ): Promise<boolean>
   originals(id: string, attachmentIds: readonly string[]): Promise<Originals>
   remove(id: string): Promise<void>
   ids(): Promise<string[]>
@@ -567,11 +575,14 @@ function indexedDBBackend(storage: IndexedDBStorage): Backend {
       const row = await storage.getChat(id)
       return row?.isLocalOnly ? obj(row) : null
     },
-    async write(thread, originals) {
+    async write(thread, originals, insert) {
       const row = rowOf(thread)
       const result = await storage.saveChat(
         {
           ...row,
+          ...(insert?.pendingGuestSync
+            ? { pendingGuestSync: insert.pendingGuestSync }
+            : {}),
           // Every stored attachment needs some payload for the payload store.
           messages: row.messages.map((message) =>
             message.attachments
@@ -587,6 +598,7 @@ function indexedDBBackend(storage: IndexedDBStorage): Backend {
           ),
         } as unknown as StoredChatRow,
         originals,
+        !!insert,
       )
       return result.saved
     },
@@ -697,7 +709,7 @@ function guestBackend(): Backend {
         if (!thread) continue
         if (
           !(await database.read(id)) &&
-          !(await database.write(thread, new Map()))
+          !(await database.write(thread, new Map(), {}))
         )
           continue
         sessionChatStorage.deleteChat(id)
@@ -931,12 +943,13 @@ function createStore(
         return next
       })
     },
-    add(thread, originals = new Map()) {
+    add(thread, originals = new Map(), pendingGuestSync) {
       return serialize(thread.id, async () => {
         if (await backend.read(thread.id)) return null
         markDeleted([thread.id], false)
         unreadable.delete(thread.id)
-        if (!(await backend.write(thread, originals))) return null
+        if (!(await backend.write(thread, originals, { pendingGuestSync })))
+          return null
         emit({ reason: 'save', ids: [thread.id] })
         return thread
       })

@@ -413,6 +413,49 @@ const TRIP = storedThread('trip-chat', {
   ],
 })
 
+it('follows the guest chat’s return URL through sign-in and cloud unlock', async () => {
+  await localThreadStore('guest').add(TRIP)
+  signIn({ cloud: true, locked: true })
+  const route = { initialChatId: TRIP.id, isLocalChatUrl: true }
+  const locked = render(view(route))
+  await screen.findByText('Where should we go?')
+  expect(await localThreadStore('device').get(TRIP.id)).toEqual(TRIP)
+  expect(await localThreadStore('guest').get(TRIP.id)).toBeNull()
+  expect(client.post.mock.calls.map(([path]) => path)).not.toContain(
+    '/v1/threads/import',
+  )
+  locked.unmount()
+  sessionStorage.clear()
+  const api = signIn({ cloud: true, locked: true })
+  const imported: unknown[] = []
+  const { messages, ...summary } = TRIP
+  const stored = { ...summary, messageCount: messages.length }
+  answerChatPage({
+    '/v1/threads/import': (input) => {
+      imported.push(input)
+      return stored
+    },
+    '/v1/threads/get': () => ({ ...stored, messages, hasOlder: false }),
+  })
+  render(view(route))
+  await screen.findByText('Where should we go?')
+  expect(await localThreadStore('device').get(TRIP.id)).toEqual(TRIP)
+  expect(imported).toEqual([])
+  vi.spyOn(api, 'key').mockReturnValue(KEY)
+  act(() => publish({ keyLocked: false, keyReady: true, profileReady: true }))
+  await waitFor(() =>
+    expect(chatPage.router.replace).toHaveBeenCalledWith(
+      `/chat/${TRIP.id}`,
+      undefined,
+      { shallow: true },
+    ),
+  )
+  expect(imported).toEqual([{ key: KEY, threadId: TRIP.id, thread: TRIP }])
+  expect(await localThreadStore('guest').get(TRIP.id)).toBeNull()
+  expect(await localThreadStore('device').get(TRIP.id)).toBeNull()
+  expect(screen.getByText('Where should we go?')).toBeInTheDocument()
+})
+
 it('names the tab after a titled chat once it loads', async () => {
   signIn()
   await localThreadStore('device').add(TRIP)

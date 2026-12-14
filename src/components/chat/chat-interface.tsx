@@ -335,7 +335,8 @@ export function ChatInterface({
       !currentChat.id ||
       currentChat.isTemporary ||
       currentChat.pendingSave ||
-      currentChat.id === initialChatId
+      (currentChat.id === initialChatId &&
+        !!currentChat.isLocalOnly === isLocalChatUrl)
     )
       return
     const path = getChatPath(currentChat.id, {
@@ -357,6 +358,7 @@ export function ChatInterface({
     currentChat.pendingSave,
     currentChat.projectId,
     initialChatId,
+    isLocalChatUrl,
     suppressIntroModals,
     router,
     thread.report,

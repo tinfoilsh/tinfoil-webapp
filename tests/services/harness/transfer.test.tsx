@@ -1,3 +1,5 @@
+import { AUTH_ACTIVE_USER_ID } from '@/constants/storage-keys'
+import { claimGuestChats } from '@/services/harness/guest-history'
 import { localThreadStore } from '@/services/harness/local-threads'
 import { REJOIN_DELAYS_MS } from '@/services/harness/run-controller'
 import { HarnessError } from '@/services/harness/sse'
@@ -123,6 +125,93 @@ async function renderThreads(cloud: ThreadSummary[]) {
 }
 
 resetChatStoresAroundEachTest()
+
+describe('signing in with guest chats', () => {
+  const guest = localThreadStore('guest')
+
+  it('keeps the open guest chat, its original photo and the other chats in the personal database', async () => {
+    const originals = new Map([
+      ['a'.repeat(36), { mimeType: 'image/png', base64: 'b3JpZ2luYWw=' }],
+    ])
+    await guest.add(deviceCopy, originals)
+    const other = storedThread(OTHER_ID, { title: 'Another guest chat' })
+    await guest.add(other)
+    signIn()
+    const { result } = renderHook(() =>
+      useThread(CHAT_ID, null, { local: true }),
+    )
+    await waitFor(() =>
+      expect(
+        result.current.chat.messages.map(({ content }) => content),
+      ).toEqual(['Look at these', 'Nice beds']),
+    )
+    await waitFor(async () => expect(await guest.list()).toEqual([]))
+    expect(await stored(CHAT_ID)).toEqual(deviceCopy)
+    expect(await stored(OTHER_ID)).toEqual(other)
+    expect(
+      await localThreadStore('device').originals(CHAT_ID, [
+        ...originals.keys(),
+      ]),
+    ).toEqual(originals)
+    expect(transfers()).toEqual([])
+  })
+
+  it('leaves guest chats intact if the active account changes before the local copy is made', async () => {
+    await guest.add(deviceCopy)
+    const api = signIn()
+    const read = guest.originals.bind(guest)
+    vi.spyOn(guest, 'originals').mockImplementationOnce(async (...args) => {
+      const originals = await read(...args)
+      localStorage.setItem(AUTH_ACTIVE_USER_ID, 'bob')
+      return originals
+    })
+    await expect(claimGuestChats(api)).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    expect(await guest.get(CHAT_ID)).toEqual(deviceCopy)
+    expect(await stored(CHAT_ID)).toBeNull()
+  })
+
+  it('never claims a guest chat into an organization or overwrites an existing personal chat', async () => {
+    await guest.add(deviceCopy)
+    const api = signIn()
+    client.workspace = 'org_acme'
+    await claimGuestChats(api)
+    expect(await guest.get(CHAT_ID)).toEqual(deviceCopy)
+    expect(await stored(CHAT_ID)).toBeNull()
+    client.workspace = null
+    const other = storedThread(CHAT_ID, { title: 'Already mine' })
+    await localThreadStore('device').add(other)
+    await claimGuestChats(api)
+    expect(await guest.get(CHAT_ID)).toEqual(deviceCopy)
+    expect(await stored(CHAT_ID)).toEqual(other)
+  })
+
+  it('preserves the full device copy when cloud storage does not confirm the imported ID', async () => {
+    await guest.add(deviceCopy)
+    const local = storedThread(OTHER_ID, { title: 'Keep local' })
+    await localThreadStore('device').add(local)
+    signIn({ cloud: true })
+    client.post.mockImplementation(async (path) => {
+      if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+      if (path === '/v1/threads/import') return summary(OTHER_ID, 'Wrong chat')
+      throw new Error(`Unexpected ${path}`)
+    })
+    const { result } = renderHook(() => useThread())
+    await waitFor(() =>
+      expect(transfers()).toEqual([
+        [
+          '/v1/threads/import',
+          { key: KEY, threadId: CHAT_ID, thread: deviceCopy },
+        ],
+      ]),
+    )
+    expect(await guest.get(CHAT_ID)).toBeNull()
+    expect(await stored(CHAT_ID)).toEqual(deviceCopy)
+    expect(await stored(OTHER_ID)).toEqual(local)
+    expect(result.current.chats.filter((chat) => !chat.isLocalOnly)).toEqual([])
+  })
+})
 
 describe('moving a stored chat to this device', () => {
   it('stores the transcript under the same id and then deletes the cloud copy', async () => {
