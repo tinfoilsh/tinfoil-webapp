@@ -30,6 +30,7 @@ const UNSUPPORTED_REQUIREMENTS_MESSAGE =
 const ENTERPRISE_SSO_STRATEGY = 'enterprise_sso'
 const IDENTIFIER_NOT_FOUND_ERROR_CODE = 'form_identifier_not_found'
 const INVALID_STRATEGY_ERROR_CODE = 'strategy_for_user_invalid'
+const TRANSFERABLE_VERIFICATION_STATUS = 'transferable'
 const SSO_UNAVAILABLE_MESSAGE =
   'Single sign-on is not set up for this email address.'
 
@@ -698,7 +699,16 @@ export default function SignInPage({
       return
     }
 
-    if (signIn.status === 'needs_first_factor') {
+    // A transferable verification carries an error that only says which
+    // flow continues the attempt, so it is not a failure.
+    const isTransferable = (verification: { status: string | null }) =>
+      verification.status === TRANSFERABLE_VERIFICATION_STATUS
+
+    // A sign-in handed over to a sign-up is continued there instead.
+    if (
+      signIn.status === 'needs_first_factor' &&
+      !isTransferable(signIn.firstFactorVerification)
+    ) {
       resumeAttemptedRef.current = true
       const hasEmailCode = signIn.supportedFirstFactors.some(
         (factor) => factor.strategy === 'email_code',
@@ -742,24 +752,38 @@ export default function SignInPage({
       return
     }
 
-    if (signUp.status === 'missing_requirements') {
+    const failedVerification = [
+      signIn.firstFactorVerification,
+      signUp.verifications.externalAccount,
+    ].find(
+      (verification) => verification.error && !isTransferable(verification),
+    )
+    if (failedVerification?.error) {
       resumeAttemptedRef.current = true
+      setErrorMessage(
+        getClerkErrorMessage(failedVerification.error, AUTH_ERROR_MESSAGE),
+      )
+      return
+    }
+
+    // Clerk reports missing requirements for a sign-up that was never
+    // started, so only one with an ID is resumed.
+    if (signUp.id && signUp.status === 'missing_requirements') {
+      resumeAttemptedRef.current = true
+      if (signUp.missingFields.includes(ENTERPRISE_SSO_STRATEGY)) {
+        void runAuthAction(
+          'sso',
+          'Could not continue SSO sign-up',
+          'resumeEnterpriseSsoSignUp',
+          redirectSignUpToIdentityProvider,
+        )
+        return
+      }
       void runAuthAction(
         'details',
         'Could not resume social sign-up',
         'resumeSsoSignUp',
         showAdditionalRequirements,
-      )
-      return
-    }
-
-    const verificationError =
-      signIn.firstFactorVerification.error ??
-      signUp.verifications.externalAccount.error
-    if (verificationError) {
-      resumeAttemptedRef.current = true
-      setErrorMessage(
-        getClerkErrorMessage(verificationError, AUTH_ERROR_MESSAGE),
       )
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
