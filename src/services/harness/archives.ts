@@ -49,6 +49,7 @@ const EXPORT_FILENAMES: Record<ExportFormat, string> = {
   conversations: 'tinfoil-chats.zip',
 }
 
+// Guest exports read the guest database when available. In the tab fallback:
 // The chats kept on this device: the account's, or a signed-out visitor's,
 // which last as long as the browser tab.
 const deviceStore = (api: HarnessAPI) =>

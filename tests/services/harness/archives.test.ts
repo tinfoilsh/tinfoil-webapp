@@ -165,31 +165,39 @@ describe('runImports', () => {
     ).toEqual([kept])
   })
 
-  it("exports guest chats, never an account's chats on this device", async () => {
-    const accountChat = storedThread('account-chat', { title: 'Account data' })
-    await localThreadStore('device').add(accountChat)
-    signIn({ userId: null })
-    const tabChat = storedThread('tab-chat', { title: 'Tab chat' })
-    await localThreadStore('guest').add(tabChat)
-    client.multipart.mockResolvedValue(new Response(new Blob(['zip'])))
+  it.each(['guest', 'tab'] as const)(
+    "exports %s chats, never an account's chats on this device",
+    async (scope) => {
+      const accountChat = storedThread('account-chat', {
+        title: 'Account data',
+      })
+      await localThreadStore('device').add(accountChat)
+      signIn({ userId: null })
+      const guestChat = storedThread(`${scope}-chat`, {
+        title: `${scope} chat`,
+      })
+      await localThreadStore(scope).add(guestChat)
+      if (scope === 'tab') vi.stubGlobal('indexedDB', undefined)
+      client.multipart.mockResolvedValue(new Response(new Blob(['zip'])))
 
-    expect(await exportArchive('conversations', { cloud: true })).toEqual({
-      chats: 1,
-      warnings: [],
-    })
-    const [path, form] = client.multipart.mock.calls[0] as [string, FormData]
-    expect([
-      path,
-      ...[...form.entries()].map(([name, value]) => [
-        name,
-        JSON.parse(value as string),
-      ]),
-    ]).toEqual([
-      '/v1/export',
-      ['options', { format: 'conversations' }],
-      ['thread', tabChat],
-    ])
-  })
+      expect(await exportArchive('conversations', { cloud: true })).toEqual({
+        chats: 1,
+        warnings: [],
+      })
+      const [path, form] = client.multipart.mock.calls[0] as [string, FormData]
+      expect([
+        path,
+        ...[...form.entries()].map(([name, value]) => [
+          name,
+          JSON.parse(value as string),
+        ]),
+      ]).toEqual([
+        '/v1/export',
+        ['options', { format: 'conversations' }],
+        ['thread', guestChat],
+      ])
+    },
+  )
 
   it('finishes each file before uploading the next and leaves the last running', async () => {
     statuses = {
