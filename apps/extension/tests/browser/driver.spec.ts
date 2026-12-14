@@ -2004,6 +2004,57 @@ test('coordinate actions use the captured viewport and reject changed screenshot
   await expect(page.locator('#save')).toHaveAttribute('data-clicks', '1')
 })
 
+test('closed country pickers leave room for later fields and scoped reads page through their options', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent(`
+    <label>Country<select>${Array.from(
+      { length: 500 },
+      (_, i) => `<option>Country of issue number ${i}</option>`,
+    ).join('')}</select></label>
+    <button aria-expanded="false">Part B</button>
+    <label>Reference<input value="ABC123"></label>`)
+  const read = await execute({ action: 'read', tabId, interactive: true })
+  expect(read.text).toContain('textbox "Reference" val="ABC123"')
+  expect(read.text).toContain('button "Part B" [collapsed]')
+  expect(read.text).not.toContain(':option ')
+  const action = {
+    action: 'read',
+    tabId,
+    interactive: true,
+    selector: ref(read.text, 'Country'),
+  } satisfies BrowserAction
+  const first = await execute(action)
+  const next = first.text.match(/ref="([^"]+)"/)?.[1]
+  expect(next).toBeTruthy()
+  const second = await execute({ ...action, ref: next })
+  const all = first.text + second.text
+  expect(
+    [...all.matchAll(/:option "Country of issue number (\d+)"/g)].map((m) =>
+      Number(m[1]),
+    ),
+  ).toEqual(Array.from({ length: 500 }, (_, i) => i))
+  expect(second.text).not.toContain('more nodes')
+  expect(second.text).not.toContain('ABC123')
+})
+
+test('a text continuation reads the remaining characters without splitting Unicode', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent('<p>abc𐐀def</p>')
+  const action = {
+    action: 'text',
+    tabId,
+    full: true,
+    maxChars: 4,
+  } satisfies BrowserAction
+  const first = await execute(action)
+  expect(first.text).toMatch(/\nabc𐐀$/)
+  const next = first.text.match(/ref="([^"]+)"/)?.[1]
+  expect(next).toBeTruthy()
+  const second = await execute({ ...action, ref: next })
+  expect(second.text).toMatch(/\ndef$/)
+  expect(second.text).not.toContain('more text')
+})
+
 test('long pages are read whole and offscreen targets are scrolled into view', async () => {
   const { page, tabId } = await startFixture('/long')
   const read = await execute({ action: 'read', tabId })

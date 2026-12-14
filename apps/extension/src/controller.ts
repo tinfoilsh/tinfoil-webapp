@@ -108,6 +108,8 @@ const NO_SAVES: Record<string, AnswerSaveStatus> = {}
 // page the question is about.
 const PAGE_ACCESS_INSTRUCTIONS =
   'The user writes to you from a panel beside the web page they have open, and what they ask is usually about that page. Before you answer, look at the page: call browser_action with action "text" for what the page says, or "read" for what can be done on it, and no tabId, which works in the tab they are looking at. Answer without looking only when the request plainly has nothing to do with a page, such as a greeting or a question about what you just said. Do not answer from memory about what a page says, and do not ask the user to paste or describe what you can read yourself. If the page cannot be read or an action fails, and the request needs it, explain the reason the browser returned and what the user can do next. Do not guess why access failed or silently use a different tab.'
+const FORM_INSTRUCTIONS =
+  'Work through the requested sections without pausing for progress reports. Use read with interactive to check field values. A closed dropdown omits its options: use read with its selector to list them, or select with its ref and the known label in text. If a read or text header gives a continuation ref, repeat that action with the same options and that ref to see the rest. An omitted field is not evidence that its value is missing.'
 // What the model is told of a task it cannot finish alone: a model not told
 // to ask fills in what it does not know, or stops without saying what it
 // needs.
@@ -916,6 +918,7 @@ export class TaskController {
         additionalContext: [
           task.prompt?.instructions,
           PAGE_ACCESS_INSTRUCTIONS,
+          FORM_INSTRUCTIONS,
           asksInCard ? ASK_IN_CARD_INSTRUCTIONS : ASK_INSTRUCTIONS,
           `For web searches, use browser_action with action "open", url "${SEARCH_DESTINATION}", and text containing the plain search terms. The extension opens the results in ${engine}, the user's chosen engine. Open ordinary links by URL.`,
         ]

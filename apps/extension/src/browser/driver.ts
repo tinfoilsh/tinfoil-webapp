@@ -2,6 +2,7 @@ import { logError } from '@tinfoil/chat-client/logging'
 import type { BrowserAction, BrowserResult } from '@tinfoil/chat-client/types'
 import type { Protocol } from 'devtools-protocol'
 import type { ProtocolMapping } from 'devtools-protocol/types/protocol-mapping'
+import { continueWith, startOf } from './continuation'
 import {
   chooseOption,
   glideIntoView,
@@ -260,11 +261,11 @@ const KEY_CODES = {
 type Session = chrome.debugger.DebuggerSession
 type ReadOptions = Pick<
   BrowserAction,
-  'interactive' | 'diff' | 'selector' | 'maxTokens' | 'depth'
+  'interactive' | 'diff' | 'selector' | 'maxTokens' | 'depth' | 'ref'
 >
 // What an action is answered with: the page's controls and headings.
 const FOLLOW_UP: ReadOptions = { interactive: true }
-type TextOptions = Pick<BrowserAction, 'full' | 'selector' | 'maxChars'>
+type TextOptions = Pick<BrowserAction, 'full' | 'selector' | 'maxChars' | 'ref'>
 type Extraction = {
   mode: 'readability' | 'readability_fallback' | 'raw'
   text: string
@@ -1255,6 +1256,8 @@ export class BrowserDriver {
       url: tab.url || '',
       interactive: options.interactive ?? false,
       depth: options.depth ?? NO_DEPTH_LIMIT,
+      scoped: !!options.selector,
+      start: startOf(options.ref),
       maxTokens: Math.min(
         options.maxTokens ?? MAX_SNAPSHOT_TOKENS,
         MAX_SNAPSHOT_TOKENS,
@@ -1482,15 +1485,24 @@ export class BrowserDriver {
         .replace(/ {2,}/g, ' ')
         .trim(),
     )
+    const start = startOf(options.ref)
+    const chunk = chars.slice(start, start + limit).join('')
+    // A character limit alone can exceed the harness's byte budget.
+    const { read } = new TextEncoder().encodeInto(
+      chunk,
+      new Uint8Array(MAX_TEXT_CHARS),
+    )
+    const kept = chunk.slice(0, read)
+    const next = start + Array.from(kept).length
     const truncated =
-      chars.length > limit ? ` (truncated to ${limit} chars)` : ''
+      next < chars.length ? ` (more text; ${continueWith('text', next)})` : ''
     return {
       text:
         framed(
           id,
           settled,
           `# ${tab.title || ''} | ${tab.url || ''} | ${extraction.mode}${truncated}`,
-        ) + chars.slice(0, limit).join(''),
+        ) + kept,
     }
   }
 
