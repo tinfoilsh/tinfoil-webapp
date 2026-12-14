@@ -3,7 +3,7 @@
 import { LegalConsent } from '@/components/legal-consent'
 import { Logo } from '@/components/logo'
 import { Button } from '@/components/ui/button'
-import { getClerkErrorMessage } from '@/utils/clerk-errors'
+import { getClerkErrorMessage, hasClerkErrorCode } from '@/utils/clerk-errors'
 import { logError } from '@/utils/error-handling'
 import { sanitizeRelativeRedirect } from '@/utils/redirect-url'
 import { useAuth, useClerk, useSignIn, useSignUp } from '@clerk/react'
@@ -12,7 +12,7 @@ import { useRouter } from 'next/router'
 import { useEffect, useRef, useState } from 'react'
 import { FaApple } from 'react-icons/fa'
 import { FcGoogle } from 'react-icons/fc'
-import { PiSpinner } from 'react-icons/pi'
+import { PiBuildings, PiSpinner } from 'react-icons/pi'
 
 const POST_AUTH_REDIRECT_URL = '/'
 const SSO_CALLBACK_URL = '/sso-callback'
@@ -27,14 +27,21 @@ const LEGAL_CONSENT_REQUIRED_MESSAGE =
   'Please confirm that you have read and agree to the Terms of Service and Privacy Policy.'
 const UNSUPPORTED_REQUIREMENTS_MESSAGE =
   'Your account needs additional setup. Please contact support.'
+const ENTERPRISE_SSO_STRATEGY = 'enterprise_sso'
+const IDENTIFIER_NOT_FOUND_ERROR_CODE = 'form_identifier_not_found'
+const INVALID_STRATEGY_ERROR_CODE = 'strategy_for_user_invalid'
+const SSO_UNAVAILABLE_MESSAGE =
+  'Single sign-on is not set up for this email address.'
 
 type AuthMode = 'signin' | 'signup'
-type AuthStep = 'email' | 'code' | 'details' | 'reset-email' | 'reset-password'
+type AuthStep =
+  'email' | 'sso' | 'code' | 'details' | 'reset-email' | 'reset-password'
 type VerificationKind =
   'primary' | 'signup' | 'mfa' | 'totp' | 'backup' | 'reset'
 type PendingAction =
   | 'google'
   | 'apple'
+  | 'sso'
   | 'email'
   | 'verify'
   | 'resend'
@@ -130,6 +137,13 @@ export default function SignInPage({
   const postAuthRedirectUrl =
     sanitizeRelativeRedirect(router.query.redirect_url) ??
     POST_AUTH_REDIRECT_URL
+
+  // Carry the return path on the callback URL so resumed flows (MFA,
+  // sign-up details) can restore it when they land back on /signin.
+  const redirectCallbackUrl =
+    postAuthRedirectUrl === POST_AUTH_REDIRECT_URL
+      ? SSO_CALLBACK_URL
+      : `${SSO_CALLBACK_URL}?redirect_url=${encodeURIComponent(postAuthRedirectUrl)}`
 
   useEffect(() => {
     if (!router.isReady || !isAuthLoaded || !isSignedIn) return
@@ -268,12 +282,6 @@ export default function SignInPage({
       'Could not start social sign-in',
       'handleSocialSignIn',
       async () => {
-        // Carry the return path on the callback URL so resumed flows (MFA,
-        // sign-up details) can restore it when they land back on /signin.
-        const redirectCallbackUrl =
-          postAuthRedirectUrl === POST_AUTH_REDIRECT_URL
-            ? SSO_CALLBACK_URL
-            : `${SSO_CALLBACK_URL}?redirect_url=${encodeURIComponent(postAuthRedirectUrl)}`
         const params = {
           strategy,
           redirectCallbackUrl,
@@ -285,6 +293,78 @@ export default function SignInPage({
         if (error) {
           setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
         }
+      },
+    )
+  }
+
+  const requiresEnterpriseSso = () =>
+    signIn.supportedFirstFactors.some(
+      (factor) => factor.strategy === ENTERPRISE_SSO_STRATEGY,
+    )
+
+  // Sends the current sign-in to its organization's identity provider.
+  const redirectToIdentityProvider = async () => {
+    const { error } = await signIn.sso({
+      strategy: ENTERPRISE_SSO_STRATEGY,
+      redirectCallbackUrl,
+      redirectUrl: postAuthRedirectUrl,
+    })
+    if (error) {
+      setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
+    }
+  }
+
+  // Starts a new sign-in for the email first: signIn.sso() would otherwise
+  // reuse an earlier attempt made with a different email.
+  const startEnterpriseSso = async () => {
+    const { error } = await signIn.create({ identifier: emailAddress })
+    if (error) return { started: false, error }
+    if (!requiresEnterpriseSso()) return { started: false, error: null }
+    await redirectToIdentityProvider()
+    return { started: true, error: null }
+  }
+
+  // Sends the current sign-up to its organization's identity provider.
+  const redirectSignUpToIdentityProvider = async () => {
+    const { error } = await signUp.sso({
+      strategy: ENTERPRISE_SSO_STRATEGY,
+      redirectCallbackUrl,
+      redirectUrl: postAuthRedirectUrl,
+    })
+    if (error) {
+      setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
+    }
+  }
+
+  // An email without an account can still belong to an organization that
+  // requires SSO, which Clerk reports on a sign-up for it.
+  const startEnterpriseSsoSignUp = async () => {
+    const { error } = await signUp.create({ emailAddress })
+    if (error || !signUp.missingFields.includes(ENTERPRISE_SSO_STRATEGY)) {
+      return false
+    }
+    await redirectSignUpToIdentityProvider()
+    return true
+  }
+
+  const handleSsoSubmit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    await runAuthAction(
+      'sso',
+      'Could not start SSO sign-in',
+      'handleSsoSubmit',
+      async () => {
+        const { started, error } = await startEnterpriseSso()
+        if (started) return
+        if (
+          error &&
+          !hasClerkErrorCode(error, IDENTIFIER_NOT_FOUND_ERROR_CODE)
+        ) {
+          setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
+          return
+        }
+        if (error && (await startEnterpriseSsoSignUp())) return
+        setErrorMessage(SSO_UNAVAILABLE_MESSAGE)
       },
     )
   }
@@ -318,6 +398,11 @@ export default function SignInPage({
             return
           }
 
+          if (signUp.missingFields.includes(ENTERPRISE_SSO_STRATEGY)) {
+            await redirectSignUpToIdentityProvider()
+            return
+          }
+
           if (signUp.unverifiedFields.includes('email_address')) {
             setVerificationKind('signup')
             setCode('')
@@ -347,6 +432,13 @@ export default function SignInPage({
           password,
         })
         if (error) {
+          // Clerk refuses a password for an email whose organization requires SSO.
+          if (
+            hasClerkErrorCode(error, INVALID_STRATEGY_ERROR_CODE) &&
+            (await startEnterpriseSso()).started
+          ) {
+            return
+          }
           setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
           return
         }
@@ -609,7 +701,22 @@ export default function SignInPage({
         (factor) => factor.strategy === 'email_code',
       )
       if (!hasEmailCode) {
-        setErrorMessage(UNSUPPORTED_REQUIREMENTS_MESSAGE)
+        const verificationError = signIn.firstFactorVerification.error
+        if (verificationError) {
+          // A failed attempt must not be sent back to the identity provider.
+          setErrorMessage(
+            getClerkErrorMessage(verificationError, AUTH_ERROR_MESSAGE),
+          )
+        } else if (requiresEnterpriseSso()) {
+          void runAuthAction(
+            'sso',
+            'Could not continue SSO sign-in',
+            'resumeEnterpriseSso',
+            redirectToIdentityProvider,
+          )
+        } else {
+          setErrorMessage(UNSUPPORTED_REQUIREMENTS_MESSAGE)
+        }
         return
       }
       if (signIn.identifier) {
@@ -639,6 +746,17 @@ export default function SignInPage({
         'Could not resume social sign-up',
         'resumeSsoSignUp',
         showAdditionalRequirements,
+      )
+      return
+    }
+
+    const verificationError =
+      signIn.firstFactorVerification.error ??
+      signUp.verifications.externalAccount.error
+    if (verificationError) {
+      resumeAttemptedRef.current = true
+      setErrorMessage(
+        getClerkErrorMessage(verificationError, AUTH_ERROR_MESSAGE),
       )
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -693,38 +811,42 @@ export default function SignInPage({
               ? mode === 'signup'
                 ? 'Create your account'
                 : 'Welcome back'
-              : step === 'details'
-                ? 'Complete your account'
-                : step === 'reset-email'
-                  ? 'Reset your password'
-                  : step === 'reset-password'
-                    ? 'Choose a new password'
-                    : verificationKind === 'backup'
-                      ? 'Use a recovery code'
-                      : verificationKind === 'totp'
-                        ? 'Two-step verification'
-                        : verificationKind === 'signup'
-                          ? 'Verify your email'
-                          : 'Check your email'}
+              : step === 'sso'
+                ? 'Continue with SSO'
+                : step === 'details'
+                  ? 'Complete your account'
+                  : step === 'reset-email'
+                    ? 'Reset your password'
+                    : step === 'reset-password'
+                      ? 'Choose a new password'
+                      : verificationKind === 'backup'
+                        ? 'Use a recovery code'
+                        : verificationKind === 'totp'
+                          ? 'Two-step verification'
+                          : verificationKind === 'signup'
+                            ? 'Verify your email'
+                            : 'Check your email'}
           </h1>
           <p className="mt-1 text-lg leading-tight text-content-muted">
             {step === 'email'
               ? mode === 'signup'
                 ? 'Sign up with Google, Apple, or email'
                 : 'Sign in with Google, Apple, or email'
-              : step === 'details'
-                ? 'Complete the required information below'
-                : step === 'reset-email'
-                  ? 'Enter the email address for your account'
-                  : step === 'reset-password'
-                    ? 'Use a strong password you do not use elsewhere'
-                    : verificationKind === 'backup'
-                      ? 'Enter one of your saved recovery codes'
-                      : verificationKind === 'totp'
-                        ? 'Enter the code from your authenticator app'
-                        : verificationKind === 'signup'
-                          ? `Enter the verification code for ${emailAddress}`
-                          : `We sent a verification code to ${emailAddress}`}
+              : step === 'sso'
+                ? 'Enter your work email to continue'
+                : step === 'details'
+                  ? 'Complete the required information below'
+                  : step === 'reset-email'
+                    ? 'Enter the email address for your account'
+                    : step === 'reset-password'
+                      ? 'Use a strong password you do not use elsewhere'
+                      : verificationKind === 'backup'
+                        ? 'Enter one of your saved recovery codes'
+                        : verificationKind === 'totp'
+                          ? 'Enter the code from your authenticator app'
+                          : verificationKind === 'signup'
+                            ? `Enter the verification code for ${emailAddress}`
+                            : `We sent a verification code to ${emailAddress}`}
           </p>
         </div>
 
@@ -766,6 +888,27 @@ export default function SignInPage({
                   <FaApple className="h-4 w-4" aria-hidden="true" />
                 )}
                 Continue with Apple
+              </Button>
+              <Button
+                type="button"
+                variant="landingOutline"
+                size="landing"
+                disabled={isPending}
+                onClick={() => {
+                  setErrorMessage(null)
+                  setStep('sso')
+                }}
+                className="w-full"
+              >
+                {pendingAction === 'sso' ? (
+                  <PiSpinner
+                    className="h-4 w-4 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <PiBuildings className="h-4 w-4" aria-hidden="true" />
+                )}
+                Continue with SSO
               </Button>
             </div>
 
@@ -911,6 +1054,54 @@ export default function SignInPage({
               </Link>
             </p>
           </>
+        )}
+
+        {step === 'sso' && (
+          <form onSubmit={handleSsoSubmit} className="space-y-5">
+            <div>
+              <label
+                htmlFor="sso-email"
+                className="mb-2 block text-sm text-content-secondary"
+              >
+                Work email
+              </label>
+              <input
+                id="sso-email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                required
+                autoFocus
+                value={emailAddress}
+                onChange={(event) => setEmailAddress(event.target.value)}
+                className="h-11 w-full rounded-lg border border-border-subtle bg-surface-chat px-3 text-sm text-content-primary outline-none transition-colors placeholder:text-content-muted focus:border-border-strong"
+              />
+            </div>
+            <Button
+              type="submit"
+              variant="solid"
+              size="landing"
+              chevron
+              disabled={isPending}
+              className="w-full"
+            >
+              {pendingAction === 'sso' && (
+                <PiSpinner
+                  className="h-4 w-4 animate-spin"
+                  aria-hidden="true"
+                />
+              )}
+              Continue
+            </Button>
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={startOver}
+              className="mx-auto block text-sm text-content-secondary transition-colors hover:text-content-primary disabled:opacity-60"
+            >
+              Use another method
+            </button>
+          </form>
         )}
 
         {step === 'code' && (

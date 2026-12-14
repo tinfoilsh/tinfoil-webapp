@@ -18,6 +18,8 @@ export default function SsoCallbackPage() {
 
   return (
     <AuthenticateWithRedirectCallback
+      signInUrl={resumeUrl}
+      signUpUrl={resumeUrl}
       secondFactorUrl={resumeUrl}
       firstFactorUrl={resumeUrl}
       continueSignUpUrl={resumeUrl}
