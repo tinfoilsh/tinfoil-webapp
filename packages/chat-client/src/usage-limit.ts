@@ -39,12 +39,16 @@ export function maxWindows(value: unknown): MaxWindow[] | undefined {
   const ids = Object.keys(MAX_WINDOWS)
   const windows: unknown[] = value.windows
   if (windows.length !== ids.length) return undefined
-  return windows.every(
-    (item, index): item is MaxWindow =>
+  const sorted = ids.map((id) =>
+    windows.find(
+      (item) =>
+        !!item && typeof item === 'object' && 'id' in item && item.id === id,
+    ),
+  )
+  return sorted.every(
+    (item): item is MaxWindow =>
       !!item &&
       typeof item === 'object' &&
-      'id' in item &&
-      item.id === ids[index] &&
       'used_percent' in item &&
       typeof item.used_percent === 'number' &&
       item.used_percent >= 0 &&
@@ -53,6 +57,6 @@ export function maxWindows(value: unknown): MaxWindow[] | undefined {
       typeof item.resets_at === 'string' &&
       Number.isFinite(Date.parse(item.resets_at)),
   )
-    ? windows
+    ? sorted
     : undefined
 }

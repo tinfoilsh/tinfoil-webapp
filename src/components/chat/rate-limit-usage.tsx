@@ -100,7 +100,16 @@ interface RateLimitUsageProps {
 export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
   const rateLimit = useRateLimit()
   const rolling = rateLimit?.kind === 'hourly'
-  const resetsAt = rateLimit?.resetsAt ?? ''
+  const windows = maxWindows(rateLimit)
+  const resetsAt = windows
+    ? windows.reduce(
+        (first, entry) =>
+          Date.parse(entry.resets_at) < Date.parse(first)
+            ? entry.resets_at
+            : first,
+        windows[0].resets_at,
+      )
+    : (rateLimit?.resetsAt ?? '')
   const countdown = useResetCountdown(resetsAt)
   const expiredReset =
     isPremium && rolling && !countdown && !Number.isNaN(Date.parse(resetsAt))
@@ -113,7 +122,6 @@ export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
 
   if (!isPremium || !hasTokenUsage(rateLimit)) return null
 
-  const windows = maxWindows(rateLimit)
   if (windows) {
     return (
       <div className="space-y-3 px-3 py-2 text-xs text-content-primary">

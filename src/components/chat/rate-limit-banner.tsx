@@ -62,7 +62,9 @@ export function RateLimitBanner({
   const exhausted = rateLimit.remaining <= 0
   const isHourly = rateLimit.kind === 'hourly'
   const resetLabel =
-    maxWindows(rateLimit) && rateLimit.resetsAt
+    maxWindows(rateLimit) &&
+    rateLimit.resetsAt &&
+    Number.isFinite(Date.parse(rateLimit.resetsAt))
       ? new Date(rateLimit.resetsAt).toLocaleString()
       : formatResetTime(rateLimit.resetsAt)
   const creditsNote =

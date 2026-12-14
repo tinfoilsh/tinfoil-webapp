@@ -2152,7 +2152,7 @@ describe('chat access a signed-in client mints', () => {
       Response.json({
         key: 'chat-token',
         expires_at: expiresAt(),
-        rate_limit: { plan, windows },
+        rate_limit: { plan, windows: [...windows].reverse() },
       }),
     )
     const { client, reported } = connect(transport())
