@@ -85,9 +85,10 @@ export function claimGuestChats(api: HarnessAPI): Promise<string[]> {
         })
       }
     }
+    checkOwner()
     return [...moved]
   }
-  const pending = withTransferLock(api, claim)
+  const pending = withTransferLock(api, claim).finally(() => claims.delete(api))
   claims.set(api, pending)
   return pending
 }

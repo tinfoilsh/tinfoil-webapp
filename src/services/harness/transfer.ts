@@ -1,3 +1,4 @@
+import type { ChatInsert } from '@/services/storage/indexed-db'
 import { logError } from '@/utils/error-handling'
 import type { LocalThreadStore, Originals } from './local-threads'
 import { ERROR_ACTIONS, ERROR_CODES, ROUTES } from './protocol'
@@ -168,13 +169,13 @@ export async function moveThreadOnDevice(
   from: LocalThreadStore,
   to: LocalThreadStore,
   threadId: string,
-  claim?: { checkOwner: () => void; pendingGuestSync?: string },
+  claim?: ChatInsert,
 ): Promise<StoredThread> {
   const { thread, originals } = await deviceCopy(from, threadId)
-  claim?.checkOwner()
-  const saved = await to.add(thread, originals, claim?.pendingGuestSync)
+  const saved = await to.add(thread, originals, claim)
   if (!saved) throw alreadyOnDevice()
-  claim?.checkOwner()
+  // The committed copy belongs to the destination even if the user has
+  // since signed out. Leaving it in guest history would expose it again.
   await from.delete(threadId)
   return saved
 }

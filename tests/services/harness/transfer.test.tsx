@@ -172,6 +172,39 @@ describe('signing in with guest chats', () => {
     expect(await stored(CHAT_ID)).toBeNull()
   })
 
+  it('finishes removing the guest copy if the owner changes just after the personal save commits', async () => {
+    await guest.add(deviceCopy)
+    const api = signIn()
+    const personal = localThreadStore('device')
+    const add = personal.add.bind(personal)
+    vi.spyOn(personal, 'add').mockImplementationOnce(async (...args) => {
+      const saved = await add(...args)
+      localStorage.setItem(AUTH_ACTIVE_USER_ID, 'bob')
+      return saved
+    })
+
+    await expect(claimGuestChats(api)).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    expect(await stored(CHAT_ID)).toEqual(deviceCopy)
+    expect(await guest.get(CHAT_ID)).toBeNull()
+  })
+
+  it('retries an unsaved guest chat on the same account after a failed write', async () => {
+    await guest.add(deviceCopy)
+    const api = signIn()
+    vi.spyOn(indexedDBStorage, 'saveChat').mockRejectedValueOnce(
+      new DOMException('Full', 'QuotaExceededError'),
+    )
+    await claimGuestChats(api)
+    expect(await guest.get(CHAT_ID)).toEqual(deviceCopy)
+    expect(await stored(CHAT_ID)).toBeNull()
+
+    await claimGuestChats(api)
+    expect(await stored(CHAT_ID)).toEqual(deviceCopy)
+    expect(await guest.get(CHAT_ID)).toBeNull()
+  })
+
   it('never claims a guest chat into an organization or overwrites an existing personal chat', async () => {
     await guest.add(deviceCopy)
     const api = signIn()

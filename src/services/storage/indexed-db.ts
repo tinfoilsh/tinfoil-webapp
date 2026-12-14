@@ -32,6 +32,11 @@ export interface SaveChatResult {
   isLocalOnly: boolean
 }
 
+export interface ChatInsert {
+  checkOwner?: () => void
+  pendingGuestSync?: string
+}
+
 export type { StoredDictationSegment }
 
 interface StoredAttachmentPayload {
@@ -696,22 +701,23 @@ export class IndexedDBStorage {
   async saveChat(
     chat: Chat,
     originals: ReadonlyMap<string, AttachmentOriginal> = new Map(),
-    insertOnly = false,
+    insert?: ChatInsert,
   ): Promise<SaveChatResult> {
     const chatSnapshot = snapshotChatForStorage(chat)
     return this.enqueueSave('saveChat', () =>
-      this.saveChatInternal(chatSnapshot, originals, insertOnly),
+      this.saveChatInternal(chatSnapshot, originals, insert),
     )
   }
 
   private async saveChatInternal(
     chat: Chat,
     originals: ReadonlyMap<string, AttachmentOriginal>,
-    insertOnly: boolean,
+    insert?: ChatInsert,
   ): Promise<SaveChatResult> {
     this.assertActiveSaveGeneration()
     const db = await this.ensureDB()
     this.assertActiveSaveGeneration()
+    insert?.checkOwner?.()
 
     // Don't save blank chats to IndexedDB
     if ((chat as StoredChat).isBlankChat === true) {
@@ -777,7 +783,7 @@ export class IndexedDBStorage {
 
       getRequest.onsuccess = () => {
         const existingChat = getRequest.result as StoredChat | undefined
-        if (insertOnly && existingChat) return
+        if (insert && existingChat) return
 
         const normalizedAttachments = normalizeAttachmentPayloadsInTransaction(
           chat,
@@ -798,11 +804,11 @@ export class IndexedDBStorage {
         const isLocalOnly =
           (chat as StoredChat).isLocalOnly === true ||
           existingChat?.isLocalOnly === true
+        const pendingGuestSync =
+          existingChat?.pendingGuestSync ?? insert?.pendingGuestSync
         const storedChat: StoredChat = {
           ...chat,
-          ...(existingChat?.pendingGuestSync
-            ? { pendingGuestSync: existingChat.pendingGuestSync }
-            : {}),
+          ...(pendingGuestSync ? { pendingGuestSync } : {}),
           messages: messagesForStorage as any,
           isLocalOnly,
         }

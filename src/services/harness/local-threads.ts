@@ -6,6 +6,7 @@ import {
   guestIndexedDBStorage,
   indexedDBStorage,
   type AttachmentOriginal,
+  type ChatInsert,
   type IndexedDBStorage,
   type Chat as StoredChatRow,
 } from '@/services/storage/indexed-db'
@@ -66,7 +67,7 @@ export interface LocalThreadStore {
   add(
     thread: StoredThread,
     originals?: Originals,
-    pendingGuestSync?: string,
+    insert?: ChatInsert,
   ): Promise<StoredThread | null>
   originals(id: string, attachmentIds: readonly string[]): Promise<Originals>
   delete(id: string): Promise<void>
@@ -515,7 +516,7 @@ interface Backend {
   write(
     thread: StoredThread,
     originals: Originals,
-    insert?: { pendingGuestSync?: string },
+    insert?: ChatInsert,
   ): Promise<boolean>
   originals(id: string, attachmentIds: readonly string[]): Promise<Originals>
   remove(id: string): Promise<void>
@@ -580,9 +581,6 @@ function indexedDBBackend(storage: IndexedDBStorage): Backend {
       const result = await storage.saveChat(
         {
           ...row,
-          ...(insert?.pendingGuestSync
-            ? { pendingGuestSync: insert.pendingGuestSync }
-            : {}),
           // Every stored attachment needs some payload for the payload store.
           messages: row.messages.map((message) =>
             message.attachments
@@ -598,7 +596,7 @@ function indexedDBBackend(storage: IndexedDBStorage): Backend {
           ),
         } as unknown as StoredChatRow,
         originals,
-        !!insert,
+        insert,
       )
       return result.saved
     },
@@ -943,13 +941,13 @@ function createStore(
         return next
       })
     },
-    add(thread, originals = new Map(), pendingGuestSync) {
+    add(thread, originals = new Map(), insert = {}) {
       return serialize(thread.id, async () => {
         if (await backend.read(thread.id)) return null
+        insert.checkOwner?.()
         markDeleted([thread.id], false)
         unreadable.delete(thread.id)
-        if (!(await backend.write(thread, originals, { pendingGuestSync })))
-          return null
+        if (!(await backend.write(thread, originals, insert))) return null
         emit({ reason: 'save', ids: [thread.id] })
         return thread
       })
@@ -1005,6 +1003,7 @@ function createStore(
 type StorageScope = 'device' | 'guest' | 'tab'
 const stores = new Map<StorageScope, LocalThreadStore>()
 
+// Guest history uses a separate database. In the tab-only fallback:
 // Signed-in chats live in the device's IndexedDB; a signed-out visitor's live
 // in session storage and never touch IndexedDB.
 // The tab scope is the fallback for visitors without access to IndexedDB.
