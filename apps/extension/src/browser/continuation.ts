@@ -18,5 +18,5 @@ export function continueWith(action: 'read' | 'text', start: number) {
 
 export function retryFrom(start: number) {
   const position = start ? `with ref="${MORE}${start}"` : 'without ref'
-  return `retry read ${position} and a larger maxTokens, or use text`
+  return `retry read ${position} and a larger maxTokens, keeping all other options the same, or use text`
 }
