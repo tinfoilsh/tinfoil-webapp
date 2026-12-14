@@ -2247,6 +2247,7 @@ components:
             - {type: "null"}
         maxRequests: {type: integer}
         remaining: {type: integer}
+        windowHours: {type: integer, minimum: 1, description: "The number of clock hours in the rolling token budget, independent of how soon usage leaves it."}
         resetsAt: {$ref: "#/components/schemas/Timestamp"}
         inputTokens: {$ref: "#/components/schemas/TokenBudget"}
         outputTokens: {$ref: "#/components/schemas/TokenBudget"}

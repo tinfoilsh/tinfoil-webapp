@@ -15,7 +15,6 @@ import {
 } from '@tinfoil/chat-client/protocol'
 import { sentAnswers, withAnswers } from '@tinfoil/chat-client/question-answers'
 import type { Message } from '@tinfoil/chat-client/types'
-import { USAGE_LIMIT_WINDOW } from '@tinfoil/chat-client/usage-limit'
 import {
   ADD_API_CREDITS,
   API_CREDITS_RAN_OUT,
@@ -95,7 +94,7 @@ const SUGGESTIONS = [
 const NEW_CHAT_ID = 'new'
 const MICROPHONE_NEEDED =
   'Allow microphone access in settings, then start recording again.'
-const LIMIT_RESET = `Your ${USAGE_LIMIT_WINDOW} usage limit has reset.`
+const LIMIT_RESET = 'Your usage limit has reset.'
 const FREE_LIMIT_REACHED = "You've used up your free tasks"
 const FREE_LIMIT_LIFTED = 'Your free tasks are back'
 const INPUT_MIN_HEIGHT = '28px'

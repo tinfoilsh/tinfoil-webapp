@@ -504,9 +504,7 @@ describe('StreamErrorBanner', () => {
         onRetry={vi.fn()}
       />,
     )
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      '3-hour usage limit reached',
-    )
+    expect(screen.getByRole('alert')).toHaveTextContent('Usage limit reached')
     expect(screen.getByRole('alert')).toHaveTextContent(
       `Your limit resets at ${label}.`,
     )

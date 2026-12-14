@@ -2141,7 +2141,7 @@ describe('chat access a signed-in client mints', () => {
       { status: 401, headers: SEALED },
     )
 
-  it('mints a subscriber token once while it lasts and reports its quota', async () => {
+  it('reuses subscriber access until a refill needs a fresh count', async () => {
     const controlplane = vi.fn<typeof fetch>(async () =>
       Response.json({
         key: 'chat-token',
@@ -2151,6 +2151,7 @@ describe('chat access a signed-in client mints', () => {
           max_input_tokens: 1000,
           input_tokens_used: 10,
           input_tokens_remaining: 990,
+          window_hours: 5,
           resets_at: '2026-10-23T00:00:00Z',
         },
       }),
@@ -2173,9 +2174,32 @@ describe('chat access a signed-in client mints', () => {
       {
         kind: 'hourly',
         inputTokens: { max: 1000, used: 10, remaining: 990 },
+        windowHours: 5,
         resetsAt: '2026-10-23T00:00:00Z',
       },
     ])
+
+    controlplane.mockImplementation(async () =>
+      Response.json({
+        key: 'renewed-token',
+        expires_at: expiresAt(),
+        rate_limit: {
+          window_hours: 5,
+          max_input_tokens: 1000,
+          input_tokens_used: 4,
+          input_tokens_remaining: 996,
+          resets_at: '2026-10-23T02:00:00Z',
+        },
+      }),
+    )
+    await Promise.all([client.refreshUsage(), client.refreshUsage()])
+    expect(controlplane).toHaveBeenCalledTimes(2)
+    expect(reported.at(-1)).toEqual({
+      kind: 'hourly',
+      windowHours: 5,
+      inputTokens: { max: 1000, used: 4, remaining: 996 },
+      resetsAt: '2026-10-23T02:00:00Z',
+    })
   })
 
   it("sends the account's free key only without a subscription", async () => {
@@ -2264,6 +2288,7 @@ describe('chat access a signed-in client mints', () => {
           code: 'HOURLY_LIMIT_REACHED',
           resets_at: resetsAt,
           rate_limit: {
+            window_hours: 4,
             max_output_tokens: 100,
             output_tokens_used: 100,
             output_tokens_remaining: 0,
@@ -2287,7 +2312,7 @@ describe('chat access a signed-in client mints', () => {
       detail: {
         kind: 'hourly',
         resetsAt,
-        message: 'You have reached your 3-hour usage limit.',
+        message: 'You have reached your 4-hour usage limit.',
       },
     })
     // Neither asked again with each request nor downgraded to a free key.
@@ -2295,6 +2320,7 @@ describe('chat access a signed-in client mints', () => {
     expect(reported).toEqual([
       {
         kind: 'hourly',
+        windowHours: 4,
         outputTokens: { max: 100, used: 100, remaining: 0 },
         maxRequests: 0,
         remaining: 0,

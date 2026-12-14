@@ -5,7 +5,7 @@ import { DAILY_RATE_LIMIT_MESSAGE } from '@/constants/rate-limits'
 import type { RateLimit as RateLimitInfo } from '@/services/harness/types'
 import { logError } from '@/utils/error-handling'
 import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
-import { USAGE_LIMIT_WINDOW } from '@tinfoil/chat-client/usage-limit'
+import { usageLimit } from '@tinfoil/chat-client/usage-limit'
 import {
   apiCreditsIndicator,
   creditsUnavailableNote,
@@ -95,7 +95,7 @@ export function RateLimitBanner({
       >
         <span className="font-aeonik text-xs font-medium">
           {isHourly
-            ? `You've reached your ${USAGE_LIMIT_WINDOW} usage limit${resetLabel ? ` — resets at ${resetLabel}` : ''}`
+            ? `You've reached your ${usageLimit(rateLimit.windowHours)}${resetLabel ? ` — resets at ${resetLabel}` : ''}`
             : exhausted
               ? DAILY_RATE_LIMIT_MESSAGE
               : `You have ${rateLimit.remaining} free request${rateLimit.remaining === 1 ? '' : 's'} left today`}

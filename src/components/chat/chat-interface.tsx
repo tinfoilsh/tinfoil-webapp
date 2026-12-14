@@ -432,6 +432,7 @@ export function ChatInterface({
         message: thread.error,
         code: failure?.code,
         kind: failure?.kind,
+        windowHours: failure?.rateLimit?.windowHours,
         resetsAt: failure?.resetsAt,
         retryAfter: failure?.retryAfter,
         upstreamCode: failure?.upstreamCode,

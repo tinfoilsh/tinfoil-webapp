@@ -121,20 +121,31 @@ describe('RateLimitUsage', () => {
     ).toHaveAttribute('aria-valuenow', '90')
   })
 
-  it('advances the countdown as time passes', async () => {
+  it('counts down to the reported refill and reads the next one when it arrives', async () => {
     render(<RateLimitUsage isPremium />)
-    await refreshSession(hourly(10, '2026-07-24T10:20:00Z'))
-    expect(screen.getByText('Resets in 5m')).toBeInTheDocument()
+    await refreshSession({
+      ...hourly(500_000, '2026-07-24T13:00:00Z'),
+      windowHours: 5,
+    })
+    expect(screen.getByText('5-hour usage')).toBeInTheDocument()
+    expect(screen.getByText('Next refill in 2h 45m')).toBeInTheDocument()
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(31 * 1000)
     })
-    expect(screen.getByText('Resets in 4m')).toBeInTheDocument()
+    expect(screen.getByText('Next refill in 2h 44m')).toBeInTheDocument()
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4 * 60 * 1000)
+    client.refreshUsage.mockImplementationOnce(async () => {
+      client.onRateLimit?.({
+        ...hourly(100_000, '2026-07-24T15:00:00Z'),
+        windowHours: 5,
+      })
     })
-    expect(screen.queryByText(/Resets in/)).not.toBeInTheDocument()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(164 * 60 * 1000)
+    })
+    expect(screen.getByText('Next refill in 2h')).toBeInTheDocument()
+    expect(screen.getByText('100K / 2M')).toBeInTheDocument()
   })
 
   it('hides known budgets without a confirmed subscription and after it ends', async () => {
@@ -143,7 +154,7 @@ describe('RateLimitUsage', () => {
     expect(container).toBeEmptyDOMElement()
 
     rerender(<RateLimitUsage isPremium />)
-    expect(screen.getByText('3-hour usage')).toBeInTheDocument()
+    expect(screen.getByText('Usage')).toBeInTheDocument()
     expect(screen.getByText('0 / 2M')).toBeInTheDocument()
 
     rerender(<RateLimitUsage isPremium={false} />)

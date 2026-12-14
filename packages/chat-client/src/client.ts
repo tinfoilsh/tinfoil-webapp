@@ -330,16 +330,25 @@ export class HarnessClient {
     if (kind === QUOTA_KINDS.credits) this.chat.creditsRanOut()
     else if (kind === QUOTA_KINDS.hourly) this.chat.expire()
     else return
-    void this.getToken()
-      .then((token) => token && this.chat.get(token, this.lifetime.signal))
+    void this.refreshUsage()
+  }
+
+  // A refill needs a fresh count even if the token still works. Join a
+  // mint already in flight so opening the menu cannot interrupt a send.
+  async refreshUsage() {
+    await this.getToken()
+      .then(
+        (token) => token && this.chat.get(token, this.lifetime.signal, true),
+      )
       .catch((cause) => {
+        this.noticeSeatLoss(cause)
         // A refusal reaches the caller as the quota and credits it reports.
         if (
           cause instanceof HarnessError ||
           (cause instanceof DOMException && cause.name === 'AbortError')
         )
           return
-        logError('Unable to renew chat access after a quota', cause)
+        logError('Unable to refresh chat usage', cause)
       })
   }
 

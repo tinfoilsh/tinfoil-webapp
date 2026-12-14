@@ -180,6 +180,7 @@ describe('a turn the harness refuses', () => {
           message: 'You have reached your hourly usage limit.',
           action: 'wait',
           kind: 'hourly',
+          rateLimit: { kind: 'hourly', windowHours: 4, remaining: 0 },
           resetsAt: new Date(resetsAt).toISOString(),
         },
         429,
@@ -198,7 +199,7 @@ describe('a turn the harness refuses', () => {
     fireEvent.change(input, { target: { value: 'One more question' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      '3-hour usage limit reached',
+      '4-hour usage limit reached',
     )
 
     fireEvent.click(
