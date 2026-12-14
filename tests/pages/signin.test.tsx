@@ -467,7 +467,15 @@ describe('SignInPage', () => {
       const setLocation = vi
         .spyOn(window.location, 'href', 'set')
         .mockImplementation(() => {})
+      const calls: string[] = []
+      auth.signIn.create.mockImplementation(async () => {
+        calls.push('create')
+        auth.signIn.status = 'needs_first_factor'
+        auth.signIn.supportedFirstFactors = [{ strategy: 'password' }]
+        return { error: null }
+      })
       auth.signIn.password.mockImplementation(async () => {
+        calls.push('password')
         auth.signIn.status = 'complete'
         return { error: null }
       })
@@ -475,13 +483,16 @@ describe('SignInPage', () => {
 
       await waitFor(() => {
         expect(auth.signIn.password).toHaveBeenCalledWith({
-          identifier: 'person@example.com',
           password: 'correct horse battery staple',
         })
         expect(auth.signIn.finalize).toHaveBeenCalledWith({
           navigate: expect.any(Function),
         })
       })
+      expect(auth.signIn.create).toHaveBeenCalledExactlyOnceWith({
+        identifier: 'person@example.com',
+      })
+      expect(calls).toEqual(['create', 'password'])
       const navigate = auth.signIn.finalize.mock.calls[0][0].navigate
       expect(navigate).toBeTypeOf('function')
       if (!navigate) throw new Error('Missing finalizer navigation callback')
@@ -1206,18 +1217,9 @@ describe('SignInPage', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('sends a password sign-in to the identity provider when the organization requires SSO', async () => {
-    auth.signIn.password.mockResolvedValue({
-      error: {
-        errors: [
-          {
-            code: 'strategy_for_user_invalid',
-            longMessage: 'Invalid verification strategy.',
-          },
-        ],
-      },
-    })
+  it('sends a password sign-in to the identity provider without the password when the organization requires SSO', async () => {
     auth.signIn.create.mockImplementation(async () => {
+      auth.signIn.status = 'needs_first_factor'
       auth.signIn.supportedFirstFactors = [{ strategy: 'enterprise_sso' }]
       return { error: null }
     })
@@ -1227,9 +1229,10 @@ describe('SignInPage', () => {
     await waitFor(() => {
       expect(auth.signIn.sso).toHaveBeenCalledWith(ENTERPRISE_SSO_REDIRECT)
     })
-    expect(auth.signIn.create).toHaveBeenCalledWith({
+    expect(auth.signIn.create).toHaveBeenCalledExactlyOnceWith({
       identifier: 'person@example.com',
     })
+    expect(auth.signIn.password).not.toHaveBeenCalled()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
@@ -1237,19 +1240,20 @@ describe('SignInPage', () => {
     {
       name: 'an account without a password that does not use SSO',
       code: 'strategy_for_user_invalid',
-      checksForSso: true,
+      factors: [{ strategy: 'oauth_google' }],
     },
     {
       name: 'a wrong password',
       code: 'form_password_incorrect',
-      checksForSso: false,
+      factors: [{ strategy: 'password' }],
     },
-  ])('keeps the password error for $name', async ({ code, checksForSso }) => {
+  ])('keeps the password error for $name', async ({ code, factors }) => {
     auth.signIn.password.mockResolvedValue({
       error: { errors: [{ code, longMessage: 'Password sign-in failed.' }] },
     })
     auth.signIn.create.mockImplementation(async () => {
-      auth.signIn.supportedFirstFactors = [{ strategy: 'oauth_google' }]
+      auth.signIn.status = 'needs_first_factor'
+      auth.signIn.supportedFirstFactors = factors
       return { error: null }
     })
 
@@ -1258,9 +1262,66 @@ describe('SignInPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Password sign-in failed.',
     )
-    expect(auth.signIn.create).toHaveBeenCalledTimes(checksForSso ? 1 : 0)
+    expect(auth.signIn.create).toHaveBeenCalledExactlyOnceWith({
+      identifier: 'person@example.com',
+    })
+    expect(auth.signIn.password).toHaveBeenCalledExactlyOnceWith({
+      password: 'account password',
+    })
     expect(auth.signIn.sso).not.toHaveBeenCalled()
+    expect(auth.signIn.finalize).not.toHaveBeenCalled()
   })
+
+  it.each([
+    {
+      name: 'to the identity provider when its organization requires SSO',
+      missingFields: ['enterprise_sso', 'legal_accepted'],
+      requiresSso: true,
+    },
+    {
+      name: 'nowhere when its organization does not require SSO',
+      missingFields: ['password', 'legal_accepted'],
+      requiresSso: false,
+    },
+  ])(
+    'sends an unknown email from the password form $name',
+    async ({ missingFields, requiresSso }) => {
+      auth.signIn.create.mockResolvedValue({
+        error: {
+          errors: [
+            {
+              code: 'form_identifier_not_found',
+              longMessage: 'Could not find your account.',
+            },
+          ],
+        },
+      })
+      auth.signUp.create.mockImplementation(async () => {
+        auth.signUp.id = 'sign_up_for_unknown_email'
+        auth.signUp.missingFields = missingFields
+        return { error: null }
+      })
+
+      renderAndSubmitPasswordSignIn()
+
+      if (requiresSso) {
+        await waitFor(() => {
+          expect(auth.signUp.sso).toHaveBeenCalledWith(ENTERPRISE_SSO_REDIRECT)
+        })
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      } else {
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+          'Could not find your account.',
+        )
+        expect(auth.signUp.sso).not.toHaveBeenCalled()
+      }
+      expect(auth.signUp.create).toHaveBeenCalledExactlyOnceWith({
+        emailAddress: 'person@example.com',
+      })
+      expect(auth.signIn.password).not.toHaveBeenCalled()
+      expect(auth.signIn.sso).not.toHaveBeenCalled()
+    },
+  )
 
   it('continues an email sign-up through the identity provider when the organization requires SSO', async () => {
     auth.signUp.password.mockImplementation(async () => {

@@ -29,7 +29,6 @@ const UNSUPPORTED_REQUIREMENTS_MESSAGE =
   'Your account needs additional setup. Please contact support.'
 const ENTERPRISE_SSO_STRATEGY = 'enterprise_sso'
 const IDENTIFIER_NOT_FOUND_ERROR_CODE = 'form_identifier_not_found'
-const INVALID_STRATEGY_ERROR_CODE = 'strategy_for_user_invalid'
 const TRANSFERABLE_VERIFICATION_STATUS = 'transferable'
 const SSO_UNAVAILABLE_MESSAGE =
   'Single sign-on is not set up for this email address.'
@@ -431,18 +430,30 @@ export default function SignInPage({
           return
         }
 
-        const { error } = await signIn.password({
-          identifier: emailAddress,
-          password,
-        })
-        if (error) {
-          // Clerk refuses a password for an email whose organization requires SSO.
-          if (
-            hasClerkErrorCode(error, INVALID_STRATEGY_ERROR_CODE) &&
-            (await startEnterpriseSso()).started
-          ) {
+        // The email is looked up first so that an account whose organization
+        // requires SSO never has a password sent for it.
+        const { started, error: lookupError } = await startEnterpriseSso()
+        if (started) return
+        if (lookupError) {
+          if (hasClerkErrorCode(lookupError, IDENTIFIER_NOT_FOUND_ERROR_CODE)) {
+            const signUpCheck = await startEnterpriseSsoSignUp()
+            if (signUpCheck.started) return
+            setErrorMessage(
+              getClerkErrorMessage(
+                signUpCheck.error ?? lookupError,
+                AUTH_ERROR_MESSAGE,
+              ),
+            )
             return
           }
+          setErrorMessage(getClerkErrorMessage(lookupError, AUTH_ERROR_MESSAGE))
+          return
+        }
+
+        // Without an identifier, Clerk submits the password for the email
+        // the sign-in already looked up.
+        const { error } = await signIn.password({ password })
+        if (error) {
           setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
           return
         }
