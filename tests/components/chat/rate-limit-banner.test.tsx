@@ -89,6 +89,7 @@ describe('RateLimitBanner', () => {
           rateLimit={{
             maxRequests: 50,
             remaining: 0,
+            windowHours: 3,
             resetsAt,
             kind: 'hourly',
           }}
@@ -143,6 +144,7 @@ describe('RateLimitBanner', () => {
 describe('hourly limit recheck', () => {
   const capped: RateLimit = {
     kind: 'hourly',
+    windowHours: 3,
     maxRequests: 0,
     remaining: 0,
     resetsAt: RESET_AT,

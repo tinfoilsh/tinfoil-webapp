@@ -8,7 +8,7 @@ import {
   QUOTA_KINDS,
 } from '@/services/harness/protocol'
 import type { ErrorAction } from '@/services/harness/types'
-import { USAGE_LIMIT_WINDOW } from '@tinfoil/chat-client/usage-limit'
+import { usageLabel } from '@tinfoil/chat-client/usage-limit'
 import {
   ADD_API_CREDITS,
   API_CREDITS_RAN_OUT,
@@ -28,6 +28,7 @@ export type StreamErrorInfo = {
   // For an exhausted quota: which one (hourly or free_daily), and when it
   // resets.
   kind?: string
+  windowHours?: number
   resetsAt?: string
   // Seconds the harness asks the client to wait before retrying.
   retryAfter?: number
@@ -208,7 +209,7 @@ function quotaClassification(error: StreamErrorInfo): ErrorClassification {
   if (error.kind === 'hourly')
     return {
       kind: 'rate-limit',
-      title: `${USAGE_LIMIT_WINDOW} usage limit reached`,
+      title: `${usageLabel(error.windowHours)} limit reached`,
       suggestion: resetLabel
         ? `Your limit resets at ${resetLabel}. Your message was not lost.`
         : 'Please wait for the limit to reset before trying again.',

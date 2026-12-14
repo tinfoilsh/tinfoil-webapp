@@ -3,12 +3,14 @@
 import { Progress } from '@/components/ui/progress'
 import { cn } from '@/components/ui/utils'
 import { useRateLimit } from '@/hooks/use-rate-limit'
+import { harnessAPI } from '@/services/harness/runtime'
 import type {
   RateLimit as RateLimitInfo,
   TokenBudget,
 } from '@/services/harness/types'
-import { USAGE_LIMIT_WINDOW } from '@tinfoil/chat-client/usage-limit'
+import { usageLabel } from '@tinfoil/chat-client/usage-limit'
 import { useResetCountdown } from '@tinfoil/chat-ui/reset-countdown'
+import { useEffect } from 'react'
 
 const PERCENT_MAX = 100
 /** Usage fraction at which the bar switches from neutral to warning color. */
@@ -92,12 +94,21 @@ interface RateLimitUsageProps {
  */
 export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
   const rateLimit = useRateLimit()
-  const countdown = useResetCountdown(rateLimit?.resetsAt ?? '')
+  const rolling = rateLimit?.kind === 'hourly'
+  const resetsAt = rateLimit?.resetsAt ?? ''
+  const countdown = useResetCountdown(resetsAt)
+  const expiredReset =
+    isPremium && rolling && !countdown && !Number.isNaN(Date.parse(resetsAt))
+      ? resetsAt
+      : null
+
+  useEffect(() => {
+    if (expiredReset) void harnessAPI().client.refreshUsage()
+  }, [expiredReset])
 
   if (!isPremium || !hasTokenUsage(rateLimit)) return null
 
-  const title =
-    rateLimit.kind === 'hourly' ? `${USAGE_LIMIT_WINDOW} usage` : 'Daily usage'
+  const title = rolling ? usageLabel(rateLimit.windowHours) : 'Daily usage'
 
   return (
     <div className="space-y-2 px-3 py-2">
@@ -107,7 +118,7 @@ export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
         </span>
         {countdown && (
           <span className="font-aeonik-fono text-[11px] text-content-muted">
-            Resets in {countdown}
+            {rolling ? 'Next refill in' : 'Resets in'} {countdown}
           </span>
         )}
       </div>

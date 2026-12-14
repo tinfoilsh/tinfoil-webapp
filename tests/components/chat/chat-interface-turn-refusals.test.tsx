@@ -180,6 +180,7 @@ describe('a turn the harness refuses', () => {
           message: 'You have reached your hourly usage limit.',
           action: 'wait',
           kind: 'hourly',
+          rateLimit: { kind: 'hourly', windowHours: 3, remaining: 0 },
           resetsAt: new Date(resetsAt).toISOString(),
         },
         429,

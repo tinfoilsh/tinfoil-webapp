@@ -222,7 +222,7 @@ test('a task the hourly limit stopped counts down to the reset, and offers to go
 
   act(() => vi.advanceTimersByTime(30 * 60_000))
   expect(screen.getByRole('alert')).toHaveTextContent(
-    'Your 3-hour usage limit has reset.',
+    'Your usage limit has reset.',
   )
   expect(screen.queryByText(/^Resets in/)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Resume task' }))

@@ -2,7 +2,7 @@ import { DEFAULT_CONTROLPLANE_URL } from './config'
 import { ERROR_ACTIONS, ERROR_CODES } from './protocol'
 import { HarnessError } from './sse'
 import type { RateLimit, TokenBudget } from './types'
-import { USAGE_LIMIT_WINDOW } from './usage-limit'
+import { isUsageWindow, usageLimit } from './usage-limit'
 
 // Chat access is minted again once it has less than this left, so no request
 // carries access about to expire. The chat service keeps a running reply's
@@ -111,6 +111,7 @@ function rateLimitOf(value: unknown, kind: 'hourly' | 'free_daily'): RateLimit {
   )
   if (input) limit.inputTokens = input
   if (output) limit.outputTokens = output
+  if (isUsageWindow(raw.window_hours)) limit.windowHours = raw.window_hours
   if (str(raw.resets_at)) limit.resetsAt = str(raw.resets_at)
   return limit
 }
@@ -513,7 +514,7 @@ export class ChatCredentialCache {
         {
           code: ERROR_CODES.quotaExhausted,
           action: ERROR_ACTIONS.wait,
-          message: `You have reached your ${USAGE_LIMIT_WINDOW} usage limit.`,
+          message: `You have reached your ${usageLimit(rateLimit.windowHours)}.`,
           kind: 'hourly',
           resetsAt,
           retryAfter,

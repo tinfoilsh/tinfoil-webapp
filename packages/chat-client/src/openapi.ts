@@ -1568,6 +1568,8 @@ export interface components {
       kind: components['schemas']['RateLimitKind'] | null
       maxRequests?: number
       remaining?: number
+      /** @description The number of clock hours in the rolling token budget, independent of how soon usage leaves it. */
+      windowHours?: number
       resetsAt?: components['schemas']['Timestamp']
       inputTokens?: components['schemas']['TokenBudget']
       outputTokens?: components['schemas']['TokenBudget']

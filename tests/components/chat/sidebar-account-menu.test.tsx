@@ -201,6 +201,7 @@ describe('SidebarAccountMenu', () => {
       publish({
         rateLimit: {
           kind: 'hourly',
+          windowHours: 3,
           inputTokens: { max: 2_000_000, used: 500_000, remaining: 1_500_000 },
           outputTokens: { max: 100_000, used: 1_000, remaining: 99_000 },
         },

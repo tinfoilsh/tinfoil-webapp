@@ -153,6 +153,7 @@ export interface FakeClient {
   // Mints the account's chat access again; a test reports the quota the
   // control plane answers with through onRateLimit.
   renewCredential: Mock
+  refreshUsage: Mock
   // Accepts the API credits offered and mints the account's chat access
   // again; a test reports what the control plane answers through onCredits.
   acceptCredits: Mock
@@ -255,6 +256,7 @@ export function signIn({
     stream: vi.fn(async (path: string) => unexpected(path)),
     multipart: vi.fn(async (path: string) => unexpected(path)),
     renewCredential: vi.fn(async () => {}),
+    refreshUsage: vi.fn(async () => {}),
     acceptCredits: vi.fn(async () => {}),
     allowCredits: vi.fn(),
     locate: vi.fn(),

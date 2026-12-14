@@ -271,6 +271,7 @@ it.each([
         action: 'wait',
         kind: 'hourly',
         message: 'Hourly limit reached.',
+        rateLimit: { kind: 'hourly', windowHours: 3, remaining: 0 },
         retryAfter: 5,
       },
       429,
