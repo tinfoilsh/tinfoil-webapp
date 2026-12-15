@@ -473,6 +473,61 @@ describe('SignInPage', () => {
     })
   })
 
+  it.each([
+    { page: 'sign-in', initialMode: 'signin' as const },
+    { page: 'sign-up', initialMode: 'signup' as const },
+  ])(
+    'clears both abandoned attempts on a fresh $page landing',
+    async ({ initialMode }) => {
+      auth.signIn.id = 'stale_sign_in'
+      auth.signUp.id = 'stale_sign_up'
+
+      render(<SignInPage initialMode={initialMode} />)
+
+      await waitFor(() => {
+        expect(auth.signIn.reset).toHaveBeenCalledTimes(1)
+        expect(auth.signUp.reset).toHaveBeenCalledTimes(1)
+      })
+    },
+  )
+
+  it.each([
+    { button: 'Continue with SSO', heading: 'Continue with SSO' },
+    { button: 'Forgot password?', heading: 'Reset your password' },
+  ])(
+    'does not carry an email error into $heading',
+    async ({ button, heading }) => {
+      auth.signIn.create.mockImplementation(async () => {
+        auth.signInErrors = {
+          identifier: { longMessage: "Couldn't find your account." },
+        }
+        return {
+          error: {
+            errors: [
+              {
+                code: 'form_password_incorrect',
+                longMessage: "Couldn't find your account.",
+              },
+            ],
+          },
+        }
+      })
+      auth.signIn.reset.mockImplementation(async () => {
+        auth.signInErrors = {}
+        return { error: null }
+      })
+      renderAndSubmitPasswordSignIn()
+      await screen.findByRole('alert')
+
+      fireEvent.click(screen.getByRole('button', { name: button }))
+
+      expect(
+        await screen.findByRole('heading', { name: heading }),
+      ).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    },
+  )
+
   it.each(['relative', 'decorated', 'pending task'] as const)(
     'signs in an existing account with its password and handles %s navigation',
     async (navigation) => {
@@ -1406,6 +1461,43 @@ describe('SignInPage', () => {
     expect(auth.signIn.password).not.toHaveBeenCalled()
   })
 
+  it('clears a wrong bypass code error once a new code is sent', async () => {
+    auth.signIn.create.mockImplementation(async () => {
+      auth.signIn.status = 'needs_first_factor'
+      auth.signIn.supportedFirstFactors = [{ strategy: 'enterprise_sso' }]
+      auth.signIn.ssoBypassFirstFactors = [
+        { strategy: 'email_code', emailAddressId: 'idn_bypass' },
+      ]
+      return { error: null }
+    })
+    // Like Clerk, a failed check leaves its error on the sign-in until the
+    // next check through SignInFuture.
+    auth.signIn.emailCode.verifyCode.mockImplementation(async () => {
+      auth.signInErrors = { code: { longMessage: 'Incorrect code.' } }
+      return { error: { longMessage: 'Incorrect code.' } }
+    })
+
+    renderAndSubmitPasswordSignIn()
+    fireEvent.click(
+      await screen.findByRole('button', { name: "Can't use SSO?" }),
+    )
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Verification code' }),
+      { target: { value: '000000' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Incorrect code.',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Resend code' }))
+
+    await waitFor(() => {
+      expect(auth.signInResource.prepareFirstFactor).toHaveBeenCalledTimes(2)
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+  })
+
   it('sends an account allowed to bypass SSO to its identity provider when it chooses SSO', async () => {
     auth.signIn.create.mockImplementation(async () => {
       auth.signIn.status = 'needs_first_factor'
@@ -1481,15 +1573,28 @@ describe('SignInPage', () => {
   ])(
     'sends an unknown email from the password form $name',
     async ({ missingFields, requiresSso }) => {
-      auth.signIn.create.mockResolvedValue({
-        error: {
-          errors: [
-            {
-              code: 'form_identifier_not_found',
-              longMessage: 'Could not find your account.',
-            },
-          ],
-        },
+      auth.signIn.create.mockImplementation(async () => {
+        auth.signInErrors = {
+          identifier: { longMessage: 'Could not find your account.' },
+        }
+        return {
+          error: {
+            errors: [
+              {
+                code: 'form_identifier_not_found',
+                longMessage: 'Could not find your account.',
+              },
+            ],
+          },
+        }
+      })
+      auth.signIn.reset.mockImplementation(async () => {
+        auth.signInErrors = {}
+        return { error: null }
+      })
+      auth.signUp.reset.mockImplementation(async () => {
+        auth.signUp.id = undefined
+        return { error: null }
       })
       auth.signUp.create.mockImplementation(async () => {
         auth.signUp.id = 'sign_up_for_unknown_email'
@@ -1504,11 +1609,14 @@ describe('SignInPage', () => {
           expect(auth.signUp.sso).toHaveBeenCalledWith(ENTERPRISE_SSO_REDIRECT)
         })
         expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+        expect(auth.signUp.id).toBe('sign_up_for_unknown_email')
       } else {
         expect(await screen.findByRole('alert')).toHaveTextContent(
           'Could not find your account.',
         )
         expect(auth.signUp.sso).not.toHaveBeenCalled()
+        // The sign-up only checked the email and is not left open.
+        expect(auth.signUp.id).toBeUndefined()
       }
       expect(auth.signUp.create).toHaveBeenCalledExactlyOnceWith({
         emailAddress: 'person@example.com',

@@ -135,6 +135,9 @@ export default function SignInPage({
     string | null
   >(null)
   const pendingRef = useRef(false)
+  // Sending a bypass code goes around SignInFuture, so Clerk keeps the error
+  // an earlier wrong code left until the next code is checked.
+  const [codeErrorCleared, setCodeErrorCleared] = useState(false)
 
   useEffect(() => {
     const root = document.documentElement
@@ -383,6 +386,7 @@ export default function SignInPage({
         strategy: EMAIL_CODE_STRATEGY,
         emailAddressId: ssoBypassEmailAddressId,
       })
+      setCodeErrorCleared(true)
       return { error: null }
     } catch (error) {
       if (isClerkAPIResponseError(error)) return { error }
@@ -415,9 +419,15 @@ export default function SignInPage({
   // An email without an account can still belong to an organization that
   // requires SSO, which Clerk reports on a sign-up for it.
   const startEnterpriseSsoSignUp = async () => {
+    // The failed sign-in lookup would otherwise keep showing its own error
+    // while the sign-up is checked or sent to the identity provider.
+    await signIn.reset()
     const { error } = await signUp.create({ emailAddress })
     if (error) return { started: false, error }
     if (!signUp.missingFields.includes(ENTERPRISE_SSO_STRATEGY)) {
+      // The sign-up only checked the email; leaving it open would carry it
+      // into a later sign-up or social sign-in.
+      await signUp.reset()
       return { started: false, error: null }
     }
     await redirectSignUpToIdentityProvider()
@@ -609,6 +619,7 @@ export default function SignInPage({
       'Could not verify sign-in code',
       'handleCodeSubmit',
       async () => {
+        setCodeErrorCleared(false)
         const { error } = await verifyCode()
 
         if (error) {
@@ -775,9 +786,10 @@ export default function SignInPage({
     landingAttemptCheckedRef.current = true
     if (router.query.resume === '1') return
 
-    if (mode === 'signup' && signUp.id) {
+    if (signUp.id) {
       void signUp.reset()
-    } else if (mode === 'signin' && signIn.id) {
+    }
+    if (signIn.id) {
       void signIn.reset()
     }
   }, [
@@ -924,6 +936,14 @@ export default function SignInPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clerk.loaded, router.isReady, router.query.resume, signIn, signUp])
 
+  // Field errors live on the sign-in attempt, so a new step starts a new one
+  // rather than showing the previous step's error.
+  const switchStep = (next: AuthStep) => {
+    setErrorMessage(null)
+    void signIn.reset()
+    setStep(next)
+  }
+
   const startOver = () => {
     signIn.reset()
     signUp.reset()
@@ -936,10 +956,12 @@ export default function SignInPage({
     setEmailMfaAvailable(false)
     setBackupCodeAvailable(false)
     setSsoBypassEmailAddressId(null)
+    setCodeErrorCleared(false)
     setStep('email')
   }
 
   const isPending = pendingAction !== null
+  const codeFieldError = codeErrorCleared ? undefined : signInErrors.fields.code
 
   if (!isAuthLoaded) return <AuthLoading />
 
@@ -1059,10 +1081,7 @@ export default function SignInPage({
                 variant="landingOutline"
                 size="landing"
                 disabled={isPending}
-                onClick={() => {
-                  setErrorMessage(null)
-                  setStep('sso')
-                }}
+                onClick={() => switchStep('sso')}
                 className="w-full"
               >
                 {pendingAction === 'sso' ? (
@@ -1195,10 +1214,7 @@ export default function SignInPage({
                 <button
                   type="button"
                   disabled={isPending}
-                  onClick={() => {
-                    setErrorMessage(null)
-                    setStep('reset-email')
-                  }}
+                  onClick={() => switchStep('reset-email')}
                   className="mx-auto block text-sm text-content-secondary underline transition-colors hover:text-content-primary disabled:opacity-60"
                 >
                   Forgot password?
@@ -1339,9 +1355,7 @@ export default function SignInPage({
                 value={code}
                 onChange={(event) => setCode(event.target.value)}
                 aria-describedby={
-                  errorMessage || signInErrors.fields.code
-                    ? 'auth-error'
-                    : undefined
+                  errorMessage || codeFieldError ? 'auth-error' : undefined
                 }
                 className="h-11 w-full rounded-lg border border-border-subtle bg-surface-chat px-3 text-sm tracking-[0.25em] text-content-primary outline-none transition-colors placeholder:text-content-muted focus:border-border-strong"
               />
@@ -1570,7 +1584,7 @@ export default function SignInPage({
 
         {(errorMessage ||
           signInErrors.fields.identifier ||
-          signInErrors.fields.code ||
+          codeFieldError ||
           signUpErrors.fields.emailAddress ||
           signUpErrors.fields.password ||
           signUpErrors.fields.legalAccepted) && (
@@ -1581,7 +1595,7 @@ export default function SignInPage({
           >
             {errorMessage ||
               signInErrors.fields.identifier?.longMessage ||
-              signInErrors.fields.code?.longMessage ||
+              codeFieldError?.longMessage ||
               signUpErrors.fields.emailAddress?.longMessage ||
               signUpErrors.fields.password?.longMessage ||
               signUpErrors.fields.legalAccepted?.longMessage}
