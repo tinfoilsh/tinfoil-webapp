@@ -1105,6 +1105,68 @@ describe('SignInPage', () => {
     )
   })
 
+  it.each([
+    { mode: 'signin' as const, button: 'Continue with Apple' },
+    { mode: 'signup' as const, button: 'Continue with Google' },
+  ])(
+    'starts a fresh social $mode after a failed email attempt',
+    async ({ mode, button }) => {
+      const flow = mode === 'signup' ? auth.signUp : auth.signIn
+      const providerRedirects: string[] = []
+      // Like Clerk, sso() continues an existing attempt without starting a
+      // new one, which for a social sign-in never reaches the provider.
+      flow.sso.mockImplementation(async ({ strategy }) => {
+        if (!flow.id) providerRedirects.push(strategy)
+        return { error: null }
+      })
+      flow.reset.mockImplementation(async () => {
+        flow.id = undefined
+        return { error: null }
+      })
+      const failure = {
+        error: {
+          errors: [
+            {
+              code: 'form_password_incorrect',
+              longMessage: 'Password is incorrect.',
+            },
+          ],
+        },
+      }
+      if (mode === 'signup') {
+        auth.signUp.create.mockImplementation(async () => {
+          auth.signUp.id = 'email_sign_up'
+          return { error: null }
+        })
+        auth.signUp.password.mockImplementation(async () => {
+          auth.signUp.id = 'email_sign_up'
+          return failure
+        })
+        renderAndSubmitPasswordSignUp()
+      } else {
+        auth.signIn.create.mockImplementation(async () => {
+          auth.signIn.id = 'password_attempt'
+          auth.signIn.status = 'needs_first_factor'
+          auth.signIn.supportedFirstFactors = [{ strategy: 'password' }]
+          return { error: null }
+        })
+        auth.signIn.password.mockResolvedValue(failure)
+        renderAndSubmitPasswordSignIn()
+      }
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Password is incorrect.',
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: button }))
+
+      await waitFor(() => {
+        expect(providerRedirects).toEqual([
+          button === 'Continue with Apple' ? 'oauth_apple' : 'oauth_google',
+        ])
+      })
+    },
+  )
+
   it('starts a new sign-in for the work email before sending it to the identity provider', async () => {
     const calls: string[] = []
     auth.router.query = { redirect_url: '/settings' }

@@ -132,6 +132,7 @@ export default function SignInPage({
   const [ssoBypassEmailAddressId, setSsoBypassEmailAddressId] = useState<
     string | null
   >(null)
+  const pendingRef = useRef(false)
 
   useEffect(() => {
     const root = document.documentElement
@@ -268,6 +269,9 @@ export default function SignInPage({
     action: string,
     operation: () => Promise<void>,
   ) => {
+    // A second click can arrive before the disabled buttons render.
+    if (pendingRef.current) return
+    pendingRef.current = true
     setPendingAction(pending)
     setErrorMessage(null)
 
@@ -280,6 +284,7 @@ export default function SignInPage({
       })
       setErrorMessage(AUTH_ERROR_MESSAGE)
     } finally {
+      pendingRef.current = false
       setPendingAction(null)
     }
   }
@@ -298,9 +303,12 @@ export default function SignInPage({
           redirectCallbackUrl,
           redirectUrl: postAuthRedirectUrl,
         }
+        // An earlier email attempt leaves a sign-in or sign-up behind, which
+        // sso() would continue instead of starting a new one, and for a
+        // sign-in it then neither calls Clerk nor leaves the page.
         const { error } = await (mode === 'signup'
-          ? signUp.sso({ ...params, legalAccepted })
-          : signIn.sso(params))
+          ? signUp.reset().then(() => signUp.sso({ ...params, legalAccepted }))
+          : signIn.reset().then(() => signIn.sso(params)))
         if (error) {
           setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
         }
