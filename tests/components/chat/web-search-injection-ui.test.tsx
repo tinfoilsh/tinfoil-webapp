@@ -47,7 +47,9 @@ describe('web search and fetch prompt-injection indicators', () => {
     expect(screen.getByText('Content not checked')).toBeInTheDocument()
     expect(screen.getByText('Prompt injection detected')).toBeInTheDocument()
     expect(screen.getByText('Check unavailable')).toBeInTheDocument()
-    expect(screen.getByText('legacy.example/old')).toBeInTheDocument()
+    expect(
+      screen.getByText('legacy.example/old').closest('div')?.textContent,
+    ).toBe('legacy.example/old')
   })
 
   it('shows screening summary on searches including fail-closed unavailability', () => {

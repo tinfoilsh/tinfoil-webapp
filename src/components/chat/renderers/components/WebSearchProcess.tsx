@@ -204,7 +204,7 @@ export const WebSearchProcess = memo(function WebSearchProcess({
                           className="h-3 w-3 shrink-0"
                           aria-hidden="true"
                         />
-                        <span>Not checked</span>
+                        <span>Content not checked</span>
                       </span>
                     )}
                   </div>
