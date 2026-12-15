@@ -6,6 +6,7 @@ const DEVELOPMENT_PUBLIC_KEY =
   'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArJZtiYh4iQtdvIJgJUvqw4wJAolhd+achnJAR2HMBuXJhqkGU0BLP1RYyLs/3fa4LLDWDIoOHl8dTw0E2F93WQBTAVX/tpxP1LfAZw+fOTyXnamS1OGWBhjW1GxqmkiTxWSoxtc1tqmCwJfvS0PnteJ0F9j9GUcnLf19xXZkUnwkT/BaS53+oS/NRkke2wYGcWUlOfzOgTD/LSFeVqRE67H2xU4CUq9iLjZpQ6/F8WNTqtLFOH6JZzKI+xuu6Xzbdo68Gv3g0YFAJ1DTYhzYQvmO7W4SKyHIMhwxtdQ3nh1t/8nE0KsxGGh/TGn4q09q8DvXjdkpSPuWqmCYHWIGnwIDAQAB'
 const LOCAL_WEBAPP_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 const MODEL_ICONS = 'model-icons'
+const CLERK_TIMER_WORKER = 'workers/clerk-timers.js'
 // The logo on a tile of its own, which shows on a toolbar of any color.
 const ICON_SIZES = [16, 32, 48, 128]
 // Whether this builds the package uploaded to the Chrome Web Store, as
@@ -30,6 +31,7 @@ export default defineConfig({
         'icons/chevron-right.svg',
         'logo-green.svg',
         'logo-white.svg',
+        CLERK_TIMER_WORKER,
         ...readdirSync(path.join(webPublic, MODEL_ICONS)).map((icon) =>
           path.join(MODEL_ICONS, icon),
         ),

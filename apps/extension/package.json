@@ -4,8 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "node ../../scripts/patch-clerk-worker.mjs",
     "dev": "wxt",
+    "prebuild": "node ../../scripts/patch-clerk-worker.mjs",
     "build": "wxt build",
+    "prezip": "node ../../scripts/patch-clerk-worker.mjs",
     "zip": "WEB_STORE_PACKAGE=true wxt zip",
     "typecheck": "wxt prepare && tsc --noEmit",
     "test": "vitest run",
