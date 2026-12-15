@@ -1054,6 +1054,17 @@ export function SettingsModal({
     }
   }, [isSignedIn, signedInOnlyTab])
 
+  // The plan can change outside this tab, as by an upgrade in the dashboard,
+  // so showing it asks the control plane for the account's access again.
+  const showsOwnPlan =
+    isOpen &&
+    activeTab === 'account' &&
+    Boolean(isSignedIn && isPremium) &&
+    !workspace
+  useEffect(() => {
+    if (showsOwnPlan) void api.client.refreshUsage()
+  }, [showsOwnPlan, api])
+
   // Sync URL fragment with active tab
   useEffect(() => {
     if (isOpen) {

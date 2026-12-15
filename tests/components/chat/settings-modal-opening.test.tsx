@@ -892,6 +892,43 @@ describe('settings billing', () => {
     },
   )
 
+  it('shows a plan that changed outside this tab once the account tab is open', async () => {
+    authState.publicMetadata = {
+      chat_subscription_status: 'active',
+      chat_subscription_source: 'stripe',
+    }
+    // The control plane attaches Max usage outside the harness protocol.
+    const maxUsage = {
+      kind: 'hourly',
+      plan: 'max',
+      windows: ['session', 'day', 'month'].map((id) => ({
+        id,
+        used_percent: 10,
+        resets_at: '2026-12-08T12:00:00Z',
+      })),
+    }
+    let answer = () => {}
+    client.refreshUsage.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          answer = () => {
+            publish({ rateLimit: maxUsage })
+            resolve()
+          }
+        }),
+    )
+    render(<Harness initialTab="account" isSignedIn isPremium />)
+    expect(
+      screen.getByRole('link', { name: /Get Tinfoil Max/ }),
+    ).toBeInTheDocument()
+
+    act(() => answer())
+
+    expect(
+      screen.queryByRole('link', { name: /Get Tinfoil Max/ }),
+    ).not.toBeInTheDocument()
+  })
+
   it('sends an App Store subscriber to Apple to manage billing, without the Stripe lookup', async () => {
     authState.publicMetadata = {
       chat_subscription_status: 'active',
