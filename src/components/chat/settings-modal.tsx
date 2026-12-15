@@ -186,6 +186,9 @@ const IMPORT_PROCESSING_SHARE = 0.5
 // The plan the control plane reports for every tier of Chat, including Max,
 // whose product has another name.
 const CHAT_SUBSCRIPTION_PLAN = 'chat'
+// Subscriptions from before plans were reported that way are told by what
+// their product's name contains.
+const CHAT_PRODUCT_NAME_PART = 'chat'
 // The tabs of settings the profile holds, which the chat service cannot
 // save while the account's key is refused.
 const PROFILE_SETTINGS_TABS: readonly SettingsTab[] = [
@@ -1417,8 +1420,9 @@ export function SettingsModal({
 
       const data = await response.json()
       const chatSubscription = data.subscriptions?.find(
-        (sub: { plan: string; manage_url: string }) =>
-          sub.plan === CHAT_SUBSCRIPTION_PLAN,
+        (sub: { plan?: string; product_name?: string; manage_url: string }) =>
+          sub.plan === CHAT_SUBSCRIPTION_PLAN ||
+          sub.product_name?.toLowerCase().includes(CHAT_PRODUCT_NAME_PART),
       )
 
       if (chatSubscription?.manage_url) {
