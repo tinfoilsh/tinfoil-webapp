@@ -222,8 +222,7 @@ function toolBlock(block: WireBlock, streaming: boolean): TimelineBlock | null {
       ...timing,
       fetches: urls.map((url, index) => {
         const failedCheck = failedChecks.get(url)
-        const isFailed =
-          status === 'failed' || failedChecks.has(url) || unread.has(url)
+        const isFailed = failedChecks.has(url) || unread.has(url)
         let fetchStatus: 'fetching' | 'completed' | 'failed' | 'blocked'
         let check: PromptInjectionCheckStatus | undefined
         if (status === 'running') {
