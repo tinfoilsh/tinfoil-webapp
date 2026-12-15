@@ -111,6 +111,7 @@ const auth = vi.hoisted(() => {
   const signUp = {
     id: undefined as string | undefined,
     status: 'missing_requirements',
+    emailAddress: null as string | null,
     missingFields: [] as string[],
     unverifiedFields: [] as string[],
     create: vi.fn(),
@@ -248,6 +249,7 @@ describe('SignInPage', () => {
     auth.signUp.id = undefined
     auth.signUp.missingFields = []
     auth.signUp.unverifiedFields = []
+    auth.signUp.emailAddress = null
     auth.signInErrors = {}
     auth.signUpErrors = {}
     auth.signIn.create.mockResolvedValue({ error: null })
@@ -1013,6 +1015,68 @@ describe('SignInPage', () => {
     })
   })
 
+  it('asks for the email code when a completed sign-up still needs its email confirmed', async () => {
+    auth.router.query = { resume: '1' }
+    auth.signUp.id = 'social-sign-up'
+    auth.signUp.missingFields = ['legal_accepted']
+    auth.signUp.update.mockImplementation(async () => {
+      auth.signUp.missingFields = []
+      auth.signUp.unverifiedFields = ['email_address']
+      auth.signUp.emailAddress = 'new@example.com'
+      return { error: null }
+    })
+    auth.signUp.verifications.verifyEmailCode.mockImplementation(async () => {
+      auth.signUp.status = 'complete'
+      return { error: null }
+    })
+    render(<SignInPage />)
+
+    await screen.findByRole('heading', { name: 'Complete your account' })
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Verification code' }),
+      { target: { value: '112233' } },
+    )
+    expect(
+      screen.getByText('Enter the verification code for new@example.com'),
+    ).toBeVisible()
+    expect(auth.signUp.verifications.sendEmailCode).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }))
+
+    await waitFor(() => {
+      expect(
+        auth.signUp.verifications.verifyEmailCode,
+      ).toHaveBeenCalledExactlyOnceWith({ code: '112233' })
+      expect(auth.signUp.finalize).toHaveBeenCalledOnce()
+    })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('does not offer a password reset to an account whose organization requires SSO', async () => {
+    auth.signIn.create.mockImplementation(async () => {
+      auth.signIn.status = 'needs_first_factor'
+      auth.signIn.supportedFirstFactors = [{ strategy: 'enterprise_sso' }]
+      return { error: null }
+    })
+    render(<SignInPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Email' }), {
+      target: { value: 'person@acme.example' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send reset code' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Your organization requires single sign-on',
+    )
+    expect(auth.signIn.resetPasswordEmailCode.sendCode).not.toHaveBeenCalled()
+    expect(
+      screen.queryByRole('textbox', { name: 'Verification code' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('does not ask again when Clerk has already recorded social consent', async () => {
     auth.router.query = { resume: '1' }
     auth.signUp.id = 'social-sign-up'
@@ -1125,12 +1189,15 @@ describe('SignInPage', () => {
     ).not.toBeInTheDocument()
     expect(auth.signIn.reset).toHaveBeenCalledOnce()
     expect(auth.signUp.reset).toHaveBeenCalledOnce()
-    expect(auth.signUp.password).toHaveBeenCalledExactlyOnceWith({
+    expect(auth.signUp.create).toHaveBeenCalledExactlyOnceWith({
       firstName: 'New',
       lastName: 'Person',
       emailAddress: 'new@example.com',
-      password: 'new account password',
       legalAccepted: true,
+    })
+    expect(auth.signUp.password).toHaveBeenCalledExactlyOnceWith({
+      emailAddress: 'new@example.com',
+      password: 'new account password',
     })
     expect(
       screen.getByRole('button', { name: 'Create account' }),
@@ -1626,8 +1693,8 @@ describe('SignInPage', () => {
     },
   )
 
-  it('continues an email sign-up through the identity provider when the organization requires SSO', async () => {
-    auth.signUp.password.mockImplementation(async () => {
+  it('sends an email sign-up to the identity provider without its password when the organization requires SSO', async () => {
+    auth.signUp.create.mockImplementation(async () => {
       auth.signUp.status = 'missing_requirements'
       auth.signUp.missingFields = ['enterprise_sso']
       auth.signUp.unverifiedFields = ['email_address']
@@ -1639,6 +1706,7 @@ describe('SignInPage', () => {
     await waitFor(() => {
       expect(auth.signUp.sso).toHaveBeenCalledWith(ENTERPRISE_SSO_REDIRECT)
     })
+    expect(auth.signUp.password).not.toHaveBeenCalled()
     expect(auth.signUp.verifications.sendEmailCode).not.toHaveBeenCalled()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })

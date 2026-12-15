@@ -36,6 +36,9 @@ const SSO_UNAVAILABLE_MESSAGE =
   'Single sign-on is not set up for this email address.'
 const SSO_INCOMPLETE_MESSAGE =
   'Single sign-on did not finish. Continue to try again.'
+const SSO_PASSWORD_RESET_MESSAGE =
+  'Your organization requires single sign-on, so this account has no password to reset. Sign in with SSO instead.'
+const EMAIL_ADDRESS_FIELD = 'email_address'
 
 type AuthMode = 'signin' | 'signup'
 type AuthStep =
@@ -497,13 +500,26 @@ export default function SignInPage({
       'handleEmailSubmit',
       async () => {
         if (mode === 'signup') {
-          const { error } = await signUp.password({
+          // The sign-up is created without the password first so that an
+          // email whose organization requires SSO never has one sent for it.
+          const { error: createError } = await signUp.create({
             emailAddress,
-            password,
             firstName: firstName || undefined,
             lastName: lastName || undefined,
             legalAccepted,
           })
+          if (createError) {
+            setErrorMessage(
+              getClerkErrorMessage(createError, AUTH_ERROR_MESSAGE),
+            )
+            return
+          }
+          if (signUp.missingFields.includes(ENTERPRISE_SSO_STRATEGY)) {
+            await redirectSignUpToIdentityProvider()
+            return
+          }
+
+          const { error } = await signUp.password({ emailAddress, password })
           if (error) {
             setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
             return
@@ -722,6 +738,25 @@ export default function SignInPage({
           return
         }
 
+        // A sign-up whose details are complete can still need its email
+        // confirmed, which the code step does.
+        if (
+          signUp.missingFields.length === 0 &&
+          signUp.unverifiedFields.includes(EMAIL_ADDRESS_FIELD)
+        ) {
+          const { error: sendError } =
+            await signUp.verifications.sendEmailCode()
+          if (sendError) {
+            setErrorMessage(getClerkErrorMessage(sendError, AUTH_ERROR_MESSAGE))
+            return
+          }
+          if (signUp.emailAddress) setEmailAddress(signUp.emailAddress)
+          setCode('')
+          setVerificationKind('signup')
+          setStep('code')
+          return
+        }
+
         setErrorMessage(UNSUPPORTED_REQUIREMENTS_MESSAGE)
       },
     )
@@ -739,6 +774,10 @@ export default function SignInPage({
         })
         if (createError) {
           setErrorMessage(getClerkErrorMessage(createError, AUTH_ERROR_MESSAGE))
+          return
+        }
+        if (requiresEnterpriseSso()) {
+          setErrorMessage(SSO_PASSWORD_RESET_MESSAGE)
           return
         }
 
