@@ -2756,8 +2756,9 @@ ${encryptionKey.replace('key_', '')}
                                 Automatic PII Blocking
                               </div>
                               <div className="font-aeonik-fono text-xs text-content-muted">
-                                Block web search queries that contain personal
-                                information.
+                                Remove personal information from web search
+                                queries. Web search fails if the check
+                                can&apos;t run.
                               </div>
                             </div>
                             <ToggleSwitch
