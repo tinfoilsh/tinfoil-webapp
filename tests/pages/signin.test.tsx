@@ -1054,6 +1054,54 @@ describe('SignInPage', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('asks a returned sign-up with nothing left but its email for the email code', async () => {
+    auth.router.query = { resume: '1' }
+    auth.signUp.id = 'returned-sign-up'
+    auth.signUp.emailAddress = 'new@example.com'
+    auth.signUp.unverifiedFields = ['email_address']
+
+    render(<SignInPage />)
+
+    expect(
+      await screen.findByText(
+        'Enter the verification code for new@example.com',
+      ),
+    ).toBeVisible()
+    expect(auth.signUp.verifications.sendEmailCode).toHaveBeenCalledOnce()
+    expect(
+      screen.queryByRole('heading', { name: 'Complete your account' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('asks a returned sign-in that needs a new password for one', async () => {
+    auth.router.query = { resume: '1' }
+    auth.signIn.id = 'returned-sign-in'
+    auth.signIn.status = 'needs_new_password'
+    auth.signIn.resetPasswordEmailCode.submitPassword.mockImplementation(
+      async () => {
+        auth.signIn.status = 'complete'
+        return { error: null }
+      },
+    )
+
+    render(<SignInPage />)
+
+    fireEvent.change(await screen.findByLabelText('New password'), {
+      target: { value: 'a fresh password' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Reset password' }))
+
+    await waitFor(() => {
+      expect(
+        auth.signIn.resetPasswordEmailCode.submitPassword,
+      ).toHaveBeenCalledExactlyOnceWith({
+        password: 'a fresh password',
+        signOutOfOtherSessions: true,
+      })
+      expect(auth.signIn.finalize).toHaveBeenCalledOnce()
+    })
+  })
+
   it('does not offer a password reset to an account whose organization requires SSO', async () => {
     auth.signIn.create.mockImplementation(async () => {
       auth.signIn.status = 'needs_first_factor'

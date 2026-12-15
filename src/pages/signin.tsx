@@ -202,7 +202,30 @@ export default function SignInPage({
     }
   }
 
+  // A sign-up whose details are complete can still need its email
+  // confirmed, which the code step does.
+  const needsSignUpEmailCode = () =>
+    signUp.missingFields.length === 0 &&
+    signUp.unverifiedFields.includes(EMAIL_ADDRESS_FIELD)
+
+  const askForSignUpEmailCode = async () => {
+    const { error } = await signUp.verifications.sendEmailCode()
+    if (error) {
+      setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
+      return
+    }
+    if (signUp.emailAddress) setEmailAddress(signUp.emailAddress)
+    setCode('')
+    setVerificationKind('signup')
+    setStep('code')
+  }
+
   const showAdditionalRequirements = async () => {
+    if (needsSignUpEmailCode()) {
+      await askForSignUpEmailCode()
+      return
+    }
+
     const missingFields = signUp.missingFields
     if (missingFields.some((field) => !SUPPORTED_MISSING_FIELDS.has(field))) {
       setErrorMessage(UNSUPPORTED_REQUIREMENTS_MESSAGE)
@@ -738,22 +761,8 @@ export default function SignInPage({
           return
         }
 
-        // A sign-up whose details are complete can still need its email
-        // confirmed, which the code step does.
-        if (
-          signUp.missingFields.length === 0 &&
-          signUp.unverifiedFields.includes(EMAIL_ADDRESS_FIELD)
-        ) {
-          const { error: sendError } =
-            await signUp.verifications.sendEmailCode()
-          if (sendError) {
-            setErrorMessage(getClerkErrorMessage(sendError, AUTH_ERROR_MESSAGE))
-            return
-          }
-          if (signUp.emailAddress) setEmailAddress(signUp.emailAddress)
-          setCode('')
-          setVerificationKind('signup')
-          setStep('code')
+        if (needsSignUpEmailCode()) {
+          await askForSignUpEmailCode()
           return
         }
 
@@ -864,6 +873,13 @@ export default function SignInPage({
         'resumeSsoSignIn',
         continueSignIn,
       )
+      return
+    }
+
+    // Clerk asks for a new password when the old one turned up in a breach.
+    if (signIn.status === 'needs_new_password') {
+      resumeAttemptedRef.current = true
+      setStep('reset-password')
       return
     }
 
