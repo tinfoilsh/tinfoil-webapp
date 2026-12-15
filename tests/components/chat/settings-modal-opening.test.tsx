@@ -923,15 +923,12 @@ describe('settings billing', () => {
         }),
     )
     render(<Harness initialTab="account" isSignedIn isPremium />)
-    expect(
-      screen.getByRole('link', { name: /Get Tinfoil Max/ }),
-    ).toBeInTheDocument()
+    expect(screen.getByText('Premium')).toBeInTheDocument()
 
     act(() => answer())
 
-    expect(
-      screen.queryByRole('link', { name: /Get Tinfoil Max/ }),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByText('Premium')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Tinfoil Max')).not.toHaveLength(0)
   })
 
   it('sends an App Store subscriber to Apple to manage billing, without the Stripe lookup', async () => {

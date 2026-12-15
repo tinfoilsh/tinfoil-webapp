@@ -4378,16 +4378,6 @@ ${encryptionKey.replace('key_', '')}
                             </div>
                           </div>
                           {isMax && <RateLimitUsage isPremium={isPremium} />}
-                          {!workspace &&
-                            !isMax &&
-                            ownPlanSource !== 'ios_revenuecat' && (
-                              <a
-                                className="mt-3 inline-block text-xs text-link underline"
-                                href="https://dash.tinfoil.sh/?tab=billing#subscriptions"
-                              >
-                                Get Tinfoil Max for Chat and coding agents
-                              </a>
-                            )}
                           {!isPremium && (
                             <button
                               type="button"
