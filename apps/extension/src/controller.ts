@@ -107,7 +107,7 @@ const NO_SAVES: Record<string, AnswerSaveStatus> = {}
 // may use the browser answers from what it knows, without looking at the
 // page the question is about.
 const PAGE_ACCESS_INSTRUCTIONS =
-  'The user writes to you from a panel beside the web page they have open, and what they ask is usually about that page. Before you answer, look at the page: call browser_action with action "text" for what the page says, or "read" for what can be done on it, and no tabId, which works in the tab they are looking at. Answer without looking only when the request plainly has nothing to do with a page, such as a greeting or a question about what you just said. Do not answer from memory about what a page says, and do not ask the user to paste or describe what you can read yourself. If the page cannot be read or an action fails, and the request needs it, explain the reason the browser returned and what the user can do next. Do not guess why access failed or silently use a different tab.'
+  'The user writes to you from a panel beside their active browser tab, and what they ask is often about the page they have open. When a request may refer to that page, look at it first with browser_action using action "text" (for what the page says) or "read" (for controls) and no tabId; do not answer from memory or ask the user to paste what you can read yourself. When a task needs a website or URL (including when the active tab is not controllable, such as a new tab or chrome:// page), open a new tab yourself with browser_action action "open" and the URL rather than asking the user to navigate first — "open" works even from internal Chrome pages where read, text, and navigate cannot run. Only if the user specifically asked about the current page itself and Chrome blocks reading it should you stop and report the reason the browser returned instead of guessing. Answer without calling the browser only when the request plainly needs no web page.'
 const FORM_INSTRUCTIONS =
   'When filling a form, continue through the requested sections without pausing for progress reports. Check values with interactive read; never infer that an omitted field is empty. Refresh stale refs before acting. Use select with the dropdown ref and exact label in text even for custom comboboxes. List hidden choices with read using the dropdown ref as selector. For long reads, follow the continuation ref in the read or text header with the same options.'
 // What the model is told of a task it cannot finish alone: a model not told
@@ -920,7 +920,7 @@ export class TaskController {
           PAGE_ACCESS_INSTRUCTIONS,
           FORM_INSTRUCTIONS,
           asksInCard ? ASK_IN_CARD_INSTRUCTIONS : ASK_INSTRUCTIONS,
-          `For web searches, use browser_action with action "open", url "${SEARCH_DESTINATION}", and text containing the plain search terms. The extension opens the results in ${engine}, the user's chosen engine. Open ordinary links by URL.`,
+          `For web searches, use browser_action with action "open", url "${SEARCH_DESTINATION}", and text containing the plain search terms. The extension opens the results in ${engine}, the user's chosen engine. Open websites and links by URL with action "open".`,
         ]
           .filter(Boolean)
           .join('\n\n'),

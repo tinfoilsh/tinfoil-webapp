@@ -969,7 +969,7 @@ export class BrowserDriver {
     if (id === undefined)
       throw new BrowserError(
         'TAB_UNAVAILABLE',
-        'Open a web page for the task to use.',
+        'No active tab is available. Use action "open" to open a website in a new tab.',
       )
     let tab: chrome.tabs.Tab
     try {
