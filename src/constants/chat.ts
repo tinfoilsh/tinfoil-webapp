@@ -13,7 +13,7 @@ export const WEB_FETCH_MAX_CHAR_OPTIONS = [
   100_000,
   NO_WEB_FETCH_CHAR_LIMIT,
 ] as const
-export const PROMPT_INJECTION_FAIL_CLOSED_FEATURE = 'promptInjectionFailClosed'
+export const PROMPT_INJECTION_CHECK_FEATURE = 'promptInjectionCheck'
 export const WEB_FETCH_MAX_CHARS_FEATURE = 'webFetchMaxChars'
 
 export function formatWebFetchMaxChars(limit: number): string {

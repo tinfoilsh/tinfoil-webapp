@@ -6,7 +6,7 @@ import {
   DEFAULT_WEB_FETCH_MAX_CHARS,
   formatWebFetchMaxChars,
   NO_WEB_FETCH_CHAR_LIMIT,
-  PROMPT_INJECTION_FAIL_CLOSED_FEATURE,
+  PROMPT_INJECTION_CHECK_FEATURE,
   WEB_FETCH_MAX_CHAR_OPTIONS,
   WEB_FETCH_MAX_CHARS_FEATURE,
 } from '@/constants/chat'
@@ -975,11 +975,11 @@ export function SettingsModal({
     true,
   )
 
-  const promptInjectionFailClosedOffered = useSessionFeature(
-    PROMPT_INJECTION_FAIL_CLOSED_FEATURE,
+  const promptInjectionCheckOffered = useSessionFeature(
+    PROMPT_INJECTION_CHECK_FEATURE,
   )
-  const [promptInjectionFailClosed, setPromptInjectionFailClosed] =
-    useProfileSetting('promptInjectionFailClosed', false)
+  const [promptInjectionCheckEnabled, setPromptInjectionCheckEnabled] =
+    useProfileSetting('promptInjectionCheckEnabled', true)
 
   const webFetchMaxCharsOffered = useSessionFeature(WEB_FETCH_MAX_CHARS_FEATURE)
   const [webFetchMaxChars, setWebFetchMaxChars] = useProfileSetting<number>(
@@ -2768,25 +2768,25 @@ ${encryptionKey.replace('key_', '')}
                           </div>
                         )}
 
-                        {webSearchAvailable &&
-                          promptInjectionFailClosedOffered && (
-                            <div className="mt-4 flex items-start justify-between border-t border-border-subtle pt-4">
-                              <div className="mr-3 flex-1">
-                                <div className="font-aeonik text-sm font-medium text-content-primary">
-                                  Require prompt injection checks
-                                </div>
-                                <div className="font-aeonik-fono text-xs text-content-muted">
-                                  Fail web search if the prompt-injection filter
-                                  cannot be checked.
-                                </div>
+                        {webSearchAvailable && promptInjectionCheckOffered && (
+                          <div className="mt-4 flex items-start justify-between border-t border-border-subtle pt-4">
+                            <div className="mr-3 flex-1">
+                              <div className="font-aeonik text-sm font-medium text-content-primary">
+                                Prompt Injection Protection
                               </div>
-                              <ToggleSwitch
-                                aria-label="Require prompt injection checks"
-                                checked={promptInjectionFailClosed}
-                                onChange={setPromptInjectionFailClosed}
-                              />
+                              <div className="font-aeonik-fono text-xs text-content-muted">
+                                Screen web results for instructions aimed at the
+                                assistant. Web search fails if screening
+                                can&apos;t run.
+                              </div>
                             </div>
-                          )}
+                            <ToggleSwitch
+                              aria-label="Prompt Injection Protection"
+                              checked={promptInjectionCheckEnabled}
+                              onChange={setPromptInjectionCheckEnabled}
+                            />
+                          </div>
+                        )}
 
                         {webSearchAvailable && webFetchMaxCharsOffered && (
                           <div className="mt-4 space-y-2 border-t border-border-subtle pt-4">

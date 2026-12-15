@@ -15,12 +15,6 @@ describe('web search and fetch prompt-injection indicators', () => {
             injectionCheck: 'passed',
           },
           {
-            id: 'f2',
-            url: 'https://unchecked.example/page',
-            status: 'completed',
-            injectionCheck: 'unchecked',
-          },
-          {
             id: 'f3',
             url: 'https://evil.example/inject',
             status: 'blocked',
@@ -41,10 +35,9 @@ describe('web search and fetch prompt-injection indicators', () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /Read 3 links/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Read 2 links/i }))
 
     expect(screen.getByText('No prompt injection detected')).toBeInTheDocument()
-    expect(screen.getByText('Content not checked')).toBeInTheDocument()
     expect(screen.getByText('Prompt injection detected')).toBeInTheDocument()
     expect(screen.getByText('Check unavailable')).toBeInTheDocument()
     expect(

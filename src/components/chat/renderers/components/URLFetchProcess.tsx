@@ -66,17 +66,6 @@ function FetchInjectionBadge({ fetch }: { fetch: URLFetchState }) {
       </span>
     )
   }
-  if (
-    fetch.status === 'completed' &&
-    (fetch.injectionCheck === 'unchecked' || fetch.injectionCheck === 'partial')
-  ) {
-    return (
-      <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs text-highlight">
-        <TfWarning className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span>Content not checked</span>
-      </span>
-    )
-  }
   return null
 }
 

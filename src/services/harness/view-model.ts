@@ -47,8 +47,6 @@ const TITLE_STATES: ReadonlySet<string> = new Set<TitleState>([
 const INJECTION_STATUSES: ReadonlySet<string> =
   new Set<PromptInjectionCheckStatus>([
     'passed',
-    'partial',
-    'unchecked',
     'blocked',
     'unavailable',
     'disabled',
@@ -73,7 +71,6 @@ function promptInjectionSummary(
     status,
     ...(raw?.passed !== undefined ? { passed: raw.passed } : {}),
     ...(raw?.blocked !== undefined ? { blocked: raw.blocked } : {}),
-    ...(raw?.unchecked !== undefined ? { unchecked: raw.unchecked } : {}),
   }
 }
 
