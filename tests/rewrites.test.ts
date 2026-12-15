@@ -30,6 +30,10 @@ describe('section rewrites', () => {
     ['/share', shell('share')],
     ['/share/abc', shell('share')],
     ['/newchat', '/newchat.html'],
+    ['/signin', '/signin.html'],
+    ['/signup', '/signup.html'],
+    ['/signup/', '/signup.html'],
+    ['/sso-callback', '/sso-callback.html'],
   ])('sends %s to %s', (path, expected) => {
     expect(destination(path)).toBe(expected)
   })

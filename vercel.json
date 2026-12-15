@@ -51,6 +51,14 @@
       "destination": "/signin.html"
     },
     {
+      "source": "/signup",
+      "destination": "/signup.html"
+    },
+    {
+      "source": "/signup/",
+      "destination": "/signup.html"
+    },
+    {
       "source": "/sso-callback",
       "destination": "/sso-callback.html"
     },
