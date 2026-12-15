@@ -2141,6 +2141,28 @@ describe('chat access a signed-in client mints', () => {
       { status: 401, headers: SEALED },
     )
 
+  it('publishes the shared Max windows and clears them on a plan change', async () => {
+    const windows = ['session', 'day', 'month'].map((id, index) => ({
+      id,
+      used_percent: [15, 30, 80][index],
+      resets_at: '2030-01-01T00:00:00Z',
+    }))
+    let plan = 'max'
+    vi.stubGlobal('fetch', async () =>
+      Response.json({
+        key: 'chat-token',
+        expires_at: expiresAt(),
+        rate_limit: { plan, windows: [...windows].reverse() },
+      }),
+    )
+    const { client, reported } = connect(transport())
+    await client.refreshUsage()
+    expect(reported.at(-1)).toEqual({ kind: 'hourly', plan: 'max', windows })
+    plan = 'chat'
+    await client.refreshUsage()
+    expect(reported.at(-1)).toEqual({ kind: 'hourly' })
+  })
+
   it('reuses subscriber access until a refill needs a fresh count', async () => {
     const controlplane = vi.fn<typeof fetch>(async () =>
       Response.json({

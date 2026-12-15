@@ -13,6 +13,7 @@ import {
 } from '@/utils/cloud-sync-settings'
 import { logError } from '@/utils/error-handling'
 import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
+import { maxWindows } from '@tinfoil/chat-client/usage-limit'
 import { HarnessClient } from './client'
 import {
   clearCloudProfileCache,
@@ -456,6 +457,7 @@ export class HarnessAPI {
   reportRateLimit(rateLimit: RateLimit | undefined) {
     if (active !== this || this.lifetime.signal.aborted || !rateLimit?.kind)
       return
+    if (maxWindows(view.rateLimit)) return
     const known = showsRateLimit(rateLimit)
     if (!known && view.rateLimit?.kind === 'hourly') return
     const shown = known ? rateLimit : undefined
@@ -469,6 +471,7 @@ export class HarnessAPI {
   reportUsage(usage: Json | undefined) {
     const limit = view.rateLimit
     if (active !== this || limit?.kind !== 'hourly' || !usage) return
+    if (maxWindows(limit)) return
     const spend = (budget: TokenBudget | undefined, tokens: unknown) =>
       budget && typeof tokens === 'number' && tokens > 0
         ? {

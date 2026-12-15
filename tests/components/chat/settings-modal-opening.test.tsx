@@ -845,12 +845,18 @@ describe('settings billing', () => {
   }
 
   it.each([
-    { source: 'stripe' },
-    { source: undefined },
-    { source: 'google_play' },
+    { source: 'stripe', plan: 'chat', product_name: 'Tinfoil Chat' },
+    { source: 'stripe', plan: 'chat', product_name: 'Tinfoil Max' },
+    {
+      source: 'stripe',
+      plan: 'chat_subscription',
+      product_name: 'Tinfoil Chat',
+    },
+    { source: undefined, plan: 'chat', product_name: 'Tinfoil Chat' },
+    { source: 'google_play', plan: 'chat', product_name: 'Tinfoil Chat' },
   ])(
-    'opens the Stripe billing portal of the chat subscription (source: $source)',
-    async ({ source }) => {
+    'opens the Stripe billing portal of the chat subscription (source: $source, plan: $plan, product: $product_name)',
+    async ({ source, plan, product_name }) => {
       authState.publicMetadata = {
         chat_subscription_status: 'active',
         chat_subscription_source: source,
@@ -861,11 +867,13 @@ describe('settings billing', () => {
             JSON.stringify({
               subscriptions: [
                 {
+                  plan: 'token',
                   product_name: 'Tinfoil API',
                   manage_url: 'https://billing.stripe.com/p/session/api',
                 },
                 {
-                  product_name: 'Tinfoil Chat',
+                  plan,
+                  product_name,
                   manage_url: STRIPE_CHAT_PORTAL,
                 },
               ],
@@ -888,6 +896,40 @@ describe('settings billing', () => {
       )
     },
   )
+
+  it('shows a plan that changed outside this tab once the account tab is open', async () => {
+    authState.publicMetadata = {
+      chat_subscription_status: 'active',
+      chat_subscription_source: 'stripe',
+    }
+    // The control plane attaches Max usage outside the harness protocol.
+    const maxUsage = {
+      kind: 'hourly',
+      plan: 'max',
+      windows: ['session', 'day', 'month'].map((id) => ({
+        id,
+        used_percent: 10,
+        resets_at: '2026-12-08T12:00:00Z',
+      })),
+    }
+    let answer = () => {}
+    client.refreshUsage.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          answer = () => {
+            publish({ rateLimit: maxUsage })
+            resolve()
+          }
+        }),
+    )
+    render(<Harness initialTab="account" isSignedIn isPremium />)
+    expect(screen.getByText('Premium')).toBeInTheDocument()
+
+    act(() => answer())
+
+    expect(screen.queryByText('Premium')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Tinfoil Max')).not.toHaveLength(0)
+  })
 
   it('sends an App Store subscriber to Apple to manage billing, without the Stripe lookup', async () => {
     authState.publicMetadata = {
