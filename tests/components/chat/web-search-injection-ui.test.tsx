@@ -226,10 +226,14 @@ describe('web search and fetch prompt-injection indicators', () => {
     fireEvent.click(groupHeader)
     const groupDetails = detailsOf(groupHeader)
 
-    // While the run is still active, no group-wide footer row is added yet.
+    // While the run is still active, neither the group box nor its individual
+    // passed steps show a passed footer yet.
     const groupBox = groupDetails.firstElementChild
       ?.firstElementChild as HTMLElement
     expect(groupBox.children).toHaveLength(blocks.length)
+    expect(
+      within(groupDetails).queryByText('No prompt injection detected'),
+    ).not.toBeInTheDocument()
 
     rerender(
       <WorkProcess blocks={blocks} isActive={false} isDarkMode={false} />,

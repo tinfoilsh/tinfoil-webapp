@@ -140,7 +140,7 @@ export const WorkProcess = memo(function WorkProcess({
     () => summarizeWorkInjection(blocks, isActive),
     [blocks, isActive],
   )
-  const groupScreeningPassed = injectionStatus === 'passed'
+  const hidePassedFooter = injectionStatus === 'passed' || isActive
 
   return (
     <div>
@@ -192,14 +192,14 @@ export const WorkProcess = memo(function WorkProcess({
                 webSearch={block.state}
                 startedAt={block.startedAt}
                 inGroup
-                groupScreeningPassed={groupScreeningPassed}
+                hidePassedFooter={hidePassedFooter}
               />
             ) : (
               <URLFetchProcess
                 urlFetches={block.fetches}
                 startedAt={block.startedAt}
                 inGroup
-                groupScreeningPassed={groupScreeningPassed}
+                hidePassedFooter={hidePassedFooter}
               />
             )}
           </div>

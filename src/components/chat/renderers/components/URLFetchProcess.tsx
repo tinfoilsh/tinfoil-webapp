@@ -15,8 +15,9 @@ interface URLFetchProcessProps {
   startedAt?: number
   // A step of a group lists its pages in the group's box.
   inGroup?: boolean
-  // True when the enclosing WorkProcess already shows a passed screening footer.
-  groupScreeningPassed?: boolean
+  // True when the enclosing WorkProcess owns the passed summary (while active
+  // or once its group footer reports passed).
+  hidePassedFooter?: boolean
 }
 
 // Max favicons shown inline next to the "Read N links" label before
@@ -130,14 +131,14 @@ export const URLFetchProcess = memo(function URLFetchProcess({
   urlFetches,
   startedAt,
   inGroup = false,
-  groupScreeningPassed = false,
+  hidePassedFooter = false,
 }: URLFetchProcessProps) {
   const [isExpanded, setIsExpanded] = useState(false)
   const detailsId = useId()
   const anyFetching = useMemo(() => isAnyURLFetching(urlFetches), [urlFetches])
   const label = useMemo(() => getURLFetchHeaderLabel(urlFetches), [urlFetches])
   const allPassed = useMemo(() => areAllFetchesPassed(urlFetches), [urlFetches])
-  const showFooter = allPassed && !groupScreeningPassed
+  const showFooter = allPassed && !hidePassedFooter
   if (urlFetches.length === 0) return null
 
   return (

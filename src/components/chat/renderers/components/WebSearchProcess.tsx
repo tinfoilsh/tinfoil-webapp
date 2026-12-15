@@ -14,8 +14,9 @@ interface WebSearchProcessProps {
   startedAt?: number
   // A step of a group shows its results in the group's box.
   inGroup?: boolean
-  // True when the enclosing WorkProcess already shows a passed screening footer.
-  groupScreeningPassed?: boolean
+  // True when the enclosing WorkProcess owns the passed summary (while active
+  // or once its group footer reports passed).
+  hidePassedFooter?: boolean
 }
 
 function getDomainName(url: string): string {
@@ -90,7 +91,7 @@ export const WebSearchProcess = memo(function WebSearchProcess({
   webSearch,
   startedAt,
   inGroup = false,
-  groupScreeningPassed = false,
+  hidePassedFooter = false,
 }: WebSearchProcessProps) {
   const [isExpanded, setIsExpanded] = useState(false)
   const detailsId = useId()
@@ -115,9 +116,7 @@ export const WebSearchProcess = memo(function WebSearchProcess({
     [webSearch],
   )
   const footerStatus =
-    groupScreeningPassed && injectionStatus === 'passed'
-      ? null
-      : injectionStatus
+    hidePassedFooter && injectionStatus === 'passed' ? null : injectionStatus
 
   const handleToggle = () => {
     if (hasSources) {
