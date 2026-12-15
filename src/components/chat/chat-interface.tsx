@@ -2,7 +2,7 @@ import { findSelectableModel, getSelectedModelLabel } from '@/config/models'
 import {
   DEFAULT_WEB_FETCH_MAX_CHARS,
   PLACEHOLDER_CHAT_TITLE,
-  PROMPT_INJECTION_FAIL_CLOSED_FEATURE,
+  PROMPT_INJECTION_CHECK_FEATURE,
   WEB_FETCH_MAX_CHARS_FEATURE,
 } from '@/constants/chat'
 import { REQUEST_UPGRADE_EVENT } from '@/constants/chat-events'
@@ -811,9 +811,9 @@ export function ChatInterface({
     // the chat's own setting for when it is turned back on.
     webSearch: (session?.features.webSearch ?? false) && chatWebSearchEnabled,
     piiCheck: profile.piiCheckEnabled ?? true,
-    ...(session?.features[PROMPT_INJECTION_FAIL_CLOSED_FEATURE] === true
+    ...(session?.features[PROMPT_INJECTION_CHECK_FEATURE] === true
       ? {
-          promptInjectionFailClosed: profile.promptInjectionFailClosed ?? false,
+          promptInjectionCheck: profile.promptInjectionCheckEnabled ?? true,
         }
       : {}),
     ...(session?.features[WEB_FETCH_MAX_CHARS_FEATURE] === true

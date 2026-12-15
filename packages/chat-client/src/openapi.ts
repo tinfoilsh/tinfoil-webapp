@@ -1758,7 +1758,8 @@ export interface components {
       thinking?: boolean
       webSearch?: boolean
       piiCheck?: boolean
-      promptInjectionFailClosed?: boolean
+      /** @description Whether the turn's web searches and page reads are screened for prompt injection, over the profile's promptInjectionCheckEnabled. Screening that cannot run fails the search or read. Sent only while the session's features.promptInjectionCheck is true. */
+      promptInjectionCheck?: boolean
       webFetchMaxChars?: number
       genUI?: boolean
       /**
@@ -2395,21 +2396,12 @@ export interface components {
     }
     /** @description Outcome of prompt-injection screening for a search or fetched page. A client ignores a value it does not know. */
     PromptInjectionStatus:
-      | (
-          | 'passed'
-          | 'partial'
-          | 'unchecked'
-          | 'blocked'
-          | 'unavailable'
-          | 'disabled'
-        )
-      | string
+      ('passed' | 'blocked' | 'unavailable' | 'disabled') | string
     /** @description Summary of prompt-injection screening for a web search or page fetch. */
     PromptInjectionDisplay: {
       status: components['schemas']['PromptInjectionStatus']
       passed?: number
       blocked?: number
-      unchecked?: number
     }
     /** @description A fetched URL that did not succeed, with its prompt-injection screening status when screening rejected or could not check it. */
     FailedDisplayURL: {
@@ -2750,8 +2742,8 @@ export interface components {
       webSearchEnabled?: boolean
       webSearchAvailable?: boolean
       piiCheckEnabled?: boolean
-      /** @description Whether a web search or page fetch fails when the prompt-injection filter cannot be reached. A client offers the setting only while the session's features.promptInjectionFailClosed is true. */
-      promptInjectionFailClosed?: boolean
+      /** @description Whether web searches and page reads are screened for prompt injection. Screening that cannot run fails the search or read. On when absent. A client offers the setting only while the session's features.promptInjectionCheck is true. */
+      promptInjectionCheckEnabled?: boolean
       /** @description Maximum Unicode code points returned per fetched web page, or -1 for no truncation limit. A client offers the setting only while the session's features.webFetchMaxChars is true. */
       webFetchMaxChars?: number
       genUIEnabled?: boolean
@@ -2805,8 +2797,8 @@ export interface components {
       webSearchEnabled?: boolean
       webSearchAvailable?: boolean
       piiCheckEnabled?: boolean
-      /** @description Whether a web search or page fetch fails when the prompt-injection filter cannot be reached. A client offers the setting only while the session's features.promptInjectionFailClosed is true. */
-      promptInjectionFailClosed?: boolean
+      /** @description Whether web searches and page reads are screened for prompt injection. Screening that cannot run fails the search or read. On when absent. A client offers the setting only while the session's features.promptInjectionCheck is true. */
+      promptInjectionCheckEnabled?: boolean
       /** @description Maximum Unicode code points returned per fetched web page, or -1 for no truncation limit. A client offers the setting only while the session's features.webFetchMaxChars is true. */
       webFetchMaxChars?: number
       genUIEnabled?: boolean
@@ -3956,7 +3948,7 @@ export interface operations {
             webSearchEnabled?: boolean
             webSearchAvailable?: boolean
             piiCheckEnabled?: boolean
-            promptInjectionFailClosed?: boolean
+            promptInjectionCheckEnabled?: boolean
             webFetchMaxChars?: number
             genUIEnabled?: boolean
             pixelateSidebarChatTitlesEnabled?: boolean

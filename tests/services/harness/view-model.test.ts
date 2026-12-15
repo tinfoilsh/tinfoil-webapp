@@ -118,7 +118,7 @@ describe('a message holding values a later harness may send', () => {
     ])
   })
 
-  it('maps prompt-injection check outcomes on searches and page reads', () => {
+  it('maps prompt-injection check outcomes on searches and page reads, ignoring retired ones', () => {
     const view = messageView(
       reply([
         {
@@ -149,12 +149,7 @@ describe('a message holding values a later harness may send', () => {
             '{"urls":["https://a.test","https://u.test","https://b.test"]}',
           display: {
             status: 'completed',
-            promptInjection: {
-              status: 'partial',
-              passed: 1,
-              blocked: 1,
-              unchecked: 1,
-            },
+            promptInjection: { status: 'passed', passed: 1, blocked: 1 },
             sources: [
               { url: 'https://a.test', title: 'A', injectionCheck: 'passed' },
               {
@@ -215,14 +210,7 @@ describe('a message holding values a later harness may send', () => {
             id: 'f-1',
             url: 'https://u.test',
             status: 'completed',
-            injectionCheck: 'unchecked',
-            sources: [
-              {
-                url: 'https://u.test',
-                title: 'U',
-                injectionCheck: 'unchecked',
-              },
-            ],
+            sources: [{ url: 'https://u.test', title: 'U' }],
           },
           {
             id: 'f-2',

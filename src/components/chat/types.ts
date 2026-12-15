@@ -17,13 +17,12 @@ export type Annotation = {
 }
 
 export type PromptInjectionCheckStatus =
-  'passed' | 'partial' | 'unchecked' | 'blocked' | 'unavailable' | 'disabled'
+  'passed' | 'blocked' | 'unavailable' | 'disabled'
 
 export type PromptInjectionSummary = {
   status: PromptInjectionCheckStatus
   passed?: number
   blocked?: number
-  unchecked?: number
 }
 
 export type WebSearchSource = {

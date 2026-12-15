@@ -1,7 +1,7 @@
 import type { WebSearchSource, WebSearchState } from '@/components/chat/types'
 import { Favicon } from '@/components/ui/favicon'
 import { sanitizeUrl } from '@braintree/sanitize-url'
-import { TfCheckmark, TfWarning } from '@tinfoilsh/tinfoil-icons'
+import { TfCheckmark } from '@tinfoilsh/tinfoil-icons'
 import { memo, useId, useMemo, useState } from 'react'
 import { StepDetails, StepHeader } from './WorkStep'
 
@@ -99,14 +99,6 @@ function SearchInjectionSummaryBadge({
       </span>
     )
   }
-  if (pi.status === 'partial' || pi.status === 'unchecked') {
-    return (
-      <span className="inline-flex shrink-0 items-center gap-1 text-xs text-highlight">
-        <TfWarning className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span>Content not checked</span>
-      </span>
-    )
-  }
   return null
 }
 
@@ -196,15 +188,6 @@ export const WebSearchProcess = memo(function WebSearchProcess({
                           aria-hidden="true"
                         />
                         <span>No prompt injection detected</span>
-                      </span>
-                    )}
-                    {source.injectionCheck === 'unchecked' && (
-                      <span className="inline-flex items-center gap-1 text-xs text-highlight">
-                        <TfWarning
-                          className="h-3 w-3 shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span>Content not checked</span>
                       </span>
                     )}
                   </div>

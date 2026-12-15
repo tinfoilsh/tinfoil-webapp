@@ -122,6 +122,10 @@
         "toolCallId": "s1",
         "role": "tool",
         "content": {
+          "promptInjection": {
+            "passed": 1,
+            "status": "passed"
+          },
           "query": "maine",
           "results": [
             {
@@ -140,7 +144,11 @@
               "title": "Lighthouses of maine",
               "snippet": "maine Maine has 65 lighthouses."
             }
-          ]
+          ],
+          "promptInjection": {
+            "status": "passed",
+            "passed": 1
+          }
         }
       }
     },
@@ -209,6 +217,10 @@
         "toolCallId": "s2",
         "role": "tool",
         "content": {
+          "promptInjection": {
+            "passed": 1,
+            "status": "passed"
+          },
           "query": "vermont",
           "results": [
             {
@@ -227,7 +239,11 @@
               "title": "Lighthouses of vermont",
               "snippet": "vermont Maine has 65 lighthouses."
             }
-          ]
+          ],
+          "promptInjection": {
+            "status": "passed",
+            "passed": 1
+          }
         }
       }
     },
@@ -400,12 +416,20 @@
                   "title": "Lighthouses of maine",
                   "snippet": "maine Maine has 65 lighthouses."
                 }
-              ]
+              ],
+              "promptInjection": {
+                "status": "passed",
+                "passed": 1
+              }
             },
             "id": "s1",
             "name": "web_search",
             "progress": [],
             "result": {
+              "promptInjection": {
+                "passed": 1,
+                "status": "passed"
+              },
               "query": "maine",
               "results": [
                 {
@@ -435,12 +459,20 @@
                   "title": "Lighthouses of vermont",
                   "snippet": "vermont Maine has 65 lighthouses."
                 }
-              ]
+              ],
+              "promptInjection": {
+                "status": "passed",
+                "passed": 1
+              }
             },
             "id": "s2",
             "name": "web_search",
             "progress": [],
             "result": {
+              "promptInjection": {
+                "passed": 1,
+                "status": "passed"
+              },
               "query": "vermont",
               "results": [
                 {

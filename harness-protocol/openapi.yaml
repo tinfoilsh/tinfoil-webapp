@@ -882,7 +882,7 @@ paths:
                     webSearchEnabled: {type: boolean}
                     webSearchAvailable: {type: boolean}
                     piiCheckEnabled: {type: boolean}
-                    promptInjectionFailClosed: {type: boolean}
+                    promptInjectionCheckEnabled: {type: boolean}
                     webFetchMaxChars: {type: integer}
                     genUIEnabled: {type: boolean}
                     pixelateSidebarChatTitlesEnabled: {type: boolean}
@@ -2405,7 +2405,7 @@ components:
         thinking: {type: boolean}
         webSearch: {type: boolean}
         piiCheck: {type: boolean}
-        promptInjectionFailClosed: {type: boolean}
+        promptInjectionCheck: {type: boolean, description: "Whether the turn's web searches and page reads are screened for prompt injection, over the profile's promptInjectionCheckEnabled. Screening that cannot run fails the search or read. Sent only while the session's features.promptInjectionCheck is true."}
         webFetchMaxChars: {type: integer}
         genUI: {type: boolean}
         research:
@@ -3104,7 +3104,7 @@ components:
     PromptInjectionStatus:
       description: Outcome of prompt-injection screening for a search or fetched page. A client ignores a value it does not know.
       anyOf:
-        - {type: string, enum: [passed, partial, unchecked, blocked, unavailable, disabled]}
+        - {type: string, enum: [passed, blocked, unavailable, disabled]}
         - {type: string}
 
     PromptInjectionDisplay:
@@ -3115,7 +3115,6 @@ components:
         status: {$ref: "#/components/schemas/PromptInjectionStatus"}
         passed: {type: integer}
         blocked: {type: integer}
-        unchecked: {type: integer}
 
     FailedDisplayURL:
       description: A fetched URL that did not succeed, with its prompt-injection screening status when screening rejected or could not check it.
@@ -3535,7 +3534,7 @@ components:
         webSearchEnabled: {type: boolean}
         webSearchAvailable: {type: boolean}
         piiCheckEnabled: {type: boolean}
-        promptInjectionFailClosed: {type: boolean, description: "Whether a web search or page fetch fails when the prompt-injection filter cannot be reached. A client offers the setting only while the session's features.promptInjectionFailClosed is true."}
+        promptInjectionCheckEnabled: {type: boolean, description: "Whether web searches and page reads are screened for prompt injection. Screening that cannot run fails the search or read. On when absent. A client offers the setting only while the session's features.promptInjectionCheck is true."}
         webFetchMaxChars: {type: integer, description: "Maximum Unicode code points returned per fetched web page, or -1 for no truncation limit. A client offers the setting only while the session's features.webFetchMaxChars is true."}
         genUIEnabled: {type: boolean}
         pixelateSidebarChatTitlesEnabled: {type: boolean}
@@ -3584,7 +3583,7 @@ components:
         webSearchEnabled: {type: boolean}
         webSearchAvailable: {type: boolean}
         piiCheckEnabled: {type: boolean}
-        promptInjectionFailClosed: {type: boolean, description: "Whether a web search or page fetch fails when the prompt-injection filter cannot be reached. A client offers the setting only while the session's features.promptInjectionFailClosed is true."}
+        promptInjectionCheckEnabled: {type: boolean, description: "Whether web searches and page reads are screened for prompt injection. Screening that cannot run fails the search or read. On when absent. A client offers the setting only while the session's features.promptInjectionCheck is true."}
         webFetchMaxChars: {type: integer, description: "Maximum Unicode code points returned per fetched web page, or -1 for no truncation limit. A client offers the setting only while the session's features.webFetchMaxChars is true."}
         genUIEnabled: {type: boolean}
         pixelateSidebarChatTitlesEnabled: {type: boolean}
