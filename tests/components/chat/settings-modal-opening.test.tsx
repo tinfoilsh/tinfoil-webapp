@@ -924,10 +924,16 @@ describe('settings billing', () => {
     )
     render(<Harness initialTab="account" isSignedIn isPremium />)
     expect(screen.getByText('Premium')).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: /Get Tinfoil Max/ }),
+    ).toBeInTheDocument()
 
     act(() => answer())
 
     expect(screen.queryByText('Premium')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: /Get Tinfoil Max/ }),
+    ).not.toBeInTheDocument()
     expect(screen.getAllByText('Tinfoil Max')).not.toHaveLength(0)
   })
 
