@@ -1,8 +1,12 @@
 import type { URLFetchState } from '@/components/chat/types'
 import { Favicon } from '@/components/ui/favicon'
-import { TfCheckmark, TfWarning, TfXmarkCircle } from '@tinfoilsh/tinfoil-icons'
 import { memo, useId, useMemo, useState } from 'react'
 import { PiSpinner } from 'react-icons/pi'
+import {
+  areAllFetchesPassed,
+  getFetchInjectionStatus,
+  PromptInjectionNotice,
+} from './PromptInjectionStatus'
 import { StepDetails, StepHeader } from './WorkStep'
 
 interface URLFetchProcessProps {
@@ -11,6 +15,8 @@ interface URLFetchProcessProps {
   startedAt?: number
   // A step of a group lists its pages in the group's box.
   inGroup?: boolean
+  // True when the enclosing WorkProcess already shows a passed screening footer.
+  groupScreeningPassed?: boolean
 }
 
 // Max favicons shown inline next to the "Read N links" label before
@@ -37,60 +43,42 @@ function FetchSpinner() {
   )
 }
 
-function FetchInjectionBadge({ fetch }: { fetch: URLFetchState }) {
-  if (fetch.status === 'fetching') return null
-  if (fetch.status === 'blocked' || fetch.injectionCheck === 'blocked') {
-    return (
-      <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs text-destructive/80">
-        <TfXmarkCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span>Prompt injection detected</span>
-      </span>
-    )
-  }
-  if (fetch.status === 'failed' && fetch.injectionCheck === 'unavailable') {
-    return (
-      <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs text-destructive/80">
-        <TfWarning className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span>Check unavailable</span>
-      </span>
-    )
-  }
-  if (fetch.status === 'completed' && fetch.injectionCheck === 'passed') {
-    return (
-      <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs text-content-primary/50">
-        <TfCheckmark
-          className="h-3.5 w-3.5 shrink-0 text-highlight"
-          aria-hidden="true"
-        />
-        <span>No prompt injection detected</span>
-      </span>
-    )
-  }
-  return null
-}
-
 /// Single row rendering one fetched URL inside the expanded list.
 /// Always compact: the verb ("Read"/"Reading") is conveyed by the
 /// collapsible header, so rows just show favicon + host/path.
-function URLFetchRow({ fetch }: { fetch: URLFetchState }) {
+function URLFetchRow({
+  fetch,
+  showBadge,
+}: {
+  fetch: URLFetchState
+  showBadge: boolean
+}) {
   const isError = fetch.status === 'failed' || fetch.status === 'blocked'
+  const badgeStatus = showBadge ? getFetchInjectionStatus(fetch) : null
   return (
-    <div className="flex min-h-7 items-center gap-2 text-sm">
-      {fetch.status === 'fetching' ? (
-        <FetchSpinner />
-      ) : (
-        <Favicon url={fetch.url} className="h-3.5 w-3.5 shrink-0 rounded-sm" />
-      )}
-      <span
-        className={`min-w-0 truncate ${
-          isError
-            ? 'text-content-primary/40 line-through'
-            : 'text-content-primary/60'
-        }`}
-      >
-        {getDisplayUrl(fetch.url)}
+    <div className="flex min-h-7 items-start gap-2 py-1 text-sm">
+      <span className="flex h-5 shrink-0 items-center">
+        {fetch.status === 'fetching' ? (
+          <FetchSpinner />
+        ) : (
+          <Favicon
+            url={fetch.url}
+            className="h-3.5 w-3.5 shrink-0 rounded-sm"
+          />
+        )}
       </span>
-      <FetchInjectionBadge fetch={fetch} />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span
+          className={`truncate ${
+            isError
+              ? 'text-content-primary/40 line-through'
+              : 'text-content-primary/60'
+          }`}
+        >
+          {getDisplayUrl(fetch.url)}
+        </span>
+        {badgeStatus && <PromptInjectionNotice status={badgeStatus} />}
+      </div>
     </div>
   )
 }
@@ -142,11 +130,14 @@ export const URLFetchProcess = memo(function URLFetchProcess({
   urlFetches,
   startedAt,
   inGroup = false,
+  groupScreeningPassed = false,
 }: URLFetchProcessProps) {
   const [isExpanded, setIsExpanded] = useState(false)
   const detailsId = useId()
   const anyFetching = useMemo(() => isAnyURLFetching(urlFetches), [urlFetches])
   const label = useMemo(() => getURLFetchHeaderLabel(urlFetches), [urlFetches])
+  const allPassed = useMemo(() => areAllFetchesPassed(urlFetches), [urlFetches])
+  const showFooter = allPassed && !groupScreeningPassed
   if (urlFetches.length === 0) return null
 
   return (
@@ -166,13 +157,30 @@ export const URLFetchProcess = memo(function URLFetchProcess({
         id={detailsId}
         isExpanded={isExpanded}
         inGroup={inGroup}
-        boxClassName="px-3 py-1.5"
+        boxClassName="divide-y divide-border-subtle"
       >
-        <div className="flex flex-col gap-0.5">
+        <div
+          className={
+            inGroup
+              ? 'flex flex-col gap-0.5'
+              : 'flex flex-col gap-0.5 px-3 py-1.5'
+          }
+        >
           {urlFetches.map((fetch) => (
-            <URLFetchRow key={fetch.id} fetch={fetch} />
+            <URLFetchRow key={fetch.id} fetch={fetch} showBadge={!allPassed} />
           ))}
         </div>
+        {showFooter && (
+          <div
+            className={
+              inGroup
+                ? 'mt-1.5 border-t border-border-subtle pt-2'
+                : 'px-3 py-2'
+            }
+          >
+            <PromptInjectionNotice status="passed" />
+          </div>
+        )}
       </StepDetails>
     </div>
   )

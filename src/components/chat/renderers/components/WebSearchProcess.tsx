@@ -1,8 +1,11 @@
 import type { WebSearchSource, WebSearchState } from '@/components/chat/types'
 import { Favicon } from '@/components/ui/favicon'
 import { sanitizeUrl } from '@braintree/sanitize-url'
-import { TfCheckmark } from '@tinfoilsh/tinfoil-icons'
 import { memo, useId, useMemo, useState } from 'react'
+import {
+  getWebSearchInjectionStatus,
+  PromptInjectionNotice,
+} from './PromptInjectionStatus'
 import { StepDetails, StepHeader } from './WorkStep'
 
 interface WebSearchProcessProps {
@@ -11,6 +14,8 @@ interface WebSearchProcessProps {
   startedAt?: number
   // A step of a group shows its results in the group's box.
   inGroup?: boolean
+  // True when the enclosing WorkProcess already shows a passed screening footer.
+  groupScreeningPassed?: boolean
 }
 
 function getDomainName(url: string): string {
@@ -81,31 +86,11 @@ export function WebSearchLabel({ webSearch }: { webSearch: WebSearchState }) {
   )
 }
 
-function SearchInjectionSummaryBadge({
-  webSearch,
-}: {
-  webSearch: WebSearchState
-}) {
-  const pi = webSearch.promptInjection
-  if (!pi) return null
-  if (pi.status === 'passed' && (pi.passed ?? 0) > 0) {
-    return (
-      <span className="inline-flex shrink-0 items-center gap-1 text-xs text-content-primary/50">
-        <TfCheckmark
-          className="h-3.5 w-3.5 shrink-0 text-highlight"
-          aria-hidden="true"
-        />
-        <span>No prompt injection detected</span>
-      </span>
-    )
-  }
-  return null
-}
-
 export const WebSearchProcess = memo(function WebSearchProcess({
   webSearch,
   startedAt,
   inGroup = false,
+  groupScreeningPassed = false,
 }: WebSearchProcessProps) {
   const [isExpanded, setIsExpanded] = useState(false)
   const detailsId = useId()
@@ -125,6 +110,14 @@ export const WebSearchProcess = memo(function WebSearchProcess({
 
   const hasSources = uniqueSources.length > 0
   const sourcesToShow = uniqueSources.slice(0, 5)
+  const injectionStatus = useMemo(
+    () => getWebSearchInjectionStatus(webSearch),
+    [webSearch],
+  )
+  const footerStatus =
+    groupScreeningPassed && injectionStatus === 'passed'
+      ? null
+      : injectionStatus
 
   const handleToggle = () => {
     if (hasSources) {
@@ -139,12 +132,8 @@ export const WebSearchProcess = memo(function WebSearchProcess({
         extra={
           !isSearching &&
           !isFailed &&
-          !isBlocked && (
-            <span className="inline-flex shrink-0 items-center gap-2">
-              {hasSources && <InlineSourceFavicons sources={sourcesToShow} />}
-              <SearchInjectionSummaryBadge webSearch={webSearch} />
-            </span>
-          )
+          !isBlocked &&
+          hasSources && <InlineSourceFavicons sources={sourcesToShow} />
         }
         isRunning={isSearching}
         startedAt={startedAt}
@@ -161,9 +150,13 @@ export const WebSearchProcess = memo(function WebSearchProcess({
           id={detailsId}
           isExpanded={isExpanded}
           inGroup={inGroup}
-          boxClassName="p-1.5"
+          boxClassName="divide-y divide-border-subtle"
         >
-          <div className="flex flex-col gap-2">
+          <div
+            className={
+              inGroup ? 'flex flex-col gap-2' : 'flex flex-col gap-2 p-1.5'
+            }
+          >
             {uniqueSources.map((source, index) => (
               <a
                 key={`${source.url}-${index}`}
@@ -177,25 +170,25 @@ export const WebSearchProcess = memo(function WebSearchProcess({
                   className="mt-0.5 h-4 w-4 shrink-0 rounded-full"
                 />
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs opacity-50">
-                      {getDomainName(source.url)}
-                    </span>
-                    {source.injectionCheck === 'passed' && (
-                      <span className="inline-flex items-center gap-1 text-xs text-content-primary/50">
-                        <TfCheckmark
-                          className="h-3 w-3 shrink-0 text-highlight"
-                          aria-hidden="true"
-                        />
-                        <span>No prompt injection detected</span>
-                      </span>
-                    )}
-                  </div>
+                  <span className="text-xs opacity-50">
+                    {getDomainName(source.url)}
+                  </span>
                   <span className="truncate font-medium">{source.title}</span>
                 </div>
               </a>
             ))}
           </div>
+          {footerStatus && (
+            <div
+              className={
+                inGroup
+                  ? 'mt-1.5 border-t border-border-subtle px-2 pt-2'
+                  : 'px-3 py-2'
+              }
+            >
+              <PromptInjectionNotice status={footerStatus} />
+            </div>
+          )}
         </StepDetails>
       )}
     </div>
