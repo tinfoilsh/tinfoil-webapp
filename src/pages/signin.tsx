@@ -34,6 +34,8 @@ const IDENTIFIER_NOT_FOUND_ERROR_CODE = 'form_identifier_not_found'
 const TRANSFERABLE_VERIFICATION_STATUS = 'transferable'
 const SSO_UNAVAILABLE_MESSAGE =
   'Single sign-on is not set up for this email address.'
+const SSO_INCOMPLETE_MESSAGE =
+  'Single sign-on did not finish. Continue to try again.'
 
 type AuthMode = 'signin' | 'signup'
 type AuthStep =
@@ -336,23 +338,35 @@ export default function SignInPage({
   // An organization can let chosen members sign in with an email code when
   // its identity provider is unavailable. Clerk reports that factor apart
   // from the ones the sign-in supports, which only offer SSO.
-  const findSsoBypassEmailAddressId = () => {
+  const findSsoBypassFactor = () => {
     for (const factor of signIn.ssoBypassFirstFactors) {
-      if (factor.strategy === EMAIL_CODE_STRATEGY) return factor.emailAddressId
+      if (factor.strategy === EMAIL_CODE_STRATEGY) return factor
     }
     return null
+  }
+
+  // Shows the choice between the identity provider and an emailed code. A
+  // sign-in that came back from Google or Apple names no identifier, so the
+  // address the code goes to comes from the bypass factor.
+  const offerSsoBypass = (
+    factor: NonNullable<ReturnType<typeof findSsoBypassFactor>>,
+  ) => {
+    setEmailAddress(
+      (current) => current || signIn.identifier || factor.safeIdentifier,
+    )
+    setSsoBypassEmailAddressId(factor.emailAddressId)
+    setStep('sso-bypass')
   }
 
   // Sends the current sign-in to its organization's identity provider, or
   // offers an account allowed to bypass SSO the choice first.
   const continueWithEnterpriseSso = async () => {
-    const bypassEmailAddressId = findSsoBypassEmailAddressId()
-    if (!bypassEmailAddressId) {
+    const bypassFactor = findSsoBypassFactor()
+    if (!bypassFactor) {
       await redirectToIdentityProvider()
       return
     }
-    setSsoBypassEmailAddressId(bypassEmailAddressId)
-    setStep('sso-bypass')
+    offerSsoBypass(bypassFactor)
   }
 
   // SignInFuture's emailCode.sendCode() only accepts an email address ID
@@ -807,39 +821,68 @@ export default function SignInPage({
     const isTransferable = (verification: { status: string | null }) =>
       verification.status === TRANSFERABLE_VERIFICATION_STATUS
 
+    // A failed attempt is shown rather than continued another way or sent
+    // back to the provider that refused it.
+    const failedVerification = [
+      signIn.firstFactorVerification,
+      signUp.verifications.externalAccount,
+    ].find(
+      (verification) => verification.error && !isTransferable(verification),
+    )
+    if (failedVerification?.error) {
+      resumeAttemptedRef.current = true
+      // A member allowed to bypass SSO can still get in while their
+      // identity provider fails.
+      const bypassFactor =
+        failedVerification === signIn.firstFactorVerification &&
+        requiresEnterpriseSso()
+          ? findSsoBypassFactor()
+          : null
+      if (bypassFactor) {
+        offerSsoBypass(bypassFactor)
+      }
+      setErrorMessage(
+        getClerkErrorMessage(failedVerification.error, AUTH_ERROR_MESSAGE),
+      )
+      return
+    }
+
     // A sign-in handed over to a sign-up is continued there instead.
     if (
       signIn.status === 'needs_first_factor' &&
       !isTransferable(signIn.firstFactorVerification)
     ) {
       resumeAttemptedRef.current = true
+      if (signIn.identifier) {
+        setEmailAddress(signIn.identifier)
+      }
       const hasEmailCode = signIn.supportedFirstFactors.some(
         (factor) => factor.strategy === 'email_code',
       )
       if (!hasEmailCode) {
-        const verificationError = signIn.firstFactorVerification.error
-        if (verificationError) {
-          // A failed attempt must not be sent back to the identity provider.
-          setErrorMessage(
-            getClerkErrorMessage(verificationError, AUTH_ERROR_MESSAGE),
-          )
-        } else if (requiresEnterpriseSso()) {
-          if (signIn.identifier) {
-            setEmailAddress(signIn.identifier)
+        if (!requiresEnterpriseSso()) {
+          setErrorMessage(UNSUPPORTED_REQUIREMENTS_MESSAGE)
+        } else if (
+          signIn.firstFactorVerification.strategy === ENTERPRISE_SSO_STRATEGY
+        ) {
+          // Back from the identity provider without a result: sending the
+          // user straight back to it could repeat forever.
+          const bypassFactor = findSsoBypassFactor()
+          if (bypassFactor) {
+            offerSsoBypass(bypassFactor)
+          } else {
+            setStep('sso')
           }
+          setErrorMessage(SSO_INCOMPLETE_MESSAGE)
+        } else {
           void runAuthAction(
             'sso',
             'Could not continue SSO sign-in',
             'resumeEnterpriseSso',
             continueWithEnterpriseSso,
           )
-        } else {
-          setErrorMessage(UNSUPPORTED_REQUIREMENTS_MESSAGE)
         }
         return
-      }
-      if (signIn.identifier) {
-        setEmailAddress(signIn.identifier)
       }
       void runAuthAction(
         'email',
@@ -854,20 +897,6 @@ export default function SignInPage({
           setVerificationKind('primary')
           setStep('code')
         },
-      )
-      return
-    }
-
-    const failedVerification = [
-      signIn.firstFactorVerification,
-      signUp.verifications.externalAccount,
-    ].find(
-      (verification) => verification.error && !isTransferable(verification),
-    )
-    if (failedVerification?.error) {
-      resumeAttemptedRef.current = true
-      setErrorMessage(
-        getClerkErrorMessage(failedVerification.error, AUTH_ERROR_MESSAGE),
       )
       return
     }

@@ -74,10 +74,12 @@ const auth = vi.hoisted(() => {
     ssoBypassFirstFactors: [] as Array<{
       strategy: string
       emailAddressId: string
+      safeIdentifier?: string
     }>,
     identifier: null as string | null,
     firstFactorVerification: {
       status: null as string | null,
+      strategy: null as string | null,
       error: null as { code: string; longMessage: string } | null,
     },
     create: vi.fn(),
@@ -238,6 +240,7 @@ describe('SignInPage', () => {
     auth.signIn.ssoBypassFirstFactors = []
     auth.signIn.identifier = null
     auth.signIn.firstFactorVerification.status = null
+    auth.signIn.firstFactorVerification.strategy = null
     auth.signIn.firstFactorVerification.error = null
     auth.signUp.verifications.externalAccount.status = null
     auth.signUp.verifications.externalAccount.error = null
@@ -1594,6 +1597,97 @@ describe('SignInPage', () => {
       'Your identity provider did not send an email address.',
     )
     expect(auth.signIn.sso).not.toHaveBeenCalled()
+  })
+
+  it('shows a refused social sign-in instead of emailing a code', async () => {
+    auth.router.query = { resume: '1' }
+    auth.signIn.id = 'google_attempt'
+    auth.signIn.status = 'needs_first_factor'
+    auth.signIn.identifier = 'person@example.com'
+    auth.signIn.supportedFirstFactors = [{ strategy: 'email_code' }]
+    auth.signIn.firstFactorVerification.status = 'unverified'
+    auth.signIn.firstFactorVerification.strategy = 'oauth_google'
+    auth.signIn.firstFactorVerification.error = {
+      code: 'oauth_access_denied',
+      longMessage: 'You did not grant access to your Google account.',
+    }
+
+    render(<SignInPage />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'You did not grant access to your Google account.',
+    )
+    expect(auth.signIn.emailCode.sendCode).not.toHaveBeenCalled()
+    expect(
+      screen.queryByRole('textbox', { name: 'Verification code' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('offers an emailed code to a member allowed to bypass SSO when the identity provider fails', async () => {
+    auth.router.query = { resume: '1' }
+    auth.signIn.id = 'sso_attempt'
+    auth.signIn.status = 'needs_first_factor'
+    auth.signIn.supportedFirstFactors = [{ strategy: 'enterprise_sso' }]
+    auth.signIn.ssoBypassFirstFactors = [
+      {
+        strategy: 'email_code',
+        emailAddressId: 'idn_bypass',
+        safeIdentifier: 'admin@acme.example',
+      },
+    ]
+    auth.signIn.firstFactorVerification.status = 'unverified'
+    auth.signIn.firstFactorVerification.strategy = 'enterprise_sso'
+    auth.signIn.firstFactorVerification.error = {
+      code: 'saml_response_invalid',
+      longMessage: 'Your identity provider returned an invalid response.',
+    }
+
+    render(<SignInPage />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Your identity provider returned an invalid response.',
+    )
+    fireEvent.click(screen.getByRole('button', { name: "Can't use SSO?" }))
+
+    expect(
+      await screen.findByText(
+        'We sent a verification code to admin@acme.example',
+      ),
+    ).toBeVisible()
+    expect(
+      auth.signInResource.prepareFirstFactor,
+    ).toHaveBeenCalledExactlyOnceWith({
+      strategy: 'email_code',
+      emailAddressId: 'idn_bypass',
+    })
+    expect(auth.signIn.sso).not.toHaveBeenCalled()
+  })
+
+  it('does not send a sign-in back to the identity provider it returned from unfinished', async () => {
+    auth.router.query = { resume: '1' }
+    auth.signIn.id = 'sso_attempt'
+    auth.signIn.status = 'needs_first_factor'
+    auth.signIn.identifier = 'person@acme.example'
+    auth.signIn.supportedFirstFactors = [{ strategy: 'enterprise_sso' }]
+    auth.signIn.firstFactorVerification.status = 'unverified'
+    auth.signIn.firstFactorVerification.strategy = 'enterprise_sso'
+
+    render(<SignInPage />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Single sign-on did not finish.',
+    )
+    expect(screen.getByRole('textbox', { name: 'Work email' })).toHaveValue(
+      'person@acme.example',
+    )
+    expect(auth.signIn.sso).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await waitFor(() => {
+      expect(auth.signIn.sso).toHaveBeenCalledExactlyOnceWith(
+        ENTERPRISE_SSO_REDIRECT,
+      )
+    })
   })
 
   it.each(['sign-in', 'sign-up'] as const)(
