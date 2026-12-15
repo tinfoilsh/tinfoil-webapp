@@ -845,12 +845,13 @@ describe('settings billing', () => {
   }
 
   it.each([
-    { source: 'stripe' },
-    { source: undefined },
-    { source: 'google_play' },
+    { source: 'stripe', product_name: 'Tinfoil Chat' },
+    { source: 'stripe', product_name: 'Tinfoil Max' },
+    { source: undefined, product_name: 'Tinfoil Chat' },
+    { source: 'google_play', product_name: 'Tinfoil Chat' },
   ])(
-    'opens the Stripe billing portal of the chat subscription (source: $source)',
-    async ({ source }) => {
+    'opens the Stripe billing portal of the chat subscription (source: $source, product: $product_name)',
+    async ({ source, product_name }) => {
       authState.publicMetadata = {
         chat_subscription_status: 'active',
         chat_subscription_source: source,
@@ -861,11 +862,13 @@ describe('settings billing', () => {
             JSON.stringify({
               subscriptions: [
                 {
+                  plan: 'token',
                   product_name: 'Tinfoil API',
                   manage_url: 'https://billing.stripe.com/p/session/api',
                 },
                 {
-                  product_name: 'Tinfoil Chat',
+                  plan: 'chat',
+                  product_name,
                   manage_url: STRIPE_CHAT_PORTAL,
                 },
               ],

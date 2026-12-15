@@ -183,6 +183,9 @@ const MAX_LISTED_IMPORT_WARNINGS = 3
 // The part of a file's share of the progress bar that its cloud job fills
 // while it is processed before the next file is uploaded.
 const IMPORT_PROCESSING_SHARE = 0.5
+// The plan the control plane reports for every tier of Chat, including Max,
+// whose product has another name.
+const CHAT_SUBSCRIPTION_PLAN = 'chat'
 // The tabs of settings the profile holds, which the chat service cannot
 // save while the account's key is refused.
 const PROFILE_SETTINGS_TABS: readonly SettingsTab[] = [
@@ -1403,8 +1406,8 @@ export function SettingsModal({
 
       const data = await response.json()
       const chatSubscription = data.subscriptions?.find(
-        (sub: { product_name: string; manage_url: string }) =>
-          sub.product_name?.toLowerCase().includes('chat'),
+        (sub: { plan: string; manage_url: string }) =>
+          sub.plan === CHAT_SUBSCRIPTION_PLAN,
       )
 
       if (chatSubscription?.manage_url) {
