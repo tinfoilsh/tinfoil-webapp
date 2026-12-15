@@ -1,5 +1,10 @@
 import { findSelectableModel, getSelectedModelLabel } from '@/config/models'
-import { PLACEHOLDER_CHAT_TITLE } from '@/constants/chat'
+import {
+  DEFAULT_WEB_FETCH_MAX_CHARS,
+  PLACEHOLDER_CHAT_TITLE,
+  PROMPT_INJECTION_FAIL_CLOSED_FEATURE,
+  WEB_FETCH_MAX_CHARS_FEATURE,
+} from '@/constants/chat'
 import { REQUEST_UPGRADE_EVENT } from '@/constants/chat-events'
 import { UI_EXPAND_PROJECT_DOCUMENTS } from '@/constants/storage-keys'
 import { useOnboarding } from '@/hooks/use-onboarding'
@@ -806,6 +811,17 @@ export function ChatInterface({
     // the chat's own setting for when it is turned back on.
     webSearch: (session?.features.webSearch ?? false) && chatWebSearchEnabled,
     piiCheck: profile.piiCheckEnabled ?? true,
+    ...(session?.features[PROMPT_INJECTION_FAIL_CLOSED_FEATURE] === true
+      ? {
+          promptInjectionFailClosed: profile.promptInjectionFailClosed ?? false,
+        }
+      : {}),
+    ...(session?.features[WEB_FETCH_MAX_CHARS_FEATURE] === true
+      ? {
+          webFetchMaxChars:
+            profile.webFetchMaxChars ?? DEFAULT_WEB_FETCH_MAX_CHARS,
+        }
+      : {}),
     genUI: profile.genUIEnabled ?? true,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   }

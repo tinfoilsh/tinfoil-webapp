@@ -882,6 +882,8 @@ paths:
                     webSearchEnabled: {type: boolean}
                     webSearchAvailable: {type: boolean}
                     piiCheckEnabled: {type: boolean}
+                    promptInjectionFailClosed: {type: boolean}
+                    webFetchMaxChars: {type: integer}
                     genUIEnabled: {type: boolean}
                     pixelateSidebarChatTitlesEnabled: {type: boolean}
                     browserTabChatTitleEnabled: {type: boolean}
@@ -2403,6 +2405,8 @@ components:
         thinking: {type: boolean}
         webSearch: {type: boolean}
         piiCheck: {type: boolean}
+        promptInjectionFailClosed: {type: boolean}
+        webFetchMaxChars: {type: integer}
         genUI: {type: boolean}
         research:
           type: boolean
@@ -3097,6 +3101,30 @@ components:
           additionalProperties: {type: string}
         invalidArguments: {type: boolean, description: "The widget's current declaration refuses the call's arguments, so the client offers to regenerate them."}
 
+    PromptInjectionStatus:
+      description: Outcome of prompt-injection screening for a search or fetched page. A client ignores a value it does not know.
+      anyOf:
+        - {type: string, enum: [passed, partial, unchecked, blocked, unavailable, disabled]}
+        - {type: string}
+
+    PromptInjectionDisplay:
+      description: Summary of prompt-injection screening for a web search or page fetch.
+      type: object
+      required: [status]
+      properties:
+        status: {$ref: "#/components/schemas/PromptInjectionStatus"}
+        passed: {type: integer}
+        blocked: {type: integer}
+        unchecked: {type: integer}
+
+    FailedDisplayURL:
+      description: A fetched URL that did not succeed, with its prompt-injection screening status when screening rejected or could not check it.
+      type: object
+      required: [url]
+      properties:
+        url: {type: string}
+        injectionCheck: {$ref: "#/components/schemas/PromptInjectionStatus"}
+
     ToolDisplay:
       description: What a web search, page fetch or call to a connector's tool shows, kept current while it runs. An ACTIVITY_DELTA's display replaces the call's.
       type: object
@@ -3114,6 +3142,11 @@ components:
               url: {type: string}
               title: {type: string}
               snippet: {type: string}
+              injectionCheck: {$ref: "#/components/schemas/PromptInjectionStatus"}
+        failed:
+          type: array
+          items: {$ref: "#/components/schemas/FailedDisplayURL"}
+        promptInjection: {$ref: "#/components/schemas/PromptInjectionDisplay"}
         connector: {$ref: "#/components/schemas/ConnectorCall"}
 
     ConnectorCall:
@@ -3502,6 +3535,8 @@ components:
         webSearchEnabled: {type: boolean}
         webSearchAvailable: {type: boolean}
         piiCheckEnabled: {type: boolean}
+        promptInjectionFailClosed: {type: boolean, description: "Whether a web search or page fetch fails when the prompt-injection filter cannot be reached. A client offers the setting only while the session's features.promptInjectionFailClosed is true."}
+        webFetchMaxChars: {type: integer, description: "Maximum Unicode code points returned per fetched web page, or -1 for no truncation limit. A client offers the setting only while the session's features.webFetchMaxChars is true."}
         genUIEnabled: {type: boolean}
         pixelateSidebarChatTitlesEnabled: {type: boolean}
         browserTabChatTitleEnabled: {type: boolean}
@@ -3549,6 +3584,8 @@ components:
         webSearchEnabled: {type: boolean}
         webSearchAvailable: {type: boolean}
         piiCheckEnabled: {type: boolean}
+        promptInjectionFailClosed: {type: boolean, description: "Whether a web search or page fetch fails when the prompt-injection filter cannot be reached. A client offers the setting only while the session's features.promptInjectionFailClosed is true."}
+        webFetchMaxChars: {type: integer, description: "Maximum Unicode code points returned per fetched web page, or -1 for no truncation limit. A client offers the setting only while the session's features.webFetchMaxChars is true."}
         genUIEnabled: {type: boolean}
         pixelateSidebarChatTitlesEnabled: {type: boolean}
         browserTabChatTitleEnabled: {type: boolean}

@@ -1758,6 +1758,8 @@ export interface components {
       thinking?: boolean
       webSearch?: boolean
       piiCheck?: boolean
+      promptInjectionFailClosed?: boolean
+      webFetchMaxChars?: number
       genUI?: boolean
       /**
        * @description The turn researches its question on the web at length, for up to
@@ -2391,6 +2393,29 @@ export interface components {
       /** @description The widget's current declaration refuses the call's arguments, so the client offers to regenerate them. */
       invalidArguments?: boolean
     }
+    /** @description Outcome of prompt-injection screening for a search or fetched page. A client ignores a value it does not know. */
+    PromptInjectionStatus:
+      | (
+          | 'passed'
+          | 'partial'
+          | 'unchecked'
+          | 'blocked'
+          | 'unavailable'
+          | 'disabled'
+        )
+      | string
+    /** @description Summary of prompt-injection screening for a web search or page fetch. */
+    PromptInjectionDisplay: {
+      status: components['schemas']['PromptInjectionStatus']
+      passed?: number
+      blocked?: number
+      unchecked?: number
+    }
+    /** @description A fetched URL that did not succeed, with its prompt-injection screening status when screening rejected or could not check it. */
+    FailedDisplayURL: {
+      url: string
+      injectionCheck?: components['schemas']['PromptInjectionStatus']
+    }
     /** @description What a web search, page fetch or call to a connector's tool shows, kept current while it runs. An ACTIVITY_DELTA's display replaces the call's. */
     ToolDisplay: {
       query?: string
@@ -2400,7 +2425,10 @@ export interface components {
         url: string
         title: string
         snippet?: string
+        injectionCheck?: components['schemas']['PromptInjectionStatus']
       }[]
+      failed?: components['schemas']['FailedDisplayURL'][]
+      promptInjection?: components['schemas']['PromptInjectionDisplay']
       connector?: components['schemas']['ConnectorCall']
     }
     /** @description The connector a call reached, the tool's name on its server, and the user's approval when the call needs one. */
@@ -2722,6 +2750,10 @@ export interface components {
       webSearchEnabled?: boolean
       webSearchAvailable?: boolean
       piiCheckEnabled?: boolean
+      /** @description Whether a web search or page fetch fails when the prompt-injection filter cannot be reached. A client offers the setting only while the session's features.promptInjectionFailClosed is true. */
+      promptInjectionFailClosed?: boolean
+      /** @description Maximum Unicode code points returned per fetched web page, or -1 for no truncation limit. A client offers the setting only while the session's features.webFetchMaxChars is true. */
+      webFetchMaxChars?: number
       genUIEnabled?: boolean
       pixelateSidebarChatTitlesEnabled?: boolean
       browserTabChatTitleEnabled?: boolean
@@ -2773,6 +2805,10 @@ export interface components {
       webSearchEnabled?: boolean
       webSearchAvailable?: boolean
       piiCheckEnabled?: boolean
+      /** @description Whether a web search or page fetch fails when the prompt-injection filter cannot be reached. A client offers the setting only while the session's features.promptInjectionFailClosed is true. */
+      promptInjectionFailClosed?: boolean
+      /** @description Maximum Unicode code points returned per fetched web page, or -1 for no truncation limit. A client offers the setting only while the session's features.webFetchMaxChars is true. */
+      webFetchMaxChars?: number
       genUIEnabled?: boolean
       pixelateSidebarChatTitlesEnabled?: boolean
       browserTabChatTitleEnabled?: boolean
@@ -3920,6 +3956,8 @@ export interface operations {
             webSearchEnabled?: boolean
             webSearchAvailable?: boolean
             piiCheckEnabled?: boolean
+            promptInjectionFailClosed?: boolean
+            webFetchMaxChars?: number
             genUIEnabled?: boolean
             pixelateSidebarChatTitlesEnabled?: boolean
             browserTabChatTitleEnabled?: boolean
