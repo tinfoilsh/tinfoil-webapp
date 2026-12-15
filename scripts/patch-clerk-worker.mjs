@@ -4,9 +4,15 @@
 // into public/ verbatim. Idempotent, version-independent, and fails loudly
 // if Clerk restructures the code so a bump cannot silently regress.
 import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const BUNDLE = 'node_modules/@clerk/clerk-js/dist/clerk.no-rhc.mjs'
-const OUT = 'public/workers/clerk-timers.js'
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const BUNDLE = path.join(
+  ROOT,
+  'node_modules/@clerk/clerk-js/dist/clerk.no-rhc.mjs',
+)
+const OUT = path.join(ROOT, 'public/workers/clerk-timers.js')
 const MARKER = 'new Worker("/workers/clerk-timers.js"'
 
 let src = fs.readFileSync(BUNDLE, 'utf8')
@@ -17,7 +23,7 @@ if (!worker) throw new Error(`${BUNDLE}: timer worker source not found`)
 const workerSource = JSON.parse(
   `"${worker[1].replace(/\\'/g, "'").replace(/"/g, '\\"')}"`,
 )
-fs.mkdirSync('public/workers', { recursive: true })
+fs.mkdirSync(path.dirname(OUT), { recursive: true })
 fs.writeFileSync(
   OUT,
   "// Clerk's timer worker, extracted verbatim from @clerk/clerk-js by\n" +

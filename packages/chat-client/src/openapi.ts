@@ -1758,6 +1758,9 @@ export interface components {
       thinking?: boolean
       webSearch?: boolean
       piiCheck?: boolean
+      /** @description Whether the turn's web searches and page reads are screened for prompt injection, over the profile's promptInjectionCheckEnabled. Screening that cannot run fails the search or read. Sent only while the session's features.promptInjectionCheck is true. */
+      promptInjectionCheck?: boolean
+      webFetchMaxChars?: number
       genUI?: boolean
       /**
        * @description The turn researches its question on the web at length, for up to
@@ -2391,6 +2394,20 @@ export interface components {
       /** @description The widget's current declaration refuses the call's arguments, so the client offers to regenerate them. */
       invalidArguments?: boolean
     }
+    /** @description Outcome of prompt-injection screening for a search or fetched page. A client ignores a value it does not know. */
+    PromptInjectionStatus:
+      ('passed' | 'blocked' | 'unavailable' | 'disabled') | string
+    /** @description Summary of prompt-injection screening for a web search or page fetch. */
+    PromptInjectionDisplay: {
+      status: components['schemas']['PromptInjectionStatus']
+      passed?: number
+      blocked?: number
+    }
+    /** @description A fetched URL that did not succeed, with its prompt-injection screening status when screening rejected or could not check it. */
+    FailedDisplayURL: {
+      url: string
+      injectionCheck?: components['schemas']['PromptInjectionStatus']
+    }
     /** @description What a web search, page fetch or call to a connector's tool shows, kept current while it runs. An ACTIVITY_DELTA's display replaces the call's. */
     ToolDisplay: {
       query?: string
@@ -2400,7 +2417,10 @@ export interface components {
         url: string
         title: string
         snippet?: string
+        injectionCheck?: components['schemas']['PromptInjectionStatus']
       }[]
+      failed?: components['schemas']['FailedDisplayURL'][]
+      promptInjection?: components['schemas']['PromptInjectionDisplay']
       connector?: components['schemas']['ConnectorCall']
     }
     /** @description The connector a call reached, the tool's name on its server, and the user's approval when the call needs one. */
@@ -2722,6 +2742,10 @@ export interface components {
       webSearchEnabled?: boolean
       webSearchAvailable?: boolean
       piiCheckEnabled?: boolean
+      /** @description Whether web searches and page reads are screened for prompt injection. Screening that cannot run fails the search or read. On when absent. A client offers the setting only while the session's features.promptInjectionCheck is true. */
+      promptInjectionCheckEnabled?: boolean
+      /** @description Maximum Unicode code points returned per fetched web page, or -1 for no truncation limit. A client offers the setting only while the session's features.webFetchMaxChars is true. */
+      webFetchMaxChars?: number
       genUIEnabled?: boolean
       pixelateSidebarChatTitlesEnabled?: boolean
       browserTabChatTitleEnabled?: boolean
@@ -2773,6 +2797,10 @@ export interface components {
       webSearchEnabled?: boolean
       webSearchAvailable?: boolean
       piiCheckEnabled?: boolean
+      /** @description Whether web searches and page reads are screened for prompt injection. Screening that cannot run fails the search or read. On when absent. A client offers the setting only while the session's features.promptInjectionCheck is true. */
+      promptInjectionCheckEnabled?: boolean
+      /** @description Maximum Unicode code points returned per fetched web page, or -1 for no truncation limit. A client offers the setting only while the session's features.webFetchMaxChars is true. */
+      webFetchMaxChars?: number
       genUIEnabled?: boolean
       pixelateSidebarChatTitlesEnabled?: boolean
       browserTabChatTitleEnabled?: boolean
@@ -3920,6 +3948,8 @@ export interface operations {
             webSearchEnabled?: boolean
             webSearchAvailable?: boolean
             piiCheckEnabled?: boolean
+            promptInjectionCheckEnabled?: boolean
+            webFetchMaxChars?: number
             genUIEnabled?: boolean
             pixelateSidebarChatTitlesEnabled?: boolean
             browserTabChatTitleEnabled?: boolean

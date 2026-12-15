@@ -3,9 +3,12 @@ import type {
   Chat,
   Compaction,
   Message,
+  PromptInjectionCheckStatus,
+  PromptInjectionSummary,
   TimelineBlock,
   TitleState,
   Annotation as UIAnnotation,
+  WebSearchSource,
 } from '@/components/chat/types'
 import { DEFAULT_CHAT_TITLE, PLACEHOLDER_CHAT_TITLE } from '@/constants/chat'
 import { CHAT_END, COMPACTION_ROLE, WIDGET_PREFIX } from './protocol'
@@ -41,9 +44,49 @@ const TITLE_STATES: ReadonlySet<string> = new Set<TitleState>([
   'generated',
   'manual',
 ])
+const INJECTION_STATUSES: ReadonlySet<string> =
+  new Set<PromptInjectionCheckStatus>([
+    'passed',
+    'blocked',
+    'unavailable',
+    'disabled',
+  ])
 
 const isTitleState = (state: string): state is TitleState =>
   TITLE_STATES.has(state)
+
+const injectionStatus = (
+  value: string | undefined,
+): PromptInjectionCheckStatus | undefined =>
+  value && INJECTION_STATUSES.has(value)
+    ? (value as PromptInjectionCheckStatus)
+    : undefined
+
+function promptInjectionSummary(
+  raw: NonNullable<WireBlock['display']>['promptInjection'],
+): PromptInjectionSummary | undefined {
+  const status = injectionStatus(raw?.status)
+  if (!status) return undefined
+  return {
+    status,
+    ...(raw?.passed !== undefined ? { passed: raw.passed } : {}),
+    ...(raw?.blocked !== undefined ? { blocked: raw.blocked } : {}),
+  }
+}
+
+function mapDisplaySources(
+  sources: NonNullable<WireBlock['display']>['sources'] | undefined,
+): WebSearchSource[] {
+  return (sources ?? []).map(({ url, title, snippet, injectionCheck }) => {
+    const check = injectionStatus(injectionCheck)
+    return {
+      url,
+      title,
+      ...(snippet !== undefined ? { snippet } : {}),
+      ...(check ? { injectionCheck: check } : {}),
+    }
+  })
+}
 
 // A tool status this client does not know shows as completed.
 const toolStatus = (status: string): ToolStatus =>
@@ -134,34 +177,74 @@ function toolBlock(block: WireBlock, streaming: boolean): TimelineBlock | null {
       ? 'completed'
       : 'failed'
   const timing = { startedAt: block.startedAt, endedAt: block.endedAt }
-  if (block.name === 'web_search')
+  if (block.name === 'web_search') {
+    const promptInjection = promptInjectionSummary(display?.promptInjection)
+    const searchStatus =
+      status === 'completed' && promptInjection?.status === 'blocked'
+        ? 'blocked'
+        : SEARCH_STATUS[status]
     return {
       type: 'web_search',
       id: block.id,
       state: {
         query: display?.query,
-        status: SEARCH_STATUS[status],
-        sources: display?.sources ?? [],
+        status: searchStatus,
+        sources: mapDisplaySources(display?.sources),
+        ...(promptInjection ? { promptInjection } : {}),
       },
       ...timing,
     }
+  }
   if (block.name === 'web_fetch') {
     const urls = fetchedUrls(block)
     if (!urls.length) return null
     const unread = unreadUrls(block.result)
+    const sources = mapDisplaySources(display?.sources)
+    const sourceChecks = new Map<string, PromptInjectionCheckStatus>()
+    for (const source of sources) {
+      if (source.injectionCheck)
+        sourceChecks.set(source.url, source.injectionCheck)
+    }
+    const failedChecks = new Map<
+      string,
+      PromptInjectionCheckStatus | undefined
+    >()
+    for (const entry of display?.failed ?? []) {
+      failedChecks.set(entry.url, injectionStatus(entry.injectionCheck))
+    }
+    const batchInjection = promptInjectionSummary(display?.promptInjection)
     return {
       type: 'url_fetches',
       id: block.id,
       ...timing,
-      fetches: urls.map((url, index) => ({
-        id: index ? `${toolCallId}-${index}` : toolCallId,
-        url,
-        status:
-          status === 'completed' && unread.has(url)
-            ? 'failed'
-            : FETCH_STATUS[status],
-        sources: display?.sources.filter((source) => source.url === url),
-      })),
+      fetches: urls.map((url, index) => {
+        const failedCheck = failedChecks.get(url)
+        const isFailed = failedChecks.has(url) || unread.has(url)
+        let fetchStatus: 'fetching' | 'completed' | 'failed' | 'blocked'
+        let check: PromptInjectionCheckStatus | undefined
+        if (status === 'running') {
+          fetchStatus = FETCH_STATUS.running
+        } else if (status === 'failed') {
+          fetchStatus = 'failed'
+          check =
+            batchInjection?.status === 'unavailable'
+              ? 'unavailable'
+              : failedCheck
+        } else if (isFailed) {
+          fetchStatus = failedCheck === 'blocked' ? 'blocked' : 'failed'
+          check = failedCheck
+        } else {
+          fetchStatus = 'completed'
+          check = sourceChecks.get(url)
+        }
+        return {
+          id: index ? `${toolCallId}-${index}` : toolCallId,
+          url,
+          status: fetchStatus,
+          sources: sources.filter((source) => source.url === url),
+          ...(check ? { injectionCheck: check } : {}),
+        }
+      }),
     }
   }
   return {

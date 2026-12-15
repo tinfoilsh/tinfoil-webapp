@@ -5,6 +5,10 @@ import type {
 } from '@/components/chat/types'
 import { TfWebSearch } from '@tinfoilsh/tinfoil-icons'
 import { memo, useId, useMemo, useState, type ReactNode } from 'react'
+import {
+  PromptInjectionNotice,
+  summarizeWorkInjection,
+} from './PromptInjectionStatus'
 import { ThinkingLabel, ThoughtProcess } from './ThoughtProcess'
 import {
   getURLFetchHeaderLabel,
@@ -132,6 +136,11 @@ export const WorkProcess = memo(function WorkProcess({
     )
     return starts.length > 0 ? Math.min(...starts) : undefined
   }, [blocks])
+  const injectionStatus = useMemo(
+    () => summarizeWorkInjection(blocks, isActive),
+    [blocks, isActive],
+  )
+  const hidePassedFooter = injectionStatus === 'passed' || isActive
 
   return (
     <div>
@@ -183,16 +192,23 @@ export const WorkProcess = memo(function WorkProcess({
                 webSearch={block.state}
                 startedAt={block.startedAt}
                 inGroup
+                hidePassedFooter={hidePassedFooter}
               />
             ) : (
               <URLFetchProcess
                 urlFetches={block.fetches}
                 startedAt={block.startedAt}
                 inGroup
+                hidePassedFooter={hidePassedFooter}
               />
             )}
           </div>
         ))}
+        {injectionStatus && (
+          <div className="px-3 py-2">
+            <PromptInjectionNotice status={injectionStatus} />
+          </div>
+        )}
       </StepDetails>
     </div>
   )

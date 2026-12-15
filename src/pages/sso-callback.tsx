@@ -2,6 +2,7 @@ import { sanitizeRelativeRedirect } from '@/utils/redirect-url'
 import { AuthenticateWithRedirectCallback } from '@clerk/react'
 import { useRouter } from 'next/router'
 
+const DEFAULT_REDIRECT_URL = '/'
 const SIGNIN_RESUME_URL = '/signin?resume=1'
 
 export default function SsoCallbackPage() {
@@ -12,6 +13,7 @@ export default function SsoCallbackPage() {
   if (!router.isReady) return null
 
   const redirectUrl = sanitizeRelativeRedirect(router.query.redirect_url)
+  const fallbackRedirectUrl = redirectUrl ?? DEFAULT_REDIRECT_URL
   const resumeUrl = redirectUrl
     ? `${SIGNIN_RESUME_URL}&redirect_url=${encodeURIComponent(redirectUrl)}`
     : SIGNIN_RESUME_URL
@@ -23,6 +25,14 @@ export default function SsoCallbackPage() {
       secondFactorUrl={resumeUrl}
       firstFactorUrl={resumeUrl}
       continueSignUpUrl={resumeUrl}
+      signInFallbackRedirectUrl={fallbackRedirectUrl}
+      signUpFallbackRedirectUrl={fallbackRedirectUrl}
+      enterpriseConnectionsUrl={resumeUrl}
+      verifyEmailAddressUrl={resumeUrl}
+      verifyPhoneNumberUrl={resumeUrl}
+      resetPasswordUrl={resumeUrl}
+      signInProtectCheckUrl={resumeUrl}
+      signUpProtectCheckUrl={resumeUrl}
     />
   )
 }

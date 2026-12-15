@@ -514,7 +514,7 @@ async function inPicture(
   }
 }
 
-test('the browser explains an inaccessible active tab without exposing its address and can continue after navigation', async () => {
+test('the browser explains an inaccessible active tab without exposing its address and can open a web tab or continue after navigation', async () => {
   const { page, tabId } = await startFixture()
   await page.goto('chrome://settings/')
   await page.bringToFront()
@@ -533,6 +533,14 @@ test('the browser explains an inaccessible active tab without exposing its addre
       tabId,
     ),
   ).toEqual({ ok: false, code: 'PAGE_UNAVAILABLE' })
+  const opened = (await execute({ action: 'open', url: `${origin}/next` })).text
+  expect(opened).toContain(`| ${origin}/next |`)
+  expect(opened).toContain('heading "Next page"')
+  const openedId = Number(opened.match(/^Tab (\d+)\n/)?.[1])
+  expect(openedId).not.toBe(tabId)
+  expect((await execute({ action: 'close', tabId: openedId })).text).toBe(
+    `Closed tab ${openedId}.`,
+  )
   await page.goto(origin)
   expect((await execute({ action: 'read', tabId })).text).toContain('Save')
 })
