@@ -34,6 +34,11 @@ const IDENTIFIER_NOT_FOUND_ERROR_CODE = 'form_identifier_not_found'
 const TRANSFERABLE_VERIFICATION_STATUS = 'transferable'
 const SSO_UNAVAILABLE_MESSAGE =
   'Single sign-on is not set up for this email address.'
+const SSO_INCOMPLETE_MESSAGE =
+  'Single sign-on did not finish. Continue to try again.'
+const SSO_PASSWORD_RESET_MESSAGE =
+  'Your organization requires single sign-on, so this account has no password to reset. Sign in with SSO instead.'
+const EMAIL_ADDRESS_FIELD = 'email_address'
 
 type AuthMode = 'signin' | 'signup'
 type AuthStep =
@@ -132,6 +137,10 @@ export default function SignInPage({
   const [ssoBypassEmailAddressId, setSsoBypassEmailAddressId] = useState<
     string | null
   >(null)
+  const pendingRef = useRef(false)
+  // Sending a bypass code goes around SignInFuture, so Clerk keeps the error
+  // an earlier wrong code left until the next code is checked.
+  const [codeErrorCleared, setCodeErrorCleared] = useState(false)
 
   useEffect(() => {
     const root = document.documentElement
@@ -193,7 +202,30 @@ export default function SignInPage({
     }
   }
 
+  // A sign-up whose details are complete can still need its email
+  // confirmed, which the code step does.
+  const needsSignUpEmailCode = () =>
+    signUp.missingFields.length === 0 &&
+    signUp.unverifiedFields.includes(EMAIL_ADDRESS_FIELD)
+
+  const askForSignUpEmailCode = async () => {
+    const { error } = await signUp.verifications.sendEmailCode()
+    if (error) {
+      setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
+      return
+    }
+    if (signUp.emailAddress) setEmailAddress(signUp.emailAddress)
+    setCode('')
+    setVerificationKind('signup')
+    setStep('code')
+  }
+
   const showAdditionalRequirements = async () => {
+    if (needsSignUpEmailCode()) {
+      await askForSignUpEmailCode()
+      return
+    }
+
     const missingFields = signUp.missingFields
     if (missingFields.some((field) => !SUPPORTED_MISSING_FIELDS.has(field))) {
       setErrorMessage(UNSUPPORTED_REQUIREMENTS_MESSAGE)
@@ -268,6 +300,9 @@ export default function SignInPage({
     action: string,
     operation: () => Promise<void>,
   ) => {
+    // A second click can arrive before the disabled buttons render.
+    if (pendingRef.current) return
+    pendingRef.current = true
     setPendingAction(pending)
     setErrorMessage(null)
 
@@ -280,6 +315,7 @@ export default function SignInPage({
       })
       setErrorMessage(AUTH_ERROR_MESSAGE)
     } finally {
+      pendingRef.current = false
       setPendingAction(null)
     }
   }
@@ -298,9 +334,12 @@ export default function SignInPage({
           redirectCallbackUrl,
           redirectUrl: postAuthRedirectUrl,
         }
+        // An earlier email attempt leaves a sign-in or sign-up behind, which
+        // sso() would continue instead of starting a new one, and for a
+        // sign-in it then neither calls Clerk nor leaves the page.
         const { error } = await (mode === 'signup'
-          ? signUp.sso({ ...params, legalAccepted })
-          : signIn.sso(params))
+          ? signUp.reset().then(() => signUp.sso({ ...params, legalAccepted }))
+          : signIn.reset().then(() => signIn.sso(params)))
         if (error) {
           setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
         }
@@ -328,23 +367,35 @@ export default function SignInPage({
   // An organization can let chosen members sign in with an email code when
   // its identity provider is unavailable. Clerk reports that factor apart
   // from the ones the sign-in supports, which only offer SSO.
-  const findSsoBypassEmailAddressId = () => {
+  const findSsoBypassFactor = () => {
     for (const factor of signIn.ssoBypassFirstFactors) {
-      if (factor.strategy === EMAIL_CODE_STRATEGY) return factor.emailAddressId
+      if (factor.strategy === EMAIL_CODE_STRATEGY) return factor
     }
     return null
+  }
+
+  // Shows the choice between the identity provider and an emailed code. A
+  // sign-in that came back from Google or Apple names no identifier, so the
+  // address the code goes to comes from the bypass factor.
+  const offerSsoBypass = (
+    factor: NonNullable<ReturnType<typeof findSsoBypassFactor>>,
+  ) => {
+    setEmailAddress(
+      (current) => current || signIn.identifier || factor.safeIdentifier,
+    )
+    setSsoBypassEmailAddressId(factor.emailAddressId)
+    setStep('sso-bypass')
   }
 
   // Sends the current sign-in to its organization's identity provider, or
   // offers an account allowed to bypass SSO the choice first.
   const continueWithEnterpriseSso = async () => {
-    const bypassEmailAddressId = findSsoBypassEmailAddressId()
-    if (!bypassEmailAddressId) {
+    const bypassFactor = findSsoBypassFactor()
+    if (!bypassFactor) {
       await redirectToIdentityProvider()
       return
     }
-    setSsoBypassEmailAddressId(bypassEmailAddressId)
-    setStep('sso-bypass')
+    offerSsoBypass(bypassFactor)
   }
 
   // SignInFuture's emailCode.sendCode() only accepts an email address ID
@@ -361,6 +412,7 @@ export default function SignInPage({
         strategy: EMAIL_CODE_STRATEGY,
         emailAddressId: ssoBypassEmailAddressId,
       })
+      setCodeErrorCleared(true)
       return { error: null }
     } catch (error) {
       if (isClerkAPIResponseError(error)) return { error }
@@ -393,9 +445,15 @@ export default function SignInPage({
   // An email without an account can still belong to an organization that
   // requires SSO, which Clerk reports on a sign-up for it.
   const startEnterpriseSsoSignUp = async () => {
+    // The failed sign-in lookup would otherwise keep showing its own error
+    // while the sign-up is checked or sent to the identity provider.
+    await signIn.reset()
     const { error } = await signUp.create({ emailAddress })
     if (error) return { started: false, error }
     if (!signUp.missingFields.includes(ENTERPRISE_SSO_STRATEGY)) {
+      // The sign-up only checked the email; leaving it open would carry it
+      // into a later sign-up or social sign-in.
+      await signUp.reset()
       return { started: false, error: null }
     }
     await redirectSignUpToIdentityProvider()
@@ -465,13 +523,26 @@ export default function SignInPage({
       'handleEmailSubmit',
       async () => {
         if (mode === 'signup') {
-          const { error } = await signUp.password({
+          // The sign-up is created without the password first so that an
+          // email whose organization requires SSO never has one sent for it.
+          const { error: createError } = await signUp.create({
             emailAddress,
-            password,
             firstName: firstName || undefined,
             lastName: lastName || undefined,
             legalAccepted,
           })
+          if (createError) {
+            setErrorMessage(
+              getClerkErrorMessage(createError, AUTH_ERROR_MESSAGE),
+            )
+            return
+          }
+          if (signUp.missingFields.includes(ENTERPRISE_SSO_STRATEGY)) {
+            await redirectSignUpToIdentityProvider()
+            return
+          }
+
+          const { error } = await signUp.password({ emailAddress, password })
           if (error) {
             setErrorMessage(getClerkErrorMessage(error, AUTH_ERROR_MESSAGE))
             return
@@ -587,6 +658,7 @@ export default function SignInPage({
       'Could not verify sign-in code',
       'handleCodeSubmit',
       async () => {
+        setCodeErrorCleared(false)
         const { error } = await verifyCode()
 
         if (error) {
@@ -689,6 +761,11 @@ export default function SignInPage({
           return
         }
 
+        if (needsSignUpEmailCode()) {
+          await askForSignUpEmailCode()
+          return
+        }
+
         setErrorMessage(UNSUPPORTED_REQUIREMENTS_MESSAGE)
       },
     )
@@ -706,6 +783,10 @@ export default function SignInPage({
         })
         if (createError) {
           setErrorMessage(getClerkErrorMessage(createError, AUTH_ERROR_MESSAGE))
+          return
+        }
+        if (requiresEnterpriseSso()) {
+          setErrorMessage(SSO_PASSWORD_RESET_MESSAGE)
           return
         }
 
@@ -753,9 +834,10 @@ export default function SignInPage({
     landingAttemptCheckedRef.current = true
     if (router.query.resume === '1') return
 
-    if (mode === 'signup' && signUp.id) {
+    if (signUp.id) {
       void signUp.reset()
-    } else if (mode === 'signin' && signIn.id) {
+    }
+    if (signIn.id) {
       void signIn.reset()
     }
   }, [
@@ -794,10 +876,43 @@ export default function SignInPage({
       return
     }
 
+    // Clerk asks for a new password when the old one turned up in a breach.
+    if (signIn.status === 'needs_new_password') {
+      resumeAttemptedRef.current = true
+      setStep('reset-password')
+      return
+    }
+
     // A transferable verification carries an error that only says which
     // flow continues the attempt, so it is not a failure.
     const isTransferable = (verification: { status: string | null }) =>
       verification.status === TRANSFERABLE_VERIFICATION_STATUS
+
+    // A failed attempt is shown rather than continued another way or sent
+    // back to the provider that refused it.
+    const failedVerification = [
+      signIn.firstFactorVerification,
+      signUp.verifications.externalAccount,
+    ].find(
+      (verification) => verification.error && !isTransferable(verification),
+    )
+    if (failedVerification?.error) {
+      resumeAttemptedRef.current = true
+      // A member allowed to bypass SSO can still get in while their
+      // identity provider fails.
+      const bypassFactor =
+        failedVerification === signIn.firstFactorVerification &&
+        requiresEnterpriseSso()
+          ? findSsoBypassFactor()
+          : null
+      if (bypassFactor) {
+        offerSsoBypass(bypassFactor)
+      }
+      setErrorMessage(
+        getClerkErrorMessage(failedVerification.error, AUTH_ERROR_MESSAGE),
+      )
+      return
+    }
 
     // A sign-in handed over to a sign-up is continued there instead.
     if (
@@ -805,33 +920,36 @@ export default function SignInPage({
       !isTransferable(signIn.firstFactorVerification)
     ) {
       resumeAttemptedRef.current = true
+      if (signIn.identifier) {
+        setEmailAddress(signIn.identifier)
+      }
       const hasEmailCode = signIn.supportedFirstFactors.some(
         (factor) => factor.strategy === 'email_code',
       )
       if (!hasEmailCode) {
-        const verificationError = signIn.firstFactorVerification.error
-        if (verificationError) {
-          // A failed attempt must not be sent back to the identity provider.
-          setErrorMessage(
-            getClerkErrorMessage(verificationError, AUTH_ERROR_MESSAGE),
-          )
-        } else if (requiresEnterpriseSso()) {
-          if (signIn.identifier) {
-            setEmailAddress(signIn.identifier)
+        if (!requiresEnterpriseSso()) {
+          setErrorMessage(UNSUPPORTED_REQUIREMENTS_MESSAGE)
+        } else if (
+          signIn.firstFactorVerification.strategy === ENTERPRISE_SSO_STRATEGY
+        ) {
+          // Back from the identity provider without a result: sending the
+          // user straight back to it could repeat forever.
+          const bypassFactor = findSsoBypassFactor()
+          if (bypassFactor) {
+            offerSsoBypass(bypassFactor)
+          } else {
+            setStep('sso')
           }
+          setErrorMessage(SSO_INCOMPLETE_MESSAGE)
+        } else {
           void runAuthAction(
             'sso',
             'Could not continue SSO sign-in',
             'resumeEnterpriseSso',
             continueWithEnterpriseSso,
           )
-        } else {
-          setErrorMessage(UNSUPPORTED_REQUIREMENTS_MESSAGE)
         }
         return
-      }
-      if (signIn.identifier) {
-        setEmailAddress(signIn.identifier)
       }
       void runAuthAction(
         'email',
@@ -846,20 +964,6 @@ export default function SignInPage({
           setVerificationKind('primary')
           setStep('code')
         },
-      )
-      return
-    }
-
-    const failedVerification = [
-      signIn.firstFactorVerification,
-      signUp.verifications.externalAccount,
-    ].find(
-      (verification) => verification.error && !isTransferable(verification),
-    )
-    if (failedVerification?.error) {
-      resumeAttemptedRef.current = true
-      setErrorMessage(
-        getClerkErrorMessage(failedVerification.error, AUTH_ERROR_MESSAGE),
       )
       return
     }
@@ -887,6 +991,14 @@ export default function SignInPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clerk.loaded, router.isReady, router.query.resume, signIn, signUp])
 
+  // Field errors live on the sign-in attempt, so a new step starts a new one
+  // rather than showing the previous step's error.
+  const switchStep = (next: AuthStep) => {
+    setErrorMessage(null)
+    void signIn.reset()
+    setStep(next)
+  }
+
   const startOver = () => {
     signIn.reset()
     signUp.reset()
@@ -899,10 +1011,12 @@ export default function SignInPage({
     setEmailMfaAvailable(false)
     setBackupCodeAvailable(false)
     setSsoBypassEmailAddressId(null)
+    setCodeErrorCleared(false)
     setStep('email')
   }
 
   const isPending = pendingAction !== null
+  const codeFieldError = codeErrorCleared ? undefined : signInErrors.fields.code
 
   if (!isAuthLoaded) return <AuthLoading />
 
@@ -1022,10 +1136,7 @@ export default function SignInPage({
                 variant="landingOutline"
                 size="landing"
                 disabled={isPending}
-                onClick={() => {
-                  setErrorMessage(null)
-                  setStep('sso')
-                }}
+                onClick={() => switchStep('sso')}
                 className="w-full"
               >
                 {pendingAction === 'sso' ? (
@@ -1158,10 +1269,7 @@ export default function SignInPage({
                 <button
                   type="button"
                   disabled={isPending}
-                  onClick={() => {
-                    setErrorMessage(null)
-                    setStep('reset-email')
-                  }}
+                  onClick={() => switchStep('reset-email')}
                   className="mx-auto block text-sm text-content-secondary underline transition-colors hover:text-content-primary disabled:opacity-60"
                 >
                   Forgot password?
@@ -1302,9 +1410,7 @@ export default function SignInPage({
                 value={code}
                 onChange={(event) => setCode(event.target.value)}
                 aria-describedby={
-                  errorMessage || signInErrors.fields.code
-                    ? 'auth-error'
-                    : undefined
+                  errorMessage || codeFieldError ? 'auth-error' : undefined
                 }
                 className="h-11 w-full rounded-lg border border-border-subtle bg-surface-chat px-3 text-sm tracking-[0.25em] text-content-primary outline-none transition-colors placeholder:text-content-muted focus:border-border-strong"
               />
@@ -1533,7 +1639,7 @@ export default function SignInPage({
 
         {(errorMessage ||
           signInErrors.fields.identifier ||
-          signInErrors.fields.code ||
+          codeFieldError ||
           signUpErrors.fields.emailAddress ||
           signUpErrors.fields.password ||
           signUpErrors.fields.legalAccepted) && (
@@ -1544,7 +1650,7 @@ export default function SignInPage({
           >
             {errorMessage ||
               signInErrors.fields.identifier?.longMessage ||
-              signInErrors.fields.code?.longMessage ||
+              codeFieldError?.longMessage ||
               signUpErrors.fields.emailAddress?.longMessage ||
               signUpErrors.fields.password?.longMessage ||
               signUpErrors.fields.legalAccepted?.longMessage}
