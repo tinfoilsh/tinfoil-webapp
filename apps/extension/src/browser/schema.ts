@@ -91,7 +91,7 @@ export function controllableTabURL(tab: chrome.tabs.Tab): string {
   else return url.href
   throw new BrowserError(
     'PAGE_UNAVAILABLE',
-    `${reason} Switch to a regular website and continue in this chat.`,
+    `${reason} Use action "open" to open a website in a new tab.`,
   )
 }
 
