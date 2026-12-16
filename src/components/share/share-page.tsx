@@ -14,7 +14,7 @@ import { useEffect, useState } from 'react'
 
 const SHARE_PREVIEW_TITLE = 'Shared Chat \u2022 Tinfoil'
 const SHARE_PREVIEW_DESCRIPTION =
-  'Open this link to view a privately shared AI conversation on Tinfoil.'
+  'Open this link to view an encrypted AI conversation shared on Tinfoil.'
 
 type LoadingState = 'loading' | 'unsupported' | 'error' | 'success'
 
