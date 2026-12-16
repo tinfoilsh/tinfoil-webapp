@@ -88,7 +88,11 @@ export const testSession: Session = {
 // document, so a test stands in for one.
 export function fakeReport(
   json: VerificationReportJSON,
-  keys: { tlsPublicKeyFP?: string; hpkePublicKey?: string } = {},
+  keys: {
+    tlsPublicKeyFP?: string
+    hpkePublicKey?: string
+    hpkePQPublicKey?: string
+  } = {},
 ): VerificationReport {
   return {
     steps: [],
