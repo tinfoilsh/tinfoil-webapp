@@ -2073,9 +2073,9 @@ export const ChatSidebar = memo(function ChatSidebar({
                                   className="overflow-hidden pl-5"
                                 >
                                   <span className="block pt-1.5">
-                                    Your chats are synced to the cloud. The
-                                    encryption key is only stored on this
-                                    browser and never sent to Tinfoil.
+                                    Your chats are synced to the cloud,
+                                    encrypted with a key stored only on this
+                                    browser. Tinfoil cannot decrypt them.
                                   </span>
                                 </motion.p>
                               )}
