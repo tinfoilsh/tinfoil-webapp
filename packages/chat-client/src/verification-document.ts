@@ -116,8 +116,11 @@ function documentOf(
     : partial?.measured?.cpu_measurement
   const fixed = registersOf(code)
   const measured = registersOf(enclave)
-  const tlsPublicKey = report.verifiedFacts?.tlsPublicKeyFP ?? ''
-  const hpkePublicKey = report.verifiedFacts?.hpkePublicKey ?? ''
+  const facts = report.verifiedFacts
+  const tlsPublicKey = facts?.tlsPublicKeyFP ?? ''
+  const hpkePublicKey = facts?.hpkePublicKey
+    ? (facts.hpkePQPublicKey ?? facts.hpkePublicKey)
+    : ''
   const step = (layer: string) => steps.find((step) => step.layer === layer)
   const known: readonly string[] = Object.values(STEP_LAYERS)
   // A layer this center has no step for, as a later verifier may add.
