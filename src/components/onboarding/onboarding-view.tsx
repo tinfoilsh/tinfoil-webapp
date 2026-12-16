@@ -289,8 +289,8 @@ function OnboardingPrivacyPage({
           </h2>
           <p className="text-balance text-base text-content-secondary">
             Tinfoil Chat runs every conversation inside secure enclaves, giving
-            you access to powerful AI models with verifiable end-to-end
-            encryption.{' '}
+            you access to powerful AI models with verifiable conversation
+            privacy.{' '}
             <strong className="font-semibold text-content-primary">
               Even Tinfoil cannot access your conversations.
             </strong>
