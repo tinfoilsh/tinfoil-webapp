@@ -2,7 +2,7 @@ import { motion, useReducedMotion } from 'framer-motion'
 import { useCallback, useState } from 'react'
 import { TypingAnimation } from './typing-animation'
 
-export const WELCOME_PRIVACY_LABEL = 'Your chats are private'
+export const WELCOME_PRIVACY_LABEL = 'Your chats are end-to-end encrypted'
 const BORDER_DRAW_DURATION_S = 0.6
 
 export function WelcomePrivacyButton({ onClick }: { onClick: () => void }) {

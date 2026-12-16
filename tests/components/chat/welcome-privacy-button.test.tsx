@@ -2,7 +2,7 @@ import { WelcomePrivacyButton } from '@/components/chat/welcome-privacy-button'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-const LABEL = 'Your chats are private'
+const LABEL = 'Your chats are end-to-end encrypted'
 const FRAME_MS = 16
 const ANIMATION_TIMEOUT_MS = 5000
 const media = window.matchMedia('(prefers-reduced-motion)')
