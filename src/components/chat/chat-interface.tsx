@@ -206,6 +206,7 @@ import {
 } from '@/services/keys/cloud-key-authorization'
 import { KeyOpensNoDataError } from '@/services/keys/key-opens-no-data'
 import {
+  KeyChangedElsewhereError,
   readStartFreshConfirmation,
   requireStartFreshConfirmation,
   type StartFreshConfirmation,
@@ -3529,7 +3530,9 @@ export function ChatInterface({
                 mode: 'explicitStartFresh',
                 startFresh,
               })
-            } catch {
+            } catch (error) {
+              // The setup asks again over the key another device set.
+              if (error instanceof KeyChangedElsewhereError) throw error
               return null
             }
             return key

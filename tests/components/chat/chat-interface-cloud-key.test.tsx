@@ -39,6 +39,7 @@ const passkey = vi.hoisted(() => ({
   showFirstTimePasskeyPrompt: vi.fn(),
   updatePasskeyBackup: vi.fn(),
   setupPasskey: vi.fn(),
+  setupNewKeySplit: vi.fn(),
   isPrfSupported: vi.fn(),
 }))
 const toasts = vi.hoisted(() => ({ toast: vi.fn() }))
@@ -93,7 +94,7 @@ vi.mock('@/hooks/use-passkey-backup', () => ({
     setupFirstTimePasskey: vi.fn(),
     dismissFirstTimePasskeyPrompt: vi.fn(),
     recoverWithPasskey: vi.fn(),
-    setupNewKeySplit: vi.fn(),
+    setupNewKeySplit: passkey.setupNewKeySplit,
     dismissBackupWarning: vi.fn(),
     skipPasskeyRecovery: vi.fn(),
     addPasskeyToThisDevice: vi.fn(),
@@ -580,6 +581,58 @@ it("says the key doesn't open the account's chats when settings backs it up with
       screen.queryByRole('dialog', { name: 'Settings' }),
     ).not.toBeInTheDocument(),
   )
+})
+
+it('asks again over the new key when another device changes it before a passkey start fresh registers', async () => {
+  passkey.state = { passkeyRecoveryNeeded: true }
+  passkey.setupNewKeySplit.mockResolvedValue(
+    await encryptionService.generateKey(),
+  )
+  const current = {
+    key_id: 'a1'.repeat(32),
+    etag: 'E1',
+    has_data: true,
+    bundles: {},
+  }
+  const registered = lockedCloudAccount(current)
+  const answer = client.post.getMockImplementation()!
+  client.post.mockImplementation(async (path: string, input: unknown) => {
+    if (path === '/v1/keys/register') {
+      registered.push(input)
+      throw new HarnessError(
+        {
+          message: 'stale key',
+          code: 'KEY_MISMATCH',
+          action: 'unlock',
+          keyId: current.key_id,
+        },
+        409,
+      )
+    }
+    return answer(path, input)
+  })
+  render(view())
+  fireEvent.click(await screen.findByRole('button', { name: 'Unlock' }))
+  fireEvent.click(await screen.findByRole('button', { name: /Start Fresh/ }))
+  const confirm = await screen.findByRole('button', {
+    name: /Yes, start fresh/,
+  })
+  await waitFor(() => expect(confirm).toBeEnabled())
+  // Another device starts fresh while this one shows the confirmation.
+  Object.assign(current, { key_id: 'b2'.repeat(32), etag: 'E2' })
+  fireEvent.click(confirm)
+
+  expect(
+    await screen.findByText(
+      describeCloudKeySetupFailure('key_changed').description,
+    ),
+  ).toBeInTheDocument()
+  expect(passkey.setupNewKeySplit).toHaveBeenCalledExactlyOnceWith({
+    etag: 'E1',
+  })
+  expect(registered).toEqual([
+    expect.objectContaining({ created_via: 'start_fresh', if_match: 'E1' }),
+  ])
 })
 
 const ATTENTION = 'Cloud sync needs attention'
