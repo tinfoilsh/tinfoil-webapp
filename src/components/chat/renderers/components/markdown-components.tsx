@@ -34,7 +34,7 @@ function CitationPill({ url, title }: { url: string; title?: string }) {
           href={sanitizedHref}
           target="_blank"
           rel="noopener noreferrer"
-          className="mx-0.5 inline-flex h-[1.5em] items-center gap-1.5 whitespace-nowrap rounded-full bg-blue-500/10 pl-1 pr-2 align-middle text-3xs font-medium leading-none text-blue-500 transition-colors hover:bg-blue-500/20"
+          className="not-prose mx-0.5 inline-flex max-w-full items-center gap-1.5 rounded-full bg-content-primary/[0.06] py-0.5 pl-1 pr-2 align-middle font-mono text-sm leading-none text-content-secondary no-underline transition-colors hover:bg-content-primary/10 hover:text-link focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span
             className="inline-flex h-[1.1em] w-[1.1em] shrink-0 items-center justify-center rounded-full bg-white"
@@ -42,7 +42,7 @@ function CitationPill({ url, title }: { url: string; title?: string }) {
           >
             <Favicon url={url} className="h-full w-full rounded-full p-[1px]" />
           </span>
-          <span className="leading-none">{domain}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">{domain}</span>
         </a>
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-xs">
@@ -51,7 +51,7 @@ function CitationPill({ url, title }: { url: string; title?: string }) {
           href={sanitizedHref}
           target="_blank"
           rel="noopener noreferrer"
-          className="block truncate text-xs text-blue-500 hover:underline"
+          className="block truncate text-xs text-link hover:underline"
         >
           {url}
         </a>
@@ -157,7 +157,7 @@ function createMarkdownComponents(): Components {
 
     thead({ children, ...props }: any) {
       return (
-        <thead {...props} className="bg-surface-secondary">
+        <thead {...props} className="border-border-subtle bg-surface-muted/60">
           {children}
         </thead>
       )
@@ -175,7 +175,11 @@ function createMarkdownComponents(): Components {
     },
 
     tr({ children, ...props }: any) {
-      return <tr {...props}>{children}</tr>
+      return (
+        <tr {...props} className="border-border-subtle">
+          {children}
+        </tr>
+      )
     },
 
     th({ children, ...props }: any) {
@@ -183,11 +187,9 @@ function createMarkdownComponents(): Components {
         <th
           {...props}
           scope="col"
-          className="px-4 py-3 text-left text-sm font-medium text-content-primary"
+          className="min-w-[5.5em] whitespace-normal px-2 py-3 text-left text-sm font-bold text-content-primary md:px-4"
           style={{
             maxWidth: CONSTANTS.TABLE_COLUMN_MAX_WIDTH_PX,
-            wordWrap: 'break-word',
-            whiteSpace: 'normal',
           }}
         >
           {children}
@@ -199,12 +201,9 @@ function createMarkdownComponents(): Components {
       return (
         <td
           {...props}
-          className="px-4 py-3 text-sm text-content-primary"
+          className="whitespace-normal px-2 py-3 align-top text-sm text-content-primary md:px-4"
           style={{
             maxWidth: CONSTANTS.TABLE_COLUMN_MAX_WIDTH_PX,
-            wordWrap: 'break-word',
-            wordBreak: 'break-word',
-            whiteSpace: 'normal',
           }}
         >
           {children}
@@ -256,7 +255,7 @@ function createMarkdownComponents(): Components {
           href={sanitizedHref}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline align-baseline text-blue-500 underline hover:text-blue-600"
+          className="inline align-baseline text-link underline hover:underline-offset-2"
         >
           {children}
         </a>
@@ -406,7 +405,10 @@ function createMarkdownComponents(): Components {
     // Headings
     h1({ children, ...props }: any) {
       return (
-        <h1 {...props} className="my-4 text-2xl font-bold text-content-primary">
+        <h1
+          {...props}
+          className="mb-5 mt-8 text-3xl font-bold text-content-primary first:mt-0"
+        >
           {children}
         </h1>
       )
@@ -414,7 +416,10 @@ function createMarkdownComponents(): Components {
 
     h2({ children, ...props }: any) {
       return (
-        <h2 {...props} className="my-3 text-xl font-bold text-content-primary">
+        <h2
+          {...props}
+          className="mb-4 mt-7 text-2xl font-bold text-content-primary first:mt-0"
+        >
           {children}
         </h2>
       )
@@ -422,7 +427,10 @@ function createMarkdownComponents(): Components {
 
     h3({ children, ...props }: any) {
       return (
-        <h3 {...props} className="my-2 text-lg font-bold text-content-primary">
+        <h3
+          {...props}
+          className="mb-4 mt-6 text-xl font-bold text-content-primary first:mt-0"
+        >
           {children}
         </h3>
       )
@@ -432,7 +440,7 @@ function createMarkdownComponents(): Components {
       return (
         <h4
           {...props}
-          className="my-2 text-base font-bold text-content-primary"
+          className="mb-3 mt-5 text-lg font-bold text-content-primary first:mt-0"
         >
           {children}
         </h4>
@@ -441,7 +449,10 @@ function createMarkdownComponents(): Components {
 
     h5({ children, ...props }: any) {
       return (
-        <h5 {...props} className="my-1 text-sm font-bold text-content-primary">
+        <h5
+          {...props}
+          className="mb-2 mt-4 text-base font-bold text-content-primary first:mt-0"
+        >
           {children}
         </h5>
       )
@@ -449,7 +460,10 @@ function createMarkdownComponents(): Components {
 
     h6({ children, ...props }: any) {
       return (
-        <h6 {...props} className="my-1 text-xs font-bold text-content-primary">
+        <h6
+          {...props}
+          className="mb-2 mt-4 text-sm font-bold text-content-primary first:mt-0"
+        >
           {children}
         </h6>
       )

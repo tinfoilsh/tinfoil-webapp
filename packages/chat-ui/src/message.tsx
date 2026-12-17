@@ -3,9 +3,9 @@ import { cn } from './utils'
 
 // How a message's Markdown shows.
 export const MESSAGE_PROSE_CLASS_NAME = cn(
-  'prose w-full max-w-none text-base prose-pre:bg-transparent prose-pre:p-0',
+  'prose w-full max-w-none text-base leading-relaxed prose-pre:bg-transparent prose-pre:p-0',
   'text-content-primary prose-headings:text-content-primary prose-strong:text-content-primary prose-code:text-content-primary',
-  'prose-a:text-blue-500 hover:prose-a:text-blue-600',
+  'prose-a:text-link',
 )
 
 // The bubble a question shows in.

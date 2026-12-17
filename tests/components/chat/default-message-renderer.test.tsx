@@ -79,9 +79,7 @@ describe('DefaultMessageRenderer streaming completion', () => {
       />
     )
     const { rerender } = render(view(true))
-    const table = screen.getByRole('group', {
-      name: 'Table, scroll horizontally to see more',
-    })
+    const table = screen.getByRole('group', { name: 'Table' })
     const tableScrollLeft = 120
     table.scrollLeft = tableScrollLeft
     const paragraph = screen.getByText(
@@ -93,11 +91,7 @@ describe('DefaultMessageRenderer streaming completion', () => {
     expect(
       screen.getByText(replyText('The response continues after the table.')),
     ).toBe(paragraph)
-    expect(
-      screen.getByRole('group', {
-        name: 'Table, scroll horizontally to see more',
-      }),
-    ).toBe(table)
+    expect(screen.getByRole('group', { name: 'Table' })).toBe(table)
     expect(table.scrollLeft).toBe(tableScrollLeft)
     expect(screen.getByRole('button', { name: 'Copy message' })).toBeVisible()
   })

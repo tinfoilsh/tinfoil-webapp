@@ -3114,7 +3114,7 @@ export function ChatInterface({
         >
           <div
             className={cn(
-              'relative flex h-full flex-col',
+              'chat-conversation relative flex h-full flex-col',
               isTemporaryMode
                 ? 'overflow-hidden rounded-lg bg-surface-chat-background'
                 : '',
