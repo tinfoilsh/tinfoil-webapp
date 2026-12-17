@@ -78,6 +78,7 @@ describe('Tinfoil passkey manager configuration', () => {
       profile: TINFOIL_PASSKEY_PROFILE,
       credentialId: CREDENTIAL_ID,
       prfOutput: PRF_OUTPUT,
+      authenticatorAttachment: 'platform',
     })
     tinfoilPasskeyStorage.saveLocalCredentialId(CREDENTIAL_ID)
 
@@ -86,6 +87,7 @@ describe('Tinfoil passkey manager configuration', () => {
     ).toEqual({
       credentialId: CREDENTIAL_ID,
       prfOutput: btoa(String.fromCharCode(...PRF_OUTPUT)),
+      authenticatorAttachment: 'platform',
     })
     expect(tinfoilPasskeyStorage.loadLocalCredentialId()).toBe(CREDENTIAL_ID)
     expect(localStorage.getItem(LEGACY_LOCAL_CREDENTIAL_STORAGE_KEY)).toBe(

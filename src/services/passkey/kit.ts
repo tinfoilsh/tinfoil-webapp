@@ -49,10 +49,15 @@ function readCachedPrfResult(): CachedPRFResult | null {
       profile: TINFOIL_PASSKEY_PROFILE,
       credentialId: stored.credentialId,
       prfOutput: base64ToUint8Array(stored.prfOutput),
+      authenticatorAttachment: knownAttachment(stored.authenticatorAttachment),
     }
   } catch {
     return null
   }
+}
+
+function knownAttachment(value: unknown): PasskeyAttachment | null {
+  return value === 'platform' || value === 'cross-platform' ? value : null
 }
 
 export const tinfoilPasskeyStorage: PasskeyKeyStorage = {
@@ -63,6 +68,7 @@ export const tinfoilPasskeyStorage: PasskeyKeyStorage = {
       const stored: LegacyCachedPrfResult = {
         credentialId: result.credentialId,
         prfOutput: uint8ArrayToBase64(result.prfOutput),
+        authenticatorAttachment: result.authenticatorAttachment,
       }
       localStorage.setItem(SECRET_PASSKEY_PRF_OUTPUT, JSON.stringify(stored))
     } catch {
@@ -161,47 +167,6 @@ function rememberRoamingCredential(result: {
   }
 }
 
-// Records, beside the output the kit cached in the ceremony that just ended,
-// how that ceremony reached its passkey. A later ceremony's output replaces
-// the record with it.
-function recordCachedAttachment(result: {
-  credentialId: string
-  authenticatorAttachment: PasskeyAttachment | null
-}): void {
-  try {
-    if (typeof localStorage === 'undefined') return
-    const raw = localStorage.getItem(SECRET_PASSKEY_PRF_OUTPUT)
-    if (!raw) return
-    const stored = JSON.parse(raw) as LegacyCachedPrfResult
-    if (stored.credentialId !== result.credentialId) return
-    const recorded: LegacyCachedPrfResult = {
-      ...stored,
-      authenticatorAttachment: result.authenticatorAttachment,
-    }
-    localStorage.setItem(SECRET_PASSKEY_PRF_OUTPUT, JSON.stringify(recorded))
-  } catch {
-    // best-effort
-  }
-}
-
-function cachedAttachment(): {
-  credentialId: string
-  authenticatorAttachment: PasskeyAttachment | null
-} | null {
-  try {
-    if (typeof localStorage === 'undefined') return null
-    const raw = localStorage.getItem(SECRET_PASSKEY_PRF_OUTPUT)
-    if (!raw) return null
-    const stored = JSON.parse(raw) as LegacyCachedPrfResult
-    return {
-      credentialId: stored.credentialId,
-      authenticatorAttachment: stored.authenticatorAttachment ?? null,
-    }
-  } catch {
-    return null
-  }
-}
-
 /**
  * Wraps [key] with the cached output of a passkey on this device, or returns
  * null where the cached output came from a passkey reached on another
@@ -212,10 +177,8 @@ function cachedAttachment(): {
 export async function rewrapKeyWithThisDevicesPasskey(input: {
   key: Uint8Array
 }): Promise<WrappedKey | null> {
-  const cached = cachedAttachment()
-  if (cached?.authenticatorAttachment !== 'platform') return null
-  const wrapped = await passkeyKeyManager.rewrapKeyFromCache(input)
-  return wrapped?.credentialId === cached.credentialId ? wrapped : null
+  const rewrapped = await passkeyKeyManager.rewrapKeyFromCache(input)
+  return rewrapped?.wrappedKey ?? null
 }
 
 export function tinfoilWrappedKeyFromEnclaveBundle(input: {
@@ -309,7 +272,6 @@ export async function createAndWrapTinfoilKey(input: {
   try {
     const created = await passkeyKeyManager.createAndWrapKey(input)
     rememberRoamingCredential(created)
-    recordCachedAttachment(created)
     return created
   } catch (error) {
     if (classifyTinfoilPasskeyError(error) === 'cancelled') return null
@@ -325,7 +287,6 @@ export async function evaluateTinfoilCredential(
       credentialIds,
     })
     rememberRoamingCredential(evaluated)
-    recordCachedAttachment(evaluated)
     return evaluated
   } catch (error) {
     if (classifyTinfoilPasskeyError(error) === 'cancelled') return null

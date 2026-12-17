@@ -1,7 +1,6 @@
 import {
   LOCAL_PASSKEY_CREDENTIAL_ID,
   SECRET_PASSKEY_BACKED_UP,
-  SECRET_PASSKEY_PRF_OUTPUT,
 } from '@/constants/storage-keys'
 import { usePasskeyBackup } from '@/hooks/use-passkey-backup'
 import { authTokenManager } from '@/services/auth'
@@ -227,12 +226,8 @@ const cachePasskey = (
     profile: TINFOIL_PASSKEY_PROFILE,
     credentialId,
     prfOutput: prf.output,
+    authenticatorAttachment,
   })
-  const cached = JSON.parse(localStorage.getItem(SECRET_PASSKEY_PRF_OUTPUT)!)
-  localStorage.setItem(
-    SECRET_PASSKEY_PRF_OUTPUT,
-    JSON.stringify({ ...cached, authenticatorAttachment }),
-  )
 }
 
 // The open workspace's registry holding this device's key, with a bundle for
