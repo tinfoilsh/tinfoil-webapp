@@ -19,6 +19,7 @@ import { client, signIn } from '../harness-fixture'
 const CURRENT_BYTES = new Uint8Array(32).fill(1)
 const CURRENT = encryptionService.encodeKeyFromBytes(CURRENT_BYTES)
 const OLDER = encryptionService.encodeKeyFromBytes(new Uint8Array(32).fill(3))
+const ANOTHER = encryptionService.encodeKeyFromBytes(new Uint8Array(32).fill(4))
 const ENTRY = 'Some chats are sealed with an older key'
 
 const camera = vi.hoisted(() => ({ read: vi.fn() }))
@@ -121,7 +122,10 @@ it('says how many chats still need another key', async () => {
 })
 
 it('takes the older key from a backup file or a scanned QR code', async () => {
-  reseals = [ended({ started: true, job_id: 'launch', blocked: 1 })]
+  reseals = [
+    ended({ started: true, job_id: 'launch', blocked: 1 }),
+    ended({ started: true, job_id: 'own', migrated: 1 }),
+  ]
   Object.defineProperty(navigator, 'mediaDevices', {
     configurable: true,
     value: {
@@ -148,4 +152,56 @@ it('takes the older key from a backup file or a scanned QR code', async () => {
   expect(await screen.findByPlaceholderText('Enter an older key')).toHaveValue(
     OLDER,
   )
+  fireEvent.click(screen.getByRole('button', { name: 'Add key' }))
+  expect(await screen.findByText('1 chat recovered.')).toBeInTheDocument()
+})
+
+it('adds another key after one that left chats for another', async () => {
+  reseals = [
+    ended({ started: true, job_id: 'launch', blocked: 5 }),
+    ended({ started: true, job_id: 'first', migrated: 4, blocked: 1 }),
+    ended({ started: true, job_id: 'second', migrated: 1 }),
+  ]
+  render(<OlderKeyEntry isDarkMode={false} />)
+  const field = await addOlder()
+  fireEvent.change(field, { target: { value: OLDER } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add key' }))
+  await screen.findByText('4 chats recovered; 1 still needs another key.')
+  expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled()
+
+  fireEvent.change(field, { target: { value: ANOTHER } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add key' }))
+
+  expect(await screen.findByText('1 chat recovered.')).toBeInTheDocument()
+  expect(reseals).toEqual([])
+})
+
+it('starts afresh, and checks the chats again, once closed on a reseal still running', async () => {
+  reseals = [ended({ started: true, job_id: 'launch', blocked: 2 })]
+  render(<OlderKeyEntry isDarkMode={false} />)
+  const asked = () =>
+    client.post.mock.calls.filter(([path]) => path === ROUTES.keysCurrent)
+      .length
+  const field = await addOlder()
+  const checks = asked()
+  // The reseal answers only once the dialog has closed.
+  let answer!: (report: ResealReport) => void
+  const pending = new Promise<ResealReport>((resolve) => {
+    answer = resolve
+  })
+  const scripted = client.post.getMockImplementation()!
+  client.post.mockImplementation(async (path: string, ...rest: unknown[]) =>
+    path === ROUTES.keysMigrateAll ? pending : scripted(path, ...rest),
+  )
+  fireEvent.change(field, { target: { value: OLDER } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add key' }))
+  await screen.findByRole('button', { name: 'Recovering chats...' })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(asked()).toBeGreaterThan(checks + 1))
+  answer(ended({ started: true, job_id: 'own' }))
+
+  const reopened = await addOlder()
+  expect(reopened).toBeEnabled()
+  expect(reopened).toHaveValue('')
 })

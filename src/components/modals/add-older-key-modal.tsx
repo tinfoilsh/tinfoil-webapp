@@ -53,6 +53,8 @@ export function AddOlderKeyModal({
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [resealed, setResealed] = useState(false)
+  // The text a reseal last ran for, which the primary action adds no more.
+  const [added, setAdded] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const hasCamera = useHasCamera()
   const abort = useRef<AbortController | null>(null)
@@ -63,10 +65,15 @@ export function AddOlderKeyModal({
     abort.current?.abort()
     setText('')
     setScanning(false)
+    setBusy(false)
     setMessage(null)
     setResealed(false)
-    onClose(resealed)
+    setAdded(null)
+    // A reseal cut off as the dialog closes may still have changed the rows.
+    onClose(resealed || busy)
   }
+
+  const canAdd = text.trim() !== '' && text !== added
 
   const handleFile = async (file: File) => {
     const key = extractKeyFromPEM(await file.text())
@@ -85,8 +92,10 @@ export function AddOlderKeyModal({
     setMessage(null)
     try {
       const outcome = await addOlderKey(text, controller.signal)
-      if (outcome.kind === 'recovered' || outcome.kind === 'opensNone')
+      if (outcome.kind === 'recovered' || outcome.kind === 'opensNone') {
         setResealed(true)
+        setAdded(text)
+      }
       setMessage(describeOutcome(outcome))
     } catch (error) {
       if (controller.signal.aborted) return
@@ -183,11 +192,15 @@ export function AddOlderKeyModal({
 
       <button
         type="button"
-        onClick={() => (resealed ? close() : void handleAdd())}
-        disabled={busy || scanning || (!resealed && !text.trim())}
+        onClick={() => (canAdd ? void handleAdd() : close())}
+        disabled={busy || scanning || (!canAdd && !resealed)}
         className="mt-4 flex w-full items-center justify-center rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
       >
-        {busy ? 'Recovering chats...' : resealed ? 'Done' : 'Add key'}
+        {busy
+          ? 'Recovering chats...'
+          : canAdd || !resealed
+            ? 'Add key'
+            : 'Done'}
       </button>
     </Modal>
   )
