@@ -19,6 +19,7 @@ import {
   inspectRemoteEncryptedState,
   validateCurrentPrimaryKey,
 } from '@/services/keys/cloud-key-preflight'
+import { KeyOpensNoDataError } from '@/services/keys/key-opens-no-data'
 import {
   KeyChangedElsewhereError,
   type StartFreshConfirmation,
@@ -1242,6 +1243,20 @@ export function usePasskeyBackup({
       if (error instanceof PrfNotSupportedError) throw error
       if (error instanceof PasskeyTimeoutError) throw error
       if (error instanceof PasskeyNotOnThisDeviceError) throw error
+      // No passkey can back up a key the registry refuses, so the user is
+      // asked for the key their chats use instead.
+      if (error instanceof KeyOpensNoDataError) {
+        if (isMountedRef.current) {
+          setState((prev) => ({
+            ...prev,
+            manualRecoveryNeeded: true,
+            passkeySetupAvailable: false,
+            passkeySetupFailed: true,
+            passkeyRetryAvailable: false,
+          }))
+        }
+        throw error
+      }
       logError('Passkey setup failed', error, {
         component: 'usePasskeyBackup',
         action: 'setupPasskey',

@@ -7,6 +7,7 @@ import { usePasskeyBackup } from '@/hooks/use-passkey-backup'
 import { authTokenManager } from '@/services/auth'
 import { encryptionService } from '@/services/encryption/encryption-service'
 import { HarnessError } from '@/services/harness/sse'
+import { KeyOpensNoDataError } from '@/services/keys/key-opens-no-data'
 import { KeyChangedElsewhereError } from '@/services/keys/start-fresh'
 import { deriveTinfoilKeyIdHex } from '@/services/keys/tinfoil-key-id'
 import {
@@ -269,6 +270,47 @@ it('says the key changed on another device when starting fresh over the registry
     expect.objectContaining({ created_via: 'start_fresh', if_match: 'E1' }),
   ])
   expect(encryptionService.getKey()).toBe(KEY)
+})
+
+it("asks for the account's key instead of backing up one that opens none of its chats", async () => {
+  seats = []
+  await open(null)
+  const sent: unknown[] = []
+  client.post.mockImplementation(async (path: string, body: unknown) => {
+    if (path === '/v1/keys/current')
+      return { key_id: null, has_data: true, bundles: {} }
+    if (path === '/v1/keys/register') {
+      sent.push(body)
+      throw new HarnessError(
+        {
+          message: "The key opens none of the account's stored data",
+          code: 'KEY_MISMATCH',
+          action: 'unlock',
+        },
+        409,
+      )
+    }
+    throw new Error(`Unexpected ${path}`)
+  })
+  mocks.create.mockImplementation(async ({ key }: { key: Uint8Array }) => ({
+    credentialId: NAMED_CREDENTIAL,
+    wrappedKey: await passkeyKeyManager.wrapKeyWithPRFResult({
+      keyMaterial: key,
+      credentialId: NAMED_CREDENTIAL,
+      prfResult: PRF,
+    }),
+  }))
+  const { result } = renderBackup()
+
+  await act(async () => {
+    await expect(result.current.setupPasskey()).rejects.toBeInstanceOf(
+      KeyOpensNoDataError,
+    )
+  })
+
+  expect(sent).toEqual([expect.objectContaining({ created_via: 'recovery' })])
+  expect(result.current.manualRecoveryNeeded).toBe(true)
+  expect(result.current.passkeySetupAvailable).toBe(false)
 })
 
 it("backs up a workspace's key with the passkey the personal registry names, creating none", async () => {

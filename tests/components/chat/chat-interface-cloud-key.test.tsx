@@ -9,6 +9,7 @@ import {
 import { encryptionService } from '@/services/encryption/encryption-service'
 import { base64ToBytes } from '@/services/harness/keys'
 import { HarnessError } from '@/services/harness/sse'
+import { KeyOpensNoDataError } from '@/services/keys/key-opens-no-data'
 import { deriveTinfoilKeyIdHex } from '@/services/keys/tinfoil-key-id'
 import {
   PasskeyNotOnThisDeviceError,
@@ -166,6 +167,7 @@ beforeEach(() => {
     .mockReset()
     .mockRejectedValue(new Error('Unexpected passkey setup'))
   passkey.isPrfSupported.mockReset().mockResolvedValue(true)
+  toasts.toast.mockClear()
   errorHandling.logError.mockClear()
   encryptionService.clearKey({ persist: false })
   sessionStorage.setItem(UI_SIDEBAR_OPEN, 'true')
@@ -246,7 +248,7 @@ function lockedCloudAccount(current: Record<string, unknown>) {
   return registered
 }
 
-async function restoreKey(key: string) {
+async function enterKeyToRestore(key: string) {
   fireEvent.click(
     (await screen.findAllByRole('button', { name: 'Enable Cloud Sync' }))[0],
   )
@@ -262,8 +264,73 @@ async function restoreKey(key: string) {
     target: { value: key },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Restore Key' }))
+}
+
+async function restoreKey(key: string) {
+  await enterKeyToRestore(key)
   await screen.findByRole('heading', { name: 'Success!' })
 }
+
+it("refuses a restored key that opens none of the account's chats, keeping none", async () => {
+  passkey.state = { passkeySetupFailed: true }
+  const registered = lockedCloudAccount({
+    key_id: null,
+    has_data: true,
+    bundles: {},
+  })
+  const answer = client.post.getMockImplementation()!
+  client.post.mockImplementation(async (path: string, input: unknown) => {
+    if (path !== '/v1/keys/register') return answer(path, input)
+    registered.push(input)
+    throw new HarnessError(
+      {
+        message: "The key opens none of the account's stored data",
+        code: 'KEY_MISMATCH',
+        action: 'unlock',
+      },
+      409,
+    )
+  })
+  render(view())
+
+  await enterKeyToRestore(RESTORED_KEY)
+
+  expect(
+    await screen.findByText(
+      describeCloudKeySetupFailure('key_mismatch').description,
+    ),
+  ).toBeInTheDocument()
+  expect(registered).toEqual([
+    expect.objectContaining({ created_via: 'recovery' }),
+  ])
+  expect(encryptionService.getKey()).toBeNull()
+  expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBeNull()
+})
+
+it("says the key on this device doesn't open the account's chats, then asks for one", async () => {
+  passkey.state = { passkeySetupAvailable: true }
+  passkey.setupPasskey.mockRejectedValue(new KeyOpensNoDataError())
+  passkey.showPasskeyRecoveryPrompt.mockResolvedValue(false)
+  passkey.showFirstTimePasskeyPrompt.mockResolvedValue(false)
+  render(view())
+
+  fireEvent.click(
+    (await screen.findAllByRole('button', { name: 'Enable Cloud Sync' }))[0],
+  )
+
+  await waitFor(() =>
+    expect(toasts.toast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        title: "This key doesn't open your chats",
+        variant: 'destructive',
+      }),
+    ),
+  )
+  expect(passkey.setupPasskey).toHaveBeenCalledOnce()
+  expect(
+    await screen.findByRole('button', { name: 'Continue' }),
+  ).toBeInTheDocument()
+})
 
 it.each([true, false])(
   'encrypts the passkey backup again after another key is restored (backed up: %s)',
@@ -460,6 +527,53 @@ it('starts fresh over the key the user confirmed, and asks again once another de
     expect.objectContaining({ created_via: 'start_fresh', if_match: 'E1' }),
     expect.objectContaining({ created_via: 'start_fresh', if_match: 'E2' }),
   ])
+})
+
+it("says the key doesn't open the account's chats when settings backs it up with a passkey", async () => {
+  sessionStorage.removeItem(UI_SIDEBAR_OPEN)
+  signIn({ cloud: true })
+  client.post.mockImplementation(async (path: string) => {
+    if (path === '/v1/session') return structuredClone(testSession)
+    if (path === '/v1/profile/get') return { hasSeenOnboarding: true }
+    if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+    if (path === '/v1/projects/list') return { projects: [], nextCursor: null }
+    throw new Error(`Unexpected harness request: ${path}`)
+  })
+  passkey.state = { passkeySetupAvailable: true }
+  passkey.setupPasskey.mockRejectedValue(new KeyOpensNoDataError())
+  passkey.showPasskeyRecoveryPrompt.mockResolvedValue(false)
+  passkey.showFirstTimePasskeyPrompt.mockResolvedValue(false)
+  render(view())
+  await act(async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
+  })
+  const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+  fireEvent.click(
+    within(dialog).getAllByRole('button', { name: 'Cloud Sync' })[0],
+  )
+
+  fireEvent.click(
+    await within(dialog).findByRole('button', {
+      name: /Add Passkey for seamless sync/,
+    }),
+  )
+
+  await waitFor(() =>
+    expect(toasts.toast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        title: "This key doesn't open your chats",
+        variant: 'destructive',
+      }),
+    ),
+  )
+  fireEvent.click(
+    within(dialog).getAllByRole('button', { name: 'Close settings' })[0],
+  )
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('dialog', { name: 'Settings' }),
+    ).not.toBeInTheDocument(),
+  )
 })
 
 const ATTENTION = 'Cloud sync needs attention'

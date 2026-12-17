@@ -34,6 +34,10 @@ import { HarnessError } from '../harness/sse'
 import { requirePrimaryKeyB64 } from '../keys/cek-encoding'
 import type { CloudKeyAuthorizationMode } from '../keys/cloud-key-authorization'
 import {
+  KeyOpensNoDataError,
+  opensNoStoredData,
+} from '../keys/key-opens-no-data'
+import {
   KeyChangedElsewhereError,
   requireStartFreshConfirmation,
   startFreshRefusal,
@@ -327,6 +331,8 @@ export async function storeEncryptedKeys(
         })
       } catch (err) {
         if (startingFresh) throw startFreshRefusal(err)
+        if (opensNoStoredData(err))
+          throw new KeyOpensNoDataError({ cause: err })
         if (
           err instanceof HarnessError &&
           err.code === HARNESS_KEY_CODES.KeyMismatch
@@ -420,7 +426,8 @@ export async function storeEncryptedKeys(
   } catch (error) {
     if (
       error instanceof PasskeyCredentialConflictError ||
-      error instanceof KeyChangedElsewhereError
+      error instanceof KeyChangedElsewhereError ||
+      error instanceof KeyOpensNoDataError
     ) {
       throw error
     }

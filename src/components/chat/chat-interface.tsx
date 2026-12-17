@@ -204,6 +204,7 @@ import {
   authorizeCurrentPrimaryKeyOrThrow,
   registerStartFreshKeyIfNeeded,
 } from '@/services/keys/cloud-key-authorization'
+import { KeyOpensNoDataError } from '@/services/keys/key-opens-no-data'
 import {
   readStartFreshConfirmation,
   requireStartFreshConfirmation,
@@ -1493,6 +1494,21 @@ export function ChatInterface({
       )
     }
   }
+  // A key that opens none of the account's chats cannot be backed up; the
+  // user is told so, and the backup warning then asks for the right key.
+  const setupPasskeyOrAskForKey = async () => {
+    try {
+      return await setupPasskey()
+    } catch (error) {
+      if (!(error instanceof KeyOpensNoDataError)) throw error
+      toast({
+        title: "This key doesn't open your chats",
+        description: error.message,
+        variant: 'destructive',
+      })
+      return false
+    }
+  }
   const sidebarChat = useSidebarChat({ context: thread.askContext, options })
   // An ask and its answer live only in this page, and only while the
   // sidebar shows them: the next ask replaces one it closed on.
@@ -1785,7 +1801,7 @@ export function ChatInterface({
     updateChatTitle,
     deleteChat,
     openCloudSyncSetup: handleOpenCloudSyncSetup,
-    setupPasskey,
+    setupPasskey: setupPasskeyOrAskForKey,
     dismissBackupWarning,
     enterProject: async (projectId: string, projectName?: string) => {
       // Create a new blank chat before entering project mode
@@ -3057,7 +3073,7 @@ export function ChatInterface({
           passkeyActive={passkeyActive}
           passkeySetupAvailable={passkeySetupAvailable}
           passkeyAddDeviceAvailable={passkeyAddDeviceAvailable}
-          onSetupPasskey={setupPasskey}
+          onSetupPasskey={setupPasskeyOrAskForKey}
           onAddPasskeyToThisDevice={addPasskeyToThisDevice}
           onRefreshBundleState={refreshBundleState}
           initialTab={settingsInitialTab}

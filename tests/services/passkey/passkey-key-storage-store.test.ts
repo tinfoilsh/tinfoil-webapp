@@ -9,6 +9,7 @@
 
 import { HarnessError } from '@/services/harness/sse'
 import type { ErrorAction, ErrorCode } from '@/services/harness/types'
+import { KeyOpensNoDataError } from '@/services/keys/key-opens-no-data'
 import { KeyChangedElsewhereError } from '@/services/keys/start-fresh'
 import { deriveTinfoilKeyIdHex } from '@/services/keys/tinfoil-key-id'
 import { TINFOIL_PASSKEY_PROFILE } from '@/services/passkey/kit'
@@ -151,21 +152,34 @@ describe('passkey-key-storage storeEncryptedKeys (enclave wire)', () => {
     expect(arg.initialBundle.credentialId).toBe('AQID')
   })
 
-  it.each<{ code: ErrorCode; action: ErrorAction; conflict: boolean }>([
-    { code: 'KEY_MISMATCH', action: 'unlock', conflict: true },
-    { code: 'REVISION_CONFLICT', action: 'reload', conflict: false },
+  it.each<{
+    code: ErrorCode
+    action: ErrorAction
+    keyId?: string
+    refusal:
+      typeof PasskeyCredentialConflictError | typeof KeyOpensNoDataError | null
+  }>([
+    {
+      code: 'KEY_MISMATCH',
+      action: 'unlock',
+      keyId: 'cafe'.repeat(8),
+      refusal: PasskeyCredentialConflictError,
+    },
+    { code: 'KEY_MISMATCH', action: 'unlock', refusal: KeyOpensNoDataError },
+    { code: 'REVISION_CONFLICT', action: 'reload', refusal: null },
   ])(
-    'maps only the harness key-mismatch refusal to a credential conflict: $code',
-    async ({ code, action, conflict }) => {
-      mockKeyCurrent.mockResolvedValue({ key_id: null, bundles: {} })
+    'tells another registered key from a key that opens no stored data: $code $keyId',
+    async ({ code, action, keyId, refusal }) => {
+      mockKeyCurrent.mockResolvedValue({
+        key_id: null,
+        has_data: true,
+        bundles: {},
+      })
       mockRegisterKey.mockRejectedValue(
-        new HarnessError({ message: 'refused', code, action }, 409),
+        new HarnessError({ message: 'refused', code, action, keyId }, 409),
       )
       const stored = storeEncryptedKeys(wrappedKeys('AQID'), KEY_BUNDLE)
-      if (conflict)
-        await expect(stored).rejects.toBeInstanceOf(
-          PasskeyCredentialConflictError,
-        )
+      if (refusal) await expect(stored).rejects.toBeInstanceOf(refusal)
       else await expect(stored).resolves.toBeNull()
       expect(mockRegisterKey).toHaveBeenCalledOnce()
     },

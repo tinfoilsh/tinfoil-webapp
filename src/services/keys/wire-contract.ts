@@ -25,7 +25,8 @@ export const HARNESS_KEY_CODES = {
   /**
    * Data is stored under another key. The harness reports the
    * controlplane's EXISTING_DATA_UNDER_OTHER_KEY, STALE_KEY and UNKNOWN_KEY
-   * codes this way.
+   * codes this way. A registration it refuses without a `keyId` names a key
+   * that opens none of the account's stored data.
    */
   KeyMismatch: 'KEY_MISMATCH',
 } as const

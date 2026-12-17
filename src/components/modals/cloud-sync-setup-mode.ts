@@ -1,9 +1,11 @@
 import { InvalidEncryptionKeyError } from '@/services/encryption/encryption-service'
+import { HarnessError } from '@/services/harness/sse'
 import {
   CloudKeySetupError,
   inspectRemoteEncryptedState,
 } from '@/services/keys/cloud-key-preflight'
 import { KeyChangedElsewhereError } from '@/services/keys/start-fresh'
+import { HARNESS_KEY_CODES } from '@/services/keys/wire-contract'
 
 export type CloudKeySetupMode = 'recoverExisting' | 'explicitStartFresh'
 
@@ -35,6 +37,13 @@ export function classifyCloudKeySetupError(
   }
   if (error instanceof InvalidEncryptionKeyError) return 'invalid_key'
   if (error instanceof KeyChangedElsewhereError) return 'key_changed'
+  // The registry refused the key: another key is registered, or the key
+  // opens none of the account's stored data.
+  if (
+    error instanceof HarnessError &&
+    error.code === HARNESS_KEY_CODES.KeyMismatch
+  )
+    return 'key_mismatch'
   return 'setup_failed'
 }
 
