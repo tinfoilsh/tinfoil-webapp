@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { BrowserError } from './errors'
 import { controllableTabURL } from './schema'
 
 export const selectedTabSchema = z.object({
@@ -23,14 +24,16 @@ export async function tabSession(): Promise<string> {
   })
 }
 
-export async function checkSelectedTab(tab: SelectedTab) {
+export async function getSelectedTab(tab: SelectedTab) {
   const current =
-    tab.session === (await tabSession())
+    tab.session === (await chrome.storage.session.get(TAB_SESSION))[TAB_SESSION]
       ? await chrome.tabs.get(tab.id).catch(() => undefined)
       : undefined
   if (!current || current.incognito)
-    throw new Error(
+    throw new BrowserError(
+      'TAB_UNAVAILABLE',
       'The selected tab is no longer available. Choose another tab.',
     )
   controllableTabURL(current)
+  return current
 }

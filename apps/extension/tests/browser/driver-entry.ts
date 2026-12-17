@@ -2,6 +2,7 @@ import type { BrowserAction } from '@tinfoil/chat-client/types'
 import { BrowserDriver } from '../../src/browser/driver'
 import { BrowserError } from '../../src/browser/errors'
 import type { SearchEngine } from '../../src/browser/search'
+import { tabSession } from '../../src/browser/selected-tab'
 
 export { forgetTaskGroups, noteTaskGroup } from '../../src/browser/task-groups'
 
@@ -32,7 +33,7 @@ export async function start(
       },
       tab.windowId,
       sentFromIt === 'selected'
-        ? { id: tab.id, session: crypto.randomUUID() }
+        ? { id: tab.id, session: await tabSession() }
         : sentFromIt
           ? tab.id
           : undefined,

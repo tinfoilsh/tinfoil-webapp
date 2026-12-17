@@ -1363,6 +1363,14 @@ test('a selected tab is read in the background and a closed selection never fall
       page.url(),
     )
     await page.close()
+    const pages = context.pages()
+    expect(
+      await worker.evaluate(
+        (url) => browserTest.attempt({ action: 'open', url }),
+        `${origin}/next`,
+      ),
+    ).toEqual({ ok: false, code: 'TAB_UNAVAILABLE' })
+    expect(context.pages()).toEqual(pages)
     expect(
       await worker.evaluate(() => browserTest.attempt({ action: 'read' })),
     ).toEqual({

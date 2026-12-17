@@ -25,7 +25,7 @@ import { BrowserError, FRAME_UNAVAILABLE, outcomeUnknown } from './errors'
 import { pdfOf, pdfText } from './pdf'
 import { actionSchema, controllableTabURL, webURL } from './schema'
 import { DEFAULT_SEARCH_ENGINE, openURL } from './search'
-import type { StartTab } from './selected-tab'
+import { getSelectedTab, type StartTab } from './selected-tab'
 import {
   type AXInput,
   BYTES_PER_TOKEN,
@@ -1022,24 +1022,23 @@ export class BrowserDriver {
     return [id, page]
   }
 
+  private async taskTab(tab: StartTab | undefined) {
+    if (tab === undefined) return
+    if (typeof tab === 'object') return getSelectedTab(tab)
+    try {
+      return await chrome.tabs.get(tab)
+    } catch {
+      this.check()
+    }
+  }
+
   // The tab the task takes for the one its user means: the tab it starts
   // in, while that one is open, and otherwise the tab the user is looking at
   // in the window the task's chat was written to from, whichever window they
   // used last.
   private async lookedAt() {
-    if (this.start !== undefined)
-      try {
-        return await chrome.tabs.get(
-          typeof this.start === 'number' ? this.start : this.start.id,
-        )
-      } catch {
-        this.check()
-        if (typeof this.start === 'object')
-          throw new BrowserError(
-            'TAB_UNAVAILABLE',
-            'The selected tab has closed.',
-          )
-      }
+    const start = await this.taskTab(this.start)
+    if (start) return start
     return (
       await chrome.tabs.query({ active: true, windowId: this.windowId })
     )[0]
@@ -1051,18 +1050,11 @@ export class BrowserDriver {
   // starts in stands for the one it works in until it has worked in one, so
   // that a user who has turned away from it is not brought back.
   private async lastShown() {
-    const last =
-      this.currentTabId ??
-      (typeof this.start === 'number' ? this.start : this.start?.id)
-    if (last !== undefined)
-      try {
-        const { windowId, index, active } = await chrome.tabs.get(last)
-        this.shown = { windowId, active }
-        return { ...this.shown, beside: { windowId, index: index + 1 } }
-      } catch {
-        this.check()
-      }
-    return { ...this.shown, beside: this.home }
+    const last = await this.taskTab(this.currentTabId ?? this.start)
+    if (!last) return { ...this.shown, beside: this.home }
+    const { windowId, index, active } = last
+    this.shown = { windowId, active }
+    return { ...this.shown, beside: { windowId, index: index + 1 } }
   }
 
   // Brings a tab forward in its window, and with it the panel showing beside

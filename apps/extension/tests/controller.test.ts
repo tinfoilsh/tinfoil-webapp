@@ -1497,6 +1497,22 @@ test('a queued selection overrides the active tab and cannot target a reused tab
   expect(startedIn).toEqual([4, tab])
 })
 
+test('a retry in the selected tab keeps its browser session after an action', async () => {
+  fakeBrowser.reset()
+  vi.stubGlobal('chrome', {
+    storage: withTabStorage(),
+    tabs: { get: async (id: number) => ({ id, url: 'https://example.org/' }) },
+  })
+  const { controller, until, startedIn, workIn } = setup()
+  const tab = { id: 33, session: await tabSession() }
+  failingRuns({ ...BROWSER_TIMEOUT, acts: true })
+  await controller.initialize()
+  workIn(tab.id)
+  await controller.command({ ...send, tab })
+  await until((view) => view.task?.phase === 'completed')
+  expect(startedIn).toEqual([tab, tab])
+})
+
 test('a task that takes itself up again goes on in the tab it last worked in, which its chat keeps', async () => {
   holdWaits()
   const { controller, until, store, startedIn, lookAt, workIn } = setup()

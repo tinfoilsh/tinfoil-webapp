@@ -57,7 +57,7 @@ import {
   SEARCH_DESTINATION,
   type SearchEngine,
 } from './browser/search'
-import { checkSelectedTab, type StartTab } from './browser/selected-tab'
+import { getSelectedTab, type StartTab } from './browser/selected-tab'
 import { DEFAULT_MODEL, randomSecret, RECONNECT_DELAYS_MS } from './config'
 import type { Command, View } from './messages'
 import {
@@ -827,7 +827,7 @@ export class TaskController {
         throw new Error(
           'Allow browser access in Settings to use a selected tab.',
         )
-      await checkSelectedTab(tab)
+      await getSelectedTab(tab)
     }
     if (!this.session || !this.verified) {
       this.session = await this.client.post<Session>(ROUTES.session, {})
@@ -1095,7 +1095,9 @@ export class TaskController {
                   (await this.browserAction(task, event, driver, going, cut)) ||
                   acted
               } finally {
-                this.worksIn(task, driver.tab)
+                const worked = driver.tab
+                if (typeof this.tab !== 'object' || this.tab.id !== worked)
+                  this.worksIn(task, worked)
               }
             ending = this.apply(task, frame) ?? ending
             if (task.receipt && frame.id !== undefined)
