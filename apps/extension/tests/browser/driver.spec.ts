@@ -289,7 +289,7 @@ async function startFixture(
   engine?: SearchEngine,
   panelPath?: string,
   // The task's message was sent from the fixture's tab.
-  sentFromIt?: boolean,
+  sentFromIt?: boolean | 'selected',
 ) {
   const page = await context.newPage()
   fixturePage = page
@@ -1341,6 +1341,44 @@ test('a task starts in the tab its message was sent from, and leaves a user who 
     await execute({ action: 'close', tabId: openedId })
   } finally {
     await turnedTo.close()
+  }
+})
+
+test('a selected tab is read in the background and a closed selection never falls back to the visible page', async () => {
+  const { page, tabId } = await startFixture(
+    '/?selected',
+    undefined,
+    undefined,
+    undefined,
+    'selected',
+  )
+  const visible = await context.newPage()
+  try {
+    await visible.goto(`${origin}/?unrelated`)
+    await visible.bringToFront()
+    expect((await execute({ action: 'read' })).text).toContain(`Tab ${tabId}\n`)
+    await worker.evaluate(
+      (url) =>
+        browserTest.start(url, undefined, undefined, undefined, 'selected'),
+      page.url(),
+    )
+    await page.close()
+    const pages = context.pages()
+    expect(
+      await worker.evaluate(
+        (url) => browserTest.attempt({ action: 'open', url }),
+        `${origin}/next`,
+      ),
+    ).toEqual({ ok: false, code: 'TAB_UNAVAILABLE' })
+    expect(context.pages()).toEqual(pages)
+    expect(
+      await worker.evaluate(() => browserTest.attempt({ action: 'read' })),
+    ).toEqual({
+      ok: false,
+      code: 'TAB_UNAVAILABLE',
+    })
+  } finally {
+    await visible.close()
   }
 })
 

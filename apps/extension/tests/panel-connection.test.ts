@@ -20,6 +20,7 @@ import { testSession } from '../../../tests/harness-fixture'
 import { PANEL_RECONNECT_DELAYS_MS, PANEL_SETTLED_MS } from '../src/config'
 import { toWorkerSchema, type ToPanel, type View } from '../src/messages'
 import { PanelConnection } from '../src/panel-connection'
+import { withTabStorage } from './tab-fixture'
 
 vi.mock('@clerk/chrome-extension', () => ({ useUser: () => ({ user: null }) }))
 
@@ -50,6 +51,7 @@ let connections: number
 let onConnect: () => void
 
 beforeEach(() => {
+  fakeBrowser.reset()
   sent = []
   connections = 0
   onConnect = () => {}
@@ -81,6 +83,110 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+})
+
+test('the composer picks a prompt and a tab without sending either shortcut as text', async () => {
+  const saved = {
+    id: crypto.randomUUID(),
+    name: 'Recap',
+    instructions: 'Summarize.',
+  }
+  await fakeBrowser.storage.local.set({
+    'prompts:alice': { prompts: [saved], defaultId: null },
+  })
+  const preset = {
+    id: 'builtin:tutor',
+    name: 'Tutor',
+    systemPrompt: 'Explain.',
+    icon: 'student',
+    builtIn: true,
+    description: '',
+  }
+  const { commands } = await panelShowing({
+    session: { ...testSession, presets: [preset] },
+    tasks: [],
+    verified: true,
+  })
+  const query = vi.fn(async () => [
+    {
+      id: 12,
+      title: 'Report / team@example.org',
+      url: 'https://reports.example.com/private',
+    },
+    { id: 13, title: 'Restricted', url: 'chrome://settings' },
+    { id: 14, title: 'Report', url: 'https://news.example.org/latest' },
+    { id: 15, title: 'Private', url: 'https://example.org', incognito: true },
+  ])
+  vi.stubGlobal('chrome', {
+    ...chrome,
+    storage: withTabStorage(),
+    tabs: { query },
+  })
+  const composer = screen.getByRole<HTMLTextAreaElement>('textbox', {
+    name: 'Message',
+  })
+  const type = (value: string) =>
+    fireEvent.change(composer, { target: { value } })
+  const press = (key: string) => fireEvent.keyDown(composer, { key })
+  await screen.findByRole('option', { name: saved.name })
+  type('https://example.org/a/b')
+  expect(screen.queryByRole('listbox')).toBeNull()
+  type('/')
+  await screen.findByText(/Allow browser access/)
+  expect(query).not.toHaveBeenCalled()
+  press('Escape')
+  await act(async () => fakeBrowser.storage.local.set({ browserAllowed: true }))
+  type('Explain @')
+  const prompts = within(
+    screen.getByRole('listbox', { name: 'Prompt library' }),
+  )
+  expect(
+    prompts.getAllByRole('option').map((item) => item.textContent),
+  ).toEqual([preset.name, saved.name])
+  fireEvent.click(prompts.getByRole('option', { name: saved.name }))
+  expect(composer.value).toBe('Explain ')
+  type('Explain /')
+  const tabs = within(await screen.findByRole('listbox', { name: 'Open tabs' }))
+  expect(query).toHaveBeenCalledWith({ windowId: WINDOW })
+  expect(tabs.getAllByRole('option')).toHaveLength(2)
+  type('Explain /Report / team@example')
+  press('Enter')
+  expect(composer.value).toBe('Explain ')
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Remove tab: Report / team@example.org',
+    }),
+  )
+  type('Explain /NEWS')
+  const filtered = within(
+    await screen.findByRole('listbox', { name: 'Open tabs' }),
+  )
+  expect(filtered.getByRole('option', { selected: true })).toHaveTextContent(
+    'news.example.org',
+  )
+  press('Enter')
+  expect(commands()).toEqual([])
+  expect(composer.value).toBe('Explain ')
+  expect(
+    screen.getByRole('button', { name: 'Remove tab: Report' }),
+  ).toBeVisible()
+  press('Enter')
+  expect(commands()).toEqual([
+    {
+      kind: 'send',
+      content: 'Explain',
+      model: 'auto',
+      autoIntelligence: 'high',
+      effort: 'medium',
+      promptId: saved.id,
+      tab: { id: 14, session: expect.any(String) },
+    },
+  ])
+  const command = sent.find((entry) => entry.type === 'command')!
+  await act(async () => answer({ type: 'result', id: command.id! }))
+  expect(
+    screen.queryByRole('button', { name: 'Remove tab: Report' }),
+  ).toBeNull()
 })
 
 test('the side panel sends picked, dropped and pasted files together without a typed message', async () => {

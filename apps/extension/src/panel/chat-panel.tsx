@@ -83,6 +83,7 @@ import {
 } from './draft-attachments'
 import { MoreMenu } from './more-menu'
 import { PrivacyStatus } from './privacy-status'
+import { useTabPicker } from './use-tab-picker'
 import { VerificationCenter } from './verification-center'
 
 const SUGGESTIONS = [
@@ -367,11 +368,18 @@ export function ChatPanel({
   const [autoLevel, setAutoLevel] = useSetting(chosenAutoLevel)
   const [lastOffered] = useSetting(catalog)
   const library = usePromptLibrary(owner)
+  const tabs = useTabPicker(windowId)
   const [promptChoice, setPromptChoice] = useState<string | null>()
+  const prompts = [
+    ...(view.session?.presets ?? []),
+    ...(library?.prompts ?? []),
+  ]
   const promptId =
-    promptChoice && !library?.prompts.some(({ id }) => id === promptChoice)
-      ? undefined
-      : promptChoice
+    promptChoice === undefined && !view.task ? library?.defaultId : promptChoice
+  const chosenPrompt = prompts.find(({ id }) => id === promptId)
+  const missingPrompt = promptId && !chosenPrompt
+  const promptName =
+    promptId === undefined ? view.task?.promptName : chosenPrompt?.name
   const [chatsOpen, setChatsOpen] = useState(false)
   const [verificationOpen, setVerificationOpen] = useState(false)
   // The user is asked to accept the offer of API credits until this reset,
@@ -588,7 +596,7 @@ export function ChatPanel({
   const send = async (
     message: Pick<
       Extract<Command, { kind: 'send' }>,
-      'content' | 'promptId' | 'attachments'
+      'content' | 'promptId' | 'attachments' | 'tab'
     >,
   ) => {
     setSending(true)
@@ -623,7 +631,8 @@ export function ChatPanel({
     }
     const taken = await send({
       content,
-      ...(!task && promptId !== undefined ? { promptId } : {}),
+      ...(promptChoice !== undefined ? { promptId: promptChoice } : {}),
+      ...(tabs.selected ? { tab: tabs.selected.tab } : {}),
       ...(attached.length
         ? {
             attachments: attached.flatMap(({ attachment }) => attachment ?? []),
@@ -633,6 +642,7 @@ export function ChatPanel({
     if (!taken) return
     setInput('')
     setPromptChoice(undefined)
+    tabs.clear()
     drafted.take(attached)
   }
   // The chat's questions cards take answers while the worker says so and no
@@ -690,6 +700,7 @@ export function ChatPanel({
             title="New chat"
             onClick={() => {
               setPromptChoice(undefined)
+              tabs.clear()
               void command({ kind: 'new' })
             }}
           >
@@ -713,6 +724,8 @@ export function ChatPanel({
         currentId={task?.id}
         runningId={task?.phase === 'running' ? task.id : undefined}
         onSelect={(id) => {
+          setPromptChoice(undefined)
+          tabs.clear()
           void command({ kind: 'select', id })
           setChatsOpen(false)
         }}
@@ -752,24 +765,26 @@ export function ChatPanel({
             </h1>
             <p className="mt-3 text-balance text-center text-sm leading-relaxed text-content-secondary">
               Ask about a page, or let Tinfoil get something done in your open
-              tabs.
+              tabs. Type / to choose a tab or @ to choose a prompt.
             </p>
             <div className="mt-8 flex w-full max-w-sm flex-col gap-2">
-              {!task && !!library?.prompts.length && (
+              {!task && (prompts.length > 0 || missingPrompt) && (
                 <label className="mb-2 flex items-center justify-between gap-2 text-sm text-content-secondary">
                   Saved prompt
                   <select
                     className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-surface-raised p-2"
-                    value={
-                      (promptId === undefined ? library.defaultId : promptId) ??
-                      ''
-                    }
+                    value={promptId ?? ''}
                     onChange={(event) =>
                       setPromptChoice(event.target.value || null)
                     }
                   >
                     <option value="">No prompt</option>
-                    {library.prompts.map(({ id, name }) => (
+                    {missingPrompt && (
+                      <option disabled value={promptId}>
+                        Prompt unavailable
+                      </option>
+                    )}
+                    {prompts.map(({ id, name }) => (
                       <option key={id} value={id}>
                         {name}
                       </option>
@@ -954,10 +969,20 @@ export function ChatPanel({
             onSend={(id) => void command({ kind: 'sendQueued', id })}
             onRemove={(id) => void command({ kind: 'removeQueued', id })}
           />
-          {task?.promptName && (
-            <p className="truncate px-3 text-xs text-content-muted">
-              Prompt: {task.promptName}
-            </p>
+          {task && (promptName || missingPrompt) && (
+            <button
+              type="button"
+              disabled={sending}
+              aria-label={
+                promptName
+                  ? `Remove prompt: ${promptName}`
+                  : 'Remove unavailable prompt'
+              }
+              className="max-w-full truncate px-3 text-xs text-content-muted hover:text-content-primary"
+              onClick={() => setPromptChoice(null)}
+            >
+              {promptName ? `Prompt: ${promptName}` : 'Prompt unavailable'} ×
+            </button>
           )}
           <div className="mb-2 flex items-center justify-between gap-2 px-3">
             <PrivacyStatus
@@ -984,6 +1009,8 @@ export function ChatPanel({
             input={input}
             setInput={setInput}
             onSubmit={() => void submit()}
+            promptPicker={{ items: prompts, onSelect: setPromptChoice }}
+            tabPicker={tabs.picker}
             busy={busy}
             onCancel={() => void command({ kind: 'stop' })}
             cancelOnEscape={busy}
@@ -1021,6 +1048,19 @@ export function ChatPanel({
             }
             attachments={
               <>
+                {tabs.selected && (
+                  <button
+                    type="button"
+                    className="mb-2 flex max-w-full items-center gap-2 rounded-lg bg-surface-muted px-2 py-1 text-sm text-content-secondary hover:text-content-primary"
+                    disabled={sending}
+                    onClick={tabs.clear}
+                    aria-label={`Remove tab: ${tabs.selected.name}`}
+                    title={tabs.selected.detail}
+                  >
+                    <span className="truncate">Tab: {tabs.selected.name}</span>
+                    <span aria-hidden="true">×</span>
+                  </button>
+                )}
                 <DraftAttachments
                   attachments={drafted.attachments}
                   onRemove={drafted.remove}

@@ -16,6 +16,7 @@ import type {
 import 'fake-indexeddb/auto'
 import { AttestationError, VerificationError } from 'tinfoil'
 import { afterEach, expect, test, vi } from 'vitest'
+import { fakeBrowser } from 'wxt/testing/fake-browser'
 import {
   client,
   fakeReport,
@@ -30,10 +31,12 @@ import {
   browserFailure,
   outcomeUnknown,
 } from '../src/browser/errors'
+import { tabSession } from '../src/browser/selected-tab'
 import { TaskController } from '../src/controller'
-import type { View } from '../src/messages'
+import { commandSchema, type View } from '../src/messages'
 import type { PromptLibrary } from '../src/settings'
-import { TaskStore } from '../src/storage'
+import { TaskStore, type Task } from '../src/storage'
+import { withTabStorage } from './tab-fixture'
 
 const MODEL = 'gpt-oss-120b'
 const session: Session = {
@@ -73,7 +76,7 @@ function setup(offered: Session = session) {
   // took was given to start in, and the tab the browsers say the task last
   // worked in.
   let lookedAt: number | undefined = 1
-  const startedIn: (number | undefined)[] = []
+  const startedIn: Task['tab'][] = []
   let worked: number | undefined
   const browser = {
     execute: async () => ({ text: `Saved ${++actions}` }),
@@ -1105,6 +1108,43 @@ test('new chats use the default, a selected prompt, or none; reopening a chat ke
   expect(reopened.content).toBe(send.content)
 })
 
+test('a reply can switch to a gallery prompt, keep it, or clear it', async () => {
+  const preset = {
+    id: 'builtin:tutor',
+    name: 'Tutor',
+    systemPrompt: 'Explain the steps.',
+    description: '',
+    icon: 'student',
+    builtIn: true,
+  }
+  const { controller, until, library } = setup({
+    ...session,
+    presets: [preset],
+  })
+  const saved = {
+    id: crypto.randomUUID(),
+    name: 'Summarize',
+    instructions: 'Give a one-sentence summary.',
+  }
+  library.prompts = [saved]
+  const turns = failingRuns()
+  await controller.initialize()
+  for (const promptId of [saved.id, preset.id, undefined, null]) {
+    const count = turns.length + 1
+    await controller.command(commandSchema.parse({ ...send, promptId }))
+    await until(
+      (view) => turns.length === count && view.task?.phase === 'completed',
+    )
+  }
+  const contexts = turns.map((turn) => turn.profile?.additionalContext)
+  expect(contexts[0]).toContain(saved.instructions)
+  expect(contexts[1]).toContain(preset.systemPrompt)
+  expect(contexts[1]).not.toContain(saved.instructions)
+  expect(contexts[2]).toBe(contexts[1])
+  expect(contexts[3]).not.toContain(preset.systemPrompt)
+  expect(contexts[3]).not.toContain(saved.instructions)
+})
+
 test('each turn asks for replies in the language chosen when it is sent', async () => {
   const { controller, until, setReplyLanguage } = setup()
   const sent: Turn[] = []
@@ -1426,6 +1466,51 @@ test('a message starts its task in the tab the user was looking at as they sent 
   await Promise.all([opening, sent])
   await until((view) => view.task?.phase === 'completed')
   expect(startedIn).toEqual([7])
+})
+
+test('a queued selection overrides the active tab and cannot target a reused tab number', async () => {
+  fakeBrowser.reset()
+  vi.stubGlobal('chrome', {
+    storage: withTabStorage(),
+    tabs: { get: async (id: number) => ({ id, url: 'https://example.org/' }) },
+  })
+  const { controller, startedIn, lookAt, until } = setup()
+  const runs = heldRuns()
+  const tab = { id: 33, session: await tabSession() }
+  await controller.initialize()
+  lookAt(4)
+  await controller.command(send)
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(1))
+  await controller.command({ ...send, content: 'Read the page', tab })
+  lookAt(5)
+  runs.finish(0)
+  await vi.waitFor(() => expect(runs.turns).toHaveLength(2))
+  expect(startedIn).toEqual([4, tab])
+  expect(runs.turns[1].content).toBe('Read the page')
+  expect(JSON.stringify(runs.turns[1])).not.toContain(tab.session)
+  runs.finish(1)
+  await until((view) => view.task?.phase === 'completed')
+  await fakeBrowser.storage.session.clear()
+  await expect(controller.command({ ...send, tab })).rejects.toThrow(
+    'no longer available',
+  )
+  expect(startedIn).toEqual([4, tab])
+})
+
+test('a retry in the selected tab keeps its browser session after an action', async () => {
+  fakeBrowser.reset()
+  vi.stubGlobal('chrome', {
+    storage: withTabStorage(),
+    tabs: { get: async (id: number) => ({ id, url: 'https://example.org/' }) },
+  })
+  const { controller, until, startedIn, workIn } = setup()
+  const tab = { id: 33, session: await tabSession() }
+  failingRuns({ ...BROWSER_TIMEOUT, acts: true })
+  await controller.initialize()
+  workIn(tab.id)
+  await controller.command({ ...send, tab })
+  await until((view) => view.task?.phase === 'completed')
+  expect(startedIn).toEqual([tab, tab])
 })
 
 test('a task that takes itself up again goes on in the tab it last worked in, which its chat keeps', async () => {

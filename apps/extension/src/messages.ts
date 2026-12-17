@@ -10,6 +10,7 @@ import type {
 } from '@tinfoil/chat-client/types'
 import type { VerificationDocument } from '@tinfoil/chat-client/verification-document'
 import { z } from 'zod'
+import { selectedTabSchema } from './browser/selected-tab'
 import {
   MAX_DOCUMENT_CHARS,
   MAX_FILE_NAME_CHARS,
@@ -82,7 +83,8 @@ export const commandSchema = z
     z.object({
       kind: z.literal('send'),
       content: z.string().trim().max(MAX_PROMPT_CHARS),
-      promptId: z.uuid().nullable().optional(),
+      promptId: identifier.nullable().optional(),
+      tab: selectedTabSchema.optional(),
       attachments: z
         .array(attachmentSchema)
         .max(MAX_MESSAGE_ATTACHMENTS)
