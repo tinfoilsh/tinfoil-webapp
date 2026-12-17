@@ -307,17 +307,16 @@ it("refuses a restored key that opens none of the account's chats, keeping none"
   expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBeNull()
 })
 
-it("says the key on this device doesn't open the account's chats, then asks for one", async () => {
+// A device holding a key the registry refuses: setting up a passkey for it
+// fails, and there is no passkey to recover with instead.
+function holdKeyThatOpensNoChats() {
   passkey.state = { passkeySetupAvailable: true }
   passkey.setupPasskey.mockRejectedValue(new KeyOpensNoDataError())
   passkey.showPasskeyRecoveryPrompt.mockResolvedValue(false)
   passkey.showFirstTimePasskeyPrompt.mockResolvedValue(false)
-  render(view())
+}
 
-  fireEvent.click(
-    (await screen.findAllByRole('button', { name: 'Enable Cloud Sync' }))[0],
-  )
-
+async function expectToldKeyOpensNoChats() {
   await waitFor(() =>
     expect(toasts.toast).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
@@ -326,6 +325,29 @@ it("says the key on this device doesn't open the account's chats, then asks for 
       }),
     ),
   )
+}
+
+// The harness of a cloud account this device unlocks: its session, the
+// profile `profile` answers, and empty lists.
+function answerUnlockedAccount(profile: () => unknown) {
+  client.post.mockImplementation(async (path: string) => {
+    if (path === '/v1/session') return structuredClone(testSession)
+    if (path === '/v1/profile/get') return profile()
+    if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+    if (path === '/v1/projects/list') return { projects: [], nextCursor: null }
+    throw new Error(`Unexpected harness request: ${path}`)
+  })
+}
+
+it("says the key on this device doesn't open the account's chats, then asks for one", async () => {
+  holdKeyThatOpensNoChats()
+  render(view())
+
+  fireEvent.click(
+    (await screen.findAllByRole('button', { name: 'Enable Cloud Sync' }))[0],
+  )
+
+  await expectToldKeyOpensNoChats()
   expect(passkey.setupPasskey).toHaveBeenCalledOnce()
   expect(
     await screen.findByRole('button', { name: 'Continue' }),
@@ -532,17 +554,8 @@ it('starts fresh over the key the user confirmed, and asks again once another de
 it("says the key doesn't open the account's chats when settings backs it up with a passkey", async () => {
   sessionStorage.removeItem(UI_SIDEBAR_OPEN)
   signIn({ cloud: true })
-  client.post.mockImplementation(async (path: string) => {
-    if (path === '/v1/session') return structuredClone(testSession)
-    if (path === '/v1/profile/get') return { hasSeenOnboarding: true }
-    if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
-    if (path === '/v1/projects/list') return { projects: [], nextCursor: null }
-    throw new Error(`Unexpected harness request: ${path}`)
-  })
-  passkey.state = { passkeySetupAvailable: true }
-  passkey.setupPasskey.mockRejectedValue(new KeyOpensNoDataError())
-  passkey.showPasskeyRecoveryPrompt.mockResolvedValue(false)
-  passkey.showFirstTimePasskeyPrompt.mockResolvedValue(false)
+  answerUnlockedAccount(() => ({ hasSeenOnboarding: true }))
+  holdKeyThatOpensNoChats()
   render(view())
   await act(async () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
@@ -558,14 +571,7 @@ it("says the key doesn't open the account's chats when settings backs it up with
     }),
   )
 
-  await waitFor(() =>
-    expect(toasts.toast).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        title: "This key doesn't open your chats",
-        variant: 'destructive',
-      }),
-    ),
-  )
+  await expectToldKeyOpensNoChats()
   fireEvent.click(
     within(dialog).getAllByRole('button', { name: 'Close settings' })[0],
   )
@@ -596,13 +602,7 @@ it('points the settings entries to Cloud Sync only while the key is refused', as
       )
     },
   ]
-  client.post.mockImplementation(async (path: string) => {
-    if (path === '/v1/session') return structuredClone(testSession)
-    if (path === '/v1/profile/get') return profiles.shift()!()
-    if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
-    if (path === '/v1/projects/list') return { projects: [], nextCursor: null }
-    throw new Error(`Unexpected harness request: ${path}`)
-  })
+  answerUnlockedAccount(() => profiles.shift()!())
   passkey.showPasskeyRecoveryPrompt.mockResolvedValue(false)
   passkey.showFirstTimePasskeyPrompt.mockResolvedValue(false)
   render(view())
