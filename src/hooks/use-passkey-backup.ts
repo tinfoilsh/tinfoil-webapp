@@ -1642,6 +1642,7 @@ export function usePasskeyBackup({
     if (!cekBytes) return false
 
     let keyIdHex: string
+    let registeredIds: string[]
     let authorizationMode: CloudKeyAuthorizationMode
     try {
       const currentAuthorizationMode =
@@ -1651,6 +1652,7 @@ export function usePasskeyBackup({
       const resp = await enclaveKeyCurrent()
       if (!resp.key_id) return false
       keyIdHex = resp.key_id
+      registeredIds = Object.keys(resp.bundles)
     } catch (error) {
       logError('Failed to read key state for add-bundle', error, {
         component: 'usePasskeyBackup',
@@ -1678,17 +1680,21 @@ export function usePasskeyBackup({
         await takePasskeyChoice(passkeyChoiceRef),
       )
       if (!created) return false
-      const wrappedKeys = await wrapTinfoilKeyBundle(
-        created.wrappedKey,
-        keyBundle,
-        created.prfResult,
-      )
-      if (!wrappedKeys) return false
-      await addWrappedKeyForCurrentKey({
-        wrappedKeys,
-        cek: cekBytes,
-        keyIdHex,
-      })
+      // A passkey the registry holds keeps the bundle it has: another would
+      // replace it.
+      if (!registeredIds.includes(created.credentialId)) {
+        const wrappedKeys = await wrapTinfoilKeyBundle(
+          created.wrappedKey,
+          keyBundle,
+          created.prfResult,
+        )
+        if (!wrappedKeys) return false
+        await addWrappedKeyForCurrentKey({
+          wrappedKeys,
+          cek: cekBytes,
+          keyIdHex,
+        })
+      }
 
       passkeyBackedUpFlag.set()
       if (isMountedRef.current) {

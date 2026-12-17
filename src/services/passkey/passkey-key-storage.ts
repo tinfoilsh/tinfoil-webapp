@@ -374,6 +374,14 @@ export async function storeEncryptedKeys(
       )
     }
 
+    // A credential the registry holds keeps the bundle it has: sending another
+    // would replace it, which the registry refuses besides.
+    const registered = current.bundles[credentialId]
+    if (registered) {
+      const bundleVersion = registered.bundle_version ?? 1
+      return { syncVersion: bundleVersion, bundleVersion }
+    }
+
     await enclaveAddBundle({
       keyId: current.key_id,
       keyB64: bytesToBase64(primaryBytes),

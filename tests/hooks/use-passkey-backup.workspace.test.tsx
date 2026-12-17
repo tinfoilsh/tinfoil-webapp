@@ -310,6 +310,40 @@ it.each([['cross-platform'], [null]])(
   },
 )
 
+it('sends no bundle for a passkey the registry holds already', async () => {
+  current = holding(NAMED_CREDENTIAL)
+  await open(ACME)
+
+  expect(await backUp()).toBe(true)
+
+  expect(mocks.evaluate).toHaveBeenCalledOnce()
+  expect(added).toEqual([])
+})
+
+it.each([
+  ['holds already, sending nothing', [NAMED_CREDENTIAL], 0],
+  ["lacks, adding this device's bundle", [CACHED_CREDENTIAL], 1],
+])(
+  'adds this device with a passkey the registry %s',
+  async (_name, held, sent) => {
+    current = holding(...held)
+    await open(ACME)
+    const { result } = renderBackup()
+
+    let done = false
+    await act(async () => {
+      done = await result.current.addPasskeyToThisDevice()
+    })
+
+    expect(done).toBe(true)
+    expect(added).toHaveLength(sent)
+    if (sent) {
+      expect(added[0].credential_id).toBe(NAMED_CREDENTIAL)
+      expect(await unwrapSent(added[0])).toEqual(KEY_BYTES)
+    }
+  },
+)
+
 it.each([
   [
     "adds this device's own passkey, which the registry lacks",
@@ -321,6 +355,12 @@ it.each([
     'adds nothing with output from a passkey on another device',
     'cross-platform' as const,
     [NAMED_CREDENTIAL],
+    [],
+  ],
+  [
+    "adds nothing for this device's passkey, which the registry holds already",
+    'platform' as const,
+    [CACHED_CREDENTIAL],
     [],
   ],
 ])('after a key change, %s', async (_name, attachment, held, expected) => {
