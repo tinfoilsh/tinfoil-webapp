@@ -1048,7 +1048,15 @@ export interface paths {
     }
     get?: never
     put?: never
-    /** Register a content key */
+    /**
+     * Register a content key
+     * @description Registers the account's content key. On an account with no key and
+     *     data stored before the key registry, a key that does not start fresh
+     *     must open some of that data: the harness tries it on the stored rows
+     *     and refuses it with KEY_MISMATCH, naming no key, once it has tried
+     *     them all and none opened. A check that cannot try every row in time
+     *     lets the key through.
+     */
     post: operations['keysRegister']
     delete?: never
     options?: never
@@ -1104,7 +1112,13 @@ export interface paths {
      * @description Seals every row an older key sealed under the target key, which must
      *     be the account's registered key, in the background. A call while the
      *     reseal runs, or shortly after it ends, reports on that reseal rather
-     *     than starting another.
+     *     than starting another. With retry_blocked, the reseal also tries the
+     *     rows an earlier reseal found no key for, and starts even shortly
+     *     after one ended; a client sends it when the user adds a key no
+     *     earlier reseal had. A call with retry_blocked that finds a reseal
+     *     running joins it, without the keys it sent, and answers with
+     *     started false: its client waits for that reseal to end and calls
+     *     again.
      */
     post: operations['keysMigrateAll']
     delete?: never
@@ -2941,6 +2955,10 @@ export interface components {
       blocked: number
       /** @description The reseal's time or the account's credential ran out before every row was tried; a later call continues it. */
       partial: boolean
+      /** @description This call started the reseal. False when it found the account's running or recently ended one, which used the keys of the call that started it. A client treats a missing member as false. */
+      started?: boolean
+      /** @description The reseal's id, which tells one reseal from the next. */
+      job_id?: string
     }
     /** @description Where a reseal stands. A client treats a status it does not know as running. */
     ResealStatus: ('running' | 'complete' | 'failed') | string
@@ -4661,6 +4679,8 @@ export interface operations {
         'application/json': {
           keys: components['schemas']['KeyRef'][]
           target: components['schemas']['KeyRef']
+          /** @description Also try the rows an earlier reseal found no key for, and start a new reseal unless one is running. */
+          retry_blocked?: boolean
         }
       }
     }
