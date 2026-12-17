@@ -350,8 +350,11 @@ it("says the key on this device doesn't open the account's chats, then asks for 
 
   await expectToldKeyOpensNoChats()
   expect(passkey.setupPasskey).toHaveBeenCalledOnce()
+  const continueButton = await screen.findByRole('button', { name: 'Continue' })
+  await waitFor(() => expect(continueButton).toBeEnabled())
+  fireEvent.click(continueButton)
   expect(
-    await screen.findByRole('button', { name: 'Continue' }),
+    await screen.findByRole('button', { name: 'Restore Encryption Key' }),
   ).toBeInTheDocument()
 })
 
