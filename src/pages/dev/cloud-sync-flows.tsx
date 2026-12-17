@@ -11,7 +11,10 @@ import {
   SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL,
 } from '@/constants/storage-keys'
 import type { PasskeyRecoveryFailure } from '@/hooks/use-passkey-backup'
-import type { StartFreshConfirmation } from '@/services/keys/start-fresh'
+import {
+  KeyChangedElsewhereError,
+  type StartFreshConfirmation,
+} from '@/services/keys/start-fresh'
 import { IF_MATCH_SENTINELS } from '@/services/keys/wire-contract'
 import Head from 'next/head'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -37,7 +40,7 @@ const PROTECTED_STORAGE_KEYS = [
 ] as const
 
 type RecoveryOutcome = 'success' | 'auth_failed' | 'stale_backup'
-type StartFreshOutcome = 'success' | 'failure'
+type StartFreshOutcome = 'success' | 'failure' | 'key_changed'
 type FirstTimeOutcome = 'success' | 'cancelled'
 
 interface Scenario {
@@ -313,6 +316,8 @@ export default function CloudSyncFlowsDevPage() {
   const handleSetupNewKey = useCallback(async (): Promise<string | null> => {
     appendLog(`onSetupNewKey() → simulating "${startFreshOutcome}"`)
     await simulateLatency()
+    if (startFreshOutcome === 'key_changed')
+      throw new KeyChangedElsewhereError()
     if (startFreshOutcome !== 'success') return null
     return 'simulated-new-encryption-key-for-display'
   }, [appendLog, startFreshOutcome])
@@ -400,6 +405,7 @@ export default function CloudSyncFlowsDevPage() {
                 >
                   <option value="success">success</option>
                   <option value="failure">failure</option>
+                  <option value="key_changed">key_changed</option>
                 </select>
               </label>
               <label className="flex flex-col gap-1 text-xs text-content-secondary">
