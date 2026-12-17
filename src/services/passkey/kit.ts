@@ -8,6 +8,7 @@ import {
   createPasskeyKeyManager,
   PasskeyKeyError,
   type CachedPRFResult,
+  type CreatedWrappedKey,
   type EvaluatedCredential,
   type PasskeyAttachment,
   type PasskeyCapability,
@@ -220,13 +221,32 @@ export class PrfNotSupportedError extends Error {
 }
 
 export class PasskeyNotOnThisDeviceError extends Error {
-  constructor() {
-    super(
-      'That passkey is saved on another device. It can unlock your chats, ' +
-        'but only a passkey saved on this device can back them up here.',
-    )
+  constructor(
+    message = 'That passkey is saved on another device. It can unlock your chats, ' +
+      'but only a passkey saved on this device can back them up here.',
+  ) {
+    super(message)
     this.name = 'PasskeyNotOnThisDeviceError'
   }
+}
+
+// The transports of a passkey reached through a phone (hybrid) or held by a
+// device (internal), which a security key never reports.
+const DEVICE_PASSKEY_TRANSPORTS = ['hybrid', 'internal']
+
+/**
+ * Whether a passkey that reported [transports] at its creation is a
+ * security key, whose output is the same on every device: it reported some,
+ * and none a phone or a device reports. A passkey that reported none could
+ * be either.
+ */
+export function isSecurityKey(transports: readonly string[]): boolean {
+  return (
+    transports.length > 0 &&
+    transports.every(
+      (transport) => !DEVICE_PASSKEY_TRANSPORTS.includes(transport),
+    )
+  )
 }
 
 // The authenticator the user picked holds one of the passkeys a creation
@@ -283,14 +303,26 @@ export async function createAndWrapTinfoilKey(input: {
   // refuses to create another beside.
   excludeCredentialIds: string[]
 }): Promise<{ credentialId: string; wrappedKey: WrappedKey } | null> {
+  let created: CreatedWrappedKey
   try {
-    const created = await passkeyKeyManager.createAndWrapKey(input)
-    rememberRoamingCredential(created)
-    return created
+    created = await passkeyKeyManager.createAndWrapKey(input)
   } catch (error) {
     if (classifyTinfoilPasskeyError(error) === 'cancelled') return null
     throwMappedPasskeyError(error)
   }
+  // A passkey created on a phone over its QR code can give other output
+  // there later than at its creation, where a key wrapped now would not
+  // open; only this device's own passkey, or a security key, backs up.
+  if (
+    created.authenticatorAttachment !== 'platform' &&
+    !isSecurityKey(created.transports)
+  )
+    throw new PasskeyNotOnThisDeviceError(
+      "That passkey was saved on another device, so it can't back up your " +
+        'chats here. Save it on this device or on a security key instead.',
+    )
+  rememberRoamingCredential(created)
+  return created
 }
 
 export async function evaluateTinfoilCredential(

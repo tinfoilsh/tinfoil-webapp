@@ -5,6 +5,7 @@ import {
   getPasskeyCapability,
   PasskeyAlreadyRegisteredError,
   passkeyKeyManager,
+  PasskeyNotOnThisDeviceError,
   PasskeyTimeoutError,
   PrfNotSupportedError,
   resetPasskeyCapabilityCache,
@@ -33,6 +34,19 @@ function installCredentials(create: () => Promise<unknown>): void {
     value: { create: vi.fn(create), get: vi.fn() },
     configurable: true,
   })
+}
+
+// A passkey the authenticator just created, reached as [authenticatorAttachment]
+// and reporting [transports], with the output it gives.
+function created(authenticatorAttachment: string, transports: string[]) {
+  return {
+    rawId: new Uint8Array([1, 2, 3]).buffer,
+    authenticatorAttachment,
+    response: { getTransports: () => transports },
+    getClientExtensionResults: () => ({
+      prf: { enabled: true, results: { first: PRF_OUTPUT.slice().buffer } },
+    }),
+  }
 }
 
 function installCredentialEvaluation(get: () => Promise<unknown>): void {
@@ -172,6 +186,7 @@ describe('Tinfoil passkey manager configuration', () => {
     const credential = (rawId: number, authenticatorAttachment: string) => ({
       rawId: new Uint8Array([rawId]).buffer,
       authenticatorAttachment,
+      response: { getTransports: () => ['usb'] },
       getClientExtensionResults: () => ({
         prf: { enabled: true, results: { first: PRF_OUTPUT.slice().buffer } },
       }),
@@ -205,6 +220,51 @@ describe('Tinfoil passkey manager configuration', () => {
       phone!.credentialId,
     ])
   })
+
+  it.each([
+    ['this device', 'platform', []],
+    ['a security key', 'cross-platform', ['nfc', 'usb']],
+  ])(
+    'backs up with a passkey created on %s',
+    async (_name, authenticatorAttachment, transports) => {
+      installCredentials(async () =>
+        created(authenticatorAttachment, transports),
+      )
+
+      const wrapped = await createAndWrapTinfoilKey({
+        user: { id: new Uint8Array([1]), name: 'person@example.com' },
+        key: EXPECTED_KEY,
+        excludeCredentialIds: [],
+      })
+
+      await expect(
+        passkeyKeyManager.unwrapKeyWithPRFResult({
+          wrappedKey: wrapped!.wrappedKey,
+          prfResult: { output: PRF_OUTPUT },
+        }),
+      ).resolves.toEqual(EXPECTED_KEY)
+    },
+  )
+
+  it.each([
+    ['through a phone', ['hybrid']],
+    ['on a device', ['internal']],
+    ['without saying how it is reached', []],
+  ])(
+    'backs nothing up with a passkey created elsewhere %s',
+    async (_name, transports) => {
+      installCredentials(async () => created('cross-platform', transports))
+
+      await expect(
+        createAndWrapTinfoilKey({
+          user: { id: new Uint8Array([1]), name: 'person@example.com' },
+          key: EXPECTED_KEY,
+          excludeCredentialIds: [],
+        }),
+      ).rejects.toBeInstanceOf(PasskeyNotOnThisDeviceError)
+      expect(getThisDevicePasskeyCredentialIds()).toEqual([])
+    },
+  )
 
   it('wraps a key again from the cache only after a ceremony with a passkey on this device', async () => {
     const credential = (authenticatorAttachment: string | null) => ({
