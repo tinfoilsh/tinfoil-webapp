@@ -64,17 +64,10 @@ const SCENARIOS: Scenario[] = [
     kind: 'first-time-prompt',
   },
   {
-    id: 'prf-generate-or-restore',
-    title: 'PRF supported, fresh setup',
+    id: 'fresh-setup',
+    title: 'Fresh setup',
     description:
-      'PRF-capable device, no recovery needed. Modal opens on the intro and continues to generate-or-restore. Generating a key activates it before showing it to save.',
-    kind: 'setup-modal',
-  },
-  {
-    id: 'no-prf-intro',
-    title: 'No PRF support (intro step)',
-    description:
-      'Passkey provider without PRF, no remote data. Modal opens on the classic intro step with the enable toggle, then routes through the manual key flow.',
+      'No recovery needed. Modal opens on the intro and continues to generate-or-restore. Generating a key activates it before showing it to save.',
     kind: 'setup-modal',
   },
   {
@@ -111,13 +104,6 @@ const SCENARIOS: Scenario[] = [
       'Remote encrypted data exists but there is no passkey to unlock it with (manualRecoveryNeeded=true). Opens on generate-or-restore with restore-focused copy; "Start Fresh" routes through the destructive confirmation step.',
     kind: 'setup-modal',
     manualRecoveryNeeded: true,
-  },
-  {
-    id: 'manual',
-    title: 'Manual flow (PRF-less provider)',
-    description:
-      'User sees the cloud sync intro before continuing to manual key setup.',
-    kind: 'setup-modal',
   },
   {
     id: 'deferred-probe',
