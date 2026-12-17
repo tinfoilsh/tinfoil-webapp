@@ -223,6 +223,46 @@ export function rewrapKeyWithCachedPasskey(input: {
 }
 
 /**
+ * The removal secret of [wrappedKey], which only the passkey's output that
+ * opens it derives, read from the output this device cached for that
+ * passkey, or else asked of the passkey. Null where the user cancelled;
+ * PasskeyRemovalNotProvenError where the passkey gave output that opens
+ * nothing, as a passkey on another device can.
+ */
+export async function removalSecretFor(
+  wrappedKey: WrappedKey,
+): Promise<Uint8Array | null> {
+  const cached = tinfoilPasskeyStorage.loadCachedPRFResult()
+  if (cached?.credentialId === wrappedKey.credentialId) {
+    try {
+      return await deriveRemovalSecret(
+        TINFOIL_PASSKEY_PROFILE,
+        cached.prfOutput,
+        wrappedKey,
+      )
+    } catch {
+      // Output cached before the bundle changed: the passkey is asked.
+    }
+  }
+  const evaluated = await evaluateTinfoilCredential([wrappedKey.credentialId])
+  if (!evaluated) return null
+  try {
+    return await deriveRemovalSecret(
+      TINFOIL_PASSKEY_PROFILE,
+      evaluated.prfResult.output,
+      wrappedKey,
+    )
+  } catch (error) {
+    if (
+      error instanceof PasskeyKeyError &&
+      error.category === 'operation_failed'
+    )
+      throw new PasskeyRemovalNotProvenError()
+    throw error
+  }
+}
+
+/**
  * The removal verifier of [wrappedKey], which [prfOutput] opens: what the
  * registry keeps to check the removal secret only that output derives.
  */
@@ -315,6 +355,15 @@ export class PasskeyAlreadyRegisteredError extends Error {
   constructor() {
     super('The authenticator already holds a Tinfoil passkey.')
     this.name = 'PasskeyAlreadyRegisteredError'
+  }
+}
+
+// The passkey the user used to remove a bundle gave output that doesn't open
+// it, so nothing proves the removal.
+export class PasskeyRemovalNotProvenError extends Error {
+  constructor() {
+    super("The passkey's output doesn't open the bundle it would remove.")
+    this.name = 'PasskeyRemovalNotProvenError'
   }
 }
 

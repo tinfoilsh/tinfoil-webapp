@@ -19,7 +19,12 @@
 
 import { base64ToUint8Array } from '@/utils/binary-codec'
 import { logError, logInfo } from '@/utils/error-handling'
-import type { PRFResult, WrappedKey } from '@tinfoilsh/passkey-kit'
+import {
+  removalSecretHex,
+  removalVerifierHex,
+  type PRFResult,
+  type WrappedKey,
+} from '@tinfoilsh/passkey-kit'
 import { encryptionService } from '../encryption/encryption-service'
 import {
   bytesToBase64,
@@ -49,8 +54,11 @@ import { deriveTinfoilKeyIdHex } from '../keys/tinfoil-key-id'
 import { HARNESS_KEY_CODES, IF_MATCH_SENTINELS } from '../keys/wire-contract'
 import type { PasskeyWrappedKey } from './existing-passkey'
 import {
+  classifyTinfoilPasskeyError,
   evaluateTinfoilCredential,
   passkeyKeyManager,
+  PasskeyRemovalNotProvenError,
+  removalSecretFor,
   rewrapKeyWithCachedPasskey,
   tinfoilWrappedKeyFromEnclaveBundle,
 } from './kit'
@@ -233,25 +241,66 @@ export async function loadPasskeyCredentials(
   return Object.values(resp.bundles).map(reshapeBundleToEntry)
 }
 
+/**
+ * What removing a passkey's bundle came to: removed, or gone already;
+ * cancelled by the user; refused, as the passkey the user used opens
+ * nothing; or failed otherwise.
+ */
+export type PasskeyRemoval = 'removed' | 'cancelled' | 'unproven' | 'failed'
+
+/**
+ * Removes the bundle of the passkey [credentialId] from the current key,
+ * proven with the removal secret that passkey's output derives. A bundle
+ * registered before verifiers is first claimed with its verifier, sent
+ * with the same bytes, once the passkey opened it.
+ */
 export async function deletePasskeyCredential(
   credentialId: string,
-): Promise<boolean> {
+): Promise<PasskeyRemoval> {
   try {
     const resp = await enclaveKeyCurrent()
-    if (!resp.key_id || !resp.bundles[credentialId]) return true
-    await enclaveRemoveBundle({
-      keyId: resp.key_id,
-      keyB64: requirePrimaryKeyB64(),
-      credentialId,
-      idempotencyKey: newIdempotencyKey(),
-    })
-    return true
+    const bundle = resp.key_id ? resp.bundles[credentialId] : undefined
+    if (!resp.key_id || !bundle) return 'removed'
+    const secret = await removalSecretFor(
+      tinfoilWrappedKeyFromEnclaveBundle({
+        credentialId,
+        kekIvHex: bundle.kek_iv,
+        wrappedKeyHex: bundle.encrypted_keys,
+      }),
+    )
+    if (!secret) return 'cancelled'
+    try {
+      const keyB64 = requirePrimaryKeyB64()
+      if (!bundle.has_removal_verifier) {
+        await enclaveAddBundle({
+          keyId: resp.key_id,
+          keyB64,
+          credentialId,
+          kekIvHex: bundle.kek_iv,
+          encryptedKeysHex: bundle.encrypted_keys,
+          removalVerifierHex: await removalVerifierHex(secret),
+          idempotencyKey: newIdempotencyKey(),
+        })
+      }
+      await enclaveRemoveBundle({
+        keyId: resp.key_id,
+        keyB64,
+        credentialId,
+        removalSecretHex: removalSecretHex(secret),
+        idempotencyKey: newIdempotencyKey(),
+      })
+    } finally {
+      secret.fill(0)
+    }
+    return 'removed'
   } catch (error) {
+    if (error instanceof PasskeyRemovalNotProvenError) return 'unproven'
+    if (classifyTinfoilPasskeyError(error) === 'cancelled') return 'cancelled'
     logError('Failed to delete passkey credential', error, {
       component: 'PasskeyKeyStorage',
       action: 'deletePasskeyCredential',
     })
-    return false
+    return 'failed'
   }
 }
 

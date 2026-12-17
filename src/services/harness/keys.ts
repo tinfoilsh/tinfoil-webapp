@@ -106,6 +106,11 @@ export interface RemoveBundleRequest {
   keyId: string
   keyB64: string
   credentialId: string
+  /**
+   * The bundle's removal secret, lowercase hex, whose SHA-256 the registry
+   * checks against the bundle's verifier.
+   */
+  removalSecretHex: string
   /** Client-generated idempotency key, e.g. `newIdempotencyKey()`. */
   idempotencyKey: string
 }
@@ -192,6 +197,7 @@ export async function removeBundle(
     key_id: req.keyId,
     key: req.keyB64,
     credential_id: req.credentialId,
+    removal_secret: req.removalSecretHex,
     idempotency_key: req.idempotencyKey,
   })
 }

@@ -4,11 +4,21 @@
 
 import { encryptionService } from '@/services/encryption/encryption-service'
 import {
+  passkeyKeyManager,
+  TINFOIL_PASSKEY_PROFILE,
+  tinfoilPasskeyStorage,
+} from '@/services/passkey/kit'
+import {
   deletePasskeyCredential,
   getPasskeyCredentialState,
   loadPasskeyCredentials,
 } from '@/services/passkey/passkey-key-storage'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  deriveRemovalSecret,
+  removalSecretHex,
+  removalVerifierHex,
+} from '@tinfoilsh/passkey-kit'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/utils/error-handling', () => ({
   logError: vi.fn(),
@@ -17,6 +27,7 @@ vi.mock('@/utils/error-handling', () => ({
 
 const mockKeyCurrent = vi.fn()
 const mockRemoveBundle = vi.fn()
+const mockAddBundle = vi.fn()
 const PRIMARY_KEY = `key_${'ar'.repeat(32)}`
 const PRIMARY_KEY_B64 = 'ERERERERERERERERERERERERERERERERERERERERERE='
 
@@ -28,6 +39,7 @@ vi.mock('@/services/harness/keys', async () => {
     ...real,
     keyCurrent: (...args: unknown[]) => mockKeyCurrent(...args),
     removeBundle: (...args: unknown[]) => mockRemoveBundle(...args),
+    addBundle: (...args: unknown[]) => mockAddBundle(...args),
   }
 })
 
@@ -37,6 +49,9 @@ describe('passkey-key-storage load + delete (enclave wire)', () => {
     mockRemoveBundle
       .mockReset()
       .mockRejectedValue(new Error('Unexpected bundle removal'))
+    mockAddBundle
+      .mockReset()
+      .mockRejectedValue(new Error('Unexpected bundle addition'))
     encryptionService.clearKey()
     await encryptionService.setKey(PRIMARY_KEY)
   })
@@ -104,28 +119,134 @@ describe('passkey-key-storage load + delete (enclave wire)', () => {
   })
 
   describe('deletePasskeyCredential', () => {
-    it('calls removeBundle when the credential is registered', async () => {
+    const CREDENTIAL = 'AQID'
+    const PRF_OUTPUT = new Uint8Array(32).fill(9)
+    const originalCredentials = Object.getOwnPropertyDescriptor(
+      navigator,
+      'credentials',
+    )
+
+    afterEach(() => {
+      if (originalCredentials)
+        Object.defineProperty(navigator, 'credentials', originalCredentials)
+      else Reflect.deleteProperty(navigator, 'credentials')
+    })
+
+    // The registry holding a bundle for CREDENTIAL that PRF_OUTPUT opens,
+    // with a removal verifier or not; the bundle as sent.
+    async function holdingBundle(hasRemovalVerifier: boolean) {
+      const wrapped = await passkeyKeyManager.wrapKeyWithPRFResult({
+        keyMaterial: new Uint8Array(32).fill(4),
+        credentialId: CREDENTIAL,
+        prfResult: { output: PRF_OUTPUT },
+      })
       mockKeyCurrent.mockResolvedValue({
         key_id: 'abc',
         bundles: {
-          'cred-a': {
-            credential_id: 'cred-a',
-            kek_iv: 'iv',
-            encrypted_keys: 'data',
+          [CREDENTIAL]: {
+            credential_id: CREDENTIAL,
+            kek_iv: wrapped.kekIvHex,
+            encrypted_keys: wrapped.wrappedKeyHex,
+            ...(hasRemovalVerifier ? { has_removal_verifier: true } : {}),
           },
         },
       })
       mockRemoveBundle.mockResolvedValue({ ok: true })
+      return wrapped
+    }
 
-      const ok = await deletePasskeyCredential('cred-a')
-      expect(ok).toBe(true)
-      expect(mockRemoveBundle).toHaveBeenCalledOnce()
-      const arg = mockRemoveBundle.mock.calls[0][0]
-      expect(arg.keyId).toBe('abc')
-      expect(arg.keyB64).toBe(PRIMARY_KEY_B64)
-      expect(arg.credentialId).toBe('cred-a')
-      expect(arg.idempotencyKey).toMatch(/^[0-9a-f]{32}$/)
+    // The passkey the user is asked for answers with [output], or cancels.
+    function passkeyAnswers(output: Uint8Array | 'cancelled') {
+      const get = vi.fn(async () => {
+        if (output === 'cancelled')
+          throw new DOMException('cancelled', 'NotAllowedError')
+        return {
+          rawId: new Uint8Array([1, 2, 3]).buffer,
+          authenticatorAttachment: 'cross-platform',
+          getClientExtensionResults: () => ({
+            prf: { enabled: true, results: { first: output.slice().buffer } },
+          }),
+        }
+      })
+      Object.defineProperty(navigator, 'credentials', {
+        value: { create: vi.fn(), get },
+        configurable: true,
+      })
+      return get
+    }
+
+    const secretOf = async (
+      wrapped: Parameters<typeof deriveRemovalSecret>[2],
+    ) => deriveRemovalSecret(TINFOIL_PASSKEY_PROFILE, PRF_OUTPUT, wrapped)
+
+    it("proves a removal with the secret the passkey's cached output derives", async () => {
+      const wrapped = await holdingBundle(true)
+      tinfoilPasskeyStorage.saveCachedPRFResult({
+        profile: TINFOIL_PASSKEY_PROFILE,
+        credentialId: CREDENTIAL,
+        prfOutput: PRF_OUTPUT,
+        authenticatorAttachment: 'platform',
+      })
+      const asked = passkeyAnswers('cancelled')
+
+      expect(await deletePasskeyCredential(CREDENTIAL)).toBe('removed')
+
+      expect(asked).not.toHaveBeenCalled()
+      expect(mockAddBundle).not.toHaveBeenCalled()
+      expect(mockRemoveBundle).toHaveBeenCalledExactlyOnceWith({
+        keyId: 'abc',
+        keyB64: PRIMARY_KEY_B64,
+        credentialId: CREDENTIAL,
+        removalSecretHex: removalSecretHex(await secretOf(wrapped)),
+        idempotencyKey: expect.stringMatching(/^[0-9a-f]{32}$/),
+      })
     })
+
+    it('claims a bundle registered without a verifier, with its bytes as they are, before removing it', async () => {
+      const wrapped = await holdingBundle(false)
+      passkeyAnswers(PRF_OUTPUT)
+      mockAddBundle.mockResolvedValue({ ok: true })
+
+      expect(await deletePasskeyCredential(CREDENTIAL)).toBe('removed')
+
+      const secret = await secretOf(wrapped)
+      expect(mockAddBundle).toHaveBeenCalledExactlyOnceWith({
+        keyId: 'abc',
+        keyB64: PRIMARY_KEY_B64,
+        credentialId: CREDENTIAL,
+        kekIvHex: wrapped.kekIvHex,
+        encryptedKeysHex: wrapped.wrappedKeyHex,
+        removalVerifierHex: await removalVerifierHex(secret),
+        idempotencyKey: expect.stringMatching(/^[0-9a-f]{32}$/),
+      })
+      expect(mockRemoveBundle).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ removalSecretHex: removalSecretHex(secret) }),
+      )
+      expect(mockAddBundle.mock.invocationCallOrder[0]).toBeLessThan(
+        mockRemoveBundle.mock.invocationCallOrder[0],
+      )
+    })
+
+    it.each([
+      [
+        'gives output that opens nothing',
+        new Uint8Array(32).fill(5),
+        'unproven',
+      ],
+      ['is cancelled', 'cancelled' as const, 'cancelled'],
+    ])(
+      'removes nothing when the passkey asked for %s',
+      async (_name, output, outcome) => {
+        await holdingBundle(false)
+        const asked = passkeyAnswers(output)
+
+        expect(await deletePasskeyCredential(CREDENTIAL)).toBe(outcome)
+
+        expect(asked).toHaveBeenCalledOnce()
+        expect(mockAddBundle).not.toHaveBeenCalled()
+        expect(mockRemoveBundle).not.toHaveBeenCalled()
+      },
+    )
 
     it.each(['absent', 'keyless'] as const)(
       'reports success without removing anything when the bundle is %s',
@@ -144,8 +265,7 @@ describe('passkey-key-storage load + delete (enclave wire)', () => {
                 },
               },
         )
-        const ok = await deletePasskeyCredential('cred-a')
-        expect(ok).toBe(true)
+        expect(await deletePasskeyCredential('cred-a')).toBe('removed')
         expect(mockRemoveBundle).not.toHaveBeenCalled()
       },
     )

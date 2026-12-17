@@ -9,6 +9,7 @@
  */
 import { encryptionService } from '@/services/encryption/encryption-service'
 import { HarnessClient } from '@/services/harness/client'
+import { removeBundle } from '@/services/harness/keys'
 import {
   activateAPI,
   HarnessAPI,
@@ -79,6 +80,29 @@ afterEach(() => {
 })
 
 describe('wire-contract', () => {
+  it("sends a bundle's removal secret to remove it", async () => {
+    secureFetch.mockResolvedValueOnce(response({ ok: true }))
+
+    await removeBundle({
+      keyId: 'registered-key',
+      keyB64: PRIMARY_KEY_B64,
+      credentialId: 'AQID',
+      removalSecretHex: '04'.repeat(32),
+      idempotencyKey: '05'.repeat(16),
+    })
+
+    expect(new URL(secureFetch.mock.calls[0][0]).pathname).toBe(
+      '/v1/keys/remove-bundle',
+    )
+    expect(JSON.parse(secureFetch.mock.calls[0][1]!.body as string)).toEqual({
+      key_id: 'registered-key',
+      key: PRIMARY_KEY_B64,
+      credential_id: 'AQID',
+      removal_secret: '04'.repeat(32),
+      idempotency_key: '05'.repeat(16),
+    })
+  })
+
   it.each(['new', 'rotating'] as const)(
     'registers with the any-key sentinel or the confirmed rotation ETag: %s',
     async (state) => {
