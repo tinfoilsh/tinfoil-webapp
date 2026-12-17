@@ -28,7 +28,7 @@ import { SteppedSlider } from './stepped-slider'
 import { SwitchTrack } from './toggle-switch'
 import { getUnzoomedViewportHeight } from './utils'
 
-const EFFORT_OPTIONS: {
+export const EFFORT_OPTIONS: {
   value: ReasoningEffort
   label: string
 }[] = [
@@ -80,20 +80,53 @@ export type ModelSelectorProps = {
   onAutoIntelligenceChange?: (level: AutoIntelligenceLevelId) => void
 }
 
-export function ModelSelector({
+export function getReasoningControls({
   selectedModel,
-  onSelect,
-  isDarkMode,
   models,
-  autoLevels,
-  preferredPosition = 'above',
   reasoningEffort,
   onEffortChange,
   thinkingEnabled,
   onThinkingEnabledChange,
-  autoIntelligence,
-  onAutoIntelligenceChange,
-}: ModelSelectorProps) {
+}: Omit<ModelSelectorProps, 'autoLevels'>) {
+  const model = findSelectableModel(selectedModel, models)
+  const showEffort =
+    !model?.auto &&
+    supportsReasoningEffort(model) &&
+    reasoningEffort !== undefined &&
+    onEffortChange !== undefined
+  const showThinkingToggle =
+    !model?.auto &&
+    supportsThinkingToggle(model) &&
+    thinkingEnabled !== undefined &&
+    onThinkingEnabledChange !== undefined
+  const isThinkingActive = !showThinkingToggle || thinkingEnabled === true
+  const currentEffort =
+    EFFORT_OPTIONS.find((o) => o.value === reasoningEffort) ?? EFFORT_OPTIONS[1]
+  const selectEffort = (value: ReasoningEffort) => {
+    if (!isThinkingActive) onThinkingEnabledChange?.(true)
+    onEffortChange?.(value)
+  }
+  return {
+    showEffort,
+    showThinkingToggle,
+    isThinkingActive,
+    currentEffort,
+    selectEffort,
+  }
+}
+
+export function ModelSelector(props: ModelSelectorProps) {
+  const {
+    selectedModel,
+    onSelect,
+    isDarkMode,
+    models,
+    autoLevels,
+    preferredPosition = 'above',
+    onThinkingEnabledChange,
+    autoIntelligence,
+    onAutoIntelligenceChange,
+  } = props
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({})
   const [loadedImages, setLoadedImages] = useState<Record<string, boolean>>({})
   const menuRef = useRef<HTMLDivElement>(null)
@@ -298,20 +331,13 @@ export function ModelSelector({
   // currently selected model. They only render when the parent wires the
   // reasoning props and the model exposes the matching capability. Auto hides
   // them: the router chooses the effort from the intelligence level.
-  const resolvedModel = isAutoSelected
-    ? undefined
-    : findSelectableModel(selectedModel, models)
-  const showEffort =
-    supportsReasoningEffort(resolvedModel) &&
-    reasoningEffort !== undefined &&
-    onEffortChange !== undefined
-  const showThinkingToggle =
-    supportsThinkingToggle(resolvedModel) &&
-    thinkingEnabled !== undefined &&
-    onThinkingEnabledChange !== undefined
-  const isThinkingActive = !showThinkingToggle || thinkingEnabled === true
-  const currentEffort =
-    EFFORT_OPTIONS.find((o) => o.value === reasoningEffort) ?? EFFORT_OPTIONS[1]
+  const {
+    showEffort,
+    showThinkingToggle,
+    isThinkingActive,
+    currentEffort,
+    selectEffort,
+  } = getReasoningControls(props)
 
   // A deprecated model stays visible while it is the active selection so the
   // menu agrees with the trigger label for chats that already use it.
@@ -373,13 +399,8 @@ export function ModelSelector({
     <>
       <p className="px-3 py-1 text-xs text-content-muted">{EFFORT_EXPLAINER}</p>
       {EFFORT_OPTIONS.map((option) => {
-        const isActive = isThinkingActive && reasoningEffort === option.value
-        const handleSelect = () => {
-          if (showThinkingToggle && !thinkingEnabled) {
-            onThinkingEnabledChange?.(true)
-          }
-          onEffortChange?.(option.value)
-        }
+        const isActive =
+          isThinkingActive && currentEffort.value === option.value
         return (
           <button
             key={option.value}
@@ -387,7 +408,7 @@ export function ModelSelector({
             role="menuitemradio"
             aria-checked={isActive}
             className={`relative flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm transition-colors ${isActive ? 'bg-primary/20 text-content-primary' : 'cursor-pointer text-content-secondary hover:bg-surface-card/70'}`}
-            {...menuItemHandlers(handleSelect)}
+            {...menuItemHandlers(() => selectEffort(option.value))}
           >
             <span className="font-medium">{option.label}</span>
             {option.value === DEFAULT_EFFORT && (
@@ -564,10 +585,10 @@ export function ModelSelector({
             <button
               type="button"
               role="switch"
-              aria-checked={thinkingEnabled}
+              aria-checked={isThinkingActive}
               className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2.5 text-left text-sm font-medium text-content-secondary transition-colors hover:bg-surface-card/70"
               {...menuItemHandlers(() =>
-                onThinkingEnabledChange?.(!thinkingEnabled),
+                onThinkingEnabledChange?.(!isThinkingActive),
               )}
             >
               <div className="flex min-w-0 flex-1 flex-col">
@@ -576,7 +597,7 @@ export function ModelSelector({
                   Can think for more complex tasks
                 </span>
               </div>
-              <SwitchTrack checked={thinkingEnabled} />
+              <SwitchTrack checked={isThinkingActive} />
             </button>
           </>
         )}

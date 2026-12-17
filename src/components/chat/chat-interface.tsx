@@ -1,4 +1,4 @@
-import { findSelectableModel, getSelectedModelLabel } from '@/config/models'
+import { findSelectableModel } from '@/config/models'
 import {
   DEFAULT_WEB_FETCH_MAX_CHARS,
   PLACEHOLDER_CHAT_TITLE,
@@ -93,6 +93,7 @@ import {
 import { ChatSidebar } from './chat-sidebar'
 import { CompactedNotice, CompactionStatus } from './compaction-status'
 import { SuggestedQuestions } from './components/suggested-questions'
+import { ComposerModelSelector } from './composer-model-selector'
 import { CONSTANTS } from './constants'
 import { DragProvider } from './drag-context'
 import { canRequestChatPin } from './favorite-view'
@@ -118,8 +119,6 @@ import { useSidebarChat } from './hooks/use-sidebar-chat'
 import { useStableHandlers } from './hooks/use-stable-handlers'
 import { useSuggestedQuestions } from './hooks/use-suggested-questions'
 import { MessageQueue } from './message-queue'
-import { ModelSelector } from './model-selector'
-import { ModelSelectorTriggerLabel } from './model-selector-trigger-label'
 import { PageNotice } from './page-notice'
 import { openProjectChat } from './project-navigation'
 import { QuoteSelectionPopover } from './quote-selection-popover'
@@ -2255,43 +2254,20 @@ export function ChatInterface({
   const modelSelectorButton = useMemo(
     () =>
       models.length > 0 && selectedModel ? (
-        <div className="relative">
-          <button
-            type="button"
-            data-model-selector
-            aria-haspopup="menu"
-            aria-expanded={expandedLabel === 'model'}
-            aria-label={`Current model ${getSelectedModelLabel(selectedModel, models, autoIntelligence) ?? ''}`}
-            onClick={(e) => {
-              e.preventDefault()
-              e.stopPropagation()
-              composerActions.clickLabel('model', () => {})
-            }}
-            className="flex items-center gap-1 py-1.5 text-content-secondary transition-colors hover:text-content-primary"
-          >
-            <ModelSelectorTriggerLabel
-              selectedModel={selectedModel}
-              models={models}
-              autoIntelligence={autoIntelligence}
-              isOpen={expandedLabel === 'model'}
-            />
-          </button>
-
-          {expandedLabel === 'model' && (
-            <ModelSelector
-              selectedModel={selectedModel}
-              onSelect={composerActions.selectModel}
-              isDarkMode={isDarkMode}
-              models={models}
-              reasoningEffort={reasoningEffort}
-              onEffortChange={composerActions.setReasoningEffort}
-              thinkingEnabled={thinkingEnabled}
-              onThinkingEnabledChange={composerActions.setThinkingEnabled}
-              autoIntelligence={autoIntelligence}
-              onAutoIntelligenceChange={composerActions.setAutoIntelligence}
-            />
-          )}
-        </div>
+        <ComposerModelSelector
+          isOpen={expandedLabel === 'model'}
+          onToggle={() => composerActions.clickLabel('model', () => {})}
+          selectedModel={selectedModel}
+          onSelect={composerActions.selectModel}
+          isDarkMode={isDarkMode}
+          models={models}
+          reasoningEffort={reasoningEffort}
+          onEffortChange={composerActions.setReasoningEffort}
+          thinkingEnabled={thinkingEnabled}
+          onThinkingEnabledChange={composerActions.setThinkingEnabled}
+          autoIntelligence={autoIntelligence}
+          onAutoIntelligenceChange={composerActions.setAutoIntelligence}
+        />
       ) : undefined,
     [
       models,
