@@ -368,10 +368,16 @@ export function ChatPanel({
   const [lastOffered] = useSetting(catalog)
   const library = usePromptLibrary(owner)
   const [promptChoice, setPromptChoice] = useState<string | null>()
+  const prompts = [
+    ...(view.session?.presets ?? []),
+    ...(library?.prompts ?? []),
+  ]
   const promptId =
-    promptChoice && !library?.prompts.some(({ id }) => id === promptChoice)
-      ? undefined
-      : promptChoice
+    promptChoice === undefined && !view.task ? library?.defaultId : promptChoice
+  const chosenPrompt = prompts.find(({ id }) => id === promptId)
+  const missingPrompt = promptId && !chosenPrompt
+  const promptName =
+    promptId === undefined ? view.task?.promptName : chosenPrompt?.name
   const [chatsOpen, setChatsOpen] = useState(false)
   const [verificationOpen, setVerificationOpen] = useState(false)
   // The user is asked to accept the offer of API credits until this reset,
@@ -623,7 +629,7 @@ export function ChatPanel({
     }
     const taken = await send({
       content,
-      ...(!task && promptId !== undefined ? { promptId } : {}),
+      ...(promptChoice !== undefined ? { promptId: promptChoice } : {}),
       ...(attached.length
         ? {
             attachments: attached.flatMap(({ attachment }) => attachment ?? []),
@@ -713,6 +719,7 @@ export function ChatPanel({
         currentId={task?.id}
         runningId={task?.phase === 'running' ? task.id : undefined}
         onSelect={(id) => {
+          setPromptChoice(undefined)
           void command({ kind: 'select', id })
           setChatsOpen(false)
         }}
@@ -755,21 +762,23 @@ export function ChatPanel({
               tabs.
             </p>
             <div className="mt-8 flex w-full max-w-sm flex-col gap-2">
-              {!task && !!library?.prompts.length && (
+              {!task && (prompts.length > 0 || missingPrompt) && (
                 <label className="mb-2 flex items-center justify-between gap-2 text-sm text-content-secondary">
                   Saved prompt
                   <select
                     className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-surface-raised p-2"
-                    value={
-                      (promptId === undefined ? library.defaultId : promptId) ??
-                      ''
-                    }
+                    value={promptId ?? ''}
                     onChange={(event) =>
                       setPromptChoice(event.target.value || null)
                     }
                   >
                     <option value="">No prompt</option>
-                    {library.prompts.map(({ id, name }) => (
+                    {missingPrompt && (
+                      <option disabled value={promptId}>
+                        Prompt unavailable
+                      </option>
+                    )}
+                    {prompts.map(({ id, name }) => (
                       <option key={id} value={id}>
                         {name}
                       </option>
@@ -954,10 +963,20 @@ export function ChatPanel({
             onSend={(id) => void command({ kind: 'sendQueued', id })}
             onRemove={(id) => void command({ kind: 'removeQueued', id })}
           />
-          {task?.promptName && (
-            <p className="truncate px-3 text-xs text-content-muted">
-              Prompt: {task.promptName}
-            </p>
+          {task && (promptName || missingPrompt) && (
+            <button
+              type="button"
+              disabled={sending}
+              aria-label={
+                promptName
+                  ? `Remove prompt: ${promptName}`
+                  : 'Remove unavailable prompt'
+              }
+              className="max-w-full truncate px-3 text-xs text-content-muted hover:text-content-primary"
+              onClick={() => setPromptChoice(null)}
+            >
+              {promptName ? `Prompt: ${promptName}` : 'Prompt unavailable'} ×
+            </button>
           )}
           <div className="mb-2 flex items-center justify-between gap-2 px-3">
             <PrivacyStatus
@@ -984,6 +1003,7 @@ export function ChatPanel({
             input={input}
             setInput={setInput}
             onSubmit={() => void submit()}
+            promptPicker={{ presets: prompts, onSelect: setPromptChoice }}
             busy={busy}
             onCancel={() => void command({ kind: 'stop' })}
             cancelOnEscape={busy}

@@ -860,12 +860,18 @@ export class TaskController {
         model: DEFAULT_MODEL,
         effort: 'medium',
       } satisfies Task)
-    if (!chat && input.promptId !== null) {
+    let prompt = task.prompt
+    if (input.promptId === null) {
+      prompt = undefined
+    } else if (!chat || input.promptId !== undefined) {
       const library = await this.settings.promptLibrary()
       const id = input.promptId ?? library.defaultId
       if (id) {
-        task.prompt = library.prompts.find((prompt) => prompt.id === id)
-        if (!task.prompt)
+        const preset = this.session.presets.find((entry) => entry.id === id)
+        prompt = preset
+          ? { id, name: preset.name, instructions: preset.systemPrompt }
+          : library.prompts.find((entry) => entry.id === id)
+        if (!prompt)
           throw new Error(
             'That saved prompt is no longer available. Choose another prompt.',
           )
@@ -885,6 +891,7 @@ export class TaskController {
     })
     check()
     this.worksIn(task, tab)
+    task.prompt = prompt
     task.lastPrompt = lastPrompt
     task.model = input.model
     task.searchEngine = engine

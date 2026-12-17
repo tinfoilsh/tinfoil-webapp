@@ -22,6 +22,7 @@ export type TaskPhase =
 export interface QueuedMessage {
   id: string
   content: string
+  promptId?: string | null
   attachments?: AttachmentDescriptor[]
   model: string
   effort: 'low' | 'medium' | 'high'

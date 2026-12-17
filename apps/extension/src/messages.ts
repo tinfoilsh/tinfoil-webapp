@@ -82,7 +82,7 @@ export const commandSchema = z
     z.object({
       kind: z.literal('send'),
       content: z.string().trim().max(MAX_PROMPT_CHARS),
-      promptId: z.uuid().nullable().optional(),
+      promptId: identifier.nullable().optional(),
       attachments: z
         .array(attachmentSchema)
         .max(MAX_MESSAGE_ATTACHMENTS)

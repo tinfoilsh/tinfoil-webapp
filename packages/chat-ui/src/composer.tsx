@@ -185,7 +185,7 @@ export function Composer({
     locked ? undefined : promptPicker,
     input,
     setInput,
-    hasMessages,
+    hasMessages || stacked,
   )
   const [textareaResetNonce, setTextareaResetNonce] = useState(0)
   const prevInputValueRef = useRef(input)

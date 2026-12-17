@@ -31,7 +31,7 @@ import {
   outcomeUnknown,
 } from '../src/browser/errors'
 import { TaskController } from '../src/controller'
-import type { View } from '../src/messages'
+import { commandSchema, type View } from '../src/messages'
 import type { PromptLibrary } from '../src/settings'
 import { TaskStore } from '../src/storage'
 
@@ -1103,6 +1103,43 @@ test('new chats use the default, a selected prompt, or none; reopening a chat ke
   expect(reopened.threadId).toBe(overridden.threadId)
   expect(reopened.profile?.additionalContext).toContain(forms.instructions)
   expect(reopened.content).toBe(send.content)
+})
+
+test('a reply can switch to a gallery prompt, keep it, or clear it', async () => {
+  const preset = {
+    id: 'builtin:tutor',
+    name: 'Tutor',
+    systemPrompt: 'Explain the steps.',
+    description: '',
+    icon: 'student',
+    builtIn: true,
+  }
+  const { controller, until, library } = setup({
+    ...session,
+    presets: [preset],
+  })
+  const saved = {
+    id: crypto.randomUUID(),
+    name: 'Summarize',
+    instructions: 'Give a one-sentence summary.',
+  }
+  library.prompts = [saved]
+  const turns = failingRuns()
+  await controller.initialize()
+  for (const promptId of [saved.id, preset.id, undefined, null]) {
+    const count = turns.length + 1
+    await controller.command(commandSchema.parse({ ...send, promptId }))
+    await until(
+      (view) => turns.length === count && view.task?.phase === 'completed',
+    )
+  }
+  const contexts = turns.map((turn) => turn.profile?.additionalContext)
+  expect(contexts[0]).toContain(saved.instructions)
+  expect(contexts[1]).toContain(preset.systemPrompt)
+  expect(contexts[1]).not.toContain(saved.instructions)
+  expect(contexts[2]).toBe(contexts[1])
+  expect(contexts[3]).not.toContain(preset.systemPrompt)
+  expect(contexts[3]).not.toContain(saved.instructions)
 })
 
 test('each turn asks for replies in the language chosen when it is sent', async () => {
