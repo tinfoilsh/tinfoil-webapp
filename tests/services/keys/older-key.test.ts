@@ -175,6 +175,18 @@ it('gives up, judging nothing, when it never gets a reseal of its own', async ()
   expect(encryptionService.getStoredAlternatives()).toEqual([HISTORY])
 })
 
+it('never takes a reseal that names no job for its own', async () => {
+  reseals = Array.from({ length: OLDER_KEY_RESEAL_ATTEMPTS }, () => [
+    report('running', { started: true }),
+    report('complete', { migrated: 5 }),
+  ]).flat()
+
+  await expect(settled(addOlderKey(OLDER))).rejects.toBeInstanceOf(
+    ResealUnavailableError,
+  )
+  expect(encryptionService.getStoredAlternatives()).toEqual([HISTORY])
+})
+
 it('says the key in use is the current key, resealing nothing', async () => {
   expect(await settled(addOlderKey(CURRENT))).toEqual({ kind: 'current' })
   expect(migrateAlls()).toEqual([])

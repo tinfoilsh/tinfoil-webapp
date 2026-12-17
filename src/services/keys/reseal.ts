@@ -94,6 +94,11 @@ export function otherReseal(report: ResealReport, next: ResealReport): boolean {
   return Boolean(report.job_id && next.job_id && next.job_id !== report.job_id)
 }
 
+/** Whether `next` is known to be of the reseal `report` is of: both name the same job. */
+export function sameReseal(report: ResealReport, next: ResealReport): boolean {
+  return Boolean(report.job_id) && next.job_id === report.job_id
+}
+
 /**
  * How the account's latest reseal ended: as this session last heard, or
  * else as the chat service reports when asked with the keys this device

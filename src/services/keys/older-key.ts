@@ -7,9 +7,9 @@ import {
   endedReseal,
   followReseal,
   heldResealKeys,
-  otherReseal,
   reseal,
   resealEnded,
+  sameReseal,
 } from './reseal'
 import { deriveTinfoilKeyIdHex } from './tinfoil-key-id'
 
@@ -81,7 +81,8 @@ export async function addOlderKey(
 /**
  * The ended report of a reseal this device started with `keys`, retrying
  * blocked rows. A reseal it only found running used another device's keys,
- * and one whose report is gone tells nothing, so either way it asks again.
+ * and one whose report is gone, or that names no job to tell it by, tells
+ * nothing, so either way it asks again.
  */
 async function ownReseal(
   keys: string[],
@@ -95,7 +96,7 @@ async function ownReseal(
       continue
     }
     const followed = await followReseal(report, keys, signal)
-    if (!otherReseal(report, followed)) return followed
+    if (sameReseal(report, followed)) return followed
   }
   throw new ResealUnavailableError()
 }
