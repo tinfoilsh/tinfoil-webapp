@@ -25,6 +25,7 @@ import { BrowserError, FRAME_UNAVAILABLE, outcomeUnknown } from './errors'
 import { pdfOf, pdfText } from './pdf'
 import { actionSchema, controllableTabURL, webURL } from './schema'
 import { DEFAULT_SEARCH_ENGINE, openURL } from './search'
+import type { StartTab } from './selected-tab'
 import {
   type AXInput,
   BYTES_PER_TOKEN,
@@ -490,7 +491,7 @@ export class BrowserDriver {
     // window showed as the task's message was sent, or the one the task last
     // worked in before it was cut short. A task given none starts in the tab
     // the window shows as it first acts.
-    private start: number | undefined,
+    private start: StartTab | undefined,
     // The panel that shows the task's chat, as a tab is given it.
     private readonly panelPath: string,
     private readonly actionTimeoutMs = ACTION_TIMEOUT_MS,
@@ -1028,9 +1029,16 @@ export class BrowserDriver {
   private async lookedAt() {
     if (this.start !== undefined)
       try {
-        return await chrome.tabs.get(this.start)
+        return await chrome.tabs.get(
+          typeof this.start === 'number' ? this.start : this.start.id,
+        )
       } catch {
         this.check()
+        if (typeof this.start === 'object')
+          throw new BrowserError(
+            'TAB_UNAVAILABLE',
+            'The selected tab has closed.',
+          )
       }
     return (
       await chrome.tabs.query({ active: true, windowId: this.windowId })
@@ -1043,7 +1051,9 @@ export class BrowserDriver {
   // starts in stands for the one it works in until it has worked in one, so
   // that a user who has turned away from it is not brought back.
   private async lastShown() {
-    const last = this.currentTabId ?? this.start
+    const last =
+      this.currentTabId ??
+      (typeof this.start === 'number' ? this.start : this.start?.id)
     if (last !== undefined)
       try {
         const { windowId, index, active } = await chrome.tabs.get(last)

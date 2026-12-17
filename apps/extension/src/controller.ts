@@ -57,6 +57,7 @@ import {
   SEARCH_DESTINATION,
   type SearchEngine,
 } from './browser/search'
+import { checkSelectedTab, type StartTab } from './browser/selected-tab'
 import { DEFAULT_MODEL, randomSecret, RECONNECT_DELAYS_MS } from './config'
 import type { Command, View } from './messages'
 import {
@@ -158,7 +159,7 @@ type CreateBrowser = (
   // The chat the browser works for.
   chat: string,
   // The tab the task starts in, where one is known.
-  tab: number | undefined,
+  tab: StartTab | undefined,
 ) => BrowserExecutor
 
 // The user's settings, read as a task needs them.
@@ -222,7 +223,7 @@ export class TaskController {
   // user was looking at as they sent its message, then the one it last
   // worked in. A task whose tab is not known starts in the tab its window
   // shows as it first acts.
-  private tab?: number
+  private tab?: StartTab
 
   constructor(
     private readonly client: HarnessClient,
@@ -417,7 +418,8 @@ export class TaskController {
     // A message is about the tab the user is looking at as they send it. By
     // the time its turn is made, and all the more by the time the model
     // first acts, they may have turned to another.
-    const from = command.kind === 'send' ? this.shownTab() : undefined
+    const from =
+      command.kind === 'send' && !command.tab ? this.shownTab() : undefined
     const pending = this.transitions.then(async () =>
       this.handle(command, generation, await from),
     )
@@ -427,7 +429,7 @@ export class TaskController {
 
   // Notes the tab a task works in, for it to go on there when it is taken
   // up again: by this worker, or by the one that starts if this one stops.
-  private worksIn(task: Task, tab: number | undefined) {
+  private worksIn(task: Task, tab: StartTab | undefined) {
     if (tab === undefined) return
     this.tab = tab
     task.tab = tab
@@ -819,7 +821,14 @@ export class TaskController {
     // for a reply, one of answers alone and one that takes the task up again
     // go on in the tab the task last worked in, or, where it has worked in
     // none, in the one the user is looking at now.
-    const tab = from ?? this.tab ?? (await this.shownTab())
+    const tab = input.tab ?? from ?? this.tab ?? (await this.shownTab())
+    if (typeof tab === 'object') {
+      if (!(await this.settings.browserAllowed()))
+        throw new Error(
+          'Allow browser access in Settings to use a selected tab.',
+        )
+      await checkSelectedTab(tab)
+    }
     if (!this.session || !this.verified) {
       this.session = await this.client.post<Session>(ROUTES.session, {})
       if (this.session.user.id !== this.owner || this.session.user.anonymous)

@@ -44,7 +44,7 @@ function setup(store = new TaskStore(crypto.randomUUID())) {
     owner: string
     service: FakeClient & { dispose: ReturnType<typeof vi.fn> }
     getToken: (options?: { skipCache?: boolean }) => Promise<string | null>
-    browsers: { windowId: number; tab?: number; chat: string }[]
+    browsers: { windowId: number; tab: Task['tab']; chat: string }[]
   }[] = []
   const shared: Pick<View, 'session' | 'verified'>[] = []
   const controllers: TaskController[] = []
@@ -62,7 +62,8 @@ function setup(store = new TaskStore(crypto.randomUUID())) {
         // A copy, as signing the next chat in disposes of the client the
         // fixture holds for this one.
         const service = { ...client, dispose: vi.fn() }
-        const browsers: { windowId: number; tab?: number; chat: string }[] = []
+        const browsers: { windowId: number; tab: Task['tab']; chat: string }[] =
+          []
         const controller = new TaskController(
           service as unknown as HarnessClient,
           owner,

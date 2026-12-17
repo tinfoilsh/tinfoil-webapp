@@ -22,7 +22,7 @@ import {
   isMobileDevice,
   isSubmitShortcut,
 } from './keyboard-utils'
-import { usePromptPicker, type PromptPicker } from './use-prompt-picker'
+import { useComposerPicker, type ComposerPicker } from './use-composer-picker'
 import { cn, getUnzoomedViewportHeight } from './utils'
 
 export const AI_DISCLAIMER =
@@ -117,7 +117,8 @@ export type ComposerProps = {
   // too wide to share one.
   stacked?: boolean
   enterToNewline?: boolean
-  promptPicker?: PromptPicker
+  promptPicker?: ComposerPicker
+  tabPicker?: ComposerPicker
   // Edits the draft as a list on a key press, and says whether it did.
   onListKeyDown?: (e: KeyboardEvent<HTMLTextAreaElement>) => boolean
   onPaste?: (e: ClipboardEvent<HTMLTextAreaElement>) => void
@@ -164,6 +165,7 @@ export function Composer({
   stacked = false,
   enterToNewline = false,
   promptPicker,
+  tabPicker,
   onListKeyDown,
   onPaste,
   hasAttachedContent = false,
@@ -181,8 +183,9 @@ export function Composer({
   cardUsage,
   footerUsage,
 }: ComposerProps) {
-  const prompts = usePromptPicker(
+  const picker = useComposerPicker(
     locked ? undefined : promptPicker,
+    locked ? undefined : tabPicker,
     input,
     setInput,
     hasMessages || stacked,
@@ -428,7 +431,7 @@ export function Composer({
           )}
         >
           {tabs}
-          {prompts.list}
+          {picker.list}
           {attachments}
 
           {/* In compact mode the toolbar below uses display: contents so its
@@ -450,7 +453,7 @@ export function Composer({
               <textarea
                 id="chat-input"
                 aria-label="Message"
-                {...prompts.textareaProps}
+                {...picker.textareaProps}
                 ref={attachTextareaRef}
                 key={textareaResetNonce}
                 value={input}
@@ -459,7 +462,7 @@ export function Composer({
                 onChange={(e) => {
                   // Resize is driven by the layout effect on the resulting value
                   // change; avoid an extra synchronous reflow here.
-                  prompts.update(e.currentTarget)
+                  picker.update(e.currentTarget)
                   setInput(e.target.value)
                 }}
                 onInput={(e) => {
@@ -477,7 +480,7 @@ export function Composer({
                   if (e.key === 'Enter' && isImeComposition(e)) {
                     return
                   }
-                  if (prompts.handleKeyDown(e)) return
+                  if (picker.handleKeyDown(e)) return
                   if (isSubmitShortcut(e, enterToNewline)) {
                     e.preventDefault()
                     if (hasSubmittableContent) {

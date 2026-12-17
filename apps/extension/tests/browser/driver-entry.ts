@@ -17,7 +17,7 @@ export async function start(
   panelPath = PANEL,
   // The task is given the fixture's tab to start in, as one whose message
   // was sent from it is.
-  sentFromIt = false,
+  sentFromIt: boolean | 'selected' = false,
 ) {
   await stop()
   const tab = (await chrome.tabs.query({})).find((tab) => tab.url === url)
@@ -31,7 +31,11 @@ export async function start(
         abort.abort(cause)
       },
       tab.windowId,
-      sentFromIt ? tab.id : undefined,
+      sentFromIt === 'selected'
+        ? { id: tab.id, session: crypto.randomUUID() }
+        : sentFromIt
+          ? tab.id
+          : undefined,
       panelPath,
       actionTimeoutMs,
       engine,

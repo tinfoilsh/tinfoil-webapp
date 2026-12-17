@@ -9,6 +9,7 @@ import type {
 import { openDB, unwrap, type DBSchema, type IDBPDatabase } from 'idb'
 import { outcomeUnknown } from './browser/errors'
 import type { SearchEngine } from './browser/search'
+import type { SelectedTab, StartTab } from './browser/selected-tab'
 import type { NamedPrompt } from './settings'
 
 const DATABASE_NAME = 'tinfoil-browser'
@@ -23,6 +24,7 @@ export interface QueuedMessage {
   id: string
   content: string
   promptId?: string | null
+  tab?: SelectedTab
   attachments?: AttachmentDescriptor[]
   model: string
   effort: 'low' | 'medium' | 'high'
@@ -59,7 +61,7 @@ export interface Task {
   // The tab the task last worked in, or starts in. It tells where the task
   // goes on once the worker it ran in has stopped, and nothing later: the
   // browser numbers its tabs anew each time it starts.
-  tab?: number
+  tab?: StartTab
   receipt?: {
     runId: string
     instance: string

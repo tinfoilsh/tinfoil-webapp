@@ -9,18 +9,23 @@ import {
 import { isImeComposition } from './keyboard-utils'
 import { cn } from './utils'
 
-export type PromptPicker = {
-  presets: readonly { id: string; name: string }[]
+export type ComposerPicker = {
+  items: readonly { id: string; name: string; detail?: string }[]
   onSelect: (id: string) => void
+  onOpen?: () => () => void
+  notice?: string
+  loading?: boolean
 }
 
 const PROMPT_MENTION = /(?:^|\s)@([^@\r\n]*)$/
+const TAB_MENTION = /(?:^|\s)\/([^/@\r\n]*)$/
 
-export function usePromptPicker(
-  picker: PromptPicker | undefined,
+export function useComposerPicker(
+  prompts: ComposerPicker | undefined,
+  tabs: ComposerPicker | undefined,
   input: string,
   setInput: (value: string) => void,
-  hasMessages: boolean | undefined,
+  above: boolean,
 ) {
   const listId = useId()
   const activeOption = useRef<HTMLLIElement>(null)
@@ -31,20 +36,27 @@ export function usePromptPicker(
   const [mention, setMention] = useState<{
     textarea: HTMLTextAreaElement
     value: string
+    tab: boolean
     query: string
     end: number
   } | null>(null)
   const [highlightedId, setHighlightedId] = useState<string>()
-  const query =
-    mention?.value === input ? mention.query.toLowerCase() : undefined
+  const picker =
+    mention?.value === input ? (mention.tab ? tabs : prompts) : undefined
+  const onOpen = picker?.onOpen
+  useEffect(() => onOpen?.(), [onOpen])
+
+  const query = mention?.query.toLowerCase()
   const matches =
     query !== undefined
-      ? picker?.presets.filter((preset) =>
-          preset.name.toLowerCase().includes(query),
+      ? picker?.items.filter(
+          ({ name, detail }) =>
+            name.toLowerCase().includes(query) ||
+            detail?.toLowerCase().includes(query),
         )
       : undefined
   const active =
-    matches?.find((preset) => preset.id === highlightedId) ?? matches?.[0]
+    matches?.find((item) => item.id === highlightedId) ?? matches?.[0]
   const activeId = active?.id
   const optionId = (id: string) => `${listId}-${id}`
 
@@ -60,13 +72,16 @@ export function usePromptPicker(
   }, [input])
 
   function update(textarea: HTMLTextAreaElement) {
-    if (!picker) return
+    if (!prompts && !tabs) return
     const { value, selectionStart, selectionEnd } = textarea
-    const match =
-      selectionStart === selectionEnd &&
-      value.slice(0, selectionEnd).match(PROMPT_MENTION)
+    const prefix =
+      selectionStart === selectionEnd ? value.slice(0, selectionEnd) : ''
+    const tab = tabs && prefix.match(TAB_MENTION)
+    const match = tab || (prompts && prefix.match(PROMPT_MENTION))
     setMention(
-      match ? { textarea, value, query: match[1], end: selectionEnd } : null,
+      match
+        ? { textarea, value, tab: !!tab, query: match[1], end: selectionEnd }
+        : null,
     )
     setHighlightedId(undefined)
   }
@@ -83,8 +98,7 @@ export function usePromptPicker(
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (
-      !active ||
-      !matches ||
+      (!active && !picker?.notice) ||
       event.shiftKey ||
       event.metaKey ||
       event.ctrlKey ||
@@ -97,10 +111,12 @@ export function usePromptPicker(
         setMention(null)
         break
       case 'Enter':
-        choose(active.id)
+        if (active) choose(active.id)
+        else if (!picker?.loading) return false
         break
       case 'ArrowDown':
       case 'ArrowUp': {
+        if (!active || !matches) return false
         const delta = event.key === 'ArrowDown' ? 1 : -1
         const next =
           (matches.indexOf(active) + delta + matches.length) % matches.length
@@ -115,11 +131,15 @@ export function usePromptPicker(
     return true
   }
 
+  const menuClass = cn(
+    'absolute inset-x-0 bottom-full z-20 mb-2 max-h-[min(30dvh,14rem)] overflow-y-auto overscroll-contain rounded-xl border border-border-subtle bg-surface-raised p-1 shadow-lg',
+    !above && 'md:bottom-auto md:top-full md:mb-0 md:mt-2',
+  )
   return {
     update,
     handleKeyDown,
     textareaProps: {
-      'aria-autocomplete': picker ? ('list' as const) : undefined,
+      'aria-autocomplete': prompts || tabs ? ('list' as const) : undefined,
       'aria-controls': active ? listId : undefined,
       'aria-activedescendant': active ? optionId(active.id) : undefined,
       onBlur: () => setMention(null),
@@ -132,36 +152,45 @@ export function usePromptPicker(
           setMention(null)
       },
     },
-    list: active && (
-      <ul
-        role="listbox"
-        aria-label="Prompt library"
-        id={listId}
-        className={cn(
-          'absolute inset-x-0 bottom-full z-20 mb-2 max-h-[min(30dvh,14rem)] overflow-y-auto overscroll-contain rounded-xl border border-border-subtle bg-surface-raised p-1 shadow-lg',
-          !hasMessages && 'md:bottom-auto md:top-full md:mb-0 md:mt-2',
-        )}
+    list: picker?.notice ? (
+      <div
+        role="status"
+        className={cn(menuClass, 'px-3 py-2 text-sm text-content-muted')}
       >
-        {matches?.map((preset) => (
-          <li
-            key={preset.id}
-            id={optionId(preset.id)}
-            ref={active.id === preset.id ? activeOption : undefined}
-            role="option"
-            aria-selected={active.id === preset.id}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => choose(preset.id)}
-            className={cn(
-              'cursor-pointer truncate rounded-lg px-3 py-2 text-sm',
-              active.id === preset.id
-                ? 'bg-primary text-primary-foreground'
-                : 'text-content-primary hover:bg-surface-muted',
-            )}
-          >
-            {preset.name}
-          </li>
-        ))}
-      </ul>
+        {picker.notice}
+      </div>
+    ) : (
+      active && (
+        <ul
+          role="listbox"
+          aria-label={mention?.tab ? 'Open tabs' : 'Prompt library'}
+          id={listId}
+          className={menuClass}
+        >
+          {matches?.map(({ id, name, detail }) => (
+            <li
+              key={id}
+              id={optionId(id)}
+              ref={active.id === id ? activeOption : undefined}
+              role="option"
+              aria-selected={active.id === id}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => choose(id)}
+              className={cn(
+                'cursor-pointer truncate rounded-lg px-3 py-2 text-sm',
+                active.id === id
+                  ? 'bg-primary text-primary-foreground'
+                  : 'text-content-primary hover:bg-surface-muted',
+              )}
+            >
+              {name}
+              {detail && (
+                <span className="block truncate text-xs">{detail}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )
     ),
   }
 }

@@ -406,7 +406,7 @@ export const ChatInput = memo(function ChatInput({
       promptPicker={
         onSelectPromptPreset &&
         promptPresets && {
-          presets: promptPresets,
+          items: promptPresets,
           onSelect: onSelectPromptPreset,
         }
       }

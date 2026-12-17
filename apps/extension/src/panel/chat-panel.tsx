@@ -83,6 +83,7 @@ import {
 } from './draft-attachments'
 import { MoreMenu } from './more-menu'
 import { PrivacyStatus } from './privacy-status'
+import { useTabPicker } from './use-tab-picker'
 import { VerificationCenter } from './verification-center'
 
 const SUGGESTIONS = [
@@ -367,6 +368,7 @@ export function ChatPanel({
   const [autoLevel, setAutoLevel] = useSetting(chosenAutoLevel)
   const [lastOffered] = useSetting(catalog)
   const library = usePromptLibrary(owner)
+  const tabs = useTabPicker(windowId)
   const [promptChoice, setPromptChoice] = useState<string | null>()
   const prompts = [
     ...(view.session?.presets ?? []),
@@ -594,7 +596,7 @@ export function ChatPanel({
   const send = async (
     message: Pick<
       Extract<Command, { kind: 'send' }>,
-      'content' | 'promptId' | 'attachments'
+      'content' | 'promptId' | 'attachments' | 'tab'
     >,
   ) => {
     setSending(true)
@@ -630,6 +632,7 @@ export function ChatPanel({
     const taken = await send({
       content,
       ...(promptChoice !== undefined ? { promptId: promptChoice } : {}),
+      ...(tabs.selected ? { tab: tabs.selected.tab } : {}),
       ...(attached.length
         ? {
             attachments: attached.flatMap(({ attachment }) => attachment ?? []),
@@ -639,6 +642,7 @@ export function ChatPanel({
     if (!taken) return
     setInput('')
     setPromptChoice(undefined)
+    tabs.clear()
     drafted.take(attached)
   }
   // The chat's questions cards take answers while the worker says so and no
@@ -696,6 +700,7 @@ export function ChatPanel({
             title="New chat"
             onClick={() => {
               setPromptChoice(undefined)
+              tabs.clear()
               void command({ kind: 'new' })
             }}
           >
@@ -720,6 +725,7 @@ export function ChatPanel({
         runningId={task?.phase === 'running' ? task.id : undefined}
         onSelect={(id) => {
           setPromptChoice(undefined)
+          tabs.clear()
           void command({ kind: 'select', id })
           setChatsOpen(false)
         }}
@@ -759,7 +765,7 @@ export function ChatPanel({
             </h1>
             <p className="mt-3 text-balance text-center text-sm leading-relaxed text-content-secondary">
               Ask about a page, or let Tinfoil get something done in your open
-              tabs.
+              tabs. Type / to choose a tab or @ to choose a prompt.
             </p>
             <div className="mt-8 flex w-full max-w-sm flex-col gap-2">
               {!task && (prompts.length > 0 || missingPrompt) && (
@@ -1003,7 +1009,8 @@ export function ChatPanel({
             input={input}
             setInput={setInput}
             onSubmit={() => void submit()}
-            promptPicker={{ presets: prompts, onSelect: setPromptChoice }}
+            promptPicker={{ items: prompts, onSelect: setPromptChoice }}
+            tabPicker={tabs.picker}
             busy={busy}
             onCancel={() => void command({ kind: 'stop' })}
             cancelOnEscape={busy}
@@ -1041,6 +1048,19 @@ export function ChatPanel({
             }
             attachments={
               <>
+                {tabs.selected && (
+                  <button
+                    type="button"
+                    className="mb-2 flex max-w-full items-center gap-2 rounded-lg bg-surface-muted px-2 py-1 text-sm text-content-secondary hover:text-content-primary"
+                    disabled={sending}
+                    onClick={tabs.clear}
+                    aria-label={`Remove tab: ${tabs.selected.name}`}
+                    title={tabs.selected.detail}
+                  >
+                    <span className="truncate">Tab: {tabs.selected.name}</span>
+                    <span aria-hidden="true">×</span>
+                  </button>
+                )}
                 <DraftAttachments
                   attachments={drafted.attachments}
                   onRemove={drafted.remove}
