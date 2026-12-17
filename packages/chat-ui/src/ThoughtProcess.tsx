@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ComponentType,
+  type ReactNode,
 } from 'react'
 import { formatElapsed } from './format-duration'
 import { StepMarkdown } from './StepMarkdown'
@@ -24,6 +25,7 @@ export interface ThoughtProcessProps {
   summary?: string
   // A step of a group shows its thoughts in the group's box.
   inGroup?: boolean
+  copyAction?: ReactNode
   // What renders the thoughts' Markdown.
   Markdown?: ComponentType<{ content: string; isStreaming?: boolean }>
 }
@@ -62,6 +64,7 @@ export const ThoughtProcess = memo(function ThoughtProcess({
   startedAt,
   summary,
   inGroup = false,
+  copyAction,
   Markdown = StepMarkdown,
 }: ThoughtProcessProps) {
   const [isExpanded, setIsExpanded] = useState(false)
@@ -216,28 +219,31 @@ export const ThoughtProcess = memo(function ThoughtProcess({
 
   return (
     <div>
-      <StepHeader
-        label={
-          isThinking ? (
-            <ThinkingLabel summary={thoughtSummary} isDarkMode={isDarkMode} />
-          ) : (
-            <>
-              <span className="font-medium">Thought</span>
-              {thoughtSeconds > 0 && (
-                <span className="font-normal">
-                  {' '}
-                  for {formatElapsed(thoughtSeconds)}
-                </span>
-              )}
-            </>
-          )
-        }
-        isRunning={isThinking}
-        startedAt={startedAt}
-        isExpanded={isExpanded}
-        onToggle={handleToggle}
-        detailsId={contentId}
-      />
+      <div className="flex items-center justify-between gap-2">
+        <StepHeader
+          label={
+            isThinking ? (
+              <ThinkingLabel summary={thoughtSummary} isDarkMode={isDarkMode} />
+            ) : (
+              <>
+                <span className="font-medium">Thought</span>
+                {thoughtSeconds > 0 && (
+                  <span className="font-normal">
+                    {' '}
+                    for {formatElapsed(thoughtSeconds)}
+                  </span>
+                )}
+              </>
+            )
+          }
+          isRunning={isThinking}
+          startedAt={startedAt}
+          isExpanded={isExpanded}
+          onToggle={handleToggle}
+          detailsId={contentId}
+        />
+        {isExpanded && thoughts.trim() && copyAction}
+      </div>
 
       <div
         ref={scrollContainerRef}
