@@ -206,6 +206,7 @@ import {
   registerStartFreshKeyIfNeeded,
 } from '@/services/keys/cloud-key-authorization'
 import {
+  describePasskeySetupFailure,
   isPrfSupported,
   PasskeyNotOnThisDeviceError,
   PrfNotSupportedError,
@@ -1468,7 +1469,11 @@ export function ChatInterface({
       await setupPasskey()
     } catch (error) {
       if (error instanceof PrfNotSupportedError) return
-      if (error instanceof PasskeyNotOnThisDeviceError) return
+      if (error instanceof PasskeyNotOnThisDeviceError) {
+        const described = describePasskeySetupFailure(error)
+        if (described) toast({ ...described, variant: 'destructive' })
+        return
+      }
       logError(
         'Failed to back up new key with passkey after start fresh',
         error,

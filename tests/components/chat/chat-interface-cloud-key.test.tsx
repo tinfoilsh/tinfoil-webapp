@@ -9,7 +9,11 @@ import { encryptionService } from '@/services/encryption/encryption-service'
 import { base64ToBytes } from '@/services/harness/keys'
 import { HarnessError } from '@/services/harness/sse'
 import { deriveTinfoilKeyIdHex } from '@/services/keys/tinfoil-key-id'
-import { PasskeyTimeoutError, PrfNotSupportedError } from '@/services/passkey'
+import {
+  PasskeyNotOnThisDeviceError,
+  PasskeyTimeoutError,
+  PrfNotSupportedError,
+} from '@/services/passkey'
 import {
   act,
   fireEvent,
@@ -34,6 +38,12 @@ const passkey = vi.hoisted(() => ({
   updatePasskeyBackup: vi.fn(),
   setupPasskey: vi.fn(),
   isPrfSupported: vi.fn(),
+}))
+const toasts = vi.hoisted(() => ({ toast: vi.fn() }))
+
+vi.mock('@/hooks/use-toast', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/hooks/use-toast')>()),
+  toast: toasts.toast,
 }))
 
 vi.mock('@clerk/react', async () => ({
@@ -371,6 +381,26 @@ it.each([
     )
   },
 )
+
+it('says why a fresh key stays unbacked when the passkey chosen is on another device', async () => {
+  passkey.state = { manualRecoveryNeeded: true }
+  passkey.setupPasskey.mockRejectedValue(new PasskeyNotOnThisDeviceError())
+  lockedCloudAccount({ key_id: null, bundles: {} })
+  render(view())
+  await startFresh()
+
+  await waitFor(() =>
+    expect(toasts.toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Use a Passkey on This Device',
+        variant: 'destructive',
+      }),
+    ),
+  )
+  expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBe(
+    encryptionService.getKey(),
+  )
+})
 
 const ATTENTION = 'Cloud sync needs attention'
 
