@@ -4,12 +4,14 @@ import {
   type CloudKeySetupMode,
   type CloudKeySetupResult,
 } from '@/components/modals/cloud-sync-setup-mode'
+import { KeyQrScanner } from '@/components/modals/key-qr-scanner'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Modal, ModalTitle } from '@/components/ui/modal'
 import { PaperGrainTexture } from '@/components/ui/paper-grain-texture'
 import { cn } from '@/components/ui/utils'
 import { SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL } from '@/constants/storage-keys'
+import { useHasCamera } from '@/hooks/use-has-camera'
 import { useToast } from '@/hooks/use-toast'
 import { encryptionService } from '@/services/encryption/encryption-service'
 import { PasskeyTimeoutError, PrfNotSupportedError } from '@/services/passkey'
@@ -21,6 +23,7 @@ import {
   TfDownload,
   TfFingerprint,
   TfKey,
+  TfQrCodeScan,
   TfRefresh,
   TfTinSad,
 } from '@tinfoilsh/tinfoil-icons'
@@ -141,6 +144,8 @@ export function CloudSyncSetupModal({
   const [recoveryFailed, setRecoveryFailed] = useState(false)
   const [isCopied, setIsCopied] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
+  const [isScanningKey, setIsScanningKey] = useState(false)
+  const hasCamera = useHasCamera()
   const [isStartingFresh, setIsStartingFresh] = useState(false)
   const [keyAlreadyActivated, setKeyAlreadyActivated] = useState(false)
   const [setupErrorTitle, setSetupErrorTitle] = useState('Setup Failed')
@@ -291,6 +296,7 @@ export function CloudSyncSetupModal({
   const handleRestoreKey = async () => {
     if (!inputKey.trim()) return
 
+    setIsScanningKey(false)
     setIsProcessing(true)
     try {
       const result = await onSetupComplete(inputKey, 'recoverExisting')
@@ -729,7 +735,9 @@ ${generatedKey.replace('key_', '')}
         </ModalTitle>
 
         <p className="text-balance text-center text-sm text-content-secondary">
-          Enter or upload your personal encryption key.
+          {hasCamera
+            ? 'Enter, upload or scan your personal encryption key.'
+            : 'Enter or upload your personal encryption key.'}
         </p>
       </div>
 
@@ -746,32 +754,54 @@ ${generatedKey.replace('key_', '')}
         className="flex flex-1 flex-col items-center justify-center gap-2"
         id="encryption-key-form"
       >
-        <div className="flex w-full max-w-xs gap-2">
-          <input
-            type="text"
-            value={inputKey}
-            onChange={(e) => setInputKey(e.target.value)}
-            placeholder="Enter encryption key"
-            autoComplete="off"
-            className="flex-1 rounded-lg border border-blue-500 bg-surface-input px-3 py-2 text-sm text-content-primary placeholder:text-content-muted focus:outline-none focus:ring-2 focus:ring-blue-500"
+        {isScanningKey ? (
+          <KeyQrScanner
+            onScan={(text) => {
+              setInputKey(text.trim())
+              setIsScanningKey(false)
+            }}
+            onClose={() => setIsScanningKey(false)}
           />
-          <input
-            ref={fileInputRef}
-            type="file"
-            onChange={handleFileSelect}
-            className="hidden"
-          />
-          <Button
-            variant="landingOutline"
-            size="icon"
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="shrink-0"
-            title="Upload PEM file"
-          >
-            <ArrowUpTrayIcon className="h-5 w-5" />
-          </Button>
-        </div>
+        ) : (
+          <div className="flex w-full max-w-xs gap-2">
+            <input
+              type="text"
+              value={inputKey}
+              onChange={(e) => setInputKey(e.target.value)}
+              placeholder="Enter encryption key"
+              autoComplete="off"
+              className="flex-1 rounded-lg border border-blue-500 bg-surface-input px-3 py-2 text-sm text-content-primary placeholder:text-content-muted focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <input
+              ref={fileInputRef}
+              type="file"
+              onChange={handleFileSelect}
+              className="hidden"
+            />
+            <Button
+              variant="landingOutline"
+              size="icon"
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="shrink-0"
+              title="Upload PEM file"
+            >
+              <ArrowUpTrayIcon className="h-5 w-5" />
+            </Button>
+            {hasCamera && (
+              <Button
+                variant="landingOutline"
+                size="icon"
+                type="button"
+                onClick={() => setIsScanningKey(true)}
+                className="shrink-0"
+                title="Scan QR code"
+              >
+                <TfQrCodeScan className="h-5 w-5" aria-hidden="true" />
+              </Button>
+            )}
+          </div>
+        )}
         {isDragging && (
           <p className="text-center text-sm text-blue-500">
             Drop your PEM file here
@@ -786,13 +816,14 @@ ${generatedKey.replace('key_', '')}
           chevron
           back
           type="button"
-          onClick={() =>
+          onClick={() => {
+            setIsScanningKey(false)
             setCurrentStep(
               passkeyRecoveryNeeded
                 ? 'passkey-recovery'
                 : 'generate-or-restore',
             )
-          }
+          }}
           className="w-full min-w-[6rem]"
         >
           Back
