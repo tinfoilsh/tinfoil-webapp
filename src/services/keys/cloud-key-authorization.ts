@@ -1,12 +1,10 @@
-import { encryptionService } from '../encryption/encryption-service'
 import { newIdempotencyKey, registerKey } from '../harness/keys'
-import { ROUTES } from '../harness/protocol'
-import { harnessAPI } from '../harness/runtime'
 import { requirePrimaryKeyB64 } from './cek-encoding'
 import {
   CloudKeySetupError,
   validateCurrentPrimaryKey,
 } from './cloud-key-preflight'
+import { heldResealKeys, reseal } from './reseal'
 export type CloudKeyAuthorizationMode = 'validated' | 'explicit_start_fresh'
 export async function getCurrentCloudKeyAuthorizationMode(): Promise<CloudKeyAuthorizationMode | null> {
   return (await validateCurrentPrimaryKey()).canWrite ? 'validated' : null
@@ -33,28 +31,7 @@ export async function authorizeCurrentPrimaryKeyOrThrow(): Promise<void> {
     })
   if (!current.has_data) return
   // Only key candidates cross the connection. The service owns the migration job.
-  const keys = [
-    ...new Set([
-      requirePrimaryKeyB64(),
-      ...[
-        encryptionService.getKey(),
-        ...encryptionService.getStoredAlternatives(),
-      ].flatMap((value) => {
-        const bytes = value && encryptionService.getAlternativeKeyBytes(value)
-        if (!bytes) return []
-        try {
-          return [btoa(String.fromCharCode(...bytes))]
-        } finally {
-          bytes.fill(0)
-        }
-      }),
-    ]),
-  ].map((key) => ({ key }))
-  await harnessAPI().post(
-    ROUTES.keysMigrateAll,
-    { keys, target: { key: requirePrimaryKeyB64() } },
-    { keyless: true },
-  )
+  await reseal(heldResealKeys())
 }
 export async function registerStartFreshKeyIfNeeded() {
   const validation = await validateCurrentPrimaryKey()

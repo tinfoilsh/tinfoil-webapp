@@ -15,6 +15,12 @@ export type RecordValue = { [key: string]: Json }
 export type ErrorCode = Schemas['ErrorCode']
 export type ErrorAction = Schemas['ErrorAction']
 
+// Where a reseal under the registered key stands, and what starts or asks
+// about one.
+export type ResealReport = Schemas['ResealReport']
+export type ResealRequest =
+  operations['keysMigrateAll']['requestBody']['content']['application/json']
+
 // The codes of errors this client meets on its own, which the harness never
 // sends.
 export type ClientErrorCode =
