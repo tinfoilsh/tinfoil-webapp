@@ -2,6 +2,7 @@ import {
   LOCAL_PASSKEY_CREDENTIAL_ID,
   ROAMING_PASSKEY_CREDENTIAL_IDS,
   SECRET_PASSKEY_PRF_OUTPUT,
+  SECURITY_KEY_PASSKEY_CREDENTIAL_IDS,
 } from '@/constants/storage-keys'
 import { base64ToUint8Array, uint8ArrayToBase64 } from '@/utils/binary-codec'
 import {
@@ -98,6 +99,7 @@ export const tinfoilPasskeyStorage: PasskeyKeyStorage = {
       localStorage.removeItem(SECRET_PASSKEY_PRF_OUTPUT)
       localStorage.removeItem(LOCAL_PASSKEY_CREDENTIAL_ID)
       localStorage.removeItem(ROAMING_PASSKEY_CREDENTIAL_IDS)
+      localStorage.removeItem(SECURITY_KEY_PASSKEY_CREDENTIAL_IDS)
     } catch {
       // best-effort
     }
@@ -137,10 +139,10 @@ export function setLocalCredentialId(credentialId: string): void {
   tinfoilPasskeyStorage.saveLocalCredentialId(credentialId)
 }
 
-export function getRoamingCredentialIds(): string[] {
+function readCredentialIds(storageKey: string): string[] {
   try {
     if (typeof localStorage === 'undefined') return []
-    const raw = localStorage.getItem(ROAMING_PASSKEY_CREDENTIAL_IDS)
+    const raw = localStorage.getItem(storageKey)
     if (!raw) return []
     const stored: unknown = JSON.parse(raw)
     return Array.isArray(stored)
@@ -151,34 +153,70 @@ export function getRoamingCredentialIds(): string[] {
   }
 }
 
-function rememberRoamingCredential(result: {
-  credentialId: string
-  authenticatorAttachment: PasskeyAttachment | null
-}): void {
-  if (result.authenticatorAttachment === 'platform') return
-  const credentialIds = getRoamingCredentialIds()
-  if (credentialIds.includes(result.credentialId)) return
+function addCredentialId(storageKey: string, credentialId: string): void {
+  const credentialIds = readCredentialIds(storageKey)
+  if (credentialIds.includes(credentialId)) return
   try {
     localStorage.setItem(
-      ROAMING_PASSKEY_CREDENTIAL_IDS,
-      JSON.stringify([...credentialIds, result.credentialId]),
+      storageKey,
+      JSON.stringify([...credentialIds, credentialId]),
     )
   } catch {
     // best-effort
   }
 }
 
+export function getRoamingCredentialIds(): string[] {
+  return readCredentialIds(ROAMING_PASSKEY_CREDENTIAL_IDS)
+}
+
+function rememberRoamingCredential(result: {
+  credentialId: string
+  authenticatorAttachment: PasskeyAttachment | null
+}): void {
+  if (result.authenticatorAttachment === 'platform') return
+  addCredentialId(ROAMING_PASSKEY_CREDENTIAL_IDS, result.credentialId)
+}
+
+/** The passkeys this browser created that reported being security keys. */
+export function getSecurityKeyCredentialIds(): string[] {
+  return readCredentialIds(SECURITY_KEY_PASSKEY_CREDENTIAL_IDS)
+}
+
 /**
- * Wraps [key] with the cached output of a passkey on this device, or returns
- * null where the cached output came from a passkey reached on another
- * device, or from a ceremony that recorded no attachment. A passkey reached
- * from another device can give other output than on its own device, where a
- * key wrapped with it would then not open.
+ * Whether the passkey [credentialId] is known to be a security key: this
+ * browser created it as one, or a key registry recorded it as one, as
+ * [securityKeys] names.
  */
-export async function rewrapKeyWithThisDevicesPasskey(input: {
+export function isKnownSecurityKey(
+  credentialId: string,
+  securityKeys: readonly string[],
+): boolean {
+  return (
+    securityKeys.includes(credentialId) ||
+    getSecurityKeyCredentialIds().includes(credentialId)
+  )
+}
+
+/**
+ * Wraps [key] with the cached output of a passkey on this device, or of a
+ * passkey known to be a security key, as this browser created it or
+ * [securityKeys] names it. It returns null where the cached output came from
+ * another passkey reached on another device, or from a ceremony that
+ * recorded no attachment. A passkey reached from another device can give
+ * other output than on its own device, where a key wrapped with it would
+ * then not open; a security key gives the same output everywhere.
+ */
+export async function rewrapKeyWithCachedPasskey(input: {
   key: Uint8Array
+  securityKeys: readonly string[]
 }): Promise<WrappedKey | null> {
-  const rewrapped = await passkeyKeyManager.rewrapKeyFromCache(input)
+  const rewrapped = await passkeyKeyManager.rewrapKeyFromCache({
+    key: input.key,
+    allowCrossPlatformCredentialIds: [
+      ...new Set([...getSecurityKeyCredentialIds(), ...input.securityKeys]),
+    ],
+  })
   return rewrapped?.wrappedKey ?? null
 }
 
@@ -322,6 +360,8 @@ export async function createAndWrapTinfoilKey(input: {
         'chats here. Save it on this device or on a security key instead.',
     )
   rememberRoamingCredential(created)
+  if (isSecurityKey(created.transports))
+    addCredentialId(SECURITY_KEY_PASSKEY_CREDENTIAL_IDS, created.credentialId)
   return created
 }
 

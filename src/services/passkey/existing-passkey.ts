@@ -6,10 +6,11 @@ import { currentWorkspace, refreshWorkspaces } from '../workspaces'
 import {
   createAndWrapTinfoilKey,
   evaluateTinfoilCredential,
+  isKnownSecurityKey,
   PasskeyAlreadyRegisteredError,
   passkeyKeyManager,
   PasskeyNotOnThisDeviceError,
-  rewrapKeyWithThisDevicesPasskey,
+  rewrapKeyWithCachedPasskey,
 } from './kit'
 import { getThisDevicePasskeyCredentialIds } from './local-passkey-credential'
 
@@ -109,7 +110,10 @@ export async function wrapKeyWithTinfoilPasskey(
       return wrapWithHeldPasskey(input.key, choice.excluded)
     }
   }
-  const cached = await rewrapKeyWithThisDevicesPasskey({ key: input.key })
+  const cached = await rewrapKeyWithCachedPasskey({
+    key: input.key,
+    securityKeys: [],
+  })
   if (cached && choice.registered.includes(cached.credentialId))
     return { credentialId: cached.credentialId, wrappedKey: cached }
   return wrapWithHeldPasskey(input.key, choice.candidates)
@@ -125,7 +129,11 @@ async function wrapWithHeldPasskey(
   if (!evaluated) return null
   // A passkey reached from another device only unlocks: its output there can
   // differ from its output on its own device, where the key would not open.
-  if (evaluated.authenticatorAttachment !== 'platform')
+  // A security key's is the same everywhere.
+  if (
+    evaluated.authenticatorAttachment !== 'platform' &&
+    !isKnownSecurityKey(evaluated.credentialId, [])
+  )
     throw new PasskeyNotOnThisDeviceError()
   return {
     credentialId: evaluated.credentialId,

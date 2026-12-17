@@ -9,7 +9,7 @@ import {
   PasskeyTimeoutError,
   PrfNotSupportedError,
   resetPasskeyCapabilityCache,
-  rewrapKeyWithThisDevicesPasskey,
+  rewrapKeyWithCachedPasskey,
   TINFOIL_PASSKEY_PROFILE,
   tinfoilPasskeyStorage,
 } from '@/services/passkey/kit'
@@ -278,12 +278,15 @@ describe('Tinfoil passkey manager configuration', () => {
     installCredentialEvaluation(async () => credential('cross-platform'))
     await evaluateTinfoilCredential([CREDENTIAL_ID])
     await expect(
-      rewrapKeyWithThisDevicesPasskey({ key: EXPECTED_KEY }),
+      rewrapKeyWithCachedPasskey({ key: EXPECTED_KEY, securityKeys: [] }),
     ).resolves.toBeNull()
 
     installCredentialEvaluation(async () => credential('platform'))
     await evaluateTinfoilCredential([CREDENTIAL_ID])
-    const wrapped = await rewrapKeyWithThisDevicesPasskey({ key: EXPECTED_KEY })
+    const wrapped = await rewrapKeyWithCachedPasskey({
+      key: EXPECTED_KEY,
+      securityKeys: [],
+    })
     expect(wrapped?.credentialId).toBe(CREDENTIAL_ID)
     await expect(
       passkeyKeyManager.unwrapKeyWithPRFResult({
@@ -296,7 +299,62 @@ describe('Tinfoil passkey manager configuration', () => {
     installCredentialEvaluation(async () => credential(null))
     await evaluateTinfoilCredential([CREDENTIAL_ID])
     await expect(
-      rewrapKeyWithThisDevicesPasskey({ key: EXPECTED_KEY }),
+      rewrapKeyWithCachedPasskey({ key: EXPECTED_KEY, securityKeys: [] }),
+    ).resolves.toBeNull()
+  })
+
+  it('wraps a key again with the output a security key gave elsewhere, once known as one', async () => {
+    installCredentialEvaluation(async () => created('cross-platform', []))
+    await evaluateTinfoilCredential([CREDENTIAL_ID])
+    await expect(
+      rewrapKeyWithCachedPasskey({ key: EXPECTED_KEY, securityKeys: [] }),
+    ).resolves.toBeNull()
+
+    // A key registry records the passkey as a security key.
+    const named = await rewrapKeyWithCachedPasskey({
+      key: EXPECTED_KEY,
+      securityKeys: [CREDENTIAL_ID],
+    })
+    await expect(
+      passkeyKeyManager.unwrapKeyWithPRFResult({
+        wrappedKey: named!,
+        prfResult: { output: PRF_OUTPUT },
+      }),
+    ).resolves.toEqual(EXPECTED_KEY)
+
+    // This browser created it as one.
+    installCredentials(async () => created('cross-platform', ['usb']))
+    await createAndWrapTinfoilKey({
+      user: { id: new Uint8Array([1]), name: 'person@example.com' },
+      key: EXPECTED_KEY,
+      excludeCredentialIds: [],
+    })
+    installCredentialEvaluation(async () => created('cross-platform', []))
+    await evaluateTinfoilCredential([CREDENTIAL_ID])
+    await expect(
+      rewrapKeyWithCachedPasskey({ key: EXPECTED_KEY, securityKeys: [] }),
+    ).resolves.not.toBeNull()
+
+    // Leaving the account forgets it.
+    tinfoilPasskeyStorage.clear()
+    installCredentialEvaluation(async () => created('cross-platform', []))
+    await evaluateTinfoilCredential([CREDENTIAL_ID])
+    await expect(
+      rewrapKeyWithCachedPasskey({ key: EXPECTED_KEY, securityKeys: [] }),
+    ).resolves.toBeNull()
+
+    // A passkey this device created and syncs is no security key: reached
+    // from a phone, it may give other output.
+    installCredentials(async () => created('platform', ['hybrid', 'internal']))
+    await createAndWrapTinfoilKey({
+      user: { id: new Uint8Array([1]), name: 'person@example.com' },
+      key: EXPECTED_KEY,
+      excludeCredentialIds: [],
+    })
+    installCredentialEvaluation(async () => created('cross-platform', []))
+    await evaluateTinfoilCredential([CREDENTIAL_ID])
+    await expect(
+      rewrapKeyWithCachedPasskey({ key: EXPECTED_KEY, securityKeys: [] }),
     ).resolves.toBeNull()
   })
 

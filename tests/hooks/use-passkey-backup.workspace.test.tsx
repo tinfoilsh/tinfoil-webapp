@@ -2,6 +2,7 @@ import {
   LOCAL_PASSKEY_CREDENTIAL_ID,
   ROAMING_PASSKEY_CREDENTIAL_IDS,
   SECRET_PASSKEY_BACKED_UP,
+  SECURITY_KEY_PASSKEY_CREDENTIAL_IDS,
 } from '@/constants/storage-keys'
 import { usePasskeyBackup } from '@/hooks/use-passkey-backup'
 import { authTokenManager } from '@/services/auth'
@@ -591,6 +592,39 @@ it.each([
     }
   },
 )
+
+it('backs up with a security key this browser created, reached from another device', async () => {
+  localStorage.setItem(
+    SECURITY_KEY_PASSKEY_CREDENTIAL_IDS,
+    JSON.stringify([NAMED_CREDENTIAL]),
+  )
+  mocks.evaluate.mockResolvedValue({
+    credentialId: NAMED_CREDENTIAL,
+    prfResult: PRF,
+    authenticatorAttachment: 'cross-platform',
+  })
+  await open(ACME)
+
+  expect(await backUp()).toBe(true)
+
+  expect(registered!.initial_bundle.credential_id).toBe(NAMED_CREDENTIAL)
+  expect(await unwrapRegistered()).toEqual(KEY_BYTES)
+})
+
+it("wraps every key of the device's history with a new security key", async () => {
+  seats = []
+  await open(null)
+  await encryptionService.setAllKeys(KEY, [
+    encryptionService.encodeKeyFromBytes(new Uint8Array(32).fill(8)),
+  ])
+  createsPasskey(NEW_CREDENTIAL)
+  // The security key's creation left its output cached.
+  cachePasskey(NEW_CREDENTIAL, 'cross-platform')
+
+  expect(await backUp()).toBe(true)
+
+  expect(registered!.initial_bundle.credential_id).toBe(NEW_CREDENTIAL)
+})
 
 it("creates no passkey for a user without seats whose registry can't be read", async () => {
   seats = []

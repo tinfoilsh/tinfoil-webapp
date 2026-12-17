@@ -21,6 +21,11 @@ export const LOCAL_PASSKEY_CREDENTIAL_ID = 'tinfoil-local-passkey-credential-id'
 // user carries them, so they count as this device's passkey too.
 export const ROAMING_PASSKEY_CREDENTIAL_IDS =
   'tinfoil-roaming-passkey-credential-ids'
+// Passkeys this browser created that reported being security keys, whose
+// output is the same wherever they are used, so a key may be wrapped again
+// with what they gave on any device.
+export const SECURITY_KEY_PASSKEY_CREDENTIAL_IDS =
+  'tinfoil-security-key-passkey-credential-ids'
 export const PASSKEY_SYNC_VERSION = 'tinfoil-passkey-sync-version'
 export const PASSKEY_BUNDLE_VERSION = 'tinfoil-passkey-bundle-version'
 

@@ -48,7 +48,7 @@ import { HARNESS_KEY_CODES, IF_MATCH_SENTINELS } from '../keys/wire-contract'
 import {
   evaluateTinfoilCredential,
   passkeyKeyManager,
-  rewrapKeyWithThisDevicesPasskey,
+  rewrapKeyWithCachedPasskey,
   tinfoilWrappedKeyFromEnclaveBundle,
 } from './kit'
 
@@ -165,13 +165,18 @@ export async function wrapTinfoilKeyBundle(
   const keyBytes = validateKeyBundle(keys)
   const alternatives: WrappedKey[] = []
   for (const alternative of keyBytes.alternatives) {
+    // Without the passkey's output, the cached output that wrapped the
+    // primary key wraps the others too.
     const wrappedKey = prfResult
       ? await passkeyKeyManager.wrapKeyWithPRFResult({
           keyMaterial: alternative,
           credentialId: primary.credentialId,
           prfResult,
         })
-      : await rewrapKeyWithThisDevicesPasskey({ key: alternative })
+      : await rewrapKeyWithCachedPasskey({
+          key: alternative,
+          securityKeys: [primary.credentialId],
+        })
     if (!wrappedKey || wrappedKey.credentialId !== primary.credentialId) {
       return null
     }
