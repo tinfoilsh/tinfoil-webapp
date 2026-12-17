@@ -651,19 +651,21 @@ it('backs up with a security key this browser created, reached from another devi
   expect(await unwrapRegistered()).toEqual(KEY_BYTES)
 })
 
-it("wraps every key of the device's history with a new security key", async () => {
+it('backs up with a new security key a key that has older keys behind it', async () => {
   seats = []
   await open(null)
   await encryptionService.setAllKeys(KEY, [
     encryptionService.encodeKeyFromBytes(new Uint8Array(32).fill(8)),
   ])
   createsPasskey(NEW_CREDENTIAL)
-  // The security key's creation left its output cached.
+  // The security key's creation left its output cached, which wraps the
+  // older keys too.
   cachePasskey(NEW_CREDENTIAL, 'cross-platform')
 
   expect(await backUp()).toBe(true)
 
   expect(registered!.initial_bundle.credential_id).toBe(NEW_CREDENTIAL)
+  expect(await unwrapRegistered()).toEqual(KEY_BYTES)
 })
 
 it('uses a security key an authenticator holds, which the registry records as one', async () => {
