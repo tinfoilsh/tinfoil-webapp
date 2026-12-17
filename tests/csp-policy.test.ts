@@ -88,6 +88,10 @@ describe('Permissions-Policy configuration', () => {
     )
     expect(policies).toHaveLength(1)
     expect(
+      baseBlock.headers.find((header) => header.key === 'Permissions-Policy')
+        ?.value,
+    ).toBe(policies[0])
+    expect(
       policies[0]
         .split(',')
         .map((feature) => feature.trim())
