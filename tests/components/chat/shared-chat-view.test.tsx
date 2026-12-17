@@ -376,3 +376,71 @@ it('shows what was written in answer to a shared question, and takes no answer',
   expect(screen.getByRole('checkbox', { name: 'Maps' })).toBeDisabled()
   expect(screen.getByText('2 of 3 answered')).toBeInTheDocument()
 })
+
+it('shows the file a shared reply holds after the reply, and downloads it with the key the share names for it', async () => {
+  const saved: Blob[] = []
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+    saved.push(blob as Blob)
+    return 'blob:saved'
+  })
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  vi.mocked(harnessAPI().client.download).mockResolvedValue(
+    new Blob(['a,b\n'], { type: 'application/octet-stream' }),
+  )
+  render(
+    <SharedChatView
+      isDarkMode={false}
+      model={model}
+      chatData={{
+        title: 'Shared chat',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        messages: [
+          {
+            id: 'message-1',
+            role: 'user',
+            content: 'Chart the sales',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            id: 'message-2',
+            role: 'assistant',
+            content: 'Here is the table',
+            createdAt: '2026-01-01T00:00:01.000Z',
+            timeline: [
+              { id: 'b1', type: 'content', content: 'Here is the table' },
+            ],
+            attachments: [
+              {
+                id: 'att_table',
+                kind: 'document',
+                fileName: 'table.csv',
+                mimeType: 'text/csv',
+                size: 4,
+                textContent: 'a,b',
+                attKey: 'share-attachment-key',
+                hasOriginal: true,
+                original: { id: 'att_table_file', attKey: 'share-file-key' },
+              },
+            ],
+          },
+        ],
+      }}
+    />,
+  )
+
+  const document = screen.getByRole('button', { name: /table\.csv/ })
+  expect(
+    screen.getByText('Here is the table').compareDocumentPosition(document) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy()
+  fireEvent.click(document)
+  fireEvent.click(screen.getByRole('button', { name: 'Download' }))
+
+  await waitFor(() => expect(saved).toHaveLength(1))
+  expect(harnessAPI().client.download).toHaveBeenCalledExactlyOnceWith(
+    '/v1/attachments/get-public',
+    { id: 'att_table_file', attKey: 'share-file-key', original: true },
+    expect.any(AbortSignal),
+  )
+})
