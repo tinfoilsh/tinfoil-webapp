@@ -28,10 +28,11 @@ import {
   getThisDevicePasskeyCredentialIds,
   loadPasskeyCredentials,
   PasskeyCredentialConflictError,
-  passkeyKeyManager,
+  PasskeyNotOnThisDeviceError,
   PasskeyTimeoutError,
   PrfNotSupportedError,
   recoverPasskeyKeyBundle,
+  rewrapKeyWithThisDevicesPasskey,
   storeEncryptedKeys,
   wrapKeyWithTinfoilPasskey,
   wrapTinfoilKeyBundle,
@@ -625,6 +626,11 @@ export function usePasskeyBackup({
   /**
    * Re-encrypt the passkey backup with the current key bundle.
    * Called after key changes to keep the backup in sync.
+   *
+   * Every bundle the registry holds wraps the registered key, which this
+   * device's key now is, so only this device's own passkey is added, where
+   * the registry has none for it. The passkey is not asked for again: what
+   * it gave on this device last is wrapped, and nothing else is.
    */
   const updatePasskeyBackup = useCallback(async (): Promise<void> => {
     const markBackupUpdateNeeded = (): void => {
@@ -650,61 +656,18 @@ export function usePasskeyBackup({
         keys.primary,
       )
       if (!primaryBytes) return
-      let wrappedKey = await passkeyKeyManager.rewrapKeyFromCache({
+      const wrappedKey = await rewrapKeyWithThisDevicesPasskey({
         key: primaryBytes,
       })
-      let recovered = await recoverPasskeyKeyBundle(entries, {
-        cachedOnly: true,
+      if (!wrappedKey) return
+      const wrappedKeys = await wrapTinfoilKeyBundle(wrappedKey, {
+        primary: keys.primary,
+        alternatives: keys.alternatives,
+        authorizationMode,
       })
-      if (
-        !wrappedKey ||
-        !entries.some((entry) => entry.id === wrappedKey?.credentialId)
-      ) {
-        recovered = await recoverPasskeyKeyBundle(entries)
-        if (!recovered) {
-          markBackupUpdateNeeded()
-          return
-        }
-        wrappedKey = recovered.prfResult
-          ? await passkeyKeyManager.wrapKeyWithPRFResult({
-              keyMaterial: primaryBytes,
-              credentialId: recovered.credentialId,
-              prfResult: recovered.prfResult,
-            })
-          : null
-      }
-      if (!wrappedKey) {
-        markBackupUpdateNeeded()
-        return
-      }
-      const wrappedKeys = await wrapTinfoilKeyBundle(
-        wrappedKey,
-        {
-          primary: keys.primary,
-          alternatives: keys.alternatives,
-          authorizationMode,
-        },
-        recovered?.prfResult,
-      )
       if (!wrappedKeys) {
         markBackupUpdateNeeded()
         return
-      }
-      const currentEntry = entries.find(
-        (entry) => entry.id === wrappedKey.credentialId,
-      )
-
-      let localBundleVersion = getLocalBundleVersion()
-
-      if (localBundleVersion === null && currentEntry) {
-        const currentRemoteBundle = recovered?.keyBundle
-
-        if (
-          currentRemoteBundle &&
-          (await doesCurrentStateMatchBundle(currentRemoteBundle))
-        ) {
-          localBundleVersion = currentEntry.bundle_version ?? 0
-        }
       }
 
       const stored = await storeEncryptedKeys(
@@ -715,7 +678,7 @@ export function usePasskeyBackup({
           authorizationMode,
         },
         {
-          knownBundleVersion: localBundleVersion,
+          knownBundleVersion: getLocalBundleVersion(),
         },
       )
 
@@ -761,7 +724,7 @@ export function usePasskeyBackup({
       })
       markBackupUpdateNeeded()
     }
-  }, [doesCurrentStateMatchBundle])
+  }, [])
 
   /**
    * Check if the passkey backup has been updated by another device (sync_version
@@ -1270,6 +1233,7 @@ export function usePasskeyBackup({
     } catch (error) {
       if (error instanceof PrfNotSupportedError) throw error
       if (error instanceof PasskeyTimeoutError) throw error
+      if (error instanceof PasskeyNotOnThisDeviceError) throw error
       logError('Passkey setup failed', error, {
         component: 'usePasskeyBackup',
         action: 'setupPasskey',
@@ -1304,6 +1268,7 @@ export function usePasskeyBackup({
     } catch (error) {
       if (error instanceof PrfNotSupportedError) throw error
       if (error instanceof PasskeyTimeoutError) throw error
+      if (error instanceof PasskeyNotOnThisDeviceError) throw error
       if (didSetNewKey) {
         await rollbackToPreviousKeys(previousKeys)
       }
@@ -1440,7 +1405,8 @@ export function usePasskeyBackup({
     } catch (error) {
       if (
         error instanceof PrfNotSupportedError ||
-        error instanceof PasskeyTimeoutError
+        error instanceof PasskeyTimeoutError ||
+        error instanceof PasskeyNotOnThisDeviceError
       ) {
         logInfo(
           'Passkey provider cannot support PRF backup during first-time setup',
@@ -1459,7 +1425,8 @@ export function usePasskeyBackup({
       markFailedAndClosePrompt()
       if (
         error instanceof PrfNotSupportedError ||
-        error instanceof PasskeyTimeoutError
+        error instanceof PasskeyTimeoutError ||
+        error instanceof PasskeyNotOnThisDeviceError
       ) {
         throw error
       }
@@ -1738,6 +1705,7 @@ export function usePasskeyBackup({
     } catch (error) {
       if (error instanceof PrfNotSupportedError) throw error
       if (error instanceof PasskeyTimeoutError) throw error
+      if (error instanceof PasskeyNotOnThisDeviceError) throw error
       logError('Failed to add passkey for this device', error, {
         component: 'usePasskeyBackup',
         action: 'addPasskeyToThisDevice',

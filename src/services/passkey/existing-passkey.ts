@@ -7,6 +7,8 @@ import {
   createAndWrapTinfoilKey,
   evaluateTinfoilCredential,
   passkeyKeyManager,
+  PasskeyNotOnThisDeviceError,
+  rewrapKeyWithThisDevicesPasskey,
 } from './kit'
 import { getThisDevicePasskeyCredentialIds } from './local-passkey-credential'
 
@@ -92,11 +94,15 @@ export async function wrapKeyWithTinfoilPasskey(
   choice: PasskeyChoice,
 ): Promise<PasskeyWrappedKey | null> {
   if (choice.create) return createAndWrapTinfoilKey(input)
-  const cached = await passkeyKeyManager.rewrapKeyFromCache({ key: input.key })
+  const cached = await rewrapKeyWithThisDevicesPasskey({ key: input.key })
   if (cached && choice.registered.includes(cached.credentialId))
     return { credentialId: cached.credentialId, wrappedKey: cached }
   const evaluated = await evaluateTinfoilCredential(choice.candidates)
   if (!evaluated) return null
+  // A passkey reached from another device only unlocks: its output there can
+  // differ from its output on its own device, where the key would not open.
+  if (evaluated.authenticatorAttachment !== 'platform')
+    throw new PasskeyNotOnThisDeviceError()
   return {
     credentialId: evaluated.credentialId,
     prfResult: evaluated.prfResult,

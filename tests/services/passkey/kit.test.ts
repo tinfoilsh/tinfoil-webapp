@@ -7,6 +7,7 @@ import {
   PasskeyTimeoutError,
   PrfNotSupportedError,
   resetPasskeyCapabilityCache,
+  rewrapKeyWithThisDevicesPasskey,
   TINFOIL_PASSKEY_PROFILE,
   tinfoilPasskeyStorage,
 } from '@/services/passkey/kit'
@@ -170,6 +171,40 @@ describe('Tinfoil passkey manager configuration', () => {
       securityKey!.credentialId,
       phone!.credentialId,
     ])
+  })
+
+  it('wraps a key again from the cache only after a ceremony with a passkey on this device', async () => {
+    const credential = (authenticatorAttachment: string | null) => ({
+      rawId: new Uint8Array([1, 2, 3]).buffer,
+      authenticatorAttachment,
+      getClientExtensionResults: () => ({
+        prf: { enabled: true, results: { first: PRF_OUTPUT.slice().buffer } },
+      }),
+    })
+
+    installCredentialEvaluation(async () => credential('cross-platform'))
+    await evaluateTinfoilCredential([CREDENTIAL_ID])
+    await expect(
+      rewrapKeyWithThisDevicesPasskey({ key: EXPECTED_KEY }),
+    ).resolves.toBeNull()
+
+    installCredentialEvaluation(async () => credential('platform'))
+    await evaluateTinfoilCredential([CREDENTIAL_ID])
+    const wrapped = await rewrapKeyWithThisDevicesPasskey({ key: EXPECTED_KEY })
+    expect(wrapped?.credentialId).toBe(CREDENTIAL_ID)
+    await expect(
+      passkeyKeyManager.unwrapKeyWithPRFResult({
+        wrappedKey: wrapped!,
+        prfResult: { output: PRF_OUTPUT },
+      }),
+    ).resolves.toEqual(EXPECTED_KEY)
+
+    // A later ceremony's output replaces the record of the earlier one.
+    installCredentialEvaluation(async () => credential(null))
+    await evaluateTinfoilCredential([CREDENTIAL_ID])
+    await expect(
+      rewrapKeyWithThisDevicesPasskey({ key: EXPECTED_KEY }),
+    ).resolves.toBeNull()
   })
 
   it('maps unsupported and timeout categories to existing UI errors', async () => {

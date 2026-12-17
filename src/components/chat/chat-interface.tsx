@@ -205,7 +205,11 @@ import {
   authorizeCurrentPrimaryKeyOrThrow,
   registerStartFreshKeyIfNeeded,
 } from '@/services/keys/cloud-key-authorization'
-import { isPrfSupported, PrfNotSupportedError } from '@/services/passkey'
+import {
+  isPrfSupported,
+  PasskeyNotOnThisDeviceError,
+  PrfNotSupportedError,
+} from '@/services/passkey'
 import { useReloadHold } from '@/services/reload-when-updated'
 import {
   chatStorageScope,
@@ -1464,6 +1468,7 @@ export function ChatInterface({
       await setupPasskey()
     } catch (error) {
       if (error instanceof PrfNotSupportedError) return
+      if (error instanceof PasskeyNotOnThisDeviceError) return
       logError(
         'Failed to back up new key with passkey after start fresh',
         error,

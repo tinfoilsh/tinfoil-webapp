@@ -1,18 +1,22 @@
 import {
   LOCAL_PASSKEY_CREDENTIAL_ID,
   SECRET_PASSKEY_BACKED_UP,
+  SECRET_PASSKEY_PRF_OUTPUT,
 } from '@/constants/storage-keys'
 import { usePasskeyBackup } from '@/hooks/use-passkey-backup'
 import { authTokenManager } from '@/services/auth'
 import { encryptionService } from '@/services/encryption/encryption-service'
+import { deriveTinfoilKeyIdHex } from '@/services/keys/tinfoil-key-id'
 import {
   passkeyKeyManager,
+  PasskeyNotOnThisDeviceError,
   TINFOIL_PASSKEY_PROFILE,
   tinfoilPasskeyStorage,
   tinfoilWrappedKeyFromEnclaveBundle,
 } from '@/services/passkey/kit'
 import { enterWorkspace, workspaceStorageKey } from '@/services/workspaces'
 import { act, renderHook, waitFor } from '@testing-library/react'
+import type { PasskeyAttachment } from '@tinfoilsh/passkey-kit'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { client, signIn } from '../harness-fixture'
 
@@ -58,6 +62,8 @@ const KEY = encryptionService.encodeKeyFromBytes(KEY_BYTES)
 const NAMED_CREDENTIAL = 'AQID'
 const CACHED_CREDENTIAL = 'BAUG'
 const PRF = { output: new Uint8Array(32).fill(9) }
+// Output a passkey gave when reached from another device, unlike its own.
+const ELSEWHERE_PRF = { output: new Uint8Array(32).fill(5) }
 const bundle = (credentialId: string) => ({
   credential_id: credentialId,
   kek_iv: '00'.repeat(12),
@@ -79,6 +85,9 @@ const unreadable = async () => {
 let seats: { org_id: string; name: string; active: boolean }[] | null
 let registries: Record<string, () => Promise<unknown>>
 let registered: Record<string, any> | undefined
+// The open workspace's registry once it holds a key, and the bundles added to it.
+let current: (() => Promise<unknown>) | undefined
+let added: Record<string, any>[]
 
 function open(workspace: typeof ACME | null) {
   enterWorkspace(workspace && { ...workspace, userId: 'user_alice' })
@@ -92,6 +101,11 @@ function open(workspace: typeof ACME | null) {
   }))
   // The open workspace's registry, which holds the backup once registered.
   client.post.mockImplementation(async (path: string, body: any) => {
+    if (path === '/v1/keys/current' && current) return current()
+    if (path === '/v1/keys/add-bundle') {
+      added.push(body)
+      return { ok: true }
+    }
     if (path === '/v1/keys/current')
       return registered
         ? {
@@ -118,8 +132,11 @@ beforeEach(async () => {
   mocks.evaluate.mockReset().mockResolvedValue({
     credentialId: NAMED_CREDENTIAL,
     prfResult: PRF,
+    authenticatorAttachment: 'platform',
   })
   registered = undefined
+  current = undefined
+  added = []
   seats = [{ org_id: ACME.org, name: ACME.name, active: true }]
   registries = { personal: registry(NAMED_CREDENTIAL) }
   authTokenManager.initialize(async () => 'clerk')
@@ -177,12 +194,45 @@ function unwrapRegistered() {
   })
 }
 
-const cachePasskey = (credentialId: string) =>
+// What a ceremony leaves cached: the passkey's output, and how the passkey
+// was reached, on this device unless a test says otherwise.
+const cachePasskey = (
+  credentialId: string,
+  authenticatorAttachment: PasskeyAttachment = 'platform',
+  prf = PRF,
+) => {
   tinfoilPasskeyStorage.saveCachedPRFResult({
     profile: TINFOIL_PASSKEY_PROFILE,
     credentialId,
-    prfOutput: PRF.output,
+    prfOutput: prf.output,
   })
+  const cached = JSON.parse(localStorage.getItem(SECRET_PASSKEY_PRF_OUTPUT)!)
+  localStorage.setItem(
+    SECRET_PASSKEY_PRF_OUTPUT,
+    JSON.stringify({ ...cached, authenticatorAttachment }),
+  )
+}
+
+// The open workspace's registry holding this device's key, with a bundle for
+// each of [credentialIds].
+const holding =
+  (...credentialIds: string[]) =>
+  async () => ({
+    key_id: await deriveTinfoilKeyIdHex(KEY_BYTES),
+    bundles: Object.fromEntries(credentialIds.map((id) => [id, bundle(id)])),
+  })
+
+// The key a bundle sent to the registry opens with [prf].
+function unwrapSent(sent: Record<string, any>, prf = PRF) {
+  return passkeyKeyManager.unwrapKeyWithPRFResult({
+    wrappedKey: tinfoilWrappedKeyFromEnclaveBundle({
+      credentialId: sent.credential_id,
+      kekIvHex: sent.kek_iv,
+      wrappedKeyHex: sent.encrypted_keys,
+    }),
+    prfResult: prf,
+  })
+}
 
 it("backs up a workspace's key with the passkey the personal registry names, creating none", async () => {
   await open(ACME)
@@ -229,6 +279,63 @@ it('wraps with the passkey this device last used, without asking, once a registr
   expect(mocks.evaluate).not.toHaveBeenCalled()
   expect(registered!.initial_bundle.credential_id).toBe(CACHED_CREDENTIAL)
   expect(await unwrapRegistered()).toEqual(KEY_BYTES)
+})
+
+it("doesn't wrap with output cached from a passkey reached on another device", async () => {
+  registries.personal = registry(CACHED_CREDENTIAL)
+  cachePasskey(CACHED_CREDENTIAL, 'cross-platform', ELSEWHERE_PRF)
+  await open(ACME)
+
+  expect(await backUp()).toBe(true)
+
+  // The passkey is asked for instead, and what it gives here wraps the key.
+  expect(mocks.evaluate).toHaveBeenCalledOnce()
+  expect(await unwrapRegistered()).toEqual(KEY_BYTES)
+})
+
+it.each([['cross-platform'], [null]])(
+  'backs nothing up with a passkey whose attachment is %s, which only unlocks',
+  async (authenticatorAttachment) => {
+    mocks.evaluate.mockResolvedValue({
+      credentialId: NAMED_CREDENTIAL,
+      prfResult: ELSEWHERE_PRF,
+      authenticatorAttachment,
+    })
+    await open(ACME)
+
+    await expect(backUp()).rejects.toBeInstanceOf(PasskeyNotOnThisDeviceError)
+
+    expect(registered).toBeUndefined()
+    expect(added).toEqual([])
+  },
+)
+
+it.each([
+  [
+    "adds this device's own passkey, which the registry lacks",
+    'platform' as const,
+    [NAMED_CREDENTIAL],
+    [CACHED_CREDENTIAL],
+  ],
+  [
+    'adds nothing with output from a passkey on another device',
+    'cross-platform' as const,
+    [NAMED_CREDENTIAL],
+    [],
+  ],
+])('after a key change, %s', async (_name, attachment, held, expected) => {
+  cachePasskey(CACHED_CREDENTIAL, attachment)
+  current = holding(...held)
+  await open(ACME)
+  const { result } = renderBackup()
+
+  await act(async () => {
+    await result.current.updatePasskeyBackup()
+  })
+
+  expect(mocks.evaluate).not.toHaveBeenCalled()
+  expect(added.map((sent) => sent.credential_id)).toEqual(expected)
+  for (const sent of added) expect(await unwrapSent(sent)).toEqual(KEY_BYTES)
 })
 
 it('asks for a passkey a registry names rather than one only this device remembers', async () => {

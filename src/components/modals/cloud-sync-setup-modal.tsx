@@ -12,7 +12,11 @@ import { cn } from '@/components/ui/utils'
 import { SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL } from '@/constants/storage-keys'
 import { useToast } from '@/hooks/use-toast'
 import { encryptionService } from '@/services/encryption/encryption-service'
-import { PasskeyTimeoutError, PrfNotSupportedError } from '@/services/passkey'
+import {
+  PasskeyNotOnThisDeviceError,
+  PasskeyTimeoutError,
+  PrfNotSupportedError,
+} from '@/services/passkey'
 import { setCloudSyncEnabled as persistCloudSyncEnabled } from '@/utils/cloud-sync-settings'
 import { logError, logInfo } from '@/utils/error-handling'
 import { ArrowUpTrayIcon } from '@heroicons/react/24/outline'
@@ -59,6 +63,12 @@ function getPasskeySetupFailure(error: unknown): {
   if (error instanceof PasskeyTimeoutError) {
     return {
       title: 'Passkey Setup Timed Out',
+      description: error.message,
+    }
+  }
+  if (error instanceof PasskeyNotOnThisDeviceError) {
+    return {
+      title: 'Use a Passkey on This Device',
       description: error.message,
     }
   }

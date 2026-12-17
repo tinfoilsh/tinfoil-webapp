@@ -4,10 +4,12 @@ export {
   type PasskeyChoice,
 } from './existing-passkey'
 export {
+  PasskeyNotOnThisDeviceError,
   PasskeyTimeoutError,
   PrfNotSupportedError,
   createAndWrapTinfoilKey,
   passkeyKeyManager,
+  rewrapKeyWithThisDevicesPasskey,
 } from './kit'
 export {
   getLocalPasskeyCredentialId,

@@ -63,6 +63,7 @@ import {
   getLocalPasskeyCredentialId,
   getRoamingPasskeyCredentialIds,
   loadPasskeyCredentials,
+  PasskeyNotOnThisDeviceError,
   PrfNotSupportedError,
   type PasskeyCredentialEntry,
 } from '@/services/passkey'
@@ -837,18 +838,32 @@ type SettingsModalProps = {
   chats?: readonly Pick<Chat, 'id' | 'isLocalOnly' | 'projectId'>[]
 }
 
-function getAddPasskeyErrorTitle(error: unknown): string {
+// What a passkey backup says when it failed for a reason the user can act on.
+function describePasskeyBackupError(error: unknown): {
+  title: string
+  description: string
+} | null {
   if (error instanceof PrfNotSupportedError) {
-    return 'Passkey provider not supported'
+    return {
+      title: 'Passkey provider not supported',
+      description: error.message,
+    }
   }
-  return 'Passkey setup failed'
+  if (error instanceof PasskeyNotOnThisDeviceError) {
+    return { title: 'Use a passkey on this device', description: error.message }
+  }
+  return null
+}
+
+function getAddPasskeyErrorTitle(error: unknown): string {
+  return describePasskeyBackupError(error)?.title ?? 'Passkey setup failed'
 }
 
 function getAddPasskeyErrorDescription(error: unknown): string {
-  if (error instanceof PrfNotSupportedError) {
-    return error.message
-  }
-  return 'Could not add passkey for this device. You can try again later.'
+  return (
+    describePasskeyBackupError(error)?.description ??
+    'Could not add passkey for this device. You can try again later.'
+  )
 }
 
 export function SettingsModal({
@@ -1351,15 +1366,12 @@ export function SettingsModal({
       try {
         if (await onSetupPasskey()) return
       } catch (error) {
+        const described = describePasskeyBackupError(error)
         toast({
-          title:
-            error instanceof PrfNotSupportedError
-              ? 'Passkey provider not supported'
-              : 'Passkey setup failed',
+          title: described?.title ?? 'Passkey setup failed',
           description:
-            error instanceof PrfNotSupportedError
-              ? error.message
-              : 'Could not create passkey backup. You can try again later.',
+            described?.description ??
+            'Could not create passkey backup. You can try again later.',
           variant: 'destructive',
         })
       }
@@ -3675,15 +3687,15 @@ ${encryptionKey.replace('key_', '')}
                                     })
                                   }
                                 } catch (error) {
+                                  const described =
+                                    describePasskeyBackupError(error)
                                   toast({
                                     title:
-                                      error instanceof PrfNotSupportedError
-                                        ? 'Passkey provider not supported'
-                                        : 'Passkey setup failed',
+                                      described?.title ??
+                                      'Passkey setup failed',
                                     description:
-                                      error instanceof PrfNotSupportedError
-                                        ? error.message
-                                        : 'Could not create passkey backup. You can try again later.',
+                                      described?.description ??
+                                      'Could not create passkey backup. You can try again later.',
                                     variant: 'destructive',
                                   })
                                 } finally {
