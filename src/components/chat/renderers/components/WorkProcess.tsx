@@ -1,10 +1,12 @@
 import type {
+  TimelineBunkerStepBlock,
   TimelineThinkingBlock,
   TimelineURLFetchBlock,
   TimelineWebSearchBlock,
 } from '@/components/chat/types'
 import { TfWebSearch } from '@tinfoilsh/tinfoil-icons'
 import { memo, useId, useMemo, useState, type ReactNode } from 'react'
+import { BunkerStepLabel, BunkerStepProcess } from './BunkerStepProcess'
 import {
   PromptInjectionNotice,
   summarizeWorkInjection,
@@ -19,7 +21,10 @@ import { WebSearchLabel, WebSearchProcess } from './WebSearchProcess'
 import { StepDetails, StepHeader } from './WorkStep'
 
 export type WorkBlock =
-  TimelineThinkingBlock | TimelineWebSearchBlock | TimelineURLFetchBlock
+  | TimelineThinkingBlock
+  | TimelineWebSearchBlock
+  | TimelineURLFetchBlock
+  | TimelineBunkerStepBlock
 
 interface WorkProcessProps {
   /** Consecutive trace blocks, in timeline order. */
@@ -56,9 +61,11 @@ function describeWork(blocks: WorkBlock[]): string {
         ? 'thought'
         : block.type === 'web_search'
           ? 'searched the web'
-          : linksRead > 0
-            ? `read ${linksNoun(linksRead)}`
-            : `tried to read ${linksNoun(fetches.length)}`,
+          : block.type === 'bunker_step'
+            ? 'worked in a Tinfoil Bunker'
+            : linksRead > 0
+              ? `read ${linksNoun(linksRead)}`
+              : `tried to read ${linksNoun(fetches.length)}`,
     )
   }
   const description = ACTION_LIST.format(actions.values())
@@ -97,6 +104,9 @@ function getLiveActivity(blocks: WorkBlock[]): LiveActivity {
         kind: 'action',
         label: <WebSearchLabel webSearch={last.state} />,
       }
+    case 'bunker_step':
+      if (last.status !== 'running') return { kind: 'idle' }
+      return { kind: 'action', label: <BunkerStepLabel step={last} /> }
     case 'url_fetches':
       if (!isAnyURLFetching(last.fetches)) return { kind: 'idle' }
       return {
@@ -194,6 +204,8 @@ export const WorkProcess = memo(function WorkProcess({
                 inGroup
                 hidePassedFooter={hidePassedFooter}
               />
+            ) : block.type === 'bunker_step' ? (
+              <BunkerStepProcess step={block} />
             ) : (
               <URLFetchProcess
                 urlFetches={block.fetches}

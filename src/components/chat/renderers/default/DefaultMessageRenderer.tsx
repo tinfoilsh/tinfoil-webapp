@@ -23,6 +23,7 @@ import { CONSTANTS } from '../../constants'
 import { useEnterToNewline } from '../../hooks/use-enter-to-newline'
 import { useListEditing } from '../../hooks/use-list-editing'
 import { isImeComposition, isSubmitShortcut } from '../../keyboard-utils'
+import { BunkerStepProcess } from '../components/BunkerStepProcess'
 import { addCitationSource } from '../components/citation-url'
 import { DocumentList } from '../components/DocumentList'
 import { MessageActions } from '../components/MessageActions'
@@ -494,6 +495,12 @@ const DefaultMessageComponent = ({
                     urlFetches={block.fetches}
                     startedAt={block.startedAt}
                   />
+                </div>
+              )
+            case 'bunker_step':
+              return (
+                <div key={block.id} className="no-scroll-anchoring w-full px-4">
+                  <BunkerStepProcess step={block} />
                 </div>
               )
             case 'tool_call': {
