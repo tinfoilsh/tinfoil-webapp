@@ -1,5 +1,6 @@
 import { base64ToUint8Array } from '@/utils/binary-codec'
 import { logError, logInfo, logWarning } from '@/utils/error-handling'
+import { takeInitialMessage } from '@/utils/initial-url'
 import {
   MESSAGE_HASH_PREFIX,
   MESSAGE_QUERY_PARAM,
@@ -78,15 +79,24 @@ export function UrlHashMessageHandler({
 }: UrlHashMessageHandlerProps) {
   const router = useRouter()
   const hasProcessed = useRef(false)
+  const initialMessage =
+    useRef<ReturnType<typeof takeInitialMessage>>(undefined)
 
   useEffect(() => {
-    if (!isReady || hasProcessed.current) {
-      return
+    if (hasProcessed.current) return
+    initialMessage.current ??= takeInitialMessage()
+    if (
+      initialMessage.current &&
+      initialMessage.current.href !== window.location.href
+    ) {
+      initialMessage.current = undefined
     }
+    if (!isReady) return
 
+    const message = initialMessage.current
     const processHashMessage = () => {
       try {
-        const hash = window.location.hash
+        const hash = message?.hash ?? window.location.hash
 
         if (
           !hash ||
@@ -114,9 +124,6 @@ export function UrlHashMessageHandler({
           })
 
           onSubmit({ text: normalizedMessage })
-          hasProcessed.current = true
-
-          clearMessageMarkersFromUrl(router)
           return true
         } catch (decodeError) {
           logWarning('Invalid base64 encoding in URL hash', {
@@ -140,8 +147,9 @@ export function UrlHashMessageHandler({
 
     const processQueryMessage = () => {
       try {
-        const params = new URLSearchParams(window.location.search)
-        const rawMessage = params.get(MESSAGE_QUERY_PARAM)
+        const rawMessage = message
+          ? message.query
+          : new URLSearchParams(window.location.search).get(MESSAGE_QUERY_PARAM)
 
         if (!rawMessage) {
           return false
@@ -158,9 +166,6 @@ export function UrlHashMessageHandler({
         })
 
         onSubmit({ text: normalizedMessage })
-        hasProcessed.current = true
-
-        clearMessageMarkersFromUrl(router)
         return true
       } catch (error) {
         logError('Failed to process URL query message', error, {
@@ -170,8 +175,10 @@ export function UrlHashMessageHandler({
       }
     }
 
-    if (!processHashMessage()) {
-      processQueryMessage()
+    if (processHashMessage() || processQueryMessage()) {
+      hasProcessed.current = true
+      if (message) initialMessage.current = undefined
+      else clearMessageMarkersFromUrl(router)
     }
   }, [isReady, onSubmit, router])
 

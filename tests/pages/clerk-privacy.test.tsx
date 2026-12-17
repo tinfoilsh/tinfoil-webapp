@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Children, isValidElement, type ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 const clerkProvider = vi.hoisted(() => vi.fn((_props: unknown) => null))
 const script = vi.hoisted(() => vi.fn((_props: ScriptProps) => null))
@@ -35,11 +35,18 @@ vi.mock('next/font/local', () => ({
 vi.mock('next/head', () => ({ default: () => null }))
 vi.mock('next/script', () => ({ default: script }))
 
-function renderApp() {
+async function startClientAt(url: string) {
+  window.history.replaceState(null, '', url)
+  onTestFinished(() => window.history.replaceState(null, '', '/'))
+  vi.resetModules()
+  await import('@/instrumentation-client')
+}
+
+function renderApp(path = '/signin') {
   const appProps = {
     Component: () => null,
     pageProps: {},
-    router: { pathname: '/signin', asPath: '/signin', isReady: true },
+    router: { pathname: path, asPath: path, isReady: true },
   } as unknown as AppProps
   return render(<App {...appProps} />)
 }
@@ -56,6 +63,38 @@ function elementProps(node: ReactNode): Array<Record<string, unknown>> {
 
 describe('Clerk privacy configuration', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it.each(['/signin', '/signup', '/sso-callback'])(
+    'cleans the browser address before Clerk reads %s',
+    async (path) => {
+      const target = encodeURIComponent(
+        '/newchat?q=private&storage=local#send=cHJpdmF0ZQ==',
+      )
+      const url = `${path}?resume=1&redirect_url=${target}&q=private#private`
+      const addresses: string[] = []
+      clerkProvider.mockImplementationOnce(() => {
+        addresses.push(window.location.href)
+        return null
+      })
+
+      await startClientAt(url)
+      renderApp(path)
+
+      expect(addresses).toEqual([
+        `${window.location.origin}${path}?resume=1&redirect_url=%2Fnewchat%3Fstorage%3Dlocal`,
+      ])
+    },
+  )
+
+  it('rejects ambiguous return addresses and cleans Clerk redirect overrides', async () => {
+    await startClientAt(
+      '/sso-callback?redirect_url=%2F&redirect_url=%2F%3Fq%3Dprivate&sign_in_force_redirect_url=%2Fnewchat%23send%3Dprivate',
+    )
+
+    expect(window.location.search).toBe(
+      '?sign_in_force_redirect_url=%2Fnewchat',
+    )
+  })
 
   it('bundles Clerk from npm and disables telemetry on the app-level provider', () => {
     renderApp()
