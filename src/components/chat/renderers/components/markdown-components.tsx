@@ -79,7 +79,7 @@ const MarkdownRenderingContext = createContext<MarkdownRenderingOptions>({
 
 export const MarkdownRenderingProvider = MarkdownRenderingContext.Provider
 
-function createMarkdownComponents(): Components {
+function createMarkdownComponents(columnMaxWidth?: number): Components {
   return {
     // Suppress hr elements
     hr: () => null,
@@ -188,9 +188,7 @@ function createMarkdownComponents(): Components {
           {...props}
           scope="col"
           className="min-w-[5.5em] whitespace-normal px-2 py-3 text-left text-sm font-bold text-content-primary md:px-4"
-          style={{
-            maxWidth: CONSTANTS.TABLE_COLUMN_MAX_WIDTH_PX,
-          }}
+          style={{ ...props.style, maxWidth: columnMaxWidth }}
         >
           {children}
         </th>
@@ -202,9 +200,7 @@ function createMarkdownComponents(): Components {
         <td
           {...props}
           className="whitespace-normal px-2 py-3 align-top text-sm text-content-primary md:px-4"
-          style={{
-            maxWidth: CONSTANTS.TABLE_COLUMN_MAX_WIDTH_PX,
-          }}
+          style={{ ...props.style, maxWidth: columnMaxWidth }}
         >
           {children}
         </td>
@@ -491,7 +487,7 @@ const TASK_LIST_CLASS = 'contains-task-list'
 // task lists show checkboxes instead of bullets, and its tables scroll
 // inside the panel instead of breaking out of the chat column.
 export const artifactMarkdownComponents: Components = {
-  ...markdownComponents,
+  ...createMarkdownComponents(CONSTANTS.TABLE_COLUMN_MAX_WIDTH_PX),
 
   hr({ node: _node, ...props }: any) {
     return <hr {...props} className="my-5 border-border-subtle" />

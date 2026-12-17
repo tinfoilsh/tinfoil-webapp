@@ -238,6 +238,15 @@ html[data-chat-text-size='xx-large'] {
   width: 28%;
 }
 
+.table-breakout :is(th, td) {
+  overflow-wrap: anywhere;
+}
+
+.prose .table-breakout :is(a:not(.not-prose), code) {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
 /* On mobile, disable breakout positioning to prevent horizontal page scroll.
    Tables stay within bounds and scroll horizontally inside their own container. */
 @media (max-width: 767px) {

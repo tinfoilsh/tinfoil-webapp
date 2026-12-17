@@ -65,7 +65,7 @@ export function ExpandableTable({ children }: ExpandableTableProps) {
       >
         <table
           ref={tableRef}
-          className="my-0 w-full divide-y divide-border-subtle [overflow-wrap:anywhere]"
+          className="my-0 w-full divide-y divide-border-subtle"
         >
           {children}
         </table>
