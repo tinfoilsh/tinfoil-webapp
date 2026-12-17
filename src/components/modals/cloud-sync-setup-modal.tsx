@@ -14,6 +14,7 @@ import { SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL } from '@/constants/storage-keys'
 import { useHasCamera } from '@/hooks/use-has-camera'
 import { useToast } from '@/hooks/use-toast'
 import { encryptionService } from '@/services/encryption/encryption-service'
+import { extractKeyFromPEM } from '@/services/keys/backup-key-text'
 import { PasskeyTimeoutError, PrfNotSupportedError } from '@/services/passkey'
 import { setCloudSyncEnabled as persistCloudSyncEnabled } from '@/utils/cloud-sync-settings'
 import { logError, logInfo } from '@/utils/error-handling'
@@ -369,24 +370,6 @@ ${generatedKey.replace('key_', '')}
     a.click()
     document.body.removeChild(a)
     URL.revokeObjectURL(url)
-  }
-
-  const extractKeyFromPEM = (pemContent: string): string | null => {
-    const lines = pemContent.split('\n')
-    const startIndex = lines.findIndex((line) =>
-      line.includes('BEGIN TINFOIL CHAT ENCRYPTION KEY'),
-    )
-    const endIndex = lines.findIndex((line) =>
-      line.includes('END TINFOIL CHAT ENCRYPTION KEY'),
-    )
-
-    if (startIndex !== -1 && endIndex !== -1 && startIndex < endIndex) {
-      const keyLines = lines.slice(startIndex + 1, endIndex)
-      const keyContent = keyLines.join('').trim()
-      return keyContent ? `key_${keyContent}` : null
-    }
-
-    return null
   }
 
   const handleFileImport = useCallback(
