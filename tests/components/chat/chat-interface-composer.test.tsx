@@ -11,6 +11,7 @@ import { localThreadStore } from '@/services/harness/local-threads'
 import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import type { Frame, StoredThread, Turn } from '@/services/harness/types'
+import { prepareInitialUrl } from '@/utils/initial-url'
 import {
   act,
   fireEvent,
@@ -1553,6 +1554,21 @@ it('starts a new chat on the model picked last once the synced profile loads', a
   await send('Which model is this?')
   await waitFor(() => expect(sentTurns()).toHaveLength(1))
   expect(sentTurns()[0].options?.model).toBe(otherModel.id)
+})
+
+it('sends a guest prompt from the address without requiring sign-in', async () => {
+  chatPage.auth = SIGNED_OUT
+  signIn({ userId: null })
+  answerTurns()
+  window.history.replaceState(null, '', '/?q=What+is+two+plus+two%3F')
+  onTestFinished(() => window.history.replaceState(null, '', '/'))
+  prepareInitialUrl()
+  expect(window.location.search).toBe('')
+
+  render(view())
+
+  await waitFor(() => expect(sentTurns()).toHaveLength(1))
+  expect(sentTurns()[0].content).toBe('What is two plus two?')
 })
 
 it('sends a message from the address on the model picked last', async () => {

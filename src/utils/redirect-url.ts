@@ -40,6 +40,26 @@ export function sanitizeRelativeRedirect(value: unknown): string | null {
 export const MESSAGE_QUERY_PARAM = 'q'
 export const MESSAGE_HASH_PREFIX = '#send='
 
+export function extractMessageMarkers(url: URL) {
+  const query = url.searchParams.get(MESSAGE_QUERY_PARAM)
+  const hash = url.hash.startsWith(MESSAGE_HASH_PREFIX) ? url.hash : ''
+  if (query !== null) url.searchParams.delete(MESSAGE_QUERY_PARAM)
+  if (hash) url.hash = ''
+  return { query, hash }
+}
+
+// Clerk can also read redirect parameters directly from the browser URL.
+export function sanitizeRedirectParams(params: URLSearchParams) {
+  for (const key of REDIRECT_PARAMS) {
+    const values = params.getAll(key)
+    if (!values.length) continue
+    const safe =
+      values.length === 1 ? sanitizeRelativeRedirect(values[0]) : null
+    if (!safe) params.delete(key)
+    else if (safe !== values[0]) params.set(key, safe)
+  }
+}
+
 /**
  * Removes the `?q=` and `#send=` prefill markers from a relative path. Those
  * carry message text, so they must not be forwarded through sign-in links or
@@ -47,8 +67,7 @@ export const MESSAGE_HASH_PREFIX = '#send='
  */
 export function stripMessageMarkers(relativePath: string): string {
   const url = new URL(relativePath, PLACEHOLDER_ORIGIN)
-  url.searchParams.delete(MESSAGE_QUERY_PARAM)
-  if (url.hash.startsWith(MESSAGE_HASH_PREFIX)) url.hash = ''
+  extractMessageMarkers(url)
   return url.pathname + url.search + url.hash
 }
 
