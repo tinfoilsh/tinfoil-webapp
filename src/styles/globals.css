@@ -227,11 +227,24 @@ html[data-chat-text-size='xx-large'] {
 
 /* Allow tables to break out of the max-w-3xl message container */
 .table-breakout {
-  width: fit-content;
+  width: 100%;
   position: relative;
   left: 50%;
   transform: translateX(-50%);
-  transition: max-width 0.3s ease;
+  transition: width 0.3s ease;
+}
+
+.table-breakout th:first-child:nth-last-child(4) {
+  width: 28%;
+}
+
+.table-breakout :is(th, td) {
+  overflow-wrap: anywhere;
+}
+
+.prose .table-breakout :is(a:not(.not-prose), code) {
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 /* On mobile, disable breakout positioning to prevent horizontal page scroll.
@@ -318,7 +331,7 @@ html[data-chat-text-size='xx-large'] {
   vertical-align: baseline !important;
 }
 
-.prose a {
+.prose a:not(.not-prose) {
   vertical-align: baseline !important;
 }
 
@@ -407,7 +420,7 @@ html[data-chat-text-size='xx-large'] {
   vertical-align: baseline !important;
 }
 
-.dark .prose a {
+.dark .prose a:not(.not-prose) {
   vertical-align: baseline !important;
 }
 

@@ -190,6 +190,15 @@
     --chart-5: 340 75% 55%;
   }
 
+  :is(.dark, [data-theme='dark']) .chat-conversation {
+    --surface-chat-background: 220 12.5% 9.4%;
+    --surface-message-user: 220 10% 11.8%;
+  }
+
+  :is(.dark, [data-theme='dark']) .chat-conversation .prose {
+    --content-primary: 220 9.4% 87.1%;
+  }
+
   /* Accent presets: the color of actions and selections (primary) and of
      accent text, icons and indicators (highlight). A preset applies to the
      element that names it in data-accent and everything inside it, so a

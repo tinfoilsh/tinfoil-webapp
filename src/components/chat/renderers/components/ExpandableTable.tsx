@@ -5,9 +5,7 @@ import {
   TfChevronLeftAnimated,
   TfChevronRightAnimated,
 } from '@tinfoilsh/tinfoil-icons/animated'
-import { useCallback, useEffect, useRef, useState } from 'react'
-
-const COLLAPSED_MAX_WIDTH_REM = 52
+import { useEffect, useRef, useState } from 'react'
 
 interface ExpandableTableProps {
   children: React.ReactNode
@@ -15,18 +13,10 @@ interface ExpandableTableProps {
 
 export function ExpandableTable({ children }: ExpandableTableProps) {
   const [isExpanded, setIsExpanded] = useState(false)
-  const [canExpand, setCanExpand] = useState(false)
+  const [overflows, setOverflows] = useState(false)
   const [isMobile, setIsMobile] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
-
-  const checkOverflow = useCallback(() => {
-    const el = containerRef.current
-    if (!el) return
-    const collapsedPx =
-      COLLAPSED_MAX_WIDTH_REM *
-      parseFloat(getComputedStyle(document.documentElement).fontSize)
-    setCanExpand(el.scrollWidth > collapsedPx)
-  }, [])
+  const tableRef = useRef<HTMLTableElement>(null)
 
   useEffect(() => {
     const checkMobile = () =>
@@ -37,49 +27,45 @@ export function ExpandableTable({ children }: ExpandableTableProps) {
   }, [])
 
   useEffect(() => {
-    checkOverflow()
-
-    const observer = new ResizeObserver(checkOverflow)
-    if (containerRef.current) {
-      observer.observe(containerRef.current)
-    }
+    const container = containerRef.current
+    const table = tableRef.current
+    if (!container || !table) return
+    const observer = new ResizeObserver(() => {
+      setOverflows(container.scrollWidth > container.clientWidth)
+    })
+    observer.observe(container)
+    observer.observe(table)
     return () => observer.disconnect()
-  }, [checkOverflow])
+  }, [])
 
   const toggle = () => setIsExpanded((prev) => !prev)
 
   const chevronBase =
     'pointer-events-auto flex h-7 w-7 items-center justify-center rounded-full border border-border-subtle bg-white text-content-secondary shadow hover:text-content-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-border-strong dark:bg-zinc-800'
 
-  const collapsed = canExpand && !isExpanded
-  const expanded = canExpand && isExpanded
+  const collapsed = overflows && !isExpanded
+  const expanded = isExpanded && !isMobile
 
   // On mobile, tables stay within bounds and scroll horizontally inside their container
-  const showExpandControls = canExpand && !isMobile
+  const showExpandControls = (overflows || isExpanded) && !isMobile
 
   return (
     <div
       className={`table-breakout group/table relative my-4 ${collapsed && !isMobile ? 'rounded-lg border border-border-subtle' : ''}`}
-      style={
-        isMobile
-          ? undefined
-          : {
-              maxWidth: isExpanded
-                ? 'calc(100cqw - 2rem)'
-                : `${COLLAPSED_MAX_WIDTH_REM}rem`,
-            }
-      }
+      style={expanded ? { width: 'calc(100cqw - 2rem)' } : undefined}
     >
       <div
         ref={containerRef}
-        tabIndex={0}
+        tabIndex={overflows ? 0 : undefined}
         role="group"
-        aria-label="Table, scroll horizontally to see more"
+        aria-label={
+          overflows ? 'Table, scroll horizontally to see more' : 'Table'
+        }
         className="relative z-0 overflow-x-auto"
       >
         <table
-          className="divide-y divide-border-subtle"
-          style={isMobile ? undefined : { minWidth: 'max-content' }}
+          ref={tableRef}
+          className="my-0 w-full divide-y divide-border-subtle"
         >
           {children}
         </table>
