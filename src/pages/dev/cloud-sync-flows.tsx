@@ -40,7 +40,8 @@ const PROTECTED_STORAGE_KEYS = [
 ] as const
 
 type RecoveryOutcome = 'success' | 'auth_failed' | 'stale_backup'
-type StartFreshOutcome = 'success' | 'failure' | 'key_changed'
+type StartFreshOutcome =
+  'success' | 'failure' | 'key_changed' | 'registry_unreachable'
 type FirstTimeOutcome = 'success' | 'cancelled'
 
 interface Scenario {
@@ -278,10 +279,14 @@ export default function CloudSyncFlowsDevPage() {
 
   const handleReadStartFreshConfirmation =
     useCallback(async (): Promise<StartFreshConfirmation> => {
-      appendLog('readStartFreshConfirmation() → simulating an empty registry')
+      const unreachable = startFreshOutcome === 'registry_unreachable'
+      appendLog(
+        `readStartFreshConfirmation() → simulating ${unreachable ? 'an unreachable registry' : 'an empty registry'}`,
+      )
       await simulateLatency()
+      if (unreachable) throw new Error('Simulated unreachable key registry')
       return { etag: IF_MATCH_SENTINELS.AnyKey }
-    }, [appendLog])
+    }, [appendLog, startFreshOutcome])
 
   const handleRecoverWithPasskey = useCallback(async (): Promise<boolean> => {
     const outcome = scenario?.recoveryOutcome ?? 'success'
@@ -392,6 +397,9 @@ export default function CloudSyncFlowsDevPage() {
                   <option value="success">success</option>
                   <option value="failure">failure</option>
                   <option value="key_changed">key_changed</option>
+                  <option value="registry_unreachable">
+                    registry_unreachable
+                  </option>
                 </select>
               </label>
               <label className="flex flex-col gap-1 text-xs text-content-secondary">
