@@ -167,6 +167,9 @@ beforeEach(() => {
   passkey.setupPasskey
     .mockReset()
     .mockRejectedValue(new Error('Unexpected passkey setup'))
+  passkey.setupNewKeySplit
+    .mockReset()
+    .mockRejectedValue(new Error('Unexpected new key split'))
   passkey.isPrfSupported.mockReset().mockResolvedValue(true)
   toasts.toast.mockClear()
   errorHandling.logError.mockClear()
@@ -496,9 +499,10 @@ it('says why a fresh key stays unbacked when the passkey chosen is on another de
   )
 })
 
-it('starts fresh over the key the user confirmed, and asks again once another device changed it', async () => {
-  passkey.state = { manualRecoveryNeeded: true }
-  passkey.isPrfSupported.mockResolvedValue(false)
+// A locked account whose registry refuses a registration over any state
+// but the one it holds now, `current`, which a test changes as another
+// device would; what was sent to register.
+function accountStartedFreshElsewhere() {
   const current = {
     key_id: 'a1'.repeat(32),
     etag: 'E1',
@@ -525,11 +529,12 @@ it('starts fresh over the key the user confirmed, and asks again once another de
     }
     return answer(path, input)
   })
-  render(view())
-  fireEvent.click(
-    (await screen.findAllByRole('button', { name: 'Set Up Cloud Sync' }))[0],
-  )
-  fireEvent.click(await screen.findByRole('button', { name: /Start Fresh/ }))
+  return { current, registered }
+}
+
+// Confirms starting fresh as another device changes the key of the account
+// at `current`.
+async function confirmStartFreshAsKeyChanges(current: object) {
   const confirm = await screen.findByRole('button', {
     name: /Yes, start fresh/,
   })
@@ -537,6 +542,18 @@ it('starts fresh over the key the user confirmed, and asks again once another de
   // Another device starts fresh while this one shows the confirmation.
   Object.assign(current, { key_id: 'b2'.repeat(32), etag: 'E2' })
   fireEvent.click(confirm)
+}
+
+it('starts fresh over the key the user confirmed, and asks again once another device changed it', async () => {
+  passkey.state = { manualRecoveryNeeded: true }
+  passkey.isPrfSupported.mockResolvedValue(false)
+  const { current, registered } = accountStartedFreshElsewhere()
+  render(view())
+  fireEvent.click(
+    (await screen.findAllByRole('button', { name: 'Set Up Cloud Sync' }))[0],
+  )
+  fireEvent.click(await screen.findByRole('button', { name: /Start Fresh/ }))
+  await confirmStartFreshAsKeyChanges(current)
 
   expect(
     await screen.findByText(
@@ -591,39 +608,11 @@ it('asks again over the new key when another device changes it before a passkey 
   passkey.setupNewKeySplit.mockResolvedValue(
     await encryptionService.generateKey(),
   )
-  const current = {
-    key_id: 'a1'.repeat(32),
-    etag: 'E1',
-    has_data: true,
-    bundles: {},
-  }
-  const registered = lockedCloudAccount(current)
-  const answer = client.post.getMockImplementation()!
-  client.post.mockImplementation(async (path: string, input: unknown) => {
-    if (path === '/v1/keys/register') {
-      registered.push(input)
-      throw new HarnessError(
-        {
-          message: 'stale key',
-          code: 'KEY_MISMATCH',
-          action: 'unlock',
-          keyId: current.key_id,
-        },
-        409,
-      )
-    }
-    return answer(path, input)
-  })
+  const { current, registered } = accountStartedFreshElsewhere()
   render(view())
   fireEvent.click(await screen.findByRole('button', { name: 'Unlock' }))
   fireEvent.click(await screen.findByRole('button', { name: /Start Fresh/ }))
-  const confirm = await screen.findByRole('button', {
-    name: /Yes, start fresh/,
-  })
-  await waitFor(() => expect(confirm).toBeEnabled())
-  // Another device starts fresh while this one shows the confirmation.
-  Object.assign(current, { key_id: 'b2'.repeat(32), etag: 'E2' })
-  fireEvent.click(confirm)
+  await confirmStartFreshAsKeyChanges(current)
 
   expect(
     await screen.findByText(
