@@ -71,11 +71,12 @@ const NEW_CREDENTIAL = 'CgsM'
 const PRF = { output: new Uint8Array(32).fill(9) }
 // Output a passkey gave when reached from another device, unlike its own.
 const ELSEWHERE_PRF = { output: new Uint8Array(32).fill(5) }
-const bundle = (credentialId: string) => ({
+const bundle = (credentialId: string, transports?: string[]) => ({
   credential_id: credentialId,
   kek_iv: '00'.repeat(12),
   encrypted_keys: '00'.repeat(48),
   bundle_version: 1,
+  ...(transports ? { transports } : {}),
 })
 const registry =
   (...credentialIds: string[]) =>
@@ -593,6 +594,45 @@ it.each([
   },
 )
 
+// The registry of a workspace whose only passkey, NAMED_CREDENTIAL, reported
+// `transports` when it was created.
+const holdingPasskeyThatReported = (transports: string[]) => async () => ({
+  key_id: 'kid',
+  bundles: { [NAMED_CREDENTIAL]: bundle(NAMED_CREDENTIAL, transports) },
+})
+
+it.each([
+  ['a security key, wraps with what it gave', ['usb'], 0],
+  ['a phone, asks for it instead', ['hybrid'], 1],
+])(
+  'with output cached from a passkey the registry records as %s',
+  async (_name, transports, asked) => {
+    registries.personal = holdingPasskeyThatReported(transports)
+    cachePasskey(NAMED_CREDENTIAL, 'cross-platform')
+    await open(ACME)
+
+    expect(await backUp()).toBe(true)
+
+    expect(mocks.evaluate).toHaveBeenCalledTimes(asked)
+    expect(await unwrapRegistered()).toEqual(KEY_BYTES)
+  },
+)
+
+it('backs up with a security key the registry records, reached from another device', async () => {
+  registries.personal = holdingPasskeyThatReported(['nfc', 'usb'])
+  mocks.evaluate.mockResolvedValue({
+    credentialId: NAMED_CREDENTIAL,
+    prfResult: PRF,
+    authenticatorAttachment: 'cross-platform',
+  })
+  await open(ACME)
+
+  expect(await backUp()).toBe(true)
+
+  expect(registered!.initial_bundle.credential_id).toBe(NAMED_CREDENTIAL)
+  expect(await unwrapRegistered()).toEqual(KEY_BYTES)
+})
+
 it('backs up with a security key this browser created, reached from another device', async () => {
   localStorage.setItem(
     SECURITY_KEY_PASSKEY_CREDENTIAL_IDS,
@@ -624,6 +664,29 @@ it("wraps every key of the device's history with a new security key", async () =
   expect(await backUp()).toBe(true)
 
   expect(registered!.initial_bundle.credential_id).toBe(NEW_CREDENTIAL)
+})
+
+it('uses a security key an authenticator holds, which the registry records as one', async () => {
+  await openHoldingPasskeys()
+  current = async () => ({
+    key_id: await deriveTinfoilKeyIdHex(KEY_BYTES),
+    bundles: { [CACHED_CREDENTIAL]: bundle(CACHED_CREDENTIAL, ['usb']) },
+  })
+  mocks.create.mockRejectedValue(new PasskeyAlreadyRegisteredError())
+  mocks.evaluate.mockResolvedValue({
+    credentialId: CACHED_CREDENTIAL,
+    prfResult: PRF,
+    authenticatorAttachment: 'cross-platform',
+  })
+  const { result } = renderBackup()
+
+  let done = false
+  await act(async () => {
+    done = await result.current.addPasskeyToThisDevice()
+  })
+
+  expect(done).toBe(true)
+  expect(added).toEqual([])
 })
 
 it("creates no passkey for a user without seats whose registry can't be read", async () => {

@@ -1,5 +1,9 @@
 import type { PasskeyUser, PRFResult, WrappedKey } from '@tinfoilsh/passkey-kit'
-import { keyCurrent, type KeyCurrentResponse } from '../harness/keys'
+import {
+  keyCurrent,
+  type KeyCurrentBundle,
+  type KeyCurrentResponse,
+} from '../harness/keys'
 import { ROUTES } from '../harness/protocol'
 import { harnessAPI } from '../harness/runtime'
 import { currentWorkspace, refreshWorkspaces } from '../workspaces'
@@ -7,6 +11,7 @@ import {
   createAndWrapTinfoilKey,
   evaluateTinfoilCredential,
   isKnownSecurityKey,
+  isSecurityKey,
   PasskeyAlreadyRegisteredError,
   passkeyKeyManager,
   PasskeyNotOnThisDeviceError,
@@ -24,13 +29,15 @@ export interface PasskeyWrappedKey {
 // The passkey a backup wraps its key with: a new one, which no authenticator
 // holding one of the passkeys the user holds already creates, or one the
 // user holds, as the key registries name them and this device used them.
-export type PasskeyChoice =
+// Either way, the passkeys the registries record as security keys.
+export type PasskeyChoice = { securityKeys: string[] } & (
   | { create: true; excluded: string[] }
   | { create: false; registered: string[]; candidates: string[] }
+)
 
-// The passkeys another workspace's key registry names, read through a client
+// The bundles another workspace's key registry holds, read through a client
 // of that workspace.
-async function registeredIn(org: string | null): Promise<string[]> {
+async function registeredIn(org: string | null): Promise<KeyCurrentBundle[]> {
   const api = harnessAPI()
   const client = api.client.forWorkspace(org)
   try {
@@ -39,7 +46,7 @@ async function registeredIn(org: string | null): Promise<string[]> {
       {},
       api.lifetime.signal,
     )
-    return Object.keys(current.bundles ?? {})
+    return Object.values(current.bundles ?? {})
   } finally {
     client.dispose()
   }
@@ -65,13 +72,21 @@ export async function choosePasskey(): Promise<PasskeyChoice> {
   ]
   const reads = await Promise.allSettled([
     keyCurrent(harnessAPI().lifetime.signal).then(({ bundles }) =>
-      Object.keys(bundles),
+      Object.values(bundles),
     ),
     ...others.map(registeredIn),
   ])
-  const registered = new Set(
-    reads.flatMap((read) => (read.status === 'fulfilled' ? read.value : [])),
+  const bundles = reads.flatMap((read) =>
+    read.status === 'fulfilled' ? read.value : [],
   )
+  const registered = new Set(bundles.map((bundle) => bundle.credential_id))
+  const securityKeys = [
+    ...new Set(
+      bundles
+        .filter((bundle) => isSecurityKey(bundle.transports ?? []))
+        .map((bundle) => bundle.credential_id),
+    ),
+  ]
   const candidates = new Set([
     ...registered,
     ...getThisDevicePasskeyCredentialIds(),
@@ -85,9 +100,10 @@ export async function choosePasskey(): Promise<PasskeyChoice> {
       create: false,
       registered: [...registered],
       candidates: [...candidates],
+      securityKeys,
     }
   if (failure) throw failure.reason
-  return { create: true, excluded: [...candidates] }
+  return { create: true, excluded: [...candidates], securityKeys }
 }
 
 // Wraps a content key for a passkey backup with the passkey chosen for it.
@@ -107,23 +123,28 @@ export async function wrapKeyWithTinfoilPasskey(
       })
     } catch (error) {
       if (!(error instanceof PasskeyAlreadyRegisteredError)) throw error
-      return wrapWithHeldPasskey(input.key, choice.excluded)
+      return wrapWithHeldPasskey(
+        input.key,
+        choice.excluded,
+        choice.securityKeys,
+      )
     }
   }
   const cached = await rewrapKeyWithCachedPasskey({
     key: input.key,
-    securityKeys: [],
+    securityKeys: choice.securityKeys,
   })
   if (cached && choice.registered.includes(cached.credentialId))
     return { credentialId: cached.credentialId, wrappedKey: cached }
-  return wrapWithHeldPasskey(input.key, choice.candidates)
+  return wrapWithHeldPasskey(input.key, choice.candidates, choice.securityKeys)
 }
 
 // Wraps [key] with the passkey the user picks among [candidates], the ones
-// they hold.
+// they hold, of which the registries record [securityKeys] as security keys.
 async function wrapWithHeldPasskey(
   key: Uint8Array,
   candidates: string[],
+  securityKeys: string[],
 ): Promise<PasskeyWrappedKey | null> {
   const evaluated = await evaluateTinfoilCredential(candidates)
   if (!evaluated) return null
@@ -132,7 +153,7 @@ async function wrapWithHeldPasskey(
   // A security key's is the same everywhere.
   if (
     evaluated.authenticatorAttachment !== 'platform' &&
-    !isKnownSecurityKey(evaluated.credentialId, [])
+    !isKnownSecurityKey(evaluated.credentialId, securityKeys)
   )
     throw new PasskeyNotOnThisDeviceError()
   return {

@@ -73,6 +73,11 @@ export interface KeyCurrentBundle {
   bundle_version?: number
   created_at?: string
   updated_at?: string
+  /**
+   * The WebAuthn transports the passkey reported when it was created.
+   * Absent where none were recorded, or the registry records none yet.
+   */
+  transports?: string[]
 }
 
 export interface KeyCurrentResponse {
