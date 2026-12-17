@@ -9,7 +9,7 @@
  */
 import { encryptionService } from '@/services/encryption/encryption-service'
 import { HarnessClient } from '@/services/harness/client'
-import { removeBundle } from '@/services/harness/keys'
+import { attachBundleVerifier, removeBundle } from '@/services/harness/keys'
 import {
   activateAPI,
   HarnessAPI,
@@ -99,6 +99,34 @@ describe('wire-contract', () => {
       key: PRIMARY_KEY_B64,
       credential_id: 'AQID',
       removal_secret: '04'.repeat(32),
+      idempotency_key: '05'.repeat(16),
+    })
+  })
+
+  it('attaches a verifier only to the stored bundle, sent as it was read', async () => {
+    secureFetch.mockResolvedValueOnce(response({ ok: true }))
+
+    await attachBundleVerifier({
+      keyId: 'registered-key',
+      keyB64: PRIMARY_KEY_B64,
+      credentialId: 'AQID',
+      kekIvHex: '01'.repeat(12),
+      encryptedKeysHex: '02'.repeat(48),
+      removalVerifierHex: '03'.repeat(32),
+      idempotencyKey: '05'.repeat(16),
+    })
+
+    expect(new URL(secureFetch.mock.calls[0][0]).pathname).toBe(
+      '/v1/keys/add-bundle',
+    )
+    expect(JSON.parse(secureFetch.mock.calls[0][1]!.body as string)).toEqual({
+      key_id: 'registered-key',
+      key: PRIMARY_KEY_B64,
+      credential_id: 'AQID',
+      kek_iv: '01'.repeat(12),
+      encrypted_keys: '02'.repeat(48),
+      removal_verifier: '03'.repeat(32),
+      attach_verifier_only: true,
       idempotency_key: '05'.repeat(16),
     })
   })

@@ -29,6 +29,7 @@ import { encryptionService } from '../encryption/encryption-service'
 import {
   bytesToBase64,
   addBundle as enclaveAddBundle,
+  attachBundleVerifier as enclaveAttachBundleVerifier,
   keyCurrent as enclaveKeyCurrent,
   registerKey as enclaveRegisterKey,
   removeBundle as enclaveRemoveBundle,
@@ -252,7 +253,8 @@ export type PasskeyRemoval = 'removed' | 'cancelled' | 'unproven' | 'failed'
  * Removes the bundle of the passkey [credentialId] from the current key,
  * proven with the removal secret that passkey's output derives. A bundle
  * registered before verifiers is first claimed with its verifier, sent
- * with the same bytes, once the passkey opened it.
+ * with the same bytes, once the passkey opened it. A bundle gone by then
+ * counts as removed; any other refusal of the claim stops the removal.
  */
 export async function deletePasskeyCredential(
   credentialId: string,
@@ -272,15 +274,25 @@ export async function deletePasskeyCredential(
     try {
       const keyB64 = requirePrimaryKeyB64()
       if (!bundle.has_removal_verifier) {
-        await enclaveAddBundle({
-          keyId: resp.key_id,
-          keyB64,
-          credentialId,
-          kekIvHex: bundle.kek_iv,
-          encryptedKeysHex: bundle.encrypted_keys,
-          removalVerifierHex: await removalVerifierHex(secret),
-          idempotencyKey: newIdempotencyKey(),
-        })
+        try {
+          await enclaveAttachBundleVerifier({
+            keyId: resp.key_id,
+            keyB64,
+            credentialId,
+            kekIvHex: bundle.kek_iv,
+            encryptedKeysHex: bundle.encrypted_keys,
+            removalVerifierHex: await removalVerifierHex(secret),
+            idempotencyKey: newIdempotencyKey(),
+          })
+        } catch (error) {
+          // Another device removed it after it was read.
+          if (
+            error instanceof HarnessError &&
+            error.code === HARNESS_KEY_CODES.BundleNotFound
+          )
+            return 'removed'
+          throw error
+        }
       }
       await enclaveRemoveBundle({
         keyId: resp.key_id,

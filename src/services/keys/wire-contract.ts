@@ -31,4 +31,9 @@ export const HARNESS_KEY_CODES = {
    * data.
    */
   KeyMismatch: 'KEY_MISMATCH',
+  /**
+   * The key holds no bundle for the passkey a verifier was sent for, as
+   * when another device removed it after this one read it.
+   */
+  BundleNotFound: 'BUNDLE_NOT_FOUND',
 } as const

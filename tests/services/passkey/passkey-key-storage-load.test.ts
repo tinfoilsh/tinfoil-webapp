@@ -3,6 +3,7 @@
  */
 
 import { encryptionService } from '@/services/encryption/encryption-service'
+import { HarnessError } from '@/services/harness/sse'
 import {
   passkeyKeyManager,
   TINFOIL_PASSKEY_PROFILE,
@@ -28,6 +29,7 @@ vi.mock('@/utils/error-handling', () => ({
 const mockKeyCurrent = vi.fn()
 const mockRemoveBundle = vi.fn()
 const mockAddBundle = vi.fn()
+const mockAttachBundleVerifier = vi.fn()
 const PRIMARY_KEY = `key_${'ar'.repeat(32)}`
 const PRIMARY_KEY_B64 = 'ERERERERERERERERERERERERERERERERERERERERERE='
 
@@ -40,6 +42,8 @@ vi.mock('@/services/harness/keys', async () => {
     keyCurrent: (...args: unknown[]) => mockKeyCurrent(...args),
     removeBundle: (...args: unknown[]) => mockRemoveBundle(...args),
     addBundle: (...args: unknown[]) => mockAddBundle(...args),
+    attachBundleVerifier: (...args: unknown[]) =>
+      mockAttachBundleVerifier(...args),
   }
 })
 
@@ -52,6 +56,9 @@ describe('passkey-key-storage load + delete (enclave wire)', () => {
     mockAddBundle
       .mockReset()
       .mockRejectedValue(new Error('Unexpected bundle addition'))
+    mockAttachBundleVerifier
+      .mockReset()
+      .mockRejectedValue(new Error('Unexpected verifier attachment'))
     encryptionService.clearKey()
     await encryptionService.setKey(PRIMARY_KEY)
   })
@@ -192,7 +199,7 @@ describe('passkey-key-storage load + delete (enclave wire)', () => {
       expect(await deletePasskeyCredential(CREDENTIAL)).toBe('removed')
 
       expect(asked).not.toHaveBeenCalled()
-      expect(mockAddBundle).not.toHaveBeenCalled()
+      expect(mockAttachBundleVerifier).not.toHaveBeenCalled()
       expect(mockRemoveBundle).toHaveBeenCalledExactlyOnceWith({
         keyId: 'abc',
         keyB64: PRIMARY_KEY_B64,
@@ -205,12 +212,13 @@ describe('passkey-key-storage load + delete (enclave wire)', () => {
     it('claims a bundle registered without a verifier, with its bytes as they are, before removing it', async () => {
       const wrapped = await holdingBundle(false)
       passkeyAnswers(PRF_OUTPUT)
-      mockAddBundle.mockResolvedValue({ ok: true })
+      mockAttachBundleVerifier.mockResolvedValue({ ok: true })
 
       expect(await deletePasskeyCredential(CREDENTIAL)).toBe('removed')
 
       const secret = await secretOf(wrapped)
-      expect(mockAddBundle).toHaveBeenCalledExactlyOnceWith({
+      expect(mockAddBundle).not.toHaveBeenCalled()
+      expect(mockAttachBundleVerifier).toHaveBeenCalledExactlyOnceWith({
         keyId: 'abc',
         keyB64: PRIMARY_KEY_B64,
         credentialId: CREDENTIAL,
@@ -222,10 +230,30 @@ describe('passkey-key-storage load + delete (enclave wire)', () => {
       expect(mockRemoveBundle).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ removalSecretHex: removalSecretHex(secret) }),
       )
-      expect(mockAddBundle.mock.invocationCallOrder[0]).toBeLessThan(
+      expect(mockAttachBundleVerifier.mock.invocationCallOrder[0]).toBeLessThan(
         mockRemoveBundle.mock.invocationCallOrder[0],
       )
     })
+
+    it.each([
+      ['another device removed it', 'BUNDLE_NOT_FOUND', 404, 'removed'],
+      ['it changed or has another verifier', 'BUNDLE_EXISTS', 409, 'failed'],
+    ] as const)(
+      'neither stores nor removes the bundle when its claim is refused as %s',
+      async (_name, code, status, outcome) => {
+        await holdingBundle(false)
+        passkeyAnswers(PRF_OUTPUT)
+        mockAttachBundleVerifier.mockRejectedValue(
+          new HarnessError({ code, message: code, action: 'stop' }, status),
+        )
+
+        expect(await deletePasskeyCredential(CREDENTIAL)).toBe(outcome)
+
+        expect(mockAttachBundleVerifier).toHaveBeenCalledOnce()
+        expect(mockAddBundle).not.toHaveBeenCalled()
+        expect(mockRemoveBundle).not.toHaveBeenCalled()
+      },
+    )
 
     it.each([
       [
@@ -243,7 +271,7 @@ describe('passkey-key-storage load + delete (enclave wire)', () => {
         expect(await deletePasskeyCredential(CREDENTIAL)).toBe(outcome)
 
         expect(asked).toHaveBeenCalledOnce()
-        expect(mockAddBundle).not.toHaveBeenCalled()
+        expect(mockAttachBundleVerifier).not.toHaveBeenCalled()
         expect(mockRemoveBundle).not.toHaveBeenCalled()
       },
     )

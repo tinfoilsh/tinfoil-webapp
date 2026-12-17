@@ -102,6 +102,19 @@ export interface AddBundleRequest extends KeyRegisterBundleInput {
   idempotencyKey: string
 }
 
+export interface AttachVerifierRequest {
+  keyId: string
+  keyB64: string
+  /** The stored bundle's credential id, IV and wrapped key, as read. */
+  credentialId: string
+  kekIvHex: string
+  encryptedKeysHex: string
+  /** The verifier of the removal secret the bundle's passkey derives. */
+  removalVerifierHex: string
+  /** Client-generated idempotency key, e.g. `newIdempotencyKey()`. */
+  idempotencyKey: string
+}
+
 export interface RemoveBundleRequest {
   keyId: string
   keyB64: string
@@ -181,6 +194,28 @@ export async function addBundle(req: AddBundleRequest): Promise<OKResponse> {
     key_id: req.keyId,
     key: req.keyB64,
     ...bundleBody(req),
+    idempotency_key: req.idempotencyKey,
+  })
+}
+
+/**
+ * Give the stored bundle, sent again byte for byte, its removal verifier,
+ * once its passkey opened it. It never stores a bundle: one the key no
+ * longer has is refused with BUNDLE_NOT_FOUND, and one that differs or
+ * keeps another verifier with BUNDLE_EXISTS.
+ */
+export async function attachBundleVerifier(
+  req: AttachVerifierRequest,
+): Promise<OKResponse> {
+  const client = keyClient
+  return client.post<OKResponse>(ROUTES.keysAddBundle, {
+    key_id: req.keyId,
+    key: req.keyB64,
+    credential_id: req.credentialId,
+    kek_iv: req.kekIvHex,
+    encrypted_keys: req.encryptedKeysHex,
+    removal_verifier: req.removalVerifierHex,
+    attach_verifier_only: true,
     idempotency_key: req.idempotencyKey,
   })
 }
