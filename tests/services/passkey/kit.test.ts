@@ -3,6 +3,7 @@ import {
   createAndWrapTinfoilKey,
   evaluateTinfoilCredential,
   getPasskeyCapability,
+  PasskeyAlreadyRegisteredError,
   passkeyKeyManager,
   PasskeyTimeoutError,
   PrfNotSupportedError,
@@ -104,6 +105,7 @@ describe('Tinfoil passkey manager configuration', () => {
       createAndWrapTinfoilKey({
         user: { id: new Uint8Array([1]), name: 'person@example.com' },
         key: EXPECTED_KEY,
+        excludeCredentialIds: [],
       }),
     ).resolves.toBeNull()
     expect(navigator.credentials.create).toHaveBeenCalledOnce()
@@ -115,8 +117,32 @@ describe('Tinfoil passkey manager configuration', () => {
       createAndWrapTinfoilKey({
         user: { id: new Uint8Array([1]), name: 'person@example.com' },
         key: EXPECTED_KEY,
+        excludeCredentialIds: [],
       }),
     ).rejects.toMatchObject({ cause: failure })
+  })
+
+  it('creates no passkey beside one the user holds, which the authenticator reports holding', async () => {
+    installCredentials(async () => {
+      throw new DOMException('localized text', 'InvalidStateError')
+    })
+
+    await expect(
+      createAndWrapTinfoilKey({
+        user: { id: new Uint8Array([1]), name: 'person@example.com' },
+        key: EXPECTED_KEY,
+        excludeCredentialIds: [CREDENTIAL_ID, 'BAUG'],
+      }),
+    ).rejects.toBeInstanceOf(PasskeyAlreadyRegisteredError)
+    const options = vi.mocked(navigator.credentials.create).mock.calls[0][0]!
+    expect(
+      options.publicKey!.excludeCredentials!.map(({ id }) => [
+        ...new Uint8Array(id as ArrayBuffer),
+      ]),
+    ).toEqual([
+      [1, 2, 3],
+      [4, 5, 6],
+    ])
   })
 
   it('maps evaluateCredential cancellation without touching legacy crypto', async () => {
@@ -153,11 +179,16 @@ describe('Tinfoil passkey manager configuration', () => {
     const user = { id: new Uint8Array([1]), name: 'person@example.com' }
 
     installCredentials(async () => credential(1, 'platform'))
-    const platform = await createAndWrapTinfoilKey({ user, key: EXPECTED_KEY })
+    const platform = await createAndWrapTinfoilKey({
+      user,
+      key: EXPECTED_KEY,
+      excludeCredentialIds: [],
+    })
     installCredentials(async () => credential(2, 'cross-platform'))
     const securityKey = await createAndWrapTinfoilKey({
       user,
       key: EXPECTED_KEY,
+      excludeCredentialIds: [],
     })
     installCredentialEvaluation(async () => credential(3, 'cross-platform'))
     const phone = await evaluateTinfoilCredential(['Aw'])
@@ -219,6 +250,7 @@ describe('Tinfoil passkey manager configuration', () => {
       createAndWrapTinfoilKey({
         user: { id: new Uint8Array([1]), name: 'person@example.com' },
         key: EXPECTED_KEY,
+        excludeCredentialIds: [],
       }),
     ).rejects.toBeInstanceOf(PrfNotSupportedError)
 
@@ -227,6 +259,7 @@ describe('Tinfoil passkey manager configuration', () => {
     const pending = createAndWrapTinfoilKey({
       user: { id: new Uint8Array([1]), name: 'person@example.com' },
       key: EXPECTED_KEY,
+      excludeCredentialIds: [],
     })
     pending.catch(() => {})
     await vi.advanceTimersByTimeAsync(60_000)

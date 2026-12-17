@@ -1,5 +1,6 @@
 import {
   LOCAL_PASSKEY_CREDENTIAL_ID,
+  ROAMING_PASSKEY_CREDENTIAL_IDS,
   SECRET_PASSKEY_BACKED_UP,
 } from '@/constants/storage-keys'
 import { usePasskeyBackup } from '@/hooks/use-passkey-backup'
@@ -10,6 +11,7 @@ import { KeyOpensNoDataError } from '@/services/keys/key-opens-no-data'
 import { KeyChangedElsewhereError } from '@/services/keys/start-fresh'
 import { deriveTinfoilKeyIdHex } from '@/services/keys/tinfoil-key-id'
 import {
+  PasskeyAlreadyRegisteredError,
   passkeyKeyManager,
   PasskeyNotOnThisDeviceError,
   TINFOIL_PASSKEY_PROFILE,
@@ -63,6 +65,8 @@ const KEY_BYTES = new Uint8Array(32).fill(7)
 const KEY = encryptionService.encodeKeyFromBytes(KEY_BYTES)
 const NAMED_CREDENTIAL = 'AQID'
 const CACHED_CREDENTIAL = 'BAUG'
+const ROAMING_CREDENTIAL = 'BwgJ'
+const NEW_CREDENTIAL = 'CgsM'
 const PRF = { output: new Uint8Array(32).fill(9) }
 // Output a passkey gave when reached from another device, unlike its own.
 const ELSEWHERE_PRF = { output: new Uint8Array(32).fill(5) }
@@ -505,21 +509,117 @@ it('creates a passkey only for a user who has none in any workspace', async () =
   expect(await unwrapRegistered()).toEqual(KEY_BYTES)
 })
 
-it('creates a passkey in the personal workspace of a user without seats, as before', async () => {
+// What each flow that may create a passkey does, in a hook that just rendered.
+const creatingFlows: [
+  string,
+  (backup: ReturnType<typeof usePasskeyBackup>) => Promise<unknown>,
+][] = [
+  ['backing up the key', (backup) => backup.setupPasskey()],
+  ['adding this device', (backup) => backup.addPasskeyToThisDevice()],
+  ['starting fresh', (backup) => backup.setupNewKeySplit({ etag: 'E1' })],
+]
+
+// A user without seats whose registry names CACHED_CREDENTIAL, on a device
+// that used NAMED_CREDENTIAL here and ROAMING_CREDENTIAL from elsewhere.
+async function openHoldingPasskeys() {
   seats = []
+  current = holding(CACHED_CREDENTIAL)
   localStorage.setItem(LOCAL_PASSKEY_CREDENTIAL_ID, NAMED_CREDENTIAL)
-  createsPasskey(CACHED_CREDENTIAL)
+  localStorage.setItem(
+    ROAMING_PASSKEY_CREDENTIAL_IDS,
+    JSON.stringify([ROAMING_CREDENTIAL]),
+  )
+  await open(null)
+}
+
+it.each(creatingFlows)(
+  'creates a passkey for a user without seats only where none they hold is, when %s',
+  async (_name, flow) => {
+    await openHoldingPasskeys()
+    createsPasskey(NEW_CREDENTIAL)
+    const { result } = renderBackup()
+
+    await act(async () => {
+      await flow(result.current)
+    })
+
+    expect(mocks.create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        excludeCredentialIds: [
+          CACHED_CREDENTIAL,
+          NAMED_CREDENTIAL,
+          ROAMING_CREDENTIAL,
+        ],
+      }),
+    )
+    expect(mocks.evaluate).not.toHaveBeenCalled()
+    expect(client.forWorkspace).not.toHaveBeenCalled()
+  },
+)
+
+it.each([
+  ['adds the passkey it holds, which the registry lacks', NAMED_CREDENTIAL, 1],
+  ['adds nothing for a passkey the registry holds', CACHED_CREDENTIAL, 0],
+])(
+  'asks for the passkey an authenticator holds rather than create another, and %s',
+  async (_name, held, sent) => {
+    await openHoldingPasskeys()
+    mocks.create.mockRejectedValue(new PasskeyAlreadyRegisteredError())
+    mocks.evaluate.mockResolvedValue({
+      credentialId: held,
+      prfResult: PRF,
+      authenticatorAttachment: 'platform',
+    })
+    const { result } = renderBackup()
+
+    let done = false
+    await act(async () => {
+      done = await result.current.addPasskeyToThisDevice()
+    })
+
+    expect(done).toBe(true)
+    expect(mocks.create).toHaveBeenCalledOnce()
+    expect(mocks.evaluate).toHaveBeenCalledExactlyOnceWith([
+      CACHED_CREDENTIAL,
+      NAMED_CREDENTIAL,
+      ROAMING_CREDENTIAL,
+    ])
+    expect(added).toHaveLength(sent)
+    for (const bundle of added) {
+      expect(bundle.credential_id).toBe(held)
+      expect(await unwrapSent(bundle)).toEqual(KEY_BYTES)
+    }
+  },
+)
+
+it("creates no passkey for a user without seats whose registry can't be read", async () => {
+  seats = []
+  current = unreadable
   await open(null)
 
-  expect(await backUp()).toBe(true)
+  expect(await backUp()).toBe(false)
 
-  expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toEqual([
-    expect.stringMatching(/\/api\/chat\/workspaces$/),
-  ])
-  expect(mocks.create).toHaveBeenCalledOnce()
-  expect(mocks.evaluate).not.toHaveBeenCalled()
-  expect(client.forWorkspace).not.toHaveBeenCalled()
-  expect(registered!.initial_bundle.credential_id).toBe(CACHED_CREDENTIAL)
+  expect(mocks.create).not.toHaveBeenCalled()
+  expect(registered).toBeUndefined()
+})
+
+it('backs nothing up with a passkey an authenticator holds that was reached from another device', async () => {
+  await openHoldingPasskeys()
+  mocks.create.mockRejectedValue(new PasskeyAlreadyRegisteredError())
+  mocks.evaluate.mockResolvedValue({
+    credentialId: ROAMING_CREDENTIAL,
+    prfResult: ELSEWHERE_PRF,
+    authenticatorAttachment: 'cross-platform',
+  })
+  const { result } = renderBackup()
+
+  await act(async () => {
+    await expect(
+      result.current.addPasskeyToThisDevice(),
+    ).rejects.toBeInstanceOf(PasskeyNotOnThisDeviceError)
+  })
+
+  expect(added).toEqual([])
 })
 
 it("backs up the personal workspace of a seat holder with a passkey the seats' registries name", async () => {

@@ -6,6 +6,7 @@ import { currentWorkspace, refreshWorkspaces } from '../workspaces'
 import {
   createAndWrapTinfoilKey,
   evaluateTinfoilCredential,
+  PasskeyAlreadyRegisteredError,
   passkeyKeyManager,
   PasskeyNotOnThisDeviceError,
   rewrapKeyWithThisDevicesPasskey,
@@ -19,10 +20,11 @@ export interface PasskeyWrappedKey {
   prfResult?: PRFResult
 }
 
-// The passkey a backup wraps its key with: a new one, or one the user
-// holds, as the key registries name them and this device used them.
+// The passkey a backup wraps its key with: a new one, which no authenticator
+// holding one of the passkeys the user holds already creates, or one the
+// user holds, as the key registries name them and this device used them.
 export type PasskeyChoice =
-  | { create: true }
+  | { create: true; excluded: string[] }
   | { create: false; registered: string[]; candidates: string[] }
 
 // The passkeys another workspace's key registry names, read through a client
@@ -45,19 +47,17 @@ async function registeredIn(org: string | null): Promise<string[]> {
 // Chooses the passkey a backup in the current workspace wraps its key with.
 // A user holds one Tinfoil passkey: a second with the same user handle
 // replaces the first on a synced authenticator, and no key wrapped with the
-// first opens again. So once the user has organization workspaces, every
-// workspace's registry is read, the current one's, the personal one's and
-// each seat's, active or not, and a passkey is created only when none of
-// them nor this device knows one. The choice is made before the user starts
-// a backup, so the passkey prompt does not wait on the network. A list of
-// seats or a registry that cannot be read fails the choice rather than risk
-// a second passkey.
+// first opens again. So every workspace's registry is read, the current
+// one's, the personal one's and each seat's, active or not, and a passkey is
+// created excluding every passkey they and this device know, which an
+// authenticator holding one refuses. Once the user has organization
+// workspaces, a passkey is created only when none of them nor this device
+// knows one. The choice is made before the user starts a backup, so the
+// passkey prompt does not wait on the network. A list of seats or a registry
+// that cannot be read fails the choice rather than risk a second passkey.
 export async function choosePasskey(): Promise<PasskeyChoice> {
   const seats = await refreshWorkspaces()
   const current = currentWorkspace()?.org ?? null
-  // A user without organization workspaces has a passkey created, as before
-  // workspaces.
-  if (!current && !seats.length) return { create: true }
   const others = [
     ...(current ? [null] : []),
     ...seats.map(({ org }) => org).filter((org) => org !== current),
@@ -75,29 +75,53 @@ export async function choosePasskey(): Promise<PasskeyChoice> {
     ...registered,
     ...getThisDevicePasskeyCredentialIds(),
   ])
-  if (candidates.size)
+  const failure = reads.find((read) => read.status === 'rejected')
+  // A user without organization workspaces has a passkey created, as before
+  // workspaces, unless one they hold already is on the authenticator.
+  const seated = current !== null || seats.length > 0
+  if (seated && candidates.size)
     return {
       create: false,
       registered: [...registered],
       candidates: [...candidates],
     }
-  const failure = reads.find((read) => read.status === 'rejected')
   if (failure) throw failure.reason
-  return { create: true }
+  return { create: true, excluded: [...candidates] }
 }
 
 // Wraps a content key for a passkey backup with the passkey chosen for it.
 // The passkey this device last used wraps it without asking, once a
 // registry names it: a passkey removed from its authenticator stays cached.
+// An authenticator that refuses to create a passkey, as it holds one the
+// user has, is asked for that one instead.
 export async function wrapKeyWithTinfoilPasskey(
   input: { user: PasskeyUser; key: Uint8Array },
   choice: PasskeyChoice,
 ): Promise<PasskeyWrappedKey | null> {
-  if (choice.create) return createAndWrapTinfoilKey(input)
+  if (choice.create) {
+    try {
+      return await createAndWrapTinfoilKey({
+        ...input,
+        excludeCredentialIds: choice.excluded,
+      })
+    } catch (error) {
+      if (!(error instanceof PasskeyAlreadyRegisteredError)) throw error
+      return wrapWithHeldPasskey(input.key, choice.excluded)
+    }
+  }
   const cached = await rewrapKeyWithThisDevicesPasskey({ key: input.key })
   if (cached && choice.registered.includes(cached.credentialId))
     return { credentialId: cached.credentialId, wrappedKey: cached }
-  const evaluated = await evaluateTinfoilCredential(choice.candidates)
+  return wrapWithHeldPasskey(input.key, choice.candidates)
+}
+
+// Wraps [key] with the passkey the user picks among [candidates], the ones
+// they hold.
+async function wrapWithHeldPasskey(
+  key: Uint8Array,
+  candidates: string[],
+): Promise<PasskeyWrappedKey | null> {
+  const evaluated = await evaluateTinfoilCredential(candidates)
   if (!evaluated) return null
   // A passkey reached from another device only unlocks: its output there can
   // differ from its output on its own device, where the key would not open.
@@ -107,7 +131,7 @@ export async function wrapKeyWithTinfoilPasskey(
     credentialId: evaluated.credentialId,
     prfResult: evaluated.prfResult,
     wrappedKey: await passkeyKeyManager.wrapKeyWithPRFResult({
-      keyMaterial: input.key,
+      keyMaterial: key,
       credentialId: evaluated.credentialId,
       prfResult: evaluated.prfResult,
     }),

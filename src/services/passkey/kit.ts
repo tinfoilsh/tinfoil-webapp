@@ -195,7 +195,7 @@ export function tinfoilWrappedKeyFromEnclaveBundle(input: {
 }
 
 export type TinfoilPasskeyErrorKind =
-  'unsupported' | 'cancelled' | 'timeout' | 'failed'
+  'unsupported' | 'cancelled' | 'timeout' | 'already_registered' | 'failed'
 
 export function classifyTinfoilPasskeyError(
   error: unknown,
@@ -204,6 +204,7 @@ export function classifyTinfoilPasskeyError(
   if (error.category === 'unsupported') return 'unsupported'
   if (error.category === 'cancelled') return 'cancelled'
   if (error.category === 'timeout') return 'timeout'
+  if (error.category === 'already_registered') return 'already_registered'
   return 'failed'
 }
 
@@ -225,6 +226,15 @@ export class PasskeyNotOnThisDeviceError extends Error {
         'but only a passkey saved on this device can back them up here.',
     )
     this.name = 'PasskeyNotOnThisDeviceError'
+  }
+}
+
+// The authenticator the user picked holds one of the passkeys a creation
+// excluded, which is used rather than replaced by another.
+export class PasskeyAlreadyRegisteredError extends Error {
+  constructor() {
+    super('The authenticator already holds a Tinfoil passkey.')
+    this.name = 'PasskeyAlreadyRegisteredError'
   }
 }
 
@@ -262,12 +272,16 @@ function throwMappedPasskeyError(error: unknown): never {
   const kind = classifyTinfoilPasskeyError(error)
   if (kind === 'unsupported') throw new PrfNotSupportedError()
   if (kind === 'timeout') throw new PasskeyTimeoutError()
+  if (kind === 'already_registered') throw new PasskeyAlreadyRegisteredError()
   throw error
 }
 
 export async function createAndWrapTinfoilKey(input: {
   user: PasskeyUser
   key: Uint8Array
+  // The passkeys the user holds already, which an authenticator holding one
+  // refuses to create another beside.
+  excludeCredentialIds: string[]
 }): Promise<{ credentialId: string; wrappedKey: WrappedKey } | null> {
   try {
     const created = await passkeyKeyManager.createAndWrapKey(input)
