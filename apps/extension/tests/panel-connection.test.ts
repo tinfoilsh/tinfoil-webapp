@@ -108,7 +108,11 @@ test('the composer picks a prompt and a tab without sending either shortcut as t
     verified: true,
   })
   const query = vi.fn(async () => [
-    { id: 12, title: 'Report', url: 'https://reports.example.com/private' },
+    {
+      id: 12,
+      title: 'Report / team@example.org',
+      url: 'https://reports.example.com/private',
+    },
     { id: 13, title: 'Restricted', url: 'chrome://settings' },
     { id: 14, title: 'Report', url: 'https://news.example.org/latest' },
     { id: 15, title: 'Private', url: 'https://example.org', incognito: true },
@@ -145,8 +149,19 @@ test('the composer picks a prompt and a tab without sending either shortcut as t
   const tabs = within(await screen.findByRole('listbox', { name: 'Open tabs' }))
   expect(query).toHaveBeenCalledWith({ windowId: WINDOW })
   expect(tabs.getAllByRole('option')).toHaveLength(2)
+  type('Explain /Report / team@example')
+  press('Enter')
+  expect(composer.value).toBe('Explain ')
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Remove tab: Report / team@example.org',
+    }),
+  )
   type('Explain /NEWS')
-  expect(tabs.getByRole('option', { selected: true })).toHaveTextContent(
+  const filtered = within(
+    await screen.findByRole('listbox', { name: 'Open tabs' }),
+  )
+  expect(filtered.getByRole('option', { selected: true })).toHaveTextContent(
     'news.example.org',
   )
   press('Enter')

@@ -18,7 +18,7 @@ export type ComposerPicker = {
 }
 
 const PROMPT_MENTION = /(?:^|\s)@([^@\r\n]*)$/
-const TAB_MENTION = /(?:^|\s)\/([^/@\r\n]*)$/
+const TAB_MENTION = /(?:^|\s)\/([^\r\n]*)$/
 
 export function useComposerPicker(
   prompts: ComposerPicker | undefined,
@@ -76,8 +76,11 @@ export function useComposerPicker(
     const { value, selectionStart, selectionEnd } = textarea
     const prefix =
       selectionStart === selectionEnd ? value.slice(0, selectionEnd) : ''
-    const tab = tabs && prefix.match(TAB_MENTION)
-    const match = tab || (prompts && prefix.match(PROMPT_MENTION))
+    const prompt = prompts && prefix.match(PROMPT_MENTION)
+    // A tab title can include slashes and email addresses. Only a standalone
+    // prompt trigger starts another picker within the query.
+    const tab = tabs && prefix.slice(prompt?.index).match(TAB_MENTION)
+    const match = tab || prompt
     setMention(
       match
         ? { textarea, value, tab: !!tab, query: match[1], end: selectionEnd }
