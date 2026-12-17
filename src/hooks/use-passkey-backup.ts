@@ -416,11 +416,7 @@ export function usePasskeyBackup({
       choice,
     )
     if (!passkeyResult) return null
-    const wrappedKeys = await wrapTinfoilKeyBundle(
-      passkeyResult.wrappedKey,
-      keys,
-      passkeyResult.prfResult,
-    )
+    const wrappedKeys = await wrapTinfoilKeyBundle(passkeyResult, keys)
     if (!wrappedKeys) return null
 
     const result = await storeEncryptedKeys(wrappedKeys, keys, {
@@ -665,16 +661,20 @@ export function usePasskeyBackup({
         keys.primary,
       )
       if (!primaryBytes) return
-      const wrappedKey = await rewrapKeyWithCachedPasskey({
+      const rewrapped = await rewrapKeyWithCachedPasskey({
         key: primaryBytes,
         securityKeys: [],
       })
-      if (!wrappedKey) return
-      const wrappedKeys = await wrapTinfoilKeyBundle(wrappedKey, {
-        primary: keys.primary,
-        alternatives: keys.alternatives,
-        authorizationMode,
-      })
+      if (!rewrapped) return
+      const { credentialId } = rewrapped.wrappedKey
+      const wrappedKeys = await wrapTinfoilKeyBundle(
+        { credentialId, ...rewrapped },
+        {
+          primary: keys.primary,
+          alternatives: keys.alternatives,
+          authorizationMode,
+        },
+      )
       if (!wrappedKeys) {
         markBackupUpdateNeeded()
         return
@@ -697,7 +697,7 @@ export function usePasskeyBackup({
         return
       }
 
-      setLocalSyncVersion(wrappedKey.credentialId, stored.syncVersion)
+      setLocalSyncVersion(credentialId, stored.syncVersion)
       setLocalBundleVersion(stored.bundleVersion)
       if (isMountedRef.current) {
         setState((prev) => ({
@@ -1715,11 +1715,7 @@ export function usePasskeyBackup({
       // A passkey the registry holds keeps the bundle it has: another would
       // replace it.
       if (!registeredIds.includes(created.credentialId)) {
-        const wrappedKeys = await wrapTinfoilKeyBundle(
-          created.wrappedKey,
-          keyBundle,
-          created.prfResult,
-        )
+        const wrappedKeys = await wrapTinfoilKeyBundle(created, keyBundle)
         if (!wrappedKeys) return false
         await addWrappedKeyForCurrentKey({
           wrappedKeys,

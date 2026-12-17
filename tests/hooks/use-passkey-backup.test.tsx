@@ -328,13 +328,12 @@ describe('usePasskeyBackup', () => {
 
     expect(enrolled).toBe(false)
     expect(mocks.wrapTinfoilKeyBundle).toHaveBeenCalledExactlyOnceWith(
-      { credentialId: 'AQID' },
+      { credentialId: 'AQID', wrappedKey: { credentialId: 'AQID' } },
       {
         primary: 'key_primary',
         alternatives: ['key_alternative'],
         authorizationMode: 'validated',
       },
-      undefined,
     )
     expect(mocks.storeEncryptedKeys).not.toHaveBeenCalled()
   })
@@ -636,9 +635,8 @@ describe('usePasskeyBackup', () => {
         authorizationMode: 'explicit_start_fresh',
       }
       expect(mocks.wrapTinfoilKeyBundle).toHaveBeenCalledWith(
-        primary,
+        { credentialId: 'AQID', wrappedKey: primary },
         keyBundle,
-        undefined,
       )
       expect(mocks.addWrappedKeyForCurrentKey).toHaveBeenCalledWith({
         wrappedKeys,

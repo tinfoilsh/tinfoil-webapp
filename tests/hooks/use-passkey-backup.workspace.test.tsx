@@ -15,6 +15,7 @@ import {
   PasskeyAlreadyRegisteredError,
   passkeyKeyManager,
   PasskeyNotOnThisDeviceError,
+  removalVerifierFor,
   TINFOIL_PASSKEY_PROFILE,
   tinfoilPasskeyStorage,
   tinfoilWrappedKeyFromEnclaveBundle,
@@ -68,6 +69,7 @@ const NAMED_CREDENTIAL = 'AQID'
 const CACHED_CREDENTIAL = 'BAUG'
 const ROAMING_CREDENTIAL = 'BwgJ'
 const NEW_CREDENTIAL = 'CgsM'
+const AAGUID = 'fbfc3007-154e-4ecc-8c0b-6e020557d7bd'
 const PRF = { output: new Uint8Array(32).fill(9) }
 // Output a passkey gave when reached from another device, unlike its own.
 const ELSEWHERE_PRF = { output: new Uint8Array(32).fill(5) }
@@ -196,14 +198,21 @@ function unwrapRegistered() {
 
 // Creating a passkey makes `credentialId`, whose output wraps the key.
 function createsPasskey(credentialId: string) {
-  mocks.create.mockImplementation(async ({ key }: { key: Uint8Array }) => ({
-    credentialId,
-    wrappedKey: await passkeyKeyManager.wrapKeyWithPRFResult({
+  mocks.create.mockImplementation(async ({ key }: { key: Uint8Array }) => {
+    const wrappedKey = await passkeyKeyManager.wrapKeyWithPRFResult({
       keyMaterial: key,
       credentialId,
       prfResult: PRF,
-    }),
-  }))
+    })
+    return {
+      credentialId,
+      wrappedKey,
+      authenticatorAttachment: 'platform',
+      removalVerifierHex: await removalVerifierFor(PRF.output, wrappedKey),
+      aaguid: AAGUID,
+      transports: ['hybrid', 'internal'],
+    }
+  })
 }
 
 // The open workspace's registry as `current`, refusing every registration
@@ -690,6 +699,69 @@ it('uses a security key an authenticator holds, which the registry records as on
   expect(done).toBe(true)
   expect(added).toEqual([])
 })
+
+// The removal verifier of the bundle `sent` to the registry, as derived
+// from [prf], the output that opens it.
+function verifierOf(sent: Record<string, any>, prf = PRF) {
+  return removalVerifierFor(
+    prf.output,
+    tinfoilWrappedKeyFromEnclaveBundle({
+      credentialId: sent.credential_id,
+      kekIvHex: sent.kek_iv,
+      wrappedKeyHex: sent.encrypted_keys,
+    }),
+  )
+}
+
+it("registers a new passkey's bundle with its removal verifier and what the passkey reported", async () => {
+  seats = []
+  createsPasskey(NEW_CREDENTIAL)
+  await open(null)
+
+  expect(await backUp()).toBe(true)
+
+  const sent = registered!.initial_bundle
+  expect(sent).toEqual(
+    expect.objectContaining({
+      removal_verifier: await verifierOf(sent),
+      aaguid: AAGUID,
+      authenticator_attachment: 'platform',
+      transports: ['hybrid', 'internal'],
+    }),
+  )
+})
+
+it.each([
+  [
+    'a passkey it asks for',
+    () => {},
+    (backup: ReturnType<typeof usePasskeyBackup>) =>
+      backup.addPasskeyToThisDevice(),
+  ],
+  [
+    'the passkey this device used last',
+    () => cachePasskey(NAMED_CREDENTIAL),
+    (backup: ReturnType<typeof usePasskeyBackup>) =>
+      backup.updatePasskeyBackup(),
+  ],
+])(
+  'adds a bundle with %s and the removal verifier its output derives',
+  async (_name, prepare, flow) => {
+    prepare()
+    current = holding(CACHED_CREDENTIAL)
+    await open(ACME)
+    const { result } = renderBackup()
+
+    await act(async () => {
+      await flow(result.current)
+    })
+
+    expect(added).toHaveLength(1)
+    expect(added[0].credential_id).toBe(NAMED_CREDENTIAL)
+    expect(added[0].removal_verifier).toBe(await verifierOf(added[0]))
+    expect(added[0]).not.toHaveProperty('aaguid')
+  },
+)
 
 it("creates no passkey for a user without seats whose registry can't be read", async () => {
   seats = []

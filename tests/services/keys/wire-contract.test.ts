@@ -42,6 +42,7 @@ function wrappedKeys() {
       wrappedKeyHex: '02'.repeat(48),
     },
     alternatives: [],
+    removalVerifierHex: '03'.repeat(32),
   }
 }
 
@@ -123,7 +124,51 @@ describe('wire-contract', () => {
           credential_id: 'AQID',
           kek_iv: '01'.repeat(12),
           encrypted_keys: '02'.repeat(48),
+          removal_verifier: '03'.repeat(32),
         },
+      })
+    },
+  )
+
+  it.each([
+    ['names it accepts', ['nfc', 'usb'], { transports: ['nfc', 'usb'] }],
+    ['a name it does not know', ['usb', 'lightning'], {}],
+    ['a name twice', ['usb', 'usb'], {}],
+  ])(
+    "sends a new passkey's transports only as %s",
+    async (_name, transports, sent) => {
+      secureFetch
+        .mockResolvedValueOnce(response({ key_id: null, bundles: {} }))
+        .mockResolvedValueOnce(response({ ok: true, key_id: 'registered-key' }))
+        .mockResolvedValueOnce(
+          response({ key_id: 'registered-key', bundles: {} }),
+        )
+
+      await storeEncryptedKeys(
+        {
+          ...wrappedKeys(),
+          passkey: {
+            aaguid: 'cb69481e-8ff7-4039-93ec-0a2729a154a8',
+            authenticatorAttachment: 'cross-platform',
+            transports,
+          },
+        },
+        {
+          primary: PRIMARY_KEY,
+          alternatives: [],
+          authorizationMode: 'validated',
+        },
+      )
+
+      const body = JSON.parse(secureFetch.mock.calls[1][1]!.body as string)
+      expect(body.initial_bundle).toEqual({
+        credential_id: 'AQID',
+        kek_iv: '01'.repeat(12),
+        encrypted_keys: '02'.repeat(48),
+        removal_verifier: '03'.repeat(32),
+        aaguid: 'cb69481e-8ff7-4039-93ec-0a2729a154a8',
+        authenticator_attachment: 'cross-platform',
+        ...sent,
       })
     },
   )

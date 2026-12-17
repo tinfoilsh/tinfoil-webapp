@@ -29,6 +29,8 @@ import {
   removeBundle as enclaveRemoveBundle,
   hexToB64,
   newIdempotencyKey,
+  type KeyRegisterBundleInput,
+  type PasskeyDetails,
 } from '../harness/keys'
 import { HarnessError } from '../harness/sse'
 import { requirePrimaryKeyB64 } from '../keys/cek-encoding'
@@ -45,6 +47,7 @@ import {
 } from '../keys/start-fresh'
 import { deriveTinfoilKeyIdHex } from '../keys/tinfoil-key-id'
 import { HARNESS_KEY_CODES, IF_MATCH_SENTINELS } from '../keys/wire-contract'
+import type { PasskeyWrappedKey } from './existing-passkey'
 import {
   evaluateTinfoilCredential,
   passkeyKeyManager,
@@ -71,6 +74,10 @@ export interface KeyBundle {
 export interface TinfoilWrappedKeyBundle {
   primary: WrappedKey
   alternatives: WrappedKey[]
+  /** The verifier of the removal secret for [primary], which the registry keeps. */
+  removalVerifierHex: string
+  /** What the passkey reported when it was created, for a new passkey. */
+  passkey?: PasskeyDetails
 }
 
 export interface PasskeyCredentialEntry {
@@ -145,23 +152,21 @@ function validateKeyBundle(keys: KeyBundle): {
 
 export function tinfoilWrappedKeyBundleToEnclave(
   wrappedKeys: TinfoilWrappedKeyBundle,
-): {
-  credentialId: string
-  kekIvHex: string
-  encryptedKeysHex: string
-} {
+): KeyRegisterBundleInput {
   return {
     credentialId: wrappedKeys.primary.credentialId,
     kekIvHex: wrappedKeys.primary.kekIvHex,
     encryptedKeysHex: wrappedKeys.primary.wrappedKeyHex,
+    removalVerifierHex: wrappedKeys.removalVerifierHex,
+    passkey: wrappedKeys.passkey,
   }
 }
 
 export async function wrapTinfoilKeyBundle(
-  primary: WrappedKey,
+  wrapped: PasskeyWrappedKey,
   keys: KeyBundle,
-  prfResult?: PRFResult,
 ): Promise<TinfoilWrappedKeyBundle | null> {
+  const { wrappedKey: primary, prfResult } = wrapped
   const keyBytes = validateKeyBundle(keys)
   const alternatives: WrappedKey[] = []
   for (const alternative of keyBytes.alternatives) {
@@ -173,16 +178,23 @@ export async function wrapTinfoilKeyBundle(
           credentialId: primary.credentialId,
           prfResult,
         })
-      : await rewrapKeyWithCachedPasskey({
-          key: alternative,
-          securityKeys: [primary.credentialId],
-        })
+      : (
+          await rewrapKeyWithCachedPasskey({
+            key: alternative,
+            securityKeys: [primary.credentialId],
+          })
+        )?.wrappedKey
     if (!wrappedKey || wrappedKey.credentialId !== primary.credentialId) {
       return null
     }
     alternatives.push(wrappedKey)
   }
-  return { primary, alternatives }
+  return {
+    primary,
+    alternatives,
+    removalVerifierHex: wrapped.removalVerifierHex,
+    passkey: wrapped.passkey,
+  }
 }
 
 // --- Wire reshape ----------------------------------------------------------
@@ -328,11 +340,7 @@ export async function storeEncryptedKeys(
                 ? 'recovery'
                 : 'passkey',
           idempotencyKey: newIdempotencyKey(),
-          initialBundle: {
-            credentialId,
-            kekIvHex: enclaveBundle.kekIvHex,
-            encryptedKeysHex: enclaveBundle.encryptedKeysHex,
-          },
+          initialBundle: enclaveBundle,
         })
       } catch (err) {
         if (startingFresh) throw startFreshRefusal(err)
@@ -373,11 +381,7 @@ export async function storeEncryptedKeys(
             ifMatch: requireStartFreshConfirmation(options.startFresh).etag,
             createdVia: 'start_fresh',
             idempotencyKey: newIdempotencyKey(),
-            initialBundle: {
-              credentialId,
-              kekIvHex: enclaveBundle.kekIvHex,
-              encryptedKeysHex: enclaveBundle.encryptedKeysHex,
-            },
+            initialBundle: enclaveBundle,
           })
         } catch (err) {
           throw startFreshRefusal(err)
@@ -412,9 +416,7 @@ export async function storeEncryptedKeys(
     await enclaveAddBundle({
       keyId: current.key_id,
       keyB64: bytesToBase64(primaryBytes),
-      credentialId,
-      kekIvHex: enclaveBundle.kekIvHex,
-      encryptedKeysHex: enclaveBundle.encryptedKeysHex,
+      ...enclaveBundle,
       idempotencyKey: newIdempotencyKey(),
     })
 
@@ -572,9 +574,7 @@ export async function addWrappedKeyForCurrentKey(input: {
   await enclaveAddBundle({
     keyId: input.keyIdHex,
     keyB64: bytesToBase64(input.cek),
-    credentialId: envelope.credentialId,
-    kekIvHex: envelope.kekIvHex,
-    encryptedKeysHex: envelope.encryptedKeysHex,
+    ...envelope,
     idempotencyKey: newIdempotencyKey(),
   })
 }
