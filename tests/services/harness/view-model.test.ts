@@ -232,6 +232,182 @@ describe('a message holding values a later harness may send', () => {
   })
 })
 
+describe('a stored reply that worked in the Bunker', () => {
+  it("keeps only each call's summary and outcome, never its command, file or output", () => {
+    const view = messageView(
+      reply([
+        {
+          id: 'run',
+          type: 'tool_call',
+          toolCallId: 'run',
+          name: 'remote_bash',
+          arguments: JSON.stringify({
+            script: 'cat secrets.txt',
+            summary: '  Reading the notes  ',
+          }),
+          result: {
+            exitCode: 2,
+            stdout: 'hunter2',
+            stderr: '',
+            truncated: false,
+          },
+          startedAt: 1,
+          endedAt: 2,
+        },
+        {
+          id: 'in',
+          type: 'tool_call',
+          toolCallId: 'in',
+          name: 'bunker_import',
+          arguments: JSON.stringify({
+            attachmentId: 'att_1',
+            summary: 'Copying the notes in',
+          }),
+          result: JSON.stringify({ path: 'notes.txt' }),
+          startedAt: 3,
+          endedAt: 4,
+        },
+        {
+          id: 'out',
+          type: 'tool_call',
+          toolCallId: 'out',
+          name: 'bunker_export',
+          arguments: '{"path": "out.csv"',
+          startedAt: 5,
+        },
+      ]),
+    )
+
+    // A command's own non-zero exit is an answer, not a failure, and a call
+    // with no result once its reply ended was cut off. A bunker_import call,
+    // a tool the harness no longer offers, has no view.
+    expect(view.timeline).toEqual([
+      {
+        id: 'run',
+        type: 'bunker_step',
+        summary: 'Reading the notes',
+        status: 'completed',
+        startedAt: 1,
+        endedAt: 2,
+      },
+      {
+        id: 'out',
+        type: 'bunker_step',
+        status: 'stopped',
+        startedAt: 5,
+        endedAt: undefined,
+      },
+    ])
+  })
+
+  const call = (
+    id: string,
+    result: unknown,
+  ): NonNullable<ShownMessage['timeline']>[number] => ({
+    id,
+    type: 'tool_call',
+    toolCallId: id,
+    name: 'remote_bash',
+    arguments: JSON.stringify({ script: 'make', summary: id }),
+    result,
+  })
+  const statuses = (message: ShownMessage) =>
+    messageView(message).timeline?.map((block) =>
+      block.type === 'bunker_step' ? [block.summary, block.status] : block.type,
+    )
+  const ran = (exitCode: number) =>
+    JSON.stringify({ exitCode, stdout: '', stderr: '', truncated: false })
+  // What the harness answers a call the reply's stop cut off.
+  const stopped = {
+    error: 'The call was stopped because the reply was stopped.',
+  }
+  const unreachable = { error: 'Unreachable.', code: 'BUNKER_UNAVAILABLE' }
+
+  it('failed only when the call did not run or the Bunker cut the command off', () => {
+    expect(
+      statuses(
+        reply([
+          call('no match', ran(1)),
+          call('timed out', ran(124)),
+          call('printed too much', ran(137)),
+          call('missing file', JSON.stringify({ error: 'No such file.' })),
+          call('unreachable', unreachable),
+        ]),
+      ),
+    ).toEqual([
+      ['no match', 'completed'],
+      ['timed out', 'failed'],
+      ['printed too much', 'failed'],
+      ['missing file', 'failed'],
+      ['unreachable', 'failed'],
+    ])
+  })
+
+  it('stopped, not failed, for the calls that end a stopped reply with a failure naming no cause', () => {
+    const blocks = [
+      call('earlier', stopped),
+      { id: 'text', type: 'content', content: 'Trying again.' },
+      call('unreachable', unreachable),
+      call('cut', JSON.stringify(stopped)),
+      call('after', stopped),
+    ] satisfies ShownMessage['timeline']
+
+    expect(statuses({ ...reply(blocks), isInterrupted: true })).toEqual([
+      ['earlier', 'failed'],
+      'content',
+      ['unreachable', 'failed'],
+      ['cut', 'stopped'],
+      ['after', 'stopped'],
+    ])
+    // A reply that was not stopped failed its calls.
+    expect(statuses(reply(blocks))).toEqual([
+      ['earlier', 'failed'],
+      'content',
+      ['unreachable', 'failed'],
+      ['cut', 'failed'],
+      ['after', 'failed'],
+    ])
+  })
+
+  it('names why a call failed by its code, and is stopped when its code says the stop cut it off', () => {
+    const view = messageView(
+      reply([
+        call('starting', { error: 'Starting.', code: 'BUNKER_STARTING' }),
+        call('lost', { error: 'Lost.', code: 'BUNKER_CALL_INTERRUPTED' }),
+        call('stopped', { error: 'Stopped.', code: 'BUNKER_CALL_STOPPED' }),
+        call('unexplained', { error: 'No such file.' }),
+      ]),
+    )
+
+    expect(
+      view.timeline?.map((block) =>
+        block.type === 'bunker_step'
+          ? [block.summary, block.status, block.failureCode]
+          : block.type,
+      ),
+    ).toEqual([
+      ['starting', 'failed', 'BUNKER_STARTING'],
+      ['lost', 'failed', 'BUNKER_CALL_INTERRUPTED'],
+      ['stopped', 'stopped', undefined],
+      ['unexplained', 'failed', undefined],
+    ])
+  })
+
+  it('starts the Bunker in its first call until any call has a result', () => {
+    const starting = (blocks: ShownMessage['timeline']) =>
+      messageView(reply(blocks ?? []), true).timeline?.map(
+        (block) => block.type === 'bunker_step' && !!block.starting,
+      )
+
+    expect(
+      starting([call('first', undefined), call('second', undefined)]),
+    ).toEqual([true, false])
+    expect(
+      starting([call('first', undefined), call('second', ran(0))]),
+    ).toEqual([false, false])
+  })
+})
+
 describe('the compaction markers of a chat', () => {
   const question = (id: string): Message => ({
     id,

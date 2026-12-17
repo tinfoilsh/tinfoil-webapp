@@ -6,12 +6,19 @@ import type {
   PromptInjectionCheckStatus,
   PromptInjectionSummary,
   TimelineBlock,
+  TimelineBunkerStepBlock,
   TitleState,
   Annotation as UIAnnotation,
   WebSearchSource,
 } from '@/components/chat/types'
 import { DEFAULT_CHAT_TITLE, PLACEHOLDER_CHAT_TITLE } from '@/constants/chat'
-import { CHAT_END, COMPACTION_ROLE, WIDGET_PREFIX } from './protocol'
+import { PENDING_BUNKER_FAILURE_CODES } from './bunker-protocol-pending'
+import {
+  BUNKER_TOOLS,
+  CHAT_END,
+  COMPACTION_ROLE,
+  WIDGET_PREFIX,
+} from './protocol'
 import type {
   QueueItem,
   ThreadSort,
@@ -92,10 +99,15 @@ function mapDisplaySources(
 const toolStatus = (status: string): ToolStatus =>
   Object.hasOwn(SEARCH_STATUS, status) ? (status as ToolStatus) : 'completed'
 
+const BUNKER_TOOL_NAMES: ReadonlySet<string> = new Set(
+  Object.values(BUNKER_TOOLS),
+)
+
 const isShownTool = (name = '') =>
   name === 'web_search' ||
   name === 'web_fetch' ||
-  name.startsWith(WIDGET_PREFIX)
+  name.startsWith(WIDGET_PREFIX) ||
+  BUNKER_TOOL_NAMES.has(name)
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -129,6 +141,84 @@ function unreadUrls(result: unknown): Set<string> {
     ),
   )
 }
+
+// The summary a Bunker tool's arguments give for the user, once they parse.
+// Every Bunker tool names one beside what it acts on; only the summary is
+// read, so nothing else of the call reaches the view.
+function bunkerSummary(block: WireBlock): string | undefined {
+  const args = parsed(block.arguments)
+  const summary = isRecord(args) ? args.summary : undefined
+  return typeof summary === 'string' && summary.trim()
+    ? summary.trim()
+    : undefined
+}
+
+// A Bunker tool's result that is a `BunkerToolFailure`: the call did not
+// run or did not finish. Its `code` names why, when the harness knows.
+function bunkerFailure(result: unknown): { code?: unknown } | undefined {
+  const value = typeof result === 'string' ? parsed(result) : result
+  return isRecord(value) &&
+    (value.error !== undefined || value.code !== undefined)
+    ? value
+    : undefined
+}
+
+// The exit codes of a command the Bunker cut off: 124 when it ran out of
+// time, 137 when it was killed for printing too much. Any other exit, as
+// `grep` finding nothing or `diff` finding a difference, is the command's
+// own answer, not a failed step.
+const CUT_OFF_EXITS: ReadonlySet<unknown> = new Set([124, 137])
+
+// How a Bunker tool's call went. It runs until its result arrives. A call
+// the reply's stop cut off did not fail: one left without a result once the
+// reply ended, one whose failure says the stop cut it off, and, with
+// `cutByStop`, one the harness answered with a failure that names no cause,
+// as a harness that does not name that code answers each call a stop cuts
+// off.
+function bunkerStepStatus(
+  result: unknown,
+  streaming: boolean,
+  cutByStop: boolean,
+): TimelineBunkerStepBlock['status'] {
+  if (result === undefined || result === null)
+    return streaming ? 'running' : 'stopped'
+  const failure = bunkerFailure(result)
+  if (failure)
+    return failure.code === PENDING_BUNKER_FAILURE_CODES.callStopped ||
+      (cutByStop && failure.code === undefined)
+      ? 'stopped'
+      : 'failed'
+  const value = typeof result === 'string' ? parsed(result) : result
+  return isRecord(value) && CUT_OFF_EXITS.has(value.exitCode)
+    ? 'failed'
+    : 'completed'
+}
+
+function bunkerStep(
+  block: WireBlock,
+  streaming: boolean,
+  cutByStop: boolean,
+  starting: boolean,
+): TimelineBunkerStepBlock {
+  const summary = bunkerSummary(block)
+  const status = bunkerStepStatus(block.result, streaming, cutByStop)
+  const code = bunkerFailure(block.result)?.code
+  return {
+    type: 'bunker_step',
+    id: block.id,
+    ...(summary ? { summary } : {}),
+    status,
+    ...(status === 'running' && starting ? { starting } : {}),
+    ...(status === 'failed' && typeof code === 'string'
+      ? { failureCode: code }
+      : {}),
+    startedAt: block.startedAt,
+    endedAt: block.endedAt,
+  }
+}
+
+const isBunkerCall = (block: WireBlock) =>
+  block.type === 'tool_call' && BUNKER_TOOL_NAMES.has(block.name ?? '')
 
 // The least or greatest of the times known.
 function bound(
@@ -167,7 +257,14 @@ function mergedReads(timeline: TimelineBlock[]): TimelineBlock[] {
 // A web search or page fetch shows what the harness reports of it. A call
 // it reports nothing of yet runs while its reply streams; one still running
 // once the reply stopped was cut off. A fetch shows once it names a page.
-function toolBlock(block: WireBlock, streaming: boolean): TimelineBlock | null {
+function toolBlock(
+  block: WireBlock,
+  streaming: boolean,
+  cutByStop = false,
+  starting = false,
+): TimelineBlock | null {
+  if (BUNKER_TOOL_NAMES.has(block.name ?? ''))
+    return bunkerStep(block, streaming, cutByStop, starting)
   const toolCallId = block.toolCallId ?? block.id
   const { display } = block
   const reported = display && toolStatus(display.status)
@@ -388,6 +485,20 @@ export function messageView(
   summaries: Readonly<Record<string, string>> = {},
 ): Message {
   const blocks = message.timeline ?? []
+  // Where the Bunker calls that end a stopped reply begin, which are the
+  // calls its stop cut off. The harness answers such a call with a failure
+  // whose text alone says so, which this client does not read.
+  const stopped =
+    message.isInterrupted && !streaming
+      ? blocks.findLastIndex((block) => !isBunkerCall(block)) + 1
+      : blocks.length
+  // The reply's first Bunker call is starting the Bunker until any of its
+  // Bunker calls has a result.
+  const firstBunkerCall = blocks.some(
+    (block) => isBunkerCall(block) && block.result != null,
+  )
+    ? -1
+    : blocks.findIndex(isBunkerCall)
   const views = blocks.flatMap<TimelineBlock>((block, index) => {
     // A reply thinks only in its last block: reasoning ends once the reply
     // goes on to text or a tool call.
@@ -403,10 +514,17 @@ export function messageView(
       return { ...block, type: 'content', content: block.content ?? '' }
     // A block of a type this client does not know has no view.
     if (block.type !== 'tool_call') return []
-    // A tool that is neither a search nor a widget, as the code an older
-    // chat ran, has no view.
+    // A tool that is neither a search, a widget nor a Bunker tool, as the
+    // code an older chat ran, has no view.
     if (!isShownTool(block.name)) return []
-    return toolBlock(block, streaming) ?? []
+    return (
+      toolBlock(
+        block,
+        streaming,
+        index >= stopped,
+        index === firstBunkerCall,
+      ) ?? []
+    )
   })
   const timeline = mergedReads(views)
   return {

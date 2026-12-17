@@ -78,6 +78,23 @@ export type TimelineURLFetchBlock = TimelineTiming & {
   fetches: URLFetchState[]
 }
 
+// A Bunker tool's call, as the reply's work shows it: what the model said
+// the call does, and how it went. Nothing else of the call is kept here, so
+// no view can show the command, the files it names or what it printed.
+export type TimelineBunkerStepBlock = TimelineTiming & {
+  type: 'bunker_step'
+  id: string
+  // The model's summary of the call; absent until its arguments name one.
+  summary?: string
+  // A step the reply's stop cut off is stopped, not failed.
+  status: 'running' | 'completed' | 'failed' | 'stopped'
+  // The reply's first Bunker step, running while none of its steps has a
+  // result yet, which is while the Bunker starts.
+  starting?: boolean
+  // Why a failed step failed, as its failure's code names it.
+  failureCode?: string
+}
+
 export type TimelineContentBlock = {
   type: 'content'
   id: string
@@ -109,6 +126,7 @@ export type TimelineBlock =
   | TimelineThinkingBlock
   | TimelineWebSearchBlock
   | TimelineURLFetchBlock
+  | TimelineBunkerStepBlock
   | TimelineContentBlock
   | TimelineToolCallBlock
 
