@@ -88,9 +88,10 @@ describe('Permissions-Policy configuration', () => {
     )
     expect(policies).toHaveLength(1)
     expect(
-      Object.fromEntries(
-        policies[0].split(',').map((feature) => feature.trim().split('=')),
-      ),
-    ).toEqual({ camera: '(self)', microphone: '(self)', geolocation: '()' })
+      policies[0]
+        .split(',')
+        .map((feature) => feature.trim())
+        .sort(),
+    ).toEqual(['camera=(self)', 'geolocation=()', 'microphone=(self)'])
   })
 })

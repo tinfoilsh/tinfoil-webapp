@@ -86,6 +86,14 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, 'mediaDevices')
 })
 
+// Every entry `storage` holds, key and value.
+function storedEntries(storage: Storage) {
+  return Array.from({ length: storage.length }, (_, index) => {
+    const key = storage.key(index)!
+    return `${key}=${storage.getItem(key)}`
+  })
+}
+
 async function openRestore() {
   render(<CloudSyncSetupModal {...props} />)
   fireEvent.click(
@@ -138,9 +146,11 @@ it('scans the key into the field and restores it as a typed one, with the camera
     vi.mocked(logInfo).mock.calls,
   ])
   expect(logged).not.toContain(KEY)
-  expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain(
-    KEY,
-  )
+  expect(
+    [...storedEntries(localStorage), ...storedEntries(sessionStorage)].join(
+      '\n',
+    ),
+  ).not.toContain(KEY)
 })
 
 it('turns the camera off as soon as it reads a code, even while the scanner stays open', async () => {
