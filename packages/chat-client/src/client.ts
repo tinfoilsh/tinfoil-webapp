@@ -38,9 +38,13 @@ import type {
   Turn,
 } from './types'
 
+// The chat service's enclave is accepted as a release of its repository or
+// as a revision of its config registry project, whichever its attestation
+// carries.
 const harnessTrust = {
-  kind: 'repoPin',
+  kind: 'eitherPin',
   repo: 'tinfoilsh/confidential-tinfoil-harness',
+  project: 'tinfoil/confidential-tinfoil-harness',
 } as const
 // An attestation that has not finished by then is abandoned: the request
 // fails, and the next one verifies the enclave again.

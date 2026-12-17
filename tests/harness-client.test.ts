@@ -1775,7 +1775,7 @@ describe('attested harness transport', () => {
     ])
     expect(await (form.get('original') as File).text()).toBe('source photo')
   })
-  it('verifies the enclave of the chat service against the release of the harness', async () => {
+  it('verifies the enclave of the chat service against the release or the registry project of the harness', async () => {
     const secure = transport()
     secure.fetch.mockImplementation(async () => new Response('{"ok":true}'))
     const create = vi.mocked(EnclaveHTTPClient.create)
@@ -1790,7 +1790,11 @@ describe('attested harness transport', () => {
 
     expect(create).toHaveBeenCalledExactlyOnceWith(
       'harness.example:8443',
-      { kind: 'repoPin', repo: 'tinfoilsh/confidential-tinfoil-harness' },
+      {
+        kind: 'eitherPin',
+        repo: 'tinfoilsh/confidential-tinfoil-harness',
+        project: 'tinfoil/confidential-tinfoil-harness',
+      },
       {
         signal: expect.any(AbortSignal),
         onVerificationAttempt: expect.any(Function),
