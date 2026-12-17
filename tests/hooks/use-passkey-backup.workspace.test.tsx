@@ -183,15 +183,7 @@ async function backUp() {
 
 // The key the registered bundle opens with the passkey's output.
 function unwrapRegistered() {
-  const initial = registered!.initial_bundle
-  return passkeyKeyManager.unwrapKeyWithPRFResult({
-    wrappedKey: tinfoilWrappedKeyFromEnclaveBundle({
-      credentialId: initial.credential_id,
-      kekIvHex: initial.kek_iv,
-      wrappedKeyHex: initial.encrypted_keys,
-    }),
-    prfResult: PRF,
-  })
+  return unwrapSent(registered!.initial_bundle)
 }
 
 // What a ceremony leaves cached: the passkey's output, and how the passkey
