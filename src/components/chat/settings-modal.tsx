@@ -170,6 +170,7 @@ import { ImportFileList } from './import-file-list'
 import { MfaSettingsCard } from './mfa-settings-card'
 import { NativeBackupExport } from './native-backup-export'
 import { NativeBackupRestore } from './native-backup-restore'
+import { OlderKeyEntry } from './older-key-entry'
 import { RateLimitUsage } from './rate-limit-usage'
 import { SafeguardsSettings } from './safeguards-settings'
 import {
@@ -3556,6 +3557,10 @@ ${encryptionKey.replace('key_', '')}
                         </p>
                       </div>
                     </div>
+                  )}
+
+                  {cloudSyncEnabled && encryptionKey && !keyLocked && (
+                    <OlderKeyEntry isDarkMode={isDarkMode} />
                   )}
 
                   {/* Passkey Section */}
