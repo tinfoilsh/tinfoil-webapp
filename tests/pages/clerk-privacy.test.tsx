@@ -1,6 +1,5 @@
 import App from '@/pages/_app'
 import Document from '@/pages/_document'
-import { prepareInitialUrl } from '@/utils/initial-url'
 import { Clerk } from '@clerk/clerk-js/no-rhc'
 import { ui as clerkUi } from '@clerk/ui/no-rhc'
 import { render } from '@testing-library/react'
@@ -36,6 +35,13 @@ vi.mock('next/font/local', () => ({
 vi.mock('next/head', () => ({ default: () => null }))
 vi.mock('next/script', () => ({ default: script }))
 
+async function startClientAt(url: string) {
+  window.history.replaceState(null, '', url)
+  onTestFinished(() => window.history.replaceState(null, '', '/'))
+  vi.resetModules()
+  await import('@/instrumentation-client')
+}
+
 function renderApp(path = '/signin') {
   const appProps = {
     Component: () => null,
@@ -60,20 +66,18 @@ describe('Clerk privacy configuration', () => {
 
   it.each(['/signin', '/signup', '/sso-callback'])(
     'cleans the browser address before Clerk reads %s',
-    (path) => {
+    async (path) => {
       const target = encodeURIComponent(
         '/newchat?q=private&storage=local#send=cHJpdmF0ZQ==',
       )
       const url = `${path}?resume=1&redirect_url=${target}&q=private#private`
-      window.history.replaceState(null, '', url)
-      onTestFinished(() => window.history.replaceState(null, '', '/'))
       const addresses: string[] = []
       clerkProvider.mockImplementationOnce(() => {
         addresses.push(window.location.href)
         return null
       })
 
-      prepareInitialUrl()
+      await startClientAt(url)
       renderApp(path)
 
       expect(addresses).toEqual([
@@ -82,13 +86,10 @@ describe('Clerk privacy configuration', () => {
     },
   )
 
-  it('rejects ambiguous return addresses and cleans Clerk redirect overrides', () => {
-    const url =
-      '/sso-callback?redirect_url=%2F&redirect_url=%2F%3Fq%3Dprivate&sign_in_force_redirect_url=%2Fnewchat%23send%3Dprivate'
-    window.history.replaceState(null, '', url)
-    onTestFinished(() => window.history.replaceState(null, '', '/'))
-
-    prepareInitialUrl()
+  it('rejects ambiguous return addresses and cleans Clerk redirect overrides', async () => {
+    await startClientAt(
+      '/sso-callback?redirect_url=%2F&redirect_url=%2F%3Fq%3Dprivate&sign_in_force_redirect_url=%2Fnewchat%23send%3Dprivate',
+    )
 
     expect(window.location.search).toBe(
       '?sign_in_force_redirect_url=%2Fnewchat',
