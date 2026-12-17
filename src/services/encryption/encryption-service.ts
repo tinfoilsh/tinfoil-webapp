@@ -400,6 +400,25 @@ export class EncryptionService {
     }
   }
 
+  /**
+   * Keeps `key` in the key history behind the key in use, which stays as
+   * it is, as an older key that opens rows the key in use does not. The
+   * history stored is added to, never shortened, even before it is loaded.
+   */
+  keepOlderKey(key: string): void {
+    this.getKeyBytes(key)
+    if (key === this.currentKeyString) return
+    const history = Array.from(
+      new Set([
+        ...this.loadKeyHistoryFromStorage(),
+        ...this.fallbackKeyStrings,
+      ]),
+    )
+    if (!history.includes(key)) history.push(key)
+    this.saveKeyHistoryToStorage(history)
+    this.fallbackKeyStrings = history
+  }
+
   async replaceKeyBundle(
     primary: string | null,
     alternatives: string[],

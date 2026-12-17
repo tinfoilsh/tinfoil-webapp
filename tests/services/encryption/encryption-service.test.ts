@@ -205,6 +205,23 @@ describe('EncryptionService', () => {
     })
   })
 
+  describe('keepOlderKey', () => {
+    it('adds an older key behind the key in use, keeping the history stored before it is loaded', () => {
+      localStorage.setItem(USER_ENCRYPTION_KEY, KEY_STRING)
+      localStorage.setItem(
+        USER_ENCRYPTION_KEY_HISTORY,
+        JSON.stringify([ALTERNATIVE_KEY]),
+      )
+
+      service.keepOlderKey(REPLACEMENT_KEY)
+
+      expect(
+        JSON.parse(localStorage.getItem(USER_ENCRYPTION_KEY_HISTORY)!),
+      ).toEqual([ALTERNATIVE_KEY, REPLACEMENT_KEY])
+      expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBe(KEY_STRING)
+    })
+  })
+
   describe('setAllKeys / replaceKeyBundle', () => {
     it('setAllKeys skips invalid alternatives silently', async () => {
       const primary = await service.generateKey()
