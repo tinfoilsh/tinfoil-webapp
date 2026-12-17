@@ -20,6 +20,10 @@ import {
   validateCurrentPrimaryKey,
 } from '@/services/keys/cloud-key-preflight'
 import {
+  KeyChangedElsewhereError,
+  type StartFreshConfirmation,
+} from '@/services/keys/start-fresh'
+import {
   addWrappedKeyForCurrentKey,
   choosePasskey,
   deletePasskeyCredential,
@@ -393,6 +397,7 @@ export function usePasskeyBackup({
     },
     options?: {
       knownBundleVersion?: number | null
+      startFresh?: StartFreshConfirmation
     },
   ): Promise<StoredPasskeyBackup | null> => {
     const choice = await takePasskeyChoice(passkeyChoiceRef)
@@ -419,6 +424,7 @@ export function usePasskeyBackup({
 
     const result = await storeEncryptedKeys(wrappedKeys, keys, {
       knownBundleVersion: options?.knownBundleVersion,
+      startFresh: options?.startFresh,
     })
     if (!result) return null
     passkeyBackedUpFlag.set()
@@ -439,6 +445,7 @@ export function usePasskeyBackup({
   const generateKeyWithPasskeyBackup = useCallback(
     async (
       authorizationMode: CloudKeyAuthorizationMode = 'validated',
+      startFresh?: StartFreshConfirmation,
     ): Promise<GeneratedPasskeyKey | null> => {
       const userInfo = getPasskeyUserInfo()
       if (!userInfo) return null
@@ -454,6 +461,7 @@ export function usePasskeyBackup({
         },
         {
           knownBundleVersion: getLocalBundleVersion(),
+          startFresh,
         },
       )
       if (!created) return null
@@ -1244,41 +1252,49 @@ export function usePasskeyBackup({
 
   /**
    * Generate a new key + create a new passkey (explicit split).
-   * Called from the recovery choice screen's "Start Fresh" button.
+   * Called from the recovery choice screen's "Start Fresh" button, over the
+   * registry the user `confirmed` starting fresh over.
    * Returns the new primary key on success, null on failure/cancel.
    */
-  const setupNewKeySplit = useCallback(async (): Promise<string | null> => {
-    setupWarningDismissedFlag.clear()
-    const previousKeys = encryptionService.getAllKeys()
-    let didSetNewKey = false
+  const setupNewKeySplit = useCallback(
+    async (confirmed: StartFreshConfirmation): Promise<string | null> => {
+      setupWarningDismissedFlag.clear()
+      const previousKeys = encryptionService.getAllKeys()
+      let didSetNewKey = false
 
-    try {
-      const newKey = await generateKeyWithPasskeyBackup('explicit_start_fresh')
-      if (!newKey) return null
-      didSetNewKey = true
+      try {
+        const newKey = await generateKeyWithPasskeyBackup(
+          'explicit_start_fresh',
+          confirmed,
+        )
+        if (!newKey) return null
+        didSetNewKey = true
 
-      await authorizeCurrentPrimaryKeyOrThrow()
-      applyNewPasskeyKey()
+        await authorizeCurrentPrimaryKeyOrThrow()
+        applyNewPasskeyKey()
 
-      logInfo('New key split created with passkey', {
-        component: 'usePasskeyBackup',
-        action: 'setupNewKeySplit',
-      })
-      return newKey.key
-    } catch (error) {
-      if (error instanceof PrfNotSupportedError) throw error
-      if (error instanceof PasskeyTimeoutError) throw error
-      if (error instanceof PasskeyNotOnThisDeviceError) throw error
-      if (didSetNewKey) {
-        await rollbackToPreviousKeys(previousKeys)
+        logInfo('New key split created with passkey', {
+          component: 'usePasskeyBackup',
+          action: 'setupNewKeySplit',
+        })
+        return newKey.key
+      } catch (error) {
+        if (error instanceof PrfNotSupportedError) throw error
+        if (error instanceof PasskeyTimeoutError) throw error
+        if (error instanceof PasskeyNotOnThisDeviceError) throw error
+        if (error instanceof KeyChangedElsewhereError) throw error
+        if (didSetNewKey) {
+          await rollbackToPreviousKeys(previousKeys)
+        }
+        logError('Failed to create new key split', error, {
+          component: 'usePasskeyBackup',
+          action: 'setupNewKeySplit',
+        })
+        return null
       }
-      logError('Failed to create new key split', error, {
-        component: 'usePasskeyBackup',
-        action: 'setupNewKeySplit',
-      })
-      return null
-    }
-  }, [generateKeyWithPasskeyBackup, rollbackToPreviousKeys])
+    },
+    [generateKeyWithPasskeyBackup, rollbackToPreviousKeys],
+  )
 
   // Dismiss the sidebar "your chats aren't being backed up" warning. Persists
   // across reloads via SETTINGS_BACKUP_WARNING_DISMISSED. The persistent

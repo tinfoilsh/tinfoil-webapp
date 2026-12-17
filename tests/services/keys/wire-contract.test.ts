@@ -79,7 +79,7 @@ afterEach(() => {
 
 describe('wire-contract', () => {
   it.each(['new', 'rotating'] as const)(
-    'registers with the any-key sentinel or explicit rotation ETag: %s',
+    'registers with the any-key sentinel or the confirmed rotation ETag: %s',
     async (state) => {
       const rotating = state === 'rotating'
       secureFetch
@@ -97,11 +97,15 @@ describe('wire-contract', () => {
             bundles: { AQID: { bundle_version: 1 } },
           }),
         )
-      const result = await storeEncryptedKeys(wrappedKeys(), {
-        primary: PRIMARY_KEY,
-        alternatives: [],
-        authorizationMode: rotating ? 'explicit_start_fresh' : 'validated',
-      })
+      const result = await storeEncryptedKeys(
+        wrappedKeys(),
+        {
+          primary: PRIMARY_KEY,
+          alternatives: [],
+          authorizationMode: rotating ? 'explicit_start_fresh' : 'validated',
+        },
+        rotating ? { startFresh: { etag: 'confirmed-etag' } } : {},
+      )
       expect(result).toEqual({ syncVersion: 1, bundleVersion: 1 })
       expect(
         secureFetch.mock.calls.map(([url]) => new URL(url).pathname),
@@ -112,7 +116,7 @@ describe('wire-contract', () => {
       )
       expect(JSON.parse(init!.body as string)).toEqual({
         key: PRIMARY_KEY_B64,
-        if_match: rotating ? 'remote-etag' : '*',
+        if_match: rotating ? 'confirmed-etag' : '*',
         created_via: rotating ? 'start_fresh' : 'passkey',
         idempotency_key: expect.stringMatching(/^[0-9a-f]{32}$/),
         initial_bundle: {

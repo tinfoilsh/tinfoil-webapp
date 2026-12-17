@@ -1,4 +1,5 @@
 import { ChatInterface } from '@/components/chat/chat-interface'
+import { describeCloudKeySetupFailure } from '@/components/modals/cloud-sync-setup-mode'
 import { ProjectProvider } from '@/components/project/project-provider'
 import {
   SECRET_PASSKEY_BACKED_UP,
@@ -400,6 +401,65 @@ it('says why a fresh key stays unbacked when the passkey chosen is on another de
   expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBe(
     encryptionService.getKey(),
   )
+})
+
+it('starts fresh over the key the user confirmed, and asks again once another device changed it', async () => {
+  passkey.state = { manualRecoveryNeeded: true }
+  passkey.isPrfSupported.mockResolvedValue(false)
+  const current = {
+    key_id: 'a1'.repeat(32),
+    etag: 'E1',
+    has_data: true,
+    bundles: {},
+  }
+  const registered = lockedCloudAccount(current)
+  const answer = client.post.getMockImplementation()!
+  client.post.mockImplementation(async (path: string, input: unknown) => {
+    if (
+      path === '/v1/keys/register' &&
+      (input as { if_match: string }).if_match !== current.etag
+    ) {
+      registered.push(input)
+      throw new HarnessError(
+        {
+          message: 'stale key',
+          code: 'KEY_MISMATCH',
+          action: 'unlock',
+          keyId: current.key_id,
+        },
+        409,
+      )
+    }
+    return answer(path, input)
+  })
+  render(view())
+  fireEvent.click(
+    (await screen.findAllByRole('button', { name: 'Set Up Cloud Sync' }))[0],
+  )
+  fireEvent.click(await screen.findByRole('button', { name: /Start Fresh/ }))
+  const confirm = await screen.findByRole('button', {
+    name: /Yes, start fresh/,
+  })
+  await waitFor(() => expect(confirm).toBeEnabled())
+  // Another device starts fresh while this one shows the confirmation.
+  Object.assign(current, { key_id: 'b2'.repeat(32), etag: 'E2' })
+  fireEvent.click(confirm)
+
+  expect(
+    await screen.findByText(
+      describeCloudKeySetupFailure('key_changed').description,
+    ),
+  ).toBeInTheDocument()
+  expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBeNull()
+  const again = screen.getByRole('button', { name: /Yes, start fresh/ })
+  await waitFor(() => expect(again).toBeEnabled())
+  fireEvent.click(again)
+
+  await screen.findByRole('heading', { name: 'Success!' })
+  expect(registered).toEqual([
+    expect.objectContaining({ created_via: 'start_fresh', if_match: 'E1' }),
+    expect.objectContaining({ created_via: 'start_fresh', if_match: 'E2' }),
+  ])
 })
 
 const ATTENTION = 'Cloud sync needs attention'

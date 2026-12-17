@@ -12,6 +12,10 @@ import { cn } from '@/components/ui/utils'
 import { SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL } from '@/constants/storage-keys'
 import { useToast } from '@/hooks/use-toast'
 import { encryptionService } from '@/services/encryption/encryption-service'
+import {
+  KeyChangedElsewhereError,
+  type StartFreshConfirmation,
+} from '@/services/keys/start-fresh'
 import { describePasskeySetupFailure } from '@/services/passkey'
 import { setCloudSyncEnabled as persistCloudSyncEnabled } from '@/utils/cloud-sync-settings'
 import { logError, logInfo } from '@/utils/error-handling'
@@ -52,7 +56,11 @@ interface CloudSyncSetupModalBaseProps {
   onSetupComplete: (
     encryptionKey: string,
     mode: CloudKeySetupMode,
+    // The registry the user confirmed starting fresh over, for a start fresh.
+    startFresh?: StartFreshConfirmation,
   ) => Promise<CloudKeySetupResult>
+  // Reads the key registry for the user to confirm starting fresh over.
+  readStartFreshConfirmation: () => Promise<StartFreshConfirmation>
   isDarkMode: boolean
   manualRecoveryNeeded?: boolean
   passkeyRecoveryFailure?: 'auth_failed' | 'stale_backup' | null
@@ -71,12 +79,16 @@ type CloudSyncSetupModalProps = CloudSyncSetupModalBaseProps &
     | {
         passkeyRecoveryNeeded: true
         onRecoverWithPasskey: () => Promise<boolean>
-        onSetupNewKey?: () => Promise<string | null>
+        onSetupNewKey?: (
+          startFresh: StartFreshConfirmation,
+        ) => Promise<string | null>
       }
     | {
         passkeyRecoveryNeeded?: false
         onRecoverWithPasskey?: () => Promise<boolean>
-        onSetupNewKey?: () => Promise<string | null>
+        onSetupNewKey?: (
+          startFresh: StartFreshConfirmation,
+        ) => Promise<string | null>
       }
   )
 
@@ -94,6 +106,7 @@ export function CloudSyncSetupModal({
   isOpen,
   onClose,
   onSetupComplete,
+  readStartFreshConfirmation,
   isDarkMode,
   passkeyRecoveryNeeded = false,
   manualRecoveryNeeded = false,
@@ -129,6 +142,11 @@ export function CloudSyncSetupModal({
   const [startFreshOrigin, setStartFreshOrigin] = useState<
     'passkey-recovery' | 'generate-or-restore'
   >('passkey-recovery')
+  const [startFresh, setStartFresh] = useState<StartFreshConfirmation | null>(
+    null,
+  )
+  const [startFreshKeyChanged, setStartFreshKeyChanged] = useState(false)
+  const startFreshReadRef = useRef(0)
   const { toast } = useToast()
   const copyTimeoutRef = useRef<NodeJS.Timeout | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -160,6 +178,35 @@ export function CloudSyncSetupModal({
     setSetupErrorTitle(title)
     setSetupFailedOrigin(origin)
     setCurrentStep('setup-failed')
+  }
+
+  // The registry is read as the confirmation shows, so that starting fresh
+  // replaces the key the user confirmed it over, and refuses one another
+  // device registered meanwhile. Only the latest read, while the
+  // confirmation still shows, counts.
+  const confirmStartFresh = async (
+    origin: 'passkey-recovery' | 'generate-or-restore',
+    { keyChanged = false } = {},
+  ) => {
+    const read = ++startFreshReadRef.current
+    setStartFreshOrigin(origin)
+    setStartFresh(null)
+    setStartFreshKeyChanged(keyChanged)
+    setCurrentStep('confirm-start-fresh')
+    try {
+      const confirmation = await readStartFreshConfirmation()
+      if (read === startFreshReadRef.current) setStartFresh(confirmation)
+    } catch (error) {
+      if (read !== startFreshReadRef.current) return
+      logError('Failed to read the key registry before starting fresh', error, {
+        component: 'CloudSyncSetupModal',
+        action: 'confirmStartFresh',
+      })
+      setSetupError(
+        "We couldn't check your cloud data. Check your connection and try again.",
+      )
+      enterSetupFailed()
+    }
   }
 
   const handleMaybeLater = () => {
@@ -219,8 +266,7 @@ export function CloudSyncSetupModal({
       // data (start_fresh), so it must never happen on a single click —
       // route through the explicit confirmation step first.
       if (keySetupMode === 'explicitStartFresh') {
-        setStartFreshOrigin('generate-or-restore')
-        setCurrentStep('confirm-start-fresh')
+        await confirmStartFresh('generate-or-restore')
         return
       }
 
@@ -243,8 +289,16 @@ export function CloudSyncSetupModal({
     newKey: string,
     keySetupMode: CloudKeySetupMode,
   ) => {
-    const result = await onSetupComplete(newKey, keySetupMode)
+    const result = await onSetupComplete(
+      newKey,
+      keySetupMode,
+      startFresh ?? undefined,
+    )
     if (!result.ok) {
+      if (result.reason === 'key_changed') {
+        await confirmStartFresh('generate-or-restore', { keyChanged: true })
+        return
+      }
       const { description } = describeCloudKeySetupFailure(result.reason)
       setSetupError(description)
       enterSetupFailed()
@@ -851,11 +905,11 @@ ${generatedKey.replace('key_', '')}
     }
   }
 
-  const handleStartFresh = async () => {
+  const handleStartFresh = async (confirmed: StartFreshConfirmation) => {
     if (!onSetupNewKey) return
     setIsStartingFresh(true)
     try {
-      const key = await onSetupNewKey()
+      const key = await onSetupNewKey(confirmed)
       if (key) {
         setGeneratedKey(key)
         setGeneratedKeyMode('explicitStartFresh')
@@ -867,6 +921,10 @@ ${generatedKey.replace('key_', '')}
         enterSetupFailed()
       }
     } catch (error) {
+      if (error instanceof KeyChangedElsewhereError) {
+        await confirmStartFresh('passkey-recovery', { keyChanged: true })
+        return
+      }
       const failure = describePasskeySetupFailure(error)
       if (failure) {
         setSetupError(failure.description)
@@ -958,10 +1016,7 @@ ${generatedKey.replace('key_', '')}
               variant="landingOutline"
               size="landing"
               chevron
-              onClick={() => {
-                setStartFreshOrigin('passkey-recovery')
-                setCurrentStep('confirm-start-fresh')
-              }}
+              onClick={() => void confirmStartFresh('passkey-recovery')}
               disabled={isRecovering || isStartingFresh}
               className="w-full"
             >
@@ -985,6 +1040,7 @@ ${generatedKey.replace('key_', '')}
   )
 
   const handleConfirmStartFresh = async () => {
+    if (!startFresh) return
     if (startFreshOrigin === 'generate-or-restore') {
       if (!generatedKey) return
       setIsStartingFresh(true)
@@ -1004,7 +1060,7 @@ ${generatedKey.replace('key_', '')}
       }
       return
     }
-    await handleStartFresh()
+    await handleStartFresh(startFresh)
   }
 
   const renderConfirmStartFreshStep = () => (
@@ -1021,8 +1077,17 @@ ${generatedKey.replace('key_', '')}
 
         <p className="text-balance text-center text-sm text-content-secondary">
           Starting fresh will generate a new encryption key that is not
-          compatible with your existing one.
+          compatible with your existing one. Your other devices will need to
+          unlock again with it.
         </p>
+
+        {startFreshKeyChanged && (
+          <div className="rounded-lg border border-highlight/30 bg-primary/10 p-3">
+            <p className="text-balance text-center text-xs text-highlight">
+              {describeCloudKeySetupFailure('key_changed').description}
+            </p>
+          </div>
+        )}
       </div>
 
       <div className="flex flex-1 items-center justify-center">
@@ -1040,7 +1105,10 @@ ${generatedKey.replace('key_', '')}
           size="landing"
           chevron
           back
-          onClick={() => setCurrentStep(startFreshOrigin)}
+          onClick={() => {
+            startFreshReadRef.current += 1
+            setCurrentStep(startFreshOrigin)
+          }}
           disabled={isStartingFresh}
           className="w-full min-w-[7rem]"
         >
@@ -1052,7 +1120,7 @@ ${generatedKey.replace('key_', '')}
           size="landing"
           chevron
           onClick={handleConfirmStartFresh}
-          disabled={isStartingFresh}
+          disabled={isStartingFresh || !startFresh}
           className="w-full min-w-[7rem] border-red-600 bg-red-600 hover:border-red-700 hover:bg-red-700"
         >
           {isStartingFresh ? 'Creating...' : 'Yes, start fresh'}

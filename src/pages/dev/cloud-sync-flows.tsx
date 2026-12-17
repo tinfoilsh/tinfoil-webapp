@@ -11,6 +11,8 @@ import {
   SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL,
 } from '@/constants/storage-keys'
 import type { PasskeyRecoveryFailure } from '@/hooks/use-passkey-backup'
+import type { StartFreshConfirmation } from '@/services/keys/start-fresh'
+import { IF_MATCH_SENTINELS } from '@/services/keys/wire-contract'
 import Head from 'next/head'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -285,6 +287,13 @@ export default function CloudSyncFlowsDevPage() {
     [appendLog, setupResult],
   )
 
+  const handleReadStartFreshConfirmation =
+    useCallback(async (): Promise<StartFreshConfirmation> => {
+      appendLog('readStartFreshConfirmation() → simulating an empty registry')
+      await simulateLatency()
+      return { etag: IF_MATCH_SENTINELS.AnyKey }
+    }, [appendLog])
+
   const handleRecoverWithPasskey = useCallback(async (): Promise<boolean> => {
     const outcome = scenario?.recoveryOutcome ?? 'success'
     appendLog(`onRecoverWithPasskey() → simulating "${outcome}"`)
@@ -376,6 +385,7 @@ export default function CloudSyncFlowsDevPage() {
                     verification_unavailable
                   </option>
                   <option value="invalid_key">invalid_key</option>
+                  <option value="key_changed">key_changed</option>
                   <option value="setup_failed">setup_failed</option>
                 </select>
               </label>
@@ -459,6 +469,7 @@ export default function CloudSyncFlowsDevPage() {
             isOpen
             onClose={closeScenario}
             onSetupComplete={handleSetupComplete}
+            readStartFreshConfirmation={handleReadStartFreshConfirmation}
             isDarkMode={isDarkMode}
             passkeyRecoveryNeeded={passkeyRecoveryNeeded}
             manualRecoveryNeeded={manualRecoveryNeeded}

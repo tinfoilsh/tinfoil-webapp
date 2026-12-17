@@ -9,6 +9,7 @@
 
 import { HarnessError } from '@/services/harness/sse'
 import type { ErrorAction, ErrorCode } from '@/services/harness/types'
+import { KeyChangedElsewhereError } from '@/services/keys/start-fresh'
 import { deriveTinfoilKeyIdHex } from '@/services/keys/tinfoil-key-id'
 import { TINFOIL_PASSKEY_PROFILE } from '@/services/passkey/kit'
 import {
@@ -89,15 +90,48 @@ describe('passkey-key-storage storeEncryptedKeys (enclave wire)', () => {
       })
     mockRegisterKey.mockResolvedValue({ ok: true, key_id: expectedKeyId })
     const bundle = wrappedKeys('AQID')
-    await storeEncryptedKeys(bundle, {
-      ...KEY_BUNDLE,
-      authorizationMode: 'explicit_start_fresh',
-    })
+    await storeEncryptedKeys(
+      bundle,
+      { ...KEY_BUNDLE, authorizationMode: 'explicit_start_fresh' },
+      { startFresh: { etag: '*' } },
+    )
     expect(mockRegisterKey.mock.calls[0][0].createdVia).toBe('start_fresh')
     expect(mockRegisterKey.mock.calls[0][0].initialBundle).toEqual(
       expectedBundle(bundle),
     )
   })
+
+  it.each([
+    ['no key', { key_id: null, bundles: {} }],
+    ['another key', { key_id: 'deadbeef'.repeat(4), etag: 'E2', bundles: {} }],
+  ])(
+    'starts fresh over %s only as the user confirmed the registry',
+    async (_, current) => {
+      mockKeyCurrent.mockResolvedValue(current)
+      mockRegisterKey.mockRejectedValue(
+        new HarnessError(
+          {
+            message: 'stale key',
+            code: 'KEY_MISMATCH',
+            action: 'unlock',
+            keyId: 'cafe'.repeat(8),
+          },
+          409,
+        ),
+      )
+
+      await expect(
+        storeEncryptedKeys(
+          wrappedKeys('AQID'),
+          { ...KEY_BUNDLE, authorizationMode: 'explicit_start_fresh' },
+          { startFresh: { etag: 'E1' } },
+        ),
+      ).rejects.toBeInstanceOf(KeyChangedElsewhereError)
+      expect(mockRegisterKey).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ ifMatch: 'E1', createdVia: 'start_fresh' }),
+      )
+    },
+  )
 
   it('adopts the existing CEK via created_via=recovery when legacy data exists', async () => {
     mockKeyCurrent

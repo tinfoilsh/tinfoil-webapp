@@ -205,6 +205,11 @@ import {
   registerStartFreshKeyIfNeeded,
 } from '@/services/keys/cloud-key-authorization'
 import {
+  readStartFreshConfirmation,
+  requireStartFreshConfirmation,
+  type StartFreshConfirmation,
+} from '@/services/keys/start-fresh'
+import {
   describePasskeySetupFailure,
   isPrfSupported,
   PasskeyNotOnThisDeviceError,
@@ -1434,12 +1439,17 @@ export function ChatInterface({
     setIsSubscribePromptOpen(false)
     if (dailyQuotaExhausted) quotaPromptDismissed.current = true
   }
-  const handleKeyChanged = async (key: string, options?: { mode?: string }) => {
+  const handleKeyChanged = async (
+    key: string,
+    options?: { mode?: string; startFresh?: StartFreshConfirmation },
+  ) => {
     const previous = encryptionService.getKey()
     await encryptionService.setKey(key, { persist: false })
     try {
       if (options?.mode === 'explicitStartFresh')
-        await registerStartFreshKeyIfNeeded()
+        await registerStartFreshKeyIfNeeded(
+          requireStartFreshConfirmation(options.startFresh),
+        )
       else await authorizeCurrentPrimaryKeyOrThrow()
       api.lifetime.signal.throwIfAborted()
       encryptionService.persistCurrentKeyState()
@@ -3451,9 +3461,9 @@ export function ChatInterface({
               setCloudSyncEnabled(false)
             }
           }}
-          onSetupComplete={async (key: string, mode) => {
+          onSetupComplete={async (key: string, mode, startFresh) => {
             try {
-              await handleKeyChanged(key, { mode })
+              await handleKeyChanged(key, { mode, startFresh })
               if (mode === 'explicitStartFresh') {
                 void backupStartFreshKeyWithPasskey()
               }
@@ -3462,6 +3472,7 @@ export function ChatInterface({
               return { ok: false, reason: classifyCloudKeySetupError(error) }
             }
           }}
+          readStartFreshConfirmation={readStartFreshConfirmation}
           isDarkMode={isDarkMode}
           passkeyRecoveryNeeded={passkeyRecoveryNeeded}
           manualRecoveryNeeded={manualRecoveryNeeded}
@@ -3494,11 +3505,14 @@ export function ChatInterface({
             }
             return true
           }}
-          onSetupNewKey={async () => {
-            const key = await setupNewKeySplit()
+          onSetupNewKey={async (startFresh) => {
+            const key = await setupNewKeySplit(startFresh)
             if (!key) return null
             try {
-              await handleKeyChanged(key, { mode: 'explicitStartFresh' })
+              await handleKeyChanged(key, {
+                mode: 'explicitStartFresh',
+                startFresh,
+              })
             } catch {
               return null
             }

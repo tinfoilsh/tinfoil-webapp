@@ -2,6 +2,10 @@ import { CloudSyncSetupModal } from '@/components/modals/cloud-sync-setup-modal'
 import * as setupMode from '@/components/modals/cloud-sync-setup-mode'
 import { SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL } from '@/constants/storage-keys'
 import { encryptionService } from '@/services/encryption/encryption-service'
+import {
+  KeyChangedElsewhereError,
+  type StartFreshConfirmation,
+} from '@/services/keys/start-fresh'
 import { PasskeyTimeoutError, PrfNotSupportedError } from '@/services/passkey'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MotionGlobalConfig } from 'framer-motion'
@@ -39,6 +43,7 @@ const baseProps = {
         mode: setupMode.CloudKeySetupMode,
       ) => Promise<setupMode.CloudKeySetupResult>
     >(),
+  readStartFreshConfirmation: vi.fn<() => Promise<StartFreshConfirmation>>(),
   isDarkMode: false,
 }
 
@@ -55,6 +60,9 @@ beforeEach(() => {
   baseProps.onSetupComplete
     .mockReset()
     .mockRejectedValue(new Error('Unexpected key activation'))
+  baseProps.readStartFreshConfirmation
+    .mockReset()
+    .mockResolvedValue({ etag: 'E1' })
 })
 
 afterEach(() => {
@@ -166,6 +174,7 @@ describe('CloudSyncSetupModal onboarding', () => {
       expect(baseProps.onSetupComplete).toHaveBeenCalledExactlyOnceWith(
         generatedKey,
         'recoverExisting',
+        undefined,
       ),
     )
     // Renders what the modal moved to as the key started registering.
@@ -211,8 +220,8 @@ describe('CloudSyncSetupModal onboarding', () => {
     )
     expect(await screen.findByText('key_refused-first')).toBeInTheDocument()
     expect(baseProps.onSetupComplete.mock.calls).toEqual([
-      ['key_refused-first', 'recoverExisting'],
-      ['key_refused-first', 'recoverExisting'],
+      ['key_refused-first', 'recoverExisting', undefined],
+      ['key_refused-first', 'recoverExisting', undefined],
     ])
     expect(generateKey).toHaveBeenCalledTimes(1)
   })
@@ -279,6 +288,80 @@ describe('CloudSyncSetupModal onboarding', () => {
       await screen.findByRole('heading', { name: 'Passkey Setup Timed Out' }),
     ).toBeInTheDocument()
     expect(screen.getByText(error.message)).toBeInTheDocument()
+  })
+
+  it('asks again over the registry as it is now when the key changed on another device', async () => {
+    baseProps.readStartFreshConfirmation
+      .mockResolvedValueOnce({ etag: 'E1' })
+      .mockResolvedValueOnce({ etag: 'E2' })
+    const onSetupNewKey = vi
+      .fn<(startFresh: StartFreshConfirmation) => Promise<string | null>>()
+      .mockRejectedValueOnce(new KeyChangedElsewhereError())
+      .mockResolvedValueOnce('key_started-fresh')
+    render(
+      <CloudSyncSetupModal
+        {...baseProps}
+        passkeyRecoveryNeeded
+        onRecoverWithPasskey={vi.fn()}
+        onSetupNewKey={onSetupNewKey}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start Fresh' }))
+    const confirm = await screen.findByRole('button', {
+      name: 'Yes, start fresh',
+    })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    fireEvent.click(confirm)
+
+    expect(
+      await screen.findByText(
+        setupMode.describeCloudKeySetupFailure('key_changed').description,
+      ),
+    ).toBeInTheDocument()
+    const again = screen.getByRole('button', { name: 'Yes, start fresh' })
+    await waitFor(() => expect(again).toBeEnabled())
+    fireEvent.click(again)
+
+    expect(await screen.findByText('key_started-fresh')).toBeInTheDocument()
+    expect(onSetupNewKey.mock.calls).toEqual([
+      [{ etag: 'E1' }],
+      [{ etag: 'E2' }],
+    ])
+  })
+
+  it('stays where the user went back to when the registry read fails after', async () => {
+    let failRead!: (error: Error) => void
+    baseProps.readStartFreshConfirmation.mockReturnValue(
+      new Promise((_, reject) => {
+        failRead = reject
+      }),
+    )
+    render(
+      <CloudSyncSetupModal
+        {...baseProps}
+        passkeyRecoveryNeeded
+        onRecoverWithPasskey={vi.fn()}
+        onSetupNewKey={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start Fresh' }))
+    expect(
+      await screen.findByRole('button', { name: 'Yes, start fresh' }),
+    ).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Go Back' }))
+    await screen.findByRole('heading', { name: 'Unlock Your Chats' })
+    await act(async () => {
+      failRead(new Error('registry unreachable'))
+    })
+
+    expect(
+      screen.getByRole('heading', { name: 'Unlock Your Chats' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: 'Setup Failed' }),
+    ).not.toBeInTheDocument()
   })
 
   it('does not restrict the native recovery-key file picker', async () => {
