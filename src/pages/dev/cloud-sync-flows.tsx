@@ -43,7 +43,6 @@ interface Scenario {
   title: string
   description: string
   kind: 'setup-modal' | 'first-time-prompt'
-  prfSupported?: boolean
   passkeyRecoveryNeeded?: boolean
   manualRecoveryNeeded?: boolean
   /** Simulate the slow background enclave probe upgrading the flow. */
@@ -58,15 +57,13 @@ const SCENARIOS: Scenario[] = [
     description:
       'Brand-new signed-in user: no local key, no remote passkey, no remote data, PRF supported. Shows the cloud sync intro first, then "Continue" opens the passkey setup prompt.',
     kind: 'first-time-prompt',
-    prfSupported: true,
   },
   {
     id: 'prf-generate-or-restore',
     title: 'PRF supported, fresh setup',
     description:
-      'PRF-capable device, no recovery needed. Modal opens on the intro and continues to generate-or-restore. Generating a key auto-completes without the manual "save this key" step.',
+      'PRF-capable device, no recovery needed. Modal opens on the intro and continues to generate-or-restore. Generating a key activates it before showing it to save.',
     kind: 'setup-modal',
-    prfSupported: true,
   },
   {
     id: 'no-prf-intro',
@@ -74,7 +71,6 @@ const SCENARIOS: Scenario[] = [
     description:
       'Passkey provider without PRF, no remote data. Modal opens on the classic intro step with the enable toggle, then routes through the manual key flow.',
     kind: 'setup-modal',
-    prfSupported: false,
   },
   {
     id: 'passkey-recovery',
@@ -82,7 +78,6 @@ const SCENARIOS: Scenario[] = [
     description:
       'Backend has a passkey credential but this device has no key (passkeyRecoveryNeeded=true). Modal auto-opens on "Unlock Your Chats". Simulated passkey auth succeeds.',
     kind: 'setup-modal',
-    prfSupported: true,
     passkeyRecoveryNeeded: true,
     recoveryOutcome: 'success',
   },
@@ -92,7 +87,6 @@ const SCENARIOS: Scenario[] = [
     description:
       'Same start state, but the simulated passkey authentication fails (user cancels / wrong passkey). Shows the auth_failed warning with retry, manual key, and start-fresh escape hatches.',
     kind: 'setup-modal',
-    prfSupported: true,
     passkeyRecoveryNeeded: true,
     recoveryOutcome: 'auth_failed',
   },
@@ -102,7 +96,6 @@ const SCENARIOS: Scenario[] = [
     description:
       'Passkey authenticates, but its wrapped key does not match the existing cloud data (stale_backup). Also flips manualRecoveryNeeded, matching the real hook behavior.',
     kind: 'setup-modal',
-    prfSupported: true,
     passkeyRecoveryNeeded: true,
     recoveryOutcome: 'stale_backup',
   },
@@ -112,7 +105,6 @@ const SCENARIOS: Scenario[] = [
     description:
       'Remote encrypted data exists but there is no passkey to unlock it with (manualRecoveryNeeded=true). Opens on generate-or-restore with restore-focused copy; "Start Fresh" routes through the destructive confirmation step.',
     kind: 'setup-modal',
-    prfSupported: false,
     manualRecoveryNeeded: true,
   },
   {
@@ -121,7 +113,6 @@ const SCENARIOS: Scenario[] = [
     description:
       'User sees the cloud sync intro before continuing to manual key setup.',
     kind: 'setup-modal',
-    prfSupported: false,
   },
   {
     id: 'deferred-probe',
@@ -129,7 +120,6 @@ const SCENARIOS: Scenario[] = [
     description:
       'Modal opens instantly on the intro while the background enclave probe is still running; after a simulated delay the probe reports a remote passkey and the modal advances to the recovery step.',
     kind: 'setup-modal',
-    prfSupported: true,
     deferredRecoveryProbe: true,
     recoveryOutcome: 'success',
   },
@@ -349,8 +339,6 @@ export default function CloudSyncFlowsDevPage() {
     )
   }
 
-  const prfSupported = scenario?.prfSupported ?? false
-
   return (
     <>
       <Head>
@@ -472,7 +460,6 @@ export default function CloudSyncFlowsDevPage() {
             onClose={closeScenario}
             onSetupComplete={handleSetupComplete}
             isDarkMode={isDarkMode}
-            prfSupported={prfSupported}
             passkeyRecoveryNeeded={passkeyRecoveryNeeded}
             manualRecoveryNeeded={manualRecoveryNeeded}
             passkeyRecoveryFailure={recoveryFailure}

@@ -3463,13 +3463,6 @@ export function ChatInterface({
             }
           }}
           isDarkMode={isDarkMode}
-          prfSupported={
-            passkeyActive ||
-            passkeyRecoveryNeeded ||
-            passkeySetupAvailable ||
-            passkeyAddDeviceAvailable ||
-            passkeyFirstTimePromptAvailable
-          }
           passkeyRecoveryNeeded={passkeyRecoveryNeeded}
           manualRecoveryNeeded={manualRecoveryNeeded}
           passkeyRecoveryFailure={passkeyRecoveryFailure}

@@ -54,7 +54,6 @@ interface CloudSyncSetupModalBaseProps {
     mode: CloudKeySetupMode,
   ) => Promise<CloudKeySetupResult>
   isDarkMode: boolean
-  prfSupported?: boolean
   manualRecoveryNeeded?: boolean
   passkeyRecoveryFailure?: 'auth_failed' | 'stale_backup' | null
   /**
@@ -97,7 +96,6 @@ export function CloudSyncSetupModal({
   onSetupComplete,
   isDarkMode,
   passkeyRecoveryNeeded = false,
-  prfSupported = false,
   manualRecoveryNeeded = false,
   passkeyRecoveryFailure = null,
   onSkipRecovery,
@@ -123,7 +121,6 @@ export function CloudSyncSetupModal({
   const [isCopied, setIsCopied] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
   const [isStartingFresh, setIsStartingFresh] = useState(false)
-  const [keyAlreadyActivated, setKeyAlreadyActivated] = useState(false)
   const [setupErrorTitle, setSetupErrorTitle] = useState('Setup Failed')
   const [setupError, setSetupError] = useState('')
   const [setupFailedOrigin, setSetupFailedOrigin] = useState<
@@ -204,8 +201,8 @@ export function CloudSyncSetupModal({
   const handleGenerateKey = async () => {
     setIsProcessing(true)
     try {
-      // A key whose setup failed may already be saved, so another try keeps
-      // it rather than leaving the user with a saved key that opens nothing.
+      // A key whose setup failed may still have been registered, so another
+      // try keeps it rather than generating one the account then refuses.
       const newKey = generatedKey ?? (await encryptionService.generateKey())
       const keySetupMode = await determineGeneratedKeySetupMode({
         manualRecoveryNeeded,
@@ -240,32 +237,20 @@ export function CloudSyncSetupModal({
     }
   }
 
-  // When the user has a PRF-capable passkey, the passkey wraps the
-  // encryption key for them — they don't need to manually save a recovery
-  // copy. Skip the "Save this key securely" step and complete the flow
-  // immediately. They can reveal the backup key from Settings later if
-  // they want a paper copy.
+  // A key is shown as the one to save only once the account holds it, so a
+  // key whose registration failed is never kept as a backup.
   const proceedWithGeneratedKey = async (
     newKey: string,
     keySetupMode: CloudKeySetupMode,
   ) => {
-    if (prfSupported && !manualRecoveryNeeded) {
-      const result = await onSetupComplete(newKey, keySetupMode)
-      if (result.ok) {
-        persistCloudSyncEnabled(true)
-        setKeyAlreadyActivated(true)
-        setCurrentStep('key-display')
-        return
-      }
-      // Fall through to the manual key-display step so the user can
-      // save the key and retry via Done, but tell them why the
-      // automatic activation did not complete.
+    const result = await onSetupComplete(newKey, keySetupMode)
+    if (!result.ok) {
       const { description } = describeCloudKeySetupFailure(result.reason)
       setSetupError(description)
       enterSetupFailed()
       return
     }
-
+    persistCloudSyncEnabled(true)
     setCurrentStep('key-display')
   }
 
@@ -432,38 +417,9 @@ ${generatedKey.replace('key_', '')}
   const handleComplete = () => {
     if (!generatedKey) return
 
-    if (keyAlreadyActivated) {
-      localStorage.setItem(SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL, 'true')
-      persistCloudSyncEnabled(true)
-      onClose()
-      return
-    }
-
-    setIsProcessing(true)
-    void onSetupComplete(generatedKey, generatedKeyMode)
-      .then((result) => {
-        if (!result.ok) {
-          const { description } = describeCloudKeySetupFailure(result.reason)
-          setSetupError(description)
-          enterSetupFailed()
-          return
-        }
-
-        localStorage.setItem(SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL, 'true')
-        persistCloudSyncEnabled(true)
-        onClose()
-      })
-      .catch((error) => {
-        setSetupError(
-          error instanceof Error
-            ? error.message
-            : 'Failed to finish cloud sync setup',
-        )
-        enterSetupFailed()
-      })
-      .finally(() => {
-        setIsProcessing(false)
-      })
+    localStorage.setItem(SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL, 'true')
+    persistCloudSyncEnabled(true)
+    onClose()
   }
 
   const renderIntroStep = () => (
@@ -689,10 +645,9 @@ ${generatedKey.replace('key_', '')}
         size="landing"
         chevron
         onClick={handleComplete}
-        disabled={isProcessing}
         className="mx-auto mt-auto"
       >
-        {isProcessing ? 'Setting up...' : "Let's go!"}
+        {"Let's go!"}
       </Button>
     </div>
   )
@@ -904,7 +859,6 @@ ${generatedKey.replace('key_', '')}
       if (key) {
         setGeneratedKey(key)
         setGeneratedKeyMode('explicitStartFresh')
-        setKeyAlreadyActivated(true)
         setCurrentStep('key-display')
       } else {
         setSetupError(
