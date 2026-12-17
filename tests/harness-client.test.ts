@@ -1793,7 +1793,7 @@ describe('attested harness transport', () => {
       {
         kind: 'eitherPin',
         repo: 'tinfoilsh/confidential-tinfoil-harness',
-        project: 'tinfoil/confidential-tinfoil-harness',
+        project: 'tinfoil/chat-harness',
       },
       {
         signal: expect.any(AbortSignal),

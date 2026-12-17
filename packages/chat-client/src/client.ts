@@ -44,7 +44,7 @@ import type {
 const harnessTrust = {
   kind: 'eitherPin',
   repo: 'tinfoilsh/confidential-tinfoil-harness',
-  project: 'tinfoil/confidential-tinfoil-harness',
+  project: 'tinfoil/chat-harness',
 } as const
 // An attestation that has not finished by then is abandoned: the request
 // fails, and the next one verifies the enclave again.
