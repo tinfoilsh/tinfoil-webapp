@@ -40,9 +40,9 @@ describe('SsoCallbackPage', () => {
   it.each([
     ['/settings', '/settings', '/signin?resume=1&redirect_url=%2Fsettings'],
     [
-      '/project/p1?tab=files#top',
-      '/project/p1?tab=files#top',
-      '/signin?resume=1&redirect_url=%2Fproject%2Fp1%3Ftab%3Dfiles%23top',
+      '/project/p1?tab=files&q=private#send=cHJpdmF0ZQ==',
+      '/project/p1?tab=files',
+      '/signin?resume=1&redirect_url=%2Fproject%2Fp1%3Ftab%3Dfiles',
     ],
     ['https://example.com/settings', '/', '/signin?resume=1'],
     ['/\t/evil.com', '/', '/signin?resume=1'],

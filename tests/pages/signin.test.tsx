@@ -814,6 +814,33 @@ describe('SignInPage', () => {
     },
   )
 
+  it.each(['signin', 'signup'] as const)(
+    'keeps a supplied chat prompt out of both Clerk URLs on %s',
+    async (initialMode) => {
+      auth.router.query = {
+        redirect_url: '/newchat?q=private&storage=local#send=cHJpdmF0ZQ==',
+      }
+      render(<SignInPage initialMode={initialMode} />)
+
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Continue with Google' }),
+      )
+
+      const signup = initialMode === 'signup'
+      await waitFor(() => {
+        expect(
+          signup ? auth.signUp.sso : auth.signIn.sso,
+        ).toHaveBeenCalledExactlyOnceWith({
+          strategy: 'oauth_google',
+          redirectCallbackUrl:
+            '/sso-callback?redirect_url=%2Fnewchat%3Fstorage%3Dlocal',
+          redirectUrl: '/newchat?storage=local',
+          ...(signup ? { legalAccepted: false } : {}),
+        })
+      })
+    },
+  )
+
   it.each([
     ['Google', 'oauth_google'],
     ['Apple', 'oauth_apple'],
@@ -1342,7 +1369,9 @@ describe('SignInPage', () => {
 
   it('starts a new sign-in for the work email before sending it to the identity provider', async () => {
     const calls: string[] = []
-    auth.router.query = { redirect_url: '/settings' }
+    auth.router.query = {
+      redirect_url: '/settings?q=private#send=cHJpdmF0ZQ==',
+    }
     auth.signIn.id = 'attempt_for_another_email'
     auth.signIn.create.mockImplementation(async () => {
       calls.push('create')
