@@ -175,6 +175,18 @@ it('gives up, judging nothing, when it never gets a reseal of its own', async ()
   expect(encryptionService.getStoredAlternatives()).toEqual([HISTORY])
 })
 
+it('says the chats could not be checked when its reseal failed before recovering anything', async () => {
+  reseals = [
+    report('running', { started: true, job_id: 'own' }),
+    report('failed', { job_id: 'own', remaining: 4 }),
+  ]
+
+  await expect(settled(addOlderKey(OLDER))).rejects.toBeInstanceOf(
+    ResealUnavailableError,
+  )
+  expect(encryptionService.getStoredAlternatives()).toEqual([HISTORY])
+})
+
 it('never takes a reseal that names no job for its own', async () => {
   reseals = Array.from({ length: OLDER_KEY_RESEAL_ATTEMPTS }, () => [
     report('running', { started: true }),

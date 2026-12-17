@@ -70,7 +70,11 @@ export async function addOlderKey(
     const keys = [...new Set([uint8ArrayToBase64(bytes), ...heldResealKeys()])]
     const report = await ownReseal(keys, signal)
     const left = report.blocked + report.remaining
-    if (report.migrated === 0) return { kind: 'opensNone', left }
+    if (report.migrated === 0) {
+      // A reseal that failed before recovering anything tells nothing of the key.
+      if (report.status !== 'complete') throw new ResealUnavailableError()
+      return { kind: 'opensNone', left }
+    }
     encryptionService.keepOlderKey(key)
     return { kind: 'recovered', recovered: report.migrated, left }
   } finally {
