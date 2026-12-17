@@ -1,4 +1,4 @@
-import { HarnessClient } from '@tinfoil/chat-client/client'
+import { HarnessClient, type GetToken } from '@tinfoil/chat-client/client'
 import { logError } from '@tinfoil/chat-client/logging'
 import { defineBackground } from 'wxt/utils/define-background'
 import { AccountChats } from '../account-chats'
@@ -26,6 +26,19 @@ import {
 } from '../settings'
 import { TaskStore } from '../storage'
 
+// The chat service's client, which names the extension and its version to
+// the chat service.
+function harnessClient(getToken: GetToken) {
+  const client = new HarnessClient(
+    HARNESS_URL,
+    getToken,
+    undefined,
+    CONTROLPLANE_URL,
+  )
+  client.app = `extension/${chrome.runtime.getManifest().version}`
+  return client
+}
+
 export default defineBackground(() => {
   const store = new TaskStore()
   const panels = new PanelHost(
@@ -33,7 +46,7 @@ export default defineBackground(() => {
       const chats = new AccountChats(store, owner)
       return (getToken, publish, window) =>
         new TaskController(
-          new HarnessClient(HARNESS_URL, getToken, undefined, CONTROLPLANE_URL),
+          harnessClient(getToken),
           owner,
           store,
           chats,

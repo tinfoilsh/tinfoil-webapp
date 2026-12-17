@@ -299,3 +299,7 @@ export const LAST_EVENT_ID_HEADER = 'Last-Event-ID'
 // Names the organization workspace a signed-in caller acts in. Without it
 // the harness serves the caller's personal workspace.
 export const WORKSPACE_HEADER = 'X-Tinfoil-Workspace'
+
+// Names the app that opens a session and its version, as name/version, which
+// the harness counts sessions by.
+export const APP_HEADER = 'X-Tinfoil-App'
