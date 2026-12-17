@@ -1522,7 +1522,7 @@ paths:
                 aaguid: {$ref: "#/components/schemas/Aaguid"}
                 authenticator_attachment: {$ref: "#/components/schemas/AuthenticatorAttachment"}
                 transports: {$ref: "#/components/schemas/PasskeyTransports"}
-                attach_verifier_only: {type: boolean, description: "Only attach removal_verifier to the stored bundle, whose kek_iv and encrypted_keys are sent again byte for byte; never store a bundle."}
+                attach_verifier_only: {type: boolean, description: "Only attach removal_verifier to the stored bundle, whose credential_id, kek_iv and encrypted_keys are sent again byte for byte; never store a bundle."}
                 key_id: {type: string}
                 key: {type: string, description: "The content key, base64."}
                 idempotency_key: {type: string}

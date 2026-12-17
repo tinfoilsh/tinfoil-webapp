@@ -4671,7 +4671,7 @@ export interface operations {
           aaguid?: components['schemas']['Aaguid']
           authenticator_attachment?: components['schemas']['AuthenticatorAttachment']
           transports?: components['schemas']['PasskeyTransports']
-          /** @description Only attach removal_verifier to the stored bundle, whose kek_iv and encrypted_keys are sent again byte for byte; never store a bundle. */
+          /** @description Only attach removal_verifier to the stored bundle, whose credential_id, kek_iv and encrypted_keys are sent again byte for byte; never store a bundle. */
           attach_verifier_only?: boolean
           key_id: string
           /** @description The content key, base64. */
