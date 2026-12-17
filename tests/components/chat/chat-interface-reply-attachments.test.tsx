@@ -1,4 +1,5 @@
 import { ChatInterface } from '@/components/chat/chat-interface'
+import { PrintableChat } from '@/components/chat/PrintableChat'
 import { ProjectProvider } from '@/components/project/project-provider'
 import type { MessageAttachment as AttachmentDescriptor } from '@/services/harness/types'
 import {
@@ -302,4 +303,41 @@ it('shows no files for a reply that holds none', async () => {
       expect.any(AbortSignal),
     ),
   )
+})
+
+it('prints a user’s file names above the question and a reply’s below the reply', () => {
+  const { container } = render(
+    <PrintableChat
+      printRef={{ current: null }}
+      messages={[
+        {
+          id: 'u1',
+          role: 'user',
+          content: 'Chart the sales',
+          timestamp: new Date('2026-10-22T12:00:00Z'),
+          attachments: [
+            { id: 'att_notes', type: 'document', fileName: 'notes.txt' },
+          ],
+        },
+        {
+          id: 'a1',
+          role: 'assistant',
+          content: 'Here is the chart',
+          timestamp: new Date('2026-10-22T12:00:30Z'),
+          attachments: [
+            { id: 'att_report', type: 'document', fileName: 'report.csv' },
+          ],
+        },
+      ]}
+    />,
+  )
+
+  expect(
+    Array.from(container.querySelectorAll('.printable-message'), (message) =>
+      message.textContent?.replace(/\s+/g, ' ').trim(),
+    ),
+  ).toEqual([
+    expect.stringMatching(/Attachments:notes\.txt.*Chart the sales/),
+    expect.stringMatching(/Here is the chart.*Attachments:report\.csv/),
+  ])
 })
