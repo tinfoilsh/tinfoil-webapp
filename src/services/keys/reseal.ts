@@ -1,3 +1,4 @@
+import { pause } from '@/utils/pause'
 import { encryptionService } from '../encryption/encryption-service'
 import { ROUTES } from '../harness/protocol'
 import { harnessAPI, type HarnessAPI } from '../harness/runtime'
@@ -103,19 +104,4 @@ export async function endedReseal(signal?: AbortSignal): Promise<ResealReport> {
   let report = latest.get(harnessAPI()) ?? (await reseal(keys, { signal }))
   while (!resealEnded(report)) report = await followReseal(report, keys, signal)
   return report
-}
-
-function pause(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    signal?.throwIfAborted()
-    const timer = setTimeout(resolve, ms)
-    signal?.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer)
-        reject(signal.reason)
-      },
-      { once: true },
-    )
-  })
 }

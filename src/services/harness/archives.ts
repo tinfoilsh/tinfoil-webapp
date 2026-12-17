@@ -3,6 +3,7 @@ import {
   type AttachmentOriginal,
 } from '@/services/storage/indexed-db'
 import { logError } from '@/utils/error-handling'
+import { pause } from '@/utils/pause'
 import { saveDownload } from '@/utils/save-download'
 import type { ZipReader } from '@zip.js/zip.js'
 import { isThread, localThreadStore, type Originals } from './local-threads'
@@ -411,22 +412,6 @@ async function jobStatus(
 
 export function importStatus(jobId: string, signal?: AbortSignal) {
   return jobStatus(harnessAPI(), jobId, signal)
-}
-
-// Resolves after a delay, or rejects once the signal aborts.
-function pause(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    signal?.throwIfAborted()
-    const abort = () => {
-      clearTimeout(timer)
-      reject(signal!.reason)
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', abort)
-      resolve()
-    }, ms)
-    signal?.addEventListener('abort', abort, { once: true })
-  })
 }
 
 const IMPORT_STATUS_POLL_MS = 2000
