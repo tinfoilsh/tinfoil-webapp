@@ -272,6 +272,29 @@ export class PasskeyTimeoutError extends Error {
   }
 }
 
+/**
+ * What a passkey setup that failed for a reason the user can act on says,
+ * or null for any other failure.
+ */
+export function describePasskeySetupFailure(error: unknown): {
+  title: string
+  description: string
+} | null {
+  if (error instanceof PrfNotSupportedError) {
+    return {
+      title: 'Passkey Provider Not Supported',
+      description: error.message,
+    }
+  }
+  if (error instanceof PasskeyTimeoutError) {
+    return { title: 'Passkey Setup Timed Out', description: error.message }
+  }
+  if (error instanceof PasskeyNotOnThisDeviceError) {
+    return { title: 'Use a Passkey on This Device', description: error.message }
+  }
+  return null
+}
+
 function throwMappedPasskeyError(error: unknown): never {
   const kind = classifyTinfoilPasskeyError(error)
   if (kind === 'unsupported') throw new PrfNotSupportedError()

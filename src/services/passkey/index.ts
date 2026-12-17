@@ -8,6 +8,7 @@ export {
   PasskeyTimeoutError,
   PrfNotSupportedError,
   createAndWrapTinfoilKey,
+  describePasskeySetupFailure,
   passkeyKeyManager,
   rewrapKeyWithThisDevicesPasskey,
 } from './kit'

@@ -60,11 +60,10 @@ import {
 } from '@/services/notifications/push-notifications'
 import {
   deletePasskeyCredential,
+  describePasskeySetupFailure,
   getLocalPasskeyCredentialId,
   getRoamingPasskeyCredentialIds,
   loadPasskeyCredentials,
-  PasskeyNotOnThisDeviceError,
-  PrfNotSupportedError,
   type PasskeyCredentialEntry,
 } from '@/services/passkey'
 import { useReloadHold } from '@/services/reload-when-updated'
@@ -838,30 +837,13 @@ type SettingsModalProps = {
   chats?: readonly Pick<Chat, 'id' | 'isLocalOnly' | 'projectId'>[]
 }
 
-// What a passkey backup says when it failed for a reason the user can act on.
-function describePasskeyBackupError(error: unknown): {
-  title: string
-  description: string
-} | null {
-  if (error instanceof PrfNotSupportedError) {
-    return {
-      title: 'Passkey provider not supported',
-      description: error.message,
-    }
-  }
-  if (error instanceof PasskeyNotOnThisDeviceError) {
-    return { title: 'Use a passkey on this device', description: error.message }
-  }
-  return null
-}
-
 function getAddPasskeyErrorTitle(error: unknown): string {
-  return describePasskeyBackupError(error)?.title ?? 'Passkey setup failed'
+  return describePasskeySetupFailure(error)?.title ?? 'Passkey setup failed'
 }
 
 function getAddPasskeyErrorDescription(error: unknown): string {
   return (
-    describePasskeyBackupError(error)?.description ??
+    describePasskeySetupFailure(error)?.description ??
     'Could not add passkey for this device. You can try again later.'
   )
 }
@@ -1366,7 +1348,7 @@ export function SettingsModal({
       try {
         if (await onSetupPasskey()) return
       } catch (error) {
-        const described = describePasskeyBackupError(error)
+        const described = describePasskeySetupFailure(error)
         toast({
           title: described?.title ?? 'Passkey setup failed',
           description:
@@ -3688,7 +3670,7 @@ ${encryptionKey.replace('key_', '')}
                                   }
                                 } catch (error) {
                                   const described =
-                                    describePasskeyBackupError(error)
+                                    describePasskeySetupFailure(error)
                                   toast({
                                     title:
                                       described?.title ??
