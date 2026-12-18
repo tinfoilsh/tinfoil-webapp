@@ -5,14 +5,23 @@ import { TfBoxCheckmark } from '@tinfoilsh/tinfoil-icons'
 import { TfCopyAnimated } from '@tinfoilsh/tinfoil-icons/animated'
 import { memo, useEffect, useRef, useState } from 'react'
 
+const TOOLTIP_POSITION_CLASS_NAMES = {
+  bottom: '-bottom-8 left-1/2 -translate-x-1/2',
+  left: 'right-full top-1/2 mr-1 -translate-y-1/2',
+} as const
+
 interface MessageActionsProps {
   content: string
   copyLabel?: string
+  // Where the hint naming the button shows, so it stays inside a box that
+  // clips what overflows it.
+  tooltipSide?: keyof typeof TOOLTIP_POSITION_CLASS_NAMES
 }
 
 export const MessageActions = memo(function MessageActions({
   content,
   copyLabel = 'Copy message',
+  tooltipSide = 'bottom',
 }: MessageActionsProps) {
   const [isCopied, setIsCopied] = useState(false)
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -80,7 +89,7 @@ export const MessageActions = memo(function MessageActions({
       {!isCopied && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute -bottom-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover/copy:opacity-100"
+          className={`pointer-events-none absolute ${TOOLTIP_POSITION_CLASS_NAMES[tooltipSide]} whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover/copy:opacity-100`}
         >
           Copy
         </span>

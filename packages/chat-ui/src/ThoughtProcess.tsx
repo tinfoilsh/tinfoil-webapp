@@ -219,31 +219,28 @@ export const ThoughtProcess = memo(function ThoughtProcess({
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-2">
-        <StepHeader
-          label={
-            isThinking ? (
-              <ThinkingLabel summary={thoughtSummary} isDarkMode={isDarkMode} />
-            ) : (
-              <>
-                <span className="font-medium">Thought</span>
-                {thoughtSeconds > 0 && (
-                  <span className="font-normal">
-                    {' '}
-                    for {formatElapsed(thoughtSeconds)}
-                  </span>
-                )}
-              </>
-            )
-          }
-          isRunning={isThinking}
-          startedAt={startedAt}
-          isExpanded={isExpanded}
-          onToggle={handleToggle}
-          detailsId={contentId}
-        />
-        {isExpanded && thoughts.trim() && copyAction}
-      </div>
+      <StepHeader
+        label={
+          isThinking ? (
+            <ThinkingLabel summary={thoughtSummary} isDarkMode={isDarkMode} />
+          ) : (
+            <>
+              <span className="font-medium">Thought</span>
+              {thoughtSeconds > 0 && (
+                <span className="font-normal">
+                  {' '}
+                  for {formatElapsed(thoughtSeconds)}
+                </span>
+              )}
+            </>
+          )
+        }
+        isRunning={isThinking}
+        startedAt={startedAt}
+        isExpanded={isExpanded}
+        onToggle={handleToggle}
+        detailsId={contentId}
+      />
 
       <div
         ref={scrollContainerRef}
@@ -263,11 +260,16 @@ export const ThoughtProcess = memo(function ThoughtProcess({
           <div
             ref={contentRef}
             className={cn(
-              'text-sm text-content-primary/70',
+              'group/thought relative text-sm text-content-primary/70',
               inGroup ? 'pb-2' : cn(STEP_BOX_CLASS_NAME, 'px-3 py-2'),
             )}
             translate="no"
           >
+            {copyAction && thoughts.trim() && (
+              <div className="pointer-events-none absolute right-1 top-1 z-10 rounded bg-surface-chat-background opacity-0 transition-opacity group-hover/thought:pointer-events-auto group-hover/thought:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100">
+                {copyAction}
+              </div>
+            )}
             <Markdown content={thoughts} isStreaming={isThinking} />
           </div>
         )}

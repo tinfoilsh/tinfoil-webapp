@@ -85,7 +85,8 @@ describe('WorkProcess once the run has finished', () => {
     expect(screen.queryByRole('button', { name: 'Copy thought' })).toBeNull()
     const last = screen.getByRole('button', { name: 'Thought for 2s' })
     fireEvent.click(last)
-    fireEvent.click(screen.getByRole('button', { name: 'Copy thought' }))
+    const box = document.getElementById(last.getAttribute('aria-controls')!)!
+    fireEvent.click(within(box).getByRole('button', { name: 'Copy thought' }))
     expect(await screen.findByText('Copied!')).toBeVisible()
     expect(writeText).toHaveBeenCalledExactlyOnceWith(text)
     expect(last).toHaveAttribute('aria-expanded', 'true')

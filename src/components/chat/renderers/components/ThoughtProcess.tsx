@@ -16,7 +16,11 @@ export const ThoughtProcess = memo(function ThoughtProcess(
       {...props}
       Markdown={StepMarkdown}
       copyAction={
-        <MessageActions content={props.thoughts} copyLabel="Copy thought" />
+        <MessageActions
+          content={props.thoughts}
+          copyLabel="Copy thought"
+          tooltipSide="left"
+        />
       }
     />
   )
