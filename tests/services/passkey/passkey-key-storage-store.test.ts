@@ -55,6 +55,7 @@ function expectedBundle(wrappedKeys: TinfoilWrappedKeyBundle) {
     credentialId: wrappedKeys.primary.credentialId,
     kekIvHex: wrappedKeys.primary.kekIvHex,
     encryptedKeysHex: wrappedKeys.primary.wrappedKeyHex,
+    removalVerifierHex: wrappedKeys.removalVerifierHex,
   }
 }
 
@@ -68,6 +69,7 @@ describe('passkey-key-storage storeEncryptedKeys (enclave wire)', () => {
       wrappedKeyHex: '02'.repeat(48),
     },
     alternatives: [],
+    removalVerifierHex: '03'.repeat(32),
   })
 
   beforeEach(async () => {

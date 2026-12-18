@@ -7,7 +7,9 @@ import {
 import { base64ToUint8Array, uint8ArrayToBase64 } from '@/utils/binary-codec'
 import {
   createPasskeyKeyManager,
+  deriveRemovalSecret,
   PasskeyKeyError,
+  removalVerifierHex,
   type CachedPRFResult,
   type CreatedWrappedKey,
   type EvaluatedCredential,
@@ -16,6 +18,7 @@ import {
   type PasskeyKeyProfile,
   type PasskeyKeyStorage,
   type PasskeyUser,
+  type RewrappedKey,
   type WrappedKey,
 } from '@tinfoilsh/passkey-kit'
 
@@ -207,17 +210,76 @@ export function isKnownSecurityKey(
  * other output than on its own device, where a key wrapped with it would
  * then not open; a security key gives the same output everywhere.
  */
-export async function rewrapKeyWithCachedPasskey(input: {
+export function rewrapKeyWithCachedPasskey(input: {
   key: Uint8Array
   securityKeys: readonly string[]
-}): Promise<WrappedKey | null> {
-  const rewrapped = await passkeyKeyManager.rewrapKeyFromCache({
+}): Promise<RewrappedKey | null> {
+  return passkeyKeyManager.rewrapKeyFromCache({
     key: input.key,
     allowCrossPlatformCredentialIds: [
       ...new Set([...getSecurityKeyCredentialIds(), ...input.securityKeys]),
     ],
   })
-  return rewrapped?.wrappedKey ?? null
+}
+
+/**
+ * The removal secret of [wrappedKey], which only the passkey's output that
+ * opens it derives, read from the output this device cached for that
+ * passkey, or else asked of the passkey. Null where the user cancelled;
+ * PasskeyRemovalNotProvenError where the passkey gave output that opens
+ * nothing, as a passkey on another device can.
+ */
+export async function removalSecretFor(
+  wrappedKey: WrappedKey,
+): Promise<Uint8Array | null> {
+  const cached = tinfoilPasskeyStorage.loadCachedPRFResult()
+  if (cached?.credentialId === wrappedKey.credentialId) {
+    try {
+      return await deriveRemovalSecret(
+        TINFOIL_PASSKEY_PROFILE,
+        cached.prfOutput,
+        wrappedKey,
+      )
+    } catch {
+      // Output cached before the bundle changed: the passkey is asked.
+    }
+  }
+  const evaluated = await evaluateTinfoilCredential([wrappedKey.credentialId])
+  if (!evaluated) return null
+  try {
+    return await deriveRemovalSecret(
+      TINFOIL_PASSKEY_PROFILE,
+      evaluated.prfResult.output,
+      wrappedKey,
+    )
+  } catch (error) {
+    if (
+      error instanceof PasskeyKeyError &&
+      error.category === 'operation_failed'
+    )
+      throw new PasskeyRemovalNotProvenError()
+    throw error
+  }
+}
+
+/**
+ * The removal verifier of [wrappedKey], which [prfOutput] opens: what the
+ * registry keeps to check the removal secret only that output derives.
+ */
+export async function removalVerifierFor(
+  prfOutput: Uint8Array,
+  wrappedKey: WrappedKey,
+): Promise<string> {
+  const secret = await deriveRemovalSecret(
+    TINFOIL_PASSKEY_PROFILE,
+    prfOutput,
+    wrappedKey,
+  )
+  try {
+    return await removalVerifierHex(secret)
+  } finally {
+    secret.fill(0)
+  }
 }
 
 export function tinfoilWrappedKeyFromEnclaveBundle(input: {
@@ -296,6 +358,15 @@ export class PasskeyAlreadyRegisteredError extends Error {
   }
 }
 
+// The passkey the user used to remove a bundle gave output that doesn't open
+// it, so nothing proves the removal.
+export class PasskeyRemovalNotProvenError extends Error {
+  constructor() {
+    super("The passkey's output doesn't open the bundle it would remove.")
+    this.name = 'PasskeyRemovalNotProvenError'
+  }
+}
+
 export class PasskeyTimeoutError extends Error {
   constructor() {
     super('The passkey operation timed out. Please try again.')
@@ -340,7 +411,7 @@ export async function createAndWrapTinfoilKey(input: {
   // The passkeys the user holds already, which an authenticator holding one
   // refuses to create another beside.
   excludeCredentialIds: string[]
-}): Promise<{ credentialId: string; wrappedKey: WrappedKey } | null> {
+}): Promise<CreatedWrappedKey | null> {
   let created: CreatedWrappedKey
   try {
     created = await passkeyKeyManager.createAndWrapKey(input)

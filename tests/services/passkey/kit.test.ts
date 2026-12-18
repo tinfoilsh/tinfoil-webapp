@@ -287,10 +287,10 @@ describe('Tinfoil passkey manager configuration', () => {
       key: EXPECTED_KEY,
       securityKeys: [],
     })
-    expect(wrapped?.credentialId).toBe(CREDENTIAL_ID)
+    expect(wrapped?.wrappedKey.credentialId).toBe(CREDENTIAL_ID)
     await expect(
       passkeyKeyManager.unwrapKeyWithPRFResult({
-        wrappedKey: wrapped!,
+        wrappedKey: wrapped!.wrappedKey,
         prfResult: { output: PRF_OUTPUT },
       }),
     ).resolves.toEqual(EXPECTED_KEY)
@@ -317,7 +317,7 @@ describe('Tinfoil passkey manager configuration', () => {
     })
     await expect(
       passkeyKeyManager.unwrapKeyWithPRFResult({
-        wrappedKey: named!,
+        wrappedKey: named!.wrappedKey,
         prfResult: { output: PRF_OUTPUT },
       }),
     ).resolves.toEqual(EXPECTED_KEY)

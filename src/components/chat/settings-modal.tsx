@@ -3611,9 +3611,9 @@ ${encryptionKey.replace('key_', '')}
                               if (removingPasskeyId !== null) return
                               setRemovingPasskeyId(credentialId)
                               try {
-                                const ok =
+                                const removal =
                                   await deletePasskeyCredential(credentialId)
-                                if (ok) {
+                                if (removal === 'removed') {
                                   toast({
                                     title: 'Passkey recovery removed',
                                     description:
@@ -3623,7 +3623,14 @@ ${encryptionKey.replace('key_', '')}
                                   if (onRefreshBundleState) {
                                     await onRefreshBundleState()
                                   }
-                                } else {
+                                } else if (removal === 'unproven') {
+                                  toast({
+                                    title: 'Use That Passkey to Remove It',
+                                    description:
+                                      "Removing a passkey takes the passkey itself. Use it on the device or security key it's saved on.",
+                                    variant: 'destructive',
+                                  })
+                                } else if (removal === 'failed') {
                                   toast({
                                     title: 'Could not remove passkey',
                                     description:

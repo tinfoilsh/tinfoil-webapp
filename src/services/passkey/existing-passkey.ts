@@ -3,6 +3,7 @@ import {
   keyCurrent,
   type KeyCurrentBundle,
   type KeyCurrentResponse,
+  type PasskeyDetails,
 } from '../harness/keys'
 import { ROUTES } from '../harness/protocol'
 import { harnessAPI } from '../harness/runtime'
@@ -15,6 +16,7 @@ import {
   PasskeyAlreadyRegisteredError,
   passkeyKeyManager,
   PasskeyNotOnThisDeviceError,
+  removalVerifierFor,
   rewrapKeyWithCachedPasskey,
 } from './kit'
 import { getThisDevicePasskeyCredentialIds } from './local-passkey-credential'
@@ -24,6 +26,11 @@ export interface PasskeyWrappedKey {
   wrappedKey: WrappedKey
   // The passkey's output, when the passkey was asked for it to wrap the key.
   prfResult?: PRFResult
+  // The verifier of the removal secret the passkey's output derives for
+  // [wrappedKey], which the registry keeps with its bundle.
+  removalVerifierHex: string
+  // What a passkey just created reported.
+  passkey?: PasskeyDetails
 }
 
 // The passkey a backup wraps its key with: a new one, which no authenticator
@@ -117,10 +124,22 @@ export async function wrapKeyWithTinfoilPasskey(
 ): Promise<PasskeyWrappedKey | null> {
   if (choice.create) {
     try {
-      return await createAndWrapTinfoilKey({
+      const created = await createAndWrapTinfoilKey({
         ...input,
         excludeCredentialIds: choice.excluded,
       })
+      return (
+        created && {
+          credentialId: created.credentialId,
+          wrappedKey: created.wrappedKey,
+          removalVerifierHex: created.removalVerifierHex,
+          passkey: {
+            aaguid: created.aaguid,
+            authenticatorAttachment: created.authenticatorAttachment,
+            transports: created.transports,
+          },
+        }
+      )
     } catch (error) {
       if (!(error instanceof PasskeyAlreadyRegisteredError)) throw error
       return wrapWithHeldPasskey(
@@ -134,8 +153,8 @@ export async function wrapKeyWithTinfoilPasskey(
     key: input.key,
     securityKeys: choice.securityKeys,
   })
-  if (cached && choice.registered.includes(cached.credentialId))
-    return { credentialId: cached.credentialId, wrappedKey: cached }
+  if (cached && choice.registered.includes(cached.wrappedKey.credentialId))
+    return { credentialId: cached.wrappedKey.credentialId, ...cached }
   return wrapWithHeldPasskey(input.key, choice.candidates, choice.securityKeys)
 }
 
@@ -156,13 +175,18 @@ async function wrapWithHeldPasskey(
     !isKnownSecurityKey(evaluated.credentialId, securityKeys)
   )
     throw new PasskeyNotOnThisDeviceError()
+  const wrappedKey = await passkeyKeyManager.wrapKeyWithPRFResult({
+    keyMaterial: key,
+    credentialId: evaluated.credentialId,
+    prfResult: evaluated.prfResult,
+  })
   return {
     credentialId: evaluated.credentialId,
     prfResult: evaluated.prfResult,
-    wrappedKey: await passkeyKeyManager.wrapKeyWithPRFResult({
-      keyMaterial: key,
-      credentialId: evaluated.credentialId,
-      prfResult: evaluated.prfResult,
-    }),
+    wrappedKey,
+    removalVerifierHex: await removalVerifierFor(
+      evaluated.prfResult.output,
+      wrappedKey,
+    ),
   }
 }

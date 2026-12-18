@@ -7,8 +7,8 @@ info:
     The protocol between Tinfoil Chat clients and the harness enclave.
 
     Every chat request is a POST through an attested, EHBP-sealed transport, so
-    bodies are private to the client and the enclave while headers are
-    visible to the gateway. Headers carry only what is not private:
+    bodies are end-to-end encrypted between the client and the enclave while
+    headers are visible to the gateway. Headers carry only what is not private:
     `Authorization` carries the caller's identity (a Clerk session token, a
     `free_` key for a signed-out caller, or a `tk_` API key, whose holder is
     served as a signed-out caller is and pays for the chat's web search as an
@@ -1489,6 +1489,24 @@ paths:
       operationId: keysAddBundle
       summary: Add a passkey bundle to the content key
       tags: [keys]
+      description: |
+        Stores a bundle for a credential that has none under the key. A
+        credential's bundle is never replaced, since it may be the only one
+        another device opens: a different bundle for it is refused with
+        BUNDLE_EXISTS. The stored bundle sent again, without a
+        removal_verifier or with the one it has, is not a conflict.
+
+        With attach_verifier_only, the stored bundle's credential_id, kek_iv
+        and encrypted_keys sent again byte for byte with a removal_verifier
+        give a bundle without one its verifier, as a client does once it has
+        opened the bundle with the passkey, and nothing is ever stored. The
+        display-only aaguid, authenticator_attachment and transports are
+        neither compared nor changed. A bundle the key no longer has, as when
+        another device removed it after the client read it, is refused with
+        BUNDLE_NOT_FOUND; one that differs, or keeps another verifier, with
+        BUNDLE_EXISTS. A client drops the backfill on either. A bundle keeps
+        the first verifier it gets, and only attach_verifier_only attaches
+        one to a stored bundle.
       requestBody:
         required: true
         content:
@@ -1497,9 +1515,14 @@ paths:
               type: object
               required: [credential_id, kek_iv, encrypted_keys, key_id, key, idempotency_key]
               properties:
-                credential_id: {type: string}
+                credential_id: {type: string, description: "The passkey's credential id, canonical unpadded base64url of at most 1023 bytes."}
                 kek_iv: {type: string, description: "The AES-GCM IV, hex."}
                 encrypted_keys: {type: string, description: "The wrapped content key, hex."}
+                removal_verifier: {$ref: "#/components/schemas/RemovalVerifier"}
+                aaguid: {$ref: "#/components/schemas/Aaguid"}
+                authenticator_attachment: {$ref: "#/components/schemas/AuthenticatorAttachment"}
+                transports: {$ref: "#/components/schemas/PasskeyTransports"}
+                attach_verifier_only: {type: boolean, description: "Only attach removal_verifier to the stored bundle, whose credential_id, kek_iv and encrypted_keys are sent again byte for byte; never store a bundle."}
                 key_id: {type: string}
                 key: {type: string, description: "The content key, base64."}
                 idempotency_key: {type: string}
@@ -1512,6 +1535,14 @@ paths:
       operationId: keysRemoveBundle
       summary: Remove a passkey bundle from the content key
       tags: [keys]
+      description: |
+        Removes a bundle only for the caller that proves it has the bundle's
+        passkey, with the removal secret whose SHA-256 is the bundle's
+        removal verifier, so no device removes a bundle another device
+        relies on. Without the secret, with another, or for a bundle that has
+        no verifier yet, the bundle stays and the request is refused with
+        BUNDLE_PROOF_FAILED. A bundle already gone is removed again without
+        proof.
       requestBody:
         required: true
         content:
@@ -1523,6 +1554,7 @@ paths:
                 key_id: {type: string}
                 key: {type: string, description: "The content key, base64."}
                 credential_id: {type: string}
+                removal_secret: {type: string, description: "The bundle's removal secret, 64 lowercase hex: HKDF-SHA-256 of the passkey's PRF output, salted with the bundle's kek_iv, with info tinfoil-passkey-kit-removal-v1. Secret: sent only to remove this bundle."}
                 idempotency_key: {type: string}
       responses:
         "200": {$ref: "#/components/responses/Ok"}
@@ -2077,6 +2109,9 @@ components:
             - ATTACHMENTS_UNAVAILABLE
             - BAD_REQUEST
             - BROWSER_TIMEOUT
+            - BUNDLE_EXISTS
+            - BUNDLE_NOT_FOUND
+            - BUNDLE_PROOF_FAILED
             - CHAT_FLAGGED
             - COMPACTION_FAILED
             - CONNECTOR_LIMIT
@@ -3712,9 +3747,39 @@ components:
       type: object
       required: [credential_id, kek_iv, encrypted_keys]
       properties:
-        credential_id: {type: string}
+        credential_id: {type: string, description: "The passkey's credential id, canonical unpadded base64url of at most 1023 bytes."}
         kek_iv: {type: string, description: "The AES-GCM IV, hex."}
         encrypted_keys: {type: string, description: "The wrapped content key, hex."}
+        removal_verifier: {$ref: "#/components/schemas/RemovalVerifier"}
+        aaguid: {$ref: "#/components/schemas/Aaguid"}
+        authenticator_attachment: {$ref: "#/components/schemas/AuthenticatorAttachment"}
+        transports: {$ref: "#/components/schemas/PasskeyTransports"}
+
+    RemovalVerifier:
+      type: string
+      description: "The SHA-256 of the bundle's removal secret, 64 lowercase hex. Removing the bundle takes the secret it checks."
+
+    Aaguid:
+      type: string
+      description: "The AAGUID of the authenticator holding the passkey, a lowercase UUID, which names the password manager. Reported by the authenticator and unverified: for display only. One of zeros is kept as none."
+
+    AuthenticatorAttachment:
+      description: "How the passkey's authenticator was attached when it was created: platform, built into the device, or cross-platform, a security key or a phone used across devices. For display only. A client treats one it does not know as unknown."
+      anyOf:
+        - {type: string, enum: [platform, cross-platform]}
+        - {type: string}
+
+    PasskeyTransports:
+      description: "The WebAuthn transports the passkey reported when it was created, distinct. Kept only with a new bundle, so a bundle sent again adds none. Clients tell a security key by transports that are not empty and include neither hybrid nor internal. A bundle sent with a name WebAuthn does not define is refused."
+      type: array
+      uniqueItems: true
+      items: {$ref: "#/components/schemas/AuthenticatorTransport"}
+
+    AuthenticatorTransport:
+      description: "A WebAuthn transport. A client treats one it does not know as unknown."
+      anyOf:
+        - {type: string, enum: [usb, nfc, ble, smart-card, hybrid, internal]}
+        - {type: string}
 
     KeyCurrent:
       type: object
@@ -3735,6 +3800,10 @@ components:
               bundle_version: {type: integer}
               created_at: {type: string}
               updated_at: {type: string}
+              has_removal_verifier: {type: boolean, description: "The bundle has a removal verifier, so its passkey's holder can remove it. One without is removable only once a client that opens it sends its verifier."}
+              aaguid: {$ref: "#/components/schemas/Aaguid"}
+              authenticator_attachment: {$ref: "#/components/schemas/AuthenticatorAttachment"}
+              transports: {$ref: "#/components/schemas/PasskeyTransports"}
         created_via: {$ref: "#/components/schemas/KeyOrigin"}
         created_at: {type: string}
         has_data: {type: boolean, description: "The account has rows not sealed under this key."}

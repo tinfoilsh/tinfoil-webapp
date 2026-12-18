@@ -1065,7 +1065,26 @@ export interface paths {
     }
     get?: never
     put?: never
-    /** Add a passkey bundle to the content key */
+    /**
+     * Add a passkey bundle to the content key
+     * @description Stores a bundle for a credential that has none under the key. A
+     *     credential's bundle is never replaced, since it may be the only one
+     *     another device opens: a different bundle for it is refused with
+     *     BUNDLE_EXISTS. The stored bundle sent again, without a
+     *     removal_verifier or with the one it has, is not a conflict.
+     *
+     *     With attach_verifier_only, the stored bundle's credential_id, kek_iv
+     *     and encrypted_keys sent again byte for byte with a removal_verifier
+     *     give a bundle without one its verifier, as a client does once it has
+     *     opened the bundle with the passkey, and nothing is ever stored. The
+     *     display-only aaguid, authenticator_attachment and transports are
+     *     neither compared nor changed. A bundle the key no longer has, as when
+     *     another device removed it after the client read it, is refused with
+     *     BUNDLE_NOT_FOUND; one that differs, or keeps another verifier, with
+     *     BUNDLE_EXISTS. A client drops the backfill on either. A bundle keeps
+     *     the first verifier it gets, and only attach_verifier_only attaches
+     *     one to a stored bundle.
+     */
     post: operations['keysAddBundle']
     delete?: never
     options?: never
@@ -1082,7 +1101,16 @@ export interface paths {
     }
     get?: never
     put?: never
-    /** Remove a passkey bundle from the content key */
+    /**
+     * Remove a passkey bundle from the content key
+     * @description Removes a bundle only for the caller that proves it has the bundle's
+     *     passkey, with the removal secret whose SHA-256 is the bundle's
+     *     removal verifier, so no device removes a bundle another device
+     *     relies on. Without the secret, with another, or for a bundle that has
+     *     no verifier yet, the bundle stays and the request is refused with
+     *     BUNDLE_PROOF_FAILED. A bundle already gone is removed again without
+     *     proof.
+     */
     post: operations['keysRemoveBundle']
     delete?: never
     options?: never
@@ -1428,6 +1456,9 @@ export interface components {
           | 'ATTACHMENTS_UNAVAILABLE'
           | 'BAD_REQUEST'
           | 'BROWSER_TIMEOUT'
+          | 'BUNDLE_EXISTS'
+          | 'BUNDLE_NOT_FOUND'
+          | 'BUNDLE_PROOF_FAILED'
           | 'CHAT_FLAGGED'
           | 'COMPACTION_FAILED'
           | 'CONNECTOR_LIMIT'
@@ -2907,12 +2938,28 @@ export interface components {
       key: string
     }
     KeyBundleInput: {
+      /** @description The passkey's credential id, canonical unpadded base64url of at most 1023 bytes. */
       credential_id: string
       /** @description The AES-GCM IV, hex. */
       kek_iv: string
       /** @description The wrapped content key, hex. */
       encrypted_keys: string
+      removal_verifier?: components['schemas']['RemovalVerifier']
+      aaguid?: components['schemas']['Aaguid']
+      authenticator_attachment?: components['schemas']['AuthenticatorAttachment']
+      transports?: components['schemas']['PasskeyTransports']
     }
+    /** @description The SHA-256 of the bundle's removal secret, 64 lowercase hex. Removing the bundle takes the secret it checks. */
+    RemovalVerifier: string
+    /** @description The AAGUID of the authenticator holding the passkey, a lowercase UUID, which names the password manager. Reported by the authenticator and unverified: for display only. One of zeros is kept as none. */
+    Aaguid: string
+    /** @description How the passkey's authenticator was attached when it was created: platform, built into the device, or cross-platform, a security key or a phone used across devices. For display only. A client treats one it does not know as unknown. */
+    AuthenticatorAttachment: ('platform' | 'cross-platform') | string
+    /** @description The WebAuthn transports the passkey reported when it was created, distinct. Kept only with a new bundle, so a bundle sent again adds none. Clients tell a security key by transports that are not empty and include neither hybrid nor internal. A bundle sent with a name WebAuthn does not define is refused. */
+    PasskeyTransports: components['schemas']['AuthenticatorTransport'][]
+    /** @description A WebAuthn transport. A client treats one it does not know as unknown. */
+    AuthenticatorTransport:
+      ('usb' | 'nfc' | 'ble' | 'smart-card' | 'hybrid' | 'internal') | string
     KeyCurrent: {
       /** @description Hex. Null while the account has no key. */
       key_id: string | null
@@ -2926,6 +2973,11 @@ export interface components {
           bundle_version?: number
           created_at?: string
           updated_at?: string
+          /** @description The bundle has a removal verifier, so its passkey's holder can remove it. One without is removable only once a client that opens it sends its verifier. */
+          has_removal_verifier?: boolean
+          aaguid?: components['schemas']['Aaguid']
+          authenticator_attachment?: components['schemas']['AuthenticatorAttachment']
+          transports?: components['schemas']['PasskeyTransports']
         }
       } | null
       created_via?: components['schemas']['KeyOrigin']
@@ -4609,11 +4661,18 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': {
+          /** @description The passkey's credential id, canonical unpadded base64url of at most 1023 bytes. */
           credential_id: string
           /** @description The AES-GCM IV, hex. */
           kek_iv: string
           /** @description The wrapped content key, hex. */
           encrypted_keys: string
+          removal_verifier?: components['schemas']['RemovalVerifier']
+          aaguid?: components['schemas']['Aaguid']
+          authenticator_attachment?: components['schemas']['AuthenticatorAttachment']
+          transports?: components['schemas']['PasskeyTransports']
+          /** @description Only attach removal_verifier to the stored bundle, whose credential_id, kek_iv and encrypted_keys are sent again byte for byte; never store a bundle. */
+          attach_verifier_only?: boolean
           key_id: string
           /** @description The content key, base64. */
           key: string
@@ -4640,6 +4699,8 @@ export interface operations {
           /** @description The content key, base64. */
           key: string
           credential_id: string
+          /** @description The bundle's removal secret, 64 lowercase hex: HKDF-SHA-256 of the passkey's PRF output, salted with the bundle's kek_iv, with info tinfoil-passkey-kit-removal-v1. Secret: sent only to remove this bundle. */
+          removal_secret?: string
           idempotency_key: string
         }
       }
