@@ -661,7 +661,9 @@ export function ChatMessages({
                             activeArtifactToolCallId,
                           )}
                           hideActions={readOnly}
-                          allowReport
+                          // A chat's reply can be reported once the chat
+                          // service stored it, in a flagged chat too.
+                          allowReport={!!message.id}
                           outOfContext={index < contextStart}
                           {...messageActions}
                         />

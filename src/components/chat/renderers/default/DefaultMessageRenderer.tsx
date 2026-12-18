@@ -351,11 +351,9 @@ const DefaultMessageComponent = ({
   }, [message.timestamp])
   const showAssistantFooter =
     !isUser && showMetadata && !(isStreaming && isLastMessage)
-  // A finished reply the chat service stored can be reported.
   const canReport =
     !!allowReport &&
     !isUser &&
-    !!message.id &&
     !!message.content &&
     !isStreaming &&
     !message.isError

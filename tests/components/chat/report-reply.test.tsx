@@ -1,3 +1,5 @@
+import { ChatMessages } from '@/components/chat/chat-messages'
+import { initializeRenderers } from '@/components/chat/renderers/client'
 import { DefaultMessageRenderer } from '@/components/chat/renderers/default/DefaultMessageRenderer'
 import type { Message } from '@/components/chat/types'
 import type { BaseModel } from '@/config/models'
@@ -11,13 +13,15 @@ import {
   waitFor,
   within,
 } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { client, signIn } from '../../harness-fixture'
 
 vi.mock('@/config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/config')>()),
   APP_VERSION: '1.3.6',
 }))
+
+beforeAll(() => initializeRenderers())
 
 const toast = vi.fn()
 vi.mock('@/hooks/use-toast', () => ({
@@ -197,10 +201,37 @@ describe('reporting a reply', () => {
     expect(menuItems()).toEqual(['Report this reply'])
   })
 
-  it('offers no report for a reply the chat service has not stored', () => {
-    renderReply({ ...reply, id: undefined })
+  it('offers no report in a chat for a reply the chat service has not stored', () => {
+    render(
+      <ChatMessages
+        chatId="chat-1"
+        messages={[
+          { ...reply, id: undefined },
+          { ...reply, content: 'Stored.' },
+        ]}
+        isDarkMode={false}
+        models={[model]}
+        selectedModel={model.id}
+        autoIntelligence="high"
+        setAutoIntelligence={vi.fn()}
+        onDeleteMessage={vi.fn()}
+      />,
+    )
 
-    expect(menuItems()).toEqual(['Delete'])
+    const [unstored, stored] = screen.getAllByRole('article')
+    fireEvent.click(
+      within(unstored).getByRole('button', { name: 'More actions' }),
+    )
+    expect(
+      screen.getAllByRole('menuitem').map((item) => item.textContent),
+    ).toEqual(['Delete'])
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    fireEvent.click(
+      within(stored).getByRole('button', { name: 'More actions' }),
+    )
+    expect(
+      screen.getAllByRole('menuitem').map((item) => item.textContent),
+    ).toEqual(['Report this reply', 'Delete'])
   })
 
   it('closes the report without sending it when the account changes', async () => {

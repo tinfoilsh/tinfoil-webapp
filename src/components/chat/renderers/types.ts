@@ -25,7 +25,11 @@ export interface MessageRenderProps {
   isStreaming?: boolean
   activeArtifactToolCallId?: string | null
   hideActions?: boolean
-  /** Offer a report of a reply to Tinfoil, in a chat the safeguards flagged too. */
+  /**
+   * Offer a report of this reply to Tinfoil once it has finished. Shared
+   * chats leave it off: the chat is someone else's, and the report speaks of
+   * the user's own question.
+   */
   allowReport?: boolean
   onEditMessage?: (messageIndex: number, newContent: string) => void
   onRegenerateMessage?: (messageIndex: number) => void
