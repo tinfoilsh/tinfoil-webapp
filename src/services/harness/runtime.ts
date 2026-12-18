@@ -13,6 +13,7 @@ import {
 } from '@/utils/cloud-sync-settings'
 import { logError } from '@/utils/error-handling'
 import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
+import type { ReplyReport } from '@tinfoil/chat-client/reply-reports'
 import { maxWindows } from '@tinfoil/chat-client/usage-limit'
 import { HarnessClient } from './client'
 import {
@@ -494,6 +495,12 @@ export class HarnessAPI {
   // limit from now on, as the user accepted the control plane's offer.
   acceptCredits() {
     return this.client.acceptCredits(this.lifetime.signal)
+  }
+
+  // Sends a report of a reply as this API's account, or signed out. It ends
+  // with this API, so it is never sent once the account has changed.
+  reportReply(report: ReplyReport) {
+    return this.client.reportReply(report, this.lifetime.signal)
   }
 
   async refresh({ credentials = false }: { credentials?: boolean } = {}) {

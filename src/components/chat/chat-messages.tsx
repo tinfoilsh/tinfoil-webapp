@@ -169,6 +169,7 @@ const ChatMessage = memo(
     isStreaming = false,
     activeArtifactToolCallId,
     hideActions = false,
+    allowReport = false,
     outOfContext = false,
     onEditMessage,
     onRegenerateMessage,
@@ -186,6 +187,7 @@ const ChatMessage = memo(
     isStreaming?: boolean
     activeArtifactToolCallId?: string | null
     hideActions?: boolean
+    allowReport?: boolean
     outOfContext?: boolean
     onEditMessage?: (messageIndex: number, newContent: string) => void
     onRegenerateMessage?: (messageIndex: number) => void
@@ -211,6 +213,7 @@ const ChatMessage = memo(
         isStreaming={isStreaming}
         activeArtifactToolCallId={activeArtifactToolCallId}
         hideActions={hideActions}
+        allowReport={allowReport}
         outOfContext={outOfContext}
         onEditMessage={onEditMessage}
         onRegenerateMessage={onRegenerateMessage}
@@ -236,6 +239,7 @@ const ChatMessage = memo(
       prevProps.activeArtifactToolCallId ===
         nextProps.activeArtifactToolCallId &&
       prevProps.hideActions === nextProps.hideActions &&
+      prevProps.allowReport === nextProps.allowReport &&
       prevProps.outOfContext === nextProps.outOfContext &&
       prevProps.onEditMessage === nextProps.onEditMessage &&
       prevProps.onRegenerateMessage === nextProps.onRegenerateMessage &&
@@ -657,6 +661,7 @@ export function ChatMessages({
                             activeArtifactToolCallId,
                           )}
                           hideActions={readOnly}
+                          allowReport
                           outOfContext={index < contextStart}
                           {...messageActions}
                         />
