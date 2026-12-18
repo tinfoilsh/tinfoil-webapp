@@ -204,6 +204,13 @@ import {
   authorizeCurrentPrimaryKeyOrThrow,
   registerStartFreshKeyIfNeeded,
 } from '@/services/keys/cloud-key-authorization'
+import { KeyOpensNoDataError } from '@/services/keys/key-opens-no-data'
+import {
+  KeyChangedElsewhereError,
+  readStartFreshConfirmation,
+  requireStartFreshConfirmation,
+  type StartFreshConfirmation,
+} from '@/services/keys/start-fresh'
 import {
   describePasskeySetupFailure,
   isPrfSupported,
@@ -1434,12 +1441,17 @@ export function ChatInterface({
     setIsSubscribePromptOpen(false)
     if (dailyQuotaExhausted) quotaPromptDismissed.current = true
   }
-  const handleKeyChanged = async (key: string, options?: { mode?: string }) => {
+  const handleKeyChanged = async (
+    key: string,
+    options?: { mode?: string; startFresh?: StartFreshConfirmation },
+  ) => {
     const previous = encryptionService.getKey()
     await encryptionService.setKey(key, { persist: false })
     try {
       if (options?.mode === 'explicitStartFresh')
-        await registerStartFreshKeyIfNeeded()
+        await registerStartFreshKeyIfNeeded(
+          requireStartFreshConfirmation(options.startFresh),
+        )
       else await authorizeCurrentPrimaryKeyOrThrow()
       api.lifetime.signal.throwIfAborted()
       encryptionService.persistCurrentKeyState()
@@ -1481,6 +1493,21 @@ export function ChatInterface({
           action: 'backupStartFreshKeyWithPasskey',
         },
       )
+    }
+  }
+  // A key that opens none of the account's chats cannot be backed up; the
+  // user is told so, and the backup warning then asks for the right key.
+  const setupPasskeyOrAskForKey = async () => {
+    try {
+      return await setupPasskey()
+    } catch (error) {
+      if (!(error instanceof KeyOpensNoDataError)) throw error
+      toast({
+        title: "This key doesn't open your chats",
+        description: error.message,
+        variant: 'destructive',
+      })
+      return false
     }
   }
   const sidebarChat = useSidebarChat({ context: thread.askContext, options })
@@ -1775,7 +1802,7 @@ export function ChatInterface({
     updateChatTitle,
     deleteChat,
     openCloudSyncSetup: handleOpenCloudSyncSetup,
-    setupPasskey,
+    setupPasskey: setupPasskeyOrAskForKey,
     dismissBackupWarning,
     enterProject: async (projectId: string, projectName?: string) => {
       // Create a new blank chat before entering project mode
@@ -3047,7 +3074,7 @@ export function ChatInterface({
           passkeyActive={passkeyActive}
           passkeySetupAvailable={passkeySetupAvailable}
           passkeyAddDeviceAvailable={passkeyAddDeviceAvailable}
-          onSetupPasskey={setupPasskey}
+          onSetupPasskey={setupPasskeyOrAskForKey}
           onAddPasskeyToThisDevice={addPasskeyToThisDevice}
           onRefreshBundleState={refreshBundleState}
           initialTab={settingsInitialTab}
@@ -3451,9 +3478,9 @@ export function ChatInterface({
               setCloudSyncEnabled(false)
             }
           }}
-          onSetupComplete={async (key: string, mode) => {
+          onSetupComplete={async (key: string, mode, startFresh) => {
             try {
-              await handleKeyChanged(key, { mode })
+              await handleKeyChanged(key, { mode, startFresh })
               if (mode === 'explicitStartFresh') {
                 void backupStartFreshKeyWithPasskey()
               }
@@ -3462,14 +3489,8 @@ export function ChatInterface({
               return { ok: false, reason: classifyCloudKeySetupError(error) }
             }
           }}
+          readStartFreshConfirmation={readStartFreshConfirmation}
           isDarkMode={isDarkMode}
-          prfSupported={
-            passkeyActive ||
-            passkeyRecoveryNeeded ||
-            passkeySetupAvailable ||
-            passkeyAddDeviceAvailable ||
-            passkeyFirstTimePromptAvailable
-          }
           passkeyRecoveryNeeded={passkeyRecoveryNeeded}
           manualRecoveryNeeded={manualRecoveryNeeded}
           passkeyRecoveryFailure={passkeyRecoveryFailure}
@@ -3501,12 +3522,17 @@ export function ChatInterface({
             }
             return true
           }}
-          onSetupNewKey={async () => {
-            const key = await setupNewKeySplit()
+          onSetupNewKey={async (startFresh) => {
+            const key = await setupNewKeySplit(startFresh)
             if (!key) return null
             try {
-              await handleKeyChanged(key, { mode: 'explicitStartFresh' })
-            } catch {
+              await handleKeyChanged(key, {
+                mode: 'explicitStartFresh',
+                startFresh,
+              })
+            } catch (error) {
+              // The setup asks again over the key another device set.
+              if (error instanceof KeyChangedElsewhereError) throw error
               return null
             }
             return key

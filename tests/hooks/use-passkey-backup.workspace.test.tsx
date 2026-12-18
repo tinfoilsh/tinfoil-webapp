@@ -6,6 +6,9 @@ import {
 import { usePasskeyBackup } from '@/hooks/use-passkey-backup'
 import { authTokenManager } from '@/services/auth'
 import { encryptionService } from '@/services/encryption/encryption-service'
+import { HarnessError } from '@/services/harness/sse'
+import { KeyOpensNoDataError } from '@/services/keys/key-opens-no-data'
+import { KeyChangedElsewhereError } from '@/services/keys/start-fresh'
 import { deriveTinfoilKeyIdHex } from '@/services/keys/tinfoil-key-id'
 import {
   passkeyKeyManager,
@@ -186,6 +189,33 @@ function unwrapRegistered() {
   return unwrapSent(registered!.initial_bundle)
 }
 
+// Creating a passkey makes `credentialId`, whose output wraps the key.
+function createsPasskey(credentialId: string) {
+  mocks.create.mockImplementation(async ({ key }: { key: Uint8Array }) => ({
+    credentialId,
+    wrappedKey: await passkeyKeyManager.wrapKeyWithPRFResult({
+      keyMaterial: key,
+      credentialId,
+      prfResult: PRF,
+    }),
+  }))
+}
+
+// The open workspace's registry as `current`, refusing every registration
+// with `refusal`; what was sent to register, as it is sent.
+function refusingRegistry(current: unknown, refusal: Error) {
+  const sent: unknown[] = []
+  client.post.mockImplementation(async (path: string, body: unknown) => {
+    if (path === '/v1/keys/current') return current
+    if (path === '/v1/keys/register') {
+      sent.push(body)
+      throw refusal
+    }
+    throw new Error(`Unexpected ${path}`)
+  })
+  return sent
+}
+
 // What a ceremony leaves cached: the passkey's output, and how the passkey
 // was reached, on this device unless a test says otherwise.
 const cachePasskey = (
@@ -225,6 +255,64 @@ function unwrapSent(sent: Record<string, any>, prf = PRF) {
     prfResult: prf,
   })
 }
+
+it('says the key changed on another device when starting fresh over the registry the user confirmed fails', async () => {
+  seats = []
+  await open(null)
+  const sent = refusingRegistry(
+    { key_id: 'kid-other', etag: 'E2', bundles: {} },
+    new HarnessError(
+      {
+        message: 'stale key',
+        code: 'KEY_MISMATCH',
+        action: 'unlock',
+        keyId: 'kid-other',
+      },
+      409,
+    ),
+  )
+  createsPasskey(NAMED_CREDENTIAL)
+  const { result } = renderBackup()
+
+  await act(async () => {
+    await expect(
+      result.current.setupNewKeySplit({ etag: 'E1' }),
+    ).rejects.toBeInstanceOf(KeyChangedElsewhereError)
+  })
+
+  expect(sent).toEqual([
+    expect.objectContaining({ created_via: 'start_fresh', if_match: 'E1' }),
+  ])
+  expect(encryptionService.getKey()).toBe(KEY)
+})
+
+it("asks for the account's key instead of backing up one that opens none of its chats", async () => {
+  seats = []
+  await open(null)
+  const sent = refusingRegistry(
+    { key_id: null, has_data: true, bundles: {} },
+    new HarnessError(
+      {
+        message: "The key opens none of the account's stored data",
+        code: 'KEY_MISMATCH',
+        action: 'unlock',
+      },
+      409,
+    ),
+  )
+  createsPasskey(NAMED_CREDENTIAL)
+  const { result } = renderBackup()
+
+  await act(async () => {
+    await expect(result.current.setupPasskey()).rejects.toBeInstanceOf(
+      KeyOpensNoDataError,
+    )
+  })
+
+  expect(sent).toEqual([expect.objectContaining({ created_via: 'recovery' })])
+  expect(result.current.manualRecoveryNeeded).toBe(true)
+  expect(result.current.passkeySetupAvailable).toBe(false)
+})
 
 it("backs up a workspace's key with the passkey the personal registry names, creating none", async () => {
   await open(ACME)
@@ -407,14 +495,7 @@ it.each([
 
 it('creates a passkey only for a user who has none in any workspace', async () => {
   registries.personal = registry()
-  mocks.create.mockImplementation(async ({ key }: { key: Uint8Array }) => ({
-    credentialId: NAMED_CREDENTIAL,
-    wrappedKey: await passkeyKeyManager.wrapKeyWithPRFResult({
-      keyMaterial: key,
-      credentialId: NAMED_CREDENTIAL,
-      prfResult: PRF,
-    }),
-  }))
+  createsPasskey(NAMED_CREDENTIAL)
   await open(ACME)
 
   expect(await backUp()).toBe(true)
@@ -432,14 +513,7 @@ it('creates a passkey only for a user who has none in any workspace', async () =
 it('creates a passkey in the personal workspace of a user without seats, as before', async () => {
   seats = []
   localStorage.setItem(LOCAL_PASSKEY_CREDENTIAL_ID, NAMED_CREDENTIAL)
-  mocks.create.mockImplementation(async ({ key }: { key: Uint8Array }) => ({
-    credentialId: CACHED_CREDENTIAL,
-    wrappedKey: await passkeyKeyManager.wrapKeyWithPRFResult({
-      keyMaterial: key,
-      credentialId: CACHED_CREDENTIAL,
-      prfResult: PRF,
-    }),
-  }))
+  createsPasskey(CACHED_CREDENTIAL)
   await open(null)
 
   expect(await backUp()).toBe(true)

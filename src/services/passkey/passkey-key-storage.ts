@@ -33,6 +33,16 @@ import {
 import { HarnessError } from '../harness/sse'
 import { requirePrimaryKeyB64 } from '../keys/cek-encoding'
 import type { CloudKeyAuthorizationMode } from '../keys/cloud-key-authorization'
+import {
+  KeyOpensNoDataError,
+  opensNoStoredData,
+} from '../keys/key-opens-no-data'
+import {
+  KeyChangedElsewhereError,
+  requireStartFreshConfirmation,
+  startFreshRefusal,
+  type StartFreshConfirmation,
+} from '../keys/start-fresh'
 import { deriveTinfoilKeyIdHex } from '../keys/tinfoil-key-id'
 import { HARNESS_KEY_CODES, IF_MATCH_SENTINELS } from '../keys/wire-contract'
 import {
@@ -90,6 +100,8 @@ export type PasskeyDeviceState =
 
 export interface StoreEncryptedKeysOptions {
   knownBundleVersion?: number | null
+  /** The registry the user confirmed starting fresh over, for a start fresh. */
+  startFresh?: StartFreshConfirmation
 }
 
 export class PasskeyCredentialConflictError extends Error {
@@ -290,10 +302,13 @@ export async function storeEncryptedKeys(
     const current = await enclaveKeyCurrent()
 
     if (!current.key_id) {
+      const startingFresh = keys.authorizationMode === 'explicit_start_fresh'
       try {
         await enclaveRegisterKey({
           keyB64: bytesToBase64(primaryBytes),
-          ifMatch: IF_MATCH_SENTINELS.AnyKey,
+          ifMatch: startingFresh
+            ? requireStartFreshConfirmation(options.startFresh).etag
+            : IF_MATCH_SENTINELS.AnyKey,
           // When the controlplane reports un-migrated legacy data
           // (key_id IS NULL rows) but no current key, this CEK is the
           // existing v1 key being adopted into v2, not a brand-new one.
@@ -315,6 +330,9 @@ export async function storeEncryptedKeys(
           },
         })
       } catch (err) {
+        if (startingFresh) throw startFreshRefusal(err)
+        if (opensNoStoredData(err))
+          throw new KeyOpensNoDataError({ cause: err })
         if (
           err instanceof HarnessError &&
           err.code === HARNESS_KEY_CODES.KeyMismatch
@@ -344,17 +362,21 @@ export async function storeEncryptedKeys(
         // the v2 attachment ids it removed, and lets the enclave drain
         // those from buckets — all without the cross-key conflict
         // guard firing.
-        await enclaveRegisterKey({
-          keyB64: bytesToBase64(primaryBytes),
-          ifMatch: current.etag || IF_MATCH_SENTINELS.AnyKey,
-          createdVia: 'start_fresh',
-          idempotencyKey: newIdempotencyKey(),
-          initialBundle: {
-            credentialId,
-            kekIvHex: enclaveBundle.kekIvHex,
-            encryptedKeysHex: enclaveBundle.encryptedKeysHex,
-          },
-        })
+        try {
+          await enclaveRegisterKey({
+            keyB64: bytesToBase64(primaryBytes),
+            ifMatch: requireStartFreshConfirmation(options.startFresh).etag,
+            createdVia: 'start_fresh',
+            idempotencyKey: newIdempotencyKey(),
+            initialBundle: {
+              credentialId,
+              kekIvHex: enclaveBundle.kekIvHex,
+              encryptedKeysHex: enclaveBundle.encryptedKeysHex,
+            },
+          })
+        } catch (err) {
+          throw startFreshRefusal(err)
+        }
         const created = await enclaveKeyCurrent()
         const bundleVersion = created.bundles[credentialId]?.bundle_version ?? 1
         logInfo('start_fresh wipe + key register completed', {
@@ -402,7 +424,11 @@ export async function storeEncryptedKeys(
     })
     return { syncVersion: bundleVersion, bundleVersion }
   } catch (error) {
-    if (error instanceof PasskeyCredentialConflictError) {
+    if (
+      error instanceof PasskeyCredentialConflictError ||
+      error instanceof KeyChangedElsewhereError ||
+      error instanceof KeyOpensNoDataError
+    ) {
       throw error
     }
     logError('Failed to store encrypted keys', error, {

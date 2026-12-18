@@ -1,8 +1,11 @@
 import { InvalidEncryptionKeyError } from '@/services/encryption/encryption-service'
+import { HarnessError } from '@/services/harness/sse'
 import {
   CloudKeySetupError,
   inspectRemoteEncryptedState,
 } from '@/services/keys/cloud-key-preflight'
+import { KeyChangedElsewhereError } from '@/services/keys/start-fresh'
+import { HARNESS_KEY_CODES } from '@/services/keys/wire-contract'
 
 export type CloudKeySetupMode = 'recoverExisting' | 'explicitStartFresh'
 
@@ -11,11 +14,16 @@ export type CloudKeySetupMode = 'recoverExisting' | 'explicitStartFresh'
  * confirmed different cloud data exists under another key;
  * `verification_unavailable` means we couldn't reach/verify the
  * enclave (attestation or network outage) so the key may well be
- * correct; `invalid_key` means the key is malformed; `setup_failed`
- * covers any other error, which says nothing about the key.
+ * correct; `invalid_key` means the key is malformed; `key_changed` means
+ * another device replaced the key a start fresh was confirmed over;
+ * `setup_failed` covers any other error, which says nothing about the key.
  */
 export type CloudKeySetupFailureReason =
-  'key_mismatch' | 'verification_unavailable' | 'invalid_key' | 'setup_failed'
+  | 'key_mismatch'
+  | 'verification_unavailable'
+  | 'invalid_key'
+  | 'key_changed'
+  | 'setup_failed'
 
 export type CloudKeySetupResult =
   { ok: true } | { ok: false; reason: CloudKeySetupFailureReason }
@@ -28,6 +36,14 @@ export function classifyCloudKeySetupError(
     if (error.remoteState === 'exists') return 'key_mismatch'
   }
   if (error instanceof InvalidEncryptionKeyError) return 'invalid_key'
+  if (error instanceof KeyChangedElsewhereError) return 'key_changed'
+  // The registry refused the key: another key is registered, or the key
+  // opens none of the account's stored data.
+  if (
+    error instanceof HarnessError &&
+    error.code === HARNESS_KEY_CODES.KeyMismatch
+  )
+    return 'key_mismatch'
   return 'setup_failed'
 }
 
@@ -51,6 +67,12 @@ export function describeCloudKeySetupFailure(
       return {
         title: 'Invalid key',
         description: 'The encryption key you entered is invalid.',
+      }
+    case 'key_changed':
+      return {
+        title: 'Your key changed on another device',
+        description:
+          'Your encryption key changed on another device while you were confirming. Starting fresh now would replace that key too.',
       }
     case 'setup_failed':
       return {
