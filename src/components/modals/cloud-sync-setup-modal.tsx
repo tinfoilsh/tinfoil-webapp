@@ -12,7 +12,7 @@ import { cn } from '@/components/ui/utils'
 import { SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL } from '@/constants/storage-keys'
 import { useToast } from '@/hooks/use-toast'
 import { encryptionService } from '@/services/encryption/encryption-service'
-import { PasskeyTimeoutError, PrfNotSupportedError } from '@/services/passkey'
+import { describePasskeySetupFailure } from '@/services/passkey'
 import { setCloudSyncEnabled as persistCloudSyncEnabled } from '@/utils/cloud-sync-settings'
 import { logError, logInfo } from '@/utils/error-handling'
 import { ArrowUpTrayIcon } from '@heroicons/react/24/outline'
@@ -45,25 +45,6 @@ const ILLUSTRATION_ICON_CLASS_NAME =
 
 const PASSKEY_SETUP_FAILED_DESCRIPTION =
   'Could not create passkey backup. You can try again later.'
-
-function getPasskeySetupFailure(error: unknown): {
-  title: string
-  description: string
-} | null {
-  if (error instanceof PrfNotSupportedError) {
-    return {
-      title: 'Passkey Provider Not Supported',
-      description: error.message,
-    }
-  }
-  if (error instanceof PasskeyTimeoutError) {
-    return {
-      title: 'Passkey Setup Timed Out',
-      description: error.message,
-    }
-  }
-  return null
-}
 
 interface CloudSyncSetupModalBaseProps {
   isOpen: boolean
@@ -200,7 +181,7 @@ export function CloudSyncSetupModal({
           enterSetupFailed('passkey')
         }
       } catch (error) {
-        const failure = getPasskeySetupFailure(error)
+        const failure = describePasskeySetupFailure(error)
         if (failure) {
           setSetupError(failure.description)
           enterSetupFailed('passkey', failure.title)
@@ -932,7 +913,7 @@ ${generatedKey.replace('key_', '')}
         enterSetupFailed()
       }
     } catch (error) {
-      const failure = getPasskeySetupFailure(error)
+      const failure = describePasskeySetupFailure(error)
       if (failure) {
         setSetupError(failure.description)
         enterSetupFailed('manual', failure.title)

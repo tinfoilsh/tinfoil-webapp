@@ -38,6 +38,7 @@ import { HARNESS_KEY_CODES, IF_MATCH_SENTINELS } from '../keys/wire-contract'
 import {
   evaluateTinfoilCredential,
   passkeyKeyManager,
+  rewrapKeyWithThisDevicesPasskey,
   tinfoilWrappedKeyFromEnclaveBundle,
 } from './kit'
 
@@ -158,7 +159,7 @@ export async function wrapTinfoilKeyBundle(
           credentialId: primary.credentialId,
           prfResult,
         })
-      : await passkeyKeyManager.rewrapKeyFromCache({ key: alternative })
+      : await rewrapKeyWithThisDevicesPasskey({ key: alternative })
     if (!wrappedKey || wrappedKey.credentialId !== primary.credentialId) {
       return null
     }
@@ -371,6 +372,14 @@ export async function storeEncryptedKeys(
             current.bundles[credentialId]?.bundle_version ?? 0,
         },
       )
+    }
+
+    // A credential the registry holds keeps the bundle it has: sending another
+    // would replace it, which the registry refuses besides.
+    const registered = current.bundles[credentialId]
+    if (registered) {
+      const bundleVersion = registered.bundle_version ?? 1
+      return { syncVersion: bundleVersion, bundleVersion }
     }
 
     await enclaveAddBundle({
