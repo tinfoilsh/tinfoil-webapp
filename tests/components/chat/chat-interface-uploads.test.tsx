@@ -231,7 +231,7 @@ it('shows the picked GIF in the composer and preview while sending only the proc
     id: 'att-animation',
     fileName: 'blink.gif',
     kind: 'image',
-    mimeType: 'image/gif',
+    mimeType: 'image/jpeg',
     thumbnail: 'dGh1bWI=',
     base64: 'Y29weQ==',
   }
@@ -242,7 +242,7 @@ it('shows the picked GIF in the composer and preview while sending only the proc
     target: {
       files: [
         new File([Buffer.from(gif, 'base64')], image.fileName, {
-          type: image.mimeType,
+          type: 'image/gif',
         }),
       ],
     },

@@ -1180,6 +1180,7 @@ export function useThread(
         return {
           ...view,
           base64: original.base64,
+          mimeType: original.mimeType,
           thumbnailBase64:
             original.mimeType === GIF_TYPE
               ? original.base64
