@@ -17,7 +17,8 @@ const plural = (count: number, noun: string) =>
 // TSV's tab, by its name or type. Any other file has none.
 export function tableDelimiter(attachment: Attachment): ',' | '\t' | null {
   const name = attachment.fileName.toLowerCase()
-  const type = attachment.mimeType?.toLowerCase()
+  // A type's parameters, as `; charset=utf-8`, do not change the table.
+  const type = attachment.mimeType?.split(';')[0].trim().toLowerCase()
   if (name.endsWith('.csv') || type === 'text/csv') return ','
   if (name.endsWith('.tsv') || type === 'text/tab-separated-values') return '\t'
   return null
@@ -76,8 +77,10 @@ export function parseTable(text: string, delimiter: string): Table | null {
   }
   if (quoted) return null
   if (field !== '' || row.length) endRow()
-  // Blank lines at the end are no rows.
-  while (rows.length && rows.at(-1)!.every((cell) => cell === '')) rows.pop()
+  // Blank lines at the end, each a single empty field, are no rows; a row of
+  // empty fields is one.
+  const isBlankLine = (cells: string[]) => cells.length === 1 && !cells[0]
+  while (rows.length && isBlankLine(rows.at(-1)!)) rows.pop()
   const [header, ...body] = rows
   if (!header || header.length < 2 || !body.length) return null
   if (!header.some((cell) => cell.trim())) return null
