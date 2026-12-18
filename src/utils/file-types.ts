@@ -1,6 +1,11 @@
 /**
  * File type detection for attachment previews.
  */
+import type { Attachment } from '@/components/chat/types'
+import { GIF_IMAGE_TYPE } from '@/constants/chat'
+
+export const isGif = (attachment: Attachment) =>
+  (attachment.originalMimeType ?? attachment.mimeType) === GIF_IMAGE_TYPE
 
 // Financial data extensions that can be read as plain text
 const FINANCIAL_EXTENSIONS = [

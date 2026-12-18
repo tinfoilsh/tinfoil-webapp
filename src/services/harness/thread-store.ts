@@ -1,6 +1,6 @@
 import type { Attachment as UIAttachment } from '@/components/chat/types'
-import { GIF_IMAGE_TYPE } from '@/constants/chat'
 import { speechSpeed } from '@/services/speech/speed'
+import { isGif } from '@/utils/file-types'
 import { imageBlob, type OpenAttachments } from './open-attachments'
 import { ROUTES } from './protocol'
 import type { DeviceRun } from './run-controller'
@@ -275,7 +275,7 @@ export function cloudThreads(
             threadId,
             attachment,
             signal,
-            attachment.hasOriginal && attachment.mimeType === GIF_IMAGE_TYPE,
+            attachment.hasOriginal && isGif(attachment),
           )
     },
     original: (threadId, attachment) =>

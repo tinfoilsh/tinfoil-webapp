@@ -93,6 +93,53 @@ it("keeps loading a shared image when the viewer's content key changes", async (
   )
 })
 
+it('plays a shared GIF using the key for its original even when the preview is a JPEG', async () => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:animation')
+  client.download.mockResolvedValue(new Blob(['GIF89a'], { type: 'image/gif' }))
+  const createdAt = '2026-01-01T00:00:00.000Z'
+  render(
+    <SharedChatView
+      model={model}
+      isDarkMode={false}
+      chatData={{
+        title: 'Shared animation',
+        createdAt,
+        messages: [
+          {
+            id: 'message-1',
+            role: 'user',
+            content: 'Look at this',
+            createdAt,
+            attachments: [
+              {
+                id: 'att_preview',
+                kind: 'image',
+                fileName: 'preview.jpg',
+                mimeType: 'image/jpeg',
+                thumbnail: 'dGh1bWI=',
+                attKey: 'preview-key',
+                originalMimeType: 'image/gif',
+                original: { id: 'att_animation', attKey: 'animation-key' },
+              },
+            ],
+          },
+        ],
+      }}
+    />,
+  )
+  await waitFor(() =>
+    expect(screen.getByAltText('preview.jpg')).toHaveAttribute(
+      'src',
+      'blob:animation',
+    ),
+  )
+  expect(client.download).toHaveBeenCalledExactlyOnceWith(
+    '/v1/attachments/get-public',
+    { id: 'att_animation', attKey: 'animation-key', original: true },
+    expect.any(AbortSignal),
+  )
+})
+
 it('offers copy and sources on shared messages but nothing that changes the chat', () => {
   render(
     <SharedChatView

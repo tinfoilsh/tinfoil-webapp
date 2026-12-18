@@ -19,6 +19,7 @@ import { chatStorageScope } from '@/services/storage/indexed-db'
 import { workspaceStorageKey } from '@/services/workspaces'
 import { uint8ArrayToBase64 } from '@/utils/binary-codec'
 import { logError } from '@/utils/error-handling'
+import { isGif } from '@/utils/file-types'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { chatActions } from './chat-actions'
 import { useChatList } from './chat-list'
@@ -824,7 +825,7 @@ export function useThread(
     // An image stored without a thumbnail shows the bytes the chat holds, or
     // loads them as it shows; others load them when opened in the gallery.
     const held = view.attachments.map((attachment) =>
-      attachment.thumbnailBase64 || attachment.mimeType === GIF_IMAGE_TYPE
+      attachment.thumbnailBase64 || isGif(attachment)
         ? undefined
         : attachments.images.get(attachment.id),
     )
@@ -1006,11 +1007,13 @@ export function useThread(
       ? {
           attachments: queuedAttachmentViews(item.attachments).map(
             (attachment) => {
-              const original =
-                attachment.mimeType === GIF_IMAGE_TYPE &&
-                attachments.originals.get(attachment.id)
-              return original
-                ? { ...attachment, thumbnailBase64: original.base64 }
+              const original = attachments.originals.get(attachment.id)
+              return original?.mimeType === GIF_IMAGE_TYPE
+                ? {
+                    ...attachment,
+                    mimeType: original.mimeType,
+                    thumbnailBase64: original.base64,
+                  }
                 : attachment
             },
           ),

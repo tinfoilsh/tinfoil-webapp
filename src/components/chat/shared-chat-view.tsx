@@ -1,11 +1,11 @@
 import type { BaseModel } from '@/config/models'
-import { GIF_IMAGE_TYPE } from '@/constants/chat'
 import { ERROR_ACTIONS, ERROR_CODES } from '@/services/harness/protocol'
 import { sharedAttachment, sharedOriginal } from '@/services/harness/shares'
 import { speakText } from '@/services/harness/speech'
 import { HarnessError } from '@/services/harness/sse'
 import type { SharedThread } from '@/services/harness/types'
 import { messageView, shownMessages } from '@/services/harness/view-model'
+import { isGif } from '@/utils/file-types'
 import { useCallback, useMemo } from 'react'
 import { DocumentTextProvider } from './document-text-context'
 import { ImageGalleryProvider } from './image-gallery-context'
@@ -47,7 +47,7 @@ export function SharedChatView({
       const shared = chatData.messages
         .flatMap((message) => message.attachments ?? [])
         .find((candidate) => candidate.id === attachment.id)
-      if (attachment.mimeType === GIF_IMAGE_TYPE && shared?.original)
+      if (isGif(attachment) && shared?.original)
         return sharedOriginal(
           shared.original.id,
           shared.original.attKey,

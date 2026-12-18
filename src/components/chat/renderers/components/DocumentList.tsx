@@ -1,6 +1,6 @@
 import { cn } from '@/components/ui/utils'
-import { GIF_IMAGE_TYPE } from '@/constants/chat'
 import { logError } from '@/utils/error-handling'
+import { isGif } from '@/utils/file-types'
 import { saveDownload } from '@/utils/save-download'
 import { TfBoxX, TfDownload, TfImageSlash } from '@tinfoilsh/tinfoil-icons'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
@@ -132,8 +132,7 @@ export const DocumentList = memo(function DocumentList({
       .forEach((attachment, imageIndex) => {
         if (
           !attachment.base64 &&
-          (!attachment.thumbnailBase64 ||
-            attachment.mimeType === GIF_IMAGE_TYPE)
+          (!attachment.thumbnailBase64 || isGif(attachment))
         )
           gallery.show(`${messageIndex}:${imageIndex}`)
       })
@@ -228,9 +227,7 @@ export const DocumentList = memo(function DocumentList({
         <div className="group/pile mb-2 flex justify-end px-4">
           <div className="flex items-center">
             {visibleImages.map((attachment, i) => {
-              const thumb =
-                attachment.mimeType !== GIF_IMAGE_TYPE &&
-                attachment.thumbnailBase64
+              const thumb = !isGif(attachment) && attachment.thumbnailBase64
               const full =
                 thumb || !gallery || messageIndex === undefined
                   ? undefined
