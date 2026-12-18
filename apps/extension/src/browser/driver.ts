@@ -1042,30 +1042,13 @@ export class BrowserDriver {
         'TAB_UNAVAILABLE',
         'No active tab is available. Use action "open" to open a website in a new tab.',
       )
-    let tab: chrome.tabs.Tab
-    try {
-      tab = await chrome.tabs.get(id)
-    } catch {
-      this.grouped.delete(id)
-      throw new BrowserError(
-        'TAB_UNAVAILABLE',
-        'This tab is no longer available. List the tabs again.',
-      )
-    }
+    let tab = await this.tabInfo(id)
     if (!(this.created.has(id) && !this.pages.has(id) && isBlankTab(tab)))
       controllableTabURL(tab)
     if (!this.pages.has(id) && tabLoading(tab)) {
       await this.waitForLoad(id)
       this.check()
-      try {
-        tab = await chrome.tabs.get(id)
-      } catch {
-        this.grouped.delete(id)
-        throw new BrowserError(
-          'TAB_UNAVAILABLE',
-          'This tab is no longer available. List the tabs again.',
-        )
-      }
+      tab = await this.tabInfo(id)
       controllableTabURL(tab)
     }
     let page: Page
@@ -1535,6 +1518,7 @@ export class BrowserDriver {
     try {
       return await chrome.tabs.get(id)
     } catch (cause) {
+      this.grouped.delete(id)
       throw new BrowserError(
         'TAB_UNAVAILABLE',
         'This tab is no longer available. List the tabs again.',
