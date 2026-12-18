@@ -149,7 +149,7 @@ describe('RateLimitUsage', () => {
   })
 
   it('shows an idle Max session after its reset while the day keeps its deadline', async () => {
-    const sessionEnd = '2026-07-24T10:16:00.512473Z'
+    const sessionEnd = '2026-07-24T10:16:00.000001Z'
     const dayEnd = '2026-07-25T02:00:00Z'
     const monthEnd = '2026-08-01T00:00:00Z'
     const quota = (used: number) => ({
@@ -195,23 +195,33 @@ describe('RateLimitUsage', () => {
     ).toHaveAttribute('aria-valuenow', '0')
   })
 
-  it('does not promise a daily reset for a rolling refill', () => {
-    const quota = {
+  it('refreshes rolling usage without promising a daily reset', async () => {
+    const quota = (used: number, refill: string) => ({
       kind: 'hourly' as const,
       plan: 'max',
       windows: [
         { id: 'session', used_percent: 0, resets_at: '2026-07-24T15:15:30Z' },
-        { id: 'day', used_percent: 13, resets_at: '2026-07-24T10:15:31Z' },
+        { id: 'day', used_percent: used, resets_at: refill },
         { id: 'month', used_percent: 7, resets_at: '2026-08-01T00:00:00Z' },
       ],
-    }
+    })
     render(<RateLimitUsage isPremium />)
-    act(() => client.onRateLimit?.(quota))
+    act(() => client.onRateLimit?.(quota(13, '2026-07-24T10:15:31Z')))
     expect(screen.getByText('Refills gradually')).toBeInTheDocument()
     expect(screen.getAllByText(/^Resets /)).toHaveLength(1)
     expect(
       screen.getByRole('progressbar', { name: '24 hours' }),
     ).toHaveAttribute('aria-valuenow', '13')
+    client.refreshUsage.mockImplementationOnce(async () => {
+      client.onRateLimit?.(quota(12, '2026-07-24T10:16:01Z'))
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(
+      screen.getByRole('progressbar', { name: '24 hours' }),
+    ).toHaveAttribute('aria-valuenow', '12')
+    expect(screen.getByText('Refills gradually')).toBeInTheDocument()
   })
 
   it('hides known budgets without a confirmed subscription and after it ends', async () => {

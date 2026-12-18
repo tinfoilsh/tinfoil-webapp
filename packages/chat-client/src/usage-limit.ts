@@ -27,9 +27,10 @@ type MaxWindow = {
 }
 
 export function maxResetTime(resetsAt: string): Date {
-  return new Date(
-    Math.ceil(Date.parse(resetsAt) / MS_PER_SECOND) * MS_PER_SECOND,
-  )
+  // Date.parse drops sub-millisecond digits from RFC 3339 timestamps.
+  const seconds = Math.floor(Date.parse(resetsAt) / MS_PER_SECOND)
+  const hasFraction = /\.\d*[1-9]/.test(resetsAt)
+  return new Date((hasFraction ? seconds + 1 : seconds) * MS_PER_SECOND)
 }
 
 // The account server attaches Max usage to a credential, outside the
