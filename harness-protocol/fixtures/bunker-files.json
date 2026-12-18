@@ -1,0 +1,369 @@
+{
+  "description": "A turn that sends the Bunker keys, whose reply runs a command with remote_bash on a file the user attached, which the harness copied into the chat's directory in the Bunker, and gives the user the result with bunker_export, which attaches it to the reply.",
+  "frames": [
+    {
+      "id": 0,
+      "event": {
+        "type": "RUN_STARTED",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "threadId": "0000000000001_00000000-0000-4000-8000-000000000001",
+        "runId": "00000000000000000000000000000002",
+        "instance": "00000000000000000000000000000003"
+      }
+    },
+    {
+      "id": 1,
+      "event": {
+        "type": "MESSAGES_SNAPSHOT",
+        "timestamp": "2026-01-01T00:00:01Z",
+        "messages": [
+          {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "role": "user",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "content": "test message",
+            "attachments": [
+              {
+                "id": "000000000000000000000000000000000005",
+                "kind": "document",
+                "fileName": "sales.csv",
+                "mimeType": "text/csv; charset=utf-8",
+                "size": 30,
+                "hasOriginal": true
+              }
+            ]
+          },
+          {
+            "id": "msg_00000000000000000000000000000006",
+            "role": "assistant",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "model": "kimi-k3",
+            "modelDisplayName": "Kimi K3",
+            "isError": false,
+            "isInterrupted": false,
+            "usage": {
+              "promptTokens": 0,
+              "completionTokens": 0
+            },
+            "timeline": [
+              {
+                "id": "msg_00000000000000000000000000000006_content_0",
+                "type": "content",
+                "content": "ok"
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000007",
+            "role": "user",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "content": "test message"
+          }
+        ],
+        "hasOlder": false
+      }
+    },
+    {
+      "id": 2,
+      "event": {
+        "type": "STATE_SNAPSHOT",
+        "timestamp": "2026-01-01T00:00:02Z",
+        "snapshot": {
+          "thread": {
+            "id": "0000000000001_00000000-0000-4000-8000-000000000001",
+            "title": "New Chat",
+            "titleState": "placeholder",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "updatedAt": "2026-01-01T00:00:00Z",
+            "activityAt": "2026-01-01T00:00:00Z",
+            "projectId": null,
+            "model": "kimi-k3",
+            "webSearchEnabled": false,
+            "pinned": false,
+            "contextUsage": {
+              "usedTokens": 250,
+              "limitTokens": 6553,
+              "percentage": 3.8150465435678317
+            },
+            "activeRun": {
+              "runId": "00000000000000000000000000000002",
+              "expiresAt": "2026-01-01T00:00:00Z",
+              "instance": "00000000000000000000000000000003"
+            },
+            "messageCount": 3
+          },
+          "queue": [],
+          "rateLimit": {
+            "kind": null
+          }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "event": {
+        "type": "TOOL_CALL_START",
+        "timestamp": "2026-01-01T00:00:03Z",
+        "toolCallId": "sum",
+        "toolCallName": "remote_bash",
+        "parentMessageId": "msg_00000000000000000000000000000008"
+      }
+    },
+    {
+      "id": 4,
+      "event": {
+        "type": "TOOL_CALL_ARGS",
+        "timestamp": "2026-01-01T00:00:04Z",
+        "toolCallId": "sum",
+        "delta": "{\"script\":\"awk -F, 'NR\\u003e1{s+=$2}END{print s}' sales.csv | tee totals.csv\",\"summary\":\"Adding up the totals\"}"
+      }
+    },
+    {
+      "id": 5,
+      "event": {
+        "type": "TOOL_CALL_END",
+        "timestamp": "2026-01-01T00:00:05Z",
+        "toolCallId": "sum"
+      }
+    },
+    {
+      "id": 6,
+      "event": {
+        "type": "TOOL_CALL_RESULT",
+        "timestamp": "2026-01-01T00:00:06Z",
+        "messageId": "msg_00000000000000000000000000000009",
+        "toolCallId": "sum",
+        "role": "tool",
+        "content": {
+          "exitCode": 0,
+          "stdout": "19\n",
+          "stderr": "",
+          "truncated": false
+        },
+        "metadata": {
+          "bunker": {
+            "configDigest": "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d",
+            "release": "v0.1.61",
+            "verifiedAt": "2026-01-01T00:00:00Z"
+          }
+        }
+      }
+    },
+    {
+      "id": 7,
+      "event": {
+        "type": "TOOL_CALL_START",
+        "timestamp": "2026-01-01T00:00:07Z",
+        "toolCallId": "out",
+        "toolCallName": "bunker_export",
+        "parentMessageId": "msg_00000000000000000000000000000008"
+      }
+    },
+    {
+      "id": 8,
+      "event": {
+        "type": "TOOL_CALL_ARGS",
+        "timestamp": "2026-01-01T00:00:08Z",
+        "toolCallId": "out",
+        "delta": "{\"path\":\"totals.csv\",\"summary\":\"Sharing the file\"}"
+      }
+    },
+    {
+      "id": 9,
+      "event": {
+        "type": "TOOL_CALL_END",
+        "timestamp": "2026-01-01T00:00:09Z",
+        "toolCallId": "out"
+      }
+    },
+    {
+      "id": 10,
+      "event": {
+        "type": "TOOL_CALL_RESULT",
+        "timestamp": "2026-01-01T00:00:10Z",
+        "messageId": "msg_0000000000000000000000000000000a",
+        "toolCallId": "out",
+        "role": "tool",
+        "content": {
+          "attachmentId": "00000000000000000000000000000000000b",
+          "fileName": "totals.csv",
+          "size": 3
+        },
+        "metadata": {
+          "attachment": {
+            "id": "00000000000000000000000000000000000b",
+            "kind": "document",
+            "fileName": "totals.csv",
+            "mimeType": "text/csv; charset=utf-8",
+            "size": 3,
+            "hasOriginal": true,
+            "originalFileName": "totals.csv",
+            "originalMimeType": "text/csv; charset=utf-8"
+          },
+          "bunker": {
+            "configDigest": "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d",
+            "release": "v0.1.61",
+            "verifiedAt": "2026-01-01T00:00:00Z"
+          }
+        }
+      }
+    },
+    {
+      "id": 11,
+      "event": {
+        "type": "TEXT_MESSAGE_CHUNK",
+        "timestamp": "2026-01-01T00:00:11Z",
+        "messageId": "msg_00000000000000000000000000000008",
+        "role": "assistant",
+        "delta": "done"
+      }
+    },
+    {
+      "id": 12,
+      "event": {
+        "type": "STATE_SNAPSHOT",
+        "timestamp": "2026-01-01T00:00:12Z",
+        "snapshot": {
+          "thread": {
+            "id": "0000000000001_00000000-0000-4000-8000-000000000001",
+            "title": "New Chat",
+            "titleState": "placeholder",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "updatedAt": "2026-01-01T00:00:00Z",
+            "activityAt": "2026-01-01T00:00:00Z",
+            "projectId": null,
+            "model": "kimi-k3",
+            "webSearchEnabled": false,
+            "pinned": false,
+            "contextUsage": {
+              "usedTokens": 250,
+              "limitTokens": 6553,
+              "percentage": 3.8150465435678317
+            },
+            "activeRun": null,
+            "messageCount": 4
+          },
+          "queue": [],
+          "rateLimit": {
+            "kind": null
+          }
+        }
+      }
+    },
+    {
+      "id": 13,
+      "event": {
+        "type": "RUN_FINISHED",
+        "timestamp": "2026-01-01T00:00:13Z",
+        "threadId": "0000000000001_00000000-0000-4000-8000-000000000001",
+        "runId": "00000000000000000000000000000002",
+        "metadata": {
+          "messages": [
+            {
+              "id": "msg_00000000000000000000000000000008",
+              "model": "kimi-k3",
+              "modelDisplayName": "Kimi K3",
+              "usage": {
+                "promptTokens": 0,
+                "completionTokens": 0
+              },
+              "isError": false,
+              "isInterrupted": false,
+              "attachments": [
+                {
+                  "id": "00000000000000000000000000000000000b",
+                  "kind": "document",
+                  "fileName": "totals.csv",
+                  "mimeType": "text/csv; charset=utf-8",
+                  "size": 3,
+                  "hasOriginal": true,
+                  "originalFileName": "totals.csv",
+                  "originalMimeType": "text/csv; charset=utf-8"
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0
+          },
+          "rateLimit": {
+            "kind": null
+          },
+          "cancelled": false
+        }
+      }
+    }
+  ],
+  "expected": {
+    "messages": [
+      {
+        "content": "test message",
+        "id": "00000000-0000-4000-8000-000000000004",
+        "role": "user",
+        "timeline": []
+      },
+      {
+        "id": "msg_00000000000000000000000000000006",
+        "role": "assistant",
+        "timeline": [
+          {
+            "content": "ok",
+            "id": "msg_00000000000000000000000000000006_content_0",
+            "type": "content"
+          }
+        ]
+      },
+      {
+        "content": "test message",
+        "id": "00000000-0000-4000-8000-000000000007",
+        "role": "user",
+        "timeline": []
+      },
+      {
+        "id": "msg_00000000000000000000000000000008",
+        "role": "assistant",
+        "timeline": [
+          {
+            "arguments": "{\"script\":\"awk -F, 'NR\\u003e1{s+=$2}END{print s}' sales.csv | tee totals.csv\",\"summary\":\"Adding up the totals\"}",
+            "complete": true,
+            "id": "sum",
+            "name": "remote_bash",
+            "progress": [],
+            "result": {
+              "exitCode": 0,
+              "stdout": "19\n",
+              "stderr": "",
+              "truncated": false
+            },
+            "toolCallId": "sum",
+            "type": "tool_call"
+          },
+          {
+            "arguments": "{\"path\":\"totals.csv\",\"summary\":\"Sharing the file\"}",
+            "complete": true,
+            "id": "out",
+            "name": "bunker_export",
+            "progress": [],
+            "result": {
+              "attachmentId": "00000000000000000000000000000000000b",
+              "fileName": "totals.csv",
+              "size": 3
+            },
+            "toolCallId": "out",
+            "type": "tool_call"
+          },
+          {
+            "content": "done",
+            "id": "msg_00000000000000000000000000000008_content_2",
+            "type": "content"
+          }
+        ]
+      }
+    ],
+    "title": "New Chat",
+    "titleState": "placeholder",
+    "status": "idle"
+  }
+}
