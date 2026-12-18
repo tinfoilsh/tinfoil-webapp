@@ -93,7 +93,7 @@ describe('reporting a reply', () => {
     expect(failure).toBeInstanceOf(HarnessError)
     expect(failure).toMatchObject({
       status: 401,
-      detail: { code: 'UNAUTHENTICATED' },
+      detail: { code: 'UNAUTHENTICATED', action: 'reauthenticate' },
     })
     expect(sent()).toHaveLength(2)
   })

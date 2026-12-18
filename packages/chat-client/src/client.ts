@@ -403,14 +403,17 @@ export class HarnessClient {
               action: ERROR_ACTIONS.wait,
               message: 'Too many reports were sent recently.',
             }
-          : {
-              code:
-                response.status === 401
-                  ? ERROR_CODES.unauthenticated
-                  : ERROR_CODES.upstreamRefused,
-              action: ERROR_ACTIONS.retry,
-              message: 'Tinfoil refused the report.',
-            },
+          : response.status === 401
+            ? {
+                code: ERROR_CODES.unauthenticated,
+                action: ERROR_ACTIONS.reauthenticate,
+                message: 'Sign in again to continue.',
+              }
+            : {
+                code: ERROR_CODES.upstreamRefused,
+                action: ERROR_ACTIONS.retry,
+                message: 'Tinfoil refused the report.',
+              },
         response.status,
       )
     }
