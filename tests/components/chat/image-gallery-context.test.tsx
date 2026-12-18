@@ -32,50 +32,53 @@ const reply = (content: string): Message => ({
   timestamp: SENT,
 })
 
-it('replaces the still thumbnail of a GIF with the full animation without opening the gallery', async () => {
-  const attachments = [
-    ...question.attachments!,
-    {
-      id: 'att_gif',
-      type: 'image' as const,
-      fileName: 'blink.gif',
-      mimeType: 'image/gif',
-      thumbnailBase64: 'dGh1bWI=',
-    },
-  ]
-  const original = new Blob(['GIF89a'], { type: 'image/gif' })
-  const loadImage = vi.fn(async () => original)
-  const create = vi
-    .spyOn(URL, 'createObjectURL')
-    .mockReturnValue('blob:animation')
-  const revoke = vi.spyOn(URL, 'revokeObjectURL')
-  const { unmount } = render(
-    <ImageGalleryProvider
-      messages={[{ ...question, attachments }]}
-      loadImage={loadImage}
-    >
-      <DocumentList attachments={attachments} messageIndex={0} />
-    </ImageGalleryProvider>,
-  )
-  await waitFor(() =>
-    expect(screen.getByAltText('blink.gif')).toHaveAttribute(
+it.each(['image/gif', 'image/jpeg'])(
+  'replaces the %s preview of a GIF with the full animation without opening the gallery',
+  async (mimeType) => {
+    const attachments = [
+      ...question.attachments!,
+      {
+        id: 'att_gif',
+        type: 'image' as const,
+        fileName: 'blink.gif',
+        mimeType,
+        thumbnailBase64: 'dGh1bWI=',
+      },
+    ]
+    const original = new Blob(['GIF89a'], { type: 'image/gif' })
+    const loadImage = vi.fn(async () => original)
+    const create = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:animation')
+    const revoke = vi.spyOn(URL, 'revokeObjectURL')
+    const { unmount } = render(
+      <ImageGalleryProvider
+        messages={[{ ...question, attachments }]}
+        loadImage={loadImage}
+      >
+        <DocumentList attachments={attachments} messageIndex={0} />
+      </ImageGalleryProvider>,
+    )
+    await waitFor(() =>
+      expect(screen.getByAltText('blink.gif')).toHaveAttribute(
+        'src',
+        'blob:animation',
+      ),
+    )
+    expect(screen.getByAltText('sunset.jpg')).toHaveAttribute(
       'src',
-      'blob:animation',
-    ),
-  )
-  expect(screen.getByAltText('sunset.jpg')).toHaveAttribute(
-    'src',
-    'data:image/jpeg;base64,c3Vuc2V0',
-  )
-  expect(loadImage).toHaveBeenCalledExactlyOnceWith(
-    attachments[1],
-    expect.any(AbortSignal),
-  )
-  expect(create).toHaveBeenCalledWith(original)
-  expect(screen.queryByRole('dialog')).toBeNull()
-  unmount()
-  expect(revoke).toHaveBeenCalledWith('blob:animation')
-})
+      'data:image/jpeg;base64,c3Vuc2V0',
+    )
+    expect(loadImage).toHaveBeenCalledExactlyOnceWith(
+      attachments[1],
+      expect.any(AbortSignal),
+    )
+    expect(create).toHaveBeenCalledWith(original)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    unmount()
+    expect(revoke).toHaveBeenCalledWith('blob:animation')
+  },
+)
 
 it('keeps the gallery as it was while a reply streams, and changes it when an image is added', () => {
   const seen: ReturnType<typeof useImageGallery>[] = []
