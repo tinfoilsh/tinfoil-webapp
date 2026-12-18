@@ -97,6 +97,9 @@ describe('reporting a reply', () => {
 
     let dialog = await openReport()
     expect(sendButton(dialog)).toBeDisabled()
+    expect(within(dialog).getByText(/^Without the text/)).toHaveTextContent(
+      "Without the text, Tinfoil sees only your reason, your note, the day of the reply, the model and this app's version. The chat stays end-to-end encrypted.",
+    )
     fireEvent.click(
       within(dialog).getByRole('radio', { name: 'Hateful or harassing' }),
     )
