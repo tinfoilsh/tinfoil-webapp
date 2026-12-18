@@ -39,7 +39,7 @@ const RECORD_VERSION = 1
 function harness(
   session: Session,
   routes: Record<string, (body: any) => unknown> = {},
-  stored = () => STORED,
+  stored: () => BunkerKeys | null = () => STORED,
 ) {
   client.post.mockImplementation(async (path: string, body: unknown) => {
     if (path === ROUTES.session) return structuredClone(session)
@@ -218,7 +218,7 @@ describe('deleting stored chats', () => {
     session: Session,
     answer: (path: string, body: any) => unknown = (path) =>
       path === ROUTES.delete ? {} : { deleted: 0 },
-    stored = () => STORED,
+    stored: () => BunkerKeys | null = () => STORED,
   ) {
     const api = signIn({ cloud: true, session })
     harness(
