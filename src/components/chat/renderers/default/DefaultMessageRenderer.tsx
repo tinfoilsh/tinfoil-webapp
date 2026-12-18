@@ -23,6 +23,7 @@ import { CONSTANTS } from '../../constants'
 import { useEnterToNewline } from '../../hooks/use-enter-to-newline'
 import { useListEditing } from '../../hooks/use-list-editing'
 import { isImeComposition, isSubmitShortcut } from '../../keyboard-utils'
+import { addCitationSource } from '../components/citation-url'
 import { DocumentList } from '../components/DocumentList'
 import { MessageActions } from '../components/MessageActions'
 import {
@@ -58,6 +59,7 @@ const DefaultMessageComponent = ({
   isLastMessage,
   isStreaming,
   activeArtifactToolCallId,
+  priorCitationEntries,
   hideActions,
   onEditMessage,
   onRegenerateMessage,
@@ -145,9 +147,16 @@ const DefaultMessageComponent = ({
           : [],
       ),
     ])
-      if (url && !titles.get(url)) titles.set(url, title || '')
+      addCitationSource(titles, url, title)
+    if (priorCitationEntries) {
+      for (const [url, title] of JSON.parse(priorCitationEntries) as [
+        string,
+        string,
+      ][])
+        addCitationSource(titles, url, title)
+    }
     return JSON.stringify([...titles])
-  }, [displayTimeline, message.annotations])
+  }, [displayTimeline, message.annotations, priorCitationEntries])
   const citationUrlTitles = React.useMemo(() => {
     const entries: [string, string][] = JSON.parse(citationEntries)
     return entries.length > 0 ? new Map(entries) : undefined

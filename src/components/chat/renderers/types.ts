@@ -24,6 +24,7 @@ export interface MessageRenderProps {
   isLastMessage?: boolean
   isStreaming?: boolean
   activeArtifactToolCallId?: string | null
+  priorCitationEntries?: string
   hideActions?: boolean
   onEditMessage?: (messageIndex: number, newContent: string) => void
   onRegenerateMessage?: (messageIndex: number) => void

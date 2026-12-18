@@ -10,6 +10,7 @@ import {
 import { sanitizeUrl } from '@braintree/sanitize-url'
 import { createContext, useContext } from 'react'
 import type { Components } from 'react-markdown'
+import { lookupCitationTitle } from './citation-url'
 import { ExpandableTable } from './ExpandableTable'
 
 function getDomainName(url: string): string {
@@ -240,9 +241,9 @@ function createMarkdownComponents(columnMaxWidth?: number): Components {
       // Render as a citation pill when the markdown link points at a URL the
       // router annotated as a web-search source. Falls back to a regular
       // hyperlink for any other external link.
-      if (href && citationUrlTitles?.has(href)) {
-        const title = citationUrlTitles.get(href)
-        return <CitationPill url={href} title={title || undefined} />
+      const citation = lookupCitationTitle(citationUrlTitles, href)
+      if (href && citation.matched) {
+        return <CitationPill url={href} title={citation.title} />
       }
       const sanitizedHref = sanitizeUrl(href)
       return (

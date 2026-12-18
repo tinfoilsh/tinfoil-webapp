@@ -9,6 +9,7 @@ import { useCallback, useMemo } from 'react'
 import { DocumentTextProvider } from './document-text-context'
 import { ImageGalleryProvider } from './image-gallery-context'
 import { MessageRendererHost } from './message-renderer-host'
+import { priorCitationEntriesByMessage } from './renderers/components/citation-url'
 import { SpeechProvider } from './speech-context'
 import type { Attachment } from './types'
 export function SharedChatView({
@@ -34,6 +35,10 @@ export function SharedChatView({
         }),
       ),
     [chatData],
+  )
+  const priorCitations = useMemo(
+    () => priorCitationEntriesByMessage(messages),
+    [messages],
   )
   // A shared attachment's blob, read with the key the share names for it.
   const readShared = useCallback(
@@ -100,6 +105,7 @@ export function SharedChatView({
                 messageIndex={index}
                 model={model}
                 isDarkMode={isDarkMode}
+                priorCitationEntries={priorCitations[index] || undefined}
               />
             ))}
           </div>
