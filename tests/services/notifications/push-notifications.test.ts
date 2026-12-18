@@ -103,7 +103,7 @@ describe('asking to be notified of a reply', () => {
     expect(browser.requestPermission).toHaveBeenCalledOnce()
     await Promise.resolve()
     expect(browser.serviceWorker.register).not.toHaveBeenCalled()
-    expect(fcm.getToken).not.toHaveBeenCalled()
+    expect(fcm.register).not.toHaveBeenCalled()
     expect(requests).not.toHaveBeenCalled()
 
     browser.state.permission = 'granted'
@@ -124,7 +124,7 @@ describe('asking to be notified of a reply', () => {
     expect(browser.serviceWorker.register.mock.calls).toEqual([
       ['/firebase-messaging-sw.js', { scope: '/push/' }],
     ])
-    expect(fcm.getToken.mock.calls).toEqual([
+    expect(fcm.register.mock.calls).toEqual([
       [
         browser.messaging,
         {
@@ -138,7 +138,7 @@ describe('asking to be notified of a reply', () => {
         url: DEVICES_URL,
         method: 'POST',
         authorization: 'Bearer alice-token',
-        body: { token: FCM_TOKEN },
+        body: { token: FCM_TOKEN, kind: 'fid' },
       },
     ])
     const [[tag, device]] = notify.mock.calls
@@ -174,13 +174,13 @@ describe('asking to be notified of a reply', () => {
     worker.state = 'installed'
     listeners.forEach((listener) => listener())
     await Promise.resolve()
-    expect(fcm.getToken).not.toHaveBeenCalled()
+    expect(fcm.register).not.toHaveBeenCalled()
 
     worker.state = 'activated'
     listeners.forEach((listener) => listener())
 
     await expect(outcome).resolves.toBe('confirmed')
-    expect(fcm.getToken).toHaveBeenCalledOnce()
+    expect(fcm.register).toHaveBeenCalledOnce()
   })
 
   it('registers a token once for an account on a page, and again for another account', async () => {
@@ -288,15 +288,27 @@ describe('an account change while a notification is being set up', () => {
 
   it('does not register the device under the next account when it happens while FCM answers', async () => {
     installPushBrowser()
-    const token = held<string>()
-    fcm.getToken.mockReturnValue(token.promise)
+    const registered = held<void>()
+    let onRegistered: ((fid: string) => void) | null = null
+    fcm.onRegistered.mockImplementation(
+      (_messaging: unknown, handler: (fid: string) => void) => {
+        onRegistered = handler
+        return () => {
+          if (onRegistered === handler) onRegistered = null
+        }
+      },
+    )
+    fcm.register.mockImplementation(async () => {
+      await registered.promise
+      onRegistered?.(FCM_TOKEN)
+    })
     const requests = controlplane()
     const session = new AbortController()
 
     const { outcome, notify } = ask({ session: session.signal })
-    await vi.waitFor(() => expect(fcm.getToken).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(fcm.register).toHaveBeenCalledOnce())
     switchToBob(session)
-    token.resolve(FCM_TOKEN)
+    registered.resolve()
 
     await expect(outcome).resolves.toBe('failed')
     expect(requests).not.toHaveBeenCalled()
@@ -312,7 +324,7 @@ describe('an account change while a notification is being set up', () => {
     const session = new AbortController()
 
     const { outcome, notify } = ask({ session: session.signal })
-    await vi.waitFor(() => expect(fcm.getToken).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(fcm.register).toHaveBeenCalledOnce())
     switchToBob(session)
     credentials.resolve('alice-token')
 
@@ -359,7 +371,7 @@ describe('an account change while a notification is being set up', () => {
 })
 
 describe('revoking the browser’s push registration', () => {
-  it('has FCM delete the token and ends the subscription, with no account’s credentials', async () => {
+  it('has FCM unregister the installation and ends the subscription, with no account’s credentials', async () => {
     const browser = installPushBrowser({
       permission: 'granted',
       registered: true,
@@ -371,7 +383,7 @@ describe('revoking the browser’s push registration', () => {
 
     expect(browser.state.token).toBeNull()
     expect(browser.state.subscribed).toBe(false)
-    expect(fcm.deleteToken.mock.calls).toEqual([[browser.messaging]])
+    expect(fcm.unregister.mock.calls).toEqual([[browser.messaging]])
     expect(requests).not.toHaveBeenCalled()
   })
 
@@ -380,11 +392,11 @@ describe('revoking the browser’s push registration', () => {
       permission: 'granted',
       registered: true,
     })
-    fcm.deleteToken.mockRejectedValue(new TypeError('Failed to fetch'))
+    fcm.unregister.mockRejectedValue(new TypeError('Failed to fetch'))
 
     await revokePushRegistration()
 
-    expect(fcm.deleteToken).toHaveBeenCalledOnce()
+    expect(fcm.unregister).toHaveBeenCalledOnce()
     expect(browser.state.subscribed).toBe(false)
   })
 
@@ -394,9 +406,9 @@ describe('revoking the browser’s push registration', () => {
       registered: true,
     })
     const asked = held()
-    fcm.deleteToken.mockImplementation(() => {
+    fcm.unregister.mockImplementation(() => {
       asked.resolve()
-      return held<boolean>().promise
+      return held<void>().promise
     })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     let revoked = false
@@ -424,7 +436,8 @@ describe('revoking the browser’s push registration', () => {
     await revokePushRegistration()
 
     expect(browser.requestPermission).not.toHaveBeenCalled()
-    expect(fcm.getToken).not.toHaveBeenCalled()
+    expect(fcm.register).not.toHaveBeenCalled()
+    expect(fcm.unregister).toHaveBeenCalledOnce()
     expect(browser.state.subscribed).toBe(false)
   })
 
@@ -433,8 +446,8 @@ describe('revoking the browser’s push registration', () => {
 
     await revokePushRegistration()
 
-    expect(fcm.getToken).not.toHaveBeenCalled()
-    expect(fcm.deleteToken).not.toHaveBeenCalled()
+    expect(fcm.register).not.toHaveBeenCalled()
+    expect(fcm.unregister).not.toHaveBeenCalled()
     expect(browser.serviceWorker.register).not.toHaveBeenCalled()
     expect(browser.state.subscribed).toBe(false)
   })
@@ -477,7 +490,7 @@ describe('removing the browser from an account’s devices before it signs out',
     await unregisterPushDevice(new AbortController().signal)
 
     expect(requests).not.toHaveBeenCalled()
-    expect(fcm.getToken).not.toHaveBeenCalled()
+    expect(fcm.register).not.toHaveBeenCalled()
   })
 
   it('lets the sign-out go on when the control plane refuses', async () => {

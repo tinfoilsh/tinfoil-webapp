@@ -16,8 +16,9 @@ export const FCM_TOKEN = 'fcm-token-1'
 export const fcm = {
   isSupported: vi.fn(),
   getMessaging: vi.fn(),
-  getToken: vi.fn(),
-  deleteToken: vi.fn(),
+  onRegistered: vi.fn(),
+  register: vi.fn(),
+  unregister: vi.fn(),
 }
 
 interface PushBrowserOptions {
@@ -101,35 +102,39 @@ export function installPushBrowser({
   })
 
   const messaging = { name: 'messaging' }
-  // The worker registration the SDK acts on, which only a getToken on this
-  // page names.
-  let bound: unknown
+  let registeredHandler: ((fid: string) => void) | null = null
   fcm.isSupported.mockReset().mockResolvedValue(true)
   fcm.getMessaging.mockReset().mockReturnValue(messaging)
-  fcm.getToken
+  fcm.onRegistered
+    .mockReset()
+    .mockImplementation(
+      (_messaging: unknown, handler: (fid: string) => void) => {
+        registeredHandler = handler
+        return () => {
+          if (registeredHandler === handler) registeredHandler = null
+        }
+      },
+    )
+  fcm.register
     .mockReset()
     .mockImplementation(
       async (
         _messaging: unknown,
-        options: { serviceWorkerRegistration: unknown },
+        _options: { serviceWorkerRegistration: unknown },
       ) => {
         if (state.permission === 'default') await requestPermission()
         if (state.permission !== 'granted')
           throw new Error('messaging/permission-blocked')
-        bound = options.serviceWorkerRegistration
+        if (!registeredHandler)
+          throw new Error('messaging/invalid-on-registered-handler')
         state.subscribed = true
         state.token ??= FCM_TOKEN
-        return state.token
+        registeredHandler(state.token)
       },
     )
-  // Without a registration named on this page the SDK registers its default
-  // worker, at a scope of its own, and leaves this one subscribed.
-  fcm.deleteToken.mockReset().mockImplementation(async () => {
-    if (bound !== registration)
-      throw new Error('messaging/failed-service-worker-registration')
+  fcm.unregister.mockReset().mockImplementation(async () => {
     state.token = null
     state.subscribed = false
-    return true
   })
 
   return {

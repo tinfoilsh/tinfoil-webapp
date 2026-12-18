@@ -96,12 +96,11 @@ describe('reply notifications', () => {
     const browser = await registeredByAlice()
     const asked = held()
     const answered = held()
-    fcm.deleteToken.mockImplementation(async () => {
+    fcm.unregister.mockImplementation(async () => {
       asked.resolve()
       await answered.promise
       browser.state.token = null
       browser.state.subscribed = false
-      return true
     })
 
     const cleanup = performUserSwitchCleanup('bob')
