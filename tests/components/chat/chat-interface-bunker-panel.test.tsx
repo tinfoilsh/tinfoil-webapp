@@ -1,9 +1,12 @@
+import { useBunkerPanelState } from '@/components/chat/bunker-panel'
 import { ChatInterface } from '@/components/chat/chat-interface'
 import { ProjectProvider } from '@/components/project/project-provider'
 import type { MessageAttachment as AttachmentDescriptor } from '@/services/harness/types'
 import {
+  act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -158,10 +161,11 @@ const panel = () => screen.getByRole('region', { name: 'Tinfoil Bunker' })
 // behind.
 async function openPanel() {
   await screen.findByText('There are 41 rows.')
-  fireEvent.click(
+  const opener =
     screen.queryByRole('button', { name: /^Worked in a Tinfoil Bunker/ }) ??
-      screen.getByRole('button', { name: /Counting rows|Charting revenue/ }),
-  )
+    screen.getByRole('button', { name: /Counting rows|Charting revenue/ })
+  opener.focus()
+  fireEvent.click(opener)
   return panel()
 }
 
@@ -233,6 +237,10 @@ it('opens a reply’s Bunker panel from the row its steps group behind, with eac
   )
   expect(screen.queryByRole('region', { name: 'Tinfoil Bunker' })).toBeNull()
   expect(screen.queryByText(/wc -l/)).toBeNull()
+  // Focus goes back to the row that opened it.
+  expect(
+    screen.getByRole('button', { name: 'Worked in a Tinfoil Bunker' }),
+  ).toHaveFocus()
 })
 
 it('shows a command’s non-zero exit as its own answer, and notes output the Bunker shortened', async () => {
@@ -302,9 +310,36 @@ it('expands a group that also thought, offers its Bunker panel beside the row, a
     name: 'View the work in the Tinfoil Bunker',
   })
   expect(offer).toHaveAttribute('aria-expanded', 'false')
+  offer.focus()
   fireEvent.click(offer)
   expect(offer).toHaveAttribute('aria-expanded', 'true')
-  expect(within(panel()).getAllByRole('heading', { level: 3 })[0]).toHaveFocus()
+  const first = within(panel()).getAllByRole('heading', { level: 3 })[0]
+  expect(first).toHaveFocus()
+
+  fireEvent.keyDown(first, { key: 'Escape' })
+  expect(offer).toHaveAttribute('aria-expanded', 'false')
+  expect(offer).toHaveFocus()
+})
+
+it('closes a chat’s Bunker panel when another chat opens, so it is closed on coming back', () => {
+  const step = {
+    type: 'bunker_step',
+    id: 'count',
+    tool: 'remote_bash',
+    status: 'completed',
+  }
+  const messages = [{ id: 'a1', role: 'assistant', timeline: [step] }] as never
+  const { result, rerender } = renderHook(
+    ({ chatId }) => useBunkerPanelState(chatId, messages, () => {}),
+    { initialProps: { chatId: CHAT_ID } },
+  )
+  act(() => result.current.context.open('count'))
+  expect(result.current.isOpen).toBe(true)
+
+  rerender({ chatId: 'other-chat' })
+  expect(result.current.isOpen).toBe(false)
+  rerender({ chatId: CHAT_ID })
+  expect(result.current.isOpen).toBe(false)
 })
 
 it('notes when the Bunker was last verified when the steps say', async () => {

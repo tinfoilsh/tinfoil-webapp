@@ -399,6 +399,8 @@ export function BunkerPanel({
 }: BunkerPanelProps) {
   const titleId = useId()
   const scrollRef = useRef<HTMLDivElement>(null)
+  // What had focus when the panel was opened, which gets it back on close.
+  const openerRef = useRef<HTMLElement | null>(null)
   // When the harness last verified the Bunker, as any step reports it.
   const verifiedAt = steps.reduce<number | undefined>(
     (latest, { verifiedAt: at }) =>
@@ -416,10 +418,31 @@ export function BunkerPanel({
     // Bunker is.
     if (step.previousElementSibling) step.scrollIntoView?.({ block: 'start' })
     else scrollRef.current?.scrollTo?.({ top: 0 })
+    const active = document.activeElement
+    if (
+      active instanceof HTMLElement &&
+      !scrollRef.current?.parentElement?.contains(active)
+    )
+      openerRef.current = active
     step.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true })
     // Only a new request moves to the step, not every streamed update.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, focusRequest])
+
+  // On close, focus left in the panel goes back to what opened it.
+  useEffect(() => {
+    if (isOpen) return
+    const opener = openerRef.current
+    openerRef.current = null
+    const active = document.activeElement
+    if (
+      opener?.isConnected &&
+      (!active ||
+        active === document.body ||
+        scrollRef.current?.parentElement?.contains(active))
+    )
+      opener.focus()
+  }, [isOpen])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape' || event.defaultPrevented) return
@@ -552,6 +575,8 @@ export function useBunkerPanelState(
   onOpen: () => void,
 ) {
   const [opened, setOpened] = useState<OpenedBunkerPanel | null>(null)
+  // Another chat closes the panel, so coming back does not reopen it.
+  if (opened && opened.chatId !== chatId) setOpened(null)
   const shown = opened?.chatId === chatId ? opened : null
   const message = shown
     ? messages.find((candidate) =>
