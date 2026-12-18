@@ -3,6 +3,8 @@ import type { Message } from '@/components/chat/types'
 const FETCHED_PAGE_TITLE = 'Fetched page'
 
 const INVISIBLE_RUNES = /[\p{Cf}\u2028\u2029]/gu
+const PERCENT_ESCAPE = /%([0-9a-f]{2})/gi
+const UNRESERVED_PATH_CHAR = /[A-Za-z0-9\-._~]/
 
 const TRACKING_PARAMS: ReadonlySet<string> = new Set([
   'utm_source',
@@ -37,7 +39,12 @@ export function normalizeCitationUrl(raw: string): string {
       parsed.protocol === 'http:' ? 'https:' : parsed.protocol.toLowerCase()
     const hostname = parsed.hostname.toLowerCase().replace(/^www\./, '')
     const host = parsed.port ? `${hostname}:${parsed.port}` : hostname
-    const pathname = parsed.pathname.replace(/\/+$/, '')
+    const pathname = parsed.pathname
+      .replace(PERCENT_ESCAPE, (match, hex: string) => {
+        const char = String.fromCharCode(parseInt(hex, 16))
+        return UNRESERVED_PATH_CHAR.test(char) ? char : match.toUpperCase()
+      })
+      .replace(/\/+$/, '')
     const params = new URLSearchParams()
     for (const [key, value] of parsed.searchParams.entries()) {
       if (!TRACKING_PARAMS.has(key.toLowerCase())) {

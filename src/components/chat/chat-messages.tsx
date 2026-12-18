@@ -519,10 +519,25 @@ export function ChatMessages({
     return findSelectableModel(selectedModel, models) || models[0]
   }, [models, selectedModel])
 
-  const priorCitations = useMemo(
-    () => priorCitationEntriesByMessage(messages),
-    [messages],
-  )
+  const priorCitationsCacheRef = useRef<{
+    prefix: Message[]
+    entries: string[]
+  } | null>(null)
+  const priorCitations = useMemo(() => {
+    const prefix = messages.slice(0, -1)
+    const cached = priorCitationsCacheRef.current
+    if (
+      cached &&
+      cached.entries.length === messages.length &&
+      cached.prefix.length === prefix.length &&
+      prefix.every((message, index) => message === cached.prefix[index])
+    ) {
+      return cached.entries
+    }
+    const entries = priorCitationEntriesByMessage(messages)
+    priorCitationsCacheRef.current = { prefix, entries }
+    return entries
+  }, [messages])
 
   // Separate messages into archived and live sections - memoize this calculation
   useEffect(() => {

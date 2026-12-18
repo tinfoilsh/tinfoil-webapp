@@ -1,3 +1,4 @@
+import { addCitationSource } from '@/components/chat/renderers/components/citation-url'
 import { MessageContent } from '@/components/chat/renderers/components/MessageContent'
 import { harnessAPI } from '@/services/harness/runtime'
 import { act, render, screen } from '@testing-library/react'
@@ -59,11 +60,15 @@ describe('Markdown citations', () => {
   )
 
   it('matches citation URLs across cosmetic URL differences and encoded paths', async () => {
-    const citationUrlTitles = new Map([
-      ['https://root.test', 'Root'],
-      ['https://wiki.test/Caf%C3%A9', 'Cafe'],
-      ['https://news.test/story?q=1', 'News'],
-    ])
+    const citationUrlTitles = new Map<string, string>()
+    addCitationSource(citationUrlTitles, 'https://root.test', 'Root')
+    addCitationSource(citationUrlTitles, 'https://wiki.test/Caf%c3%a9', 'Cafe')
+    addCitationSource(
+      citationUrlTitles,
+      'https://docs.test/%7euser/guide',
+      'Docs',
+    )
+    addCitationSource(citationUrlTitles, 'https://news.test/story?q=1', 'News')
     fetchFavicon.mockResolvedValue({ status: 'missing' })
     await act(async () => {
       render(
@@ -71,6 +76,7 @@ describe('Markdown citations', () => {
           content={[
             '[Root](https://root.test/)',
             '[Cafe](https://wiki.test/Café)',
+            '[Docs](https://docs.test/~user/guide)',
             '[News](http://www.news.test/story/?utm_source=exa&q=1#top)',
             '[Other](https://other.test/page)',
           ].join(' ')}
@@ -87,6 +93,10 @@ describe('Markdown citations', () => {
     expect(screen.getByRole('link', { name: 'wiki' })).toHaveAttribute(
       'href',
       'https://wiki.test/Caf%C3%A9',
+    )
+    expect(screen.getByRole('link', { name: 'docs' })).toHaveAttribute(
+      'href',
+      'https://docs.test/~user/guide',
     )
     expect(screen.getByRole('link', { name: 'news' })).toHaveAttribute(
       'href',
