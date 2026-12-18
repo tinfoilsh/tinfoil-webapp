@@ -24,7 +24,11 @@ import { uploadsAsImage } from './composer'
 import { deviceThreads, storeCutOff, storeRun } from './device-threads'
 import { drawsArtifact, FollowedArtifacts } from './followed-artifacts'
 import { claimGuestChats, useGuestHistory } from './guest-history'
-import { localThreadStore, memoryThreadStore } from './local-threads'
+import {
+  localDocumentText,
+  localThreadStore,
+  memoryThreadStore,
+} from './local-threads'
 import { OpenAttachments } from './open-attachments'
 import {
   onDevice,
@@ -66,6 +70,7 @@ import type {
   Message as WireMessage,
 } from './types'
 import {
+  attachmentView,
   compactable,
   compactedView,
   compactionViews,
@@ -80,6 +85,8 @@ import {
 
 // A chat none of whose answers are saving.
 const NO_ANSWER_SAVES: Record<string, AnswerSaveStatus> = {}
+const BROWSER_IMAGE = /^image\/(?:jpeg|png|gif|webp|bmp)$/i
+const GIF_TYPE = 'image/gif'
 
 export interface ThreadRoute {
   // The route names a chat stored on this device (/chat/local/:id).
@@ -1160,6 +1167,26 @@ export function useThread(
       if (open.get().id === threadId) return actions.saveTemporary()
     },
     upload,
+    previewUpload(descriptor: AttachmentDescriptor): UIAttachment {
+      const view = attachmentView(descriptor)
+      if (view.type === 'document')
+        return {
+          ...view,
+          textContent: localDocumentText(descriptor),
+          pages: descriptor.pages,
+        }
+      const original = attachments.originals.get(descriptor.id)
+      if (original && BROWSER_IMAGE.test(original.mimeType))
+        return {
+          ...view,
+          base64: original.base64,
+          thumbnailBase64:
+            original.mimeType === GIF_TYPE
+              ? original.base64
+              : view.thumbnailBase64,
+        }
+      return { ...view, base64: descriptor.base64, mimeType: 'image/jpeg' }
+    },
     loadImage: (attachment: UIAttachment, signal?: AbortSignal) =>
       openStore().image(open.get().id, attachment, signal),
     // The file an attachment of the open chat was uploaded as, which the
