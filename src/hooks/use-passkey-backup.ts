@@ -37,7 +37,7 @@ import {
   PasskeyTimeoutError,
   PrfNotSupportedError,
   recoverPasskeyKeyBundle,
-  rewrapKeyWithThisDevicesPasskey,
+  rewrapKeyWithCachedPasskey,
   storeEncryptedKeys,
   wrapKeyWithTinfoilPasskey,
   wrapTinfoilKeyBundle,
@@ -665,8 +665,9 @@ export function usePasskeyBackup({
         keys.primary,
       )
       if (!primaryBytes) return
-      const wrappedKey = await rewrapKeyWithThisDevicesPasskey({
+      const wrappedKey = await rewrapKeyWithCachedPasskey({
         key: primaryBytes,
+        securityKeys: [],
       })
       if (!wrappedKey) return
       const wrappedKeys = await wrapTinfoilKeyBundle(wrappedKey, {

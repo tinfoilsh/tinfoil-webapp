@@ -10,7 +10,7 @@ export {
   createAndWrapTinfoilKey,
   describePasskeySetupFailure,
   passkeyKeyManager,
-  rewrapKeyWithThisDevicesPasskey,
+  rewrapKeyWithCachedPasskey,
 } from './kit'
 export {
   getLocalPasskeyCredentialId,

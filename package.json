@@ -54,7 +54,7 @@
     "@tailwindcss/typography": "^0.5.16",
     "@tinfoil/chat-client": "*",
     "@tinfoil/chat-ui": "*",
-    "@tinfoilsh/passkey-kit": "0.3.0",
+    "@tinfoilsh/passkey-kit": "0.4.0",
     "@tinfoilsh/tinfoil-icons": "^2.11.2",
     "@zip.js/zip.js": "2.24.0",
     "autoprefixer": "^10.4.21",
