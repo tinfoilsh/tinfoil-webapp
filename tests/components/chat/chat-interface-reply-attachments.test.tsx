@@ -103,6 +103,33 @@ const notes: AttachmentDescriptor = {
   size: 5,
 }
 
+// The text of the CSVs below: a table of 12 rows and 7 columns, and one
+// whose quote never closes.
+const TABLES: Record<string, string> = {
+  att_table: [
+    'month,north,south,total,share,change,orders',
+    ...Array.from(
+      { length: 12 },
+      (_, i) =>
+        `M${i + 1},${40 + i},${30 + i},${70 + 2 * i},"5${i}%",+${i}%,${100 + i}`,
+    ),
+  ].join('\n'),
+  att_broken: 'month,north\n"Jan,42\nFeb,45\n',
+}
+const table: AttachmentDescriptor = {
+  id: 'att_table',
+  kind: 'document',
+  fileName: 'summary.csv',
+  mimeType: 'text/csv',
+  size: 400,
+  hasOriginal: true,
+}
+const broken: AttachmentDescriptor = {
+  ...table,
+  id: 'att_broken',
+  fileName: 'broken.csv',
+}
+
 // Opens a stored chat whose question carries `asked` and whose reply carries
 // `replied`. Every attachment read answers at once: a document with its
 // text, and anything else with the chart's bytes.
@@ -119,6 +146,7 @@ function openChat({
     if (input.original) return new Blob(['a,b\n1,2\n'], { type: 'text/csv' })
     if (input.id === 'att_chart') return CHART
     if (input.id === 'att_archive') return new Blob([ARCHIVE_NOTE])
+    if (input.id in TABLES) return new Blob([TABLES[input.id]])
     return new Blob([`text of ${input.id}`], { type: 'text/plain' })
   })
   client.post.mockImplementation(async (path: string) => {
@@ -340,4 +368,65 @@ it('prints a user’s file names above the question and a reply’s below the re
     expect.stringMatching(/Attachments:notes\.txt.*Chart the sales/),
     expect.stringMatching(/Here is the chart.*Attachments:report\.csv/),
   ])
+})
+
+it('previews a reply’s CSV as a table of its first rows and columns, and downloads it', async () => {
+  openChat({ replied: [table] })
+  const saved: string[] = []
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    saved.push(this.download)
+  })
+
+  const preview = await screen.findByRole('region', {
+    name: 'Preview of summary.csv',
+  })
+  const rows = within(preview).getAllByRole('row')
+  expect(rows.map((row) => row.textContent)).toEqual([
+    'monthnorthsouthtotalsharechange',
+    ...Array.from(
+      { length: 8 },
+      (_, i) => `M${i + 1}${40 + i}${30 + i}${70 + 2 * i}5${i}%+${i}%`,
+    ),
+  ])
+  expect(screen.getByText('+4 more rows, 1 more column')).toBeInTheDocument()
+  expect(follows(screen.getByText('Here is the chart'), preview)).toBe(true)
+  expect(
+    screen.queryByRole('button', { name: /summary\.csv/ }),
+  ).toHaveAccessibleName('Download summary.csv')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Download summary.csv' }))
+  await waitFor(() => expect(saved).toEqual(['summary.csv']))
+  expect(client.download.mock.calls.at(-1)).toEqual([
+    '/v1/attachments/get',
+    { key: KEY, id: 'att_table', threadId: CHAT_ID, original: true },
+    expect.any(AbortSignal),
+  ])
+})
+
+it('shows a reply’s CSV that does not read as a table as a chip', async () => {
+  openChat({ replied: [broken] })
+
+  const document = await chip(/broken\.csv/)
+  await waitFor(() => expect(document).toHaveTextContent('"Jan,42'))
+  expect(screen.queryByRole('table')).toBeNull()
+})
+
+it('shows a user’s CSV as a chip, as before', async () => {
+  openChat({ asked: [table] })
+
+  const document = await chip(/summary\.csv/)
+  await waitFor(() => expect(document).toHaveTextContent('month,north'))
+  expect(screen.queryByRole('table')).toBeNull()
+})
+
+it('shows a reply’s image in the reply at its size rather than as a tile', async () => {
+  openChat({ replied: [chart] })
+
+  const image = await screen.findByRole('img', { name: 'chart.png' })
+  await waitFor(() => expect(image).toHaveAttribute('src', 'blob:chart'))
+  // It is named below it, as a user's image tile is not.
+  expect(image.closest('figure')).toHaveTextContent('chart.png')
 })

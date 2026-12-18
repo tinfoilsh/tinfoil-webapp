@@ -24,6 +24,12 @@ import {
   type GalleryImage,
 } from '../../image-gallery-context'
 import type { Attachment } from '../../types'
+import {
+  parseTable,
+  tableDelimiter,
+  TablePreview,
+  type Table,
+} from './TablePreview'
 
 // Number of thumbnails shown in the pile before collapsing the rest behind a
 // "+N" overlay on the last visible tile.
@@ -144,27 +150,45 @@ export const DocumentList = memo(function DocumentList({
     }
   }, [attachments, loadText, readText])
 
-  // An image shown without a thumbnail loads its full copy instead.
+  // An image shown without a thumbnail loads its full copy instead, as
+  // does each of a reply's images, which show at full size.
   useEffect(() => {
     if (!gallery || messageIndex === undefined) return
     attachments
       ?.filter((attachment) => attachment.type === 'image')
-      .slice(0, MAX_PILE_THUMBNAILS)
+      .slice(0, fromReply ? undefined : MAX_PILE_THUMBNAILS)
       .forEach((attachment, imageIndex) => {
-        if (!attachment.thumbnailBase64 && !attachment.base64)
+        if (fromReply || (!attachment.thumbnailBase64 && !attachment.base64))
           gallery.show(`${messageIndex}:${imageIndex}`)
       })
-  }, [attachments, gallery, messageIndex])
+  }, [attachments, fromReply, gallery, messageIndex])
 
   if (!attachments?.length) {
     return null
   }
 
   const imageAttachments = attachments.filter((a) => a.type === 'image')
-  const docAttachments = attachments.filter((a) => a.type === 'document')
 
   const textOf = (attachment: Attachment) =>
     attachment.textContent ?? loadedTexts[attachment.id]
+
+  // A reply's CSV or TSV previews its first rows once its text reads as a
+  // table; until then, and otherwise, it shows as a chip.
+  const tables = new Map<string, Table>()
+  if (fromReply)
+    for (const attachment of attachments) {
+      const delimiter =
+        attachment.type === 'document' ? tableDelimiter(attachment) : null
+      const text = delimiter ? textOf(attachment) : undefined
+      const table =
+        delimiter && text && !isDownloadNote(text)
+          ? parseTable(text, delimiter)
+          : null
+      if (table) tables.set(attachment.id, table)
+    }
+  const docAttachments = attachments.filter(
+    (a) => a.type === 'document' && !tables.has(a.id),
+  )
 
   // Saves the file a document was uploaded as, under the document's name
   // and type.
@@ -262,7 +286,56 @@ export const DocumentList = memo(function DocumentList({
 
   return (
     <>
-      {imageAttachments.length > 0 && (
+      {fromReply && imageAttachments.length > 0 && (
+        <div className="mb-3 flex flex-col items-start gap-3 px-4">
+          {imageAttachments.map((attachment, i) => {
+            const shown =
+              gallery && messageIndex !== undefined
+                ? gallery.imageByKey(`${messageIndex}:${i}`)
+                : localImages[i]
+            const src = shown?.src
+            const failed = !src && (!shown || !!shown.failed)
+            return (
+              <figure key={attachment.id} className="max-w-full">
+                <button
+                  type="button"
+                  onClick={() => openImage(i)}
+                  aria-label={
+                    failed
+                      ? `Image ${attachment.fileName} could not be loaded`
+                      : `View image ${attachment.fileName}`
+                  }
+                  aria-busy={(!src && !failed) || undefined}
+                  className="block max-w-full overflow-hidden rounded-xl border border-border-subtle bg-surface-card transition-opacity hover:opacity-95"
+                >
+                  {src ? (
+                    <img
+                      src={src}
+                      alt={attachment.fileName}
+                      className="block max-h-[26rem] w-auto max-w-full object-contain"
+                    />
+                  ) : (
+                    <div className="flex h-48 w-72 max-w-full items-center justify-center text-content-muted">
+                      {failed ? (
+                        <TfImageSlash className="h-5 w-5" aria-hidden="true" />
+                      ) : (
+                        <PiSpinner
+                          className="h-5 w-5 animate-spin"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+                  )}
+                </button>
+                <figcaption className="mt-1.5 truncate text-xs text-content-muted">
+                  {attachment.fileName}
+                </figcaption>
+              </figure>
+            )
+          })}
+        </div>
+      )}
+      {!fromReply && imageAttachments.length > 0 && (
         <div className={cn('group/pile mb-2 flex px-4', justify)}>
           <div className="flex items-center">
             {visibleImages.map((attachment, i) => {
@@ -328,6 +401,32 @@ export const DocumentList = memo(function DocumentList({
       {imageAttachments.length > 0 && imagesUnsaved && (
         <div className={cn('mb-2 flex px-4', justify)}>
           <UnsavedImagesNotice />
+        </div>
+      )}
+      {tables.size > 0 && (
+        <div className="mb-3 flex flex-col gap-3 px-4">
+          {attachments.flatMap((attachment) => {
+            const table = tables.get(attachment.id)
+            if (!table) return []
+            const canDownload = !!attachment.hasOriginal && !!loadOriginal
+            return (
+              <TablePreview
+                key={attachment.id}
+                attachment={attachment}
+                table={table}
+                onDownload={
+                  canDownload
+                    ? () => void downloadFromChip(attachment)
+                    : undefined
+                }
+                downloading={
+                  chipDownload?.id === attachment.id
+                    ? chipDownload.status
+                    : null
+                }
+              />
+            )
+          })}
         </div>
       )}
       {docAttachments.length > 0 && (
