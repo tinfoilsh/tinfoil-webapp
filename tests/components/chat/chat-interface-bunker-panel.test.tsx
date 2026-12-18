@@ -1,0 +1,372 @@
+import { useBunkerPanelState } from '@/components/chat/bunker-panel'
+import { ChatInterface } from '@/components/chat/chat-interface'
+import { ProjectProvider } from '@/components/project/project-provider'
+import type { MessageAttachment as AttachmentDescriptor } from '@/services/harness/types'
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { client, KEY, signIn } from '../../harness-fixture'
+import {
+  resetChatStoresAroundEachTest,
+  storedThread,
+} from '../../services/harness/thread-fixture'
+import { refuseFetch } from './chat-interface-fixture'
+import { chatPage } from './chat-page-mocks'
+
+vi.mock('@clerk/react', async () => (await import('./chat-page-mocks')).clerk)
+vi.mock('next/router', async () => (await import('./chat-page-mocks')).router)
+vi.mock('next/head', async () => (await import('./chat-page-mocks')).head)
+vi.mock('next/dynamic', async () => (await import('./chat-page-mocks')).dynamic)
+vi.mock(
+  '@/components/ui/logo-loading',
+  async () => (await import('./chat-page-mocks')).logoLoading,
+)
+vi.mock(
+  '@/hooks/use-subscription-status',
+  async () => (await import('./chat-page-mocks')).subscription,
+)
+vi.mock(
+  '@/hooks/use-passkey-backup',
+  async () => (await import('./chat-page-mocks')).passkeyBackup,
+)
+vi.mock('@/components/chat/sidebar-account-menu', () => ({
+  SidebarAccountMenu: () => null,
+}))
+vi.mock('@/hooks/use-upgrade-to-pro', () => ({
+  useUpgradeToPro: () => ({ startUpgrade: vi.fn() }),
+}))
+vi.mock(
+  '@/utils/error-handling',
+  async () => (await import('./chat-page-mocks')).errorHandling,
+)
+
+resetChatStoresAroundEachTest()
+
+const CHAT_ID = 'bunker-chat'
+
+beforeEach(() => {
+  vi.stubGlobal('innerWidth', 1440)
+  chatPage.auth = { isLoaded: true, isSignedIn: true, userId: 'alice' }
+  chatPage.premium = false
+  chatPage.router.pathname = '/'
+  chatPage.router.query = {}
+  chatPage.router.asPath = '/'
+  chatPage.router.replace.mockReset().mockResolvedValue(true)
+  chatPage.router.push.mockReset().mockResolvedValue(true)
+  refuseFetch()
+})
+
+type Block = Record<string, unknown>
+
+const SCRIPT = 'wc -l sales.csv'
+const DIGEST =
+  'sha256:9f2c4e71b0a83d5e6c1f27a94b8d03e5f6a1c2d7e8b94f0a3c5d6e7f8a9b0c1d'
+
+const bash = (
+  id: string,
+  summary: string,
+  result: unknown,
+  metadata?: unknown,
+): Block => ({
+  id,
+  type: 'tool_call',
+  toolCallId: id,
+  name: 'remote_bash',
+  arguments: JSON.stringify({ script: `${SCRIPT} # ${id}`, summary }),
+  result,
+  ...(metadata ? { metadata } : {}),
+})
+const ran = (fields: Record<string, unknown> = {}) => ({
+  exitCode: 0,
+  stdout: '41 sales.csv',
+  stderr: '',
+  truncated: false,
+  ...fields,
+})
+const chart: AttachmentDescriptor = {
+  id: 'att_chart',
+  kind: 'image',
+  fileName: 'chart.png',
+  mimeType: 'image/png',
+  size: 2048,
+  hasOriginal: true,
+}
+const exported: Block = {
+  id: 'export',
+  type: 'tool_call',
+  toolCallId: 'export',
+  name: 'bunker_export',
+  arguments: JSON.stringify({ path: 'chart.png', summary: 'Saving the chart' }),
+  result: { attachmentId: 'att_chart', fileName: 'chart.png', size: 2048 },
+  metadata: { attachment: chart },
+}
+
+// Opens a stored chat whose reply works in the Bunker with these blocks.
+function openChat(timeline: Block[], attachments?: AttachmentDescriptor[]) {
+  signIn({ cloud: true })
+  client.download.mockResolvedValue(
+    new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }),
+  )
+  client.post.mockImplementation(async (path: string) => {
+    if (path === '/v1/projects/list') return { projects: [], nextCursor: null }
+    if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+    if (path === '/v1/threads/get')
+      return {
+        ...storedThread(CHAT_ID, {
+          title: 'Sales',
+          messages: [
+            {
+              id: 'u1',
+              role: 'user',
+              createdAt: '2026-10-22T12:00:00Z',
+              content: 'Count the rows',
+            },
+            {
+              id: 'a1',
+              role: 'assistant',
+              createdAt: '2026-10-22T12:00:30Z',
+              content: 'There are 41 rows.',
+              timeline: [
+                ...timeline,
+                { id: 'text', type: 'content', content: 'There are 41 rows.' },
+              ],
+              ...(attachments ? { attachments } : {}),
+            },
+          ] as never,
+        }),
+        titleState: 'generated',
+        messageCount: 2,
+        hasOlder: false,
+      }
+    throw new Error(`Unexpected ${path}`)
+  })
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:chart')
+  render(
+    <ProjectProvider>
+      <ChatInterface suppressIntroModals initialChatId={CHAT_ID} />
+    </ProjectProvider>,
+  )
+}
+
+const panel = () => screen.getByRole('region', { name: 'Tinfoil Bunker' })
+
+// Opens the panel from the reply's only step, or the row its steps group
+// behind.
+async function openPanel() {
+  await screen.findByText('There are 41 rows.')
+  const opener =
+    screen.queryByRole('button', { name: /^Worked in a Tinfoil Bunker/ }) ??
+    screen.getByRole('button', { name: /Counting rows|Charting revenue/ })
+  opener.focus()
+  fireEvent.click(opener)
+  return panel()
+}
+
+it('opens a reply’s Bunker panel from the row its steps group behind, with each step’s command, output and saved file', async () => {
+  openChat(
+    [
+      bash(
+        'count',
+        'Counting rows',
+        ran({ stderr: 'warning: CRLF line ends' }),
+      ),
+      exported,
+    ],
+    [chart],
+  )
+
+  await screen.findByText('There are 41 rows.')
+  // The panel holds nothing of the reply until a step opens it.
+  expect(screen.queryByText(/wc -l/)).toBeNull()
+  const shown = await openPanel()
+
+  expect(shown).not.toHaveAttribute('aria-hidden', 'true')
+  expect(
+    screen.getByRole('button', { name: 'Worked in a Tinfoil Bunker' }),
+  ).toHaveAttribute('aria-expanded', 'true')
+  // The row opens the panel in place of listing the steps below it.
+  expect(screen.queryByRole('button', { name: /Saving the chart$/ })).toBeNull()
+  const steps = within(shown).getAllByRole('heading', { level: 3 })
+  expect(steps.map((step) => step.textContent)).toEqual([
+    'Counting rows',
+    'Saving the chart',
+  ])
+  // It opens at the group's first step.
+  expect(steps[0]).toHaveFocus()
+  expect(within(shown).getByLabelText('Code block, bash')).toHaveTextContent(
+    `${SCRIPT} # count`,
+  )
+  const output = within(shown).getByRole('region', { name: 'Output' })
+  expect(output).toHaveTextContent('41 sales.csv')
+  expect(output).toHaveTextContent('stderrwarning: CRLF line ends')
+  expect(within(shown).getByText('Saved chart.png')).toBeInTheDocument()
+  expect(within(shown).getByText('2.0 KB')).toBeInTheDocument()
+  expect(
+    within(shown).getByRole('link', {
+      name: 'Read more about how Tinfoil Bunkers are secured',
+    }),
+  ).toHaveAttribute('href', 'https://docs.tinfoil.sh/bunkers/security')
+
+  // Its download saves the file the export saved, by the chat and its id.
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const saved: string[] = []
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    saved.push(this.download)
+  })
+  fireEvent.click(
+    within(shown).getByRole('button', { name: 'Download chart.png' }),
+  )
+  await waitFor(() => expect(saved).toEqual(['chart.png']))
+  expect(client.download).toHaveBeenLastCalledWith(
+    '/v1/attachments/get',
+    { key: KEY, id: 'att_chart', threadId: CHAT_ID, original: true },
+    expect.any(AbortSignal),
+  )
+
+  fireEvent.click(
+    within(shown).getByRole('button', { name: 'Close Tinfoil Bunker' }),
+  )
+  expect(screen.queryByRole('region', { name: 'Tinfoil Bunker' })).toBeNull()
+  expect(screen.queryByText(/wc -l/)).toBeNull()
+  // Focus goes back to the row that opened it.
+  expect(
+    screen.getByRole('button', { name: 'Worked in a Tinfoil Bunker' }),
+  ).toHaveFocus()
+})
+
+it('shows a command’s non-zero exit as its own answer, and notes output the Bunker shortened', async () => {
+  openChat([
+    bash('grep', 'Finding refunds', ran({ exitCode: 1, stdout: '' })),
+    bash('dump', 'Printing the log', ran({ truncated: true })),
+  ])
+
+  const shown = await openPanel()
+
+  const [grep, dump] = within(shown)
+    .getAllByRole('listitem')
+    .filter((item) => item.hasAttribute('data-bunker-step'))
+  expect(grep).toHaveTextContent('No output')
+  expect(grep).toHaveTextContent('exit 1')
+  expect(grep).not.toHaveTextContent('did not finish')
+  expect(grep).not.toHaveTextContent('Output was shortened')
+  expect(dump).toHaveTextContent('Output was shortened')
+  expect(dump).not.toHaveTextContent('exit')
+})
+
+it('says why a step failed', async () => {
+  openChat([
+    bash('lost', 'Charting revenue', {
+      error: 'The connection was lost.',
+      code: 'BUNKER_CALL_INTERRUPTED',
+    }),
+  ])
+
+  const shown = await openPanel()
+
+  expect(within(shown).getByLabelText('Code block, bash')).toHaveTextContent(
+    `${SCRIPT} # lost`,
+  )
+  expect(
+    within(shown).getByText('The connection was lost while this ran'),
+  ).toBeInTheDocument()
+  expect(within(shown).queryByRole('region', { name: 'Output' })).toBeNull()
+})
+
+it('expands a group that also thought, offers its Bunker panel beside the row, and opens the panel at a step', async () => {
+  openChat([
+    { id: 'think', type: 'thinking', content: 'Count them.', complete: true },
+    bash('count', 'Counting rows', ran()),
+    bash('sum', 'Adding the totals', ran()),
+  ])
+  await screen.findByText('There are 41 rows.')
+
+  const group = screen.getByRole('button', {
+    name: 'Thought and worked in a Tinfoil Bunker',
+  })
+  fireEvent.click(group)
+  expect(group).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.queryByRole('region', { name: 'Tinfoil Bunker' })).toBeNull()
+
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Finished working Adding the totals' }),
+  )
+  const steps = within(panel()).getAllByRole('heading', { level: 3 })
+  expect(steps[1]).toHaveTextContent('Adding the totals')
+  expect(steps[1]).toHaveFocus()
+
+  fireEvent.click(
+    within(panel()).getByRole('button', { name: 'Close Tinfoil Bunker' }),
+  )
+  const offer = screen.getByRole('button', {
+    name: 'View the work in the Tinfoil Bunker',
+  })
+  expect(offer).toHaveAttribute('aria-expanded', 'false')
+  offer.focus()
+  fireEvent.click(offer)
+  expect(offer).toHaveAttribute('aria-expanded', 'true')
+  const first = within(panel()).getAllByRole('heading', { level: 3 })[0]
+  expect(first).toHaveFocus()
+
+  fireEvent.keyDown(first, { key: 'Escape' })
+  expect(offer).toHaveAttribute('aria-expanded', 'false')
+  expect(offer).toHaveFocus()
+})
+
+it('closes a chat’s Bunker panel when another chat opens, so it is closed on coming back', () => {
+  const step = {
+    type: 'bunker_step',
+    id: 'count',
+    tool: 'remote_bash',
+    status: 'completed',
+  }
+  const messages = [{ id: 'a1', role: 'assistant', timeline: [step] }] as never
+  const { result, rerender } = renderHook(
+    ({ chatId }) => useBunkerPanelState(chatId, messages, () => {}),
+    { initialProps: { chatId: CHAT_ID } },
+  )
+  act(() => result.current.context.open('count'))
+  expect(result.current.isOpen).toBe(true)
+
+  rerender({ chatId: 'other-chat' })
+  expect(result.current.isOpen).toBe(false)
+  rerender({ chatId: CHAT_ID })
+  expect(result.current.isOpen).toBe(false)
+})
+
+it('notes when the Bunker was last verified when the steps say', async () => {
+  const verifiedAt = new Date(Date.now() - 5 * 60_000).toISOString()
+  openChat([
+    bash('count', 'Counting rows', ran(), {
+      bunker: { configDigest: DIGEST, verifiedAt },
+    }),
+  ])
+
+  const shown = await openPanel()
+
+  expect(within(shown).getByText('5m ago').closest('span')).toHaveTextContent(
+    'Verified 5m ago',
+  )
+  expect(shown).not.toHaveTextContent('sha256')
+})
+
+it('notes no verification when the steps name none', async () => {
+  openChat([bash('count', 'Counting rows', ran())])
+
+  const shown = await openPanel()
+
+  expect(
+    within(shown).getByRole('link', {
+      name: 'Read more about how Tinfoil Bunkers are secured',
+    }),
+  ).toBeInTheDocument()
+  expect(shown).not.toHaveTextContent(/Verified \d/)
+})

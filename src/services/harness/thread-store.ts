@@ -6,6 +6,7 @@ import type { DeviceRun } from './run-controller'
 import type { HarnessAPI, Profile } from './runtime'
 import type {
   AnswerChanges,
+  BunkerKeys,
   FollowInput,
   Thread,
   ThreadMessage,
@@ -87,6 +88,9 @@ export interface ThreadStore {
   ): Promise<Response>
   // The key a turn and its run carry; reading it may refuse.
   runKey(): { key?: string }
+  // The Bunker keys a turn carries, read for each send of it, as they change
+  // when the account starts fresh.
+  bunkerKeys(): Promise<{ bunkerKeys?: BunkerKeys }>
   // A turn of the chat: the fields every turn has, and the action's own.
   prepareTurn(
     threadId: string,
@@ -155,6 +159,13 @@ export function cloudThreads(
   // The chats deleted here, which a change answered after the deletion
   // does not list again.
   const deleted = new Set<string>()
+  // While the session offers Bunkers, a stored chat's turns carry the
+  // Bunker keys the harness accepted, which lets the reply work in the
+  // account's Bunker.
+  const bunkerKeys = async (): Promise<{ bunkerKeys?: BunkerKeys }> => {
+    const keys = await api.bunkerKeys()
+    return keys ? { bunkerKeys: keys } : {}
+  }
   // The harness changes a stored chat's message and answers with its
   // latest window.
   const changeMessage = async (
@@ -239,11 +250,13 @@ export function cloudThreads(
         { signal },
       ),
     runKey: () => ({ key: api.key() }),
+    bunkerKeys,
     async prepareTurn(threadId, { defaults, fields, key }, settings) {
       const { first, presetChosen, presetId, projectId } = settings
       const input: Turn = {
         ...defaults,
         ...key,
+        ...(await bunkerKeys()),
         threadId,
         projectId: first ? projectId : undefined,
         // The harness starts a stored chat with the default prompt when its
@@ -251,7 +264,10 @@ export function cloudThreads(
         presetId: first && presetChosen ? presetId : undefined,
         ...fields,
       }
-      return { input, resend: { ...input, key: undefined } }
+      // The turn is sent again as it was, but for the content key and the
+      // Bunker keys, which reconnecting reads again.
+      const { bunkerKeys: _sent, ...resend } = input
+      return { input, resend: { ...resend, key: undefined } }
     },
     liveRun: (thread) => thread.activeRun ?? undefined,
     async follow(threadId, runId) {

@@ -371,6 +371,8 @@ export function deviceThreads({
       )
     },
     runKey: () => ({}),
+    // A device chat never works in the Bunker.
+    bunkerKeys: async () => ({}),
     // A turn carries the thread and the profile instead of the content key,
     // which it never uses. The harness makes a new chat from its first turn,
     // as it does a stored one.

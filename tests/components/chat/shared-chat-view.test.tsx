@@ -376,3 +376,126 @@ it('shows what was written in answer to a shared question, and takes no answer',
   expect(screen.getByRole('checkbox', { name: 'Maps' })).toBeDisabled()
   expect(screen.getByText('2 of 3 answered')).toBeInTheDocument()
 })
+
+it('shows the file a shared reply holds after the reply, and downloads it with the key the share names for it', async () => {
+  const saved: Blob[] = []
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+    saved.push(blob as Blob)
+    return 'blob:saved'
+  })
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  vi.mocked(harnessAPI().client.download).mockResolvedValue(
+    new Blob(['a,b\n'], { type: 'application/octet-stream' }),
+  )
+  render(
+    <SharedChatView
+      isDarkMode={false}
+      model={model}
+      chatData={{
+        title: 'Shared chat',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        messages: [
+          {
+            id: 'message-1',
+            role: 'user',
+            content: 'Chart the sales',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            id: 'message-2',
+            role: 'assistant',
+            content: 'Here is the table',
+            createdAt: '2026-01-01T00:00:01.000Z',
+            timeline: [
+              { id: 'b1', type: 'content', content: 'Here is the table' },
+            ],
+            attachments: [
+              {
+                id: 'att_table',
+                kind: 'document',
+                fileName: 'table.csv',
+                mimeType: 'text/csv',
+                size: 4,
+                textContent: 'a,b',
+                attKey: 'share-attachment-key',
+                hasOriginal: true,
+                original: { id: 'att_table_file', attKey: 'share-file-key' },
+              },
+            ],
+          },
+        ],
+      }}
+    />,
+  )
+
+  const document = screen.getByRole('button', { name: /table\.csv/ })
+  expect(
+    screen.getByText('Here is the table').compareDocumentPosition(document) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy()
+  fireEvent.click(document)
+  fireEvent.click(screen.getByRole('button', { name: 'Download' }))
+
+  await waitFor(() => expect(saved).toHaveLength(1))
+  expect(harnessAPI().client.download).toHaveBeenCalledExactlyOnceWith(
+    '/v1/attachments/get-public',
+    { id: 'att_table_file', attKey: 'share-file-key', original: true },
+    expect.any(AbortSignal),
+  )
+})
+
+it('shows a shared reply’s Bunker step as a line that opens nothing, without its command or output', () => {
+  render(
+    <SharedChatView
+      isDarkMode={false}
+      model={model}
+      chatData={{
+        title: 'Shared chat',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        messages: [
+          {
+            id: 'message-1',
+            role: 'user',
+            content: 'Count the rows',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            id: 'message-2',
+            role: 'assistant',
+            content: 'There are 41 rows.',
+            createdAt: '2026-01-01T00:00:01.000Z',
+            timeline: [
+              {
+                id: 'call-1',
+                type: 'tool_call',
+                toolCallId: 'call-1',
+                name: 'remote_bash',
+                arguments: JSON.stringify({
+                  script: 'wc -l sales.csv',
+                  summary: 'Counting rows',
+                }),
+                result: {
+                  exitCode: 0,
+                  stdout: '41 sales.csv',
+                  stderr: '',
+                  truncated: false,
+                },
+              },
+              { id: 'b1', type: 'content', content: 'There are 41 rows.' },
+            ],
+          },
+        ],
+      }}
+    />,
+  )
+
+  const step = screen.getByRole('button', {
+    name: 'Worked in a Tinfoil Bunker Counting rows',
+  })
+  expect(step).toBeDisabled()
+  expect(step).not.toHaveAttribute('aria-controls')
+  expect(document.body).not.toHaveTextContent('wc -l')
+  expect(document.body).not.toHaveTextContent('41 sales.csv')
+  expect(screen.queryByRole('region', { name: 'Tinfoil Bunker' })).toBeNull()
+})

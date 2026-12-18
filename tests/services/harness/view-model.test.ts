@@ -232,6 +232,280 @@ describe('a message holding values a later harness may send', () => {
   })
 })
 
+describe('a stored reply that worked in the Bunker', () => {
+  it("keeps each call's summary, outcome, command, file and output", () => {
+    const view = messageView(
+      reply([
+        {
+          id: 'run',
+          type: 'tool_call',
+          toolCallId: 'run',
+          name: 'remote_bash',
+          arguments: JSON.stringify({
+            script: 'cat notes.txt',
+            summary: '  Reading the notes  ',
+          }),
+          result: {
+            exitCode: 2,
+            stdout: 'the notes',
+            stderr: 'cat: other.txt: No such file',
+            truncated: true,
+          },
+          metadata: {
+            bunker: {
+              configDigest: 'sha256:abc',
+              verifiedAt: '2026-10-28T09:00:00Z',
+            },
+          },
+          startedAt: 1,
+          endedAt: 2,
+        },
+        {
+          id: 'in',
+          type: 'tool_call',
+          toolCallId: 'in',
+          name: 'bunker_import',
+          arguments: JSON.stringify({
+            attachmentId: 'att_1',
+            summary: 'Copying the notes in',
+          }),
+          result: JSON.stringify({ path: 'notes.txt' }),
+          startedAt: 3,
+          endedAt: 4,
+        },
+        {
+          id: 'saved',
+          type: 'tool_call',
+          toolCallId: 'saved',
+          name: 'bunker_export',
+          arguments: JSON.stringify({ path: 'out.csv', summary: 'Saving it' }),
+          result: JSON.stringify({
+            attachmentId: 'att_out',
+            fileName: 'out.csv',
+            size: 4,
+          }),
+          // A verification that names no time it can read is left out.
+          metadata: {
+            bunker: { configDigest: 'sha256:abc', verifiedAt: 'soon' },
+          },
+          startedAt: 5,
+          endedAt: 6,
+        },
+        {
+          id: 'out',
+          type: 'tool_call',
+          toolCallId: 'out',
+          name: 'bunker_export',
+          arguments: '{"path": "out.csv"',
+          startedAt: 7,
+        },
+      ]),
+    )
+
+    // A command's own non-zero exit is an answer, not a failure, and a call
+    // with no result once its reply ended was cut off. A bunker_import call,
+    // a tool the harness no longer offers, has no view.
+    expect(view.timeline).toEqual([
+      {
+        id: 'run',
+        type: 'bunker_step',
+        tool: 'remote_bash',
+        summary: 'Reading the notes',
+        status: 'completed',
+        script: 'cat notes.txt',
+        output: {
+          exitCode: 2,
+          stdout: 'the notes',
+          stderr: 'cat: other.txt: No such file',
+          truncated: true,
+        },
+        verifiedAt: Date.parse('2026-10-28T09:00:00Z'),
+        startedAt: 1,
+        endedAt: 2,
+      },
+      {
+        id: 'saved',
+        type: 'bunker_step',
+        tool: 'bunker_export',
+        summary: 'Saving it',
+        status: 'completed',
+        path: 'out.csv',
+        saved: { attachmentId: 'att_out', fileName: 'out.csv', size: 4 },
+        startedAt: 5,
+        endedAt: 6,
+      },
+      {
+        id: 'out',
+        type: 'bunker_step',
+        tool: 'bunker_export',
+        status: 'stopped',
+        startedAt: 7,
+        endedAt: undefined,
+      },
+    ])
+  })
+
+  const call = (
+    id: string,
+    result: unknown,
+  ): NonNullable<ShownMessage['timeline']>[number] => ({
+    id,
+    type: 'tool_call',
+    toolCallId: id,
+    name: 'remote_bash',
+    arguments: JSON.stringify({ script: 'make', summary: id }),
+    result,
+  })
+  const statuses = (message: ShownMessage) =>
+    messageView(message).timeline?.map((block) =>
+      block.type === 'bunker_step' ? [block.summary, block.status] : block.type,
+    )
+  const ran = (exitCode: number) =>
+    JSON.stringify({ exitCode, stdout: '', stderr: '', truncated: false })
+  // What the harness answers a call the reply's stop cut off.
+  const stopped = {
+    error: 'The call was stopped because the reply was stopped.',
+  }
+  const unreachable = { error: 'Unreachable.', code: 'BUNKER_UNAVAILABLE' }
+
+  it('failed only when the call did not run or the Bunker cut the command off', () => {
+    expect(
+      statuses(
+        reply([
+          call('no match', ran(1)),
+          call('timed out', ran(124)),
+          call('printed too much', ran(137)),
+          call('missing file', JSON.stringify({ error: 'No such file.' })),
+          call('unreachable', unreachable),
+        ]),
+      ),
+    ).toEqual([
+      ['no match', 'completed'],
+      ['timed out', 'failed'],
+      ['printed too much', 'failed'],
+      ['missing file', 'failed'],
+      ['unreachable', 'failed'],
+    ])
+  })
+
+  it('stopped, not failed, for the calls that end a stopped reply with a failure naming no cause', () => {
+    const blocks = [
+      call('earlier', stopped),
+      { id: 'text', type: 'content', content: 'Trying again.' },
+      call('unreachable', unreachable),
+      call('cut', JSON.stringify(stopped)),
+      call('after', stopped),
+    ] satisfies ShownMessage['timeline']
+
+    expect(statuses({ ...reply(blocks), isInterrupted: true })).toEqual([
+      ['earlier', 'failed'],
+      'content',
+      ['unreachable', 'failed'],
+      ['cut', 'stopped'],
+      ['after', 'stopped'],
+    ])
+    // A reply that was not stopped failed its calls.
+    expect(statuses(reply(blocks))).toEqual([
+      ['earlier', 'failed'],
+      'content',
+      ['unreachable', 'failed'],
+      ['cut', 'failed'],
+      ['after', 'failed'],
+    ])
+  })
+
+  it('names why a call failed by its code, and is stopped when its code says the stop cut it off', () => {
+    const view = messageView(
+      reply([
+        call('starting', { error: 'Starting.', code: 'BUNKER_STARTING' }),
+        call('lost', { error: 'Lost.', code: 'BUNKER_CALL_INTERRUPTED' }),
+        call('stopped', { error: 'Stopped.', code: 'BUNKER_CALL_STOPPED' }),
+        call('unexplained', { error: 'No such file.' }),
+      ]),
+    )
+
+    expect(
+      view.timeline?.map((block) =>
+        block.type === 'bunker_step'
+          ? [block.summary, block.status, block.failureCode]
+          : block.type,
+      ),
+    ).toEqual([
+      ['starting', 'failed', 'BUNKER_STARTING'],
+      ['lost', 'failed', 'BUNKER_CALL_INTERRUPTED'],
+      ['stopped', 'stopped', undefined],
+      ['unexplained', 'failed', undefined],
+    ])
+  })
+
+  it('starts the Bunker in its first call until any call has a result', () => {
+    const starting = (blocks: ShownMessage['timeline']) =>
+      messageView(reply(blocks ?? []), true).timeline?.map(
+        (block) => block.type === 'bunker_step' && !!block.starting,
+      )
+
+    expect(
+      starting([call('first', undefined), call('second', undefined)]),
+    ).toEqual([true, false])
+    expect(
+      starting([call('first', undefined), call('second', ran(0))]),
+    ).toEqual([false, false])
+  })
+})
+
+describe('a reply whose Bunker export ended', () => {
+  const exported = {
+    id: 'att_out',
+    kind: 'document',
+    fileName: 'out.csv',
+    mimeType: 'text/csv',
+    size: 4,
+    hasOriginal: true,
+  }
+  const exportCall = (id: string, attachment?: object) => ({
+    id,
+    type: 'tool_call' as const,
+    toolCallId: id,
+    name: 'bunker_export',
+    arguments: JSON.stringify({ path: 'out.csv', summary: 'Saving it' }),
+    result: JSON.stringify({ attachmentId: 'att_out' }),
+    ...(attachment ? { metadata: { attachment } } : {}),
+  })
+
+  it('shows the file the result names before the reply lists it', () => {
+    const view = messageView(
+      reply([exportCall('out', exported), exportCall('again', exported)]),
+      true,
+    )
+
+    expect(view.attachments).toEqual([
+      {
+        id: 'att_out',
+        type: 'document',
+        fileName: 'out.csv',
+        mimeType: 'text/csv',
+        fileSize: 4,
+        textContent: undefined,
+        thumbnailBase64: undefined,
+        hasOriginal: true,
+      },
+    ])
+  })
+
+  it('shows the file once the reply lists it too', () => {
+    const view = messageView({
+      ...reply([exportCall('out', exported)]),
+      attachments: [exported],
+    } as ShownMessage)
+
+    expect(view.attachments?.map(({ id }) => id)).toEqual(['att_out'])
+  })
+
+  it('shows nothing more when the result names no file', () => {
+    expect(messageView(reply([exportCall('out')])).attachments).toBeUndefined()
+  })
+})
+
 describe('the compaction markers of a chat', () => {
   const question = (id: string): Message => ({
     id,

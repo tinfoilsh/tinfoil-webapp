@@ -117,6 +117,11 @@ export type Session = Schemas['Session']
 export type RemoteImage = Schemas['RemoteImage']
 export type FileGroup = Schemas['FileGroup']
 export type KeyOrigin = Schemas['KeyOrigin']
+export type BunkerKeys = Schemas['BunkerKeys']
+export type BunkerStatus = Schemas['BunkerStatus']
+export type BunkerCallVerification = NonNullable<
+  Schemas['BunkerCallMetadata']['bunker']
+>
 
 export type Turn = Schemas['Turn']
 export type BrowserAction = Schemas['BrowserAction']
