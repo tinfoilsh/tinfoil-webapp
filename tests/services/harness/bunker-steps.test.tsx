@@ -343,7 +343,7 @@ describe('a remote_bash call', () => {
     const group = step('Thought and worked in a Tinfoil Bunker')
     fireEvent.click(group)
     expect(group).toHaveAttribute('aria-expanded', 'true')
-    expect(step(`Worked in a Tinfoil Bunker ${SUMMARY}`)).toBeInTheDocument()
+    expect(step(`Finished working ${SUMMARY}`)).toBeInTheDocument()
     expectHidden([SCRIPT, STDOUT])
   })
 })
