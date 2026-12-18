@@ -408,6 +408,59 @@ describe('a stored reply that worked in the Bunker', () => {
   })
 })
 
+describe('a reply whose Bunker export ended', () => {
+  const exported = {
+    id: 'att_out',
+    kind: 'document',
+    fileName: 'out.csv',
+    mimeType: 'text/csv',
+    size: 4,
+    hasOriginal: true,
+  }
+  const exportCall = (id: string, attachment?: object) => ({
+    id,
+    type: 'tool_call' as const,
+    toolCallId: id,
+    name: 'bunker_export',
+    arguments: JSON.stringify({ path: 'out.csv', summary: 'Saving it' }),
+    result: JSON.stringify({ attachmentId: 'att_out' }),
+    ...(attachment ? { metadata: { attachment } } : {}),
+  })
+
+  it('shows the file the result names before the reply lists it', () => {
+    const view = messageView(
+      reply([exportCall('out', exported), exportCall('again', exported)]),
+      true,
+    )
+
+    expect(view.attachments).toEqual([
+      {
+        id: 'att_out',
+        type: 'document',
+        fileName: 'out.csv',
+        mimeType: 'text/csv',
+        fileSize: 4,
+        textContent: undefined,
+        thumbnailBase64: undefined,
+        hasOriginal: true,
+      },
+    ])
+  })
+
+  it('shows the file once the reply lists it too', () => {
+    const view = messageView({
+      ...reply([exportCall('out', exported)]),
+      attachments: [exported],
+    } as ShownMessage)
+
+    expect(view.attachments?.map(({ id }) => id)).toEqual(['att_out'])
+  })
+
+  it('shows nothing more when the result names no file', () => {
+    expect(messageView(reply([exportCall('out')])).attachments).toBeUndefined()
+  })
+})
+
 describe('the compaction markers of a chat', () => {
   const question = (id: string): Message => ({
     id,

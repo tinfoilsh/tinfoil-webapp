@@ -383,6 +383,37 @@ export function attachmentView(a: ViewedAttachment): Attachment {
     ...(a.originalMimeType ? { originalMimeType: a.originalMimeType } : {}),
   }
 }
+// The files a reply's Bunker exports saved, as each call's result names
+// them, so one shows as soon as its call ends rather than once the reply is
+// stored, which lists it among the reply's attachments.
+function exportedAttachments(blocks: readonly WireBlock[]): ViewedAttachment[] {
+  return blocks.flatMap((block) => {
+    if (block.type !== 'tool_call' || block.name !== BUNKER_TOOLS.export)
+      return []
+    const attachment = isRecord(block.metadata)
+      ? block.metadata.attachment
+      : undefined
+    return isRecord(attachment) &&
+      typeof attachment.id === 'string' &&
+      typeof attachment.fileName === 'string'
+      ? [attachment as unknown as ViewedAttachment]
+      : []
+  })
+}
+// A reply's attachments, with those its exports saved that it does not list
+// yet.
+function replyAttachments(
+  listed: readonly ViewedAttachment[] = [],
+  blocks: readonly WireBlock[],
+): ViewedAttachment[] | undefined {
+  const ids = new Set(listed.map(({ id }) => id))
+  const exported = exportedAttachments(blocks).filter(({ id }) => {
+    if (ids.has(id)) return false
+    ids.add(id)
+    return true
+  })
+  return exported.length ? [...listed, ...exported] : undefined
+}
 // A queued turn's attachments that can be shown. One the chat already holds
 // is named by its id alone.
 export function queuedAttachmentViews(
@@ -541,7 +572,10 @@ export function messageView(
     quote: message.quote,
     ...(message.answers?.length ? { answers: message.answers } : {}),
     modelDisplayName: message.modelDisplayName,
-    attachments: message.attachments?.map(attachmentView),
+    attachments: (message.role === 'assistant'
+      ? (replyAttachments(message.attachments, blocks) ?? message.attachments)
+      : message.attachments
+    )?.map(attachmentView),
     annotations: message.annotations?.flatMap(
       ({ type, url_citation }): UIAnnotation[] =>
         url_citation ? [{ type, url_citation }] : [],
