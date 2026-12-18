@@ -1,6 +1,9 @@
+import {
+  BUNKER_PANEL_ID,
+  useBunkerPanel,
+} from '@/components/chat/bunker-panel-context'
 import type { TimelineBunkerStepBlock } from '@/components/chat/types'
-import { PENDING_BUNKER_FAILURE_CODES } from '@/services/harness/bunker-protocol-pending'
-import { ERROR_CODES } from '@/services/harness/protocol'
+import { BUNKER_FAILURE_CODES, ERROR_CODES } from '@/services/harness/protocol'
 import { memo } from 'react'
 import { StepHeader } from './WorkStep'
 
@@ -10,11 +13,11 @@ const FAILURES: Readonly<Record<string, string>> = {
   [ERROR_CODES.bunkerUnavailable]: 'The Tinfoil Bunker could not be reached',
   [ERROR_CODES.bunkerKeyMismatch]:
     'The Tinfoil Bunker could not be opened from this device',
-  [PENDING_BUNKER_FAILURE_CODES.callInterrupted]:
+  [BUNKER_FAILURE_CODES.callInterrupted]:
     'The connection was lost while this ran',
 }
 
-const WORKING = 'Working safely within a Tinfoil Bunker'
+const WORKING = 'Working within a Tinfoil Bunker'
 
 // What a Bunker step is doing, or how it ended.
 export function bunkerStepTitle(step: TimelineBunkerStepBlock): string {
@@ -33,20 +36,13 @@ export function bunkerStepTitle(step: TimelineBunkerStepBlock): string {
   }
 }
 
-// A Bunker step's header: what it is doing or how it ended, and below, the
-// model's summary of the call once its arguments name one.
+// What a Bunker step's header says it is doing, or how it ended.
 export function BunkerStepLabel({ step }: { step: TimelineBunkerStepBlock }) {
   return (
-    <span className="block">
+    <span>
       <span className="font-medium">{bunkerStepTitle(step)}</span>
       {step.status === 'stopped' && (
         <span className="font-normal"> — stopped</span>
-      )}
-      {step.summary && (
-        <>
-          {' '}
-          <span className="block text-sm font-normal">{step.summary}</span>
-        </>
       )}
     </span>
   )
@@ -56,17 +52,23 @@ interface BunkerStepProcessProps {
   step: TimelineBunkerStepBlock
 }
 
-// A Bunker tool's call as one step of the reply's work.
+// A Bunker tool's call as one step of the reply's work, with the model's
+// summary of the call below once its arguments name one, which opens the
+// reply's Bunker panel at the step where the chat has one.
 export const BunkerStepProcess = memo(function BunkerStepProcess({
   step,
 }: BunkerStepProcessProps) {
+  const panel = useBunkerPanel()
   return (
     <StepHeader
       label={<BunkerStepLabel step={step} />}
+      detail={step.summary}
       isRunning={step.status === 'running'}
       startedAt={step.startedAt}
-      isExpanded={false}
-      onToggle={() => {}}
+      isExpanded={!!panel?.shownStepIds.has(step.id)}
+      onToggle={() => panel?.open(step.id)}
+      detailsId={panel ? BUNKER_PANEL_ID : undefined}
+      detailsBeside
       labelClassName={
         step.status === 'failed' ? 'text-destructive/80' : undefined
       }

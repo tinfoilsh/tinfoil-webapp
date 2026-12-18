@@ -78,12 +78,29 @@ export type TimelineURLFetchBlock = TimelineTiming & {
   fetches: URLFetchState[]
 }
 
-// A Bunker tool's call, as the reply's work shows it: what the model said
-// the call does, and how it went. Nothing else of the call is kept here, so
-// no view can show the command, the files it names or what it printed.
+// What a command printed, as the Bunker returned it.
+export type BunkerCommandOutput = {
+  exitCode: number
+  stdout: string
+  stderr: string
+  // Part of stdout or stderr was cut.
+  truncated: boolean
+}
+
+// The file an export saved as an attachment of the reply.
+export type BunkerSavedFile = {
+  attachmentId: string
+  fileName: string
+  size?: number
+}
+
+// A Bunker tool's call: what the model said the call does, and how it went,
+// which its step shows; and the command, the file it names and what it
+// printed or saved, which only the Bunker panel shows.
 export type TimelineBunkerStepBlock = TimelineTiming & {
   type: 'bunker_step'
   id: string
+  tool: 'remote_bash' | 'bunker_export'
   // The model's summary of the call; absent until its arguments name one.
   summary?: string
   // A step the reply's stop cut off is stopped, not failed.
@@ -93,6 +110,15 @@ export type TimelineBunkerStepBlock = TimelineTiming & {
   starting?: boolean
   // Why a failed step failed, as its failure's code names it.
   failureCode?: string
+  // remote_bash's script and, once it ran, its output.
+  script?: string
+  output?: BunkerCommandOutput
+  // bunker_export's path in the chat's directory and, once it ran, the file.
+  path?: string
+  saved?: BunkerSavedFile
+  // When the harness last verified the Bunker the call ran in, in epoch
+  // milliseconds.
+  verifiedAt?: number
 }
 
 export type TimelineContentBlock = {

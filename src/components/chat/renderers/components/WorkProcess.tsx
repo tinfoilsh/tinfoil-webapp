@@ -1,10 +1,14 @@
+import {
+  BUNKER_PANEL_ID,
+  useBunkerPanel,
+} from '@/components/chat/bunker-panel-context'
 import type {
   TimelineBunkerStepBlock,
   TimelineThinkingBlock,
   TimelineURLFetchBlock,
   TimelineWebSearchBlock,
 } from '@/components/chat/types'
-import { TfWebSearch } from '@tinfoilsh/tinfoil-icons'
+import { TfBunker, TfWebSearch } from '@tinfoilsh/tinfoil-icons'
 import { memo, useId, useMemo, useState, type ReactNode } from 'react'
 import { BunkerStepLabel, BunkerStepProcess } from './BunkerStepProcess'
 import {
@@ -151,34 +155,67 @@ export const WorkProcess = memo(function WorkProcess({
     [blocks, isActive],
   )
   const hidePassedFooter = injectionStatus === 'passed' || isActive
+  // Work done only in the Bunker opens the reply's Bunker panel, which shows
+  // all of it; work that also thought or searched expands as before, and
+  // offers the panel beside its row.
+  const panel = useBunkerPanel()
+  const bunkerStep = blocks.find((block) => block.type === 'bunker_step')
+  const bunkerOnly =
+    !!panel && !!bunkerStep && blocks.every((b) => b.type === 'bunker_step')
+  const panelShown = !!bunkerStep && !!panel?.shownStepIds.has(bunkerStep.id)
+  const openPanel = () => bunkerStep && panel?.open(bunkerStep.id)
+
+  const header = (
+    <StepHeader
+      label={
+        activity?.kind === 'thinking' ? (
+          <ThinkingLabel summary={summary} isDarkMode={isDarkMode} />
+        ) : activity?.kind === 'action' ? (
+          activity.label
+        ) : activity?.kind === 'idle' ? (
+          <span className="font-medium">
+            {research ? 'Researching' : 'Working'}
+          </span>
+        ) : (
+          <span className="font-medium">{description}</span>
+        )
+      }
+      isRunning={isActive}
+      runningIcon={
+        research ? (
+          <TfWebSearch className="h-4 w-4 animate-pulse text-content-muted motion-reduce:animate-none" />
+        ) : undefined
+      }
+      startedAt={startedAt}
+      isExpanded={bunkerOnly ? panelShown : isExpanded}
+      onToggle={bunkerOnly ? openPanel : () => setIsExpanded((v) => !v)}
+      detailsId={bunkerOnly ? BUNKER_PANEL_ID : detailsId}
+      detailsBeside={bunkerOnly}
+    />
+  )
+
+  if (bunkerOnly) return <div>{header}</div>
 
   return (
     <div>
-      <StepHeader
-        label={
-          activity?.kind === 'thinking' ? (
-            <ThinkingLabel summary={summary} isDarkMode={isDarkMode} />
-          ) : activity?.kind === 'action' ? (
-            activity.label
-          ) : activity?.kind === 'idle' ? (
-            <span className="font-medium">
-              {research ? 'Researching' : 'Working'}
-            </span>
-          ) : (
-            <span className="font-medium">{description}</span>
-          )
-        }
-        isRunning={isActive}
-        runningIcon={
-          research ? (
-            <TfWebSearch className="h-4 w-4 animate-pulse text-content-muted motion-reduce:animate-none" />
-          ) : undefined
-        }
-        startedAt={startedAt}
-        isExpanded={isExpanded}
-        onToggle={() => setIsExpanded((v) => !v)}
-        detailsId={detailsId}
-      />
+      {panel && bunkerStep ? (
+        <div className="flex min-w-0 items-start gap-1">
+          {header}
+          <button
+            type="button"
+            onClick={openPanel}
+            aria-controls={BUNKER_PANEL_ID}
+            aria-expanded={panelShown}
+            aria-label="View the work in the Tinfoil Bunker"
+            className="hover:bg-surface-secondary/50 mt-1 flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-sm text-content-primary/50 transition-colors hover:text-content-primary/70"
+          >
+            <TfBunker className="h-3.5 w-3.5" aria-hidden="true" />
+            View work
+          </button>
+        </div>
+      ) : (
+        header
+      )}
 
       <StepDetails
         id={detailsId}

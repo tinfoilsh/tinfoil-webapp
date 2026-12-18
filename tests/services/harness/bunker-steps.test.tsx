@@ -170,7 +170,7 @@ const STDERR = 'cut: sales.csv: permission denied'
 const ATTACHMENT_ID = 'att_0123456789abcdef'
 const PATH = 'reports/q3-summary.xlsx'
 
-const WORKING = 'Working safely within a Tinfoil Bunker'
+const WORKING = 'Working within a Tinfoil Bunker'
 
 const step = (name: string | RegExp) => screen.getByRole('button', { name })
 
@@ -192,7 +192,7 @@ describe('a remote_bash call', () => {
     // The reply's first step starts the Bunker, and a running step counts
     // how long it has run after its label.
     expect(
-      step(/^Starting a Tinfoil Bunker… Counting rows in sales\.csv \d+s$/),
+      step(/^Starting a Tinfoil Bunker… \d+s Counting rows in sales\.csv$/),
     ).toBeInTheDocument()
     expect(pageText()).not.toContain('did not finish')
     expectHidden([SCRIPT, 'wc -l'])
@@ -207,7 +207,7 @@ describe('a remote_bash call', () => {
     expectHidden([SCRIPT, 'wc -l'])
   })
 
-  it('is finished once the command exits with 0, and never shows its output', async () => {
+  it('is finished once the command exits with 0, and shows none of its output in the reply', async () => {
     await streamReply(
       toolCall(BUNKER_TOOLS.remoteBash, args, {
         exitCode: 0,
@@ -370,7 +370,7 @@ describe.each([
 
     expect(await screen.findByText('There are 41 rows.')).toBeInTheDocument()
     expect(
-      step(new RegExp(`^Starting a Tinfoil Bunker… ${summary} \\d+s$`)),
+      step(new RegExp(`^Starting a Tinfoil Bunker… \\d+s ${summary}$`)),
     ).toBeInTheDocument()
     expectHidden(hidden)
 

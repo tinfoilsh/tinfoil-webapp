@@ -12,14 +12,15 @@ import type {
   WebSearchSource,
 } from '@/components/chat/types'
 import { DEFAULT_CHAT_TITLE, PLACEHOLDER_CHAT_TITLE } from '@/constants/chat'
-import { PENDING_BUNKER_FAILURE_CODES } from './bunker-protocol-pending'
 import {
+  BUNKER_FAILURE_CODES,
   BUNKER_TOOLS,
   CHAT_END,
   COMPACTION_ROLE,
   WIDGET_PREFIX,
 } from './protocol'
 import type {
+  BunkerCallVerification,
   QueueItem,
   ThreadSort,
   ThreadSummary,
@@ -143,14 +144,66 @@ function unreadUrls(result: unknown): Set<string> {
 }
 
 // The summary a Bunker tool's arguments give for the user, once they parse.
-// Every Bunker tool names one beside what it acts on; only the summary is
-// read, so nothing else of the call reaches the view.
-function bunkerSummary(block: WireBlock): string | undefined {
-  const args = parsed(block.arguments)
+function bunkerSummary(args: unknown): string | undefined {
   const summary = isRecord(args) ? args.summary : undefined
   return typeof summary === 'string' && summary.trim()
     ? summary.trim()
     : undefined
+}
+
+const text = (value: unknown) => (typeof value === 'string' ? value : '')
+
+// What a call names and returned, for the Bunker panel: remote_bash's
+// script and output, or bunker_export's path and the file it saved. A value
+// of an unexpected shape is left out.
+function bunkerDetails(
+  block: WireBlock,
+  args: unknown,
+): Partial<TimelineBunkerStepBlock> {
+  const value =
+    typeof block.result === 'string' ? parsed(block.result) : block.result
+  const result = isRecord(value) ? value : {}
+  const named = isRecord(args) ? args : {}
+  if (block.name === BUNKER_TOOLS.export)
+    return {
+      ...(typeof named.path === 'string' ? { path: named.path } : {}),
+      ...(typeof result.attachmentId === 'string' &&
+      typeof result.fileName === 'string'
+        ? {
+            saved: {
+              attachmentId: result.attachmentId,
+              fileName: result.fileName,
+              ...(typeof result.size === 'number' ? { size: result.size } : {}),
+            },
+          }
+        : {}),
+    }
+  return {
+    ...(typeof named.script === 'string' ? { script: named.script } : {}),
+    ...(typeof result.exitCode === 'number'
+      ? {
+          output: {
+            exitCode: result.exitCode,
+            stdout: text(result.stdout),
+            stderr: text(result.stderr),
+            truncated: result.truncated === true,
+          },
+        }
+      : {}),
+  }
+}
+
+// When the harness verified the Bunker a call ran in, as its result's
+// metadata says, in epoch milliseconds.
+function bunkerVerifiedAt(block: WireBlock): number | undefined {
+  const bunker:
+    Partial<Record<keyof BunkerCallVerification, unknown>> | undefined =
+    isRecord(block.metadata) && isRecord(block.metadata.bunker)
+      ? block.metadata.bunker
+      : undefined
+  const verifiedAt =
+    typeof bunker?.verifiedAt === 'string' ? Date.parse(bunker.verifiedAt) : NaN
+  return Number.isFinite(verifiedAt) ? verifiedAt : undefined
 }
 
 // A Bunker tool's result that is a `BunkerToolFailure`: the call did not
@@ -184,7 +237,7 @@ function bunkerStepStatus(
     return streaming ? 'running' : 'stopped'
   const failure = bunkerFailure(result)
   if (failure)
-    return failure.code === PENDING_BUNKER_FAILURE_CODES.callStopped ||
+    return failure.code === BUNKER_FAILURE_CODES.callStopped ||
       (cutByStop && failure.code === undefined)
       ? 'stopped'
       : 'failed'
@@ -200,13 +253,18 @@ function bunkerStep(
   cutByStop: boolean,
   starting: boolean,
 ): TimelineBunkerStepBlock {
-  const summary = bunkerSummary(block)
+  const args = parsed(block.arguments)
+  const summary = bunkerSummary(args)
   const status = bunkerStepStatus(block.result, streaming, cutByStop)
   const code = bunkerFailure(block.result)?.code
+  const verifiedAt = bunkerVerifiedAt(block)
   return {
     type: 'bunker_step',
     id: block.id,
+    tool: block.name === BUNKER_TOOLS.export ? 'bunker_export' : 'remote_bash',
     ...(summary ? { summary } : {}),
+    ...bunkerDetails(block, args),
+    ...(verifiedAt !== undefined ? { verifiedAt } : {}),
     status,
     ...(status === 'running' && starting ? { starting } : {}),
     ...(status === 'failed' && typeof code === 'string'

@@ -236,6 +236,17 @@ module.exports = {
           '25%': { transform: 'translateX(3px)' },
           '75%': { transform: 'translateX(-3px)' },
         },
+        // The Bunker panel's boundary around this chat's machine: drawn
+        // once, then a faint copy of it breathes outward.
+        'bunker-seal': {
+          '0%': { strokeDashoffset: '1' },
+          '100%': { strokeDashoffset: '0' },
+        },
+        'bunker-breathe': {
+          '0%': { opacity: '0', transform: 'scale(1)' },
+          '25%': { opacity: '0.45' },
+          '100%': { opacity: '0', transform: 'scale(1.16)' },
+        },
       },
       animation: {
         scroll: 'scroll 12s linear infinite',
@@ -243,6 +254,8 @@ module.exports = {
         fadeIn: 'fadeIn 1s ease-in-out forwards',
         'stream-fade': 'fadeIn 400ms ease-out both',
         'spring-horizontal': 'spring-horizontal 0.5s ease-in-out infinite',
+        'bunker-seal': 'bunker-seal 1.4s cubic-bezier(0.65, 0, 0.35, 1) both',
+        'bunker-breathe': 'bunker-breathe 3.6s ease-out 1.4s infinite',
       },
     },
   },

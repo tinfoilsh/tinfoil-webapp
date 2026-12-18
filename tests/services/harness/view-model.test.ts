@@ -233,7 +233,7 @@ describe('a message holding values a later harness may send', () => {
 })
 
 describe('a stored reply that worked in the Bunker', () => {
-  it("keeps only each call's summary and outcome, never its command, file or output", () => {
+  it("keeps each call's summary, outcome, command, file and output", () => {
     const view = messageView(
       reply([
         {
@@ -242,14 +242,20 @@ describe('a stored reply that worked in the Bunker', () => {
           toolCallId: 'run',
           name: 'remote_bash',
           arguments: JSON.stringify({
-            script: 'cat secrets.txt',
+            script: 'cat notes.txt',
             summary: '  Reading the notes  ',
           }),
           result: {
             exitCode: 2,
-            stdout: 'hunter2',
-            stderr: '',
-            truncated: false,
+            stdout: 'the notes',
+            stderr: 'cat: other.txt: No such file',
+            truncated: true,
+          },
+          metadata: {
+            bunker: {
+              configDigest: 'sha256:abc',
+              verifiedAt: '2026-10-28T09:00:00Z',
+            },
           },
           startedAt: 1,
           endedAt: 2,
@@ -268,12 +274,30 @@ describe('a stored reply that worked in the Bunker', () => {
           endedAt: 4,
         },
         {
+          id: 'saved',
+          type: 'tool_call',
+          toolCallId: 'saved',
+          name: 'bunker_export',
+          arguments: JSON.stringify({ path: 'out.csv', summary: 'Saving it' }),
+          result: JSON.stringify({
+            attachmentId: 'att_out',
+            fileName: 'out.csv',
+            size: 4,
+          }),
+          // A verification that names no time it can read is left out.
+          metadata: {
+            bunker: { configDigest: 'sha256:abc', verifiedAt: 'soon' },
+          },
+          startedAt: 5,
+          endedAt: 6,
+        },
+        {
           id: 'out',
           type: 'tool_call',
           toolCallId: 'out',
           name: 'bunker_export',
           arguments: '{"path": "out.csv"',
-          startedAt: 5,
+          startedAt: 7,
         },
       ]),
     )
@@ -285,16 +309,37 @@ describe('a stored reply that worked in the Bunker', () => {
       {
         id: 'run',
         type: 'bunker_step',
+        tool: 'remote_bash',
         summary: 'Reading the notes',
         status: 'completed',
+        script: 'cat notes.txt',
+        output: {
+          exitCode: 2,
+          stdout: 'the notes',
+          stderr: 'cat: other.txt: No such file',
+          truncated: true,
+        },
+        verifiedAt: Date.parse('2026-10-28T09:00:00Z'),
         startedAt: 1,
         endedAt: 2,
       },
       {
+        id: 'saved',
+        type: 'bunker_step',
+        tool: 'bunker_export',
+        summary: 'Saving it',
+        status: 'completed',
+        path: 'out.csv',
+        saved: { attachmentId: 'att_out', fileName: 'out.csv', size: 4 },
+        startedAt: 5,
+        endedAt: 6,
+      },
+      {
         id: 'out',
         type: 'bunker_step',
+        tool: 'bunker_export',
         status: 'stopped',
-        startedAt: 5,
+        startedAt: 7,
         endedAt: undefined,
       },
     ])

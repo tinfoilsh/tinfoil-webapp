@@ -444,3 +444,58 @@ it('shows the file a shared reply holds after the reply, and downloads it with t
     expect.any(AbortSignal),
   )
 })
+
+it('shows a shared reply’s Bunker step as a line that opens nothing, without its command or output', () => {
+  render(
+    <SharedChatView
+      isDarkMode={false}
+      model={model}
+      chatData={{
+        title: 'Shared chat',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        messages: [
+          {
+            id: 'message-1',
+            role: 'user',
+            content: 'Count the rows',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            id: 'message-2',
+            role: 'assistant',
+            content: 'There are 41 rows.',
+            createdAt: '2026-01-01T00:00:01.000Z',
+            timeline: [
+              {
+                id: 'call-1',
+                type: 'tool_call',
+                toolCallId: 'call-1',
+                name: 'remote_bash',
+                arguments: JSON.stringify({
+                  script: 'wc -l sales.csv',
+                  summary: 'Counting rows',
+                }),
+                result: {
+                  exitCode: 0,
+                  stdout: '41 sales.csv',
+                  stderr: '',
+                  truncated: false,
+                },
+              },
+              { id: 'b1', type: 'content', content: 'There are 41 rows.' },
+            ],
+          },
+        ],
+      }}
+    />,
+  )
+
+  const step = screen.getByRole('button', {
+    name: 'Finished working Counting rows',
+  })
+  expect(step).toBeDisabled()
+  expect(step).not.toHaveAttribute('aria-controls')
+  expect(document.body).not.toHaveTextContent('wc -l')
+  expect(document.body).not.toHaveTextContent('41 sales.csv')
+  expect(screen.queryByRole('region', { name: 'Tinfoil Bunker' })).toBeNull()
+})
