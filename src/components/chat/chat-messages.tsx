@@ -41,6 +41,7 @@ import { ImageGalleryProvider } from './image-gallery-context'
 import { MessageRendererHost } from './message-renderer-host'
 import { PrintableChat } from './PrintableChat'
 import type { PromptPreset } from './prompts/types'
+import { priorCitationEntriesByMessage } from './renderers/components/citation-url'
 import {
   COMPACTING_LABEL,
   CompactionMarker,
@@ -168,6 +169,7 @@ const ChatMessage = memo(
     isLastMessage = false,
     isStreaming = false,
     activeArtifactToolCallId,
+    priorCitationEntries,
     hideActions = false,
     outOfContext = false,
     onEditMessage,
@@ -185,6 +187,7 @@ const ChatMessage = memo(
     isLastMessage?: boolean
     isStreaming?: boolean
     activeArtifactToolCallId?: string | null
+    priorCitationEntries?: string
     hideActions?: boolean
     outOfContext?: boolean
     onEditMessage?: (messageIndex: number, newContent: string) => void
@@ -210,6 +213,7 @@ const ChatMessage = memo(
         isLastMessage={isLastMessage}
         isStreaming={isStreaming}
         activeArtifactToolCallId={activeArtifactToolCallId}
+        priorCitationEntries={priorCitationEntries}
         hideActions={hideActions}
         outOfContext={outOfContext}
         onEditMessage={onEditMessage}
@@ -235,6 +239,7 @@ const ChatMessage = memo(
       prevProps.isStreaming === nextProps.isStreaming &&
       prevProps.activeArtifactToolCallId ===
         nextProps.activeArtifactToolCallId &&
+      prevProps.priorCitationEntries === nextProps.priorCitationEntries &&
       prevProps.hideActions === nextProps.hideActions &&
       prevProps.outOfContext === nextProps.outOfContext &&
       prevProps.onEditMessage === nextProps.onEditMessage &&
@@ -514,6 +519,11 @@ export function ChatMessages({
     return findSelectableModel(selectedModel, models) || models[0]
   }, [models, selectedModel])
 
+  const priorCitations = useMemo(
+    () => priorCitationEntriesByMessage(messages),
+    [messages],
+  )
+
   // Separate messages into archived and live sections - memoize this calculation
   useEffect(() => {
     setMounted(true)
@@ -656,6 +666,9 @@ export function ChatMessages({
                             message,
                             activeArtifactToolCallId,
                           )}
+                          priorCitationEntries={
+                            priorCitations[index] || undefined
+                          }
                           hideActions={readOnly}
                           outOfContext={index < contextStart}
                           {...messageActions}

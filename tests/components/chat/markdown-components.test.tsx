@@ -57,4 +57,43 @@ describe('Markdown citations', () => {
       expect(ordinary).not.toHaveClass('align-middle')
     },
   )
+
+  it('matches citation URLs across cosmetic URL differences and encoded paths', async () => {
+    const citationUrlTitles = new Map([
+      ['https://root.test', 'Root'],
+      ['https://wiki.test/Caf%C3%A9', 'Cafe'],
+      ['https://news.test/story?q=1', 'News'],
+    ])
+    fetchFavicon.mockResolvedValue({ status: 'missing' })
+    await act(async () => {
+      render(
+        <MessageContent
+          content={[
+            '[Root](https://root.test/)',
+            '[Cafe](https://wiki.test/Café)',
+            '[News](http://www.news.test/story/?utm_source=exa&q=1#top)',
+            '[Other](https://other.test/page)',
+          ].join(' ')}
+          isDarkMode={false}
+          isStreaming={false}
+          citationUrlTitles={citationUrlTitles}
+        />,
+      )
+    })
+    expect(screen.getByRole('link', { name: 'root' })).toHaveAttribute(
+      'href',
+      'https://root.test/',
+    )
+    expect(screen.getByRole('link', { name: 'wiki' })).toHaveAttribute(
+      'href',
+      'https://wiki.test/Caf%C3%A9',
+    )
+    expect(screen.getByRole('link', { name: 'news' })).toHaveAttribute(
+      'href',
+      'http://www.news.test/story/?utm_source=exa&q=1#top',
+    )
+    const ordinary = screen.getByRole('link', { name: 'Other' })
+    expect(ordinary).toHaveAttribute('href', 'https://other.test/page')
+    expect(ordinary).not.toHaveClass('align-middle')
+  })
 })
