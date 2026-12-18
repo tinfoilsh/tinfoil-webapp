@@ -327,7 +327,9 @@ export class HarnessClient {
   // Sends a report of a reply to the control plane, as the account or,
   // signed out, with the free key its chats use. A refused session is
   // renewed and a refused key replaced once; the report keeps its id, so the
-  // control plane stores it once.
+  // control plane stores it once. Only a 204 means the report was stored:
+  // any other answer, a 404 from a control plane without the route too,
+  // fails it.
   async reportReply(report: ReplyReport, signal?: AbortSignal) {
     signal = signal
       ? AbortSignal.any([signal, this.lifetime.signal])
@@ -384,7 +386,7 @@ export class HarnessClient {
           message: 'The report could not reach Tinfoil.',
         })
       }
-      if (response.ok) return
+      if (response.status === 204) return
       if (response.status === 401 && attempt === 0) {
         if (anonymous) {
           this.anonymous.reject(token!)

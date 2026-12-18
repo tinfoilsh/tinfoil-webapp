@@ -166,9 +166,14 @@ describe('reporting a reply', () => {
     expect(
       within(dialog).getByRole('radio', { name: 'Something else' }),
     ).toBeChecked()
-    expect(toast).toHaveBeenLastCalledWith(
-      expect.objectContaining({ variant: 'destructive' }),
-    )
+    expect(toast.mock.calls).toEqual([
+      [
+        {
+          title: "Your report couldn't be sent. Try again.",
+          variant: 'destructive',
+        },
+      ],
+    ])
 
     fireEvent.click(sendButton(dialog))
     await waitFor(() => expect(dialog).not.toBeInTheDocument())

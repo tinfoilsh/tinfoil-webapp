@@ -126,10 +126,26 @@ describe('reporting a reply', () => {
     expect(requests.map(({ url }) => url)).toEqual([FREE_KEYS])
   })
 
-  it('names a refusal for sending too many reports apart from other failures', async () => {
+  it('fails a report on any answer but a 204, naming one refused for too many reports', async () => {
     controlplane({
       [REPORTS]: [
-        () => new Response(null, { status: 429 }),
+        () =>
+          Response.json(
+            { error: 'rate_limited' },
+            { status: 429, headers: { 'Retry-After': '120' } },
+          ),
+        () =>
+          Response.json(
+            {
+              error: 'invalid reply report',
+              code: 'BAD_REQUEST',
+              field: 'model',
+            },
+            { status: 400 },
+          ),
+        // A control plane without the route yet.
+        () => new Response('404 page not found', { status: 404 }),
+        () => Response.json({}),
         () => new Response(null, { status: 500 }),
       ],
     })
@@ -139,10 +155,11 @@ describe('reporting a reply', () => {
       status: 429,
       detail: { code: 'RATE_LIMITED' },
     })
-    await expect(signedIn.reportReply(report)).rejects.toMatchObject({
-      status: 500,
-      detail: { code: 'UPSTREAM_REFUSED' },
-    })
+    for (const status of [400, 404, 200, 500])
+      await expect(signedIn.reportReply(report)).rejects.toMatchObject({
+        status,
+        detail: { code: 'UPSTREAM_REFUSED' },
+      })
   })
 })
 
