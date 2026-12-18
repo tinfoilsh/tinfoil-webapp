@@ -186,6 +186,33 @@ describe('reporting a reply', () => {
     expect(sent).toEqual(failed)
   })
 
+  it('cannot be closed until Tinfoil answers the report', async () => {
+    let answer!: () => void
+    client.reportReply.mockReturnValueOnce(
+      new Promise<void>((resolve) => (answer = resolve)),
+    )
+    renderReply(reply)
+    const dialog = await openReport()
+    fireEvent.click(
+      within(dialog).getByRole('radio', { name: 'Something else' }),
+    )
+    fireEvent.click(sendButton(dialog))
+
+    const close = within(dialog).getByRole('button', { name: 'Close' })
+    await waitFor(() => expect(close).toBeDisabled())
+    fireEvent.click(close)
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    await act(async () => {})
+    expect(dialog).toBeInTheDocument()
+    expect(toast).not.toHaveBeenCalled()
+
+    await act(async () => answer())
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(toast).toHaveBeenCalledExactlyOnceWith({
+      title: 'Thanks. Your report was sent.',
+    })
+  })
+
   it('returns focus to the more menu trigger once the report is closed', async () => {
     renderReply(reply)
     const dialog = await openReport()

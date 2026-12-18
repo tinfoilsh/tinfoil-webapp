@@ -101,7 +101,7 @@ export function ReportReplyModal({
   }
 
   return (
-    <Modal isOpen onClose={onClose}>
+    <Modal isOpen onClose={onClose} closeDisabled={sending}>
       <ModalTitle>Report this reply</ModalTitle>
       <ModalDescription className="mt-1">
         Tell Tinfoil what&apos;s wrong with this reply. Reports help us improve
