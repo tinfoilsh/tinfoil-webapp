@@ -18,10 +18,19 @@ export const MAX_WINDOWS = {
   month: 'Billing month',
 } as const
 const FULL_PERCENT = 100
+const MS_PER_SECOND = 1000
 type MaxWindow = {
   id: keyof typeof MAX_WINDOWS
   used_percent: number
   resets_at: string
+  resets_in_full?: boolean
+}
+
+export function maxResetTime(resetsAt: string): Date {
+  // Date.parse drops sub-millisecond digits from RFC 3339 timestamps.
+  const seconds = Math.floor(Date.parse(resetsAt) / MS_PER_SECOND)
+  const hasFraction = /\.\d*[1-9]/.test(resetsAt)
+  return new Date((hasFraction ? seconds + 1 : seconds) * MS_PER_SECOND)
 }
 
 // The account server attaches Max usage to a credential, outside the
@@ -53,6 +62,8 @@ export function maxWindows(value: unknown): MaxWindow[] | undefined {
       typeof item.used_percent === 'number' &&
       item.used_percent >= 0 &&
       item.used_percent <= FULL_PERCENT &&
+      (!('resets_in_full' in item) ||
+        typeof item.resets_in_full === 'boolean') &&
       'resets_at' in item &&
       typeof item.resets_at === 'string' &&
       Number.isFinite(Date.parse(item.resets_at)),
