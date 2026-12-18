@@ -21,6 +21,16 @@ test('display math fits tall fractions and scrolls only across wide equations', 
   await page.evaluate(() => document.fonts.ready)
 
   const display = page.locator('.katex-display')
+  const content = display.locator('.katex-html > .katex-base')
+  const edges = () =>
+    content.evaluateAll((parts) => {
+      const outer = parts[0].closest('.katex-display')!.getBoundingClientRect()
+      return {
+        left: parts[0].getBoundingClientRect().left - outer.left,
+        right:
+          outer.right - parts[parts.length - 1].getBoundingClientRect().right,
+      }
+    })
   const verticalOverflow = () =>
     display.evaluate(
       (outer) =>
@@ -31,12 +41,22 @@ test('display math fits tall fractions and scrolls only across wide equations', 
         ).length,
     )
   expect(await verticalOverflow()).toBe(0)
+  const centered = await edges()
+  expect(centered.left).toBeGreaterThan(0)
+  expect(Math.abs(centered.left - centered.right)).toBeLessThan(1)
   await page.locator('main').evaluate((el) => (el.style.width = '120px'))
   expect(await verticalOverflow()).toBe(0)
+  await expect(display.locator('.katex')).toHaveCSS('overflow-x', 'visible')
+  await expect(display.locator('.katex-html')).toHaveCSS(
+    'overflow-x',
+    'visible',
+  )
+  expect((await edges()).left).toBeGreaterThanOrEqual(0)
   expect(
     await display.evaluate((el) => {
       el.scrollLeft = el.scrollWidth
       return el.scrollLeft
     }),
   ).toBeGreaterThan(0)
+  expect((await edges()).right).toBeGreaterThan(-1)
 })
