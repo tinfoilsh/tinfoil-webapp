@@ -2,12 +2,15 @@ import { API_BASE_URL } from '@/config'
 import { HarnessClient } from '@/services/harness/client'
 import { HarnessError } from '@/services/harness/sse'
 import {
+  REPLY_REPORT_NOTE_MAX_CHARS,
   REPLY_REPORT_TEXT_MAX_BYTES,
   replyReport,
 } from '@tinfoil/chat-client/reply-reports'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 const REPORTS = `${API_BASE_URL}/api/chat/reports`
+// The largest body the API takes; a larger one is refused unread.
+const API_BODY_MAX_BYTES = 448 * 1024
 const FREE_KEYS = `${API_BASE_URL}/api/keys/chat`
 
 const report = replyReport({
@@ -215,5 +218,53 @@ describe('what a report carries', () => {
 
     expect(cut.reply_text).toBe(fits)
     expect(cut.reply_text_truncated).toBe(true)
+  })
+})
+
+describe('what the API takes', () => {
+  const fields = {
+    id: '1b7c4f0e-8f7a-4c1e-9a52-0c8f0d4b2e61',
+    reason: 'other' as const,
+    client: 'web' as const,
+    clientVersion: '1.3.6',
+  }
+
+  it('leaves out a model id and text the API would refuse, rather than failing the report', () => {
+    expect(
+      replyReport({
+        ...fields,
+        model: 'Kimi K3 (preview)',
+        note: '\0',
+        replyText: 'Fine\0 text',
+      }),
+    ).toEqual({
+      id: fields.id,
+      reason: 'other',
+      client: 'web',
+      client_version: '1.3.6',
+      reply_text: 'Fine text',
+      reply_text_truncated: false,
+    })
+    expect(
+      replyReport({ ...fields, model: 'accounts/tinfoil/glm-5.3@nvfp4+mtp:2' })
+        .model,
+    ).toBe('accounts/tinfoil/glm-5.3@nvfp4+mtp:2')
+  })
+
+  // JSON writes a control character as six bytes, the worst it does.
+  it('fits the longest note and reply in a body the API takes, however JSON escapes them', () => {
+    const report = replyReport({
+      ...fields,
+      model: 'm'.repeat(128),
+      clientVersion: 'v'.repeat(64),
+      repliedAt: new Date(),
+      note: '\u0001'.repeat(REPLY_REPORT_NOTE_MAX_CHARS),
+      replyText: '\u0001'.repeat(REPLY_REPORT_TEXT_MAX_BYTES + 1),
+    })
+
+    expect(report.reply_text_truncated).toBe(true)
+    expect(
+      new TextEncoder().encode(JSON.stringify(report)).length,
+    ).toBeLessThanOrEqual(API_BODY_MAX_BYTES)
   })
 })
