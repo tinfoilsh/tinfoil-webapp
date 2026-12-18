@@ -5,7 +5,11 @@ import type {
   QueuedMessage,
   Attachment as UIAttachment,
 } from '@/components/chat/types'
-import { DEFAULT_CHAT_TITLE, TEMPORARY_CHAT_TITLE } from '@/constants/chat'
+import {
+  DEFAULT_CHAT_TITLE,
+  GIF_IMAGE_TYPE,
+  TEMPORARY_CHAT_TITLE,
+} from '@/constants/chat'
 import {
   ENCRYPTION_KEY_CHANGED_EVENT,
   encryptionService,
@@ -820,7 +824,7 @@ export function useThread(
     // An image stored without a thumbnail shows the bytes the chat holds, or
     // loads them as it shows; others load them when opened in the gallery.
     const held = view.attachments.map((attachment) =>
-      attachment.thumbnailBase64
+      attachment.thumbnailBase64 || attachment.mimeType === GIF_IMAGE_TYPE
         ? undefined
         : attachments.images.get(attachment.id),
     )
@@ -999,7 +1003,18 @@ export function useThread(
     text: item.content ?? '',
     ...(item.quote ? { quote: item.quote } : {}),
     ...(item.attachments?.length
-      ? { attachments: queuedAttachmentViews(item.attachments) }
+      ? {
+          attachments: queuedAttachmentViews(item.attachments).map(
+            (attachment) => {
+              const original =
+                attachment.mimeType === GIF_IMAGE_TYPE &&
+                attachments.originals.get(attachment.id)
+              return original
+                ? { ...attachment, thumbnailBase64: original.base64 }
+                : attachment
+            },
+          ),
+        }
       : {}),
     ...(sending ? { sending } : {}),
   })

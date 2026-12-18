@@ -140,6 +140,24 @@ describe('attachments of a stored chat', () => {
     )
   })
 
+  it('loads a stored GIF from its original instead of the still image sent to the model', async () => {
+    const { result } = await openStored()
+    const [, chart] = result.current.chat.messages[0].attachments!
+    const original = new Blob(['GIF89a'])
+    client.download.mockResolvedValue(original)
+    const blob = await result.current.loadImage({
+      ...chart,
+      mimeType: 'image/gif',
+      hasOriginal: true,
+    })
+    expect(blob).toBe(original)
+    expect(client.download).toHaveBeenCalledExactlyOnceWith(
+      '/v1/attachments/get',
+      { key: KEY, id: chart.id, threadId: THREAD_ID, original: true },
+      expect.any(AbortSignal),
+    )
+  })
+
   it("reads a document's text from the harness once", async () => {
     const { result } = await openStored()
     const [report] = result.current.chat.messages[0].attachments!

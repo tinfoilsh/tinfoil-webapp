@@ -1,9 +1,10 @@
+import { GIF_IMAGE_TYPE } from '@/constants/chat'
 import { LRUCache } from 'lru-cache'
 import pLimit from 'p-limit'
 import { ROUTES, invalidResponse } from './protocol'
 import { harnessAPI, type HarnessAPI } from './runtime'
 import { HarnessError } from './sse'
-import type { RemoteImage } from './types'
+import type { RemoteImage, RemoteImageRequest } from './types'
 
 const MAX_IMAGE_BYTES = 8 << 20
 const MAX_ENCODED_IMAGE_LENGTH = Math.ceil(MAX_IMAGE_BYTES / 3) * 4
@@ -88,18 +89,19 @@ export async function loadRemoteImage(
     if (cached) return cached
     const image = await api.post<RemoteImage>(
       ROUTES.remoteImage,
-      { url: key },
+      { url: key, animated: true } satisfies RemoteImageRequest,
       { keyless: true },
     )
     api.lifetime.signal.throwIfAborted()
     if (
-      image.image_content_type !== PNG_TYPE ||
+      (image.image_content_type !== PNG_TYPE &&
+        image.image_content_type !== GIF_IMAGE_TYPE) ||
       typeof image.image_bytes !== 'string' ||
       image.image_bytes.length > MAX_ENCODED_IMAGE_LENGTH ||
       !BASE64.test(image.image_bytes)
     )
       throw new HarnessError(invalidResponse())
-    const source = `data:${PNG_TYPE};base64,${image.image_bytes}`
+    const source = `data:${image.image_content_type};base64,${image.image_bytes}`
     cache.ready.set(key, source)
     return source
   }).finally(() => cache.pending[queue].delete(key))

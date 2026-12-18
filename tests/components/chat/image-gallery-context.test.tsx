@@ -2,9 +2,10 @@ import {
   ImageGalleryProvider,
   useImageGallery,
 } from '@/components/chat/image-gallery-context'
+import { DocumentList } from '@/components/chat/renderers/components/DocumentList'
 import type { Message } from '@/components/chat/types'
-import { render } from '@testing-library/react'
-import { expect, it } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
 
 const SENT = new Date('2026-11-04T12:00:00Z')
 
@@ -29,6 +30,50 @@ const reply = (content: string): Message => ({
   role: 'assistant',
   content,
   timestamp: SENT,
+})
+
+it('replaces the still thumbnail of a GIF with the full animation without opening the gallery', async () => {
+  const attachments = [
+    ...question.attachments!,
+    {
+      id: 'att_gif',
+      type: 'image' as const,
+      fileName: 'blink.gif',
+      mimeType: 'image/gif',
+      thumbnailBase64: 'dGh1bWI=',
+    },
+  ]
+  const original = new Blob(['GIF89a'], { type: 'image/gif' })
+  const loadImage = vi.fn(async () => original)
+  const create = vi
+    .spyOn(URL, 'createObjectURL')
+    .mockReturnValue('blob:animation')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  const { unmount } = render(
+    <ImageGalleryProvider
+      messages={[{ ...question, attachments }]}
+      loadImage={loadImage}
+    >
+      <DocumentList attachments={attachments} messageIndex={0} />
+    </ImageGalleryProvider>,
+  )
+  await waitFor(() =>
+    expect(screen.getByAltText('blink.gif')).toHaveAttribute(
+      'src',
+      'blob:animation',
+    ),
+  )
+  expect(screen.getByAltText('sunset.jpg')).toHaveAttribute(
+    'src',
+    'data:image/jpeg;base64,c3Vuc2V0',
+  )
+  expect(loadImage).toHaveBeenCalledExactlyOnceWith(
+    attachments[1],
+    expect.any(AbortSignal),
+  )
+  expect(create).toHaveBeenCalledWith(original)
+  unmount()
+  expect(revoke).toHaveBeenCalledWith('blob:animation')
 })
 
 it('keeps the gallery as it was while a reply streams, and changes it when an image is added', () => {

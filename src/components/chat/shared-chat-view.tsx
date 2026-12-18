@@ -1,4 +1,5 @@
 import type { BaseModel } from '@/config/models'
+import { GIF_IMAGE_TYPE } from '@/constants/chat'
 import { ERROR_ACTIONS, ERROR_CODES } from '@/services/harness/protocol'
 import { sharedAttachment, sharedOriginal } from '@/services/harness/shares'
 import { speakText } from '@/services/harness/speech'
@@ -43,9 +44,16 @@ export function SharedChatView({
   // A shared attachment's blob, read with the key the share names for it.
   const readShared = useCallback(
     async (attachment: Attachment, signal?: AbortSignal) => {
-      const attKey = chatData.messages
+      const shared = chatData.messages
         .flatMap((message) => message.attachments ?? [])
-        .find((candidate) => candidate.id === attachment.id)?.attKey
+        .find((candidate) => candidate.id === attachment.id)
+      if (attachment.mimeType === GIF_IMAGE_TYPE && shared?.original)
+        return sharedOriginal(
+          shared.original.id,
+          shared.original.attKey,
+          signal,
+        )
+      const attKey = shared?.attKey
       if (!attKey)
         throw new HarnessError({
           code: ERROR_CODES.threadNotFound,

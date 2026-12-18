@@ -1,4 +1,5 @@
 import type { Attachment as UIAttachment } from '@/components/chat/types'
+import { GIF_IMAGE_TYPE } from '@/constants/chat'
 import { speechSpeed } from '@/services/speech/speed'
 import { imageBlob, type OpenAttachments } from './open-attachments'
 import { ROUTES } from './protocol'
@@ -270,7 +271,12 @@ export function cloudThreads(
       const original = attachments.originals.get(attachment.id)
       return original
         ? imageBlob(original)
-        : download(threadId, attachment, signal)
+        : download(
+            threadId,
+            attachment,
+            signal,
+            attachment.hasOriginal && attachment.mimeType === GIF_IMAGE_TYPE,
+          )
     },
     original: (threadId, attachment) =>
       download(threadId, attachment, undefined, true),

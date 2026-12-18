@@ -442,8 +442,8 @@ describe('code previews', () => {
 it('answers image requests only from the ready artifact and its current run', async () => {
   signIn()
   client.post.mockResolvedValue({
-    image_bytes: 'AQID',
-    image_content_type: 'image/png',
+    image_bytes: 'R0lGODlh',
+    image_content_type: 'image/gif',
   })
   const { getByTitle } = render(<ImageBridgeFrame />)
   const frame = getByTitle('Images') as HTMLIFrameElement
@@ -490,14 +490,14 @@ it('answers image requests only from the ready artifact and its current run', as
         type: 'tinfoil-sandbox-image',
         instanceId: run.instanceId,
         requestId: '1',
-        dataURL: 'data:image/png;base64,AQID',
+        dataURL: 'data:image/gif;base64,R0lGODlh',
       },
       '*',
     ),
   )
   expect(client.post).toHaveBeenCalledExactlyOnceWith(
     '/v1/metadata/image',
-    { url: request.url },
+    { url: request.url, animated: true },
     expect.any(AbortSignal),
   )
   // Reusing a request id cannot make the parent fetch another URL.
