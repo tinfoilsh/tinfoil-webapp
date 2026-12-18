@@ -72,6 +72,7 @@ it('replaces the still thumbnail of a GIF with the full animation without openin
     expect.any(AbortSignal),
   )
   expect(create).toHaveBeenCalledWith(original)
+  expect(screen.queryByRole('dialog')).toBeNull()
   unmount()
   expect(revoke).toHaveBeenCalledWith('blob:animation')
 })

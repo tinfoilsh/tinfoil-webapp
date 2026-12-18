@@ -24,19 +24,28 @@ export function SharedChatView({
 }) {
   // An attachment offers the file it was uploaded as when the share names
   // where that file is.
-  const messages = useMemo(
-    () =>
-      shownMessages(chatData.messages).map((m) =>
-        messageView({
-          ...m,
-          attachments: m.attachments?.map((attachment) => ({
-            ...attachment,
-            hasOriginal: !!attachment.original,
-          })),
-        }),
-      ),
-    [chatData],
-  )
+  const { messages, sharedFiles } = useMemo(() => {
+    // Legacy attachment IDs can repeat in different messages.
+    type SharedFile = NonNullable<
+      SharedThread['messages'][number]['attachments']
+    >[number]
+    const sharedFiles = new Map<Attachment, SharedFile>()
+    const messages = shownMessages(chatData.messages).map((m) => {
+      const view = messageView({
+        ...m,
+        attachments: m.attachments?.map((attachment) => ({
+          ...attachment,
+          hasOriginal: !!attachment.original,
+        })),
+      })
+      view.attachments?.forEach((attachment, index) => {
+        const file = m.attachments?.[index]
+        if (file) sharedFiles.set(attachment, file)
+      })
+      return view
+    })
+    return { messages, sharedFiles }
+  }, [chatData])
   const priorCitations = useMemo(
     () => priorCitationEntriesByMessage(messages),
     [messages],
@@ -44,9 +53,7 @@ export function SharedChatView({
   // A shared attachment's blob, read with the key the share names for it.
   const readShared = useCallback(
     async (attachment: Attachment, signal?: AbortSignal) => {
-      const shared = chatData.messages
-        .flatMap((message) => message.attachments ?? [])
-        .find((candidate) => candidate.id === attachment.id)
+      const shared = sharedFiles.get(attachment)
       if (isGif(attachment) && shared?.original)
         return sharedOriginal(
           shared.original.id,
@@ -62,7 +69,7 @@ export function SharedChatView({
         })
       return sharedAttachment(attachment.id, attKey, signal)
     },
-    [chatData],
+    [sharedFiles],
   )
   // A shared stored document holds its text in its blob, which the harness
   // reads as text with the share's attachment key.
@@ -74,9 +81,7 @@ export function SharedChatView({
   // the share names for it.
   const loadOriginal = useCallback(
     async (attachment: Attachment) => {
-      const original = chatData.messages
-        .flatMap((message) => message.attachments ?? [])
-        .find((candidate) => candidate.id === attachment.id)?.original
+      const original = sharedFiles.get(attachment)?.original
       if (!original)
         throw new HarnessError({
           code: ERROR_CODES.threadNotFound,
@@ -85,7 +90,7 @@ export function SharedChatView({
         })
       return sharedOriginal(original.id, original.attKey)
     },
-    [chatData],
+    [sharedFiles],
   )
   // The harness reads a shared message's text, as it reads text a user
   // selected.

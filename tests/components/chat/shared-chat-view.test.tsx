@@ -106,6 +106,23 @@ it('plays a shared GIF using the key for its original even when the preview is a
         createdAt,
         messages: [
           {
+            id: 'earlier-message',
+            role: 'user',
+            content: 'Still picture',
+            createdAt,
+            attachments: [
+              {
+                id: 'att_preview',
+                kind: 'image',
+                fileName: 'other.jpg',
+                mimeType: 'image/jpeg',
+                thumbnail: 'b3RoZXI=',
+                attKey: 'other-key',
+                original: { id: 'att_other', attKey: 'other-original-key' },
+              },
+            ],
+          },
+          {
             id: 'message-1',
             role: 'user',
             content: 'Look at this',
