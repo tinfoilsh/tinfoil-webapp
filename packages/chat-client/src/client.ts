@@ -11,6 +11,7 @@ import { DEFAULT_CONTROLPLANE_URL } from './config'
 import { logError } from './logging'
 import {
   actionOf,
+  APP_HEADER,
   ERROR_ACTIONS,
   ERROR_CODES,
   HARNESS_INSTANCE_HEADER,
@@ -167,6 +168,10 @@ export class HarnessClient {
   // Told when the organization no longer gives the user a seat in the
   // workspace this client acts in.
   onSeatLost?: () => void
+  // The app this client runs in and its version, as name/version
+  // (web/1.3.6), which it names to the chat service as it opens a session.
+  // Null names nothing.
+  app: string | null = null
   // Settles once the chat service's session names the organization workspace
   // this client acts in, which its other requests wait for: a service that
   // did not know the workspace would serve the personal one.
@@ -273,13 +278,15 @@ export class HarnessClient {
   // client's verified connection, which is the enclave's, not a
   // workspace's. The caller disposes of it.
   forWorkspace(workspace: string | null): HarnessClient {
-    return new HarnessClient(
+    const client = new HarnessClient(
       this.origin,
       this.getToken,
       () => this.connection(),
       this.controlplaneURL,
       workspace,
     )
+    client.app = this.app
+    return client
   }
 
   // Tells the watcher the outcome of every later attempt to verify the chat
@@ -482,6 +489,7 @@ export class HarnessClient {
       if (credential) headers.set(INFERENCE_KEY_HEADER, credential)
       if (this.workspace) headers.set(WORKSPACE_HEADER, this.workspace)
       if (instance) headers.set(HARNESS_INSTANCE_HEADER, instance)
+      if (this.app && path === ROUTES.session) headers.set(APP_HEADER, this.app)
       if (lastEventId !== undefined)
         headers.set(LAST_EVENT_ID_HEADER, String(lastEventId))
       const response = await secure.fetch(this.origin + path, {
