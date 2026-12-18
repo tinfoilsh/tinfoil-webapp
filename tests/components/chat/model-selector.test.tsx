@@ -1,5 +1,3 @@
-import { ComposerModelSelector } from '@/components/chat/composer-model-selector'
-import type { ReasoningEffort } from '@/components/chat/hooks/use-reasoning-effort'
 import { ModelSelector } from '@/components/chat/model-selector'
 import { ModelSelectorTriggerLabel } from '@/components/chat/model-selector-trigger-label'
 import type { BaseModel } from '@/config/models'
@@ -13,21 +11,10 @@ import {
   waitFor,
   within,
 } from '@testing-library/react'
-import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testSession } from '../../harness-fixture'
+import { ComposerPicker, MODEL } from './composer-picker'
 
-const MODEL: BaseModel = {
-  id: 'gpt-oss-120b',
-  icon: 'openai.png',
-  label: 'GPT-OSS 120B',
-  shortLabel: 'GPT-OSS',
-  description: 'Reasoning model',
-  badges: [],
-  reasoning: null,
-  deprecated: false,
-  multimodal: false,
-}
 const EXPERIMENTAL = {
   kind: 'experimental' as const,
   label: 'Experimental',
@@ -43,27 +30,6 @@ afterEach(() => {
   cleanup()
   vi.useRealTimers()
 })
-
-function ComposerPicker({ model }: { model: BaseModel }) {
-  const [isOpen, setOpen] = useState(false)
-  const [thinking, setThinking] = useState(false)
-  const [effort, setEffort] = useState<ReasoningEffort>('medium')
-  return (
-    <ComposerModelSelector
-      selectedModel={model.id}
-      models={[model]}
-      autoIntelligence="high"
-      isOpen={isOpen}
-      onToggle={() => setOpen(!isOpen)}
-      onSelect={vi.fn()}
-      isDarkMode={false}
-      reasoningEffort={effort}
-      onEffortChange={setEffort}
-      thinkingEnabled={thinking}
-      onThinkingEnabledChange={setThinking}
-    />
-  )
-}
 
 it('keeps the shortcut and the model menu in sync when turning reasoning on and off', async () => {
   const reasoning = { effort: true, toggle: true, defaultEnabled: true }
