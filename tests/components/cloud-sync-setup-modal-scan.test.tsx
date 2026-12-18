@@ -1,6 +1,7 @@
 import { CloudSyncSetupModal } from '@/components/modals/cloud-sync-setup-modal'
 import type * as setupMode from '@/components/modals/cloud-sync-setup-mode'
 import { KeyQrScanner } from '@/components/modals/key-qr-scanner'
+import type { StartFreshConfirmation } from '@/services/keys/start-fresh'
 import { logError, logInfo } from '@/utils/error-handling'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MotionGlobalConfig } from 'framer-motion'
@@ -48,6 +49,7 @@ const props = {
         mode: setupMode.CloudKeySetupMode,
       ) => Promise<setupMode.CloudKeySetupResult>
     >(),
+  readStartFreshConfirmation: vi.fn<() => Promise<StartFreshConfirmation>>(),
   isDarkMode: false,
   manualRecoveryNeeded: true,
 }
