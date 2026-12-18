@@ -19,7 +19,7 @@ export default function Document() {
         />
         <meta
           name="theme-color"
-          content="#121212"
+          content="#15171B"
           media="(prefers-color-scheme: dark)"
         />
 
