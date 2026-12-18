@@ -71,7 +71,11 @@ function harness({
       case ROUTES.bunkerEnsure:
         if (ensure) return ensure(body)
         state.stored ??= body.bunkerKeys
-        if (state.stored!.owner !== body.bunkerKeys.owner) throw mismatch()
+        if (
+          state.stored!.owner !== body.bunkerKeys.owner ||
+          state.stored!.workspace !== body.bunkerKeys.workspace
+        )
+          throw mismatch()
         return { status: 'starting' }
       default:
         throw new Error(`Unexpected ${path}`)
@@ -363,6 +367,34 @@ describe('Bunker keys', () => {
     const fresh = await api.bunkerKeys()
     expect(fresh).not.toEqual(STORED)
     expect(fresh).toEqual(sentKeys(3))
+  })
+
+  it('read under a content key that changed meanwhile are not ensured', async () => {
+    const api = signIn({ cloud: true, session: BUNKER_SESSION })
+    harness({ stored: STORED })
+    const answer = client.post.getMockImplementation()!
+    let read = () => {}
+    client.post.mockImplementationOnce(async (path: string, body: any) => {
+      if (path !== ROUTES.bunkerKeysCurrent) return answer(path, body)
+      await new Promise<void>((resolve) => (read = resolve))
+      return { bunkerKeys: STORED }
+    })
+    void api.bunkerKeys()
+    await vi.waitFor(() => expect(bunkerCalls()).toHaveLength(1))
+
+    // The read answers once the new content key is unlocked.
+    api.invalidateKey()
+    harness()
+    await api.refreshProfile()
+    const fresh = await api.bunkerKeys()
+    read()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(fresh).not.toEqual(STORED)
+    const ensuredWith = bunkerCalls()
+      .filter(([path]) => path === ROUTES.bunkerEnsure)
+      .map(([, body]) => (body as { bunkerKeys: BunkerKeys }).bunkerKeys)
+    expect(ensuredWith).toEqual([fresh])
   })
 
   it.each([
