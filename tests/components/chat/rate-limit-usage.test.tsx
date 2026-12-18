@@ -149,7 +149,7 @@ describe('RateLimitUsage', () => {
   })
 
   it('shows an idle Max session after its reset while the day keeps its deadline', async () => {
-    const sessionEnd = '2026-07-24T10:16:00Z'
+    const sessionEnd = '2026-07-24T10:16:00.000001Z'
     const dayEnd = '2026-07-25T02:00:00Z'
     const monthEnd = '2026-08-01T00:00:00Z'
     const quota = (used: number) => ({
@@ -160,19 +160,27 @@ describe('RateLimitUsage', () => {
           id: 'session',
           used_percent: used,
           resets_at: used ? sessionEnd : monthEnd,
+          resets_in_full: used > 0,
         },
-        { id: 'day', used_percent: 30, resets_at: dayEnd },
+        {
+          id: 'day',
+          used_percent: 30,
+          resets_at: dayEnd,
+          resets_in_full: true,
+        },
         { id: 'month', used_percent: 3, resets_at: monthEnd },
       ],
     })
     const resetLabel = (date: string) =>
       `Resets ${new Date(date).toLocaleString(undefined, {
         dateStyle: 'short',
-        timeStyle: 'short',
+        timeStyle: 'medium',
       })}`
     render(<RateLimitUsage isPremium />)
     act(() => client.onRateLimit?.(quota(40)))
-    expect(screen.getByText(resetLabel(sessionEnd))).toBeInTheDocument()
+    expect(
+      screen.getByText(resetLabel('2026-07-24T10:16:01Z')),
+    ).toBeInTheDocument()
     client.refreshUsage.mockImplementationOnce(async () => {
       client.onRateLimit?.(quota(0))
     })
@@ -185,6 +193,35 @@ describe('RateLimitUsage', () => {
     expect(
       screen.getByRole('progressbar', { name: '5 hours' }),
     ).toHaveAttribute('aria-valuenow', '0')
+  })
+
+  it('refreshes rolling usage without promising a daily reset', async () => {
+    const quota = (used: number, refill: string) => ({
+      kind: 'hourly' as const,
+      plan: 'max',
+      windows: [
+        { id: 'session', used_percent: 0, resets_at: '2026-07-24T15:15:30Z' },
+        { id: 'day', used_percent: used, resets_at: refill },
+        { id: 'month', used_percent: 7, resets_at: '2026-08-01T00:00:00Z' },
+      ],
+    })
+    render(<RateLimitUsage isPremium />)
+    act(() => client.onRateLimit?.(quota(13, '2026-07-24T10:15:31Z')))
+    expect(screen.getByText('Refills gradually')).toBeInTheDocument()
+    expect(screen.getAllByText(/^Resets /)).toHaveLength(1)
+    expect(
+      screen.getByRole('progressbar', { name: '24 hours' }),
+    ).toHaveAttribute('aria-valuenow', '13')
+    client.refreshUsage.mockImplementationOnce(async () => {
+      client.onRateLimit?.(quota(12, '2026-07-24T10:16:01Z'))
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(
+      screen.getByRole('progressbar', { name: '24 hours' }),
+    ).toHaveAttribute('aria-valuenow', '12')
+    expect(screen.getByText('Refills gradually')).toBeInTheDocument()
   })
 
   it('hides known budgets without a confirmed subscription and after it ends', async () => {
