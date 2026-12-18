@@ -971,10 +971,7 @@ const DefaultMessageComponent = ({
                 {!(isStreaming && isLastMessage) && (
                   <SourcesButton sources={sources} />
                 )}
-                <MessageActions
-                  content={message.content}
-                  isDarkMode={isDarkMode}
-                />
+                <MessageActions content={message.content} />
               </>
             )}
             {/* Whether a reply can be read aloud depends on its chat's

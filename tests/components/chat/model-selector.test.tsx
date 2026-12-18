@@ -13,18 +13,8 @@ import {
 } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testSession } from '../../harness-fixture'
+import { ComposerPicker, MODEL } from './composer-picker'
 
-const MODEL: BaseModel = {
-  id: 'gpt-oss-120b',
-  icon: 'openai.png',
-  label: 'GPT-OSS 120B',
-  shortLabel: 'GPT-OSS',
-  description: 'Reasoning model',
-  badges: [],
-  reasoning: null,
-  deprecated: false,
-  multimodal: false,
-}
 const EXPERIMENTAL = {
   kind: 'experimental' as const,
   label: 'Experimental',
@@ -39,6 +29,72 @@ const DEPRECATED = {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+})
+
+it('keeps the shortcut and the model menu in sync when turning reasoning on and off', async () => {
+  const reasoning = { effort: true, toggle: true, defaultEnabled: true }
+  const submit = vi.fn((event) => event.preventDefault())
+  render(
+    <form onSubmit={submit}>
+      <ComposerPicker model={{ ...MODEL, reasoning }} />
+      <button type="submit">Send</button>
+    </form>,
+  )
+  fireEvent.keyDown(
+    screen.getByRole('button', { name: 'Reasoning effort: Off' }),
+    { key: 'Enter' },
+  )
+  fireEvent.click(await screen.findByRole('option', { name: 'High' }))
+  expect(submit).not.toHaveBeenCalled()
+  expect(screen.queryByRole('listbox')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /Current model/ }))
+  expect(screen.getByRole('button', { name: /Effort High/ })).toBeVisible()
+  const toggle = screen.getByRole('switch', { name: /Thinking/ })
+  expect(toggle).toHaveAttribute('aria-checked', 'true')
+  fireEvent.click(toggle)
+  expect(
+    screen.getByRole('button', { name: 'Reasoning effort: Off' }),
+  ).toBeVisible()
+})
+
+it('only offers applicable reasoning choices for the selected model', async () => {
+  const reasoning = { effort: true, toggle: false, defaultEnabled: true }
+  const { rerender } = render(
+    <ComposerPicker model={{ ...MODEL, reasoning }} />,
+  )
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Reasoning effort: Medium' }),
+  )
+  expect(await screen.findByRole('option', { name: 'Medium' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  )
+  expect(screen.queryByRole('option', { name: 'Off' })).toBeNull()
+  fireEvent.click(screen.getByRole('option', { name: 'Low' }))
+  expect(
+    screen.getByRole('button', { name: 'Reasoning effort: Low' }),
+  ).toBeVisible()
+
+  rerender(
+    <ComposerPicker
+      model={{
+        ...MODEL,
+        reasoning: { ...reasoning, effort: false, toggle: true },
+      }}
+    />,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Thinking: Off' }))
+  fireEvent.click(await screen.findByRole('option', { name: 'On' }))
+  expect(screen.getByRole('button', { name: 'Thinking: On' })).toBeVisible()
+
+  rerender(<ComposerPicker model={{ ...MODEL, auto: true, reasoning }} />)
+  expect(
+    screen.queryByRole('button', { name: /Reasoning effort|Thinking/ }),
+  ).toBeNull()
+  rerender(<ComposerPicker model={MODEL} />)
+  expect(
+    screen.queryByRole('button', { name: /Reasoning effort|Thinking/ }),
+  ).toBeNull()
 })
 
 it('keeps the open effort menu above the keyboard when only the visual viewport resizes', async () => {

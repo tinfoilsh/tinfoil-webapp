@@ -7,12 +7,12 @@ import { memo, useEffect, useRef, useState } from 'react'
 
 interface MessageActionsProps {
   content: string
-  isDarkMode: boolean
+  copyLabel?: string
 }
 
 export const MessageActions = memo(function MessageActions({
   content,
-  isDarkMode,
+  copyLabel = 'Copy message',
 }: MessageActionsProps) {
   const [isCopied, setIsCopied] = useState(false)
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -66,7 +66,7 @@ export const MessageActions = memo(function MessageActions({
             ? 'bg-green-500/10 text-green-600 dark:bg-green-500/20 dark:text-green-400'
             : 'text-content-secondary hover:bg-surface-chat-background hover:text-content-primary'
         }`}
-        aria-label="Copy message"
+        aria-label={copyLabel}
       >
         {isCopied ? (
           <>

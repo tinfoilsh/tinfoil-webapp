@@ -71,6 +71,27 @@ afterEach(() => {
 })
 
 describe('WorkProcess once the run has finished', () => {
+  it('copies just the expanded thought and leaves the steps open', async () => {
+    const writeText = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValue()
+    const text = 'Check **both** sources.\n\nCompare the results.'
+    renderWork([
+      thinking('first'),
+      search('s1'),
+      thinking('last', { content: text, duration: 2 }),
+    ])
+    fireEvent.click(getHeader())
+    expect(screen.queryByRole('button', { name: 'Copy thought' })).toBeNull()
+    const last = screen.getByRole('button', { name: 'Thought for 2s' })
+    fireEvent.click(last)
+    fireEvent.click(screen.getByRole('button', { name: 'Copy thought' }))
+    expect(await screen.findByText('Copied!')).toBeVisible()
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(text)
+    expect(last).toHaveAttribute('aria-expanded', 'true')
+    expect(getHeader()).toHaveAttribute('aria-expanded', 'true')
+  })
+
   it('collapses the steps behind a row naming them and expands on click', () => {
     renderWork([
       thinking('t0', { startedAt: 0, endedAt: 4_700 }),

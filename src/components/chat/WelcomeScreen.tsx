@@ -1,10 +1,6 @@
 import { Favicon } from '@/components/ui/favicon'
 import { Modal, ModalTitle } from '@/components/ui/modal'
-import {
-  getSelectedModelLabel,
-  type AutoIntelligenceLevelId,
-  type BaseModel,
-} from '@/config/models'
+import type { AutoIntelligenceLevelId, BaseModel } from '@/config/models'
 import { PRIVACY_POLICY_URL, TERMS_URL } from '@/constants/external-links'
 import { useHarness } from '@/services/harness/provider'
 import { useUser } from '@clerk/react'
@@ -14,12 +10,11 @@ import { motion } from 'framer-motion'
 import React, { memo, useRef, useState } from 'react'
 import { ChatInput } from './chat-input'
 import { SuggestedQuestions } from './components/suggested-questions'
+import { ComposerModelSelector } from './composer-model-selector'
 import { CONSTANTS } from './constants'
 import { DataFlowDiagram } from './DataFlowDiagram'
 import { type ReasoningEffort } from './hooks/use-reasoning-effort'
 import { type SuggestedQuestion } from './hooks/use-suggested-questions'
-import { ModelSelector } from './model-selector'
-import { ModelSelectorTriggerLabel } from './model-selector-trigger-label'
 import type { PromptPreset } from './prompts/types'
 import type { ProcessedDocument } from './renderers/types'
 import type { LabelType, LoadingState } from './types'
@@ -428,46 +423,21 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                     selectedModel &&
                     handleModelSelect &&
                     handleLabelClick ? (
-                      <div className="relative">
-                        <button
-                          type="button"
-                          data-model-selector
-                          aria-haspopup="menu"
-                          aria-expanded={expandedLabel === 'model'}
-                          aria-label={`Current model ${getSelectedModelLabel(selectedModel, models, autoIntelligence) ?? ''}`}
-                          onClick={(e) => {
-                            e.preventDefault()
-                            e.stopPropagation()
-                            if (handleLabelClick) {
-                              handleLabelClick('model', () => {})
-                            }
-                          }}
-                          className="flex items-center gap-1 py-1.5 text-content-secondary transition-colors hover:text-content-primary"
-                        >
-                          <ModelSelectorTriggerLabel
-                            selectedModel={selectedModel}
-                            models={models}
-                            autoIntelligence={autoIntelligence}
-                            isOpen={expandedLabel === 'model'}
-                          />
-                        </button>
-
-                        {expandedLabel === 'model' && handleModelSelect && (
-                          <ModelSelector
-                            selectedModel={selectedModel}
-                            onSelect={handleModelSelect}
-                            isDarkMode={isDarkMode}
-                            models={models}
-                            preferredPosition="below"
-                            reasoningEffort={reasoningEffort}
-                            onEffortChange={setReasoningEffort}
-                            thinkingEnabled={thinkingEnabled}
-                            onThinkingEnabledChange={setThinkingEnabled}
-                            autoIntelligence={autoIntelligence}
-                            onAutoIntelligenceChange={setAutoIntelligence}
-                          />
-                        )}
-                      </div>
+                      <ComposerModelSelector
+                        isOpen={expandedLabel === 'model'}
+                        onToggle={() => handleLabelClick('model', () => {})}
+                        selectedModel={selectedModel}
+                        onSelect={handleModelSelect}
+                        isDarkMode={isDarkMode}
+                        models={models}
+                        preferredPosition="below"
+                        reasoningEffort={reasoningEffort}
+                        onEffortChange={setReasoningEffort}
+                        thinkingEnabled={thinkingEnabled}
+                        onThinkingEnabledChange={setThinkingEnabled}
+                        autoIntelligence={autoIntelligence}
+                        onAutoIntelligenceChange={setAutoIntelligence}
+                      />
                     ) : undefined
                   }
                   webSearchEnabled={webSearchEnabled}

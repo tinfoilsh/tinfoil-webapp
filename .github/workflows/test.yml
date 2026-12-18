@@ -32,6 +32,9 @@ jobs:
         env:
           HARNESS_WIDGETS_JSON: ${{ runner.temp }}/widgets.json
 
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run test:browser
+
       - run: npm run build
         env:
           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
