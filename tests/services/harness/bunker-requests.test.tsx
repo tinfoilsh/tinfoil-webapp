@@ -256,17 +256,8 @@ describe('deleting stored chats', () => {
     ])
   })
 
-  it.each([
-    ['the session does not offer Bunkers', testSession, () => STORED],
-    [
-      'no Bunker keys are held',
-      BUNKER_SESSION,
-      () => {
-        throw bunkerError('BUNKER_UNAVAILABLE')
-      },
-    ],
-  ])('send what they did before while %s', async (_name, session, stored) => {
-    const { result } = await openList(session, undefined, stored)
+  it('send what they did before while the session does not offer Bunkers', async () => {
+    const { result } = await openList(testSession)
 
     await act(() => result.current.remove('chat-1'))
     await act(async () => {
@@ -348,8 +339,11 @@ describe('deleting stored chats', () => {
     expect(deletions().length).toBeLessThanOrEqual(6)
   })
 
-  it('wait for the first Bunker check no longer than a turn does, and go without the keys', async () => {
-    const { result } = await openList(BUNKER_SESSION)
+  // Asks for a deletion while the first Bunker check never answers, so the
+  // keys are not held, and the harness then stores `later`.
+  async function removeWhileChecking(later: BunkerKeys | null) {
+    let stored: BunkerKeys | null = STORED
+    const { result } = await openList(BUNKER_SESSION, undefined, () => stored)
     const scripted = client.post.getMockImplementation()!
     client.post.mockImplementation((path: string, body: unknown) =>
       path === ROUTES.bunkerEnsure
@@ -358,20 +352,43 @@ describe('deleting stored chats', () => {
     )
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      let removed = false
-      const removing = result.current.remove('chat-1').then(() => {
-        removed = true
-      })
+      const removing = result.current.remove('chat-1')
       await vi.advanceTimersByTimeAsync(BUNKER_TURN_WAIT_MS - 1)
       expect(deletions()).toEqual([])
+      stored = later
       await vi.advanceTimersByTimeAsync(1)
       await act(() => removing)
-
-      expect(removed).toBe(true)
-      expect(deletions()).toEqual([[ROUTES.delete, { key: KEY, id: 'chat-1' }]])
     } finally {
       vi.useRealTimers()
     }
+  }
+
+  it('wait for the first Bunker check no longer than a turn does, then read the stored keys and send them', async () => {
+    await removeWhileChecking(FRESH)
+
+    expect(deletions()).toEqual([
+      [ROUTES.delete, { key: KEY, id: 'chat-1', bunkerKeys: FRESH }],
+    ])
+  })
+
+  it('go without the keys when the account stores none, as it has no Bunker', async () => {
+    await removeWhileChecking(null)
+
+    expect(deletions()).toEqual([[ROUTES.delete, { key: KEY, id: 'chat-1' }]])
+  })
+
+  it('fail, keeping the chat, when the keys are not held and cannot be read', async () => {
+    const { result } = await openList(BUNKER_SESSION, undefined, () => {
+      throw bunkerError('BUNKER_UNAVAILABLE')
+    })
+
+    const removing = act(() => result.current.remove('chat-1'))
+
+    await expect(removing).rejects.toThrow(
+      'This chat could not be deleted right now. Try again in a moment.',
+    )
+    expect(deletions()).toEqual([])
+    expect(result.current.chats.map(({ id }) => id)).toContain('chat-1')
   })
 
   it('never carry the Bunker keys to a fork', async () => {

@@ -439,8 +439,11 @@ export class HarnessAPI {
     requestSignal.throwIfAborted()
     return result
   }
-  // Deletes stored chats with the Bunker keys when they are held, waiting
-  // for them no longer than a turn does. While the Bunker starts the
+  // Deletes stored chats with the Bunker keys, waiting for them no longer
+  // than a turn does. Keys not held by then are read from the harness: none
+  // stored means the account has no Bunker, and so no files to remove; keys
+  // that cannot be read keep the deletion from happening, as a chat is not
+  // deleted while its files may be left behind. While the Bunker starts the
   // deletion is sent again a few times; keys refused as not the stored ones
   // are read again and the deletion sent once more with them. A deletion
   // the Bunker still keeps from happening fails as one to try again later.
@@ -451,6 +454,26 @@ export class HarnessAPI {
   ): Promise<T> {
     let bunkerKeys = await this.bunkerKeys(BUNKER_TURN_WAIT_MS)
     signal.throwIfAborted()
+    if (!bunkerKeys) {
+      try {
+        bunkerKeys = await this.bunker.refresh()
+      } catch (reading) {
+        signal.throwIfAborted()
+        logError('Failed to read the Bunker keys for a deletion', reading, {
+          component: 'HarnessAPI',
+          action: 'deleteWithBunker',
+        })
+        throw notDeleted(
+          path,
+          new HarnessError({
+            code: ERROR_CODES.bunkerUnavailable,
+            action: ERROR_ACTIONS.retry,
+            message: 'The Bunker keys could not be read',
+          }),
+        )
+      }
+      signal.throwIfAborted()
+    }
     let starting = 0
     let refreshed = false
     for (;;) {
