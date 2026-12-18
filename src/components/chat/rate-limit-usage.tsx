@@ -10,6 +10,7 @@ import type {
 } from '@/services/harness/types'
 import {
   MAX_WINDOWS,
+  maxResetTime,
   maxWindows,
   usageLabel,
 } from '@tinfoil/chat-client/usage-limit'
@@ -100,15 +101,17 @@ interface RateLimitUsageProps {
 export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
   const rateLimit = useRateLimit()
   const rolling = rateLimit?.kind === 'hourly'
-  const windows = maxWindows(rateLimit)
+  const windows = maxWindows(rateLimit)?.map((entry) => ({
+    ...entry,
+    reset:
+      entry.id === 'month' || (entry.resets_in_full && entry.used_percent > 0)
+        ? maxResetTime(entry.resets_at)
+        : null,
+  }))
   const resetsAt = windows
-    ? windows.reduce(
-        (first, entry) =>
-          Date.parse(entry.resets_at) < Date.parse(first)
-            ? entry.resets_at
-            : first,
-        windows[0].resets_at,
-      )
+    ? new Date(
+        Math.min(...windows.map(({ reset }) => reset?.getTime() ?? Infinity)),
+      ).toISOString()
     : (rateLimit?.resetsAt ?? '')
   const countdown = useResetCountdown(resetsAt)
   const expiredReset =
@@ -126,7 +129,7 @@ export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
     return (
       <div className="space-y-3 px-3 py-2 text-xs text-content-primary">
         <p className="font-aeonik font-medium">Tinfoil Max</p>
-        {windows.map(({ id, used_percent, resets_at }) => (
+        {windows.map(({ id, used_percent, reset }) => (
           <div key={id} className="space-y-1">
             <div className="flex justify-between gap-2">
               <span>{MAX_WINDOWS[id]}</span>
@@ -138,12 +141,14 @@ export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
               className="h-1.5"
             />
             <p className="text-content-muted">
-              {id !== 'month' && used_percent === 0
-                ? 'Starts on first use'
-                : `Resets ${new Date(resets_at).toLocaleString(undefined, {
+              {reset
+                ? `Resets ${reset.toLocaleString(undefined, {
                     dateStyle: 'short',
-                    timeStyle: 'short',
-                  })}`}
+                    timeStyle: 'medium',
+                  })}`
+                : used_percent === 0
+                  ? 'Starts on first use'
+                  : 'Refills gradually'}
             </p>
           </div>
         ))}
