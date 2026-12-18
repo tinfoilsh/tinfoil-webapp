@@ -110,6 +110,30 @@ const SAME_DOCUMENT_NAVIGATIONS: ReadonlySet<string> = new Set([
   'sameDocument',
   'historySameDocument',
 ])
+const SIDE_PANEL_CONTEXT_TYPE = 'SIDE_PANEL' as const
+const WEB_PROTOCOLS: ReadonlySet<string> = new Set(['http:', 'https:'])
+const CHROME_ERROR_PROTOCOL = 'chrome-error:'
+const TAB_STATUS_LOADING = 'loading'
+const TAB_STATUS_COMPLETE = 'complete'
+
+const hasWebURL = (url: string | undefined) => {
+  const parsed = URL.parse(url || '')
+  return !!parsed && WEB_PROTOCOLS.has(parsed.protocol)
+}
+
+const isErrorPage = (tab: chrome.tabs.Tab) =>
+  tab.status === TAB_STATUS_COMPLETE &&
+  !tab.pendingUrl &&
+  URL.parse(tab.url || '')?.protocol === CHROME_ERROR_PROTOCOL
+
+const isBlankTab = (tab: chrome.tabs.Tab) => !tab.url && !tab.pendingUrl
+
+// Whether a tab is still navigating to its document and has not reached a
+// loaded page yet.
+const tabLoading = (tab: chrome.tabs.Tab) =>
+  tab.status === TAB_STATUS_LOADING ||
+  (!!tab.pendingUrl && tab.pendingUrl !== tab.url) ||
+  (!hasWebURL(tab.url) && !isErrorPage(tab))
 // The tabs the tasks at work in this worker control, by the task that has
 // each. Chrome connects an extension to a tab once, so a tab is one task's at
 // a time.
@@ -964,6 +988,52 @@ export class BrowserDriver {
     })
   }
 
+  // Waits until a tab that is still loading finishes its navigation before the
+  // debugger attaches. On some Chromium browsers (such as Vivaldi), attaching
+  // chrome.debugger while a new tab is still loading stalls or cancels the
+  // navigation. Stops early if the tab closes, the deadline passes, or the
+  // action is aborted.
+  private waitForLoad(tabId: number): Promise<void> {
+    this.check()
+    const signal = this.signal
+    return new Promise<void>((resolve, reject) => {
+      let settled = false
+      const finish = (done: () => void) => {
+        if (settled) return
+        settled = true
+        clearTimeout(deadline)
+        chrome.tabs.onUpdated.removeListener(onUpdated)
+        chrome.tabs.onRemoved.removeListener(onRemoved)
+        signal.removeEventListener('abort', onAbort)
+        done()
+      }
+      const onUpdated = (
+        updatedId: number,
+        _changeInfo: chrome.tabs.OnUpdatedInfo,
+        tab: chrome.tabs.Tab,
+      ) => {
+        if (updatedId === tabId && !tabLoading(tab)) finish(resolve)
+      }
+      const onRemoved = (removedId: number) => {
+        if (removedId === tabId) finish(resolve)
+      }
+      const onAbort = () => finish(() => reject(signal.reason))
+      const deadline = setTimeout(
+        () => finish(resolve),
+        NAVIGATION_SETTLE_TIMEOUT_MS,
+      )
+      chrome.tabs.onUpdated.addListener(onUpdated)
+      chrome.tabs.onRemoved.addListener(onRemoved)
+      signal.addEventListener('abort', onAbort, { once: true })
+      void chrome.tabs.get(tabId).then(
+        (tab) => {
+          if (!tabLoading(tab)) finish(resolve)
+        },
+        () => finish(resolve),
+      )
+    })
+  }
+
   private async page(tabId: number | undefined): Promise<[number, Page]> {
     this.check()
     const id = tabId ?? this.currentTabId ?? (await this.lookedAt())?.id
@@ -972,16 +1042,15 @@ export class BrowserDriver {
         'TAB_UNAVAILABLE',
         'No active tab is available. Use action "open" to open a website in a new tab.',
       )
-    let tab: chrome.tabs.Tab
-    try {
-      tab = await chrome.tabs.get(id)
-    } catch {
-      throw new BrowserError(
-        'TAB_UNAVAILABLE',
-        'This tab is no longer available. List the tabs again.',
-      )
+    let tab = await this.tabInfo(id)
+    if (!(this.created.has(id) && !this.pages.has(id) && isBlankTab(tab)))
+      controllableTabURL(tab)
+    if (!this.pages.has(id) && tabLoading(tab)) {
+      await this.waitForLoad(id)
+      this.check()
+      tab = await this.tabInfo(id)
+      controllableTabURL(tab)
     }
-    controllableTabURL(tab)
     let page: Page
     try {
       await this.attach(id)
@@ -1064,6 +1133,17 @@ export class BrowserDriver {
   // on the task's chat, and the extension has one open to every tab for as
   // long as the tab takes to come forward.
   private async bringForward(tabId: number) {
+    // Only browsers hosting native SIDE_PANEL contexts need the per-tab
+    // handoff. Browsers whose side panel is window-scoped (such as Vivaldi)
+    // report no SIDE_PANEL context and reload the active panel if global
+    // sidePanel options are disabled.
+    const panels = await chrome.runtime.getContexts({
+      contextTypes: [SIDE_PANEL_CONTEXT_TYPE],
+    })
+    if (panels.length === 0) {
+      await chrome.tabs.update(tabId, { active: true })
+      return
+    }
     await chrome.sidePanel.setOptions({
       tabId,
       path: this.panelPath,
@@ -1438,6 +1518,7 @@ export class BrowserDriver {
     try {
       return await chrome.tabs.get(id)
     } catch (cause) {
+      this.grouped.delete(id)
       throw new BrowserError(
         'TAB_UNAVAILABLE',
         'This tab is no longer available. List the tabs again.',
@@ -2179,6 +2260,7 @@ export class BrowserDriver {
       )
       this.created.add(tab.id!)
       if (active) await this.dispatched(() => this.bringForward(tab.id!))
+      await this.gather(tab)
       return this.observed(tab.id!)
     }
     const [id, page] = await this.page(action.tabId)

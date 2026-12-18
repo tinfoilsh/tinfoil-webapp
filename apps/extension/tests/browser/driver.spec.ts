@@ -1581,6 +1581,158 @@ test('the panel beside a tab goes with the task to the tab it brings forward, an
   }
 })
 
+test('bringing a tab forward skips sidePanel options when no SIDE_PANEL context exists', async () => {
+  const { tabId } = await startFixture('/?no-sidepanel-context')
+  await execute({ action: 'read', tabId })
+  const calls = await worker.evaluate(
+    async ({ tabId, url }) => {
+      const getContexts = chrome.runtime.getContexts
+      const setOptions = chrome.sidePanel.setOptions
+      const recorded: chrome.sidePanel.PanelOptions[] = []
+      chrome.runtime.getContexts = (async () => []) as typeof getContexts
+      chrome.sidePanel.setOptions = (async (
+        options: chrome.sidePanel.PanelOptions,
+      ) => {
+        recorded.push(options)
+        return setOptions(options)
+      }) as typeof setOptions
+      let openedId: number | undefined
+      try {
+        const opened = (await browserTest.execute({ action: 'open', url })).text
+        openedId = Number(opened.match(/^Tab (\d+)\n/)?.[1])
+        const openedActive = (await chrome.tabs.get(openedId)).active
+        await browserTest.execute({ action: 'switch', tabId })
+        const originalActive = (await chrome.tabs.get(tabId)).active
+        return { recorded, openedActive, originalActive }
+      } finally {
+        chrome.runtime.getContexts = getContexts
+        chrome.sidePanel.setOptions = setOptions
+        if (openedId !== undefined)
+          await browserTest.execute({ action: 'close', tabId: openedId })
+      }
+    },
+    { tabId, url: `${origin}/next` },
+  )
+  expect(calls.openedActive).toBe(true)
+  expect(calls.originalActive).toBe(true)
+  expect(calls.recorded).toEqual([])
+})
+
+test('opening or reading a loading tab waits for it to finish loading before attaching the debugger', async () => {
+  const { tabId } = await startFixture('/?wait-before-attach')
+  await execute({ action: 'read', tabId })
+  const installAttachSpy = () =>
+    worker.evaluate(() => {
+      const original = chrome.debugger.attach
+      const attached: Array<{
+        tabId: number | undefined
+        status: string | undefined
+        url: string | undefined
+      }> = []
+      const global = globalThis as typeof globalThis & {
+        __attachSpy?: {
+          attached: typeof attached
+          restore: () => void
+        }
+      }
+      chrome.debugger.attach = (async (
+        target: chrome.debugger.Debuggee,
+        version: string,
+      ) => {
+        const tab =
+          target.tabId !== undefined
+            ? await chrome.tabs.get(target.tabId).catch(() => undefined)
+            : undefined
+        attached.push({
+          tabId: target.tabId,
+          status: tab?.status,
+          url: tab?.url,
+        })
+        return original(target, version)
+      }) as typeof original
+      global.__attachSpy = {
+        attached,
+        restore: () => {
+          chrome.debugger.attach = original
+          delete global.__attachSpy
+        },
+      }
+    })
+  const readAttachSpy = () =>
+    worker.evaluate(() => {
+      const global = globalThis as typeof globalThis & {
+        __attachSpy?: {
+          attached: Array<{
+            tabId: number | undefined
+            status: string | undefined
+            url: string | undefined
+          }>
+        }
+      }
+      return global.__attachSpy?.attached ?? []
+    })
+  const restoreAttachSpy = () =>
+    worker.evaluate(() => {
+      const global = globalThis as typeof globalThis & {
+        __attachSpy?: { restore: () => void }
+      }
+      global.__attachSpy?.restore()
+    })
+
+  let openedId: number | undefined
+  let backgroundId: number | undefined
+  await installAttachSpy()
+  try {
+    const heldOpen = holdNextPage(false)
+    try {
+      const opened = execute({ action: 'open', url: `${origin}/held` })
+      await heldOpen.arrived
+      expect(await readAttachSpy()).toEqual([])
+      heldOpen.release()
+      const text = (await opened).text
+      expect(text).toContain(`| ${origin}/held |`)
+      expect(text).toContain('button "Late button"')
+      openedId = Number(text.match(/^Tab (\d+)\n/)?.[1])
+      expect(await readAttachSpy()).toEqual([
+        { tabId: openedId, status: 'complete', url: `${origin}/held` },
+      ])
+    } finally {
+      heldOpen.release()
+    }
+
+    const heldRead = holdNextPage(false)
+    try {
+      backgroundId = await worker.evaluate(
+        async (url) => (await chrome.tabs.create({ url, active: false })).id!,
+        `${origin}/held`,
+      )
+      const reading = execute({ action: 'read', tabId: backgroundId })
+      await heldRead.arrived
+      expect((await readAttachSpy()).length).toBe(1)
+      heldRead.release()
+      const text = (await reading).text
+      expect(text).toContain(`| ${origin}/held |`)
+      expect(text).toContain('button "Late button"')
+      expect((await readAttachSpy())[1]).toEqual({
+        tabId: backgroundId,
+        status: 'complete',
+        url: `${origin}/held`,
+      })
+    } finally {
+      heldRead.release()
+    }
+  } finally {
+    await restoreAttachSpy()
+    if (openedId !== undefined)
+      await execute({ action: 'close', tabId: openedId })
+    if (backgroundId !== undefined)
+      await worker.evaluate(
+        (id) => chrome.tabs.remove(id).catch(() => undefined),
+        backgroundId,
+      )
+  }
+})
+
 test('tabs a task works in are gathered in a green Tinfoil group until it stops', async () => {
   const { tabId } = await startFixture('/?grouped-task')
   const pages = [await context.newPage(), await context.newPage()]
