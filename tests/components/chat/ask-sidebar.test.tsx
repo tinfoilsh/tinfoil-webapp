@@ -1,5 +1,8 @@
 import { AskSidebar } from '@/components/chat/ask-sidebar'
-import { useSidebarChat } from '@/components/chat/hooks/use-sidebar-chat'
+import {
+  useSidebarChat,
+  type SidebarChatState,
+} from '@/components/chat/hooks/use-sidebar-chat'
 import { initializeRenderers } from '@/components/chat/renderers/client'
 import type { AskContext } from '@/services/harness/thread-store'
 import { speechPlayer } from '@/services/speech/player'
@@ -210,4 +213,38 @@ it("reads an ask's answer aloud as text, since the harness keeps no ask", async 
     { text: 'It means **this**.' },
     expect.any(AbortSignal),
   )
+})
+
+it("offers a report of an ask's reply once it has finished, though it has no id", () => {
+  signIn()
+  const state = (isStreaming: boolean): SidebarChatState => ({
+    messages: [
+      { role: 'user', content: '', quote: 'A passage', timestamp: new Date() },
+      { role: 'assistant', content: 'It means this.', timestamp: new Date() },
+    ],
+    quote: 'A passage',
+    loadingState: isStreaming ? 'streaming' : 'idle',
+    isWaitingForResponse: false,
+    isStreaming,
+    retryInfo: null,
+  })
+  const sidebar = (isStreaming: boolean) => (
+    <AskSidebar
+      isOpen
+      onClose={() => {}}
+      state={state(isStreaming)}
+      models={testSession.models}
+      selectedModel="test-model"
+      isDarkMode={false}
+    />
+  )
+  const { rerender } = render(sidebar(true))
+  expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull()
+
+  rerender(sidebar(false))
+
+  fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+  expect(
+    screen.getAllByRole('menuitem').map((item) => item.textContent),
+  ).toEqual(['Report this reply'])
 })

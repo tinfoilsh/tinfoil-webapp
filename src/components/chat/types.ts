@@ -150,6 +150,8 @@ export type Message = {
   role: 'user' | 'assistant'
   content: string
   turnId?: string
+  // The id of the model that wrote this reply: for Auto, the model it chose.
+  model?: string
   modelDisplayName?: string
   attachments?: Attachment[]
   // Legacy fields — kept for reading old messages, not written for new ones

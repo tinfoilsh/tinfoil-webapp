@@ -166,6 +166,8 @@ export interface FakeClient {
   locate: Mock
   // A client of another workspace, which a test scripts.
   forWorkspace: Mock
+  // Sends a report of a reply to the control plane, which a test scripts.
+  reportReply: Mock
   onRateLimit?: (rateLimit: RateLimit) => void
   onCredits?: (credits: ChatCredits | null) => void
 }
@@ -267,6 +269,7 @@ export function signIn({
     forWorkspace: vi.fn((workspace: string | null) =>
       unexpected(`client of workspace ${workspace}`),
     ),
+    reportReply: vi.fn(async () => unexpected('reply report')),
   }
   const api = new HarnessAPI(client as unknown as HarnessClient, userId)
   const unlocked = !!userId && !locked
