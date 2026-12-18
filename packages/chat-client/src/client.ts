@@ -102,9 +102,12 @@ const RUN_ROUTES: ReadonlySet<HarnessRoute> = new Set([
 const SUBSCRIBER_ROUTES: ReadonlySet<HarnessRoute> = new Set([ROUTES.import])
 
 // Non-streaming routes that must answer by a deadline. A search whose index
-// is not ready answers so; the harness rebuilds it in the background.
+// is not ready answers so; the harness rebuilds it in the background. The
+// Bunker's `ensure` starts it without waiting for it to be ready.
 const PROMPT_ROUTES: ReadonlySet<HarnessRoute> = new Set([
   ROUTES.remoteImage,
+  ROUTES.bunkerKeysCurrent,
+  ROUTES.bunkerEnsure,
   ROUTES.changes,
   ROUTES.list,
   ROUTES.search,
