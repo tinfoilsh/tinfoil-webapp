@@ -15,9 +15,11 @@ export const PUSH_REVOKE_TIMEOUT_MS = 5_000
 // The device registration this page last made with the control plane, which
 // it does not make again.
 let registered: { userId: string; token: string } | null = null
-// Serializes register() calls so concurrent callers never overwrite each
-// other's single onRegistered handler on the Messaging instance.
-let fidRegistration: Promise<void> = Promise.resolve()
+// Serializes FCM register/unregister operations so concurrent callers never
+// overwrite each other's single onRegistered handler or recreate a push
+// subscription after revocation begins.
+let fidOps: Promise<void> = Promise.resolve()
+let revocationEpoch = 0
 
 function pushNotificationsConfigured(): boolean {
   return (
@@ -101,8 +103,14 @@ type FirebaseMessaging = Awaited<ReturnType<typeof firebaseMessaging>>
 async function registerFid(
   { sdk, messaging }: FirebaseMessaging,
   registration: ServiceWorkerRegistration,
+  signal: AbortSignal,
+  epoch: number,
 ): Promise<string> {
-  const run = fidRegistration.then(async () => {
+  const run = fidOps.then(async () => {
+    signal.throwIfAborted()
+    if (epoch !== revocationEpoch) {
+      throw new DOMException('Push registration revoked', 'AbortError')
+    }
     let fid: string | undefined
     const unsubscribe = sdk.onRegistered(messaging, (id) => {
       fid = id
@@ -120,7 +128,7 @@ async function registerFid(
     }
     return fid
   })
-  fidRegistration = run.then(
+  fidOps = run.then(
     () => {},
     () => {},
   )
@@ -209,12 +217,14 @@ async function setUpReplyNotification(
   // The function that asked, which a failure is logged under.
   action: string,
 ): Promise<ReplyNotification> {
+  const epoch = revocationEpoch
   let tag: string | undefined
   try {
     // Asked before anything is awaited: Safari shows the prompt only during
     // the user's click.
     const permission = await permit()
     session.throwIfAborted()
+    if (epoch !== revocationEpoch) return 'failed'
     if (permission !== 'granted') return 'failed'
 
     const firebase = await firebaseMessaging()
@@ -225,8 +235,9 @@ async function setUpReplyNotification(
       { scope: SERVICE_WORKER_SCOPE },
     )
     await activated(registration)
-    const token = await registerFid(firebase, registration)
+    const token = await registerFid(firebase, registration, session, epoch)
     session.throwIfAborted()
+    if (epoch !== revocationEpoch) return 'failed'
 
     if (registered?.userId !== userId || registered.token !== token) {
       await devicesRequest('POST', token, session)
@@ -268,12 +279,13 @@ async function heldSubscription() {
 async function heldFid(
   registration: ServiceWorkerRegistration,
   signal: AbortSignal,
+  epoch: number,
 ): Promise<string | null> {
   if (!pushNotificationsConfigured() || Notification.permission !== 'granted')
     return null
   const firebase = await firebaseMessaging()
   signal.throwIfAborted()
-  return registerFid(firebase, registration)
+  return registerFid(firebase, registration, signal, epoch)
 }
 
 // Runs work for as long as a sign-out waits for it: the signal the work is
@@ -302,12 +314,13 @@ async function beforeDeadline<T>(
 export async function unregisterPushDevice(
   session: AbortSignal,
 ): Promise<void> {
+  const epoch = revocationEpoch
   try {
     const held = await heldSubscription()
     if (!held) return
     await beforeDeadline(async (deadline) => {
       const signal = AbortSignal.any([session, deadline])
-      const token = await heldFid(held.registration, signal)
+      const token = await heldFid(held.registration, signal, epoch)
       if (token) await devicesRequest('DELETE', token, signal)
     })
     registered = null
@@ -329,23 +342,32 @@ export async function unregisterPushDevice(
  */
 export async function revokePushRegistration(): Promise<void> {
   registered = null
+  revocationEpoch += 1
+  const priorOps = fidOps
   try {
-    const held = await heldSubscription()
-    if (!held) return
-    if (pushNotificationsConfigured()) {
-      try {
-        await beforeDeadline(async () => {
-          const { sdk, messaging } = await firebaseMessaging()
-          await sdk.unregister(messaging)
-        })
-      } catch (error) {
-        logError('Failed to unregister this browser from FCM', error, {
-          component: 'push-notifications',
-          action: 'revokePushRegistration',
-        })
-      }
+    let held: Awaited<ReturnType<typeof heldSubscription>> = null
+    const revoke = beforeDeadline(async (deadline) => {
+      await settleWithAbortSignal(priorOps, deadline)
+      held = await heldSubscription()
+      if (!held || !pushNotificationsConfigured()) return
+      const { sdk, messaging } = await firebaseMessaging()
+      deadline.throwIfAborted()
+      await sdk.unregister(messaging)
+    })
+    fidOps = revoke.then(
+      () => {},
+      () => {},
+    )
+    try {
+      await revoke
+    } catch (error) {
+      logError('Failed to unregister this browser from FCM', error, {
+        component: 'push-notifications',
+        action: 'revokePushRegistration',
+      })
     }
-    await held.subscription.unsubscribe()
+    held ??= await heldSubscription()
+    if (held) await held.subscription.unsubscribe()
   } catch (error) {
     logError('Failed to end the push subscription', error, {
       component: 'push-notifications',

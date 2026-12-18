@@ -451,6 +451,53 @@ describe('revoking the browser’s push registration', () => {
     expect(browser.serviceWorker.register).not.toHaveBeenCalled()
     expect(browser.state.subscribed).toBe(false)
   })
+
+  it('waits for an in-flight registration before unregistering and skips queued registrations', async () => {
+    const browser = installPushBrowser({
+      permission: 'granted',
+    })
+    controlplane()
+    const inFlight = held<void>()
+    let onRegistered: ((fid: string) => void) | null = null
+    fcm.onRegistered.mockImplementation(
+      (_messaging: unknown, handler: (fid: string) => void) => {
+        onRegistered = handler
+        return () => {
+          if (onRegistered === handler) onRegistered = null
+        }
+      },
+    )
+    const order: string[] = []
+    fcm.register.mockImplementation(async () => {
+      order.push('register:start')
+      await inFlight.promise
+      browser.state.subscribed = true
+      browser.state.token = FCM_TOKEN
+      onRegistered?.(FCM_TOKEN)
+      order.push('register:done')
+    })
+    fcm.unregister.mockImplementation(async () => {
+      order.push('unregister')
+      browser.state.token = null
+      browser.state.subscribed = false
+    })
+
+    const first = ask()
+    await vi.waitFor(() => expect(fcm.register).toHaveBeenCalledOnce())
+    const queued = ask()
+    const revoking = revokePushRegistration()
+
+    await Promise.resolve()
+    expect(fcm.unregister).not.toHaveBeenCalled()
+
+    inFlight.resolve()
+    await Promise.all([first.outcome, queued.outcome, revoking])
+
+    expect(fcm.register).toHaveBeenCalledOnce()
+    expect(order).toEqual(['register:start', 'register:done', 'unregister'])
+    expect(browser.state.token).toBeNull()
+    expect(browser.state.subscribed).toBe(false)
+  })
 })
 
 describe('removing the browser from an account’s devices before it signs out', () => {
