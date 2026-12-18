@@ -78,3 +78,24 @@ describe('Content-Security-Policy configuration lint (not browser enforcement)',
     expect(mermaidCsp).not.toMatch(/'unsafe-eval'|'unsafe-hashes'|https?:|,/)
   })
 })
+
+describe('Permissions-Policy configuration', () => {
+  it('lets only this origin use the camera and microphone, and nothing the location', () => {
+    const policies = blocks.flatMap((block) =>
+      block.headers
+        .filter((header) => header.key === 'Permissions-Policy')
+        .map((header) => header.value),
+    )
+    expect(policies).toHaveLength(1)
+    expect(
+      baseBlock.headers.find((header) => header.key === 'Permissions-Policy')
+        ?.value,
+    ).toBe(policies[0])
+    expect(
+      policies[0]
+        .split(',')
+        .map((feature) => feature.trim())
+        .sort(),
+    ).toEqual(['camera=(self)', 'geolocation=()', 'microphone=(self)'])
+  })
+})
