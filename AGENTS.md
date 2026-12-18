@@ -15,7 +15,7 @@ light `#A89ACB` on dark surfaces) for secondary accents and Deep Teal
 and `ring` tokens so they remain readable on light surfaces. Match the
 websites' surface roles: Bone (`#F9F8F6`) for `surface-canvas`, white for
 `surface-raised`, and pale cool gray (`#F0F4F4`) for `surface-muted`. Dark mode maps these to
-`#121212`, `#1C1C1E`, and `#2C2C2E`. Use the semantic surface tokens for chat,
+`#15171B`, `#1C1C1E`, and `#2C2C2E`. Use the semantic surface tokens for chat,
 sidebar, input, and dialog backgrounds.
 
 Search bars use `bg-surface-raised` across the complete control, including search

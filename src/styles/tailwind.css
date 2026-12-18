@@ -135,9 +135,10 @@
   .dark {
     color-scheme: dark;
 
-    --surface-canvas: 0 0% 7.1%;
+    --surface-canvas: 220 12.5% 9.4%;
     --surface-raised: 240 3.4% 11.4%;
     --surface-muted: 240 2.2% 17.6%;
+    --surface-message-user: 220 10% 11.8%;
     --redaction-block: 0 0% 4%;
 
     --border-subtle: 240 3.7% 26%;
@@ -188,11 +189,6 @@
     --chart-3: var(--color-accent-light);
     --chart-4: 280 65% 60%;
     --chart-5: 340 75% 55%;
-  }
-
-  :is(.dark, [data-theme='dark']) .chat-conversation {
-    --surface-chat-background: 220 12.5% 9.4%;
-    --surface-message-user: 220 10% 11.8%;
   }
 
   :is(.dark, [data-theme='dark']) .chat-conversation .prose {
