@@ -4,7 +4,7 @@
  * FCM delivers data-only messages, so this worker renders notifications
  * itself via the standard Web Push `push` event instead of importing the
  * Firebase SDK. The page passes its own registration of this worker to
- * FCM's getToken(), which binds the push subscription here.
+ * FCM's register(), which binds the push subscription here.
  *
  * Payload data shape (set by the controlplane):
  *   { type: 'reply-ready', status, tag, title, body }
