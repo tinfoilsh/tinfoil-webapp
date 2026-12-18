@@ -491,7 +491,7 @@ it('shows a shared reply’s Bunker step as a line that opens nothing, without i
   )
 
   const step = screen.getByRole('button', {
-    name: 'Finished working Counting rows',
+    name: 'Worked in a Tinfoil Bunker Counting rows',
   })
   expect(step).toBeDisabled()
   expect(step).not.toHaveAttribute('aria-controls')

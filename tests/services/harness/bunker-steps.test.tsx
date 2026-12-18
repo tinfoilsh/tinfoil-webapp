@@ -217,7 +217,7 @@ describe('a remote_bash call', () => {
       }),
     )
 
-    expect(step(`Finished working ${SUMMARY}`)).toBeInTheDocument()
+    expect(step(`Worked in a Tinfoil Bunker ${SUMMARY}`)).toBeInTheDocument()
     expect(pageText()).not.toContain('did not finish')
     expectHidden([SCRIPT, STDOUT, 'exitCode'])
   })
@@ -232,7 +232,7 @@ describe('a remote_bash call', () => {
       }),
     )
 
-    expect(step(`Finished working ${SUMMARY}`)).toBeInTheDocument()
+    expect(step(`Worked in a Tinfoil Bunker ${SUMMARY}`)).toBeInTheDocument()
     expect(pageText()).not.toContain('did not finish')
     expectHidden([SCRIPT, STDOUT, STDERR])
   })
@@ -343,7 +343,7 @@ describe('a remote_bash call', () => {
     const group = step('Thought and worked in a Tinfoil Bunker')
     fireEvent.click(group)
     expect(group).toHaveAttribute('aria-expanded', 'true')
-    expect(step(`Finished working ${SUMMARY}`)).toBeInTheDocument()
+    expect(step(`Worked in a Tinfoil Bunker ${SUMMARY}`)).toBeInTheDocument()
     expectHidden([SCRIPT, STDOUT])
   })
 })
@@ -383,7 +383,7 @@ describe.each([
   it('is done once its result arrives', async () => {
     await streamReply(toolCall(tool, args, done))
 
-    expect(step(`Finished working ${summary}`)).toBeInTheDocument()
+    expect(step(`Worked in a Tinfoil Bunker ${summary}`)).toBeInTheDocument()
     expect(pageText()).not.toContain('did not finish')
     expectHidden(hidden)
   })

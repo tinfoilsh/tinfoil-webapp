@@ -502,7 +502,7 @@ const DefaultMessageComponent = ({
             case 'bunker_step':
               return (
                 <div key={block.id} className="no-scroll-anchoring w-full px-4">
-                  <BunkerStepProcess step={block} />
+                  <BunkerStepProcess step={block} alone />
                 </div>
               )
             case 'tool_call': {

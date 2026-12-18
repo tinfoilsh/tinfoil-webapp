@@ -18,6 +18,9 @@ const FAILURES: Readonly<Record<string, string>> = {
 }
 
 const WORKING = 'Working within a Tinfoil Bunker'
+// What a finished step says when it is a reply's only work, so no group
+// line above it names the Bunker.
+const WORKED_ALONE = 'Worked in a Tinfoil Bunker'
 
 // What a Bunker step is doing, or how it ended.
 export function bunkerStepTitle(step: TimelineBunkerStepBlock): string {
@@ -37,10 +40,20 @@ export function bunkerStepTitle(step: TimelineBunkerStepBlock): string {
 }
 
 // What a Bunker step's header says it is doing, or how it ended.
-export function BunkerStepLabel({ step }: { step: TimelineBunkerStepBlock }) {
+export function BunkerStepLabel({
+  step,
+  alone = false,
+}: {
+  step: TimelineBunkerStepBlock
+  alone?: boolean
+}) {
   return (
     <span>
-      <span className="font-medium">{bunkerStepTitle(step)}</span>
+      <span className="font-medium">
+        {alone && step.status === 'completed'
+          ? WORKED_ALONE
+          : bunkerStepTitle(step)}
+      </span>
       {step.status === 'stopped' && (
         <span className="font-normal"> — stopped</span>
       )}
@@ -50,6 +63,8 @@ export function BunkerStepLabel({ step }: { step: TimelineBunkerStepBlock }) {
 
 interface BunkerStepProcessProps {
   step: TimelineBunkerStepBlock
+  // Whether the step stands outside a group of work.
+  alone?: boolean
 }
 
 // A Bunker tool's call as one step of the reply's work, with the model's
@@ -57,11 +72,12 @@ interface BunkerStepProcessProps {
 // reply's Bunker panel at the step where the chat has one.
 export const BunkerStepProcess = memo(function BunkerStepProcess({
   step,
+  alone = false,
 }: BunkerStepProcessProps) {
   const panel = useBunkerPanel()
   return (
     <StepHeader
-      label={<BunkerStepLabel step={step} />}
+      label={<BunkerStepLabel step={step} alone={alone} />}
       detail={step.summary}
       isRunning={step.status === 'running'}
       startedAt={step.startedAt}
