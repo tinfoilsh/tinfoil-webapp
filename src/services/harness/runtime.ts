@@ -6,6 +6,7 @@ import {
   USER_PREFS_PENDING_PROFILE_MERGE,
 } from '@/constants/storage-keys'
 import { encryptionService } from '@/services/encryption/encryption-service'
+import { BUNKER_TURN_WAIT_MS, BunkerKeyring } from '@/services/keys/bunker-keys'
 import { workspaceStorageKey } from '@/services/workspaces'
 import {
   CLOUD_SYNC_SETTING_CHANGED_EVENT,
@@ -33,6 +34,7 @@ import {
   promptCacheSecret,
 } from './prompt-cache-secret'
 import {
+  BUNKER_FEATURE,
   ERROR_ACTIONS,
   ERROR_CODES,
   PROMPT_CACHE_SECRET_FEATURE,
@@ -42,6 +44,7 @@ import {
 import { HarnessError } from './sse'
 import { createStore } from './store'
 import type {
+  BunkerKeys,
   Json,
   PresetUpdate,
   PromptEdits,
@@ -182,6 +185,53 @@ const QUEUED_UPLOADS: ReadonlySet<HarnessRoute> = new Set([
   ROUTES.projectDocumentUpload,
 ])
 
+// The deletions of stored chats, which carry the account's Bunker keys while
+// the session offers Bunkers and the keys are held, so the harness removes
+// each chat's directory in the Bunker before the chat. It refuses a
+// deletion it cannot do so for, and leaves the chat as it was.
+const BUNKER_DELETIONS: ReadonlySet<HarnessRoute> = new Set([
+  ROUTES.delete,
+  ROUTES.deleteAll,
+])
+// How many times a deletion is sent again while the Bunker starts, and the
+// wait between, unless the harness names one.
+const BUNKER_STARTING_RETRIES = 5
+const BUNKER_STARTING_WAIT_MS = 1_000
+const MS_PER_SECOND = 1_000
+
+// Waits, or less if the signal ends first.
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve()
+    const done = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal.addEventListener('abort', done, { once: true })
+  })
+}
+
+// A deletion the Bunker kept from happening, as the user is told of it: the
+// chats are as they were, so it is a refusal, to be tried again later.
+function notDeleted(path: HarnessRoute, cause: HarnessError): HarnessError {
+  return new HarnessError({
+    code: cause.code,
+    action: ERROR_ACTIONS.retry,
+    message:
+      path === ROUTES.delete
+        ? 'This chat could not be deleted right now. Try again in a moment.'
+        : 'The chats could not be deleted right now. Try again in a moment.',
+  })
+}
+
+const isBunkerRefusal = (cause: unknown): cause is HarnessError =>
+  cause instanceof HarnessError &&
+  (cause.code === ERROR_CODES.bunkerStarting ||
+    cause.code === ERROR_CODES.bunkerUnavailable ||
+    cause.code === ERROR_CODES.bunkerKeyMismatch)
+
 export class HarnessAPI {
   readonly lifetime = new AbortController()
   private contentLifetime = new AbortController()
@@ -195,6 +245,13 @@ export class HarnessAPI {
   private unsavedProfile: Profile[] = []
   private changeTokens: ChangeTokens | undefined
   readonly syncStatus = createStore<CloudSyncStatus>(UNSYNCED)
+  // The account's Bunker keys, confirmed once its content key is unlocked.
+  readonly bunker = new BunkerKeyring(this, (cause) =>
+    logError('Failed to start the Bunker', cause, {
+      component: 'HarnessAPI',
+      action: 'bunkerKeys',
+    }),
+  )
 
   reportSynced() {
     if (this.lifetime.signal.aborted) return
@@ -280,6 +337,7 @@ export class HarnessAPI {
     this.syncStatus.set(UNSYNCED)
     this.contentLifetime.abort()
     this.contentLifetime = new AbortController()
+    this.bunker.reset()
     this.profileVersion++
     this.showProfile(this.keptProfile(), {
       keyReady: false,
@@ -339,6 +397,21 @@ export class HarnessAPI {
     const key = keyless ? undefined : this.key()
     return key ? { key } : {}
   }
+  // Whether this account's stored chats may work in its Bunker: only with
+  // cloud sync, and while the session offers it. Otherwise nothing of the
+  // Bunker is made, kept or sent.
+  get bunkerEnabled(): boolean {
+    return this.cloud && view.session?.features[BUNKER_FEATURE] === true
+  }
+  // The Bunker keys a stored chat's turns carry, once the harness accepted
+  // them. A turn goes without them rather than wait long for the Bunker, and
+  // waits no longer than `cap`.
+  async bunkerKeys(cap?: number): Promise<BunkerKeys | undefined> {
+    if (!this.bunkerEnabled) return undefined
+    const keys = await this.bunker.keys(cap)
+    this.lifetime.signal.throwIfAborted()
+    return keys
+  }
   // The secret a turn scopes its prompt cache with: the one in the profile
   // the harness stores for the account, which its other devices send too,
   // while that profile is the one shown, and otherwise this browser's own.
@@ -355,13 +428,74 @@ export class HarnessAPI {
     { signal, keyless = false }: RequestOptions = {},
   ): Promise<T> {
     const requestSignal = this.signal({ signal, keyless })
+    const key = this.keyed(keyless)
+    if (key.key && BUNKER_DELETIONS.has(path) && this.bunkerEnabled)
+      return this.deleteWithBunker<T>(path, { ...key, ...input }, requestSignal)
     const result = await this.client.post<T>(
       path,
-      { ...this.keyed(keyless), ...input },
+      { ...key, ...input },
       requestSignal,
     )
     requestSignal.throwIfAborted()
     return result
+  }
+  // Deletes stored chats with the Bunker keys when they are held, waiting
+  // for them no longer than a turn does. While the Bunker starts the
+  // deletion is sent again a few times; keys refused as not the stored ones
+  // are read again and the deletion sent once more with them. A deletion
+  // the Bunker still keeps from happening fails as one to try again later.
+  private async deleteWithBunker<T>(
+    path: HarnessRoute,
+    input: object,
+    signal: AbortSignal,
+  ): Promise<T> {
+    let bunkerKeys = await this.bunkerKeys(BUNKER_TURN_WAIT_MS)
+    signal.throwIfAborted()
+    let starting = 0
+    let refreshed = false
+    for (;;) {
+      const body: object & { bunkerKeys?: BunkerKeys } = {
+        ...input,
+        ...(bunkerKeys ? { bunkerKeys } : {}),
+      }
+      try {
+        const result = await this.client.post<T>(path, body, signal)
+        signal.throwIfAborted()
+        return result
+      } catch (cause) {
+        if (!bunkerKeys || !isBunkerRefusal(cause)) throw cause
+        if (
+          cause.code === ERROR_CODES.bunkerStarting &&
+          starting < BUNKER_STARTING_RETRIES
+        ) {
+          starting++
+          await wait(
+            cause.detail.retryAfter !== undefined
+              ? cause.detail.retryAfter * MS_PER_SECOND
+              : BUNKER_STARTING_WAIT_MS,
+            signal,
+          )
+          signal.throwIfAborted()
+          continue
+        }
+        if (cause.code === ERROR_CODES.bunkerKeyMismatch && !refreshed) {
+          refreshed = true
+          try {
+            bunkerKeys = await this.bunker.refresh()
+          } catch (refreshing) {
+            signal.throwIfAborted()
+            logError('Failed to read the Bunker keys again', refreshing, {
+              component: 'HarnessAPI',
+              action: 'deleteWithBunker',
+            })
+            throw notDeleted(path, cause)
+          }
+          signal.throwIfAborted()
+          continue
+        }
+        throw notDeleted(path, cause)
+      }
+    }
   }
   // Ends with this API, and with the content key unless the request reads
   // none.
@@ -612,6 +746,9 @@ export class HarnessAPI {
         })
         writeCloudProfileCache(this.userId, profile)
         this.sharePromptCacheSecret(profile)
+        // Starts the account's Bunker as soon as the content key is
+        // unlocked, so it is warm for the first command.
+        if (this.bunkerEnabled) this.bunker.start()
       }
     } catch (cause) {
       this.lifetime.signal.throwIfAborted()
