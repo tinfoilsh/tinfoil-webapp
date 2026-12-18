@@ -65,6 +65,8 @@ export function ReportReplyModal({
   const reasonLabelId = useId()
   const noteId = useId()
   const signedIn = !!api.userId
+  // A reply without text, as one holding only a widget, has none to include.
+  const hasText = !!reply.content?.trim()
 
   useEffect(() => {
     if (current !== api) onClose()
@@ -169,20 +171,24 @@ export function ReportReplyModal({
 
       <div className="mt-3 flex items-start justify-between gap-4">
         <div>
-          <div className="font-aeonik text-sm font-medium text-content-primary">
-            Include the reply&apos;s text
-          </div>
-          <p className="mt-1 font-aeonik-fono text-xs text-content-muted">
+          {hasText && (
+            <div className="mb-1 font-aeonik text-sm font-medium text-content-primary">
+              Include the reply&apos;s text
+            </div>
+          )}
+          <p className="font-aeonik-fono text-xs text-content-muted">
             {includeText
               ? "The reply's text leaves end-to-end encryption and is sent to Tinfoil with your report, where Tinfoil staff can read it. Your question and the rest of the chat are never sent."
               : "Without the text, Tinfoil sees only your reason, your note, the day of the reply, the model and this app's version. The chat stays end-to-end encrypted."}
           </p>
         </div>
-        <ToggleSwitch
-          checked={includeText}
-          onChange={setIncludeText}
-          aria-label="Include the reply's text"
-        />
+        {hasText && (
+          <ToggleSwitch
+            checked={includeText}
+            onChange={setIncludeText}
+            aria-label="Include the reply's text"
+          />
+        )}
       </div>
 
       <p className="mt-4 font-aeonik-fono text-xs text-content-muted">

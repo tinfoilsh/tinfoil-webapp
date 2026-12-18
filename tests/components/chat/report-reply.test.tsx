@@ -13,7 +13,15 @@ import {
   waitFor,
   within,
 } from '@testing-library/react'
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest'
 import { client, signIn } from '../../harness-fixture'
 
 vi.mock('@/config', async (importOriginal) => ({
@@ -234,6 +242,64 @@ describe('reporting a reply', () => {
 
     renderReply(reply, true)
     expect(menuItems()).toEqual(['Report this reply'])
+  })
+
+  it('offers only the report on a reply without text, with no switch to include its text', async () => {
+    client.reportReply.mockResolvedValue(undefined)
+    // jsdom applies no stylesheet: this is Tailwind's rule for the class that
+    // hides a reply's actions until they show.
+    const style = document.createElement('style')
+    style.textContent = '.opacity-0 { opacity: 0 }'
+    document.head.append(style)
+    onTestFinished(() => style.remove())
+    renderReply(
+      messageView({
+        id: 'msg_widget',
+        role: 'assistant',
+        createdAt: '2026-12-18T12:00:00.000Z',
+        model: 'gpt-oss-120b',
+        timeline: [
+          {
+            id: 'call-1',
+            type: 'tool_call',
+            toolCallId: 'call-1',
+            name: 'render_message_compose',
+            arguments: JSON.stringify({
+              channel: 'message',
+              title: 'Reply draft',
+              variants: [{ label: 'Concise', body: 'Thanks.' }],
+            }),
+            complete: true,
+          },
+        ],
+      }),
+    )
+
+    expect(screen.getByText('Reply draft')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'More actions' })).toBeVisible()
+    expect(menuItems()).toEqual(['Report this reply'])
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Report this reply' }))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Report this reply',
+    })
+    expect(within(dialog).queryByRole('checkbox')).toBeNull()
+    expect(within(dialog).queryByText("Include the reply's text")).toBeNull()
+    expect(within(dialog).getByText(/^Without the text/)).toBeInTheDocument()
+    fireEvent.click(
+      within(dialog).getByRole('radio', { name: 'Something else' }),
+    )
+    fireEvent.click(sendButton(dialog))
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(client.reportReply.mock.calls.map(([sent]) => sent)).toEqual([
+      {
+        id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+        reason: 'other',
+        model: 'gpt-oss-120b',
+        client: 'web',
+        client_version: '1.3.6',
+        replied_on: '2026-12-18',
+      },
+    ])
   })
 
   it('offers no report in a chat for a reply the chat service has not stored', () => {

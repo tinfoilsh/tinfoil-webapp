@@ -351,12 +351,9 @@ const DefaultMessageComponent = ({
   }, [message.timestamp])
   const showAssistantFooter =
     !isUser && showMetadata && !(isStreaming && isLastMessage)
+  // A reply without text, as one holding only a widget, can be reported too.
   const canReport =
-    !!allowReport &&
-    !isUser &&
-    !!message.content &&
-    !isStreaming &&
-    !message.isError
+    !!allowReport && !isUser && showMetadata && !isStreaming && !message.isError
   const reportItem = React.useMemo<MessageOverflowMenuItem | null>(
     () =>
       canReport
@@ -1000,9 +997,13 @@ const DefaultMessageComponent = ({
       {showAssistantFooter && (
         <div className="mt-4 flex w-full flex-col items-start gap-2 px-4 md:flex-row-reverse md:items-center md:justify-between md:gap-3">
           <MessageMetadata modelDisplayName={modelDisplayName} />
+          {/* A reply without text has only its report, which shows once the
+              reply has finished. */}
           <div
             className={`flex items-center gap-1 transition-opacity duration-500 ease-in-out ${
-              showActions ? 'opacity-100' : 'pointer-events-none opacity-0'
+              showActions || !message.content
+                ? 'opacity-100'
+                : 'pointer-events-none opacity-0'
             }`}
           >
             {!hideActions && !isEditing && message.content && (
@@ -1056,7 +1057,7 @@ const DefaultMessageComponent = ({
                 />
               </>
             )}
-            {hideActions && !isEditing && reportItem && (
+            {(hideActions || !message.content) && !isEditing && reportItem && (
               <MessageOverflowMenu
                 isDarkMode={isDarkMode}
                 items={[reportItem]}
