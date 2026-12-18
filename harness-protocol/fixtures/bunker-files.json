@@ -142,7 +142,7 @@
         },
         "metadata": {
           "bunker": {
-            "configDigest": "00000000000000000000000000000000000a5d5d5d5d5d5d5d5d5d5d5d5d5d5d",
+            "configDigest": "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d",
             "verifiedAt": "2026-01-01T00:00:00Z"
           }
         }
@@ -180,27 +180,27 @@
       "event": {
         "type": "TOOL_CALL_RESULT",
         "timestamp": "2026-01-01T00:00:10Z",
-        "messageId": "msg_0000000000000000000000000000000b",
+        "messageId": "msg_0000000000000000000000000000000a",
         "toolCallId": "out",
         "role": "tool",
         "content": {
-          "attachmentId": "00000000000000000000000000000000000c",
+          "attachmentId": "00000000000000000000000000000000000b",
           "fileName": "totals.csv",
-          "size": 9
+          "size": 3
         },
         "metadata": {
           "attachment": {
-            "id": "00000000000000000000000000000000000c",
+            "id": "00000000000000000000000000000000000b",
             "kind": "document",
             "fileName": "totals.csv",
             "mimeType": "text/csv; charset=utf-8",
-            "size": 9,
+            "size": 3,
             "hasOriginal": true,
             "originalFileName": "totals.csv",
             "originalMimeType": "text/csv; charset=utf-8"
           },
           "bunker": {
-            "configDigest": "00000000000000000000000000000000000a5d5d5d5d5d5d5d5d5d5d5d5d5d5d",
+            "configDigest": "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d",
             "verifiedAt": "2026-01-01T00:00:00Z"
           }
         }
@@ -269,11 +269,11 @@
               "isInterrupted": false,
               "attachments": [
                 {
-                  "id": "00000000000000000000000000000000000c",
+                  "id": "00000000000000000000000000000000000b",
                   "kind": "document",
                   "fileName": "totals.csv",
                   "mimeType": "text/csv; charset=utf-8",
-                  "size": 9,
+                  "size": 3,
                   "hasOriginal": true,
                   "originalFileName": "totals.csv",
                   "originalMimeType": "text/csv; charset=utf-8"
@@ -345,9 +345,9 @@
             "name": "bunker_export",
             "progress": [],
             "result": {
-              "attachmentId": "00000000000000000000000000000000000c",
+              "attachmentId": "00000000000000000000000000000000000b",
               "fileName": "totals.csv",
-              "size": 9
+              "size": 3
             },
             "toolCallId": "out",
             "type": "tool_call"
