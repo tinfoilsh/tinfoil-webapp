@@ -148,6 +148,45 @@ describe('RateLimitUsage', () => {
     expect(screen.getByText('100K / 2M')).toBeInTheDocument()
   })
 
+  it('shows an idle Max session after its reset while the day keeps its deadline', async () => {
+    const sessionEnd = '2026-07-24T10:16:00Z'
+    const dayEnd = '2026-07-25T02:00:00Z'
+    const monthEnd = '2026-08-01T00:00:00Z'
+    const quota = (used: number) => ({
+      kind: 'hourly' as const,
+      plan: 'max',
+      windows: [
+        {
+          id: 'session',
+          used_percent: used,
+          resets_at: used ? sessionEnd : monthEnd,
+        },
+        { id: 'day', used_percent: 30, resets_at: dayEnd },
+        { id: 'month', used_percent: 3, resets_at: monthEnd },
+      ],
+    })
+    const resetLabel = (date: string) =>
+      `Resets ${new Date(date).toLocaleString(undefined, {
+        dateStyle: 'short',
+        timeStyle: 'short',
+      })}`
+    render(<RateLimitUsage isPremium />)
+    act(() => client.onRateLimit?.(quota(40)))
+    expect(screen.getByText(resetLabel(sessionEnd))).toBeInTheDocument()
+    client.refreshUsage.mockImplementationOnce(async () => {
+      client.onRateLimit?.(quota(0))
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(31 * 1000)
+    })
+    expect(screen.getByText('Starts on first use')).toBeInTheDocument()
+    expect(screen.getByText(resetLabel(dayEnd))).toBeInTheDocument()
+    expect(screen.getByText(resetLabel(monthEnd))).toBeInTheDocument()
+    expect(
+      screen.getByRole('progressbar', { name: '5 hours' }),
+    ).toHaveAttribute('aria-valuenow', '0')
+  })
+
   it('hides known budgets without a confirmed subscription and after it ends', async () => {
     const { container, rerender } = render(<RateLimitUsage isPremium={false} />)
     await refreshSession(hourly(0))

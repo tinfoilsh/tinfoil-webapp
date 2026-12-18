@@ -138,11 +138,12 @@ export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
               className="h-1.5"
             />
             <p className="text-content-muted">
-              {id === 'month' ? 'Resets' : 'Next refill'}{' '}
-              {new Date(resets_at).toLocaleString(undefined, {
-                dateStyle: 'short',
-                timeStyle: 'short',
-              })}
+              {id !== 'month' && used_percent === 0
+                ? 'Starts on first use'
+                : `Resets ${new Date(resets_at).toLocaleString(undefined, {
+                    dateStyle: 'short',
+                    timeStyle: 'short',
+                  })}`}
             </p>
           </div>
         ))}
