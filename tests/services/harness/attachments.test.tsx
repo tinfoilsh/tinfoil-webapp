@@ -685,6 +685,110 @@ describe('keeping a file as it was uploaded', () => {
     ])
   })
 
+  it('queues a picked GIF to play from the file itself, the same blob each time the queue shows it', async () => {
+    signIn({ cloud: true })
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+      throw new Error(`Unexpected ${path}`)
+    })
+    const blink: AttachmentDescriptor = {
+      id: 'att_blink',
+      kind: 'image',
+      fileName: 'blink.gif',
+      mimeType: 'image/jpeg',
+      size: 6,
+      thumbnail: 'Ymxpbms=',
+      base64: 'Y29weQ==',
+    }
+    client.upload.mockResolvedValue({ attachment: blink })
+    const replied = gate()
+    const dequeued = gate()
+    client.events
+      .mockImplementationOnce(runUntil(replied.promise))
+      .mockImplementationOnce(async function* (_path: string, input: Turn) {
+        yield {
+          id: 0,
+          event: {
+            type: 'STATE_DELTA',
+            threadId: input.threadId!,
+            runId: 'queued-1',
+            delta: [
+              {
+                op: 'add',
+                path: '/queue/-',
+                value: {
+                  queueId: 'queued-1',
+                  kind: 'send',
+                  content: input.content!,
+                  quote: null,
+                  attachments: [
+                    {
+                      id: blink.id,
+                      kind: blink.kind,
+                      fileName: blink.fileName,
+                      mimeType: blink.mimeType,
+                      thumbnail: blink.thumbnail,
+                    },
+                  ],
+                  createdAt: 't1',
+                },
+              },
+            ],
+          },
+        }
+        await dequeued.promise
+        yield {
+          id: 1,
+          event: {
+            type: 'RUN_FINISHED',
+            threadId: input.threadId!,
+            runId: 'queued-1',
+            metadata: { cancelled: true },
+          },
+        }
+      })
+    const { result, rerender } = renderHook(() => useThread())
+    await waitFor(() => expect(result.current.loadingChats).toBe(false))
+    const uploaded = await result.current.upload(
+      new File(['GIF89a'], 'blink.gif', { type: 'image/gif' }),
+    )
+
+    try {
+      act(() => {
+        void result.current.send({ content: 'Hello' })
+      })
+      await waitFor(() => expect(result.current.status).toBe('streaming'))
+      act(() => {
+        void result.current.send({
+          content: 'Look at this',
+          attachments: [uploaded],
+        })
+      })
+      await waitFor(() =>
+        expect(
+          result.current.queue.filter(({ sending }) => !sending),
+        ).toHaveLength(1),
+      )
+      const [queued] = result.current.queue[0].attachments!
+      expect(queued).toMatchObject({
+        id: blink.id,
+        mimeType: 'image/jpeg',
+        thumbnailBase64: 'Ymxpbms=',
+      })
+      expect(queued.pickedGif?.type).toBe('image/gif')
+      expect(await queued.pickedGif?.text()).toBe('GIF89a')
+      rerender()
+      expect(result.current.queue[0].attachments![0].pickedGif).toBe(
+        queued.pickedGif,
+      )
+    } finally {
+      await act(async () => {
+        dequeued.resolve()
+        replied.resolve()
+      })
+    }
+  })
+
   it('leaves where the harness kept a file out of a chat this device keeps', async () => {
     signIn({ cloud: true })
     client.post.mockImplementation(async (path: string) => {

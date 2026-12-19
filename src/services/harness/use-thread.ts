@@ -5,11 +5,7 @@ import type {
   QueuedMessage,
   Attachment as UIAttachment,
 } from '@/components/chat/types'
-import {
-  DEFAULT_CHAT_TITLE,
-  GIF_IMAGE_TYPE,
-  TEMPORARY_CHAT_TITLE,
-} from '@/constants/chat'
+import { DEFAULT_CHAT_TITLE, TEMPORARY_CHAT_TITLE } from '@/constants/chat'
 import {
   ENCRYPTION_KEY_CHANGED_EVENT,
   encryptionService,
@@ -1012,14 +1008,8 @@ export function useThread(
       ? {
           attachments: queuedAttachmentViews(item.attachments).map(
             (attachment) => {
-              const original = attachments.originals.get(attachment.id)
-              return original?.mimeType === GIF_IMAGE_TYPE
-                ? {
-                    ...attachment,
-                    mimeType: original.mimeType,
-                    thumbnailBase64: original.base64,
-                  }
-                : attachment
+              const pickedGif = attachments.pickedGif(attachment.id)
+              return pickedGif ? { ...attachment, pickedGif } : attachment
             },
           ),
         }

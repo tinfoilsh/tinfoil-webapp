@@ -126,6 +126,9 @@ export type Attachment = {
   mimeType?: string
   base64?: string
   thumbnailBase64?: string
+  // The GIF the user picked, while this page holds it, which plays in place
+  // of the still thumbnail before the chat shows the image.
+  pickedGif?: Blob
   textContent?: string
   description?: string
   fileSize?: number

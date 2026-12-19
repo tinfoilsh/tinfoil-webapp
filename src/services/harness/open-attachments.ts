@@ -1,3 +1,4 @@
+import { GIF_IMAGE_TYPE } from '@/constants/chat'
 import type { AttachmentOriginal } from '@/services/storage/indexed-db'
 import { base64ToUint8Array } from '@/utils/binary-codec'
 import { logError } from '@/utils/error-handling'
@@ -55,6 +56,20 @@ export class OpenAttachments {
   readonly uploads = new Map<string, AttachmentDescriptor>()
   readonly originals = new Map<string, AttachmentOriginal>()
   private readonly texts = new Map<string, Promise<string>>()
+  private readonly gifs = new WeakMap<AttachmentOriginal, Blob>()
+
+  // The GIF the user picked for an image, read into a blob once, so a view
+  // that shows it keeps the same blob.
+  pickedGif(id: string): Blob | undefined {
+    const original = this.originals.get(id)
+    if (original?.mimeType !== GIF_IMAGE_TYPE) return undefined
+    let gif = this.gifs.get(original)
+    if (!gif) {
+      gif = imageBlob(original)
+      this.gifs.set(original, gif)
+    }
+    return gif
+  }
 
   // The originals of the images of a turn, by attachment id.
   originalsOf(attachments: readonly AttachmentDescriptor[]) {
