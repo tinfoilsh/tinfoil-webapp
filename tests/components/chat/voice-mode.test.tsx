@@ -4,12 +4,9 @@ import {
 } from '@/components/chat/hooks/use-voice-mode'
 import type { VoiceChat } from '@/services/harness/chat-turns'
 import { ERROR_ACTIONS, ERROR_CODES } from '@/services/harness/protocol'
+import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
-import {
-  VOICE_LOUDNESS,
-  VOICE_OUTPUT,
-  VOICE_TURN_DETECTION,
-} from '@/services/harness/voice'
+import { VOICE_LOUDNESS, VOICE_TURN_DETECTION } from '@/services/harness/voice'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import {
   VoiceAssistant,
@@ -21,6 +18,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   client,
   signIn,
+  testSession,
+  testVoiceCatalog,
   VOICE_KEY,
   VOICE_KEY_SPKI,
   voiceVerification,
@@ -119,7 +118,6 @@ describe('voice mode', () => {
     expect(made.session).toEqual({
       audio: {
         input: { turn_detection: VOICE_TURN_DETECTION },
-        output: VOICE_OUTPUT,
       },
     })
     expect(made.loudness).toBe(VOICE_LOUDNESS)
@@ -222,6 +220,7 @@ describe('voice mode', () => {
   })
 
   it('uses the selected preset immediately, including a settings change during a conversation', async () => {
+    publish({ session: { ...testSession, voiceCatalog: testVoiceCatalog } })
     const { chat } = voiceChat()
     const page = renderHook(() =>
       useVoiceMode({
@@ -230,22 +229,71 @@ describe('voice mode', () => {
         onError: vi.fn(),
       }),
     )
-    const selected = { voice: 'casual_female', speed: 1.1 }
+    const selected = {
+      model: testVoiceCatalog.model,
+      voice: 'lake',
+      speed: 1.1,
+    }
     await act(() => page.result.current.start(selected))
-    expect(made.session?.audio?.output).toEqual({
-      model: 'voxtral-tts',
-      ...selected,
-    })
-    const saved = { voice: 'es_female', speed: 1.25 }
+    expect(made.session?.audio?.output).toEqual(selected)
+    const saved = {
+      model: testVoiceCatalog.model,
+      voice: 'soleil',
+      speed: 1.25,
+    }
     act(() => page.result.current.choose(saved))
     expect(assistant.update).toHaveBeenLastCalledWith({
       audio: { output: saved },
     })
     act(() => page.result.current.stop())
-    await started()
+    const next = await started()
+    expect(made.session?.audio?.output).toEqual(saved)
+    act(() => next.page.result.current.stop())
+    const refreshed = {
+      ...testVoiceCatalog,
+      voices: [{ id: 'new', language: 'Italian', name: 'Luna' }],
+      defaultVoice: 'new',
+      defaultSpeed: 1.45,
+    }
+    act(() => publish({ session: { ...testSession, voiceCatalog: refreshed } }))
+    expect(next.page.result.current.selection?.preset.name).toBe('Luna')
+    await act(() => next.page.result.current.start())
     expect(made.session?.audio?.output).toEqual({
-      model: 'voxtral-tts',
-      ...saved,
+      model: refreshed.model,
+      voice: 'new',
+      speed: 1.45,
+    })
+  })
+
+  it('drops an unavailable pace and does not carry a voice id across models', async () => {
+    publish({ session: { ...testSession, voiceCatalog: testVoiceCatalog } })
+    const { page } = await started()
+    act(() =>
+      page.result.current.choose({
+        model: testVoiceCatalog.model,
+        voice: 'lake',
+        speed: 1.65,
+      }),
+    )
+    act(() => page.result.current.stop())
+    const limited = { ...testVoiceCatalog, maxSpeed: 1.4 }
+    act(() => publish({ session: { ...testSession, voiceCatalog: limited } }))
+    await act(() => page.result.current.start())
+    expect(made.session?.audio?.output).toEqual({
+      model: limited.model,
+      voice: 'lake',
+      speed: limited.defaultSpeed,
+    })
+    act(() => page.result.current.stop())
+    const replacement = { ...testVoiceCatalog, model: testSession.defaultModel }
+    act(() =>
+      publish({ session: { ...testSession, voiceCatalog: replacement } }),
+    )
+    await act(() => page.result.current.start())
+    expect(made.session?.audio?.output).toEqual({
+      model: replacement.model,
+      voice: replacement.defaultVoice,
+      speed: replacement.defaultSpeed,
     })
   })
 

@@ -3,7 +3,7 @@ import { cn } from '@/components/ui/utils'
 import { getProjectColor } from '@/constants/project-colors'
 import { useToast } from '@/hooks/use-toast'
 import { useHarness } from '@/services/harness/provider'
-import type { VoiceChoice } from '@/services/harness/voice'
+import type { VoiceChoice, VoiceSelection } from '@/services/harness/voice'
 import { useReloadHold } from '@/services/reload-when-updated'
 import { dictation } from '@/services/speech/dictation'
 import { chatStorageScope } from '@/services/storage/indexed-db'
@@ -100,7 +100,7 @@ type ChatInputProps = {
 // ends one.
 export interface ComposerVoice {
   status: VoiceStatus
-  choice: VoiceChoice
+  selection: VoiceSelection | undefined
   analyser: (of: VoiceSide) => AnalyserNode | undefined
   onStart: (choice?: VoiceChoice) => void
   onEnd: () => void
@@ -809,7 +809,7 @@ export const ChatInput = memo(function ChatInput({
           {!speaking && isPremium && voice && (
             <VoiceLauncher
               key={chatId}
-              choice={voice.choice}
+              selection={voice.selection}
               onStart={voice.onStart}
               disabled={
                 isRecording || isTranscribing || loadingState !== 'idle'

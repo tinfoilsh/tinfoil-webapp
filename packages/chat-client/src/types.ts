@@ -114,6 +114,7 @@ export type TokenBudget = Schemas['TokenBudget']
 export type RateLimit = Schemas['RateLimit']
 export type SessionModel = Schemas['SessionModel']
 export type Session = Schemas['Session']
+export type VoiceCatalog = Schemas['VoiceCatalog']
 export type VoiceSession = Schemas['VoiceSession']
 export type VoiceSessionRequest =
   operations['voiceSession']['requestBody']['content']['application/json']

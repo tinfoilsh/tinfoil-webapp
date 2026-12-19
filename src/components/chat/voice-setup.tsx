@@ -1,10 +1,8 @@
 import { useToast } from '@/hooks/use-toast'
 import {
-  FASTEST_PACE,
-  SLOWEST_PACE,
-  VOICES,
-  voicePreset,
+  voiceSelection,
   type VoiceChoice,
+  type VoiceSelection,
 } from '@/services/harness/voice'
 import { completeVoiceOnboarding } from '@/services/voice-onboarding'
 import { logError } from '@/utils/error-handling'
@@ -22,25 +20,31 @@ import {
 import { useId, useState } from 'react'
 import { PiWaveform } from 'react-icons/pi'
 
-const LANGUAGES = [...new Set(VOICES.map((voice) => voice.language))]
-const PACE_INCREMENT = 0.01
 const ICON_BUTTON =
   'flex size-9 items-center justify-center rounded-full text-content-secondary hover:bg-surface-muted hover:text-content-primary focus-visible:ring-2 focus-visible:ring-ring'
 
 export interface VoicePreferences {
-  choice: VoiceChoice
+  selection: VoiceSelection
   onSave: (choice: VoiceChoice) => void
 }
 
 function VoiceDialog({
-  choice,
+  selection,
   onSave,
   onClose,
   onboarding = false,
-}: VoicePreferences & { onClose: () => void; onboarding?: boolean }) {
-  const [intro, setIntro] = useState(onboarding)
-  const [draft, setDraft] = useState(choice)
-  const { language } = voicePreset(draft.voice)
+}: {
+  selection: VoiceSelection | undefined
+  onSave: (choice?: VoiceChoice) => void
+  onClose: () => void
+  onboarding?: boolean
+}) {
+  const [showIntro, setShowIntro] = useState(onboarding)
+  const [edit, setDraft] = useState<VoiceChoice>()
+  const current = edit ? voiceSelection(selection?.catalog, edit) : selection
+  const { catalog, choice: draft, preset: selected } = current ?? {}
+  const intro = showIntro || !catalog || !draft || !selected
+  const languages = [...new Set(catalog?.voices.map((item) => item.language))]
   const group = useId()
   return (
     <Dialog open onClose={onClose} className="relative z-[60] font-aeonik">
@@ -53,7 +57,7 @@ function VoiceDialog({
                 type="button"
                 aria-label="Back"
                 className={ICON_BUTTON}
-                onClick={() => setIntro(true)}
+                onClick={() => setShowIntro(true)}
               >
                 <TfArrowLeft className="size-5" aria-hidden />
               </button>
@@ -96,14 +100,16 @@ function VoiceDialog({
                   see or log any recordings. The conversation transcript stays
                   in this chat.
                 </p>
-                <p className="flex gap-3">
-                  <TfAdjustmentToggle
-                    className="mt-0.5 size-5 shrink-0 text-highlight"
-                    aria-hidden
-                  />
-                  Choose a voice and speaking speed. You can change both in
-                  Settings → Chat Settings.
-                </p>
+                {current && (
+                  <p className="flex gap-3">
+                    <TfAdjustmentToggle
+                      className="mt-0.5 size-5 shrink-0 text-highlight"
+                      aria-hidden
+                    />
+                    Choose a voice and speaking speed. You can change both in
+                    Settings → Chat Settings.
+                  </p>
+                )}
               </div>
             ) : (
               <>
@@ -111,50 +117,55 @@ function VoiceDialog({
                   <label className="flex items-center justify-between gap-2 bg-surface-muted px-4 py-3 text-sm text-content-secondary">
                     Voice language
                     <select
-                      value={language}
+                      value={selected.language}
                       className="min-w-0 rounded-md bg-transparent text-sm font-medium text-content-primary focus-visible:ring-2 focus-visible:ring-ring"
                       onChange={(event) => {
-                        const preset = VOICES.find(
+                        const preset = catalog.voices.find(
                           (item) => item.language === event.target.value,
                         )
                         if (preset) setDraft({ ...draft, voice: preset.id })
                       }}
                     >
-                      {LANGUAGES.map((name) => (
+                      {languages.map((name) => (
                         <option key={name}>{name}</option>
                       ))}
                     </select>
                   </label>
                   <fieldset className="divide-y divide-border-subtle">
                     <legend className="sr-only">Voice</legend>
-                    {VOICES.filter(
-                      (preset) => preset.language === language,
-                    ).map((preset) => (
-                      <label
-                        key={preset.id}
-                        className="flex cursor-pointer items-center gap-2.5 px-4 py-3 text-sm hover:bg-surface-muted has-[:checked]:bg-primary/10 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring"
-                      >
-                        <input
-                          className="peer sr-only"
-                          type="radio"
-                          name={group}
-                          value={preset.id}
-                          checked={draft.voice === preset.id}
-                          onChange={() =>
-                            setDraft({ ...draft, voice: preset.id })
-                          }
-                        />
-                        <TfCheckmark
-                          className="invisible size-4 text-highlight peer-checked:visible"
-                          aria-hidden
-                        />
-                        <span className="font-medium">{preset.name}</span>
-                        <span className="ml-auto text-xs text-content-secondary">
-                          {preset.style && `${preset.style} · `}
-                          {preset.gender === 'male' ? 'Male' : 'Female'}
-                        </span>
-                      </label>
-                    ))}
+                    {catalog.voices
+                      .filter((preset) => preset.language === selected.language)
+                      .map((preset) => (
+                        <label
+                          key={preset.id}
+                          className="flex cursor-pointer items-center gap-2.5 px-4 py-3 text-sm hover:bg-surface-muted has-[:checked]:bg-primary/10 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring"
+                        >
+                          <input
+                            className="peer sr-only"
+                            type="radio"
+                            name={group}
+                            value={preset.id}
+                            checked={draft.voice === preset.id}
+                            onChange={() =>
+                              setDraft({ ...draft, voice: preset.id })
+                            }
+                          />
+                          <TfCheckmark
+                            className="invisible size-4 text-highlight peer-checked:visible"
+                            aria-hidden
+                          />
+                          <span className="font-medium">{preset.name}</span>
+                          <span className="ml-auto text-xs text-content-secondary">
+                            {preset.style}
+                            {preset.style && preset.gender && ' · '}
+                            {preset.gender && (
+                              <span className="capitalize">
+                                {preset.gender}
+                              </span>
+                            )}
+                          </span>
+                        </label>
+                      ))}
                   </fieldset>
                 </div>
                 <label className="mt-5 block text-sm">
@@ -167,9 +178,9 @@ function VoiceDialog({
                   <input
                     type="range"
                     className="mt-1 h-7 w-full cursor-pointer accent-primary"
-                    min={SLOWEST_PACE}
-                    max={FASTEST_PACE}
-                    step={PACE_INCREMENT}
+                    min={catalog.minSpeed}
+                    max={catalog.maxSpeed}
+                    step={catalog.speedStep}
                     value={draft.speed}
                     aria-valuetext={`${draft.speed}×`}
                     onChange={(event) =>
@@ -185,9 +196,15 @@ function VoiceDialog({
               type="button"
               data-autofocus
               className="w-full rounded-site-control bg-primary px-4 py-3 text-sm font-medium text-primary-foreground hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring active:bg-primary-active"
-              onClick={() => (intro ? setIntro(false) : onSave(draft))}
+              onClick={() =>
+                intro && current ? setShowIntro(false) : onSave(draft)
+              }
             >
-              {intro ? 'Continue' : onboarding ? 'Start voice' : 'Save'}
+              {intro && current
+                ? 'Continue'
+                : onboarding
+                  ? 'Start voice'
+                  : 'Save'}
             </button>
           </div>
         </DialogPanel>
@@ -197,11 +214,11 @@ function VoiceDialog({
 }
 
 export function VoiceLauncher({
-  choice,
+  selection,
   disabled,
   onStart,
 }: {
-  choice: VoiceChoice
+  selection: VoiceSelection | undefined
   disabled: boolean
   onStart: (choice?: VoiceChoice) => void
 }) {
@@ -219,7 +236,7 @@ export function VoiceLauncher({
       {user && openFor === user.id && !disabled && (
         <VoiceDialog
           onboarding
-          choice={choice}
+          selection={selection}
           onClose={() => setOpenFor(undefined)}
           onSave={(selected) => {
             setOpenFor(undefined)
@@ -242,9 +259,9 @@ export function VoiceLauncher({
   )
 }
 
-export function VoiceSettings({ choice, onSave }: VoicePreferences) {
+export function VoiceSettings({ selection, onSave }: VoicePreferences) {
   const [open, setOpen] = useState(false)
-  const preset = voicePreset(choice.voice)
+  const { preset, choice } = selection
   return (
     <>
       <button
@@ -264,10 +281,10 @@ export function VoiceSettings({ choice, onSave }: VoicePreferences) {
       </button>
       {open && (
         <VoiceDialog
-          choice={choice}
+          selection={selection}
           onClose={() => setOpen(false)}
           onSave={(next) => {
-            onSave(next)
+            if (next) onSave(next)
             setOpen(false)
           }}
         />

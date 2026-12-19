@@ -15,6 +15,7 @@ import {
 import { authTokenManager } from '@/services/auth'
 import { getView, harnessAPI, publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
+import { voiceSelection } from '@/services/harness/voice'
 import { enterWorkspace } from '@/services/workspaces'
 import {
   act,
@@ -34,7 +35,13 @@ import {
   onTestFinished,
   vi,
 } from 'vitest'
-import { client, KEY, signIn, testSession } from '../../harness-fixture'
+import {
+  client,
+  KEY,
+  signIn,
+  testSession,
+  testVoiceCatalog,
+} from '../../harness-fixture'
 import {
   FCM_TOKEN,
   held,
@@ -1084,7 +1091,11 @@ describe('settings while the key is refused', () => {
         isSignedIn
         isPremium
         voicePreferences={{
-          choice: { voice: 'casual_male', speed: 1.38 },
+          selection: voiceSelection(testVoiceCatalog, {
+            model: testVoiceCatalog.model,
+            voice: 'lake',
+            speed: 1.35,
+          })!,
           onSave: save,
         }}
       />,
@@ -1100,13 +1111,17 @@ describe('settings while the key is refused', () => {
     const picker = within(
       await screen.findByRole('dialog', { name: 'Choose a voice' }),
     )
-    expect(picker.getByRole('radio', { name: /Casual · Male/ })).toBeChecked()
+    expect(picker.getByRole('radio', { name: /Lake/ })).toBeChecked()
     fireEvent.change(picker.getByRole('combobox'), {
       target: { value: 'French' },
     })
-    fireEvent.click(picker.getByRole('radio', { name: /Male/ }))
+    fireEvent.click(picker.getByRole('radio', { name: 'Soleil' }))
     fireEvent.click(picker.getByRole('button', { name: 'Save' }))
-    expect(save).toHaveBeenCalledWith({ voice: 'fr_male', speed: 1.38 })
+    expect(save).toHaveBeenCalledWith({
+      model: testVoiceCatalog.model,
+      voice: 'soleil',
+      speed: 1.35,
+    })
     expect(screen.getByRole('dialog', { name: 'Settings' })).toBeVisible()
   })
 

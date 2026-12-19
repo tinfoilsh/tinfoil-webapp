@@ -6,7 +6,7 @@ import {
 import type { HarnessClient } from '@/services/harness/client'
 import { REJOIN_DELAYS_MS } from '@/services/harness/run-controller'
 import { activateAPI, HarnessAPI, publish } from '@/services/harness/runtime'
-import type { RateLimit, Session } from '@/services/harness/types'
+import type { RateLimit, Session, VoiceCatalog } from '@/services/harness/types'
 import { workspaceStorageKey } from '@/services/workspaces'
 import { act } from '@testing-library/react'
 import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
@@ -21,6 +21,21 @@ export const KEY = 'Y29udGVudC1rZXk='
 // account, or this tab for a visitor, so a turn's payload can be compared
 // whole.
 export const CACHE_SECRET = '0123456789abcdef'.repeat(4)
+
+export const testVoiceCatalog: VoiceCatalog = {
+  model: 'gpt-oss-120b',
+  defaultVoice: 'brook',
+  defaultSpeed: 1.1,
+  minSpeed: 0.7,
+  maxSpeed: 1.7,
+  speedStep: 0.05,
+  voices: [
+    { id: 'lake', language: 'English', name: 'Lake', style: 'Relaxed' },
+    { id: 'brook', language: 'English', name: 'Brook', style: 'Bright' },
+    { id: 'ciel', language: 'French', name: 'Ciel' },
+    { id: 'soleil', language: 'French', name: 'Soleil' },
+  ],
+}
 
 export const testSession: Session = {
   protocol: { version: 1, minimum: 1 },

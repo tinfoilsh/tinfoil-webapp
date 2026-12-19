@@ -872,7 +872,7 @@ export function ChatInterface({
       voiceAvailable || voice.active
         ? {
             status: voice.status,
-            choice: voice.choice,
+            selection: voice.selection,
             analyser: voice.analyser,
             onStart: voice.start,
             onEnd: voice.stop,
@@ -882,7 +882,7 @@ export function ChatInterface({
       voiceAvailable,
       voice.active,
       voice.status,
-      voice.choice,
+      voice.selection,
       voice.analyser,
       voice.start,
       voice.stop,
@@ -3122,8 +3122,8 @@ export function ChatInterface({
           isSignedIn={isSignedIn}
           isPremium={isPremium}
           voicePreferences={
-            isPremium && session.features[VOICE_FEATURE]
-              ? { choice: voice.choice, onSave: voice.choose }
+            isPremium && session.features[VOICE_FEATURE] && voice.selection
+              ? { selection: voice.selection, onSave: voice.choose }
               : undefined
           }
           encryptionKey={encryptionKey}

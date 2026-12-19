@@ -4,6 +4,7 @@ import {
   SESSION_KEY_ID,
   sessionKey,
   type AssistantOptions,
+  type Session as RealtimeSession,
 } from 'tinfoil-voice'
 import {
   VOICE_FEATURE,
@@ -12,7 +13,7 @@ import {
   VOICE_STORED_FEATURE,
 } from './protocol'
 import type { HarnessAPI } from './runtime'
-import type { Session, VoiceSession } from './types'
+import type { Session, VoiceCatalog, VoiceSession } from './types'
 
 /**
  * Where the page serves the voice client's two worklets, which
@@ -28,103 +29,71 @@ export const VOICE_WORKLETS = {
  * The voice replies are spoken in: the speech model, one of its voices and
  * its pace.
  */
-export const VOICE_OUTPUT = {
-  model: 'voxtral-tts',
-  voice: 'neutral_male',
-  speed: 1.2,
-} as const
-
-interface VoicePreset {
-  id: string
-  language: string
-  name: string
-  gender: 'male' | 'female'
-  style?: string
-}
+export type VoiceChoice = Pick<
+  RealtimeSession['audio']['output'],
+  'model' | 'voice' | 'speed'
+>
 
 /** The speech model's voice for each kind of voice a user may ask for. */
-export const VOICES: readonly VoicePreset[] = [
-  {
-    id: VOICE_OUTPUT.voice,
-    language: 'English',
-    name: 'Reed',
-    style: 'Neutral',
-    gender: 'male',
-  },
-  {
-    id: 'neutral_female',
-    language: 'English',
-    name: 'Iris',
-    style: 'Neutral',
-    gender: 'female',
-  },
-  {
-    id: 'casual_male',
-    language: 'English',
-    name: 'Miles',
-    style: 'Casual',
-    gender: 'male',
-  },
-  {
-    id: 'casual_female',
-    language: 'English',
-    name: 'Cleo',
-    style: 'Casual',
-    gender: 'female',
-  },
-  {
-    id: 'cheerful_female',
-    language: 'English',
-    name: 'Sunny',
-    style: 'Cheerful',
-    gender: 'female',
-  },
-  { id: 'ar_male', language: 'Arabic', name: 'Sami', gender: 'male' },
-  { id: 'nl_female', language: 'Dutch', name: 'Lotte', gender: 'female' },
-  { id: 'nl_male', language: 'Dutch', name: 'Bram', gender: 'male' },
-  { id: 'fr_female', language: 'French', name: 'Lucie', gender: 'female' },
-  { id: 'fr_male', language: 'French', name: 'Hugo', gender: 'male' },
-  { id: 'de_female', language: 'German', name: 'Lena', gender: 'female' },
-  { id: 'de_male', language: 'German', name: 'Felix', gender: 'male' },
-  { id: 'hi_female', language: 'Hindi', name: 'Anya', gender: 'female' },
-  { id: 'hi_male', language: 'Hindi', name: 'Arun', gender: 'male' },
-  { id: 'it_female', language: 'Italian', name: 'Viola', gender: 'female' },
-  { id: 'it_male', language: 'Italian', name: 'Luca', gender: 'male' },
-  { id: 'pt_female', language: 'Portuguese', name: 'Clara', gender: 'female' },
-  { id: 'pt_male', language: 'Portuguese', name: 'Rui', gender: 'male' },
-  { id: 'es_female', language: 'Spanish', name: 'Inés', gender: 'female' },
-  { id: 'es_male', language: 'Spanish', name: 'Mateo', gender: 'male' },
-]
-
-export function voicePreset(id: string) {
-  return VOICES.find((preset) => preset.id === id) ?? VOICES[0]
-}
-
-export const SLOWEST_PACE = 0.8
-export const FASTEST_PACE = 1.6
+type VoicePreset = VoiceCatalog['voices'][number]
 
 /** The voice and pace a conversation's replies are spoken with. */
-export interface VoiceChoice {
-  voice: string
-  speed: number
+export interface VoiceSelection {
+  catalog: VoiceCatalog
+  choice: VoiceChoice
+  preset: VoicePreset
+}
+
+export function voiceSelection(
+  catalog: VoiceCatalog | undefined,
+  saved?: VoiceChoice,
+): VoiceSelection | undefined {
+  if (!catalog?.model || !catalog.voices?.length) return
+  const {
+    model,
+    voices,
+    defaultVoice,
+    defaultSpeed,
+    minSpeed,
+    maxSpeed,
+    speedStep,
+  } = catalog
+  if (!(
+    speedStep > 0 &&
+    minSpeed > 0 &&
+    minSpeed <= defaultSpeed &&
+    defaultSpeed <= maxSpeed
+  ))
+    return
+  const preferred =
+    saved?.model === model
+      ? voices.find((item) => item.id === saved.voice)
+      : undefined
+  const preset = preferred ?? voices.find((item) => item.id === defaultVoice)
+  if (!preset) return
+  const speed =
+    preferred && saved && saved.speed >= minSpeed && saved.speed <= maxSpeed
+      ? saved.speed
+      : defaultSpeed
+  return { catalog, preset, choice: { model, voice: preset.id, speed } }
 }
 
 /** The voice and pace the user last asked for on this device, or the usual ones. */
-export function voiceChoice(): VoiceChoice {
-  const usual = { voice: VOICE_OUTPUT.voice, speed: VOICE_OUTPUT.speed }
+export function voiceChoice(): VoiceChoice | undefined {
   try {
-    const kept: unknown = JSON.parse(localStorage.getItem(VOICE_CHOICE) ?? '')
-    if (typeof kept !== 'object' || kept === null) return usual
-    const { voice, speed } = kept as Record<string, unknown>
-    return typeof voice === 'string' &&
-      voicePreset(voice).id === voice &&
-      typeof speed === 'number' &&
-      speed >= SLOWEST_PACE &&
-      speed <= FASTEST_PACE
-      ? { voice, speed }
-      : usual
+    const kept: unknown = JSON.parse(
+      localStorage.getItem(VOICE_CHOICE) ?? 'null',
+    )
+    if (typeof kept !== 'object' || kept === null) return
+    const { model, voice, speed } = kept as Record<string, unknown>
+    if (
+      typeof model === 'string' &&
+      typeof voice === 'string' &&
+      typeof speed === 'number'
+    )
+      return { model, voice, speed }
   } catch {
-    return usual
+    return undefined
   }
 }
 

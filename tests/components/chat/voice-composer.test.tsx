@@ -2,11 +2,11 @@ import { ChatInput, type ComposerVoice } from '@/components/chat/chat-input'
 import type { LoadingState } from '@/components/chat/types'
 import { API_BASE_URL } from '@/config'
 import { authTokenManager } from '@/services/auth'
-import { voiceChoice } from '@/services/harness/voice'
+import { voiceSelection } from '@/services/harness/voice'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { signIn } from '../../harness-fixture'
+import { signIn, testVoiceCatalog } from '../../harness-fixture'
 
 const user = vi.hoisted(() => ({
   id: 'alice',
@@ -40,7 +40,7 @@ describe('ChatInput voice mode', () => {
 
   const voiceWith = (fields: Partial<ComposerVoice> = {}): ComposerVoice => ({
     status: 'off',
-    choice: voiceChoice(),
+    selection: voiceSelection(testVoiceCatalog),
     analyser: () => undefined,
     onStart: vi.fn(),
     onEnd: vi.fn(),
@@ -113,20 +113,25 @@ describe('ChatInput voice mode', () => {
       )
     start()
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    fireEvent.click(screen.getByRole('radio', { name: /Cheerful/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /Lake/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(voice.onStart).not.toHaveBeenCalled()
     expect(post).not.toHaveBeenCalled()
     start()
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(screen.getByRole('radio', { name: /Neutral · Male/ })).toBeChecked()
-    fireEvent.click(screen.getByRole('radio', { name: /Casual · Female/ }))
-    fireEvent.change(screen.getByRole('slider'), { target: { value: '1.04' } })
+    expect(screen.getByRole('radio', { name: /Brook Bright/ })).toBeChecked()
+    fireEvent.click(screen.getByRole('radio', { name: /Lake Relaxed/ }))
+    const speed = screen.getByRole('slider')
+    expect(speed).toHaveAttribute('min', '0.7')
+    expect(speed).toHaveAttribute('max', '1.7')
+    expect(speed).toHaveAttribute('step', '0.05')
+    fireEvent.change(speed, { target: { value: '1.05' } })
     expect(play).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Start voice' }))
     expect(voice.onStart).toHaveBeenCalledWith({
-      voice: 'casual_female',
-      speed: 1.04,
+      model: testVoiceCatalog.model,
+      voice: 'lake',
+      speed: 1.05,
     })
     await waitFor(() => expect(user.reload).toHaveBeenCalledOnce())
     expect(post.mock.calls).toEqual([
@@ -141,6 +146,23 @@ describe('ChatInput voice mode', () => {
         },
       ],
     ])
+  })
+
+  it('starts directly from the introduction without a catalog', async () => {
+    signIn()
+    user.publicMetadata.has_completed_voice_onboarding = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status: 204 })),
+    )
+    const voice = voiceWith({ selection: undefined })
+    renderComposer(voice)
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Start voice conversation' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Start voice' }))
+    expect(voice.onStart).toHaveBeenCalledWith(undefined)
+    await waitFor(() => expect(user.reload).toHaveBeenCalledOnce())
   })
 
   it('starts none while a reply runs, which the chat would refuse', () => {

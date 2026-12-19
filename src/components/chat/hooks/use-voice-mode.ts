@@ -4,17 +4,17 @@ import { HarnessError } from '@/services/harness/sse'
 import {
   keepVoiceChoice,
   VOICE_LOUDNESS,
-  VOICE_OUTPUT,
   VOICE_TURN_DETECTION,
   VOICE_WORKLETS,
   voiceChoice,
+  voiceSelection,
   voiceTransport,
   type VoiceChoice,
 } from '@/services/harness/voice'
 import { useReloadHold } from '@/services/reload-when-updated'
 import type { VoiceStatus } from '@tinfoil/chat-ui/voice-bar'
 import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { VoiceAssistant, type ServerEvent } from 'tinfoil-voice'
 import { lettersOf, type SpokenReply } from './use-spoken-messages'
 import { useStableHandlers } from './use-stable-handlers'
@@ -24,7 +24,7 @@ interface Conversation {
   /** The chat the conversation is in, once its session is open. */
   threadId: string | null
   /** The voice and pace its replies are spoken with. */
-  voice: VoiceChoice
+  voice: VoiceChoice | undefined
   end(error?: unknown): void
 }
 
@@ -74,31 +74,39 @@ export function useVoiceMode({
   converse: (signal: AbortSignal) => Promise<VoiceChat | null>
   onError: (error: unknown) => void
 }) {
-  const { api } = useHarness()
+  const { api, session } = useHarness()
   const [status, setStatus] = useState<VoiceStatus>('off')
   const [hearing, setHearing] = useState(false)
   const [spoken, setSpoken] = useState<SpokenReply | null>(null)
-  const [choice, setChoice] = useState(voiceChoice)
+  const [saved, setSaved] = useState(voiceChoice)
+  const catalog = session?.voiceCatalog
+  const selection = useMemo(
+    () => voiceSelection(catalog, saved),
+    [catalog, saved],
+  )
   const conversationRef = useRef<Conversation | null>(null)
 
-  const choose = (next: VoiceChoice) => {
-    setChoice(next)
+  const choose = (choice: VoiceChoice) => {
+    const next = voiceSelection(catalog, choice)?.choice
+    if (!next) return
+    setSaved(next)
     keepVoiceChoice(next)
     const conversation = conversationRef.current
-    if (!conversation) return
-    conversation.voice = next
-    conversation.assistant?.update({ audio: { output: next } })
+    if (conversation) {
+      conversation.voice = next
+      conversation.assistant?.update({ audio: { output: next } })
+    }
+    return next
   }
 
   const start = async (selected?: VoiceChoice) => {
     if (conversationRef.current) return
-    if (selected) choose(selected)
     const over = new AbortController()
     const { signal } = over
     const conversation: Conversation = {
       assistant: null,
       threadId: null,
-      voice: selected ?? choice,
+      voice: selected ? choose(selected) : selection?.choice,
       end(error) {
         if (signal.aborted) return
         over.abort()
@@ -198,7 +206,7 @@ export function useVoiceMode({
         session: {
           audio: {
             input: { turn_detection: VOICE_TURN_DETECTION },
-            output: { model: VOICE_OUTPUT.model, ...initialVoice },
+            ...(initialVoice && { output: initialVoice }),
           },
         },
         loudness: VOICE_LOUDNESS,
@@ -286,5 +294,5 @@ export function useVoiceMode({
 
   useEffect(() => () => conversationRef.current?.end(), [])
 
-  return { status, active, choice, ...controls, hearing, spoken }
+  return { status, active, selection, ...controls, hearing, spoken }
 }
