@@ -1,0 +1,418 @@
+import {
+  useVoiceMode,
+  voiceErrorMessage,
+} from '@/components/chat/hooks/use-voice-mode'
+import type { VoiceChat } from '@/services/harness/chat-turns'
+import { ERROR_ACTIONS, ERROR_CODES } from '@/services/harness/protocol'
+import { HarnessError } from '@/services/harness/sse'
+import {
+  VOICE_LOUDNESS,
+  VOICE_OUTPUT,
+  VOICE_TURN_DETECTION,
+} from '@/services/harness/voice'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import {
+  VoiceAssistant,
+  type AssistantOptions,
+  type Response,
+  type ServerEvent,
+} from 'tinfoil-voice'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  client,
+  signIn,
+  VOICE_KEY,
+  VOICE_KEY_SPKI,
+  voiceVerification,
+} from '../../harness-fixture'
+
+// The voice client opens a microphone and a WebSocket, which no test has:
+// the hook is given an assistant that records how it was made and is told
+// what the harness would send.
+const assistant = {
+  startMicrophone: vi.fn(async () => {}),
+  close: vi.fn(async () => {}),
+  analyser: vi.fn(),
+  update: vi.fn(),
+}
+let made!: AssistantOptions
+vi.mock('tinfoil-voice', async (original) => ({
+  ...(await original<typeof import('tinfoil-voice')>()),
+  VoiceAssistant: {
+    create: vi.fn(async (options: AssistantOptions) => {
+      made = options
+      return assistant
+    }),
+  },
+}))
+
+const CHAT_ID = 'chat-1'
+
+function voiceChat() {
+  const left = new AbortController()
+  const chat = {
+    session: {
+      ticket: 'ticket-1',
+      sessionId: 'session-1',
+      expiresAt: '2026-05-01T10:01:00Z',
+      threadId: CHAT_ID,
+      instance: 'instance-7',
+    },
+    hear: vi.fn<VoiceChat['hear']>(),
+    follow: vi.fn<VoiceChat['follow']>(
+      (signal) =>
+        new Promise<void>((resolve) =>
+          signal.addEventListener('abort', () => resolve()),
+        ),
+    ),
+    left: left.signal,
+  } satisfies VoiceChat
+  return { chat, leave: () => left.abort() }
+}
+
+async function started(chat: VoiceChat | null = voiceChat().chat) {
+  const onError = vi.fn()
+  const converse = vi.fn(async (_signal: AbortSignal) => chat)
+  const page = renderHook(
+    ({ chatId }) => useVoiceMode({ chatId, converse, onError }),
+    { initialProps: { chatId: CHAT_ID } },
+  )
+  await act(() => page.result.current.start())
+  return { page, onError, converse }
+}
+
+const heard = (delta: string): ServerEvent => ({
+  type: 'conversation.item.input_audio_transcription.delta',
+  item_id: 'item-1',
+  delta,
+})
+const said = (transcript: string): ServerEvent => ({
+  type: 'conversation.item.input_audio_transcription.completed',
+  item_id: 'item-1',
+  transcript,
+})
+const tell = (event: ServerEvent) => act(() => made.onEvent?.(event))
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  localStorage.clear()
+  signIn({ userId: 'alice', locked: true })
+  client.verify.mockResolvedValue(voiceVerification(VOICE_KEY_SPKI))
+})
+
+describe('voice mode', () => {
+  it('opens the session through the chat service, sealed to its attested key, and follows its replies', async () => {
+    const { chat } = voiceChat()
+    const { page } = await started(chat)
+
+    expect(made.url).toBe(
+      'wss://harness.example/v1/voice/realtime?session=session-1',
+    )
+    expect(Buffer.from(made.serverKey).toString('hex')).toBe(VOICE_KEY)
+    expect(await made.credential?.()).toBe('ticket-1')
+    expect(made.worklets).toEqual({
+      capture: '/vendor/voice/capture-worklet.js',
+      player: '/vendor/voice/player-worklet.js',
+    })
+    // The microphone as it is, and the replies in the chat's voice, louder.
+    expect(made.echoCancellation).toBe('own')
+    expect(made.session).toEqual({
+      audio: {
+        input: { turn_detection: VOICE_TURN_DETECTION },
+        output: VOICE_OUTPUT,
+      },
+    })
+    expect(made.loudness).toBe(VOICE_LOUDNESS)
+    expect(assistant.startMicrophone).toHaveBeenCalledOnce()
+    expect(chat.follow).toHaveBeenCalledOnce()
+    expect(page.result.current.active).toBe(true)
+
+    act(() => made.onActivity?.('speaking'))
+    expect(page.result.current.status).toBe('speaking')
+  })
+
+  it('shows a turn as it is heard, and the turns no reply answers yet as one', async () => {
+    const { chat } = voiceChat()
+    await started(chat)
+
+    tell(heard('What '))
+    tell(heard('is it'))
+    expect(chat.hear).toHaveBeenLastCalledWith('What is it')
+    tell(said('What is it?'))
+    expect(chat.hear).toHaveBeenLastCalledWith('What is it?')
+
+    // The caller goes on before the reply.
+    tell(heard('And why'))
+    expect(chat.hear).toHaveBeenLastCalledWith('What is it? And why')
+    tell(said('And why?'))
+    expect(chat.hear).toHaveBeenLastCalledWith('What is it? And why?')
+
+    // Once a reply starts, the next turn is a message of its own.
+    tell({
+      type: 'response.created',
+      response: {
+        id: 'response-1',
+        object: 'realtime.response',
+        status: 'in_progress',
+        output: [],
+        output_modalities: ['audio'],
+      },
+    })
+    tell(heard('Thanks'))
+    expect(chat.hear).toHaveBeenLastCalledWith('Thanks')
+  })
+
+  it('tells how far the voice is with the reply it speaks, and that a turn is being heard', async () => {
+    const { page } = await started()
+    const reply = (id: string, status: Response['status']): Response => ({
+      id,
+      object: 'realtime.response',
+      status,
+      output: [],
+      output_modalities: ['audio'],
+    })
+    const speak = (response: string, item: string, text: string) =>
+      act(() => made.onSpoken?.({ response_id: response, item_id: item, text }))
+
+    tell(heard('Which '))
+    expect(page.result.current.hearing).toBe(true)
+    expect(page.result.current.spoken).toBeNull()
+
+    tell({
+      type: 'response.created',
+      response: reply('reply-1', 'in_progress'),
+    })
+    expect(page.result.current.hearing).toBe(false)
+    expect(page.result.current.spoken).toEqual({
+      reply: 1,
+      reached: 0,
+      cut: false,
+    })
+
+    // Playback reaches the words of each of the reply's items.
+    speak('reply-1', 'item-1', 'The second')
+    speak('reply-1', 'item-2', 'door.')
+    speak('reply-1', 'item-1', 'The second one,')
+    speak('another reply', 'item-9', 'Not this conversation')
+    expect(page.result.current.spoken).toEqual({
+      reply: 1,
+      reached: 'Thesecondone,door.'.length,
+      cut: false,
+    })
+
+    // A reply said to its end shows whole.
+    tell({ type: 'response.done', response: reply('reply-1', 'completed') })
+    expect(page.result.current.spoken).toBeNull()
+
+    // One the caller talks over stays at what was heard of it.
+    tell({
+      type: 'response.created',
+      response: reply('reply-2', 'in_progress'),
+    })
+    speak('reply-2', 'item-1', 'Wait')
+    tell({ type: 'response.done', response: reply('reply-2', 'cancelled') })
+    expect(page.result.current.spoken).toEqual({
+      reply: 2,
+      reached: 4,
+      cut: true,
+    })
+
+    act(() => page.result.current.stop())
+    expect(page.result.current.spoken).toBeNull()
+  })
+
+  it("changes its voice when a reply asks, from the next reply on and for the device's later conversations", async () => {
+    const first = await started()
+
+    act(() => first.page.result.current.adjust({ pace: 'slower' }))
+    act(() => first.page.result.current.adjust({ voice: 'female' }))
+
+    const asked = assistant.update.mock.lastCall?.[0].audio.output
+    expect(assistant.update).toHaveBeenCalledTimes(2)
+    expect(asked.voice).not.toBe(VOICE_OUTPUT.voice)
+    expect(asked.speed).toBeLessThan(VOICE_OUTPUT.speed)
+    act(() => first.page.result.current.stop())
+
+    // The next conversation opens with the voice that was asked for.
+    await started()
+    expect(made.session?.audio?.output).toEqual({
+      model: VOICE_OUTPUT.model,
+      ...asked,
+    })
+  })
+
+  it('takes back a turn of which nothing was recognized', async () => {
+    const { chat } = voiceChat()
+    const { page } = await started(chat)
+
+    tell(heard('uh'))
+    tell({
+      type: 'conversation.item.input_audio_transcription.failed',
+      item_id: 'item-1',
+      error: { code: 'transcription_failed', message: 'no words' },
+    } as ServerEvent)
+
+    expect(chat.hear).toHaveBeenLastCalledWith('')
+    expect(page.result.current.hearing).toBe(false)
+  })
+
+  it.each([
+    {
+      name: 'the user ends it',
+      end: (page: Awaited<ReturnType<typeof started>>['page']) =>
+        act(() => page.result.current.stop()),
+    },
+    {
+      name: 'the view moves to another chat',
+      end: (page: Awaited<ReturnType<typeof started>>['page']) =>
+        page.rerender({ chatId: 'chat-2' }),
+    },
+    {
+      name: 'the page leaves',
+      end: (page: Awaited<ReturnType<typeof started>>['page']) =>
+        page.unmount(),
+    },
+  ])('closes the session when $name', async ({ end }) => {
+    const { chat } = voiceChat()
+    const { page, onError, converse } = await started(chat)
+
+    end(page)
+
+    expect(assistant.close).toHaveBeenCalledOnce()
+    // The signal that ends the opening ends the following too.
+    expect(converse.mock.calls[0][0].aborted).toBe(true)
+    expect(chat.follow.mock.calls[0][0].aborted).toBe(true)
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('closes the session once its replies are no longer followed', async () => {
+    const { chat } = voiceChat()
+    let unfollow!: () => void
+    chat.follow.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          unfollow = resolve
+        }),
+    )
+    const { page, onError } = await started(chat)
+    expect(page.result.current.active).toBe(true)
+
+    await act(async () => unfollow())
+
+    expect(assistant.close).toHaveBeenCalledOnce()
+    expect(page.result.current.status).toBe('off')
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('closes the session and reports why when its replies can no longer be followed', async () => {
+    const { chat } = voiceChat()
+    const refused = new Error('the chat could not be read')
+    chat.follow.mockRejectedValue(refused)
+
+    const { page, onError } = await started(chat)
+
+    expect(assistant.close).toHaveBeenCalledOnce()
+    expect(page.result.current.status).toBe('off')
+    expect(onError).toHaveBeenCalledExactlyOnceWith(refused)
+  })
+
+  it('closes the session at once when it ends while the browser is asked for the microphone', async () => {
+    const { chat } = voiceChat()
+    let refuse!: (error: Error) => void
+    assistant.startMicrophone.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          refuse = reject
+        }),
+    )
+    const onError = vi.fn()
+    const page = renderHook(() =>
+      useVoiceMode({ chatId: CHAT_ID, converse: async () => chat, onError }),
+    )
+    let starting!: Promise<void>
+    act(() => {
+      starting = page.result.current.start()
+    })
+    await waitFor(() => expect(assistant.startMicrophone).toHaveBeenCalled())
+
+    act(() => page.result.current.stop())
+    expect(assistant.close).toHaveBeenCalledOnce()
+    expect(page.result.current.status).toBe('off')
+
+    // The closed assistant gives the microphone back and says so.
+    await act(async () => {
+      refuse(new Error('the session is over'))
+      await starting
+    })
+    expect(chat.follow).not.toHaveBeenCalled()
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('starts nothing in a chat that took a typed turn while the session opened', async () => {
+    const { chat, leave } = voiceChat()
+    leave()
+
+    const { page } = await started(chat)
+
+    expect(VoiceAssistant.create).not.toHaveBeenCalled()
+    expect(page.result.current.status).toBe('off')
+  })
+
+  it('closes the session when the chat takes a typed turn', async () => {
+    const { chat, leave } = voiceChat()
+    const { page } = await started(chat)
+
+    act(() => leave())
+
+    expect(assistant.close).toHaveBeenCalledOnce()
+    expect(page.result.current.status).toBe('off')
+  })
+
+  it('reports a session the harness closed, and one that could not start', async () => {
+    const first = await started()
+    const lost = new Error('the connection was lost')
+    act(() => made.onClose?.(lost))
+    expect(first.onError).toHaveBeenCalledExactlyOnceWith(lost)
+    expect(first.page.result.current.status).toBe('off')
+
+    const denied = new DOMException('denied', 'NotAllowedError')
+    assistant.startMicrophone.mockRejectedValueOnce(denied)
+    const second = await started()
+    await waitFor(() =>
+      expect(second.onError).toHaveBeenCalledExactlyOnceWith(denied),
+    )
+    expect(second.page.result.current.status).toBe('off')
+    expect(assistant.close).toHaveBeenCalledTimes(2)
+  })
+
+  it('opens nothing where the chat can have no conversation', async () => {
+    const { page, onError } = await started(null)
+
+    expect(page.result.current.status).toBe('off')
+    expect(VoiceAssistant.create).not.toHaveBeenCalled()
+    expect(onError).not.toHaveBeenCalled()
+  })
+})
+
+describe('what the user is told of a voice error', () => {
+  it('names the microphone, passes on what the harness says, and otherwise says why it stopped', () => {
+    expect(
+      voiceErrorMessage(new DOMException('denied', 'NotAllowedError')),
+    ).toBe('Could not access the microphone. Please check its permissions.')
+    expect(
+      voiceErrorMessage(
+        new HarnessError(
+          {
+            code: ERROR_CODES.modelUnavailable,
+            action: ERROR_ACTIONS.retry,
+            message: 'The model is not available',
+          },
+          503,
+        ),
+      ),
+    ).toBe('The model is not available')
+    expect(voiceErrorMessage(new Error('the microphone stopped.'))).toBe(
+      'The voice conversation stopped: the microphone stopped.',
+    )
+  })
+})

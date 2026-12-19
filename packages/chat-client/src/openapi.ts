@@ -1286,6 +1286,106 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/v1/voice/session': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Open a voice session
+     * @description Opens a spoken conversation, which a client offers only while the session's features.voice is true, and in a chat the harness stores only while features.voiceStored is. The voice harness, a sidecar of this enclave, hears the caller, finds their turns and speaks the replies; this harness writes each reply as a send turn of the session's chat. The first starts from the chat as this request names it, and each one after it from the chat as the reply before it left it, brought to what the caller heard: a reply heard whole stays as its run wrote it, one that was cut short says what was heard of it, and one nobody heard is left out. The replies are runs of that one chat, one at a time, and the model is told that they are read aloud. A chat kept on the device is sent with this request, and nothing of the conversation is stored: the client keeps the chat that each reply's run returns. A chat the harness stores is named with its content key and sent no chat; its replies are stored turns of it. The harness holds a device chat, or a stored chat's content key, in memory until the session ends: when the voice harness has left it for ten minutes, a minute after it opened when the voice harness never takes it up, or fifteen seconds after its client's last connection closed. A spoken turn neither researches nor calls the tools of connected apps, and draws no widget. A client that sends voiceTool changes the assistant's voice itself when a reply's run carries a call of the tool set_voice, as it would draw a widget: the call's arguments are pace, one of slower, faster and usual, and voice, one of male and female, at least one of them, and the model is told that its voice changes from its next reply on. The chat keeps nothing of such a call. A caller has at most four sessions open.
+     */
+    post: operations['voiceSession']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/voice/runs': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Find a voice session's latest reply
+     * @description Answers with the run of the session's latest reply once it is another than the one the request names, waiting some twenty seconds for one to start, and with null when none did. A client asks again each time, and follows the run with /v1/threads/follow, under the session's threadId and instance, to show what the reply does besides being spoken: what it searches and reads, its sources, and how it ends. A reply the voice harness dropped, because the caller spoke on, ends cancelled. Once the session is over the answer is the error VOICE_SESSION_ENDED, and the client asks no more.
+     */
+    post: operations['voiceRuns']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/voice/realtime': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Connect a voice session
+     * @description The WebSocket of a voice session, relayed to the voice harness. A client offers the subprotocol tinfoil-noise-v1. Every message after that is sealed between the client and the voice harness, under the key this enclave's attestation endorses as voice-session, and this harness reads none of them. The client sends its session's ticket as the credential of its first event, inside that channel, and nothing that names the caller with the request itself: the voice harness trades the ticket with this harness for what its model calls carry, which no client holds. A browser attaches no credential to a WebSocket, so the address names the session, which its caller opened as a turn's caller is known: a connection that names no open session is refused, and a session has at most two connections open.
+     */
+    get: operations['voiceRealtime']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/internal/voice/credential': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Trade a voice session's ticket
+     * @description Not a route of clients: the voice harness asks it over the enclave's network, and the enclave forwards no outside request to it. The request carries a session's ticket as its bearer credential. The answer is what the voice harness's model calls carry for that session: the caller's credential as it is now, and a signed usage context that has the session's audio report its usage without billing a request of its own, as each spoken turn bills one. The voice harness trades again before the answer's time is over, which also keeps the session.
+     */
+    post: operations['voiceCredential']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/internal/voice/chat/completions': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Write a spoken turn's reply
+     * @description Not a route of clients: the voice harness asks it for each reply over the enclave's network, and the enclave forwards no outside request to it. The request is a chat completions request whose messages are the conversation as it was heard and whose bearer credential is the session's ticket. The answer streams the reply's text, and nothing of its reasoning or its tools. A request the voice harness abandons, as it does when the caller speaks on, stops the reply's run, and so does the request for the next reply.
+     */
+    post: operations['voiceReply']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/v1/import': {
     parameters: {
       query?: never
@@ -1559,6 +1659,8 @@ export interface components {
           | 'TOOL_UNAVAILABLE'
           | 'UNAUTHENTICATED'
           | 'UPSTREAM_REFUSED'
+          | 'VOICE_SESSION_ENDED'
+          | 'VOICE_UNAVAILABLE'
         )
       | string
     Session: {
@@ -1593,7 +1695,7 @@ export interface components {
       profileDefaults: components['schemas']['Profile']
       composer: components['schemas']['Composer']
       presets: components['schemas']['Preset'][]
-      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker is true while this signed-in caller's turns of stored chats, and its deletes of them, may send bunkerKeys, which offer the replies the account's Bunker and remove the deleted chats' directories from it, as the bunker tag describes. */
+      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker is true while this signed-in caller's turns of stored chats, and its deletes of them, may send bunkerKeys, which offer the replies the account's Bunker and remove the deleted chats' directories from it, as the bunker tag describes. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key. voiceTool is true while /v1/voice/session takes voiceTool. */
       features: {
         [key: string]: boolean
       }
@@ -1668,6 +1770,50 @@ export interface components {
       used: number
       remaining: number
     }
+    /** @description A voice session, until the voice harness has left it. */
+    VoiceSession: {
+      /** @description The credential of the session's client at the voice harness, which the client sends only inside its sealed channel. */
+      ticket: string
+      /** @description Names the session in the address its client connects to, as the session query parameter. It opens that connection and nothing else. */
+      sessionId: string
+      /**
+       * Format: date-time
+       * @description When the session is over unless the voice harness has taken up its ticket by then.
+       */
+      expiresAt: string
+      /** @description The chat the session's replies are runs of. */
+      threadId: components['schemas']['Identifier']
+      /** @description The instance that holds the session, which requests about it and its runs name in X-Tinfoil-Harness-Instance. */
+      instance: string
+    }
+    /** @description What a voice session's ticket is traded for. */
+    VoiceCredential: {
+      /** @description The Authorization header of the session's model calls. */
+      authorization: string
+      /** @description The other headers of those calls: the session's signed usage context. */
+      headers: {
+        [key: string]: string
+      }
+      /** @description The seconds the answer is good for. */
+      expires_in: number
+    }
+    /** @description A piece of a spoken turn's reply, as a chat completions stream sends it. The last event of a reply names why it finished, or the error that ended it. */
+    VoiceReplyEvent:
+      | {
+          choices: {
+            delta: {
+              content?: string
+            }
+            /** @enum {string} */
+            finish_reason?: 'stop'
+          }[]
+        }
+      | {
+          error: {
+            code: string
+            message: string
+          }
+        }
     /** @description One user action on a chat, which its run carries out. */
     Turn: {
       /** @description The account's content key, base64. Absent for device chats and signed-out callers. */
@@ -5051,6 +5197,165 @@ export interface operations {
         }
         content: {
           'audio/pcm': string
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  voiceSession: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description The account's content key, base64, for a conversation in a chat the harness stores. Absent for device chats and signed-out callers. */
+          key?: string
+          /** @description The chat the conversation is of, which the replies are runs of. A new chat's id when absent. */
+          threadId?: components['schemas']['Identifier']
+          /** @description The chat the conversation goes on from, as a device chat's turn sends it. A new chat when absent. Not sent for a stored chat. */
+          thread?: components['schemas']['ThreadInput']
+          /** @description A device chat's profile, as its turn sends it. Not sent for a stored chat. */
+          profile?: components['schemas']['ProfileInput']
+          /** @description The project a new stored chat is filed under. */
+          projectId?: string | null
+          presetId?: string | null
+          options?: components['schemas']['TurnOptions']
+          /** @description Offers the replies' model the tool set_voice, whose calls this client carries out. Sent only while the session's features.voiceTool is true. */
+          voiceTool?: boolean
+        }
+      }
+    }
+    responses: {
+      /** @description The session. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['VoiceSession']
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  voiceRuns: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          ticket: string
+          /** @description The run the client already follows or followed. */
+          after?: string
+        }
+      }
+    }
+    responses: {
+      /** @description The run of the session's latest reply. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': {
+            runId: string | null
+          }
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  voiceRealtime: {
+    parameters: {
+      query: {
+        /** @description The session's sessionId. */
+        session: string
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description The connection is the voice harness's session from here on. */
+      101: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      default: components['responses']['Error']
+    }
+  }
+  voiceCredential: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: {
+      content: {
+        'application/json': Record<string, never>
+      }
+    }
+    responses: {
+      /** @description What the session's model calls carry. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['VoiceCredential']
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  voiceReply: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description The conversation as it was heard. The reply answers its last message, the caller's words; the user and assistant messages before it are what was said since the session opened. Messages of other roles, the voice harness's own instructions among them, are read past. */
+          messages: {
+            role: string
+            content?: string | null
+            tool_calls?: Record<string, never>[]
+            tool_call_id?: string
+          }[]
+          /** @description Read past, as the members below are: the session's own options choose the model and how it works. */
+          model?: string
+          stream?: boolean
+          stream_options?: Record<string, never>
+          max_tokens?: number
+          reasoning_effort?: string
+          tools?: Record<string, never>[]
+          metadata?: Record<string, never>
+        }
+      }
+    }
+    responses: {
+      /** @description The reply's text as it is written. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'text/event-stream': string
         }
       }
       default: components['responses']['Error']

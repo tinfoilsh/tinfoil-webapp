@@ -15,7 +15,12 @@ import {
   GIF_IMAGE_TYPE,
   PLACEHOLDER_CHAT_TITLE,
 } from '@/constants/chat'
-import { CHAT_END, COMPACTION_ROLE, WIDGET_PREFIX } from './protocol'
+import {
+  CHAT_END,
+  COMPACTION_ROLE,
+  VOICE_TOOL,
+  WIDGET_PREFIX,
+} from './protocol'
 import type {
   QueueItem,
   ThreadSort,
@@ -96,9 +101,12 @@ function mapDisplaySources(
 const toolStatus = (status: string): ToolStatus =>
   Object.hasOwn(SEARCH_STATUS, status) ? (status as ToolStatus) : 'completed'
 
+// The tools a reply's calls have a view of: those the chat draws, and the
+// one a spoken conversation carries out instead of drawing.
 const isShownTool = (name = '') =>
   name === 'web_search' ||
   name === 'web_fetch' ||
+  name === VOICE_TOOL ||
   name.startsWith(WIDGET_PREFIX)
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

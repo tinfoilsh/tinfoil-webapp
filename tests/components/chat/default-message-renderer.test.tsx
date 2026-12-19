@@ -1,3 +1,7 @@
+import {
+  asSpoken,
+  lettersOf,
+} from '@/components/chat/hooks/use-spoken-messages'
 import { DefaultMessageRenderer } from '@/components/chat/renderers/default/DefaultMessageRenderer'
 import { SpeechProvider } from '@/components/chat/speech-context'
 import type {
@@ -16,7 +20,14 @@ import {
   messageView,
   type ShownMessage as WireMessage,
 } from '@/services/harness/view-model'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { describe, expect, it, vi, type Mock } from 'vitest'
 import { replyText } from './reply-text'
 
@@ -57,6 +68,109 @@ const renderMessage = (message: Message, hideActions = false) =>
       hideActions={hideActions}
     />,
   )
+
+describe('DefaultMessageRenderer words of a user message', () => {
+  const wordElements = (message: Message) => {
+    const view = render(
+      <Renderer
+        message={message}
+        messageIndex={0}
+        model={model}
+        isDarkMode={false}
+        isLastMessage
+        isStreaming
+      />,
+    )
+    const text = view.getByText((_, element) => {
+      return (
+        element?.tagName === 'DIV' &&
+        element.textContent === message.content &&
+        !element.querySelector('div')
+      )
+    })
+    return [...text.querySelectorAll('span')].map((word) => word.textContent)
+  }
+  const typed: Message = {
+    role: 'user',
+    content: 'Which door is it?',
+    timestamp: new Date('2026-12-19T09:00:00.000Z'),
+  }
+
+  it('gives each word of a message that is being heard an element of its own, to show as it is heard', () => {
+    expect(wordElements({ ...typed, isBeingHeard: true })).toEqual([
+      'Which ',
+      'door ',
+      'is ',
+      'it?',
+    ])
+  })
+
+  it('writes a typed message as one text, also while its reply streams', () => {
+    expect(wordElements(typed)).toEqual([])
+  })
+})
+
+describe('DefaultMessageRenderer reply of a spoken conversation', () => {
+  it("draws nothing for a call that changes the assistant's voice", () => {
+    const page = renderMessage({
+      id: 'reply-1',
+      role: 'assistant',
+      content: 'I will slow down.',
+      timestamp: new Date('2026-12-19T14:00:00.000Z'),
+      timeline: [
+        {
+          type: 'tool_call',
+          id: 'call',
+          toolCallId: 'call',
+          name: 'set_voice',
+          arguments: '{"pace":"slower"}',
+          result: '[rendered for the user]',
+        },
+        { type: 'content', id: 'answer', content: 'I will slow down.' },
+      ],
+    })
+
+    expect(screen.getByText('I will slow down.')).toBeInTheDocument()
+    expect(page.container).not.toHaveTextContent('Component unavailable')
+  })
+
+  it('prints the reply as the voice reaches its words, after its run wrote it whole', async () => {
+    const content = 'The second door, on the left. Mind the step.'
+    const reply: Message = {
+      id: 'reply-1',
+      role: 'assistant',
+      content,
+      timestamp: new Date('2026-12-19T09:00:00.000Z'),
+      timeline: [{ type: 'content', id: 'answer', content }],
+    }
+    const view = (message: Message, isStreaming: boolean) => (
+      <Renderer
+        message={message}
+        messageIndex={1}
+        model={model}
+        isDarkMode={false}
+        isLastMessage
+        isStreaming={isStreaming}
+      />
+    )
+    const page = render(view(asSpoken(reply, 0), true))
+    expect(page.container).not.toHaveTextContent('The')
+
+    for (const said of ['The second', 'The second door, on the left.']) {
+      page.rerender(view(asSpoken(reply, lettersOf(said)), true))
+      await waitFor(() =>
+        expect(screen.getByText(replyText(said))).toBeInTheDocument(),
+      )
+      expect(page.container).not.toHaveTextContent('Mind')
+    }
+
+    // The voice said it all: the chat shows the reply as it holds it.
+    page.rerender(view(reply, false))
+    await waitFor(() =>
+      expect(screen.getByText(replyText(content))).toBeInTheDocument(),
+    )
+  })
+})
 
 describe('DefaultMessageRenderer streaming completion', () => {
   it('preserves rendered content and table scroll position when a response finishes', () => {

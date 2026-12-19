@@ -2,6 +2,7 @@ import type {
   TimelineBlock,
   TimelineToolCallBlock,
 } from '@/components/chat/types'
+import { VOICE_TOOL } from '@/services/harness/protocol'
 import { isAnyURLFetching } from '../components/URLFetchProcess'
 import type { WorkBlock } from '../components/WorkProcess'
 
@@ -29,6 +30,9 @@ export function isInvisibleBlock(block: TimelineBlock): boolean {
       return !block.content.trim() && !block.isThinking
     case 'url_fetches':
       return block.fetches.length === 0
+    // A call that changes the assistant's voice is heard, not shown.
+    case 'tool_call':
+      return block.name === VOICE_TOOL
     default:
       return false
   }

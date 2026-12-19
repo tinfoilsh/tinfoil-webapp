@@ -13,6 +13,7 @@
     "./delete-confirmation": "./src/delete-confirmation.tsx",
     "./dictation-button": "./src/dictation-button.tsx",
     "./dictation-notice": "./src/dictation-notice.tsx",
+    "./fading-words": "./src/fading-words.tsx",
     "./format-duration": "./src/format-duration.ts",
     "./greeting": "./src/greeting.ts",
     "./keyboard-utils": "./src/keyboard-utils.ts",
@@ -42,6 +43,9 @@
     "./use-smooth-text": "./src/use-smooth-text.ts",
     "./user-avatar": "./src/user-avatar.tsx",
     "./utils": "./src/utils.ts",
+    "./voice-bar": "./src/voice-bar.tsx",
+    "./voice-cords": "./src/voice-cords.tsx",
+    "./voice-cords-model": "./src/voice-cords-model.ts",
     "./WorkStep": "./src/WorkStep.tsx"
   },
   "peerDependencies": {

@@ -1642,6 +1642,30 @@ describe('attested harness transport', () => {
       ['/v1/threads/cancel', 'instance-3'],
     ])
   })
+  it("sends requests about a voice session's runs to the instance that holds it", async () => {
+    const secure = transport()
+    const client = new HarnessClient(
+      'https://harness.example',
+      async () => 'clerk',
+      async () => secure,
+    )
+    secure.fetch.mockImplementation(async () => Response.json({ runId: null }))
+    const instanceOf = (call: number) =>
+      new Headers(secure.fetch.mock.calls[call][1].headers).get(
+        'X-Tinfoil-Harness-Instance',
+      )
+
+    await client.post('/v1/voice/runs', { ticket: 'ticket-1' })
+    client.locate('ticket-1', 'instance-7')
+    await client.post('/v1/voice/runs', { ticket: 'ticket-1' })
+    await client.post('/v1/voice/runs', { ticket: 'ticket-2' })
+
+    expect([instanceOf(0), instanceOf(1), instanceOf(2)]).toEqual([
+      null,
+      'instance-7',
+      null,
+    ])
+  })
   it("presents the free key a signed-out chat's turn was sent with in requests about its runs", async () => {
     const keys = ['free_monday', 'free_tuesday']
     vi.stubGlobal(

@@ -533,6 +533,7 @@ const DefaultMessageComponent = ({
                 </div>
               )
             case 'tool_call': {
+              if (isInvisibleBlock(block)) return null
               return (
                 <div key={block.id} className="w-full px-4">
                   <GenUIToolCallRenderer
@@ -725,7 +726,11 @@ const DefaultMessageComponent = ({
                               content={message.content}
                               isDarkMode={isDarkMode}
                               isUser={isUser}
-                              isStreaming={isStreaming}
+                              // A user's message is written before it is
+                              // sent, unless it is being heard.
+                              isStreaming={
+                                isUser ? !!message.isBeingHeard : isStreaming
+                              }
                               citationUrlTitles={citationUrlTitles}
                             />
                           )}

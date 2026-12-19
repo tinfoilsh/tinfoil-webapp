@@ -1,7 +1,8 @@
 // Copy the pinned Pyodide and Mermaid distributions into public/vendor/ so the
 // in-origin preview runners load them from this origin (hashed by the WEBCAT
-// manifest) instead of a CDN, and the QR reader's WebAssembly so the key
-// scanner does too. Runs before `next build` and `next dev`.
+// manifest) instead of a CDN, the QR reader's WebAssembly so the key scanner
+// does too, and the voice client's worklets. Runs before `next build` and
+// `next dev`.
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -49,6 +50,17 @@ for (const [from, to] of [
 ]) {
   fs.copyFileSync(from, out(`zxing/${to}`))
 }
+
+// The voice client's worklets, which the page loads as its own files, and
+// the license they come under.
+fs.mkdirSync(out('voice'), { recursive: true })
+for (const f of ['capture-worklet.js', 'player-worklet.js']) {
+  fs.copyFileSync(`node_modules/tinfoil-voice/dist/${f}`, out(`voice/${f}`))
+}
+fs.copyFileSync(
+  'node_modules/tinfoil-voice/LICENSE',
+  out('voice/LICENSE-tinfoil-voice.txt'),
+)
 
 const version = (pkg) =>
   JSON.parse(fs.readFileSync(`node_modules/${pkg}/package.json`, 'utf8'))

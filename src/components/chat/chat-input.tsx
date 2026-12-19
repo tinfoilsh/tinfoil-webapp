@@ -12,6 +12,12 @@ import { DictationButton } from '@tinfoil/chat-ui/dictation-button'
 import { SwitchTrack } from '@tinfoil/chat-ui/toggle-switch'
 import { useDictation } from '@tinfoil/chat-ui/use-dictation'
 import {
+  VoiceBar,
+  VoiceButton,
+  type VoiceStatus,
+} from '@tinfoil/chat-ui/voice-bar'
+import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
+import {
   TfAttachment,
   TfBoxX,
   TfGlobe,
@@ -71,6 +77,8 @@ type ChatInputProps = {
   // where the session offers deep research.
   researchEnabled?: boolean
   onResearchToggle?: () => void
+  // A spoken conversation in the chat, where the chat can have one.
+  voice?: ComposerVoice
   quote?: string | null
   onClearQuote?: () => void
   isTemporaryMode?: boolean
@@ -88,6 +96,15 @@ type ChatInputProps = {
   banner?: React.ReactNode
   // Hides the tabs on the input's top edge while the banner shows there.
   hideTabs?: boolean
+}
+
+// What the composer shows of a spoken conversation, and what starts and
+// ends one.
+export interface ComposerVoice {
+  status: VoiceStatus
+  analyser: (of: VoiceSide) => AnalyserNode | undefined
+  onStart: () => void
+  onEnd: () => void
 }
 
 // Maximum number of characters displayed in the collapsed quote preview.
@@ -117,6 +134,7 @@ export const ChatInput = memo(function ChatInput({
   onWebSearchToggle,
   researchEnabled = false,
   onResearchToggle,
+  voice,
   quote,
   onClearQuote,
   isTemporaryMode,
@@ -190,6 +208,7 @@ export const ChatInput = memo(function ChatInput({
   // transcribed has yet to reach the composer.
   useReloadHold(isRecording || isTranscribing)
   const recordingStream = dictationState.stream
+  const speaking = voice !== undefined && voice.status !== 'off'
 
   // --- Input options menu state (the "+" button) ---
   const [isInputMenuOpen, setIsInputMenuOpen] = useState(false)
@@ -424,6 +443,15 @@ export const ChatInput = memo(function ChatInput({
             stream={recordingStream}
             className="w-full"
             style={{ minHeight: inputMinHeight }}
+          />
+        )
+      }
+      replacement={
+        speaking && (
+          <VoiceBar
+            status={voice.status}
+            analyser={voice.analyser}
+            onEnd={voice.onEnd}
           />
         )
       }
@@ -775,6 +803,14 @@ export const ChatInput = memo(function ChatInput({
               status={dictationState.status}
               onStart={startRecording}
               onStop={stopRecording}
+            />
+          )}
+          {isPremium && voice && (
+            <VoiceButton
+              onStart={voice.onStart}
+              disabled={
+                isRecording || isTranscribing || loadingState !== 'idle'
+              }
             />
           )}
         </>
