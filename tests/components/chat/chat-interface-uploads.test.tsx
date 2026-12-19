@@ -13,6 +13,7 @@ import {
   within,
 } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { recordBlobLinks } from '../../blob-url-fixture'
 import { client, fakeTimeouts, signIn } from '../../harness-fixture'
 import { resetChatStoresAroundEachTest } from '../../services/harness/thread-fixture'
 import { refuseFetch } from './chat-interface-fixture'
@@ -224,44 +225,103 @@ it('previews same-named documents separately and sends only the one kept', async
   })
 })
 
-it('shows the picked GIF in the composer and preview while sending only the processed copy', async () => {
-  const gif =
-    'R0lGODlhAgACAPAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACwAAAAAAgACAAACAoRRACH5BAAUAAAALAAAAAACAAIAgP///wAAAAIChFEAOw=='
-  const image = {
-    id: 'att-animation',
-    fileName: 'blink.gif',
-    kind: 'image',
-    mimeType: 'image/jpeg',
-    thumbnail: 'dGh1bWI=',
-    base64: 'Y29weQ==',
-  }
-  client.upload.mockResolvedValueOnce({ attachment: image })
+// A GIF the user picks, and the still copy the harness makes of it.
+const GIF =
+  'R0lGODlhAgACAPAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACwAAAAAAgACAAACAoRRACH5BAAUAAAALAAAAAACAAIAgP///wAAAAIChFEAOw=='
+const PICKED_GIF = new File([Buffer.from(GIF, 'base64')], 'blink.gif', {
+  type: 'image/gif',
+})
+const animation = {
+  id: 'att-animation',
+  fileName: PICKED_GIF.name,
+  kind: 'image',
+  mimeType: 'image/jpeg',
+  thumbnail: 'dGh1bWI=',
+  base64: 'Y29weQ==',
+}
+// What an image's link serves of the picked GIF: its bytes, served only to
+// download when opened on their own.
+const servedGif = async () => ({
+  type: 'application/octet-stream',
+  text: await PICKED_GIF.text(),
+})
+
+function pick(...files: File[]) {
+  fireEvent.change(document.querySelector('input[type="file"]')!, {
+    target: { files },
+  })
+}
+
+it('shows the picked GIF in the composer and preview from links to the file while sending only the processed copy', async () => {
+  const links = recordBlobLinks()
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  client.upload.mockResolvedValueOnce({ attachment: animation })
   answerTurns()
   await showPage()
-  fireEvent.change(document.querySelector('input[type="file"]')!, {
-    target: {
-      files: [
-        new File([Buffer.from(gif, 'base64')], image.fileName, {
-          type: 'image/gif',
-        }),
-      ],
-    },
-  })
+  pick(PICKED_GIF)
   const preview = () =>
     screen.getByRole('button', { name: 'Preview blink.gif' })
   await waitFor(() => expect(preview()).toBeEnabled())
-  const src = `data:image/gif;base64,${gif}`
-  expect(within(preview()).getByRole('img')).toHaveAttribute('src', src)
+  const chip = () => within(preview()).getByRole('img')
+  await waitFor(() => expect(chip()).toHaveAttribute('src', 'blob:0'))
+  expect(await links.served(chip())).toEqual(await servedGif())
   fireEvent.click(preview())
   const dialog = within(
-    await screen.findByRole('dialog', { name: image.fileName }),
+    await screen.findByRole('dialog', { name: animation.fileName }),
   )
-  expect(dialog.getByRole('img')).toHaveAttribute('src', src)
+  await waitFor(() =>
+    expect(dialog.getByRole('img')).toHaveAttribute('src', 'blob:1'),
+  )
+  expect(await links.served(dialog.getByRole('img'))).toEqual(await servedGif())
+  expect(document.body.innerHTML).not.toContain(GIF)
   fireEvent.click(dialog.getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:1'))
   expect(sentTurns()).toEqual([])
   fireEvent.click(screen.getByRole('button', { name: 'Send' }))
   await waitFor(() => expect(sentTurns()).toHaveLength(1))
-  expect(sentTurns()[0].attachments).toEqual([image])
+  expect(sentTurns()[0].attachments).toEqual([animation])
+  await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:0'))
+  expect(URL.createObjectURL).toHaveBeenCalledTimes(2)
+})
+
+it('plays a picked GIF in a message held for another upload from one link to the file, revoked once it sends', async () => {
+  const links = recordBlobLinks()
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  const notes = gate()
+  client.upload.mockImplementation(async (_path: string, file: File) => {
+    if (file === PICKED_GIF) return { attachment: animation }
+    await notes.promise
+    return { attachment: attachment(file.name) }
+  })
+  answerTurns()
+  await showPage()
+  pick(PICKED_GIF, new File(['text'], 'notes.txt'))
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: 'Preview blink.gif' }),
+    ).toBeEnabled(),
+  )
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+    target: { value: 'Look at this' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+  const queued = () =>
+    within(
+      screen.getByText('Sends when uploads finish').parentElement!,
+    ).getByRole('img', { name: 'blink.gif' })
+  await waitFor(() => expect(queued().getAttribute('src')).toMatch(/^blob:/))
+  const link = queued().getAttribute('src')
+  expect(await links.served(queued())).toEqual(await servedGif())
+  expect(document.body.innerHTML).not.toContain(GIF)
+
+  await act(async () => notes.resolve())
+  await waitFor(() => expect(sentTurns()).toHaveLength(1))
+  expect(sentTurns()[0].attachments).toEqual([
+    animation,
+    attachment('notes.txt'),
+  ])
+  await waitFor(() => expect(revoke).toHaveBeenCalledWith(link))
 })
 
 it('previews the processed copy of an image the browser cannot show, in the format it was processed to', async () => {

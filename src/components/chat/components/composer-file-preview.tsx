@@ -5,16 +5,20 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import { cn } from '@/components/ui/utils'
+import { useImageObjectURL } from '@tinfoil/chat-ui/object-url'
 import type { ProcessedDocument } from '../renderers/types'
 import { FilePreview, imageDataUrl } from './file-preview'
 
 function PreviewContent({ doc }: { doc: ProcessedDocument }) {
   const { attachment } = doc
+  const gif = useImageObjectURL(attachment?.pickedGif)
   if (attachment?.type === 'image') {
-    const src = imageDataUrl(
-      attachment.base64 || attachment.thumbnailBase64,
-      attachment.mimeType,
-    )
+    const src =
+      gif ??
+      imageDataUrl(
+        attachment.base64 || attachment.thumbnailBase64,
+        attachment.mimeType,
+      )
     if (src)
       return (
         <img
@@ -55,6 +59,7 @@ function PreviewContent({ doc }: { doc: ProcessedDocument }) {
 export function ComposerFilePreview({ doc }: { doc: ProcessedDocument }) {
   const { attachment } = doc
   const image = attachment?.type === 'image'
+  const gif = useImageObjectURL(attachment?.pickedGif)
   return (
     <Dialog>
       <DialogTrigger
@@ -67,10 +72,11 @@ export function ComposerFilePreview({ doc }: { doc: ProcessedDocument }) {
           filename={doc.name}
           imageSrc={
             image
-              ? imageDataUrl(
+              ? (gif ??
+                imageDataUrl(
                   attachment.thumbnailBase64 ?? attachment.base64,
                   attachment.mimeType,
-                )
+                ))
               : null
           }
           textContent={attachment?.textContent ?? doc.content}

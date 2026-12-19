@@ -86,7 +86,6 @@ import {
 // A chat none of whose answers are saving.
 const NO_ANSWER_SAVES: Record<string, AnswerSaveStatus> = {}
 const BROWSER_IMAGE = /^image\/(?:jpeg|png|gif|webp|bmp)$/i
-const GIF_TYPE = 'image/gif'
 
 export interface ThreadRoute {
   // The route names a chat stored on this device (/chat/local/:id).
@@ -1175,16 +1174,14 @@ export function useThread(
           textContent: localDocumentText(descriptor),
           pages: descriptor.pages,
         }
+      const pickedGif = attachments.pickedGif(descriptor.id)
+      if (pickedGif) return { ...view, base64: descriptor.base64, pickedGif }
       const original = attachments.originals.get(descriptor.id)
       if (original && BROWSER_IMAGE.test(original.mimeType))
         return {
           ...view,
           base64: original.base64,
           mimeType: original.mimeType,
-          thumbnailBase64:
-            original.mimeType === GIF_TYPE
-              ? original.base64
-              : view.thumbnailBase64,
         }
       return { ...view, base64: descriptor.base64 }
     },
