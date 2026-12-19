@@ -91,6 +91,7 @@ export function VoiceCords({ analyser, thinking, className }: VoiceCordsProps) {
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const colors = { caller: '', assistant: '', readAt: -Infinity }
+    const tuned = new WeakSet<AnalyserNode>()
     let rows = new Int16Array(0)
 
     /** Moves a voice's cords toward what its analyser hears now. */
@@ -98,7 +99,8 @@ export function VoiceCords({ analyser, thinking, className }: VoiceCordsProps) {
       const node = analyser(of)
       cords.levels.fill(0)
       if (node) {
-        if (node.fftSize !== CONSTANTS.VOICE_CORDS_ANALYSER_LINES) {
+        if (!tuned.has(node)) {
+          tuned.add(node)
           node.fftSize = CONSTANTS.VOICE_CORDS_ANALYSER_LINES
           node.minDecibels = CONSTANTS.VOICE_CORDS_ANALYSER_QUIETEST_DB
           node.maxDecibels = CONSTANTS.VOICE_CORDS_ANALYSER_LOUDEST_DB

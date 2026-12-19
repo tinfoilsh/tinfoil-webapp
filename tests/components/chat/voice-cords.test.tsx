@@ -276,6 +276,24 @@ describe('VoiceCords', () => {
     expect(reachOf(canvas.cells, ASSISTANT, MIDDLE)).toBe(0)
   })
 
+  it('sets the range it hears a voice in, on an analyser of any size', () => {
+    const canvas = stubCanvas(120, HEIGHT)
+    // The size an analyser has when it is made is the one the cords use.
+    const voice = Object.assign(voiceOf(LOW_LINE), {
+      fftSize: VOICE_CORDS_CONSTANTS.VOICE_CORDS_ANALYSER_LINES,
+    })
+    render(<VoiceCords analyser={() => voice} />)
+
+    canvas.frames(1)
+
+    expect(voice).toMatchObject({
+      minDecibels: VOICE_CORDS_CONSTANTS.VOICE_CORDS_ANALYSER_QUIETEST_DB,
+      maxDecibels: VOICE_CORDS_CONSTANTS.VOICE_CORDS_ANALYSER_LOUDEST_DB,
+      smoothingTimeConstant:
+        VOICE_CORDS_CONSTANTS.VOICE_CORDS_ANALYSER_SMOOTHING,
+    })
+  })
+
   it('stirs the assistant’s cords while it thinks', () => {
     const canvas = stubCanvas(120, HEIGHT)
     render(<VoiceCords analyser={() => undefined} thinking />)
