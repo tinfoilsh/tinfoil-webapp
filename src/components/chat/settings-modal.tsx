@@ -177,6 +177,7 @@ import {
   canTransferProjectData,
 } from './settings-project-policy'
 import type { Chat } from './types'
+import { VoiceSettings, type VoicePreferences } from './voice-setup'
 
 type PersonalizationDetails = Omit<
   PersonalizationSettings,
@@ -825,6 +826,7 @@ type SettingsModalProps = {
   onAllProjectsDeleted?: () => void
   isSignedIn?: boolean
   isPremium?: boolean
+  voicePreferences?: VoicePreferences
   encryptionKey: string | null
   passkeyActive?: boolean
   passkeySetupAvailable?: boolean
@@ -863,6 +865,7 @@ export function SettingsModal({
   onAllProjectsDeleted,
   isSignedIn,
   isPremium,
+  voicePreferences,
   encryptionKey,
   passkeyActive,
   passkeySetupAvailable,
@@ -2591,6 +2594,9 @@ ${encryptionKey.replace('key_', '')}
                         ))}
                       </div>
                     </div>
+                    {voicePreferences && (
+                      <VoiceSettings {...voicePreferences} />
+                    )}
                     {/* Read aloud speed */}
                     <div
                       className={cn(

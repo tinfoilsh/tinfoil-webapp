@@ -30,7 +30,7 @@ const reachOf = (color: [number, number, number] | null) => {
   return reach
 }
 
-test('the voice bar draws the voice that sounds as cords swinging in its color, and a touch on them ends the conversation', async ({
+test('the voice pattern reacts behind an editable draft and only Stop ends voice', async ({
   page,
 }) => {
   const from = resolve('src/styles/tailwind.css')
@@ -45,6 +45,8 @@ test('the voice bar draws the voice that sounds as cords swinging in its color, 
         loader: 'tsx',
         contents: `
           import { createRoot } from 'react-dom/client'
+          import { useRef, useState } from 'react'
+          import { Composer } from '@tinfoil/chat-ui/composer'
           import { VoiceBar } from '@tinfoil/chat-ui/voice-bar'
           // A low voice on the microphone's side, once a click lets the
           // page make sound; the assistant stays silent.
@@ -57,13 +59,25 @@ test('the voice bar draws the voice that sounds as cords swinging in its color, 
             voice.start()
           })
           const analyser = (of) => (of === 'microphone' ? microphone : undefined)
-          createRoot(document.querySelector('main')).render(
-            <VoiceBar
-              status="hearing"
-              analyser={analyser}
-              onEnd={() => { document.title = 'ended' }}
+          function Chat() {
+            const [input, setInput] = useState('')
+            return <Composer
+              input={input}
+              setInput={setInput}
+              inputRef={useRef(null)}
+              inputMinHeight="40px"
+              busy
+              stacked
+              voiceActive
+              onSubmit={() => { document.title = 'sent' }}
+              trailingControls={<VoiceBar
+                status="hearing"
+                analyser={analyser}
+                onEnd={() => { document.title = 'ended' }}
+              />}
             />
-          )
+          }
+          createRoot(document.querySelector('main')).render(<Chat />)
         `,
       },
       define: { 'process.env': '{}' },
@@ -101,12 +115,30 @@ test('the voice bar draws the voice that sounds as cords swinging in its color, 
     .toBeGreaterThan(2)
   expect(await page.evaluate(reachOf, colors.assistant)).toBeLessThanOrEqual(0)
   // The cords are the whole bar, and the bar is what ends the conversation.
-  const bar = page.getByRole('button', { name: 'End voice conversation' })
-  const [cords, button] = await Promise.all([
+  const bar = page.getByRole('button', { name: 'Stop voice conversation' })
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  const [cords, button, input] = await Promise.all([
     page.locator('canvas').boundingBox(),
     bar.boundingBox(),
+    draft.boundingBox(),
   ])
-  expect(cords).toEqual(button)
-  await page.locator('canvas').click()
+  expect(cords!.height).toBeGreaterThan(input!.height + button!.height)
+  expect(cords!.y).toBeLessThan(input!.y)
+  expect(cords!.y + cords!.height).toBeGreaterThan(button!.y + button!.height)
+  await expect(
+    page.getByRole('button', { name: 'Stop generation' }),
+  ).toBeHidden()
+  await draft.click()
+  await draft.fill('A written message\nwith a second line\nand a third')
+  const [background, writing] = await Promise.all([
+    page.locator('canvas').boundingBox(),
+    draft.boundingBox(),
+  ])
+  expect(background!.y + background!.height / 2).toBeGreaterThan(
+    writing!.y + writing!.height,
+  )
+  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
+  await expect(page).not.toHaveTitle('ended')
+  await bar.click()
   await expect(page).toHaveTitle('ended')
 })

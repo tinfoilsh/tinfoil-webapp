@@ -34,16 +34,79 @@ export const VOICE_OUTPUT = {
   speed: 1.2,
 } as const
 
+interface VoicePreset {
+  id: string
+  language: string
+  name: string
+  gender: 'male' | 'female'
+  style?: string
+}
+
 /** The speech model's voice for each kind of voice a user may ask for. */
-const VOICES = { male: 'neutral_male', female: 'neutral_female' } as const
+export const VOICES: readonly VoicePreset[] = [
+  {
+    id: VOICE_OUTPUT.voice,
+    language: 'English',
+    name: 'Reed',
+    style: 'Neutral',
+    gender: 'male',
+  },
+  {
+    id: 'neutral_female',
+    language: 'English',
+    name: 'Iris',
+    style: 'Neutral',
+    gender: 'female',
+  },
+  {
+    id: 'casual_male',
+    language: 'English',
+    name: 'Miles',
+    style: 'Casual',
+    gender: 'male',
+  },
+  {
+    id: 'casual_female',
+    language: 'English',
+    name: 'Cleo',
+    style: 'Casual',
+    gender: 'female',
+  },
+  {
+    id: 'cheerful_female',
+    language: 'English',
+    name: 'Sunny',
+    style: 'Cheerful',
+    gender: 'female',
+  },
+  { id: 'ar_male', language: 'Arabic', name: 'Sami', gender: 'male' },
+  { id: 'nl_female', language: 'Dutch', name: 'Lotte', gender: 'female' },
+  { id: 'nl_male', language: 'Dutch', name: 'Bram', gender: 'male' },
+  { id: 'fr_female', language: 'French', name: 'Lucie', gender: 'female' },
+  { id: 'fr_male', language: 'French', name: 'Hugo', gender: 'male' },
+  { id: 'de_female', language: 'German', name: 'Lena', gender: 'female' },
+  { id: 'de_male', language: 'German', name: 'Felix', gender: 'male' },
+  { id: 'hi_female', language: 'Hindi', name: 'Anya', gender: 'female' },
+  { id: 'hi_male', language: 'Hindi', name: 'Arun', gender: 'male' },
+  { id: 'it_female', language: 'Italian', name: 'Viola', gender: 'female' },
+  { id: 'it_male', language: 'Italian', name: 'Luca', gender: 'male' },
+  { id: 'pt_female', language: 'Portuguese', name: 'Clara', gender: 'female' },
+  { id: 'pt_male', language: 'Portuguese', name: 'Rui', gender: 'male' },
+  { id: 'es_female', language: 'Spanish', name: 'Inés', gender: 'female' },
+  { id: 'es_male', language: 'Spanish', name: 'Mateo', gender: 'male' },
+]
+
+export function voicePreset(id: string) {
+  return VOICES.find((preset) => preset.id === id) ?? VOICES[0]
+}
 
 /**
  * How much one "slower" or "faster" changes the pace, and how far the pace
  * may go either way.
  */
 const PACE_STEP = 1.15
-const SLOWEST_PACE = 0.8
-const FASTEST_PACE = 1.6
+export const SLOWEST_PACE = 0.8
+export const FASTEST_PACE = 1.6
 const PACE_DECIMALS = 2
 
 /** The voice and pace a conversation's replies are spoken with. */
@@ -55,7 +118,7 @@ export interface VoiceChoice {
 /** What a reply asks of its own voice, as the arguments of the voice tool. */
 export interface VoiceChange {
   pace?: 'slower' | 'faster' | 'usual'
-  voice?: keyof typeof VOICES
+  voice?: VoicePreset['gender']
 }
 
 const PACES: readonly unknown[] = ['slower', 'faster', 'usual']
@@ -87,8 +150,14 @@ export function changedVoice(
     usual: VOICE_OUTPUT.speed,
   }
   const speed = change.pace ? paces[change.pace] : now.speed
+  const current = voicePreset(now.voice)
+  const matching = VOICES.filter(
+    (voice) =>
+      voice.language === current.language && voice.gender === change.voice,
+  )
+  const replacement = matching.find((voice) => voice.style === current.style)
   return {
-    voice: change.voice ? VOICES[change.voice] : now.voice,
+    voice: (replacement ?? matching[0] ?? current).id,
     speed: Number(
       Math.min(FASTEST_PACE, Math.max(SLOWEST_PACE, speed)).toFixed(
         PACE_DECIMALS,
@@ -104,11 +173,12 @@ export function voiceChoice(): VoiceChoice {
     const kept: unknown = JSON.parse(localStorage.getItem(VOICE_CHOICE) ?? '')
     if (typeof kept !== 'object' || kept === null) return usual
     const { voice, speed } = kept as Record<string, unknown>
-    return Object.values<string>(VOICES).includes(voice as string) &&
+    return typeof voice === 'string' &&
+      voicePreset(voice).id === voice &&
       typeof speed === 'number' &&
       speed >= SLOWEST_PACE &&
       speed <= FASTEST_PACE
-      ? { voice: voice as string, speed }
+      ? { voice, speed }
       : usual
   } catch {
     return usual

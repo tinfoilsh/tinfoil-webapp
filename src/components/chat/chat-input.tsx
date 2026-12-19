@@ -3,6 +3,7 @@ import { cn } from '@/components/ui/utils'
 import { getProjectColor } from '@/constants/project-colors'
 import { useToast } from '@/hooks/use-toast'
 import { useHarness } from '@/services/harness/provider'
+import type { VoiceChoice } from '@/services/harness/voice'
 import { useReloadHold } from '@/services/reload-when-updated'
 import { dictation } from '@/services/speech/dictation'
 import { chatStorageScope } from '@/services/storage/indexed-db'
@@ -11,11 +12,7 @@ import { Composer, type ComposerHandle } from '@tinfoil/chat-ui/composer'
 import { DictationButton } from '@tinfoil/chat-ui/dictation-button'
 import { SwitchTrack } from '@tinfoil/chat-ui/toggle-switch'
 import { useDictation } from '@tinfoil/chat-ui/use-dictation'
-import {
-  VoiceBar,
-  VoiceButton,
-  type VoiceStatus,
-} from '@tinfoil/chat-ui/voice-bar'
+import { VoiceBar, type VoiceStatus } from '@tinfoil/chat-ui/voice-bar'
 import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
 import {
   TfAttachment,
@@ -51,6 +48,7 @@ import type { PromptPreset } from './prompts/types'
 import { RecordingWaveform } from './recording-waveform'
 import type { ProcessedDocument } from './renderers/types'
 import type { LoadingState } from './types'
+import { VoiceLauncher } from './voice-setup'
 
 type ChatInputProps = {
   // The chat the composer writes in, which dictation started here belongs
@@ -102,8 +100,9 @@ type ChatInputProps = {
 // ends one.
 export interface ComposerVoice {
   status: VoiceStatus
+  choice: VoiceChoice
   analyser: (of: VoiceSide) => AnalyserNode | undefined
-  onStart: () => void
+  onStart: (choice?: VoiceChoice) => void
   onEnd: () => void
 }
 
@@ -404,6 +403,13 @@ export const ChatInput = memo(function ChatInput({
   )
 
   const showResearchChip = Boolean(researchEnabled && onResearchToggle)
+  const voiceBar = speaking && (
+    <VoiceBar
+      status={voice.status}
+      analyser={voice.analyser}
+      onEnd={voice.onEnd}
+    />
+  )
 
   return (
     <Composer
@@ -413,14 +419,14 @@ export const ChatInput = memo(function ChatInput({
       onSubmit={handleSubmit}
       busy={loadingState !== 'idle'}
       onCancel={cancelGeneration}
-      cancelOnEscape={loadingState === 'loading'}
+      cancelOnEscape={!speaking && loadingState === 'loading'}
       inputRef={inputRef}
       onFocus={handleInputFocus}
       inputMinHeight={inputMinHeight}
       hasMessages={hasMessages}
       // The deep research chip is too wide to sit beside the text, so the
       // controls keep their own row below it.
-      stacked={showResearchChip}
+      stacked={showResearchChip || speaking}
       enterToNewline={enterToNewline}
       promptPicker={
         onSelectPromptPreset &&
@@ -446,17 +452,12 @@ export const ChatInput = memo(function ChatInput({
           />
         )
       }
-      replacement={
-        speaking && (
-          <VoiceBar
-            status={voice.status}
-            analyser={voice.analyser}
-            onEnd={voice.onEnd}
-          />
-        )
-      }
+      replacement={voice?.status === 'connecting' && voiceBar}
+      voiceActive={speaking}
       dashed={isTemporaryMode}
-      modelSelectorButton={modelSelectorButton}
+      modelSelectorButton={
+        speaking && !hasMessages ? undefined : modelSelectorButton
+      }
       header={
         <>
           {mobileHeader}
@@ -798,21 +799,24 @@ export const ChatInput = memo(function ChatInput({
       }
       trailingControls={
         <>
-          {isPremium && transcriptionAvailable && (
+          {!speaking && isPremium && transcriptionAvailable && (
             <DictationButton
               status={dictationState.status}
               onStart={startRecording}
               onStop={stopRecording}
             />
           )}
-          {isPremium && voice && (
-            <VoiceButton
+          {!speaking && isPremium && voice && (
+            <VoiceLauncher
+              key={chatId}
+              choice={voice.choice}
               onStart={voice.onStart}
               disabled={
                 isRecording || isTranscribing || loadingState !== 'idle'
               }
             />
           )}
+          {voice?.status !== 'connecting' && voiceBar}
         </>
       }
       cardUsage={

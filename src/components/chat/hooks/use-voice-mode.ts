@@ -11,20 +11,22 @@ import {
   voiceChoice,
   voiceTransport,
   type VoiceChange,
+  type VoiceChoice,
 } from '@/services/harness/voice'
 import { useReloadHold } from '@/services/reload-when-updated'
 import type { VoiceStatus } from '@tinfoil/chat-ui/voice-bar'
 import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { VoiceAssistant, type ServerEvent } from 'tinfoil-voice'
 import { lettersOf, type SpokenReply } from './use-spoken-messages'
+import { useStableHandlers } from './use-stable-handlers'
 
 interface Conversation {
   assistant: VoiceAssistant | null
   /** The chat the conversation is in, once its session is open. */
   threadId: string | null
   /** The voice and pace its replies are spoken with. */
-  voice: ReturnType<typeof voiceChoice>
+  voice: VoiceChoice
   end(error?: unknown): void
 }
 
@@ -78,16 +80,27 @@ export function useVoiceMode({
   const [status, setStatus] = useState<VoiceStatus>('off')
   const [hearing, setHearing] = useState(false)
   const [spoken, setSpoken] = useState<SpokenReply | null>(null)
+  const [choice, setChoice] = useState(voiceChoice)
   const conversationRef = useRef<Conversation | null>(null)
 
-  const start = useCallback(async () => {
+  const choose = (next: VoiceChoice) => {
+    setChoice(next)
+    keepVoiceChoice(next)
+    const conversation = conversationRef.current
+    if (!conversation) return
+    conversation.voice = next
+    conversation.assistant?.update({ audio: { output: next } })
+  }
+
+  const start = async (selected?: VoiceChoice) => {
     if (conversationRef.current) return
+    if (selected) choose(selected)
     const over = new AbortController()
     const { signal } = over
     const conversation: Conversation = {
       assistant: null,
       threadId: null,
-      voice: voiceChoice(),
+      voice: selected ?? choice,
       end(error) {
         if (signal.aborted) return
         over.abort()
@@ -179,12 +192,15 @@ export function useVoiceMode({
             break
         }
       }
+      const transport = await voiceTransport(api, chat.session)
+      if (signal.aborted) return
+      const initialVoice = conversation.voice
       const assistant = await VoiceAssistant.create({
-        ...(await voiceTransport(api, chat.session)),
+        ...transport,
         session: {
           audio: {
             input: { turn_detection: VOICE_TURN_DETECTION },
-            output: { model: VOICE_OUTPUT.model, ...conversation.voice },
+            output: { model: VOICE_OUTPUT.model, ...initialVoice },
           },
         },
         loudness: VOICE_LOUDNESS,
@@ -209,6 +225,8 @@ export function useVoiceMode({
       })
       conversation.assistant = assistant
       if (signal.aborted) return void assistant.close()
+      if (conversation.voice !== initialVoice)
+        assistant.update({ audio: { output: conversation.voice } })
       await assistant.startMicrophone()
       // Once the replies are no longer followed, the chat would no longer
       // show what is said.
@@ -219,24 +237,24 @@ export function useVoiceMode({
     } catch (error) {
       conversation.end(error)
     }
-  }, [api, converse, onError])
-
-  const stop = useCallback(() => conversationRef.current?.end(), [])
+  }
 
   // The replies are spoken as asked from the next one on, in this
   // conversation and in the device's later ones.
-  const adjust = useCallback((change: VoiceChange) => {
+  const adjust = (change: VoiceChange) => {
     const conversation = conversationRef.current
     if (!conversation) return
-    conversation.voice = changedVoice(conversation.voice, change)
-    keepVoiceChoice(conversation.voice)
-    conversation.assistant?.update({ audio: { output: conversation.voice } })
-  }, [])
+    choose(changedVoice(conversation.voice, change))
+  }
 
-  const analyser = useCallback(
-    (of: VoiceSide) => conversationRef.current?.assistant?.analyser(of),
-    [],
-  )
+  const controls = useStableHandlers({
+    start,
+    choose,
+    adjust,
+    stop: () => conversationRef.current?.end(),
+    analyser: (of: VoiceSide) =>
+      conversationRef.current?.assistant?.analyser(of),
+  })
 
   const active = status !== 'off'
   // A reload would cut the conversation off.
@@ -279,5 +297,5 @@ export function useVoiceMode({
 
   useEffect(() => () => conversationRef.current?.end(), [])
 
-  return { status, active, start, stop, adjust, analyser, hearing, spoken }
+  return { status, active, choice, ...controls, hearing, spoken }
 }

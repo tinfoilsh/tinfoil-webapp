@@ -194,6 +194,7 @@ import {
 import {
   ERROR_CODES,
   QUOTA_KINDS,
+  VOICE_FEATURE,
   WRITTEN_ANSWERS_FEATURE,
 } from '@/services/harness/protocol'
 import { reportProfileError, useHarness } from '@/services/harness/provider'
@@ -870,15 +871,24 @@ export function ChatInterface({
   const canChangeShownMessages = canChangeMessages && !voice.active
   const composerVoice = useMemo<ComposerVoice | undefined>(
     () =>
-      voiceAvailable
+      voiceAvailable || voice.active
         ? {
             status: voice.status,
+            choice: voice.choice,
             analyser: voice.analyser,
             onStart: voice.start,
             onEnd: voice.stop,
           }
         : undefined,
-    [voiceAvailable, voice.status, voice.analyser, voice.start, voice.stop],
+    [
+      voiceAvailable,
+      voice.active,
+      voice.status,
+      voice.choice,
+      voice.analyser,
+      voice.start,
+      voice.stop,
+    ],
   )
   const handleQuery = (content: string, fields: Partial<Turn> = {}) => {
     if (generationBlocked || promptedForQuota()) return
@@ -3114,6 +3124,11 @@ export function ChatInterface({
           }}
           isSignedIn={isSignedIn}
           isPremium={isPremium}
+          voicePreferences={
+            isPremium && session.features[VOICE_FEATURE]
+              ? { choice: voice.choice, onSave: voice.choose }
+              : undefined
+          }
           encryptionKey={encryptionKey}
           passkeyActive={passkeyActive}
           passkeySetupAvailable={passkeySetupAvailable}

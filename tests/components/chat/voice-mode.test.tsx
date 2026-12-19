@@ -241,6 +241,40 @@ describe('voice mode', () => {
     })
   })
 
+  it('uses the selected preset immediately, including a settings change during a conversation', async () => {
+    const { chat } = voiceChat()
+    const page = renderHook(() =>
+      useVoiceMode({
+        chatId: CHAT_ID,
+        converse: async () => chat,
+        onError: vi.fn(),
+      }),
+    )
+    const selected = { voice: 'casual_female', speed: 1.1 }
+    await act(() => page.result.current.start(selected))
+    expect(made.session?.audio?.output).toEqual({
+      model: 'voxtral-tts',
+      ...selected,
+    })
+    const saved = { voice: 'es_female', speed: 1.25 }
+    act(() => page.result.current.choose(saved))
+    expect(assistant.update).toHaveBeenLastCalledWith({
+      audio: { output: saved },
+    })
+    act(() => page.result.current.adjust({ voice: 'male' }))
+    expect(page.result.current.choice).toEqual({
+      voice: 'es_male',
+      speed: 1.25,
+    })
+    act(() => page.result.current.stop())
+    await started()
+    expect(made.session?.audio?.output).toEqual({
+      model: 'voxtral-tts',
+      voice: 'es_male',
+      speed: 1.25,
+    })
+  })
+
   it('takes back a turn of which nothing was recognized', async () => {
     const { chat } = voiceChat()
     const { page } = await started(chat)

@@ -34,6 +34,9 @@ export const VOICE_CORDS_CONSTANTS = {
   VOICE_CORDS_THINKING_CORDS: 3,
   VOICE_CORDS_THINKING_LEVEL: 0.16,
   VOICE_CORDS_THINKING_PERIOD_MS: 2600,
+  ILLUSTRATION_LEVELS: [0.56, 0.94, 1, 0.84, 0.72],
+  ILLUSTRATION_PERIOD_MS: 6000,
+  ILLUSTRATION_VARIATION: 0.14,
   // How often the colors are read again, for a theme or an accent that
   // changed.
   VOICE_CORDS_COLOR_PERIOD_MS: 1000,
@@ -42,7 +45,7 @@ const CONSTANTS = VOICE_CORDS_CONSTANTS
 
 interface VoiceCordsProps {
   /** The analyser of a voice, once its audio is prepared. */
-  analyser: (of: VoiceSide) => AnalyserNode | undefined
+  analyser: ((of: VoiceSide) => AnalyserNode | undefined) | 'illustration'
   /** The assistant is working on its reply. */
   thinking?: boolean
   /** The conversation hears the caller speak. */
@@ -97,6 +100,19 @@ export function VoiceCords({
 
     /** Moves a voice's cords toward what its analyser hears now. */
     const hear = (of: VoiceSide, swings: Float32Array, now: number) => {
+      if (analyser === 'illustration') {
+        if (of === 'microphone') {
+          const phase = (2 * Math.PI * now) / CONSTANTS.ILLUSTRATION_PERIOD_MS
+          CONSTANTS.ILLUSTRATION_LEVELS.forEach((level, index) => {
+            swings[index] =
+              level *
+              (1 -
+                CONSTANTS.ILLUSTRATION_VARIATION *
+                  (1 + Math.sin(phase + index)))
+          })
+        }
+        return
+      }
       const node = analyser(of)
       cords.levels.fill(0)
       if (node) {
@@ -145,7 +161,8 @@ export function VoiceCords({
       const middle = (gridRows - 1) / 2
       const last = Math.max(1, columns - 1)
       context.fillStyle = color
-      context.globalAlpha = CONSTANTS.VOICE_CORDS_BLUR_ALPHA
+      context.globalAlpha =
+        analyser === 'illustration' ? 1 : CONSTANTS.VOICE_CORDS_BLUR_ALPHA
       for (let cord = 0; cord < CORD_COUNT; cord++) {
         const swing = swings[cord]
         if (swing <= CONSTANTS.VOICE_CORDS_BLUR_FROM_SWING) continue
@@ -178,8 +195,11 @@ export function VoiceCords({
     }
 
     let frame = 0
+    const still =
+      analyser === 'illustration' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const render = (now: number) => {
-      frame = requestAnimationFrame(render)
+      if (!still) frame = requestAnimationFrame(render)
       // One canvas pixel is one cell: the browser enlarges it without
       // smoothing, so the cells keep their edges.
       const columns = Math.max(
@@ -206,6 +226,11 @@ export function VoiceCords({
       drawRest(colors.assistant, columns, gridRows)
       draw(cords.assistant, colors.assistant, columns, gridRows)
       draw(cords.caller, colors.caller, columns, gridRows)
+    }
+    if (still) {
+      const observer = new ResizeObserver(() => render(0))
+      observer.observe(canvas)
+      return () => observer.disconnect()
     }
     frame = requestAnimationFrame(render)
     return () => cancelAnimationFrame(frame)

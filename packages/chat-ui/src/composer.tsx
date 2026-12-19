@@ -30,6 +30,7 @@ export const AI_DISCLAIMER =
 
 // What an empty composer says, before and during a conversation.
 const INPUT_PLACEHOLDER = 'How can I help you today?'
+const VOICE_PLACEHOLDER = 'Type a message'
 const REPLY_PLACEHOLDER = 'Reply to Al...'
 
 // Maximum height of the composer's textarea before it scrolls internally
@@ -133,6 +134,7 @@ export type ComposerProps = {
   // Takes the place of the draft and its controls, which stay mounted out
   // of sight, as a spoken conversation does while it lasts.
   replacement?: ReactNode
+  voiceActive?: boolean
   dashed?: boolean
   modelSelectorButton?: ReactNode
   // Shown above the card.
@@ -176,6 +178,7 @@ export function Composer({
   textareaHidden = false,
   belowTextarea,
   replacement,
+  voiceActive = false,
   dashed,
   modelSelectorButton,
   header,
@@ -428,6 +431,7 @@ export function Composer({
           className={cn(
             // relative anchors the folder-style tabs below to the card itself.
             'relative rounded-3xl border bg-white px-3 py-3 shadow-md transition-colors dark:bg-surface-chat md:rounded-4xl md:px-6 md:py-4',
+            voiceActive && 'isolate',
             isCompact && 'md:px-4 md:py-3',
             dashed
               ? 'border-dashed border-content-muted'
@@ -504,7 +508,11 @@ export function Composer({
                   }
                 }}
                 placeholder={
-                  hasMessages ? REPLY_PLACEHOLDER : INPUT_PLACEHOLDER
+                  voiceActive
+                    ? VOICE_PLACEHOLDER
+                    : hasMessages
+                      ? REPLY_PLACEHOLDER
+                      : INPUT_PLACEHOLDER
                 }
                 rows={1}
                 className={cn(
@@ -524,6 +532,7 @@ export function Composer({
                 isCompact
                   ? 'contents'
                   : 'mt-3 flex items-center justify-between',
+                voiceActive && 'mt-9 flex-wrap gap-y-2',
               )}
             >
               {status !== undefined && (
@@ -544,11 +553,12 @@ export function Composer({
                 className={cn(
                   'flex items-center gap-2',
                   isCompact && 'h-10 md:h-8',
+                  voiceActive && 'ml-auto',
                 )}
               >
                 {/* Once a conversation is underway these move to the footer
                   below the card so the card itself stays focused on composing. */}
-                {!hasMessages && cardUsage}
+                {!hasMessages && !voiceActive && cardUsage}
                 {!hasMessages && modelSelectorButton && (
                   <div>{modelSelectorButton}</div>
                 )}
@@ -569,7 +579,10 @@ export function Composer({
                       }
                     }
                   }}
-                  className={cn(!isCompact && 'ml-2')}
+                  className={cn(
+                    !isCompact && 'ml-2',
+                    voiceActive && !hasSubmittableContent && 'hidden',
+                  )}
                   disabled={
                     showStopAction ? false : locked || !hasSubmittableContent
                   }

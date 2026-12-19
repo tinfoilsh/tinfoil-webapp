@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { PiWaveform } from 'react-icons/pi'
+import { PiStopFill, PiWaveform } from 'react-icons/pi'
 import { cn } from './utils'
 import { VoiceCords, type VoiceSide } from './voice-cords'
 
@@ -20,7 +20,7 @@ export type VoiceStatus =
 const STATUS_LABELS: Record<VoiceStatus, string> = {
   off: '',
   connecting: 'Verifying secure connection...',
-  idle: '',
+  idle: 'Listening...',
   listening: 'Listening...',
   hearing: 'Listening...',
   thinking: 'Thinking...',
@@ -28,7 +28,7 @@ const STATUS_LABELS: Record<VoiceStatus, string> = {
 }
 
 const START_LABEL = 'Start voice conversation'
-const END_LABEL = 'End voice conversation'
+const END_LABEL = 'Stop voice conversation'
 
 // Starts a spoken conversation in the chat.
 export function VoiceButton({
@@ -76,37 +76,46 @@ export function VoiceBar({
   const endRef = useRef<HTMLButtonElement>(null)
   useEffect(() => endRef.current?.focus({ preventScroll: true }), [])
   return (
-    <div className={cn('relative h-16', className)}>
-      <button
-        ref={endRef}
-        type="button"
-        onClick={onEnd}
-        className="block h-full w-full cursor-pointer rounded-site-control"
-        style={{ WebkitTapHighlightColor: 'transparent' }}
-        title={END_LABEL}
-        aria-label={END_LABEL}
-      >
-        {!connecting && (
+    <div
+      className={cn(
+        'flex min-w-0 items-center gap-3',
+        connecting && 'h-16 justify-between',
+        className,
+      )}
+    >
+      {!connecting && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-36 max-h-full overflow-hidden rounded-[inherit] [mask-image:linear-gradient(transparent,rgba(0,0,0,0.12)_36%,black_50%,rgba(0,0,0,0.12)_64%,transparent)]"
+        >
           <VoiceCords
             analyser={analyser}
             thinking={status === 'thinking'}
             hearing={status === 'hearing'}
           />
-        )}
-      </button>
+        </div>
+      )}
       {/* What the cords show, in words: read out, and shown until there are
           cords. */}
       <span
         role="status"
         aria-live="polite"
-        className={
-          connecting
-            ? 'pointer-events-none absolute inset-0 flex items-center justify-center truncate px-2 text-sm text-content-secondary'
-            : 'sr-only'
-        }
+        className="text-sm text-content-secondary"
       >
         {STATUS_LABELS[status]}
       </span>
+      <button
+        ref={endRef}
+        type="button"
+        onClick={onEnd}
+        className="flex h-10 shrink-0 items-center gap-1.5 rounded-site-control bg-primary px-3.5 text-sm font-medium text-primary-foreground hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:bg-primary-active md:h-9"
+        style={{ WebkitTapHighlightColor: 'transparent' }}
+        title={END_LABEL}
+        aria-label={END_LABEL}
+      >
+        <PiStopFill className="size-4" aria-hidden="true" />
+        Stop
+      </button>
     </div>
   )
 }
