@@ -11,6 +11,7 @@ export type ProcessedDocument = {
   content?: string
   isUploading?: boolean
   isUnsupported?: boolean
+  pdf?: File
   attachment?: Attachment // The resolved attachment for this document
   // What the upload returned, which the message that uses it sends.
   descriptor?: AttachmentDescriptor

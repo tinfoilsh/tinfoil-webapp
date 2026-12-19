@@ -562,13 +562,14 @@ export const ChatInput = memo(function ChatInput({
           {processedDocuments && processedDocuments.length > 0 && (
             <div
               ref={documentsScrollRef}
-              className="mb-3 flex gap-2 overflow-x-auto pt-2"
+              className="mb-3 flex items-start gap-2 overflow-x-auto pt-2"
             >
               {processedDocuments.map((doc) => (
                 <div
                   key={doc.id}
                   className={cn(
-                    'group relative flex min-w-[200px] max-w-[300px] flex-shrink-0 flex-col rounded-2xl border shadow-sm transition-colors',
+                    'group relative flex flex-shrink-0 flex-col rounded-2xl border shadow-sm transition-colors',
+                    doc.pdf ? 'w-32' : 'min-w-[200px] max-w-[300px]',
                     doc.isUnsupported
                       ? 'border-red-400/50 bg-red-950/30'
                       : 'border-border-subtle bg-surface-chat-background',
@@ -581,7 +582,11 @@ export const ChatInput = memo(function ChatInput({
                         e.stopPropagation()
                         removeDocument(doc.id)
                       }}
-                      className="absolute right-1.5 top-1.5 z-10 flex h-5 w-5 items-center justify-center text-content-secondary transition-colors hover:text-content-primary"
+                      className={cn(
+                        'absolute right-1.5 top-1.5 z-10 flex h-5 w-5 items-center justify-center text-content-secondary transition-colors hover:text-content-primary',
+                        doc.pdf &&
+                          'rounded-full bg-surface-raised shadow-sm ring-1 ring-border-subtle',
+                      )}
                       aria-label={`Remove ${doc.name}`}
                     >
                       <TfBoxX className="h-4 w-4" aria-hidden="true" />

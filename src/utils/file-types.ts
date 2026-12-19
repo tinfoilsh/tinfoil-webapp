@@ -4,6 +4,11 @@
 import type { Attachment } from '@/components/chat/types'
 
 const GIF_EXTENSION = '.gif'
+const PDF_EXTENSION = '.pdf'
+const PDF_MIME_TYPE = 'application/pdf'
+
+export const isPdfFile = (file: File) =>
+  file.type === PDF_MIME_TYPE || file.name.toLowerCase().endsWith(PDF_EXTENSION)
 
 // A resized image in a device chat keeps the picked name and the JPEG copy's type.
 export const pickedAsGif = (attachment: Attachment) =>

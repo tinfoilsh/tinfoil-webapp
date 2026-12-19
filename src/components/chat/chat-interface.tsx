@@ -15,6 +15,7 @@ import { useSubscriptionStatus } from '@/hooks/use-subscription-status'
 import { toast } from '@/hooks/use-toast'
 import { useWorkspaceChoice } from '@/hooks/use-workspace-choice'
 import { logError } from '@/utils/error-handling'
+import { isPdfFile } from '@/utils/file-types'
 import { useAuth, useUser } from '@clerk/react'
 import { withCreditsAllowed } from '@tinfoil/chat-client/api-credits-consent'
 import {
@@ -1606,14 +1607,21 @@ export function ChatInterface({
     uploadsRef.current.set(localId, upload)
     composerDocuments.update((previous) => [
       ...previous,
-      { id: localId, name: file.name, time: new Date(), isUploading: true },
+      {
+        id: localId,
+        name: file.name,
+        time: new Date(),
+        isUploading: true,
+        pdf: isPdfFile(file) ? file : undefined,
+      },
     ])
     try {
       const descriptor = await thread.upload(file, upload.signal)
       changeDocument(localId, (d) => ({
-        id: descriptor.id,
+        id: localId,
         name: descriptor.fileName,
         time: d.time,
+        pdf: d.pdf,
         attachment: thread.previewUpload(descriptor),
         descriptor,
       }))
