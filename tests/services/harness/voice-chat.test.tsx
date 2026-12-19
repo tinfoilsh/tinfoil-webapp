@@ -143,11 +143,12 @@ async function openKeptChat() {
 
 async function converse(
   page: Awaited<ReturnType<typeof openKeptChat>>,
-  options?: Parameters<ReturnType<typeof useThread>['converse']>[0],
+  options: Parameters<ReturnType<typeof useThread>['converse']>[0] = {},
+  signal = new AbortController().signal,
 ) {
   let chat!: VoiceChat | null
   await act(async () => {
-    chat = await page.result.current.converse(options)
+    chat = await page.result.current.converse(options, signal)
   })
   return chat!
 }
@@ -165,6 +166,8 @@ describe('a spoken conversation in a chat this device keeps', () => {
     const chat = await converse(page, { options: { webSearch: false } })
 
     expect(chat.session).toEqual(SESSION)
+    // Requests about the session name it by its ticket.
+    expect(client.locate).toHaveBeenCalledWith('ticket-1', 'instance-7')
     const [, input] = client.post.mock.calls.find(
       ([path]) => path === '/v1/voice/session',
     )!
@@ -285,6 +288,44 @@ describe('a spoken conversation in a chat this device keeps', () => {
     await act(() => page.result.current.send({ content: 'typed' }))
 
     expect(chat.left.aborted).toBe(true)
+  })
+
+  it('is left when the view moves to another chat', async () => {
+    const page = await openKeptChat()
+    answerVoice()
+    const chat = await converse(page)
+
+    act(() => page.result.current.newChat())
+
+    expect(chat.left.aborted).toBe(true)
+  })
+
+  it.each([
+    {
+      name: 'its opening is ended',
+      end: (
+        _page: Awaited<ReturnType<typeof openKeptChat>>,
+        over: AbortController,
+      ) => over.abort(),
+    },
+    {
+      name: 'the chat takes a typed turn',
+      end: (page: Awaited<ReturnType<typeof openKeptChat>>) => {
+        client.events.mockImplementation(() => replyRun('run-1')())
+        void page.result.current.send({ content: 'typed' })
+      },
+    },
+  ])('opens none when $name while the session opens', async ({ end }) => {
+    const page = await openKeptChat()
+    answerVoice()
+    const answer = client.post.getMockImplementation()!
+    const over = new AbortController()
+    client.post.mockImplementation(async (path: string, ...rest: unknown[]) => {
+      if (path === '/v1/voice/session') end(page, over)
+      return answer(path, ...rest)
+    })
+
+    expect(await converse(page, {}, over.signal)).toBeNull()
   })
 })
 

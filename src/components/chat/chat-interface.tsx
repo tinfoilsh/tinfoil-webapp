@@ -844,10 +844,10 @@ export function ChatInterface({
     session?.features[VOICE_FEATURE] === true &&
     (thread.local || thread.temporary)
   const voiceActions = useStableHandlers({
-    converse: async () =>
+    converse: async (signal: AbortSignal) =>
       generationBlocked || promptedForQuota()
         ? null
-        : thread.converse({ options }),
+        : thread.converse({ options }, signal),
     onError: (error: unknown) => {
       logError('A voice conversation failed', error, {
         component: 'ChatInterface',

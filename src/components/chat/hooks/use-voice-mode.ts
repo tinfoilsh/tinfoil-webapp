@@ -47,8 +47,11 @@ export function useVoiceMode({
 }: {
   /** The open chat, or an empty string for a new one. */
   chatId: string
-  /** Opens the conversation in the open chat, when the chat can take one. */
-  converse: () => Promise<VoiceChat | null>
+  /**
+   * Opens the conversation in the open chat, when the chat can take one.
+   * The signal ends the opening.
+   */
+  converse: (signal: AbortSignal) => Promise<VoiceChat | null>
   onError: (error: unknown) => void
 }) {
   const { api } = useHarness()
@@ -75,8 +78,9 @@ export function useVoiceMode({
     conversationRef.current = conversation
     setStatus('connecting')
     try {
-      const chat = await converse()
-      if (!chat || signal.aborted) return conversation.end()
+      const chat = await converse(signal)
+      if (!chat || signal.aborted || chat.left.aborted)
+        return conversation.end()
       conversation.threadId = chat.session.threadId
       chat.left.addEventListener('abort', () => conversation.end(), {
         once: true,
@@ -142,7 +146,12 @@ export function useVoiceMode({
       conversation.assistant = assistant
       if (signal.aborted) return void assistant.close()
       await assistant.startMicrophone()
-      void chat.follow(signal).catch((error) => conversation.end(error))
+      // Once the replies are no longer followed, the chat would no longer
+      // show what is said.
+      void chat.follow(signal).then(
+        () => conversation.end(),
+        (error) => conversation.end(error),
+      )
     } catch (error) {
       conversation.end(error)
     }

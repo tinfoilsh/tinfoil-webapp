@@ -432,7 +432,7 @@ export const ChatInput = memo(function ChatInput({
       onListKeyDown={handleListKeyDown}
       onPaste={handlePaste}
       hasAttachedContent={Boolean(quote) || hasSubmittableDocuments}
-      locked={isRecording || isTranscribing || speaking}
+      locked={isRecording || isTranscribing}
       // While recording an empty draft, the textarea is hidden behind the
       // live waveform. Nonempty drafts stay visible above the waveform.
       textareaHidden={Boolean(isRecording && recordingStream && !input.trim())}
@@ -853,7 +853,9 @@ export const ChatInput = memo(function ChatInput({
           {isPremium && voice && (
             <VoiceButton
               onStart={voice.onStart}
-              disabled={isRecording || isTranscribing}
+              disabled={
+                isRecording || isTranscribing || loadingState !== 'idle'
+              }
             />
           )}
         </>

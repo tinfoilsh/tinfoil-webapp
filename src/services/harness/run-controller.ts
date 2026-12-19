@@ -265,6 +265,8 @@ export class RunController {
     this.pending = null
     this.submission = null
     this.retryPreparation = null
+    this.spoken?.abort()
+    this.spoken = null
     this.view.set(next)
   }
 

@@ -1130,10 +1130,10 @@ export function useThread(
       if (!current.id && !current.model) patch({ model: pickedModel })
       return turns.send(fields)
     },
-    converse(fields?: Pick<Turn, 'options'>) {
+    converse(fields: Pick<Turn, 'options'>, signal: AbortSignal) {
       const current = open.get()
       if (!current.id && !current.model) patch({ model: pickedModel })
-      return turns.converse(fields)
+      return turns.converse(fields, signal)
     },
     ...actions,
     // A temporary chat saved while its reply streams is kept once no run of

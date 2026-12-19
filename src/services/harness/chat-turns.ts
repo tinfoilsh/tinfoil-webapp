@@ -634,8 +634,10 @@ export function chatTurns({
   // a new chat takes its id and its prompt's settings. The harness answers
   // what is heard on the chat as this device sends it here, so only a chat
   // this device keeps has one, and none opens while the chat takes no turn.
+  // The signal ends the opening.
   async function converse(
-    fields: Pick<Turn, 'options'> = {},
+    fields: Pick<Turn, 'options'>,
+    signal: AbortSignal,
   ): Promise<VoiceChat | null> {
     const threads = openStore()
     const current = open.get()
@@ -666,10 +668,21 @@ export function chatTurns({
         choice,
       ),
     }
-    const session = await api.post<VoiceSession>(ROUTES.voiceSession, request, {
-      keyless: true,
-    })
-    if (!shown()) return null
+    // The opening ends as the conversation would: with its signal, or with
+    // a turn the chat takes meanwhile.
+    const opening = AbortSignal.any([signal, spoken.signal])
+    let session: VoiceSession
+    try {
+      session = await api.post<VoiceSession>(ROUTES.voiceSession, request, {
+        signal: opening,
+        keyless: true,
+      })
+    } catch (cause) {
+      if (opening.aborted) return null
+      throw cause
+    }
+    if (!shown() || opening.aborted) return null
+    api.client.locate(session.ticket, session.instance)
     // The message of the turn the caller is saying, while the chat shows it.
     let hearing: Message | null = null
     return {

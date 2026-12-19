@@ -65,13 +65,13 @@ function voiceChat() {
 
 async function started(chat: VoiceChat | null = voiceChat().chat) {
   const onError = vi.fn()
+  const converse = vi.fn(async (_signal: AbortSignal) => chat)
   const page = renderHook(
-    ({ chatId }) =>
-      useVoiceMode({ chatId, converse: async () => chat, onError }),
+    ({ chatId }) => useVoiceMode({ chatId, converse, onError }),
     { initialProps: { chatId: CHAT_ID } },
   )
   await act(() => page.result.current.start())
-  return { page, onError }
+  return { page, onError, converse }
 }
 
 const heard = (delta: string): ServerEvent => ({
@@ -177,13 +177,44 @@ describe('voice mode', () => {
     },
   ])('closes the session when $name', async ({ end }) => {
     const { chat } = voiceChat()
-    const { page, onError } = await started(chat)
+    const { page, onError, converse } = await started(chat)
 
     end(page)
 
     expect(assistant.close).toHaveBeenCalledOnce()
+    // The signal that ends the opening ends the following too.
+    expect(converse.mock.calls[0][0].aborted).toBe(true)
     expect(chat.follow.mock.calls[0][0].aborted).toBe(true)
     expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('closes the session once its replies are no longer followed', async () => {
+    const { chat } = voiceChat()
+    let unfollow!: () => void
+    chat.follow.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          unfollow = resolve
+        }),
+    )
+    const { page, onError } = await started(chat)
+    expect(page.result.current.active).toBe(true)
+
+    await act(async () => unfollow())
+
+    expect(assistant.close).toHaveBeenCalledOnce()
+    expect(page.result.current.status).toBe('off')
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('starts nothing in a chat that took a typed turn while the session opened', async () => {
+    const { chat, leave } = voiceChat()
+    leave()
+
+    const { page } = await started(chat)
+
+    expect(VoiceAssistant.create).not.toHaveBeenCalled()
+    expect(page.result.current.status).toBe('off')
   })
 
   it('closes the session when the chat takes a typed turn', async () => {

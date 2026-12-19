@@ -1,4 +1,5 @@
 import { ChatInput, type ComposerVoice } from '@/components/chat/chat-input'
+import type { LoadingState } from '@/components/chat/types'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { createRef } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -28,14 +29,18 @@ describe('ChatInput voice mode', () => {
     onEnd: vi.fn(),
     ...fields,
   })
-  const renderComposer = (voice: ComposerVoice | undefined, isPremium = true) =>
+  const renderComposer = (
+    voice: ComposerVoice | undefined,
+    isPremium = true,
+    loadingState: LoadingState = 'idle',
+  ) =>
     render(
       <ChatInput
         chatId=""
         input=""
         setInput={vi.fn()}
         handleSubmit={vi.fn()}
-        loadingState="idle"
+        loadingState={loadingState}
         cancelGeneration={vi.fn()}
         inputRef={createRef<HTMLTextAreaElement>()}
         handleInputFocus={vi.fn()}
@@ -76,6 +81,18 @@ describe('ChatInput voice mode', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('starts none while a reply runs, which the chat would refuse', () => {
+    signIn()
+    const voice = voiceWith()
+    renderComposer(voice, true, 'streaming')
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Start voice conversation' }),
+    )
+
+    expect(voice.onStart).not.toHaveBeenCalled()
+  })
+
   it('says the connection is being verified, then shows the cords, and ends from its button', () => {
     signIn()
     const voice = voiceWith({ status: 'connecting' })
@@ -85,9 +102,6 @@ describe('ChatInput voice mode', () => {
       screen.getByText('Verifying secure connection...'),
     ).toBeInTheDocument()
     expect(container.querySelector('canvas')).toBeNull()
-    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveAttribute(
-      'readonly',
-    )
 
     const listening = { ...voice, status: 'listening' as const }
     rerender(
