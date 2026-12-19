@@ -264,6 +264,40 @@ it('shows the picked GIF in the composer and preview while sending only the proc
   expect(sentTurns()[0].attachments).toEqual([image])
 })
 
+it('previews the processed copy of an image the browser cannot show, in the format it was processed to', async () => {
+  const image = {
+    id: 'att-photo',
+    fileName: 'photo.heic',
+    kind: 'image',
+    mimeType: 'image/png',
+    thumbnail: 'dGh1bWI=',
+    base64: 'Y29weQ==',
+  }
+  client.upload.mockResolvedValueOnce({ attachment: image })
+  answerTurns()
+  await showPage()
+  fireEvent.change(document.querySelector('input[type="file"]')!, {
+    target: {
+      files: [new File(['heic'], image.fileName, { type: 'image/heic' })],
+    },
+  })
+  const preview = () =>
+    screen.getByRole('button', { name: 'Preview photo.heic' })
+  await waitFor(() => expect(preview()).toBeEnabled())
+  expect(within(preview()).getByRole('img')).toHaveAttribute(
+    'src',
+    'data:image/png;base64,dGh1bWI=',
+  )
+  fireEvent.click(preview())
+  const dialog = within(
+    await screen.findByRole('dialog', { name: image.fileName }),
+  )
+  expect(dialog.getByRole('img')).toHaveAttribute(
+    'src',
+    'data:image/png;base64,Y29weQ==',
+  )
+})
+
 it('uploads files added together two at a time, in the order given', async () => {
   const release = holdUploads('a.txt', 'b.txt', 'c.txt')
   await showPage()

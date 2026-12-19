@@ -1186,7 +1186,7 @@ export function useThread(
               ? original.base64
               : view.thumbnailBase64,
         }
-      return { ...view, base64: descriptor.base64, mimeType: 'image/jpeg' }
+      return { ...view, base64: descriptor.base64 }
     },
     loadImage: (attachment: UIAttachment, signal?: AbortSignal) =>
       openStore().image(open.get().id, attachment, signal),
