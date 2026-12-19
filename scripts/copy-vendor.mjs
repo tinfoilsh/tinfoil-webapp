@@ -51,11 +51,16 @@ for (const [from, to] of [
   fs.copyFileSync(from, out(`zxing/${to}`))
 }
 
-// The voice client's worklets, which the page loads as its own files.
+// The voice client's worklets, which the page loads as its own files, and
+// the license they come under.
 fs.mkdirSync(out('voice'), { recursive: true })
 for (const f of ['capture-worklet.js', 'player-worklet.js']) {
   fs.copyFileSync(`node_modules/tinfoil-voice/dist/${f}`, out(`voice/${f}`))
 }
+fs.copyFileSync(
+  'node_modules/tinfoil-voice/LICENSE',
+  out('voice/LICENSE-tinfoil-voice.txt'),
+)
 
 const version = (pkg) =>
   JSON.parse(fs.readFileSync(`node_modules/${pkg}/package.json`, 'utf8'))
