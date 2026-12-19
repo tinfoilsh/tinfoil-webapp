@@ -130,6 +130,9 @@ export type ComposerProps = {
   // it.
   textareaHidden?: boolean
   belowTextarea?: ReactNode
+  // Takes the place of the draft and its controls, which stay mounted out
+  // of sight, as a spoken conversation does while it lasts.
+  replacement?: ReactNode
   dashed?: boolean
   modelSelectorButton?: ReactNode
   // Shown above the card.
@@ -172,6 +175,7 @@ export function Composer({
   locked = false,
   textareaHidden = false,
   belowTextarea,
+  replacement,
   dashed,
   modelSelectorButton,
   header,
@@ -437,7 +441,12 @@ export function Composer({
           {/* In compact mode the toolbar below uses display: contents so its
               button groups become flex siblings of the textarea and can be
               ordered around it. */}
-          <div className={cn(isCompact && 'flex items-end gap-2')}>
+          <div
+            className={cn(
+              isCompact && 'flex items-end gap-2',
+              replacement && 'hidden',
+            )}
+          >
             {/* The button groups are sized to the send button so a one-line
                 textarea centers against them; when it grows they stay pinned
                 to the bottom via items-end. */}
@@ -568,6 +577,7 @@ export function Composer({
               </div>
             </div>
           </div>
+          {replacement}
         </div>
       </div>
 
