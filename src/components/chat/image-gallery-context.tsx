@@ -52,6 +52,15 @@ const errorIcon = () => (
   <TfImageSlash className="yarl__icon yarl__slide_error" aria-hidden="true" />
 )
 
+// Match the app's 20px icons in 40px buttons instead of the library's 32px
+// icons.
+const LIGHTBOX_STYLES = {
+  root: {
+    '--yarl__icon_size': '1.25rem',
+    '--yarl__button_padding': '0.625rem',
+  },
+}
+
 /**
  * Thin wrapper around the lightbox library so the provider and any local
  * fallbacks share one configuration (and a single stylesheet import).
@@ -82,6 +91,7 @@ export function ImageLightbox({
       close={onClose}
       index={index}
       slides={slides}
+      styles={LIGHTBOX_STYLES}
       toolbar={
         onDownload
           ? {
