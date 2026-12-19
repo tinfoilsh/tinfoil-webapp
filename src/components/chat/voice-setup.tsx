@@ -15,12 +15,12 @@ import { VoiceCords } from '@tinfoil/chat-ui/voice-cords'
 import {
   TfAdjustmentToggle,
   TfArrowLeft,
-  TfAudio,
   TfBoxX,
   TfCheckmark,
   TfLockLocked,
 } from '@tinfoilsh/tinfoil-icons'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { PiWaveform } from 'react-icons/pi'
 
 const LANGUAGES = [...new Set(VOICES.map((voice) => voice.language))]
 const PACE_INCREMENT = 0.01
@@ -110,7 +110,7 @@ function VoiceDialog({
             {intro ? (
               <div className="space-y-5 text-sm leading-relaxed text-content-secondary">
                 <p className="flex gap-3">
-                  <TfAudio
+                  <PiWaveform
                     className="mt-0.5 size-5 shrink-0 text-highlight"
                     aria-hidden
                   />
@@ -297,7 +297,7 @@ export function VoiceSettings({ choice, onSave }: VoicePreferences) {
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
       >
-        <TfAudio className="size-5 shrink-0 text-highlight" aria-hidden />
+        <PiWaveform className="size-5 shrink-0 text-highlight" aria-hidden />
         <span className="flex-1">
           <span className="block font-medium">Voice conversations</span>
           <span className="font-aeonik-fono text-xs text-content-secondary">

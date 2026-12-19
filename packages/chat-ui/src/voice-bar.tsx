@@ -1,5 +1,6 @@
-import { TfAudio, TfStop } from '@tinfoilsh/tinfoil-icons'
+import { TfStop } from '@tinfoilsh/tinfoil-icons'
 import { useEffect, useRef } from 'react'
+import { PiWaveform } from 'react-icons/pi'
 import { cn } from './utils'
 import { VoiceCords, type VoiceSide } from './voice-cords'
 
@@ -48,7 +49,7 @@ export function VoiceButton({
       aria-label={START_LABEL}
       disabled={disabled}
     >
-      <TfAudio className="h-6 w-6 md:h-4 md:w-4" aria-hidden="true" />
+      <PiWaveform className="h-6 w-6 md:h-4 md:w-4" aria-hidden="true" />
     </button>
   )
 }
