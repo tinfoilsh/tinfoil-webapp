@@ -15,6 +15,7 @@ import { artifactMarkdownComponents } from '@/components/chat/renderers/componen
 import { MessageContent } from '@/components/chat/renderers/components/MessageContent'
 import { CodeBlock } from '@/components/code-block'
 import CopyButton from '@/components/copy-button'
+import { MermaidDiagram } from '@/components/preview/mermaid-diagram'
 import { MermaidPreview } from '@/components/preview/mermaid-preview'
 import {
   SandboxUnavailable,
@@ -192,8 +193,10 @@ const SOURCE_TYPES: ReadonlySet<string> = new Set<ArtifactSource['type']>([
 ])
 
 // Whether the card in the chat shows the artifact's picture.
-function isPicture(source: ArtifactSource): boolean {
-  return source.type === 'svg' || source.type === 'mermaid'
+function isPicture(
+  source: ArtifactSource,
+): source is Extract<ArtifactSource, { type: 'svg' }> {
+  return source.type === 'svg'
 }
 
 function getSourceLabel(source: ArtifactSource): string {
@@ -669,31 +672,14 @@ export function ArtifactPreviewPanel({
 
 // The picture a card shows of an image or diagram artifact. The card shows
 // it inert, under a button that opens the artifact.
-function CardPicture({
-  source,
-  isDarkMode,
-}: {
-  source: ArtifactSource
-  isDarkMode: boolean
-}) {
-  switch (source.type) {
-    case 'svg':
-      return (
-        <SvgPreview
-          code={source.svg}
-          className="flex w-full justify-center border-b border-border-subtle bg-white p-3"
-          imageClassName="h-auto max-h-80 w-full object-contain"
-        />
-      )
-    case 'mermaid':
-      return (
-        <div className="max-h-80 overflow-hidden border-b border-border-subtle p-3">
-          <MermaidPreview code={source.mermaid} isDarkMode={isDarkMode} />
-        </div>
-      )
-    default:
-      return null
-  }
+function CardPicture({ svg }: { svg: string }) {
+  return (
+    <SvgPreview
+      code={svg}
+      className="flex w-full justify-center border-b border-border-subtle bg-white p-3"
+      imageClassName="h-auto max-h-80 w-full object-contain"
+    />
+  )
 }
 
 /**
@@ -776,6 +762,7 @@ function ArtifactPreviewInlineCard({
   useEffect(() => {
     if (
       !shouldAutoOpen ||
+      detail.source.type === 'mermaid' ||
       hasAutoOpenedRef.current ||
       window.innerWidth < CONSTANTS.MOBILE_BREAKPOINT
     ) {
@@ -787,6 +774,20 @@ function ArtifactPreviewInlineCard({
 
   const toggle = () =>
     openArtifactPreviewSidebar(detail, 'toggle', toolCallId, followedArtifactId)
+
+  if (!latest && source.type === 'mermaid') {
+    return (
+      <MermaidDiagram
+        key={source.mermaid}
+        code={source.mermaid}
+        title={displayTitle}
+        filename={safeFilename(displayTitle)}
+        isDarkMode={isDarkMode}
+        isSelected={isSelected}
+        onToggleSidebar={toggle}
+      />
+    )
+  }
 
   return (
     <>
@@ -803,7 +804,7 @@ function ArtifactPreviewInlineCard({
         {!latest && isPicture(source) && (
           <div className="relative w-full basis-full">
             <div inert>
-              <CardPicture source={source} isDarkMode={isDarkMode} />
+              <CardPicture svg={source.svg} />
             </div>
             <button
               type="button"

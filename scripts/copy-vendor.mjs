@@ -34,6 +34,16 @@ for (const f of fs
   )
 }
 
+const pdf = 'node_modules/pdfjs-dist'
+fs.mkdirSync(out('pdfjs'), { recursive: true })
+for (const asset of ['cmaps', 'standard_fonts', 'wasm', 'iccs', 'LICENSE']) {
+  fs.cpSync(`${pdf}/${asset}`, out(`pdfjs/${asset}`), { recursive: true })
+}
+fs.copyFileSync(
+  `${pdf}/build/pdf.worker.min.mjs`,
+  out('pdfjs/pdf.worker.min.mjs'),
+)
+
 fs.mkdirSync(out('zxing'), { recursive: true })
 fs.copyFileSync(
   'node_modules/zxing-wasm/dist/reader/zxing_reader.wasm',

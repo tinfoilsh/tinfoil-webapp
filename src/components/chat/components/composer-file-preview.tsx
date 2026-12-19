@@ -9,6 +9,7 @@ import { useImageObjectURL } from '@tinfoil/chat-ui/object-url'
 import { useReducedMotion } from 'framer-motion'
 import type { ProcessedDocument } from '../renderers/types'
 import { FilePreview, imageDataUrl } from './file-preview'
+import { PdfThumbnail } from './pdf-thumbnail'
 
 function PreviewContent({ doc }: { doc: ProcessedDocument }) {
   const { attachment } = doc
@@ -57,7 +58,7 @@ function PreviewContent({ doc }: { doc: ProcessedDocument }) {
   )
 }
 
-export function ComposerFilePreview({ doc }: { doc: ProcessedDocument }) {
+function FileChip({ doc }: { doc: ProcessedDocument }) {
   const { attachment } = doc
   const image = attachment?.type === 'image'
   // The chip shows a GIF's still to someone who asks for less motion; the
@@ -67,48 +68,66 @@ export function ComposerFilePreview({ doc }: { doc: ProcessedDocument }) {
     reducedMotion ? undefined : attachment?.pickedGif,
   )
   return (
+    <>
+      <FilePreview
+        filename={doc.name}
+        imageSrc={
+          image
+            ? (gif ??
+              imageDataUrl(
+                attachment.thumbnailBase64 ?? attachment.base64,
+                attachment.mimeType,
+              ))
+            : null
+        }
+        textContent={attachment?.textContent ?? doc.content}
+        isBusy={Boolean(doc.isUploading)}
+      />
+      <span className="flex min-w-0 flex-col">
+        <span
+          className={cn(
+            'truncate text-sm font-medium',
+            doc.isUnsupported ? 'text-red-400' : 'text-content-primary',
+          )}
+        >
+          {doc.name}
+        </span>
+        {doc.isUnsupported ? (
+          <span className="text-xs font-medium text-red-400">
+            Unsupported format
+          </span>
+        ) : (
+          !doc.isUploading && (
+            <span className="text-xs text-content-muted">
+              {image ? 'Image' : 'Document'}
+            </span>
+          )
+        )}
+      </span>
+    </>
+  )
+}
+
+export function ComposerFilePreview({ doc }: { doc: ProcessedDocument }) {
+  return (
     <Dialog>
       <DialogTrigger
         type="button"
         disabled={doc.isUnsupported || doc.isUploading}
         aria-label={`Preview ${doc.name}`}
-        className="flex min-w-0 items-center gap-2 rounded-2xl p-3 pr-7 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring enabled:hover:bg-surface-muted"
+        title={doc.name}
+        className={cn(
+          'flex min-w-0 items-center rounded-2xl text-left focus-visible:outline-none enabled:hover:bg-surface-muted',
+          doc.pdf
+            ? 'relative flex-col focus-visible:after:absolute focus-visible:after:inset-0 focus-visible:after:rounded-[inherit] focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring'
+            : 'gap-2 p-3 pr-7 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+        )}
       >
-        <FilePreview
-          filename={doc.name}
-          imageSrc={
-            image
-              ? (gif ??
-                imageDataUrl(
-                  attachment.thumbnailBase64 ?? attachment.base64,
-                  attachment.mimeType,
-                ))
-              : null
-          }
-          textContent={attachment?.textContent ?? doc.content}
-          isBusy={Boolean(doc.isUploading)}
-        />
-        <span className="flex min-w-0 flex-col">
-          <span
-            className={cn(
-              'truncate text-sm font-medium',
-              doc.isUnsupported ? 'text-red-400' : 'text-content-primary',
-            )}
-          >
-            {doc.name}
-          </span>
-          {doc.isUnsupported ? (
-            <span className="text-xs font-medium text-red-400">
-              Unsupported format
-            </span>
-          ) : (
-            !doc.isUploading && (
-              <span className="text-xs text-content-muted">
-                {image ? 'Image' : 'Document'}
-              </span>
-            )
-          )}
-        </span>
+        {doc.pdf ? (
+          <PdfThumbnail file={doc.pdf} uploading={doc.isUploading} />
+        ) : (
+          <FileChip doc={doc} />
+        )}
       </DialogTrigger>
       <DialogContent
         aria-describedby={undefined}
