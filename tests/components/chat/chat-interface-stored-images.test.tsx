@@ -12,6 +12,7 @@ import {
   within,
 } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { recordBlobLinks } from '../../blob-url-fixture'
 import { client, KEY, signIn } from '../../harness-fixture'
 import { stubIntersections } from '../../intersection-fixture'
 import {
@@ -51,7 +52,11 @@ vi.mock(
 resetChatStoresAroundEachTest()
 
 const CHAT_ID = 'imported-chat'
-const SUNSET = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' })
+const SUNSET = new Blob(['sunset'], { type: 'image/jpeg' })
+// What the page shows of it: its bytes, served only to download when opened
+// on their own.
+const SHOWN_SUNSET = { type: 'application/octet-stream', text: 'sunset' }
+let links: ReturnType<typeof recordBlobLinks>
 
 beforeEach(() => {
   vi.stubGlobal('innerWidth', 1440)
@@ -63,9 +68,7 @@ beforeEach(() => {
   chatPage.router.replace.mockReset().mockResolvedValue(true)
   chatPage.router.push.mockReset().mockResolvedValue(true)
   refuseFetch()
-  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) =>
-    blob === SUNSET ? 'blob:sunset' : 'blob:other',
-  )
+  links = recordBlobLinks()
 })
 
 const image = (
@@ -141,13 +144,15 @@ function openChat(attachments: MessageAttachment[]) {
 // The images of the gallery's current slide, without those of the inert
 // slides it keeps around it.
 const shownInGallery = () =>
-  within(screen.getByRole('region', { name: 'Photo gallery' }))
-    .queryAllByRole('img')
-    .filter((img) => !img.closest('[inert]'))
-    .map((img) => ({
-      alt: img.getAttribute('alt'),
-      src: img.getAttribute('src'),
-    }))
+  Promise.all(
+    within(screen.getByRole('region', { name: 'Photo gallery' }))
+      .queryAllByRole('img')
+      .filter((img) => !img.closest('[inert]'))
+      .map(async (img) => ({
+        alt: img.getAttribute('alt'),
+        served: await links.served(img),
+      })),
+  )
 
 const download = (id: string) => [
   '/v1/attachments/get',
@@ -169,10 +174,9 @@ it('shows a stored image without a thumbnail once its full copy loads', async ()
 
   await act(async () => downloads[0].finish(SUNSET))
 
-  expect(within(tile).getByRole('img', { name: 'sunset.jpg' })).toHaveAttribute(
-    'src',
-    'blob:sunset',
-  )
+  expect(
+    await links.served(within(tile).getByRole('img', { name: 'sunset.jpg' })),
+  ).toEqual(SHOWN_SUNSET)
   expect(tile).not.toHaveAttribute('aria-busy')
 })
 
@@ -211,10 +215,9 @@ it('loads the animation of a stored GIF, but no full copy of an image only named
   )
   await act(async () => downloads[0].finish(SUNSET))
 
-  expect(screen.getByRole('img', { name: 'blink.gif' })).toHaveAttribute(
-    'src',
-    'blob:sunset',
-  )
+  expect(
+    await links.served(screen.getByRole('img', { name: 'blink.gif' })),
+  ).toEqual(SHOWN_SUNSET)
   expect(screen.getByRole('img', { name: 'still.gif' })).toHaveAttribute(
     'src',
     'data:image/jpeg;base64,c3RpbGw=',
@@ -229,11 +232,13 @@ it('opens a stored image without a thumbnail in the gallery while it loads', asy
     await screen.findByRole('button', { name: 'View image sunset.jpg' }),
   )
   await screen.findByRole('region', { name: 'Photo gallery' })
-  expect(shownInGallery()).toEqual([])
+  expect(await shownInGallery()).toEqual([])
 
   await act(async () => downloads[0].finish(SUNSET))
 
-  expect(shownInGallery()).toEqual([{ alt: 'sunset.jpg', src: 'blob:sunset' }])
+  expect(await shownInGallery()).toEqual([
+    { alt: 'sunset.jpg', served: SHOWN_SUNSET },
+  ])
   expect(client.download).toHaveBeenCalledExactlyOnceWith(
     ...download('att_sunset'),
   )
@@ -267,7 +272,9 @@ it('shows a stored image that failed to load as failed, and tries it again in th
   expect(client.download).toHaveBeenLastCalledWith(...download('att_sunset'))
   await act(async () => downloads[1].finish(SUNSET))
 
-  expect(shownInGallery()).toEqual([{ alt: 'sunset.jpg', src: 'blob:sunset' }])
+  expect(await shownInGallery()).toEqual([
+    { alt: 'sunset.jpg', served: SHOWN_SUNSET },
+  ])
 })
 
 it('loads a few stored images at a time, the one the gallery opens first', async () => {

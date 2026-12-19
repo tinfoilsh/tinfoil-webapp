@@ -13,6 +13,7 @@ import {
   within,
 } from '@testing-library/react'
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
+import { recordBlobLinks } from '../../blob-url-fixture'
 import { client, signIn } from '../../harness-fixture'
 import { stubIntersections } from '../../intersection-fixture'
 import { FakeAudioContext } from '../../services/speech/fixtures'
@@ -81,18 +82,15 @@ it("keeps loading a shared image when the viewer's content key changes", async (
     expect.any(AbortSignal),
   )
 
-  const photo = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' })
-  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) =>
-    blob === photo ? 'blob:photo' : 'blob:other',
-  )
+  const photo = new Blob(['photo'], { type: 'image/png' })
+  const links = recordBlobLinks()
 
   act(() => harnessAPI().invalidateKey())
   await act(async () => finish(photo))
 
-  expect(await screen.findByRole('img', { name: 'photo.png' })).toHaveAttribute(
-    'src',
-    'blob:photo',
-  )
+  expect(
+    await links.served(await screen.findByRole('img', { name: 'photo.png' })),
+  ).toEqual({ type: 'application/octet-stream', text: 'photo' })
 })
 
 it('plays a shared GIF using the key for its original even when the preview is a JPEG', async () => {
