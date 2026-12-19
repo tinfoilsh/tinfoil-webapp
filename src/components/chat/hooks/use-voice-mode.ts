@@ -4,6 +4,7 @@ import { HarnessError } from '@/services/harness/sse'
 import {
   VOICE_LOUDNESS,
   VOICE_OUTPUT,
+  VOICE_TURN_DETECTION,
   VOICE_WORKLETS,
   voiceTransport,
 } from '@/services/harness/voice'
@@ -173,7 +174,12 @@ export function useVoiceMode({
       }
       const assistant = await VoiceAssistant.create({
         ...(await voiceTransport(api, chat.session)),
-        session: { audio: { output: VOICE_OUTPUT } },
+        session: {
+          audio: {
+            input: { turn_detection: VOICE_TURN_DETECTION },
+            output: VOICE_OUTPUT,
+          },
+        },
         loudness: VOICE_LOUDNESS,
         onEvent,
         onActivity: (activity) => {

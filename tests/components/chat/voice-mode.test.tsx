@@ -5,7 +5,11 @@ import {
 import type { VoiceChat } from '@/services/harness/chat-turns'
 import { ERROR_ACTIONS, ERROR_CODES } from '@/services/harness/protocol'
 import { HarnessError } from '@/services/harness/sse'
-import { VOICE_LOUDNESS, VOICE_OUTPUT } from '@/services/harness/voice'
+import {
+  VOICE_LOUDNESS,
+  VOICE_OUTPUT,
+  VOICE_TURN_DETECTION,
+} from '@/services/harness/voice'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import {
   VoiceAssistant,
@@ -110,7 +114,12 @@ describe('voice mode', () => {
     })
     // The microphone as it is, and the replies in the chat's voice, louder.
     expect(made.echoCancellation).toBe('own')
-    expect(made.session).toEqual({ audio: { output: VOICE_OUTPUT } })
+    expect(made.session).toEqual({
+      audio: {
+        input: { turn_detection: VOICE_TURN_DETECTION },
+        output: VOICE_OUTPUT,
+      },
+    })
     expect(made.loudness).toBe(VOICE_LOUDNESS)
     expect(assistant.startMicrophone).toHaveBeenCalledOnce()
     expect(chat.follow).toHaveBeenCalledOnce()

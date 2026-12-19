@@ -34,6 +34,21 @@ export const VOICE_OUTPUT = {
 } as const
 
 /**
+ * When a spoken turn is answered: the patient setting of the voice harness,
+ * for someone who thinks aloud. A turn that hands over is answered at once;
+ * a finished sentence that does not, and one that breaks off, are given
+ * time to go on, up to these silences when the harness is sure the speaker
+ * has not finished. Words said over a reply stop it, and are given the same
+ * time.
+ */
+export const VOICE_TURN_DETECTION = {
+  type: 'semantic_vad',
+  eagerness: 'low',
+  max_hold_ms: 20_000,
+  max_pause_ms: 8_000,
+} as const
+
+/**
  * The gain replies are played with, behind the voice client's limiter: a
  * phone's loudspeaker is quiet while its microphone is open.
  */
