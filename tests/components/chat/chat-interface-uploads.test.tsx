@@ -13,7 +13,12 @@ import {
   within,
 } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { recordBlobLinks } from '../../blob-url-fixture'
 import { client, fakeTimeouts, signIn } from '../../harness-fixture'
+import {
+  followMotionPreference,
+  preferReducedMotion,
+} from '../../motion-fixture'
 import { resetChatStoresAroundEachTest } from '../../services/harness/thread-fixture'
 import { refuseFetch } from './chat-interface-fixture'
 import { chatPage, errorHandling } from './chat-page-mocks'
@@ -54,6 +59,7 @@ vi.mock(
 const UPLOAD = '/v1/attachments/upload'
 
 resetChatStoresAroundEachTest()
+followMotionPreference()
 beforeEach(() => {
   chatPage.premium = false
   errorHandling.logError.mockClear()
@@ -163,13 +169,218 @@ async function showPage() {
 }
 
 function attach(...names: string[]) {
-  fireEvent.change(document.querySelector('input[type="file"]')!, {
-    target: { files: names.map((name) => new File(['text'], name)) },
-  })
+  pick(...names.map((name) => new File(['text'], name)))
 }
 
 const fileRow = (name: string) =>
   within(screen.getByRole('button', { name: `Remove ${name}` }).parentElement!)
+
+it('previews same-named documents separately and sends only the one kept', async () => {
+  const name = 'notes.pdf'
+  const first = {
+    ...attachment(name),
+    mimeType: 'application/pdf',
+    textContent: 'First draft',
+  }
+  const second = {
+    ...attachment(name),
+    id: 'att-revised',
+    mimeType: 'application/pdf',
+    pages: [
+      { page: 1, text: 'Final draft', image: '', is_scanned: false },
+      { page: 2, text: '', image: 'c2Nhbg==', is_scanned: true },
+    ],
+  }
+  client.upload
+    .mockResolvedValueOnce({ attachment: first })
+    .mockResolvedValueOnce({ attachment: second })
+  answerTurns()
+  await showPage()
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+    target: { value: 'Review the final draft' },
+  })
+  attach(name, name)
+  const previews = () =>
+    screen.getAllByRole('button', { name: `Preview ${name}` })
+  await waitFor(() => expect(previews()[1]).toBeEnabled())
+  fireEvent.click(previews()[1])
+  const dialog = within(await screen.findByRole('dialog', { name }))
+  expect(dialog.getByText('Final draft')).toBeInTheDocument()
+  expect(dialog.getByRole('img', { name: 'Page 2' })).toHaveAttribute(
+    'src',
+    'data:image/png;base64,c2Nhbg==',
+  )
+  fireEvent.click(dialog.getByRole('button', { name: 'Close' }))
+  fireEvent.click(previews()[0])
+  const draft = await screen.findByRole('dialog', { name })
+  expect(within(draft).getByText('First draft')).toBeInTheDocument()
+  fireEvent.keyDown(draft, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('dialog', { name })).toBeNull())
+  fireEvent.click(screen.getAllByRole('button', { name: `Remove ${name}` })[0])
+  expect(previews()).toHaveLength(1)
+  expect(screen.queryByRole('dialog', { name })).toBeNull()
+  expect(sentTurns()).toEqual([])
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  await waitFor(() => expect(sentTurns()).toHaveLength(1))
+  expect(sentTurns()[0]).toMatchObject({
+    content: 'Review the final draft',
+    attachments: [second],
+  })
+})
+
+// A GIF the user picks, and the still copy the harness makes of it.
+const GIF =
+  'R0lGODlhAgACAPAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACwAAAAAAgACAAACAoRRACH5BAAUAAAALAAAAAACAAIAgP///wAAAAIChFEAOw=='
+const PICKED_GIF = new File([Buffer.from(GIF, 'base64')], 'blink.gif', {
+  type: 'image/gif',
+})
+const animation = {
+  id: 'att-animation',
+  fileName: PICKED_GIF.name,
+  kind: 'image',
+  mimeType: 'image/jpeg',
+  thumbnail: 'dGh1bWI=',
+  base64: 'Y29weQ==',
+}
+// What an image's link serves of the picked GIF: its bytes, served only to
+// download when opened on their own.
+const servedGif = async () => ({
+  type: 'application/octet-stream',
+  text: await PICKED_GIF.text(),
+})
+
+function pick(...files: File[]) {
+  fireEvent.change(document.querySelector('input[type="file"]')!, {
+    target: { files },
+  })
+}
+
+it('shows the picked GIF in the composer and preview from links to the file while sending only the processed copy', async () => {
+  const links = recordBlobLinks()
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  client.upload.mockResolvedValueOnce({ attachment: animation })
+  answerTurns()
+  await showPage()
+  pick(PICKED_GIF)
+  const preview = () =>
+    screen.getByRole('button', { name: 'Preview blink.gif' })
+  await waitFor(() => expect(preview()).toBeEnabled())
+  const chip = () => within(preview()).getByRole('img')
+  await waitFor(() => expect(chip()).toHaveAttribute('src', 'blob:0'))
+  expect(await links.served(chip())).toEqual(await servedGif())
+  fireEvent.click(preview())
+  const dialog = within(
+    await screen.findByRole('dialog', { name: animation.fileName }),
+  )
+  await waitFor(() =>
+    expect(dialog.getByRole('img')).toHaveAttribute('src', 'blob:1'),
+  )
+  expect(await links.served(dialog.getByRole('img'))).toEqual(await servedGif())
+  expect(document.body.innerHTML).not.toContain(GIF)
+  fireEvent.click(dialog.getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:1'))
+  expect(sentTurns()).toEqual([])
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  await waitFor(() => expect(sentTurns()).toHaveLength(1))
+  expect(sentTurns()[0].attachments).toEqual([animation])
+  await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:0'))
+  expect(URL.createObjectURL).toHaveBeenCalledTimes(2)
+})
+
+it('shows the still of a picked GIF in the composer to someone who asks for less motion, and plays it in the preview', async () => {
+  preferReducedMotion(true)
+  const links = recordBlobLinks()
+  client.upload.mockResolvedValueOnce({ attachment: animation })
+  await showPage()
+  pick(PICKED_GIF)
+  const preview = () =>
+    screen.getByRole('button', { name: 'Preview blink.gif' })
+  await waitFor(() => expect(preview()).toBeEnabled())
+
+  expect(within(preview()).getByRole('img')).toHaveAttribute(
+    'src',
+    'data:image/jpeg;base64,dGh1bWI=',
+  )
+  expect(URL.createObjectURL).not.toHaveBeenCalled()
+  fireEvent.click(preview())
+  const dialog = within(
+    await screen.findByRole('dialog', { name: animation.fileName }),
+  )
+  await waitFor(() =>
+    expect(dialog.getByRole('img')).toHaveAttribute('src', 'blob:0'),
+  )
+  expect(await links.served(dialog.getByRole('img'))).toEqual(await servedGif())
+})
+
+it('plays a picked GIF in a message held for another upload from one link to the file, revoked once it sends', async () => {
+  const links = recordBlobLinks()
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  const notes = gate()
+  client.upload.mockImplementation(async (_path: string, file: File) => {
+    if (file === PICKED_GIF) return { attachment: animation }
+    await notes.promise
+    return { attachment: attachment(file.name) }
+  })
+  answerTurns()
+  await showPage()
+  pick(PICKED_GIF, new File(['text'], 'notes.txt'))
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: 'Preview blink.gif' }),
+    ).toBeEnabled(),
+  )
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+    target: { value: 'Look at this' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+  const queued = () =>
+    within(
+      screen.getByText('Sends when uploads finish').parentElement!,
+    ).getByRole('img', { name: 'blink.gif' })
+  await waitFor(() => expect(queued().getAttribute('src')).toMatch(/^blob:/))
+  const link = queued().getAttribute('src')
+  expect(await links.served(queued())).toEqual(await servedGif())
+  expect(document.body.innerHTML).not.toContain(GIF)
+
+  await act(async () => notes.resolve())
+  await waitFor(() => expect(sentTurns()).toHaveLength(1))
+  expect(sentTurns()[0].attachments).toEqual([
+    animation,
+    attachment('notes.txt'),
+  ])
+  await waitFor(() => expect(revoke).toHaveBeenCalledWith(link))
+})
+
+it('previews the processed copy of an image the browser cannot show, in the format it was processed to', async () => {
+  const image = {
+    id: 'att-photo',
+    fileName: 'photo.heic',
+    kind: 'image',
+    mimeType: 'image/png',
+    thumbnail: 'dGh1bWI=',
+    base64: 'Y29weQ==',
+  }
+  client.upload.mockResolvedValueOnce({ attachment: image })
+  answerTurns()
+  await showPage()
+  pick(new File(['heic'], image.fileName, { type: 'image/heic' }))
+  const preview = () =>
+    screen.getByRole('button', { name: 'Preview photo.heic' })
+  await waitFor(() => expect(preview()).toBeEnabled())
+  expect(within(preview()).getByRole('img')).toHaveAttribute(
+    'src',
+    'data:image/png;base64,dGh1bWI=',
+  )
+  fireEvent.click(preview())
+  const dialog = within(
+    await screen.findByRole('dialog', { name: image.fileName }),
+  )
+  expect(dialog.getByRole('img')).toHaveAttribute(
+    'src',
+    'data:image/png;base64,Y29weQ==',
+  )
+})
 
 it('uploads files added together two at a time, in the order given', async () => {
   const release = holdUploads('a.txt', 'b.txt', 'c.txt')
