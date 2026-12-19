@@ -14,6 +14,7 @@ import {
 } from '@testing-library/react'
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { client, signIn } from '../../harness-fixture'
+import { stubIntersections } from '../../intersection-fixture'
 import { FakeAudioContext } from '../../services/speech/fixtures'
 
 const audio = vi.hoisted(() => ({ context: vi.fn() }))
@@ -95,6 +96,7 @@ it("keeps loading a shared image when the viewer's content key changes", async (
 })
 
 it('plays a shared GIF using the key for its original even when the preview is a JPEG', async () => {
+  stubIntersections({ inView: true })
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:animation')
   client.download.mockResolvedValue(new Blob(['GIF89a'], { type: 'image/gif' }))
   const createdAt = '2026-01-01T00:00:00.000Z'
@@ -159,6 +161,7 @@ it('plays a shared GIF using the key for its original even when the preview is a
 })
 
 it('shows the still image a shared GIF keeps when its original fails to load', async () => {
+  stubIntersections({ inView: true })
   const still = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' })
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:still')
   client.download.mockImplementation(async (_path, input) => {

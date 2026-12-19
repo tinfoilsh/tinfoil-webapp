@@ -1,4 +1,5 @@
 import { cn } from '@/components/ui/utils'
+import { useNearViewport } from '@/hooks/use-near-viewport'
 import { logError } from '@/utils/error-handling'
 import { saveDownload } from '@/utils/save-download'
 import { TfBoxX, TfDownload, TfImageSlash } from '@tinfoilsh/tinfoil-icons'
@@ -28,6 +29,12 @@ import type { Attachment } from '../../types'
 // Number of thumbnails shown in the pile before collapsing the rest behind a
 // "+N" overlay on the last visible tile.
 const MAX_PILE_THUMBNAILS = 5
+
+// The images a message's pile shows.
+const pileImages = (attachments: Attachment[] | undefined) =>
+  attachments
+    ?.filter((attachment) => attachment.type === 'image')
+    .slice(0, MAX_PILE_THUMBNAILS) ?? []
 
 interface DocumentListProps {
   attachments?: Attachment[]
@@ -122,20 +129,29 @@ export const DocumentList = memo(function DocumentList({
     }
   }, [attachments, loadText, readText])
 
+  // A GIF's animation can be large, so it loads only once the pile comes
+  // near the view, or as the gallery opens it.
+  const pile = useRef<HTMLDivElement>(null)
+  const pileNear = useNearViewport(
+    pile,
+    !!gallery &&
+      messageIndex !== undefined &&
+      pileImages(attachments).some(
+        (attachment) => attachment.animated && !attachment.base64,
+      ),
+  )
+
   // An image shown without a thumbnail loads its full copy instead.
   useEffect(() => {
     if (!gallery || messageIndex === undefined) return
-    attachments
-      ?.filter((attachment) => attachment.type === 'image')
-      .slice(0, MAX_PILE_THUMBNAILS)
-      .forEach((attachment, imageIndex) => {
-        if (
-          !attachment.base64 &&
-          (!attachment.thumbnailBase64 || attachment.animated)
-        )
-          gallery.show(`${messageIndex}:${imageIndex}`)
-      })
-  }, [attachments, gallery, messageIndex])
+    pileImages(attachments).forEach((attachment, imageIndex) => {
+      if (
+        !attachment.base64 &&
+        (attachment.animated ? pileNear : !attachment.thumbnailBase64)
+      )
+        gallery.show(`${messageIndex}:${imageIndex}`)
+    })
+  }, [attachments, gallery, messageIndex, pileNear])
 
   if (!attachments?.length) {
     return null
@@ -223,7 +239,7 @@ export const DocumentList = memo(function DocumentList({
   return (
     <>
       {imageAttachments.length > 0 && (
-        <div className="group/pile mb-2 flex justify-end px-4">
+        <div ref={pile} className="group/pile mb-2 flex justify-end px-4">
           <div className="flex items-center">
             {visibleImages.map((attachment, i) => {
               const thumb = !attachment.animated && attachment.thumbnailBase64

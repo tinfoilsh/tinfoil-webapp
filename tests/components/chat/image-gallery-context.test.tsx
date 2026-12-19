@@ -4,8 +4,9 @@ import {
 } from '@/components/chat/image-gallery-context'
 import { DocumentList } from '@/components/chat/renderers/components/DocumentList'
 import type { Message } from '@/components/chat/types'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
+import { stubIntersections } from '../../intersection-fixture'
 
 const SENT = new Date('2026-11-04T12:00:00Z')
 
@@ -32,54 +33,99 @@ const reply = (content: string): Message => ({
   timestamp: SENT,
 })
 
-it.each(['image/gif', 'image/jpeg'])(
-  'replaces the %s preview of a GIF with the full animation without opening the gallery',
-  async (mimeType) => {
-    const attachments = [
-      ...question.attachments!,
-      {
-        id: 'att_gif',
-        type: 'image' as const,
-        fileName: 'blink.gif',
-        mimeType,
-        thumbnailBase64: 'dGh1bWI=',
-        animated: true,
-      },
-    ]
-    const original = new Blob(['GIF89a'], { type: 'image/gif' })
-    const loadImage = vi.fn(async () => original)
-    const create = vi
-      .spyOn(URL, 'createObjectURL')
-      .mockReturnValue('blob:animation')
-    const revoke = vi.spyOn(URL, 'revokeObjectURL')
-    const { unmount } = render(
-      <ImageGalleryProvider
-        messages={[{ ...question, attachments }]}
-        loadImage={loadImage}
-      >
-        <DocumentList attachments={attachments} messageIndex={0} />
-      </ImageGalleryProvider>,
-    )
-    await waitFor(() =>
-      expect(screen.getByAltText('blink.gif')).toHaveAttribute(
-        'src',
-        'blob:animation',
-      ),
-    )
-    expect(screen.getByAltText('sunset.jpg')).toHaveAttribute(
-      'src',
-      'data:image/jpeg;base64,c3Vuc2V0',
-    )
-    expect(loadImage).toHaveBeenCalledExactlyOnceWith(
-      attachments[1],
-      expect.any(AbortSignal),
-    )
-    expect(create).toHaveBeenCalledWith(original)
-    expect(screen.queryByRole('dialog')).toBeNull()
-    unmount()
-    expect(revoke).toHaveBeenCalledWith('blob:animation')
-  },
-)
+// A question with a photo and a GIF, shown in a gallery whose full images
+// load when the test says.
+function showGif() {
+  const attachments = [
+    ...question.attachments!,
+    {
+      id: 'att_gif',
+      type: 'image' as const,
+      fileName: 'blink.gif',
+      mimeType: 'image/jpeg',
+      thumbnailBase64: 'dGh1bWI=',
+      animated: true,
+    },
+  ]
+  const original = new Blob(['GIF89a'], { type: 'image/gif' })
+  let finish!: (blob: Blob) => void
+  const loadImage = vi.fn(
+    () =>
+      new Promise<Blob>((resolve) => {
+        finish = resolve
+      }),
+  )
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:animation')
+  const view = render(
+    <ImageGalleryProvider
+      messages={[{ ...question, attachments }]}
+      loadImage={loadImage}
+    >
+      <DocumentList attachments={attachments} messageIndex={0} />
+    </ImageGalleryProvider>,
+  )
+  return {
+    ...view,
+    gif: attachments[1],
+    loadImage,
+    load: () => act(async () => finish(original)),
+  }
+}
+
+it('shows the still of a GIF until its pile comes into view, then loads its animation', async () => {
+  const intersections = stubIntersections()
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  const { gif, loadImage, load, unmount } = showGif()
+  const still = 'data:image/jpeg;base64,dGh1bWI='
+
+  expect(screen.getByAltText('blink.gif')).toHaveAttribute('src', still)
+  const [pile] = intersections.observed()
+  expect(intersections.observed()).toHaveLength(1)
+  expect(pile).toContainElement(
+    screen.getByRole('button', { name: 'View image blink.gif' }),
+  )
+  expect(loadImage).not.toHaveBeenCalled()
+
+  act(() => intersections.reveal())
+  expect(loadImage).toHaveBeenCalledExactlyOnceWith(
+    gif,
+    expect.any(AbortSignal),
+  )
+  expect(screen.getByAltText('blink.gif')).toHaveAttribute('src', still)
+  await load()
+
+  expect(screen.getByAltText('blink.gif')).toHaveAttribute(
+    'src',
+    'blob:animation',
+  )
+  expect(screen.getByAltText('sunset.jpg')).toHaveAttribute(
+    'src',
+    'data:image/jpeg;base64,c3Vuc2V0',
+  )
+  expect(screen.queryByRole('dialog')).toBeNull()
+  unmount()
+  expect(revoke).toHaveBeenCalledWith('blob:animation')
+})
+
+it('loads the animation of a GIF opened before it comes into view', async () => {
+  stubIntersections()
+  const { gif, loadImage, load } = showGif()
+
+  fireEvent.click(screen.getByRole('button', { name: 'View image blink.gif' }))
+  expect(loadImage).toHaveBeenCalledExactlyOnceWith(
+    gif,
+    expect.any(AbortSignal),
+  )
+  await load()
+
+  const gallery = screen.getByRole('region', { name: 'Photo gallery' })
+  expect(
+    within(gallery)
+      .getAllByRole('img', { name: 'blink.gif' })
+      .filter((img) => !img.closest('[inert]'))
+      .map((img) => img.getAttribute('src')),
+  ).toEqual(['blob:animation'])
+})
 
 it('keeps the gallery as it was while a reply streams, and changes it when an image is added', () => {
   const seen: ReturnType<typeof useImageGallery>[] = []

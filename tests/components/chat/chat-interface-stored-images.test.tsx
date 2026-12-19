@@ -13,6 +13,7 @@ import {
 } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { client, KEY, signIn } from '../../harness-fixture'
+import { stubIntersections } from '../../intersection-fixture'
 import {
   resetChatStoresAroundEachTest,
   storedThread,
@@ -192,6 +193,7 @@ it('loads no full copy of a stored image that has a thumbnail', async () => {
 })
 
 it('loads the animation of a stored GIF, but no full copy of an image only named like one', async () => {
+  stubIntersections({ inView: true })
   const downloads = openChat([
     image('att_still', 'still.gif', { thumbnail: 'c3RpbGw=' }),
     image('att_blink', 'blink.gif', {
