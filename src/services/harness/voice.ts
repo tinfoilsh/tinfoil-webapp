@@ -24,6 +24,22 @@ export const VOICE_WORKLETS = {
 } as const
 
 /**
+ * The voice replies are spoken in: the speech model, one of its voices and
+ * its pace.
+ */
+export const VOICE_OUTPUT = {
+  model: 'voxtral-tts',
+  voice: 'neutral_male',
+  speed: 1.2,
+} as const
+
+/**
+ * The gain replies are played with, behind the voice client's limiter: a
+ * phone's loudspeaker is quiet while its microphone is open.
+ */
+export const VOICE_LOUDNESS = 1.8
+
+/**
  * Whether the open chat can have a spoken conversation. The harness carries
  * one in a chat this device keeps, which the device sends as it opens, and
  * in a chat the harness stores where it says so, once the content key that

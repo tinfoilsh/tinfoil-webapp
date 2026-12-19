@@ -1,7 +1,12 @@
 import type { VoiceChat } from '@/services/harness/chat-turns'
 import { useHarness } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
-import { VOICE_WORKLETS, voiceTransport } from '@/services/harness/voice'
+import {
+  VOICE_LOUDNESS,
+  VOICE_OUTPUT,
+  VOICE_WORKLETS,
+  voiceTransport,
+} from '@/services/harness/voice'
 import { useReloadHold } from '@/services/reload-when-updated'
 import type { VoiceStatus } from '@tinfoil/chat-ui/voice-bar'
 import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
@@ -168,6 +173,8 @@ export function useVoiceMode({
       }
       const assistant = await VoiceAssistant.create({
         ...(await voiceTransport(api, chat.session)),
+        session: { audio: { output: VOICE_OUTPUT } },
+        loudness: VOICE_LOUDNESS,
         onEvent,
         onActivity: (activity) => {
           if (!signal.aborted) setStatus(activity)
