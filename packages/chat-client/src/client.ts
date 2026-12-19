@@ -60,6 +60,8 @@ const ATTESTATION_TIMEOUT_MS = 20_000
 // holding it. It also has the time its body takes to send at this many
 // bytes a millisecond, as over a slow connection.
 export const REQUEST_TIMEOUT_MS = 30_000
+// Cleanup can wait for the Bunker to boot, attest and unlock its volume.
+export const BUNKER_DELETE_TIMEOUT_MS = 120_000
 const SLOW_UPLOAD_BYTES_PER_MS = 32
 export type GetToken = (options?: {
   skipCache?: boolean
@@ -712,9 +714,15 @@ export class HarnessClient {
         throw cause
       }
     }
+    const bunkerDelete =
+      path === ROUTES.delete &&
+      typeof input === 'object' &&
+      input !== null &&
+      (('bunker' in input && input.bunker === true) ||
+        ('bunkerKeys' in input && !!input.bunkerKeys))
     return PROMPT_ROUTES.has(path)
       ? withDeadline(
-          REQUEST_TIMEOUT_MS +
+          (bunkerDelete ? BUNKER_DELETE_TIMEOUT_MS : REQUEST_TIMEOUT_MS) +
             Math.floor(
               new TextEncoder().encode(body).byteLength /
                 SLOW_UPLOAD_BYTES_PER_MS,

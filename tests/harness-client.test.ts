@@ -1,5 +1,9 @@
 import { API_BASE_URL, APP_VERSION } from '@/config'
-import { HarnessClient, REQUEST_TIMEOUT_MS } from '@/services/harness/client'
+import {
+  BUNKER_DELETE_TIMEOUT_MS,
+  HarnessClient,
+  REQUEST_TIMEOUT_MS,
+} from '@/services/harness/client'
 import {
   APP_HEADER,
   CHAT_END,
@@ -2028,6 +2032,24 @@ describe('attested harness transport', () => {
         expect(signalOf(0)?.aborted).toBe(true)
       },
     )
+
+    it('allows a cold start for Bunker cleanup but still bounds a stalled delete', async () => {
+      fakeTimeouts()
+      const { client, signalOf } = stalled()
+      const request = track(
+        client.post('/v1/threads/delete', { id: 't', bunker: true }),
+      )
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS)
+      expect(request.settled).toBe(false)
+      expect(signalOf(0)?.aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(
+        BUNKER_DELETE_TIMEOUT_MS - REQUEST_TIMEOUT_MS,
+      )
+      expect(request.failure).toMatchObject({
+        detail: { code: 'CONNECTION', action: 'retry' },
+      })
+      expect(signalOf(0)?.aborted).toBe(true)
+    })
 
     it('fails a request about a chat in time while the account token it waits for stalls', async () => {
       fakeTimeouts()

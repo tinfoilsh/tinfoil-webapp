@@ -36,6 +36,7 @@ import {
 } from './prompt-cache-secret'
 import {
   BUNKER_FEATURE,
+  BUNKER_MANAGED_KEYS_FEATURE,
   ERROR_ACTIONS,
   ERROR_CODES,
   PROMPT_CACHE_SECRET_FEATURE,
@@ -404,11 +405,17 @@ export class HarnessAPI {
   get bunkerEnabled(): boolean {
     return this.cloud && view.session?.features[BUNKER_FEATURE] === true
   }
+  get managedBunker(): boolean {
+    return (
+      this.bunkerEnabled &&
+      view.session?.features[BUNKER_MANAGED_KEYS_FEATURE] === true
+    )
+  }
   // The Bunker keys a stored chat's turns carry, once the harness accepted
   // them. A turn goes without them rather than wait long for the Bunker, and
   // waits no longer than `cap`.
   async bunkerKeys(cap?: number): Promise<BunkerKeys | undefined> {
-    if (!this.bunkerEnabled) return undefined
+    if (!this.bunkerEnabled || this.managedBunker) return undefined
     const keys = await this.bunker.keys(cap)
     this.lifetime.signal.throwIfAborted()
     return keys
@@ -453,9 +460,12 @@ export class HarnessAPI {
     input: object,
     signal: AbortSignal,
   ): Promise<T> {
-    let bunkerKeys = await this.bunkerKeys(BUNKER_TURN_WAIT_MS)
+    const managed = this.managedBunker
+    let bunkerKeys = managed
+      ? undefined
+      : await this.bunkerKeys(BUNKER_TURN_WAIT_MS)
     signal.throwIfAborted()
-    if (!bunkerKeys) {
+    if (!managed && !bunkerKeys) {
       try {
         bunkerKeys = await this.bunker.refresh()
       } catch (reading) {
@@ -478,16 +488,16 @@ export class HarnessAPI {
     let starting = 0
     let refreshed = false
     for (;;) {
-      const body: object & { bunkerKeys?: BunkerKeys } = {
+      const body = {
         ...input,
-        ...(bunkerKeys ? { bunkerKeys } : {}),
+        ...(managed ? { bunker: true } : bunkerKeys ? { bunkerKeys } : {}),
       }
       try {
         const result = await this.client.post<T>(path, body, signal)
         signal.throwIfAborted()
         return result
       } catch (cause) {
-        if (!bunkerKeys || !isBunkerRefusal(cause)) throw cause
+        if ((!managed && !bunkerKeys) || !isBunkerRefusal(cause)) throw cause
         if (
           cause.code === ERROR_CODES.bunkerStarting &&
           starting < BUNKER_STARTING_RETRIES
@@ -502,7 +512,11 @@ export class HarnessAPI {
           signal.throwIfAborted()
           continue
         }
-        if (cause.code === ERROR_CODES.bunkerKeyMismatch && !refreshed) {
+        if (
+          !managed &&
+          cause.code === ERROR_CODES.bunkerKeyMismatch &&
+          !refreshed
+        ) {
           refreshed = true
           try {
             bunkerKeys = await this.bunker.refresh()
@@ -778,7 +792,7 @@ export class HarnessAPI {
         this.sharePromptCacheSecret(profile)
         // Starts the account's Bunker as soon as the content key is
         // unlocked, so it is warm for the first command.
-        if (this.bunkerEnabled) this.bunker.start()
+        if (this.bunkerEnabled && !this.managedBunker) this.bunker.start()
       }
     } catch (cause) {
       this.lifetime.signal.throwIfAborted()

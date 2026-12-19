@@ -10,7 +10,6 @@ import type { DeviceRun } from './run-controller'
 import type { HarnessAPI, Profile } from './runtime'
 import type {
   AnswerChanges,
-  BunkerKeys,
   FollowInput,
   Thread,
   ThreadMessage,
@@ -94,7 +93,7 @@ export interface ThreadStore {
   runKey(): { key?: string }
   // The Bunker keys a turn carries, read for each send of it, as they change
   // when the account starts fresh.
-  bunkerKeys(): Promise<{ bunkerKeys?: BunkerKeys }>
+  bunkerInput(): Promise<Pick<Turn, 'bunker' | 'bunkerKeys'>>
   // A turn of the chat: the fields every turn has, and the action's own.
   prepareTurn(
     threadId: string,
@@ -166,7 +165,10 @@ export function cloudThreads(
   // While the session offers Bunkers, a stored chat's turns carry the
   // Bunker keys the harness accepted, which lets the reply work in the
   // account's Bunker.
-  const bunkerKeys = async (): Promise<{ bunkerKeys?: BunkerKeys }> => {
+  const bunkerInput = async (): Promise<
+    Pick<Turn, 'bunker' | 'bunkerKeys'>
+  > => {
+    if (api.managedBunker) return { bunker: true }
     const keys = await api.bunkerKeys()
     return keys ? { bunkerKeys: keys } : {}
   }
@@ -254,13 +256,13 @@ export function cloudThreads(
         { signal },
       ),
     runKey: () => ({ key: api.key() }),
-    bunkerKeys,
+    bunkerInput,
     async prepareTurn(threadId, { defaults, fields, key }, settings) {
       const { first, presetChosen, presetId, projectId } = settings
       const input: Turn = {
         ...defaults,
         ...key,
-        ...(await bunkerKeys()),
+        ...(await bunkerInput()),
         threadId,
         projectId: first ? projectId : undefined,
         // The harness starts a stored chat with the default prompt when its
@@ -270,7 +272,7 @@ export function cloudThreads(
       }
       // The turn is sent again as it was, but for the content key and the
       // Bunker keys, which reconnecting reads again.
-      const { bunkerKeys: _sent, ...resend } = input
+      const { bunkerKeys: _sent, bunker: _bunker, ...resend } = input
       return { input, resend: { ...resend, key: undefined } }
     },
     liveRun: (thread) => thread.activeRun ?? undefined,

@@ -1,4 +1,4 @@
-import { base64ToUint8Array, uint8ArrayToBase64 } from '@/utils/binary-codec'
+import { base64ToUint8Array } from '@/utils/binary-codec'
 import {
   ERROR_CODES,
   invalidResponse,
@@ -35,19 +35,6 @@ function isBunkerKeys(value: unknown): value is BunkerKeys {
   if (!value || typeof value !== 'object') return false
   const { owner, workspace } = value as Record<string, unknown>
   return isKey(owner) && isKey(workspace)
-}
-
-function randomKey(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(KEY_BYTES))
-  try {
-    return uint8ArrayToBase64(bytes)
-  } finally {
-    bytes.fill(0)
-  }
-}
-
-export function generateBunkerKeys(): BunkerKeys {
-  return { owner: randomKey(), workspace: randomKey() }
 }
 
 interface KeyedPoster {
@@ -109,9 +96,11 @@ export class BunkerKeyring {
     return status
   }
 
-  private async confirm(): Promise<BunkerKeys> {
+  private async confirm(): Promise<BunkerKeys | undefined> {
+    const generation = this.generation
     // No stored keys means no Bunker: a new one gets new keys.
-    let keys = (await this.current()) ?? generateBunkerKeys()
+    let keys = await this.current()
+    if (!keys || generation !== this.generation) return undefined
     try {
       await this.ensure(keys)
     } catch (cause) {
@@ -119,7 +108,7 @@ export class BunkerKeyring {
       // once more.
       if (!isKeyMismatch(cause)) throw cause
       const stored = await this.current()
-      if (!stored) throw cause
+      if (!stored || generation !== this.generation) throw cause
       keys = stored
       await this.ensure(keys)
     }
@@ -141,7 +130,7 @@ export class BunkerKeyring {
       (keys) => {
         if (generation !== this.generation) return
         this.accepted = keys
-        this.failedAt = undefined
+        this.failedAt = keys ? undefined : Date.now()
       },
       (cause) => {
         if (generation !== this.generation) return

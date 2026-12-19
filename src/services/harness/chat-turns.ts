@@ -516,11 +516,11 @@ export function chatTurns({
     if (controller.pending) {
       const { input, run } = controller.pending
       const key = threads.runKey()
-      const bunkerKeys = await threads.bunkerKeys()
+      const bunker = await threads.bunkerInput()
       if (run) controller.begin(run)
       return controller.run(
         ROUTES.turn,
-        { ...input, ...key, ...bunkerKeys },
+        { ...input, ...key, ...bunker },
         { device: run },
       )
     }

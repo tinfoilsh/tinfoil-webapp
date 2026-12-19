@@ -27,6 +27,10 @@ const BUNKER_SESSION: Session = {
   ...testSession,
   features: { ...testSession.features, bunker: true },
 }
+const MANAGED_SESSION: Session = {
+  ...BUNKER_SESSION,
+  features: { ...BUNKER_SESSION.features, bunkerManagedKeys: true },
+}
 const base64 = (byte: number) =>
   btoa(String.fromCharCode(...Array(32).fill(byte)))
 const STORED: BunkerKeys = { owner: base64(1), workspace: base64(2) }
@@ -118,6 +122,17 @@ async function firstTurn(
 }
 
 describe('a turn', () => {
+  it('offers Bunker tools without sending keys or starting a workspace', async () => {
+    const plain = await firstTurn('cloud', testSession)
+    client.post.mockClear()
+    const managed = await firstTurn('cloud', MANAGED_SESSION)
+    expect(managed).toEqual({ ...plain, bunker: true })
+    expect(managed).not.toHaveProperty('bunkerKeys')
+    expect(
+      client.post.mock.calls.filter(([path]) => path.startsWith('/v1/bunker')),
+    ).toEqual([])
+  })
+
   it('of a stored chat carries the Bunker keys while the session offers Bunkers', async () => {
     const without = await firstTurn('cloud', testSession)
     const bunkerCallsWithout = client.post.mock.calls.filter(([path]) =>
@@ -146,7 +161,7 @@ describe('a turn', () => {
     async (kind) => {
       const without = await firstTurn(kind, testSession)
       client.post.mockClear()
-      const withBunker = await firstTurn(kind, BUNKER_SESSION)
+      const withBunker = await firstTurn(kind, MANAGED_SESSION)
 
       expect(without).not.toHaveProperty('key')
       expect(withBunker).toEqual(without)
@@ -254,6 +269,31 @@ describe('deleting stored chats', () => {
       // The device's own chats are told of without any key.
       [ROUTES.deleteAll, { local: true }],
     ])
+  })
+
+  it('requests managed cleanup for stored chats, including retries, without fetching keys', async () => {
+    let starting = true
+    const { result } = await openList(MANAGED_SESSION, (path) => {
+      if (starting) {
+        starting = false
+        throw bunkerError('BUNKER_STARTING', 0)
+      }
+      return path === ROUTES.delete ? {} : { deleted: 0 }
+    })
+    await act(() => result.current.remove('chat-1'))
+    await act(async () => {
+      await result.current.removeAll()
+    })
+    const single = [ROUTES.delete, { key: KEY, id: 'chat-1', bunker: true }]
+    expect(deletions()).toEqual([
+      single,
+      single,
+      [ROUTES.deleteAll, { key: KEY, bunker: true }],
+      [ROUTES.deleteAll, { local: true }],
+    ])
+    expect(
+      client.post.mock.calls.filter(([path]) => path.startsWith('/v1/bunker')),
+    ).toEqual([])
   })
 
   it('send what they did before while the session does not offer Bunkers', async () => {

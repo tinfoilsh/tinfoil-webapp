@@ -111,6 +111,7 @@ export const WRITTEN_ANSWERS_FEATURE = 'writtenAnswers'
 // work in the account's Bunker. A client sends nothing of the Bunker
 // while it is off.
 export const BUNKER_FEATURE = 'bunker'
+export const BUNKER_MANAGED_KEYS_FEATURE = 'bunkerManagedKeys'
 // The tools a reply that works in the Bunker calls: one runs a command in
 // the chat's directory in the Bunker, the other copies a file out of it.
 // Each names a summary the model writes for the user. The harness copies a
