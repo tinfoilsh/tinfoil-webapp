@@ -16,6 +16,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
   client,
+  fakeTimeouts,
   signIn,
   testSession,
   VOICE_KEY,
@@ -232,6 +233,28 @@ describe('a spoken conversation in a chat this device keeps', () => {
       ]),
     )
     await waitFor(async () => expect(await stored(CHAT_ID)).toEqual(returned))
+  })
+
+  it('asks again for runs after a request the harness gave no answer to', async () => {
+    const page = await openKeptChat()
+    answerVoice(['run-9'])
+    client.events.mockImplementation(() => replyRun('run-9')())
+    const chat = await converse(page)
+    client.post.mockImplementationOnce(async () => {
+      throw new TypeError('fetch failed')
+    })
+    fakeTimeouts()
+
+    await act(async () => {
+      const following = chat.follow(new AbortController().signal)
+      await vi.advanceTimersByTimeAsync(60_000)
+      await following
+    })
+
+    expect(client.events.mock.calls[0].slice(0, 2)).toEqual([
+      '/v1/threads/follow',
+      { threadId: CHAT_ID, runId: 'run-9' },
+    ])
   })
 
   it('stops asking for runs when its signal aborts', async () => {

@@ -37,7 +37,7 @@ const CONNECTION_LOST: HarnessErrorBody = {
 // A stream that broke, or a request the harness gave no answer to, as while a
 // new instance of it starts: the run may go on, and following it again
 // changes nothing.
-const interrupted = (cause: unknown) =>
+export const interrupted = (cause: unknown) =>
   !(cause instanceof HarnessError) ||
   cause.code === CONNECTION_LOST.code ||
   cause.code === ERROR_CODES.connection

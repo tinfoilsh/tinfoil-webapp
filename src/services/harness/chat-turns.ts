@@ -22,7 +22,7 @@ import {
   withoutSending,
   withSending,
 } from './reducer'
-import { pause, type RunController } from './run-controller'
+import { interrupted, pause, type RunController } from './run-controller'
 import { getView, type HarnessAPI, type Profile } from './runtime'
 import { HarnessError } from './sse'
 import type { Store } from './store'
@@ -96,8 +96,8 @@ export interface VoiceChat {
   left: AbortSignal
 }
 
-// How long after a request for a voice session's runs failed the next one
-// is made.
+// How long after a request for a voice session's runs got no answer the
+// next one is made.
 const VOICE_RUNS_RETRY_MS = 1_000
 
 // The turns a research may answer: those that answer a question anew.
@@ -711,12 +711,8 @@ export function chatTurns({
             ))
           } catch (cause) {
             // The harness refuses the ticket of a session that is over. A
-            // request that failed otherwise is made again.
-            if (
-              cause instanceof HarnessError &&
-              cause.code === ERROR_CODES.unauthenticated
-            )
-              return
+            // request it gave no answer to is made again.
+            if (!interrupted(cause)) return
             await pause(VOICE_RUNS_RETRY_MS, signal)
             continue
           }
