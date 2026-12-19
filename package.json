@@ -90,6 +90,7 @@
     "tailwind-merge": "^2.6.0",
     "tailwindcss-animate": "^1.0.7",
     "tinfoil": "2.1.0",
+    "tinfoil-voice": "file:vendor/tinfoil-voice-0.0.0.tgz",
     "unified": "^11.0.5",
     "uuid": "^11.1.1",
     "yet-another-react-lightbox": "^3.32.0",
