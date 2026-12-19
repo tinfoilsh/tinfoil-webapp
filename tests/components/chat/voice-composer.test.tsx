@@ -102,6 +102,7 @@ describe('ChatInput voice mode', () => {
   it('waits for confirmation before opening the microphone or syncing the introduction', async () => {
     signIn()
     user.publicMetadata.has_completed_voice_onboarding = false
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play')
     const post = vi.fn(async () => new Response(null, { status: 204 }))
     vi.stubGlobal('fetch', post)
     const voice = voiceWith()
@@ -121,6 +122,7 @@ describe('ChatInput voice mode', () => {
     expect(screen.getByRole('radio', { name: /Neutral · Male/ })).toBeChecked()
     fireEvent.click(screen.getByRole('radio', { name: /Casual · Female/ }))
     fireEvent.change(screen.getByRole('slider'), { target: { value: '1.04' } })
+    expect(play).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Start voice' }))
     expect(voice.onStart).toHaveBeenCalledWith({
       voice: 'casual_female',
@@ -139,47 +141,6 @@ describe('ChatInput voice mode', () => {
         },
       ],
     ])
-  })
-
-  it('previews one voice at a time at the selected speed and stops before opening the microphone', async () => {
-    signIn()
-    user.publicMetadata.has_completed_voice_onboarding = false
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response(null, { status: 204 })),
-    )
-    const events: string[] = []
-    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(
-      async function (this: HTMLAudioElement) {
-        events.push(`play ${new URL(this.src).pathname} ${this.playbackRate}`)
-      },
-    )
-    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (
-      this: HTMLAudioElement,
-    ) {
-      events.push(`stop ${new URL(this.src).pathname}`)
-    })
-    renderComposer(voiceWith({ onStart: () => events.push('start') }))
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Start voice conversation' }),
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    fireEvent.change(screen.getByRole('slider'), { target: { value: '1.3' } })
-    const iris = screen.getByRole('radio', { name: /Iris/ })
-    fireEvent.click(iris)
-    fireEvent.click(iris)
-    fireEvent.click(screen.getByRole('radio', { name: /Cleo/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Start voice' }))
-    expect(events).toEqual([
-      'play /voice-samples/neutral_female.mp3 1.3',
-      'stop /voice-samples/neutral_female.mp3',
-      'play /voice-samples/neutral_female.mp3 1.3',
-      'stop /voice-samples/neutral_female.mp3',
-      'play /voice-samples/casual_female.mp3 1.3',
-      'stop /voice-samples/casual_female.mp3',
-      'start',
-    ])
-    await waitFor(() => expect(user.reload).toHaveBeenCalledOnce())
   })
 
   it('starts none while a reply runs, which the chat would refuse', () => {
