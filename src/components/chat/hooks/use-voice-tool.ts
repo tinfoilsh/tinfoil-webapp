@@ -30,12 +30,18 @@ export function useVoiceTool(
     for (const message of messages) {
       for (const block of message.timeline ?? []) {
         if (block.type !== 'tool_call' || block.name !== VOICE_TOOL) continue
-        // The harness answers a call once it has held it to the tool.
-        if (block.result === undefined || seen.current.has(block.toolCallId))
+        if (seen.current.has(block.toolCallId)) continue
+        // A call that no conversation was open for is nobody's to carry
+        // out, whenever it is answered.
+        if (!active) {
+          seen.current.add(block.toolCallId)
           continue
+        }
+        // The harness answers a call once it has held it to the tool.
+        if (block.result === undefined) continue
         seen.current.add(block.toolCallId)
         const change = readVoiceChange(block.arguments)
-        if (active && change && !isRefusal(block.result)) adjust(change)
+        if (change && !isRefusal(block.result)) adjust(change)
       }
     }
   }, [messages, active, adjust])

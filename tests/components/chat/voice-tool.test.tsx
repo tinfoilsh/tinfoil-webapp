@@ -78,6 +78,17 @@ describe('the calls of the voice tool in a spoken conversation', () => {
     expect(adjust).not.toHaveBeenCalled()
   })
 
+  it('leaves out a call that began before the conversation, though it is answered in it', () => {
+    const { page, adjust } = watching([reply('reply-1', '{"pace":"slo')], false)
+
+    page.rerender({
+      messages: [reply('reply-1', '{"pace":"slower"}', DRAWN)],
+      active: true,
+    })
+
+    expect(adjust).not.toHaveBeenCalled()
+  })
+
   it('leaves out the calls the chat held before the conversation began', () => {
     const before = [reply('reply-1', '{"pace":"slower"}', DRAWN)]
     const { page, adjust } = watching(before, false)

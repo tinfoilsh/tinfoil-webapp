@@ -1,3 +1,4 @@
+import { useVoiceTool } from '@/components/chat/hooks/use-voice-tool'
 import type { VoiceChat } from '@/services/harness/chat-turns'
 import { localThreadStore } from '@/services/harness/local-threads'
 import { ERROR_ACTIONS, ERROR_CODES } from '@/services/harness/protocol'
@@ -368,6 +369,66 @@ describe('a spoken conversation in a chat the harness stores', () => {
 
     expect(await converse(await newChat())).toBeNull()
     expect(sessionRequests()).toEqual([])
+  })
+
+  it("carries out what a reply asks of the assistant's voice, as its run says it", async () => {
+    signedIn(true)
+    answerVoice(['run-9', null])
+    client.events.mockImplementation(async function* (
+      _path: string,
+      input: { threadId: string; runId: string },
+    ): AsyncGenerator<Frame> {
+      const { threadId, runId } = input
+      const events: Frame['event'][] = [
+        { type: 'RUN_STARTED', threadId, runId, instance: 'instance-7' },
+        {
+          type: 'MESSAGES_SNAPSHOT',
+          messages: [SPOKEN[0]] as Message[],
+          hasOlder: false,
+        },
+        {
+          type: 'TOOL_CALL_START',
+          parentMessageId: 'reply-1',
+          toolCallId: 'voice-call',
+          toolCallName: 'set_voice',
+        },
+        {
+          type: 'TOOL_CALL_ARGS',
+          toolCallId: 'voice-call',
+          delta: '{"pace":"slower"}',
+        },
+        {
+          type: 'TOOL_CALL_RESULT',
+          messageId: 'tool-result',
+          toolCallId: 'voice-call',
+          role: 'tool',
+          content: '[rendered for the user]',
+        },
+        {
+          type: 'TEXT_MESSAGE_CHUNK',
+          messageId: 'reply-1',
+          role: 'assistant',
+          delta: 'I will slow down.',
+        },
+        { type: 'RUN_FINISHED', threadId, runId, metadata: {} },
+      ]
+      for (const [id, event] of events.entries()) yield { id, event }
+    })
+    const adjust = vi.fn()
+    const page = renderHook(() => {
+      const thread = useThread()
+      useVoiceTool(thread.chat.messages, { active: true, adjust })
+      return thread
+    })
+    await waitFor(() => expect(page.result.current.model).toBe('test-model'))
+
+    const chat = await converse(page)
+    await act(() => chat.follow(new AbortController().signal))
+
+    await waitFor(() =>
+      expect(adjust).toHaveBeenCalledExactlyOnceWith({ pace: 'slower' }),
+    )
+    expect(shown(page).at(-1)).toEqual(['assistant', 'I will slow down.'])
   })
 
   it('names the chat by the content key, sends no chat, and follows a reply with the key', async () => {
