@@ -157,6 +157,46 @@ it('plays a shared GIF using the key for its original even when the preview is a
   )
 })
 
+it('reads a shared document described as a GIF from its own copy, not its original', async () => {
+  client.download.mockResolvedValue(new Blob(['Frame notes']))
+  render(
+    <SharedChatView
+      model={model}
+      isDarkMode={false}
+      chatData={{
+        title: 'Shared notes',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        messages: [
+          {
+            id: 'message-1',
+            role: 'user',
+            content: 'Read this',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            attachments: [
+              {
+                id: 'att_notes',
+                kind: 'document',
+                fileName: 'notes.gif',
+                mimeType: 'image/gif',
+                originalMimeType: 'image/gif',
+                attKey: 'notes-key',
+                original: { id: 'att_uploaded', attKey: 'uploaded-key' },
+              },
+            ],
+          },
+        ],
+      }}
+    />,
+  )
+
+  expect(await screen.findByText('Frame notes')).toBeInTheDocument()
+  expect(client.download).toHaveBeenCalledExactlyOnceWith(
+    '/v1/attachments/get-public',
+    { id: 'att_notes', attKey: 'notes-key' },
+    expect.any(AbortSignal),
+  )
+})
+
 it('offers copy and sources on shared messages but nothing that changes the chat', () => {
   render(
     <SharedChatView

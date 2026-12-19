@@ -2,7 +2,7 @@ import { ChatInterface } from '@/components/chat/chat-interface'
 import { MAX_CONCURRENT_IMAGE_LOADS } from '@/components/chat/image-gallery-context'
 import { ProjectProvider } from '@/components/project/project-provider'
 import { HarnessError } from '@/services/harness/sse'
-import type { AttachmentDescriptor } from '@/services/harness/types'
+import type { MessageAttachment } from '@/services/harness/types'
 import {
   act,
   fireEvent,
@@ -70,8 +70,8 @@ beforeEach(() => {
 const image = (
   id: string,
   fileName: string,
-  fields: Partial<AttachmentDescriptor> = {},
-): AttachmentDescriptor => ({
+  fields: Partial<MessageAttachment> = {},
+): MessageAttachment => ({
   id,
   kind: 'image',
   fileName,
@@ -83,7 +83,7 @@ const image = (
 // Opens a stored chat whose question carries `attachments`, and returns the
 // attachment downloads it asks for, each answered when the test says. Like
 // a fetch, a download fails once its signal aborts.
-function openChat(attachments: AttachmentDescriptor[]) {
+function openChat(attachments: MessageAttachment[]) {
   signIn({ cloud: true })
   const downloads: {
     input: unknown
@@ -189,6 +189,35 @@ it('loads no full copy of a stored image that has a thumbnail', async () => {
   expect(client.download).toHaveBeenCalledExactlyOnceWith(
     ...download('att_sunset'),
   )
+})
+
+it('loads the animation of a stored GIF, but no full copy of an image only named like one', async () => {
+  const downloads = openChat([
+    image('att_still', 'still.gif', { thumbnail: 'c3RpbGw=' }),
+    image('att_blink', 'blink.gif', {
+      thumbnail: 'Ymxpbms=',
+      hasOriginal: true,
+      originalMimeType: 'image/gif',
+    }),
+  ])
+
+  await waitFor(() => expect(downloads).toHaveLength(1))
+  expect(client.download).toHaveBeenCalledExactlyOnceWith(
+    '/v1/attachments/get',
+    { key: KEY, id: 'att_blink', threadId: CHAT_ID, original: true },
+    expect.any(AbortSignal),
+  )
+  await act(async () => downloads[0].finish(SUNSET))
+
+  expect(screen.getByRole('img', { name: 'blink.gif' })).toHaveAttribute(
+    'src',
+    'blob:sunset',
+  )
+  expect(screen.getByRole('img', { name: 'still.gif' })).toHaveAttribute(
+    'src',
+    'data:image/jpeg;base64,c3RpbGw=',
+  )
+  expect(client.download).toHaveBeenCalledOnce()
 })
 
 it('opens a stored image without a thumbnail in the gallery while it loads', async () => {

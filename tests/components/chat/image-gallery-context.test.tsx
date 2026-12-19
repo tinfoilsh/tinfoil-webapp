@@ -43,6 +43,7 @@ it.each(['image/gif', 'image/jpeg'])(
         fileName: 'blink.gif',
         mimeType,
         thumbnailBase64: 'dGh1bWI=',
+        animated: true,
       },
     ]
     const original = new Blob(['GIF89a'], { type: 'image/gif' })

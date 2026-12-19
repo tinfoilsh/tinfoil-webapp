@@ -19,7 +19,7 @@ import { chatStorageScope } from '@/services/storage/indexed-db'
 import { workspaceStorageKey } from '@/services/workspaces'
 import { uint8ArrayToBase64 } from '@/utils/binary-codec'
 import { logError } from '@/utils/error-handling'
-import { isGif } from '@/utils/file-types'
+import { pickedAsGif } from '@/utils/file-types'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { chatActions } from './chat-actions'
 import { useChatList } from './chat-list'
@@ -822,10 +822,14 @@ export function useThread(
       running && !compacting && !stopped && m === state.messages.at(-1),
     )
     if (!onDevice(openState) || !view.attachments?.length) return view
+    // The device holds the GIF a resized image was picked as.
+    const gifs = view.attachments.map(
+      (attachment) => attachment.animated || pickedAsGif(attachment),
+    )
     // An image stored without a thumbnail shows the bytes the chat holds, or
     // loads them as it shows; others load them when opened in the gallery.
-    const held = view.attachments.map((attachment) =>
-      attachment.thumbnailBase64 || isGif(attachment)
+    const held = view.attachments.map((attachment, index) =>
+      attachment.thumbnailBase64 || gifs[index]
         ? undefined
         : attachments.images.get(attachment.id),
     )
@@ -836,7 +840,8 @@ export function useThread(
       ...view,
       attachments: view.attachments.map((attachment, index) => {
         const image = held[index]
-        return image ? { ...attachment, base64: image.base64 } : attachment
+        if (image) return { ...attachment, base64: image.base64 }
+        return gifs[index] ? { ...attachment, animated: true } : attachment
       }),
     }
     withHeldImages.set(view, { held, shown })
