@@ -148,6 +148,10 @@ export const AUTH_ACCOUNT_RESET_FAILED = 'tinfoil-auth-account-reset-failed'
 export const SETTINGS_PASSKEY_SETUP_WARNING_DISMISSED =
   'tinfoil-settings-passkey-setup-warning-dismissed'
 
+// --- localStorage: Voice conversations ---------------------------------------
+// The voice and pace the user asked the assistant to speak with.
+export const VOICE_CHOICE = 'tinfoil-voice-choice'
+
 // --- localStorage: User personalization preferences ------------------------
 export const USER_PREFS_NICKNAME = 'tinfoil-user-prefs-nickname'
 export const USER_PREFS_PROFESSION = 'tinfoil-user-prefs-profession'

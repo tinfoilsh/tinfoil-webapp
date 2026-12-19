@@ -120,6 +120,7 @@ import { useSpokenMessages } from './hooks/use-spoken-messages'
 import { useStableHandlers } from './hooks/use-stable-handlers'
 import { useSuggestedQuestions } from './hooks/use-suggested-questions'
 import { useVoiceMode, voiceErrorMessage } from './hooks/use-voice-mode'
+import { useVoiceTool } from './hooks/use-voice-tool'
 import { MessageQueue } from './message-queue'
 import { PageNotice } from './page-notice'
 import { openProjectChat } from './project-navigation'
@@ -862,6 +863,7 @@ export function ChatInterface({
   const voice = useVoiceMode({ chatId: currentChat.id, ...voiceActions })
   // A spoken conversation prints both sides as they are said.
   const printed = useSpokenMessages(currentChat.messages, voice)
+  useVoiceTool(currentChat.messages, voice)
   // Its next reply returns the chat as the conversation holds it, which
   // would undo a message changed meanwhile; and a reply read aloud would be
   // heard as the caller.

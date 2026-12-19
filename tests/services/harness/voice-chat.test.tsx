@@ -126,13 +126,13 @@ function answerVoice(runs: (string | null)[] = []) {
   })
 }
 
-async function openKeptChat() {
+async function openKeptChat(features: Record<string, boolean> = {}) {
   signIn({
     userId: 'alice',
     locked: true,
     session: {
       ...testSession,
-      features: { ...testSession.features, voice: true },
+      features: { ...testSession.features, voice: true, ...features },
     },
     profile: PROFILE,
   })
@@ -182,6 +182,18 @@ describe('a spoken conversation in a chat this device keeps', () => {
         webSearch: false,
       },
     })
+  })
+
+  it('asks that its replies may change the voice, where the harness offers that', async () => {
+    const page = await openKeptChat({ voiceTool: true })
+    answerVoice()
+
+    await converse(page)
+
+    const [, input] = client.post.mock.calls.find(
+      ([path]) => path === '/v1/voice/session',
+    )!
+    expect(input).toMatchObject({ voiceTool: true })
   })
 
   it('shows the words of the turn under way as one message, and takes it back', async () => {

@@ -2,11 +2,15 @@ import type { VoiceChat } from '@/services/harness/chat-turns'
 import { useHarness } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
 import {
+  changedVoice,
+  keepVoiceChoice,
   VOICE_LOUDNESS,
   VOICE_OUTPUT,
   VOICE_TURN_DETECTION,
   VOICE_WORKLETS,
+  voiceChoice,
   voiceTransport,
+  type VoiceChange,
 } from '@/services/harness/voice'
 import { useReloadHold } from '@/services/reload-when-updated'
 import type { VoiceStatus } from '@tinfoil/chat-ui/voice-bar'
@@ -19,6 +23,8 @@ interface Conversation {
   assistant: VoiceAssistant | null
   /** The chat the conversation is in, once its session is open. */
   threadId: string | null
+  /** The voice and pace its replies are spoken with. */
+  voice: ReturnType<typeof voiceChoice>
   end(error?: unknown): void
 }
 
@@ -81,6 +87,7 @@ export function useVoiceMode({
     const conversation: Conversation = {
       assistant: null,
       threadId: null,
+      voice: voiceChoice(),
       end(error) {
         if (signal.aborted) return
         over.abort()
@@ -177,7 +184,7 @@ export function useVoiceMode({
         session: {
           audio: {
             input: { turn_detection: VOICE_TURN_DETECTION },
-            output: VOICE_OUTPUT,
+            output: { model: VOICE_OUTPUT.model, ...conversation.voice },
           },
         },
         loudness: VOICE_LOUDNESS,
@@ -215,6 +222,16 @@ export function useVoiceMode({
   }, [api, converse, onError])
 
   const stop = useCallback(() => conversationRef.current?.end(), [])
+
+  // The replies are spoken as asked from the next one on, in this
+  // conversation and in the device's later ones.
+  const adjust = useCallback((change: VoiceChange) => {
+    const conversation = conversationRef.current
+    if (!conversation) return
+    conversation.voice = changedVoice(conversation.voice, change)
+    keepVoiceChoice(conversation.voice)
+    conversation.assistant?.update({ audio: { output: conversation.voice } })
+  }, [])
 
   const analyser = useCallback(
     (of: VoiceSide) => conversationRef.current?.assistant?.analyser(of),
@@ -262,5 +279,5 @@ export function useVoiceMode({
 
   useEffect(() => () => conversationRef.current?.end(), [])
 
-  return { status, active, start, stop, analyser, hearing, spoken }
+  return { status, active, start, stop, adjust, analyser, hearing, spoken }
 }

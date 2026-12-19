@@ -18,6 +18,7 @@ import {
   ERROR_CODES,
   ROUTES,
   VOICE_STORED_FEATURE,
+  VOICE_TOOL_FEATURE,
 } from './protocol'
 import type { AnswerSaves } from './question-answers'
 import {
@@ -679,6 +680,8 @@ export function chatTurns({
         { ...turnDefaults(threadId).options, ...fields.options },
         choice,
       ),
+      // The page changes the assistant's voice when a reply asks for it.
+      voiceTool: session?.features[VOICE_TOOL_FEATURE] === true || undefined,
     }
     // The opening ends as the conversation would: with its signal, or with
     // a turn the chat takes meanwhile.

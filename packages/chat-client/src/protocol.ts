@@ -113,6 +113,10 @@ export const WRITTEN_ANSWERS_FEATURE = 'writtenAnswers'
 // them in the chats it stores too.
 export const VOICE_FEATURE = 'voice'
 export const VOICE_STORED_FEATURE = 'voiceStored'
+// The session feature under which a voice session's replies may change the
+// assistant's voice, and the tool whose call in a reply's run asks for it.
+export const VOICE_TOOL_FEATURE = 'voiceTool'
+export const VOICE_TOOL = 'set_voice'
 // Where a voice session's WebSocket connects, on the harness's own host, and
 // the parameter of that address that names the session.
 export const VOICE_REALTIME_PATH =

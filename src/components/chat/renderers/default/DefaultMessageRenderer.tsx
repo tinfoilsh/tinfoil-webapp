@@ -533,6 +533,7 @@ const DefaultMessageComponent = ({
                 </div>
               )
             case 'tool_call': {
+              if (isInvisibleBlock(block)) return null
               return (
                 <div key={block.id} className="w-full px-4">
                   <GenUIToolCallRenderer

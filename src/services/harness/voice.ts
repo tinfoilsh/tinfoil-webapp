@@ -1,3 +1,4 @@
+import { VOICE_CHOICE } from '@/constants/storage-keys'
 import {
   SESSION_KEY_FORMAT,
   SESSION_KEY_ID,
@@ -24,14 +25,105 @@ export const VOICE_WORKLETS = {
 } as const
 
 /**
- * The voice replies are spoken in: the speech model, one of its voices and
- * its pace.
+ * The voice replies are spoken in unless the user asked for another: the
+ * speech model, one of its voices and its pace.
  */
 export const VOICE_OUTPUT = {
   model: 'voxtral-tts',
   voice: 'neutral_male',
   speed: 1.2,
 } as const
+
+/** The speech model's voice for each kind of voice a user may ask for. */
+const VOICES = { male: 'neutral_male', female: 'neutral_female' } as const
+
+/**
+ * How much one "slower" or "faster" changes the pace, and how far the pace
+ * may go either way.
+ */
+const PACE_STEP = 1.15
+const SLOWEST_PACE = 0.8
+const FASTEST_PACE = 1.6
+const PACE_DECIMALS = 2
+
+/** The voice and pace a conversation's replies are spoken with. */
+export interface VoiceChoice {
+  voice: string
+  speed: number
+}
+
+/** What a reply asks of its own voice, as the arguments of the voice tool. */
+export interface VoiceChange {
+  pace?: 'slower' | 'faster' | 'usual'
+  voice?: keyof typeof VOICES
+}
+
+const PACES: readonly unknown[] = ['slower', 'faster', 'usual']
+
+/** Reads the arguments of a call of the voice tool, or null when they are not such. */
+export function readVoiceChange(args: string): VoiceChange | null {
+  let read: unknown
+  try {
+    read = JSON.parse(args)
+  } catch {
+    return null
+  }
+  if (typeof read !== 'object' || read === null) return null
+  const { pace, voice } = read as Record<string, unknown>
+  const change: VoiceChange = {}
+  if (PACES.includes(pace)) change.pace = pace as VoiceChange['pace']
+  if (voice === 'male' || voice === 'female') change.voice = voice
+  return change.pace || change.voice ? change : null
+}
+
+/** The voice and pace after a change: a step slower or faster, the usual pace, the other voice. */
+export function changedVoice(
+  now: VoiceChoice,
+  change: VoiceChange,
+): VoiceChoice {
+  const paces = {
+    slower: now.speed / PACE_STEP,
+    faster: now.speed * PACE_STEP,
+    usual: VOICE_OUTPUT.speed,
+  }
+  const speed = change.pace ? paces[change.pace] : now.speed
+  return {
+    voice: change.voice ? VOICES[change.voice] : now.voice,
+    speed: Number(
+      Math.min(FASTEST_PACE, Math.max(SLOWEST_PACE, speed)).toFixed(
+        PACE_DECIMALS,
+      ),
+    ),
+  }
+}
+
+/** The voice and pace the user last asked for on this device, or the usual ones. */
+export function voiceChoice(): VoiceChoice {
+  const usual = { voice: VOICE_OUTPUT.voice, speed: VOICE_OUTPUT.speed }
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(VOICE_CHOICE) ?? '')
+    if (typeof kept !== 'object' || kept === null) return usual
+    const { voice, speed } = kept as Record<string, unknown>
+    return Object.values<string>(VOICES).includes(voice as string) &&
+      typeof speed === 'number' &&
+      speed >= SLOWEST_PACE &&
+      speed <= FASTEST_PACE
+      ? { voice: voice as string, speed }
+      : usual
+  } catch {
+    return usual
+  }
+}
+
+/** Keeps the voice and pace the user asked for, for this device's next conversations. */
+export function keepVoiceChoice(choice: VoiceChoice): void {
+  try {
+    localStorage.setItem(VOICE_CHOICE, JSON.stringify(choice))
+  } catch {
+    // A browser that keeps nothing still speaks with the choice until the
+    // page goes.
+  }
+}
 
 /**
  * When a spoken turn is answered: the patient setting of the voice harness,

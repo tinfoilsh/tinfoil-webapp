@@ -111,6 +111,29 @@ describe('DefaultMessageRenderer words of a user message', () => {
 })
 
 describe('DefaultMessageRenderer reply of a spoken conversation', () => {
+  it("draws nothing for a call that changes the assistant's voice", () => {
+    const page = renderMessage({
+      id: 'reply-1',
+      role: 'assistant',
+      content: 'I will slow down.',
+      timestamp: new Date('2026-12-19T14:00:00.000Z'),
+      timeline: [
+        {
+          type: 'tool_call',
+          id: 'call',
+          toolCallId: 'call',
+          name: 'set_voice',
+          arguments: '{"pace":"slower"}',
+          result: '[rendered for the user]',
+        },
+        { type: 'content', id: 'answer', content: 'I will slow down.' },
+      ],
+    })
+
+    expect(screen.getByText('I will slow down.')).toBeInTheDocument()
+    expect(page.container).not.toHaveTextContent('Component unavailable')
+  })
+
   it('prints the reply as the voice reaches its words, after its run wrote it whole', async () => {
     const content = 'The second door, on the left. Mind the step.'
     const reply: Message = {

@@ -33,6 +33,7 @@ const assistant = {
   startMicrophone: vi.fn(async () => {}),
   close: vi.fn(async () => {}),
   analyser: vi.fn(),
+  update: vi.fn(),
 }
 let made!: AssistantOptions
 vi.mock('tinfoil-voice', async (original) => ({
@@ -94,6 +95,7 @@ const tell = (event: ServerEvent) => act(() => made.onEvent?.(event))
 
 beforeEach(() => {
   vi.clearAllMocks()
+  localStorage.clear()
   signIn({ userId: 'alice', locked: true })
   client.verify.mockResolvedValue(voiceVerification(VOICE_KEY_SPKI))
 })
@@ -217,6 +219,26 @@ describe('voice mode', () => {
 
     act(() => page.result.current.stop())
     expect(page.result.current.spoken).toBeNull()
+  })
+
+  it("changes its voice when a reply asks, from the next reply on and for the device's later conversations", async () => {
+    const first = await started()
+
+    act(() => first.page.result.current.adjust({ pace: 'slower' }))
+    act(() => first.page.result.current.adjust({ voice: 'female' }))
+
+    const asked = assistant.update.mock.lastCall?.[0].audio.output
+    expect(assistant.update).toHaveBeenCalledTimes(2)
+    expect(asked.voice).not.toBe(VOICE_OUTPUT.voice)
+    expect(asked.speed).toBeLessThan(VOICE_OUTPUT.speed)
+    act(() => first.page.result.current.stop())
+
+    // The next conversation opens with the voice that was asked for.
+    await started()
+    expect(made.session?.audio?.output).toEqual({
+      model: VOICE_OUTPUT.model,
+      ...asked,
+    })
   })
 
   it('takes back a turn of which nothing was recognized', async () => {
