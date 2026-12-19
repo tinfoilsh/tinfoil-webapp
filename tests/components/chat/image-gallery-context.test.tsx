@@ -8,6 +8,12 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { recordBlobLinks } from '../../blob-url-fixture'
 import { stubIntersections } from '../../intersection-fixture'
+import {
+  followMotionPreference,
+  preferReducedMotion,
+} from '../../motion-fixture'
+
+followMotionPreference()
 
 const SENT = new Date('2026-11-04T12:00:00Z')
 
@@ -133,6 +139,36 @@ it('loads the animation of a GIF opened before it comes into view', async () => 
     type: 'application/octet-stream',
     text: 'GIF89a',
   })
+})
+
+it('keeps the still of a GIF in view for someone who asks for less motion, and plays it only when opened', async () => {
+  preferReducedMotion(true)
+  const intersections = stubIntersections()
+  const { gif, links, loadImage, load } = showGif()
+  const tile = screen.getByRole('button', { name: 'View image blink.gif' })
+  const still = 'data:image/jpeg;base64,dGh1bWI='
+
+  act(() => intersections.reveal())
+  expect(loadImage).not.toHaveBeenCalled()
+  fireEvent.click(tile)
+  expect(loadImage).toHaveBeenCalledExactlyOnceWith(
+    gif,
+    expect.any(AbortSignal),
+  )
+  await load()
+
+  const gallery = screen.getByRole('region', { name: 'Photo gallery' })
+  const [shown] = within(gallery)
+    .getAllByRole('img', { name: 'blink.gif' })
+    .filter((img) => !img.closest('[inert]'))
+  expect(await links.served(shown)).toEqual({
+    type: 'application/octet-stream',
+    text: 'GIF89a',
+  })
+  expect(within(tile).getByRole('img', { hidden: true })).toHaveAttribute(
+    'src',
+    still,
+  )
 })
 
 it('keeps the gallery as it was while a reply streams, and changes it when an image is added', () => {

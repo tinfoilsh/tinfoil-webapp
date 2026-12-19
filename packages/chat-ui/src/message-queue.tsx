@@ -1,5 +1,6 @@
 import { TfQueue, TfTrash } from '@tinfoilsh/tinfoil-icons'
 import { TfArrowUpAnimated } from '@tinfoilsh/tinfoil-icons/animated'
+import { useReducedMotion } from 'framer-motion'
 import { PiSpinner } from 'react-icons/pi'
 import { useImageObjectURL } from './object-url'
 import { cn } from './utils'
@@ -11,7 +12,8 @@ type Attachment = {
   mimeType?: string
   base64?: string
   thumbnailBase64?: string
-  // The GIF the user picked, which plays in place of the still thumbnail.
+  // The GIF the user picked, which plays in place of the still thumbnail
+  // unless the user asks for less motion.
   pickedGif?: Blob
 }
 
@@ -36,8 +38,14 @@ const QUEUED_PREVIEW_MAX_LENGTH = 240
 const HELD_STATUS = 'Sends when uploads finish'
 const HELD_ANNOUNCEMENT = 'Your message will send when its uploads finish'
 
-function QueuedImage({ attachment }: { attachment: Attachment }) {
-  const gif = useImageObjectURL(attachment.pickedGif)
+function QueuedImage({
+  attachment,
+  animate,
+}: {
+  attachment: Attachment
+  animate: boolean
+}) {
+  const gif = useImageObjectURL(animate ? attachment.pickedGif : undefined)
   const still = attachment.thumbnailBase64 || attachment.base64
   const src =
     gif ??
@@ -56,13 +64,14 @@ function QueuedImage({ attachment }: { attachment: Attachment }) {
 }
 
 function QueuedImagePreview({ attachments }: { attachments?: Attachment[] }) {
+  const reducedMotion = !!useReducedMotion()
   const imageAttachments =
     attachments?.filter(
       (attachment) =>
         attachment.type === 'image' &&
         (attachment.thumbnailBase64 ||
           attachment.base64 ||
-          attachment.pickedGif),
+          (attachment.pickedGif && !reducedMotion)),
     ) ?? []
 
   if (imageAttachments.length === 0) return null
@@ -74,7 +83,7 @@ function QueuedImagePreview({ attachments }: { attachments?: Attachment[] }) {
           key={attachment.id}
           className="h-12 w-12 overflow-hidden rounded-lg border border-border-subtle bg-surface-card"
         >
-          <QueuedImage attachment={attachment} />
+          <QueuedImage attachment={attachment} animate={!reducedMotion} />
         </div>
       ))}
     </div>

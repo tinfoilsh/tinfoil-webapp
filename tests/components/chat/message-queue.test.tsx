@@ -2,6 +2,12 @@ import { MessageQueue } from '@/components/chat/message-queue'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { recordBlobLinks } from '../../blob-url-fixture'
+import {
+  followMotionPreference,
+  preferReducedMotion,
+} from '../../motion-fixture'
+
+followMotionPreference()
 
 describe('MessageQueue', () => {
   it('renders image attachments for queued messages', () => {
@@ -79,6 +85,39 @@ describe('MessageQueue', () => {
 
     rerender(<MessageQueue queue={[]} onRemove={vi.fn()} onSend={vi.fn()} />)
     expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:0')
+  })
+
+  it('shows the still of a picked GIF to someone who asks for less motion', () => {
+    preferReducedMotion(true)
+    const link = vi.spyOn(URL, 'createObjectURL')
+    render(
+      <MessageQueue
+        queue={[
+          {
+            id: 'queued-1',
+            text: 'Look',
+            attachments: [
+              {
+                id: 'image-1',
+                type: 'image',
+                fileName: 'blink.gif',
+                mimeType: 'image/jpeg',
+                thumbnailBase64: 'c3RpbGw=',
+                pickedGif: new Blob(['GIF89a'], { type: 'image/gif' }),
+              },
+            ],
+          },
+        ]}
+        onRemove={vi.fn()}
+        onSend={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByRole('img', { name: 'blink.gif' })).toHaveAttribute(
+      'src',
+      'data:image/jpeg;base64,c3RpbGw=',
+    )
+    expect(link).not.toHaveBeenCalled()
   })
 
   it('sends the clicked queued message via the send button', () => {
