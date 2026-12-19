@@ -1048,7 +1048,15 @@ export interface paths {
     }
     get?: never
     put?: never
-    /** Register a content key */
+    /**
+     * Register a content key
+     * @description Registers the account's content key. On an account with no key and
+     *     data stored before the key registry, a key that does not start fresh
+     *     must open some of that data: the harness tries it on the stored rows
+     *     and refuses it with KEY_MISMATCH, naming no key, once it has tried
+     *     them all and none opened. A check that cannot try every row lets the
+     *     key through.
+     */
     post: operations['keysRegister']
     delete?: never
     options?: never
@@ -1135,6 +1143,46 @@ export interface paths {
      *     than starting another.
      */
     post: operations['keysMigrateAll']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/bunker/keys/current': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Read the stored Bunker keys
+     * @description The Bunker keys the chat account's Bunker was created with, which the control plane keeps sealed under the content key, or null while the account has no Bunker. A client adopts the keys this route returns in place of any it generated.
+     */
+    post: operations['bunkerKeysCurrent']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/bunker/ensure': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Create or start the Bunker
+     * @description Creates the chat account's Bunker with the keys sent, which the control plane keeps sealed under the content key, or starts it, without waiting for it to be ready, so it is warm for a chat's first command. A client calls it once the content key is unlocked, with the keys /v1/bunker/keys/current returned or, when it returned null, keys it generated. Keys that are not the ones the Bunker was created with are refused with BUNKER_KEY_MISMATCH, whose action is reload: the client reads /v1/bunker/keys/current and adopts the keys it returns.
+     */
+    post: operations['bunkerEnsure']
     delete?: never
     options?: never
     head?: never
@@ -1323,7 +1371,7 @@ export interface paths {
     put?: never
     /**
      * Load a public image inside the enclave
-     * @description Fetches an HTTPS image without caller headers or cookies and returns a PNG copy. Private destinations, nonstandard ports, excessive redirects, oversized downloads and images over the pixel limit are refused. Animation is reduced to its first frame. Clients never fall back to downloading the URL directly. A caller loads a bounded number of images at once. An image past them, or one that finds every converter for fetched images busy, waits briefly, then is told to retry with UPSTREAM_REFUSED and Retry-After. A request whose body does not arrive within seconds ends with REQUEST_TIMEOUT.
+     * @description Fetches an HTTPS image without caller headers or cookies and returns a PNG copy by default. With animated set, GIF sources return a re-encoded GIF preserving animation, and an animation over the frame limits returns a PNG of its first frame. Private destinations, nonstandard ports, excessive redirects, oversized downloads and images over the pixel limit are refused. Clients never fall back to downloading the URL directly. A caller loads a bounded number of images at once. An image past them, or one that finds every converter for fetched images busy, waits briefly, then is told to retry with UPSTREAM_REFUSED and Retry-After. A request whose body does not arrive within seconds ends with REQUEST_TIMEOUT.
      */
     post: operations['remoteImage']
     delete?: never
@@ -1378,11 +1426,16 @@ export interface components {
     PageRequest: {
       url: string
     }
+    RemoteImageRequest: {
+      url: string
+      /** @description Accept GIF animation. Omit for a PNG of the first frame. */
+      animated?: boolean
+    }
     RemoteImage: {
-      /** @description Base64-encoded PNG, no more than 8 MiB before base64 encoding. */
+      /** @description Base64-encoded image, no more than 8 MiB before base64 encoding. */
       image_bytes: string
-      /** @constant */
-      image_content_type: 'image/png'
+      /** @description Clients display only recognized image types and discard other responses. */
+      image_content_type: ('image/png' | 'image/gif') | string
     }
     ErrorResponse: {
       error: components['schemas']['ErrorBody']
@@ -1459,6 +1512,9 @@ export interface components {
           | 'BUNDLE_EXISTS'
           | 'BUNDLE_NOT_FOUND'
           | 'BUNDLE_PROOF_FAILED'
+          | 'BUNKER_KEY_MISMATCH'
+          | 'BUNKER_STARTING'
+          | 'BUNKER_UNAVAILABLE'
           | 'CHAT_FLAGGED'
           | 'COMPACTION_FAILED'
           | 'CONNECTOR_LIMIT'
@@ -1537,7 +1593,7 @@ export interface components {
       profileDefaults: components['schemas']['Profile']
       composer: components['schemas']['Composer']
       presets: components['schemas']['Preset'][]
-      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. */
+      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker is true while this signed-in caller's turns of stored chats, and its deletes of them, may send bunkerKeys, which offer the replies the account's Bunker and remove the deleted chats' directories from it, as the bunker tag describes. */
       features: {
         [key: string]: boolean
       }
@@ -1616,6 +1672,7 @@ export interface components {
     Turn: {
       /** @description The account's content key, base64. Absent for device chats and signed-out callers. */
       key?: string
+      bunkerKeys?: components['schemas']['BunkerKeys']
       /**
        * Format: uuid
        * @description A nonce. A turn sent again with it is answered with the run it started.
@@ -2235,6 +2292,8 @@ export interface components {
       isInterrupted?: boolean
       annotations?: components['schemas']['Annotation'][]
       research?: components['schemas']['Research']
+      /** @description The files the reply's calls gave the user, as bunker_export calls do, as the reply's view lists them. Absent when there are none. */
+      attachments?: components['schemas']['AttachmentView'][]
     }
     /** @description How a chat came by its title. A client shows the title of a state it does not know as it is. */
     TitleState: ('placeholder' | 'generated' | 'manual') | string
@@ -2308,7 +2367,7 @@ export interface components {
       messages: components['schemas']['MessageView'][]
       hasOlder: boolean
     }
-    /** @description A message as a client shows it, a question's text or a reply's timeline, with its attachments' metadata. */
+    /** @description A message as a client shows it, a question's text or a reply's timeline, with its attachments' metadata. A reply may have attachments too, the files its bunker_export calls gave the user. */
     MessageView: {
       id: string
       role: components['schemas']['Role']
@@ -2393,7 +2452,7 @@ export interface components {
       promptTokens: number
       completionTokens: number
     }
-    /** @description One step of a reply, text, reasoning, or a tool call. What a tool returned is kept as it came. */
+    /** @description One step of a reply, text, reasoning, or a tool call. What a tool returned is kept as it came. A remote_bash call's arguments are RemoteBashArguments, and its result RemoteBashResult, and a bunker_export call's BunkerExportArguments and BunkerExportResult; either that did not run has a BunkerToolFailure as its result. A Bunker call's metadata is BunkerCallMetadata. */
     Block: {
       id: string
       /** @description A client leaves out a block of a type it does not know. */
@@ -2736,6 +2795,61 @@ export interface components {
       pages?: components['schemas']['DocumentPage'][]
       /** @description Asks for the file as it was uploaded: of the attachment a stored chat names by id, or, for a share, the original that id and attKey name. */
       original?: boolean
+    }
+    /** @description A chat account's Bunker keys, which the client that first creates its Bunker generates, and which last until the account starts fresh. owner seeds the Ed25519 key the harness signs in to the Bunker with; workspace unlocks the Bunker's volume. The harness uses them for the request, or the run, that sends them, and keeps none. */
+    BunkerKeys: {
+      /** @description 32 random bytes, base64. */
+      owner: string
+      /** @description 32 random bytes, base64. */
+      workspace: string
+    }
+    /** @description Where a Bunker is. A client treats a value it does not know as starting. */
+    BunkerStatus: ('starting' | 'running' | 'stopped' | 'failed') | string
+    /** @description The arguments of a remote_bash call, which a reply offered the Bunker makes to run a command in the chat's directory in the Bunker. A client shows the call as a step that reads summary, running until the call's result and then done, or failed when the result is a BunkerToolFailure. A command that exits with a code other than 0 ran, and is done. A client may show the script and its output to the chat's owner, and never renders them in a shared chat. */
+    RemoteBashArguments: {
+      /** @description The bash script the command runs. */
+      script: string
+      /** @description What the command does, in a few plain words for the user. */
+      summary: string
+    }
+    /** @description The result of a remote_bash call that ran, as the model reads it. */
+    RemoteBashResult: {
+      exitCode: number
+      stdout: string
+      stderr: string
+      /** @description Part of stdout or stderr was cut. */
+      truncated: boolean
+      /** @description The names of the chat's files the run could not copy into the chat's directory: one that could not be read from storage, one too large to copy, or one whose name holds a different file. Present once, on the first result after the run tried to copy them. */
+      notCopied?: string[]
+    }
+    /** @description The metadata of a remote_bash or bunker_export call's TOOL_CALL_RESULT, kept as the block's metadata, which the model never reads. bunker is present once the call's run reached a Bunker it verified: configDigest is the lowercase hex SHA-256 of the Bunker's whole configuration, which the harness verified as a sandbox release's and its attestation proved, release the tag of that sandbox release, and verifiedAt when the run's connection verified it. An export's also carries its attachment, as BunkerExportResult describes. */
+    BunkerCallMetadata: {
+      bunker?: {
+        configDigest: string
+        release: string
+        /** Format: date-time */
+        verifiedAt: string
+      }
+      attachment?: components['schemas']['AttachmentView']
+    }
+    /** @description The result of a remote_bash or bunker_export call that did not run or did not finish, as the model reads it: its arguments were missing, the Bunker was starting or could not be reached, the command ran out of time, the reply was stopped, or the file could not be read, found or stored. code is BUNKER_STARTING or BUNKER_UNAVAILABLE when that is why; BUNKER_CALL_INTERRUPTED for a command whose connection was lost while it ran, which may have partly run and is not run again; BUNKER_CALL_STOPPED for a call abandoned because the user stopped the reply; BUNKER_KEY_MISMATCH when the turn's Bunker keys are not the ones the Bunker was created with, so the client fetches /v1/bunker/keys/current before its next turn; and absent otherwise. A client shows the call as failed, or as stopped for BUNKER_CALL_STOPPED, and treats a code it does not know as absent. */
+    BunkerToolFailure: {
+      error: string
+      code?: string
+    }
+    /** @description The arguments of a bunker_export call, which stores a file of the chat's directory in the Bunker as an attachment of the reply that made the call. A client shows it as remote_bash's, by its summary. */
+    BunkerExportArguments: {
+      /** @description The file's path within the chat's directory. */
+      path: string
+      /** @description What is given to the user, in a few plain words. */
+      summary: string
+    }
+    /** @description The result of a bunker_export call that ran, as the model reads it. The file is an attachment of the reply that made the call, among the reply's attachments once the run has stored it, whose original is the file. Its content is, as an upload's, an image's copy for display (kind image, with a thumbnail), or a file's text, or for a file that is not text a note saying to download the original; it downloads through /v1/attachments/get by the chat's id and attachmentId. The call's TOOL_CALL_RESULT carries the attachment as the reply will list it in its metadata, as {attachment: AttachmentView}, which a client adds to the reply's attachments as it arrives; the run's RUN_FINISHED lists it in its metadata's messages, and the reply's view lists it from then on. */
+    BunkerExportResult: {
+      attachmentId: string
+      fileName: string
+      /** @description The file's size in bytes. */
+      size: number
     }
     /** @description The account's settings. A field a profile leaves out takes its value from the session's profileDefaults. */
     Profile: {
@@ -3158,6 +3272,8 @@ export interface components {
   parameters: {
     /** @description The cursor of the last event of the run the client applied. The stream resumes after it, and starts from the run's first event without it; either starts with a checkpoint when the harness no longer holds the events that follow. A cursor the run never sent is refused. */
     LastEventId: number
+    /** @description The app that sends the request and its version, as name/version, where the name is web, extension, ios or android (ios/2.14.7). The harness counts the sessions each app and version opens, to tell which are in use; no answer depends on it, and it says nothing else about the caller. */
+    App: string
     /** @description The instance a run's RUN_STARTED named. A deployment of several harnesses routes a request about the run to it by this header, which says nothing about the caller. */
     HarnessInstance: string
   }
@@ -3213,7 +3329,10 @@ export interface operations {
   session: {
     parameters: {
       query?: never
-      header?: never
+      header?: {
+        /** @description The app that sends the request and its version, as name/version, where the name is web, extension, ios or android (ios/2.14.7). The harness counts the sessions each app and version opens, to tell which are in use; no answer depends on it, and it says nothing else about the caller. */
+        'X-Tinfoil-App'?: components['parameters']['App']
+      }
       path?: never
       cookie?: never
     }
@@ -3706,6 +3825,8 @@ export interface operations {
           revision?: string
           /** @description The chat is a device chat its client deleted. Its running reply stops and the harness drops the replies it keeps of it; nothing stored changes. */
           local?: boolean
+          /** @description Sent with key while the session's features.bunker is true, to remove the chat's directory from the account's Bunker before the chat is deleted, also when the chat is moved to the device or is already gone. An account without a Bunker deletes as without them; no Bunker is created. A Bunker that is starting, cannot be reached, or does not open with the keys refuses the delete with BUNKER_STARTING, BUNKER_UNAVAILABLE or BUNKER_KEY_MISMATCH, and the chat is left as it was. A harness without the feature ignores them. */
+          bunkerKeys?: components['schemas']['BunkerKeys']
         }
       }
     }
@@ -3733,6 +3854,8 @@ export interface operations {
           keepPinned?: boolean
           /** @description With local, the device chats the client kept, as its favorites: their replies go on. Refused without local. A client sends it only while the session's features.keepPinned is true. */
           keep?: components['schemas']['Identifier'][]
+          /** @description As on /v1/threads/delete: the directories of the chats that go are removed from the account's Bunker, on one connection, before any chat is deleted, and every directory when every chat goes. A refusal deletes no chat. */
+          bunkerKeys?: components['schemas']['BunkerKeys']
         }
       }
     }
@@ -4738,6 +4861,67 @@ export interface operations {
       default: components['responses']['Error']
     }
   }
+  bunkerKeysCurrent: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description The account's content key, base64. */
+          key: string
+        }
+      }
+    }
+    responses: {
+      /** @description The stored keys. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': {
+            bunkerKeys: components['schemas']['BunkerKeys'] | null
+          }
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  bunkerEnsure: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description The account's content key, base64. */
+          key: string
+          bunkerKeys: components['schemas']['BunkerKeys']
+        }
+      }
+    }
+    responses: {
+      /** @description Where the Bunker is now. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': {
+            status: components['schemas']['BunkerStatus']
+          }
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
   attachmentUpload: {
     parameters: {
       query?: never
@@ -4999,7 +5183,7 @@ export interface operations {
     }
     requestBody: {
       content: {
-        'application/json': components['schemas']['PageRequest']
+        'application/json': components['schemas']['RemoteImageRequest']
       }
     }
     responses: {

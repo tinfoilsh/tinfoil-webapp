@@ -139,6 +139,9 @@ export type Attachment = {
   hasOriginal?: boolean
   originalFileName?: string
   originalMimeType?: string
+  // A GIF the chat can load plays in place of the image's still thumbnail:
+  // the image itself, or the file it was uploaded as.
+  animated?: boolean
 }
 
 export type Message = {

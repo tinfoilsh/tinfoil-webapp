@@ -2,6 +2,7 @@ import { initializeRenderers } from '@/components/chat/renderers/client'
 import { SharedChatView } from '@/components/chat/shared-chat-view'
 import type { BaseModel } from '@/config/models'
 import { harnessAPI } from '@/services/harness/runtime'
+import { HarnessError } from '@/services/harness/sse'
 import { speechPlayer } from '@/services/speech/player'
 import {
   act,
@@ -12,7 +13,9 @@ import {
   within,
 } from '@testing-library/react'
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
+import { recordBlobLinks } from '../../blob-url-fixture'
 import { client, signIn } from '../../harness-fixture'
+import { stubIntersections } from '../../intersection-fixture'
 import { FakeAudioContext } from '../../services/speech/fixtures'
 
 const audio = vi.hoisted(() => ({ context: vi.fn() }))
@@ -79,17 +82,186 @@ it("keeps loading a shared image when the viewer's content key changes", async (
     expect.any(AbortSignal),
   )
 
-  const photo = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' })
-  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) =>
-    blob === photo ? 'blob:photo' : 'blob:other',
-  )
+  const photo = new Blob(['photo'], { type: 'image/png' })
+  const links = recordBlobLinks()
 
   act(() => harnessAPI().invalidateKey())
   await act(async () => finish(photo))
 
-  expect(await screen.findByRole('img', { name: 'photo.png' })).toHaveAttribute(
-    'src',
-    'blob:photo',
+  expect(
+    await links.served(await screen.findByRole('img', { name: 'photo.png' })),
+  ).toEqual({ type: 'application/octet-stream', text: 'photo' })
+})
+
+it('plays a shared GIF using the key for its original even when the preview is a JPEG', async () => {
+  stubIntersections({ inView: true })
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:animation')
+  client.download.mockResolvedValue(new Blob(['GIF89a'], { type: 'image/gif' }))
+  const createdAt = '2026-01-01T00:00:00.000Z'
+  render(
+    <SharedChatView
+      model={model}
+      isDarkMode={false}
+      chatData={{
+        title: 'Shared animation',
+        createdAt,
+        messages: [
+          {
+            id: 'earlier-message',
+            role: 'user',
+            content: 'Still picture',
+            createdAt,
+            attachments: [
+              {
+                id: 'att_preview',
+                kind: 'image',
+                fileName: 'other.jpg',
+                mimeType: 'image/jpeg',
+                thumbnail: 'b3RoZXI=',
+                attKey: 'other-key',
+                original: { id: 'att_other', attKey: 'other-original-key' },
+              },
+            ],
+          },
+          {
+            id: 'message-1',
+            role: 'user',
+            content: 'Look at this',
+            createdAt,
+            attachments: [
+              {
+                id: 'att_preview',
+                kind: 'image',
+                fileName: 'preview.jpg',
+                mimeType: 'image/jpeg',
+                thumbnail: 'dGh1bWI=',
+                attKey: 'preview-key',
+                originalMimeType: 'image/gif',
+                original: { id: 'att_animation', attKey: 'animation-key' },
+              },
+            ],
+          },
+        ],
+      }}
+    />,
+  )
+  await waitFor(() =>
+    expect(screen.getByAltText('preview.jpg')).toHaveAttribute(
+      'src',
+      'blob:animation',
+    ),
+  )
+  expect(client.download).toHaveBeenCalledExactlyOnceWith(
+    '/v1/attachments/get-public',
+    { id: 'att_animation', attKey: 'animation-key', original: true },
+    expect.any(AbortSignal),
+  )
+})
+
+it('shows the still image a shared GIF keeps when its original fails to load', async () => {
+  stubIntersections({ inView: true })
+  const still = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' })
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:still')
+  client.download.mockImplementation(async (_path, input) => {
+    if ((input as { original?: boolean }).original)
+      throw new HarnessError(
+        {
+          code: 'THREAD_NOT_FOUND',
+          message: 'The original was not found',
+          action: 'stop',
+        },
+        404,
+      )
+    return still
+  })
+  render(
+    <SharedChatView
+      model={model}
+      isDarkMode={false}
+      chatData={{
+        title: 'Shared animation',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        messages: [
+          {
+            id: 'message-1',
+            role: 'user',
+            content: 'Look at this',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            attachments: [
+              {
+                id: 'att_preview',
+                kind: 'image',
+                fileName: 'preview.jpg',
+                mimeType: 'image/jpeg',
+                thumbnail: 'dGh1bWI=',
+                attKey: 'preview-key',
+                originalMimeType: 'image/gif',
+                original: { id: 'att_animation', attKey: 'animation-key' },
+              },
+            ],
+          },
+        ],
+      }}
+    />,
+  )
+
+  await waitFor(() =>
+    expect(screen.getByAltText('preview.jpg')).toHaveAttribute(
+      'src',
+      'blob:still',
+    ),
+  )
+  expect(client.download.mock.calls).toEqual([
+    [
+      '/v1/attachments/get-public',
+      { id: 'att_animation', attKey: 'animation-key', original: true },
+      expect.any(AbortSignal),
+    ],
+    [
+      '/v1/attachments/get-public',
+      { id: 'att_preview', attKey: 'preview-key' },
+      expect.any(AbortSignal),
+    ],
+  ])
+})
+
+it('reads a shared document described as a GIF from its own copy, not its original', async () => {
+  client.download.mockResolvedValue(new Blob(['Frame notes']))
+  render(
+    <SharedChatView
+      model={model}
+      isDarkMode={false}
+      chatData={{
+        title: 'Shared notes',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        messages: [
+          {
+            id: 'message-1',
+            role: 'user',
+            content: 'Read this',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            attachments: [
+              {
+                id: 'att_notes',
+                kind: 'document',
+                fileName: 'notes.gif',
+                mimeType: 'image/gif',
+                originalMimeType: 'image/gif',
+                attKey: 'notes-key',
+                original: { id: 'att_uploaded', attKey: 'uploaded-key' },
+              },
+            ],
+          },
+        ],
+      }}
+    />,
+  )
+
+  expect(await screen.findByText('Frame notes')).toBeInTheDocument()
+  expect(client.download).toHaveBeenCalledExactlyOnceWith(
+    '/v1/attachments/get-public',
+    { id: 'att_notes', attKey: 'notes-key' },
+    expect.any(AbortSignal),
   )
 })
 

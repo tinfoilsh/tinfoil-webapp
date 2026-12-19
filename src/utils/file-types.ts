@@ -1,6 +1,14 @@
 /**
  * File type detection for attachment previews.
  */
+import type { Attachment } from '@/components/chat/types'
+
+const GIF_EXTENSION = '.gif'
+
+// A resized image in a device chat keeps the picked name and the JPEG copy's type.
+export const pickedAsGif = (attachment: Attachment) =>
+  attachment.type === 'image' &&
+  attachment.fileName.toLowerCase().endsWith(GIF_EXTENSION)
 
 // Financial data extensions that can be read as plain text
 const FINANCIAL_EXTENSIONS = [

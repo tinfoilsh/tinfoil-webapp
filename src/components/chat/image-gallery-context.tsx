@@ -3,6 +3,7 @@
 import { toast } from '@/hooks/use-toast'
 import { logError } from '@/utils/error-handling'
 import { saveDownload } from '@/utils/save-download'
+import { imageObjectURL } from '@tinfoil/chat-ui/object-url'
 import { TfBoxX, TfDownload, TfImageSlash } from '@tinfoilsh/tinfoil-icons'
 import {
   createContext,
@@ -297,7 +298,7 @@ export function ImageGalleryProvider({
         try {
           const blob = await loadImage(attachment, signal)
           if (signal.aborted) return
-          const url = URL.createObjectURL(blob)
+          const url = imageObjectURL(blob)
           urls.current.add(url)
           setFullImages((previous) => ({ ...previous, [cacheKey]: url }))
         } catch (error) {
