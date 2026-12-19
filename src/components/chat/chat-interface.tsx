@@ -83,7 +83,7 @@ import {
   ChatHistoryStatus,
   type ChatHistoryProblem,
 } from './chat-history-status'
-import { ChatInput } from './chat-input'
+import { ChatInput, type ComposerVoice } from './chat-input'
 import { ChatMessages } from './chat-messages'
 import {
   getChatContentBottomScrollTop,
@@ -118,6 +118,7 @@ import {
 import { useSidebarChat } from './hooks/use-sidebar-chat'
 import { useStableHandlers } from './hooks/use-stable-handlers'
 import { useSuggestedQuestions } from './hooks/use-suggested-questions'
+import { useVoiceMode, voiceErrorMessage } from './hooks/use-voice-mode'
 import { MessageQueue } from './message-queue'
 import { PageNotice } from './page-notice'
 import { openProjectChat } from './project-navigation'
@@ -191,6 +192,7 @@ import {
 import {
   ERROR_CODES,
   QUOTA_KINDS,
+  VOICE_FEATURE,
   WRITTEN_ANSWERS_FEATURE,
 } from '@/services/harness/protocol'
 import { reportProfileError, useHarness } from '@/services/harness/provider'
@@ -836,6 +838,41 @@ export function ChatInterface({
     genUI: profile.genUIEnabled ?? true,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   }
+  // A spoken conversation is offered where the harness carries one and
+  // this device keeps the chat, which it sends as the conversation opens.
+  const voiceAvailable =
+    session?.features[VOICE_FEATURE] === true &&
+    (thread.local || thread.temporary)
+  const voiceActions = useStableHandlers({
+    converse: async () =>
+      generationBlocked || promptedForQuota()
+        ? null
+        : thread.converse({ options }),
+    onError: (error: unknown) => {
+      logError('A voice conversation failed', error, {
+        component: 'ChatInterface',
+        action: 'voice',
+      })
+      toast({
+        title: 'Voice conversation',
+        description: voiceErrorMessage(error),
+        variant: 'destructive',
+      })
+    },
+  })
+  const voice = useVoiceMode({ chatId: currentChat.id, ...voiceActions })
+  const composerVoice = useMemo<ComposerVoice | undefined>(
+    () =>
+      voiceAvailable
+        ? {
+            status: voice.status,
+            analyser: voice.analyser,
+            onStart: voice.start,
+            onEnd: voice.stop,
+          }
+        : undefined,
+    [voiceAvailable, voice.status, voice.analyser, voice.start, voice.stop],
+  )
   const handleQuery = (content: string, fields: Partial<Turn> = {}) => {
     if (generationBlocked || promptedForQuota()) return
     return thread.send({ content, options, ...fields })
@@ -3306,6 +3343,7 @@ export function ChatInterface({
                       onResearchToggle={
                         researchAvailable ? handleResearchToggle : undefined
                       }
+                      voice={composerVoice}
                       reasoningEffort={reasoningEffort}
                       setReasoningEffort={setReasoningEffort}
                       thinkingEnabled={thinkingEnabled}
@@ -3456,6 +3494,7 @@ export function ChatInterface({
                             ? composerActions.toggleResearch
                             : undefined
                         }
+                        voice={composerVoice}
                       />
                     </form>
                   )}
