@@ -113,7 +113,6 @@ function answerVoice(runs: (string | null)[] = []) {
   const session = client.post.getMockImplementation()!
   client.post.mockImplementation(async (path: string, ...rest: unknown[]) => {
     if (path === '/v1/voice/session') return structuredClone(SESSION)
-    if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
     if (path !== RUNS) return session(path, ...rest)
     if (runs.length) return { runId: runs.shift() }
     throw new HarnessError(
