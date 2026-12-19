@@ -10,6 +10,7 @@ import {
   within,
 } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { recordBlobLinks } from '../../blob-url-fixture'
 import { client, KEY, signIn } from '../../harness-fixture'
 import {
   resetChatStoresAroundEachTest,
@@ -49,6 +50,7 @@ resetChatStoresAroundEachTest()
 
 const CHAT_ID = 'bunker-chat'
 const CHART = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' })
+let links: ReturnType<typeof recordBlobLinks>
 
 beforeEach(() => {
   vi.stubGlobal('innerWidth', 1440)
@@ -60,9 +62,7 @@ beforeEach(() => {
   chatPage.router.replace.mockReset().mockResolvedValue(true)
   chatPage.router.push.mockReset().mockResolvedValue(true)
   refuseFetch()
-  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) =>
-    blob === CHART ? 'blob:chart' : 'blob:other',
-  )
+  links = recordBlobLinks()
 })
 
 // A reply's files arrive as a user's do, on the reply's message view: a
@@ -265,10 +265,10 @@ it('shows a reply’s image once its copy loads', async () => {
   const tile = await screen.findByRole('button', {
     name: 'View image chart.png',
   })
-  await waitFor(() =>
+  await waitFor(async () =>
     expect(
-      within(tile).getByRole('img', { name: 'chart.png' }),
-    ).toHaveAttribute('src', 'blob:chart'),
+      await links.served(within(tile).getByRole('img', { name: 'chart.png' })),
+    ).toEqual({ type: 'application/octet-stream', text: await CHART.text() }),
   )
   expect(client.download).toHaveBeenCalledExactlyOnceWith(
     '/v1/attachments/get',
@@ -426,7 +426,12 @@ it('shows a reply’s image in the reply at its size rather than as a tile', asy
   openChat({ replied: [chart] })
 
   const image = await screen.findByRole('img', { name: 'chart.png' })
-  await waitFor(() => expect(image).toHaveAttribute('src', 'blob:chart'))
+  await waitFor(async () =>
+    expect(await links.served(image)).toEqual({
+      type: 'application/octet-stream',
+      text: await CHART.text(),
+    }),
+  )
   // It is named below it, as a user's image tile is not.
   expect(image.closest('figure')).toHaveTextContent('chart.png')
 })
