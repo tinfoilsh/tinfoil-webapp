@@ -611,7 +611,8 @@ export function chatTurns({
   async function approve(approvalId: string, approved: boolean) {
     const state = controller.view.get()
     const threadId = open.get().id
-    if (!threadId || !state.runId || !isRunning(state))
+    const runId = state.runId ?? state.snapshot.thread?.activeRun?.runId
+    if (!threadId || !runId || !isRunning(state))
       throw new HarnessError({
         code: ERROR_CODES.runNotFound,
         action: ERROR_ACTIONS.reload,
@@ -620,7 +621,7 @@ export function chatTurns({
     await controller.approve({
       ...openStore().runKey(),
       threadId,
-      runId: state.runId,
+      runId,
       approvalId,
       approved,
     })

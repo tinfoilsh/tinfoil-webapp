@@ -50,13 +50,13 @@ function describeWork(blocks: WorkBlock[]): string {
   const fetches = blocks.flatMap((block) =>
     block.type === 'url_fetches' ? block.fetches : [],
   )
-  const connectors = [
-    ...new Set(
-      blocks.flatMap((block) =>
-        block.type === 'connector_call' ? [block.connector.name] : [],
-      ),
-    ),
-  ]
+  const attempted = new Set<string>()
+  const completed = new Set<string>()
+  for (const block of blocks) {
+    if (block.type !== 'connector_call') continue
+    attempted.add(block.connector.name)
+    if (block.status === 'completed') completed.add(block.connector.name)
+  }
   const linksRead = fetches.filter(
     (fetch) => fetch.status === 'completed',
   ).length
@@ -70,7 +70,9 @@ function describeWork(blocks: WorkBlock[]): string {
         : block.type === 'web_search'
           ? 'searched the web'
           : block.type === 'connector_call'
-            ? `used ${ACTION_LIST.format(connectors)}`
+            ? completed.size
+              ? `used ${ACTION_LIST.format(completed)}`
+              : `tried to use ${ACTION_LIST.format(attempted)}`
             : linksRead > 0
               ? `read ${linksNoun(linksRead)}`
               : `tried to read ${linksNoun(fetches.length)}`,
