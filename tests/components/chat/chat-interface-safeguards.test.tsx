@@ -119,6 +119,10 @@ describe('a chat the safeguards flagged', () => {
     expect(
       screen.queryByRole('button', { name: 'Read aloud' }),
     ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    expect(
+      screen.getAllByRole('menuitem').map((item) => item.textContent),
+    ).toEqual(['Report this reply'])
   })
 
   it('is a normal chat while it has no flag, without asking for flags itself', async () => {

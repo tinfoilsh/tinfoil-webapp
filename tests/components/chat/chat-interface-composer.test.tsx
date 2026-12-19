@@ -888,16 +888,14 @@ it('puts a held message back in the composer when its chat is left, sending it n
   )
   expect(screen.getByRole('button', { name: 'Remove quote' })).toBeVisible()
   expect(screen.getByText('First')).toBeInTheDocument()
+  const preview = screen.getByRole('button', {
+    name: `Preview ${reportUpload.fileName}`,
+  })
+  expect(preview).toBeDisabled()
   await act(async () =>
     uploads.get(reportUpload.fileName)!.finish(reportUpload),
   )
-  await waitFor(() =>
-    expect(
-      within(composerFile(reportUpload.fileName)!.parentElement!).getByText(
-        'Document',
-      ),
-    ).toBeInTheDocument(),
-  )
+  await waitFor(() => expect(preview).toBeEnabled())
   expect(client.events).not.toHaveBeenCalled()
 })
 

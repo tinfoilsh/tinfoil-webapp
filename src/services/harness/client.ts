@@ -1,4 +1,4 @@
-import { API_BASE_URL } from '@/config'
+import { API_BASE_URL, APP_VERSION } from '@/config'
 import {
   HarnessClient as SharedHarnessClient,
   type Connect,
@@ -15,5 +15,6 @@ export class HarnessClient extends SharedHarnessClient {
     workspace: string | null = null,
   ) {
     super(url, getToken, connect, API_BASE_URL, workspace)
+    this.app = `web/${APP_VERSION}`
   }
 }

@@ -15,6 +15,7 @@ import { chatStorageScope } from '@/services/storage/indexed-db'
 import { workspaceStorageKey } from '@/services/workspaces'
 import { uint8ArrayToBase64 } from '@/utils/binary-codec'
 import { logError } from '@/utils/error-handling'
+import { pickedAsGif } from '@/utils/file-types'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { chatActions } from './chat-actions'
 import { useChatList } from './chat-list'
@@ -24,7 +25,11 @@ import { uploadsAsImage } from './composer'
 import { deviceThreads, storeCutOff, storeRun } from './device-threads'
 import { drawsArtifact, FollowedArtifacts } from './followed-artifacts'
 import { claimGuestChats, useGuestHistory } from './guest-history'
-import { localThreadStore, memoryThreadStore } from './local-threads'
+import {
+  localDocumentText,
+  localThreadStore,
+  memoryThreadStore,
+} from './local-threads'
 import { OpenAttachments } from './open-attachments'
 import {
   onDevice,
@@ -66,6 +71,7 @@ import type {
   Message as WireMessage,
 } from './types'
 import {
+  attachmentView,
   compactable,
   compactedView,
   compactionViews,
@@ -80,6 +86,7 @@ import {
 
 // A chat none of whose answers are saving.
 const NO_ANSWER_SAVES: Record<string, AnswerSaveStatus> = {}
+const BROWSER_IMAGE = /^image\/(?:jpeg|png|gif|webp|bmp)$/i
 
 export interface ThreadRoute {
   // The route names a chat stored on this device (/chat/local/:id).
@@ -817,10 +824,14 @@ export function useThread(
       running && !compacting && !stopped && m === state.messages.at(-1),
     )
     if (!onDevice(openState) || !view.attachments?.length) return view
+    // The device holds the GIF a resized image was picked as.
+    const gifs = view.attachments.map(
+      (attachment) => attachment.animated || pickedAsGif(attachment),
+    )
     // An image stored without a thumbnail shows the bytes the chat holds, or
     // loads them as it shows; others load them when opened in the gallery.
-    const held = view.attachments.map((attachment) =>
-      attachment.thumbnailBase64
+    const held = view.attachments.map((attachment, index) =>
+      attachment.thumbnailBase64 || gifs[index]
         ? undefined
         : attachments.images.get(attachment.id),
     )
@@ -831,7 +842,8 @@ export function useThread(
       ...view,
       attachments: view.attachments.map((attachment, index) => {
         const image = held[index]
-        return image ? { ...attachment, base64: image.base64 } : attachment
+        if (image) return { ...attachment, base64: image.base64 }
+        return gifs[index] ? { ...attachment, animated: true } : attachment
       }),
     }
     withHeldImages.set(view, { held, shown })
@@ -999,7 +1011,14 @@ export function useThread(
     text: item.content ?? '',
     ...(item.quote ? { quote: item.quote } : {}),
     ...(item.attachments?.length
-      ? { attachments: queuedAttachmentViews(item.attachments) }
+      ? {
+          attachments: queuedAttachmentViews(item.attachments).map(
+            (attachment) => {
+              const pickedGif = attachments.pickedGif(attachment.id)
+              return pickedGif ? { ...attachment, pickedGif } : attachment
+            },
+          ),
+        }
       : {}),
     ...(sending ? { sending } : {}),
   })
@@ -1160,6 +1179,25 @@ export function useThread(
       if (open.get().id === threadId) return actions.saveTemporary()
     },
     upload,
+    previewUpload(descriptor: AttachmentDescriptor): UIAttachment {
+      const view = attachmentView(descriptor)
+      if (view.type === 'document')
+        return {
+          ...view,
+          textContent: localDocumentText(descriptor),
+          pages: descriptor.pages,
+        }
+      const pickedGif = attachments.pickedGif(descriptor.id)
+      if (pickedGif) return { ...view, base64: descriptor.base64, pickedGif }
+      const original = attachments.originals.get(descriptor.id)
+      if (original && BROWSER_IMAGE.test(original.mimeType))
+        return {
+          ...view,
+          base64: original.base64,
+          mimeType: original.mimeType,
+        }
+      return { ...view, base64: descriptor.base64 }
+    },
     loadImage: (attachment: UIAttachment, signal?: AbortSignal) =>
       openStore().image(open.get().id, attachment, signal),
     // The file an attachment of the open chat was uploaded as, which the

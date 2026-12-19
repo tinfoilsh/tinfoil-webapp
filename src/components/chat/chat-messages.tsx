@@ -171,6 +171,7 @@ const ChatMessage = memo(
     activeArtifactToolCallId,
     priorCitationEntries,
     hideActions = false,
+    allowReport = false,
     outOfContext = false,
     onEditMessage,
     onRegenerateMessage,
@@ -189,6 +190,7 @@ const ChatMessage = memo(
     activeArtifactToolCallId?: string | null
     priorCitationEntries?: string
     hideActions?: boolean
+    allowReport?: boolean
     outOfContext?: boolean
     onEditMessage?: (messageIndex: number, newContent: string) => void
     onRegenerateMessage?: (messageIndex: number) => void
@@ -215,6 +217,7 @@ const ChatMessage = memo(
         activeArtifactToolCallId={activeArtifactToolCallId}
         priorCitationEntries={priorCitationEntries}
         hideActions={hideActions}
+        allowReport={allowReport}
         outOfContext={outOfContext}
         onEditMessage={onEditMessage}
         onRegenerateMessage={onRegenerateMessage}
@@ -241,6 +244,7 @@ const ChatMessage = memo(
         nextProps.activeArtifactToolCallId &&
       prevProps.priorCitationEntries === nextProps.priorCitationEntries &&
       prevProps.hideActions === nextProps.hideActions &&
+      prevProps.allowReport === nextProps.allowReport &&
       prevProps.outOfContext === nextProps.outOfContext &&
       prevProps.onEditMessage === nextProps.onEditMessage &&
       prevProps.onRegenerateMessage === nextProps.onRegenerateMessage &&
@@ -685,6 +689,9 @@ export function ChatMessages({
                             priorCitations[index] || undefined
                           }
                           hideActions={readOnly}
+                          // A chat's reply can be reported once the chat
+                          // service stored it, in a flagged chat too.
+                          allowReport={!!message.id}
                           outOfContext={index < contextStart}
                           {...messageActions}
                         />

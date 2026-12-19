@@ -42,6 +42,14 @@ export type SandboxRun =
       instanceId: string
       code: string
       isDarkMode: boolean
+      colors: {
+        background: string
+        surface: string
+        accent: string
+        text: string
+        line: string
+        series: string[]
+      }
     }
   | {
       type: 'tinfoil-sandbox-run'

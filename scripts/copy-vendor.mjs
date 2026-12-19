@@ -1,6 +1,7 @@
 // Copy the pinned Pyodide and Mermaid distributions into public/vendor/ so the
 // in-origin preview runners load them from this origin (hashed by the WEBCAT
-// manifest) instead of a CDN. Runs before `next build` and `next dev`.
+// manifest) instead of a CDN, and the QR reader's WebAssembly so the key
+// scanner does too. Runs before `next build` and `next dev`.
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -33,9 +34,35 @@ for (const f of fs
   )
 }
 
+const pdf = 'node_modules/pdfjs-dist'
+fs.mkdirSync(out('pdfjs'), { recursive: true })
+for (const asset of ['cmaps', 'standard_fonts', 'wasm', 'iccs', 'LICENSE']) {
+  fs.cpSync(`${pdf}/${asset}`, out(`pdfjs/${asset}`), { recursive: true })
+}
+fs.copyFileSync(
+  `${pdf}/build/pdf.worker.min.mjs`,
+  out('pdfjs/pdf.worker.min.mjs'),
+)
+
+fs.mkdirSync(out('zxing'), { recursive: true })
+fs.copyFileSync(
+  'node_modules/zxing-wasm/dist/reader/zxing_reader.wasm',
+  out('zxing/zxing_reader.wasm'),
+)
+// The reader is zxing-cpp built by zxing-wasm and driven by barcode-detector;
+// their licenses go with it. zxing-cpp's comes from the commit the reader was
+// built from, as no package ships it.
+for (const [from, to] of [
+  ['scripts/vendor-licenses/zxing-cpp-LICENSE.txt', 'LICENSE-zxing-cpp.txt'],
+  ['node_modules/zxing-wasm/LICENSE', 'LICENSE-zxing-wasm.txt'],
+  ['node_modules/barcode-detector/LICENSE', 'LICENSE-barcode-detector.txt'],
+]) {
+  fs.copyFileSync(from, out(`zxing/${to}`))
+}
+
 const version = (pkg) =>
   JSON.parse(fs.readFileSync(`node_modules/${pkg}/package.json`, 'utf8'))
     .version
 console.log(
-  `public/vendor: pyodide ${version('pyodide')}, mermaid ${version('mermaid')}`,
+  `public/vendor: pyodide ${version('pyodide')}, mermaid ${version('mermaid')}, zxing-wasm ${version('zxing-wasm')}`,
 )

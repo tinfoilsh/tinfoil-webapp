@@ -382,7 +382,7 @@ describe('accepting the offer', () => {
           DEVICES_URL,
           'POST',
           'Bearer alice-token',
-          JSON.stringify({ token: FCM_TOKEN }),
+          JSON.stringify({ token: FCM_TOKEN, kind: 'fid' }),
         ],
       ])
       const [{ tag }] = notifyRequests()

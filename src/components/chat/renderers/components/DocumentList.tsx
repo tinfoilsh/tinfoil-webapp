@@ -1,7 +1,9 @@
 import { cn } from '@/components/ui/utils'
+import { useNearViewport } from '@/hooks/use-near-viewport'
 import { logError } from '@/utils/error-handling'
 import { saveDownload } from '@/utils/save-download'
 import { TfBoxX, TfDownload, TfImageSlash } from '@tinfoilsh/tinfoil-icons'
+import { useReducedMotion } from 'framer-motion'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { PiSpinner } from 'react-icons/pi'
@@ -35,6 +37,17 @@ import {
 // "+N" overlay on the last visible tile.
 const MAX_PILE_THUMBNAILS = 5
 
+// The images a message's pile shows.
+const pileImages = (attachments: Attachment[] | undefined) =>
+  attachments
+    ?.filter((attachment) => attachment.type === 'image')
+    .slice(0, MAX_PILE_THUMBNAILS) ?? []
+
+// A GIF plays in place of its still thumbnail, unless the user asks for less
+// motion and there is a still to show.
+const playsGif = (attachment: Attachment, reducedMotion: boolean) =>
+  !!attachment.animated && !(reducedMotion && attachment.thumbnailBase64)
+
 interface DocumentListProps {
   attachments?: Attachment[]
   // Index of the owning message within the conversation, used to key images
@@ -67,6 +80,7 @@ export const DocumentList = memo(function DocumentList({
   const loadText = useDocumentText()
   const loadOriginal = useOriginalFile()
   const imagesUnsaved = useUnsavedImages()
+  const reducedMotion = !!useReducedMotion()
   const [modalOpen, setModalOpen] = useState(false)
   // The open document's uploaded file, as it downloads.
   const [originalDownload, setOriginalDownload] = useState<
@@ -153,15 +167,41 @@ export const DocumentList = memo(function DocumentList({
   // An image shown without a thumbnail loads its full copy instead, as
   // does each of a reply's images, which show at full size.
   useEffect(() => {
-    if (!gallery || messageIndex === undefined) return
+    if (!fromReply || !gallery || messageIndex === undefined) return
     attachments
       ?.filter((attachment) => attachment.type === 'image')
-      .slice(0, fromReply ? undefined : MAX_PILE_THUMBNAILS)
       .forEach((attachment, imageIndex) => {
-        if (fromReply || (!attachment.thumbnailBase64 && !attachment.base64))
-          gallery.show(`${messageIndex}:${imageIndex}`)
+        gallery.show(`${messageIndex}:${imageIndex}`)
       })
   }, [attachments, fromReply, gallery, messageIndex])
+
+  // A GIF's animation can be large, so it loads only once the pile comes
+  // near the view, or as the gallery opens it.
+  const pile = useRef<HTMLDivElement>(null)
+  const pileNear = useNearViewport(
+    pile,
+    !fromReply &&
+      !!gallery &&
+      messageIndex !== undefined &&
+      pileImages(attachments).some(
+        (attachment) =>
+          playsGif(attachment, reducedMotion) && !attachment.base64,
+      ),
+  )
+
+  // An image shown without a thumbnail loads its full copy instead.
+  useEffect(() => {
+    if (fromReply || !gallery || messageIndex === undefined) return
+    pileImages(attachments).forEach((attachment, imageIndex) => {
+      if (
+        !attachment.base64 &&
+        (playsGif(attachment, reducedMotion)
+          ? pileNear
+          : !attachment.thumbnailBase64)
+      )
+        gallery.show(`${messageIndex}:${imageIndex}`)
+    })
+  }, [attachments, fromReply, gallery, messageIndex, pileNear, reducedMotion])
 
   if (!attachments?.length) {
     return null
@@ -336,17 +376,19 @@ export const DocumentList = memo(function DocumentList({
         </div>
       )}
       {!fromReply && imageAttachments.length > 0 && (
-        <div className={cn('group/pile mb-2 flex px-4', justify)}>
+        <div ref={pile} className={cn('group/pile mb-2 flex px-4', justify)}>
           <div className="flex items-center">
             {visibleImages.map((attachment, i) => {
-              const thumb = attachment.thumbnailBase64 || attachment.base64
+              const thumb =
+                !playsGif(attachment, reducedMotion) &&
+                attachment.thumbnailBase64
               const full =
                 thumb || !gallery || messageIndex === undefined
                   ? undefined
                   : gallery.imageByKey(`${messageIndex}:${i}`)
               const src = thumb
                 ? `data:${attachment.mimeType || 'image/jpeg'};base64,${thumb}`
-                : full?.src
+                : (full?.src ?? attachmentToImageSrc(attachment))
               const failed = !src && (!full || !!full.failed)
               const isLastVisible = i === visibleImages.length - 1
               const overflowBadge =

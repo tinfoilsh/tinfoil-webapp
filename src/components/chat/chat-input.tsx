@@ -19,6 +19,7 @@ import {
   TfQuote,
   TfStack,
   TfWebSearch,
+  TfXmark,
 } from '@tinfoilsh/tinfoil-icons'
 import {
   TfFolderAnimated,
@@ -28,6 +29,7 @@ import {
 import { AnimatePresence, motion } from 'framer-motion'
 import type { FormEvent, RefObject } from 'react'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { ComposerFilePreview } from './components/composer-file-preview'
 import {
   COMPACTING_LABEL,
   COMPACT_LABEL,
@@ -35,7 +37,6 @@ import {
   type ContextUsage,
 } from './components/context-usage-indicator'
 import { DictationNotice } from './components/dictation-notice'
-import { FilePreview, imageDataUrl } from './components/file-preview'
 import { UnsavedImagesNotice } from './components/unsaved-images-notice'
 import { CONSTANTS } from './constants'
 import { subscribeToChatTextSize } from './hooks/use-chat-text-size'
@@ -562,13 +563,14 @@ export const ChatInput = memo(function ChatInput({
           {processedDocuments && processedDocuments.length > 0 && (
             <div
               ref={documentsScrollRef}
-              className="mb-3 flex gap-2 overflow-x-auto pt-2"
+              className="mb-3 flex items-start gap-2 overflow-x-auto pt-2"
             >
               {processedDocuments.map((doc) => (
                 <div
                   key={doc.id}
                   className={cn(
-                    'group relative flex min-w-[200px] max-w-[300px] flex-shrink-0 flex-col rounded-2xl border p-3 shadow-sm transition-colors',
+                    'group relative flex flex-shrink-0 flex-col rounded-2xl border shadow-sm transition-colors',
+                    doc.pdf ? 'w-32' : 'min-w-[200px] max-w-[300px]',
                     doc.isUnsupported
                       ? 'border-red-400/50 bg-red-950/30'
                       : 'border-border-subtle bg-surface-chat-background',
@@ -581,58 +583,22 @@ export const ChatInput = memo(function ChatInput({
                         e.stopPropagation()
                         removeDocument(doc.id)
                       }}
-                      className="absolute right-1.5 top-1.5 z-10 flex h-5 w-5 items-center justify-center text-content-secondary transition-colors hover:text-content-primary"
+                      className={cn(
+                        'absolute right-1.5 top-1.5 z-10 flex items-center justify-center text-content-secondary transition-colors hover:text-content-primary',
+                        doc.pdf
+                          ? 'h-6 w-6 rounded-full bg-surface-raised shadow-sm ring-1 ring-border-subtle'
+                          : 'h-5 w-5',
+                      )}
                       aria-label={`Remove ${doc.name}`}
                     >
-                      <TfBoxX className="h-4 w-4" aria-hidden="true" />
+                      {doc.pdf ? (
+                        <TfXmark className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <TfBoxX className="h-4 w-4" aria-hidden="true" />
+                      )}
                     </button>
                   )}
-                  <div
-                    className={cn(
-                      'flex items-center gap-2',
-                      removeDocument && 'pr-4',
-                    )}
-                  >
-                    <FilePreview
-                      filename={doc.name}
-                      imageSrc={
-                        doc.attachment?.type === 'image'
-                          ? imageDataUrl(
-                              doc.attachment.thumbnailBase64 ??
-                                doc.attachment.base64,
-                              doc.attachment.mimeType,
-                            )
-                          : null
-                      }
-                      textContent={doc.attachment?.textContent ?? doc.content}
-                      isBusy={Boolean(doc.isUploading)}
-                    />
-                    <div className="flex min-w-0 flex-col">
-                      <span
-                        className={cn(
-                          'truncate text-sm font-medium',
-                          doc.isUnsupported
-                            ? 'text-red-400'
-                            : 'text-content-primary',
-                        )}
-                      >
-                        {doc.name}
-                      </span>
-                      {doc.isUnsupported ? (
-                        <span className="text-xs font-medium text-red-400">
-                          Unsupported format
-                        </span>
-                      ) : (
-                        !doc.isUploading && (
-                          <span className="text-xs text-content-muted">
-                            {doc.attachment?.type === 'image'
-                              ? 'Image'
-                              : 'Document'}
-                          </span>
-                        )
-                      )}
-                    </div>
-                  </div>
+                  <ComposerFilePreview doc={doc} />
                 </div>
               ))}
             </div>

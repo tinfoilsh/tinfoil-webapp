@@ -2,7 +2,7 @@ import { ChatInterface } from '@/components/chat/chat-interface'
 import { MAX_CONCURRENT_IMAGE_LOADS } from '@/components/chat/image-gallery-context'
 import { ProjectProvider } from '@/components/project/project-provider'
 import { HarnessError } from '@/services/harness/sse'
-import type { AttachmentDescriptor } from '@/services/harness/types'
+import type { MessageAttachment } from '@/services/harness/types'
 import {
   act,
   fireEvent,
@@ -12,7 +12,9 @@ import {
   within,
 } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { recordBlobLinks } from '../../blob-url-fixture'
 import { client, KEY, signIn } from '../../harness-fixture'
+import { stubIntersections } from '../../intersection-fixture'
 import {
   resetChatStoresAroundEachTest,
   storedThread,
@@ -50,7 +52,11 @@ vi.mock(
 resetChatStoresAroundEachTest()
 
 const CHAT_ID = 'imported-chat'
-const SUNSET = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' })
+const SUNSET = new Blob(['sunset'], { type: 'image/jpeg' })
+// What the page shows of it: its bytes, served only to download when opened
+// on their own.
+const SHOWN_SUNSET = { type: 'application/octet-stream', text: 'sunset' }
+let links: ReturnType<typeof recordBlobLinks>
 
 beforeEach(() => {
   vi.stubGlobal('innerWidth', 1440)
@@ -62,16 +68,14 @@ beforeEach(() => {
   chatPage.router.replace.mockReset().mockResolvedValue(true)
   chatPage.router.push.mockReset().mockResolvedValue(true)
   refuseFetch()
-  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) =>
-    blob === SUNSET ? 'blob:sunset' : 'blob:other',
-  )
+  links = recordBlobLinks()
 })
 
 const image = (
   id: string,
   fileName: string,
-  fields: Partial<AttachmentDescriptor> = {},
-): AttachmentDescriptor => ({
+  fields: Partial<MessageAttachment> = {},
+): MessageAttachment => ({
   id,
   kind: 'image',
   fileName,
@@ -83,7 +87,7 @@ const image = (
 // Opens a stored chat whose question carries `attachments`, and returns the
 // attachment downloads it asks for, each answered when the test says. Like
 // a fetch, a download fails once its signal aborts.
-function openChat(attachments: AttachmentDescriptor[]) {
+function openChat(attachments: MessageAttachment[]) {
   signIn({ cloud: true })
   const downloads: {
     input: unknown
@@ -140,13 +144,15 @@ function openChat(attachments: AttachmentDescriptor[]) {
 // The images of the gallery's current slide, without those of the inert
 // slides it keeps around it.
 const shownInGallery = () =>
-  within(screen.getByRole('region', { name: 'Photo gallery' }))
-    .queryAllByRole('img')
-    .filter((img) => !img.closest('[inert]'))
-    .map((img) => ({
-      alt: img.getAttribute('alt'),
-      src: img.getAttribute('src'),
-    }))
+  Promise.all(
+    within(screen.getByRole('region', { name: 'Photo gallery' }))
+      .queryAllByRole('img')
+      .filter((img) => !img.closest('[inert]'))
+      .map(async (img) => ({
+        alt: img.getAttribute('alt'),
+        served: await links.served(img),
+      })),
+  )
 
 const download = (id: string) => [
   '/v1/attachments/get',
@@ -168,10 +174,9 @@ it('shows a stored image without a thumbnail once its full copy loads', async ()
 
   await act(async () => downloads[0].finish(SUNSET))
 
-  expect(within(tile).getByRole('img', { name: 'sunset.jpg' })).toHaveAttribute(
-    'src',
-    'blob:sunset',
-  )
+  expect(
+    await links.served(within(tile).getByRole('img', { name: 'sunset.jpg' })),
+  ).toEqual(SHOWN_SUNSET)
   expect(tile).not.toHaveAttribute('aria-busy')
 })
 
@@ -191,6 +196,35 @@ it('loads no full copy of a stored image that has a thumbnail', async () => {
   )
 })
 
+it('loads the animation of a stored GIF, but no full copy of an image only named like one', async () => {
+  stubIntersections({ inView: true })
+  const downloads = openChat([
+    image('att_still', 'still.gif', { thumbnail: 'c3RpbGw=' }),
+    image('att_blink', 'blink.gif', {
+      thumbnail: 'Ymxpbms=',
+      hasOriginal: true,
+      originalMimeType: 'image/gif',
+    }),
+  ])
+
+  await waitFor(() => expect(downloads).toHaveLength(1))
+  expect(client.download).toHaveBeenCalledExactlyOnceWith(
+    '/v1/attachments/get',
+    { key: KEY, id: 'att_blink', threadId: CHAT_ID, original: true },
+    expect.any(AbortSignal),
+  )
+  await act(async () => downloads[0].finish(SUNSET))
+
+  expect(
+    await links.served(screen.getByRole('img', { name: 'blink.gif' })),
+  ).toEqual(SHOWN_SUNSET)
+  expect(screen.getByRole('img', { name: 'still.gif' })).toHaveAttribute(
+    'src',
+    'data:image/jpeg;base64,c3RpbGw=',
+  )
+  expect(client.download).toHaveBeenCalledOnce()
+})
+
 it('opens a stored image without a thumbnail in the gallery while it loads', async () => {
   const downloads = openChat([image('att_sunset', 'sunset.jpg')])
 
@@ -198,11 +232,13 @@ it('opens a stored image without a thumbnail in the gallery while it loads', asy
     await screen.findByRole('button', { name: 'View image sunset.jpg' }),
   )
   await screen.findByRole('region', { name: 'Photo gallery' })
-  expect(shownInGallery()).toEqual([])
+  expect(await shownInGallery()).toEqual([])
 
   await act(async () => downloads[0].finish(SUNSET))
 
-  expect(shownInGallery()).toEqual([{ alt: 'sunset.jpg', src: 'blob:sunset' }])
+  expect(await shownInGallery()).toEqual([
+    { alt: 'sunset.jpg', served: SHOWN_SUNSET },
+  ])
   expect(client.download).toHaveBeenCalledExactlyOnceWith(
     ...download('att_sunset'),
   )
@@ -236,7 +272,9 @@ it('shows a stored image that failed to load as failed, and tries it again in th
   expect(client.download).toHaveBeenLastCalledWith(...download('att_sunset'))
   await act(async () => downloads[1].finish(SUNSET))
 
-  expect(shownInGallery()).toEqual([{ alt: 'sunset.jpg', src: 'blob:sunset' }])
+  expect(await shownInGallery()).toEqual([
+    { alt: 'sunset.jpg', served: SHOWN_SUNSET },
+  ])
 })
 
 it('loads a few stored images at a time, the one the gallery opens first', async () => {

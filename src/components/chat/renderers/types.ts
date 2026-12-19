@@ -11,6 +11,7 @@ export type ProcessedDocument = {
   content?: string
   isUploading?: boolean
   isUnsupported?: boolean
+  pdf?: File
   attachment?: Attachment // The resolved attachment for this document
   // What the upload returned, which the message that uses it sends.
   descriptor?: AttachmentDescriptor
@@ -26,6 +27,12 @@ export interface MessageRenderProps {
   activeArtifactToolCallId?: string | null
   priorCitationEntries?: string
   hideActions?: boolean
+  /**
+   * Offer a report of this reply to Tinfoil once it has finished. Shared
+   * chats leave it off: the chat is someone else's, and the report speaks of
+   * the user's own question.
+   */
+  allowReport?: boolean
   onEditMessage?: (messageIndex: number, newContent: string) => void
   onRegenerateMessage?: (messageIndex: number) => void
   /** Remove this message from the conversation. */

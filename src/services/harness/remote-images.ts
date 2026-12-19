@@ -1,9 +1,10 @@
+import { GIF_IMAGE_TYPE } from '@/constants/chat'
 import { LRUCache } from 'lru-cache'
 import pLimit from 'p-limit'
 import { ROUTES, invalidResponse } from './protocol'
 import { harnessAPI, type HarnessAPI } from './runtime'
 import { HarnessError } from './sse'
-import type { RemoteImage } from './types'
+import type { RemoteImage, RemoteImageRequest } from './types'
 
 const MAX_IMAGE_BYTES = 8 << 20
 const MAX_ENCODED_IMAGE_LENGTH = Math.ceil(MAX_IMAGE_BYTES / 3) * 4
@@ -16,6 +17,7 @@ const MAX_IMAGE_URL_LENGTH = 8192
 const PNG_TYPE = 'image/png'
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
 const INLINE_IMAGE = /^data:image\/(?:png|jpeg|gif|webp);base64,/i
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
 interface ImageCache {
   ready: LRUCache<string, string>
@@ -32,6 +34,12 @@ export function localImageSource(src: string | undefined): string | undefined {
     ? src
     : undefined
 }
+
+// The user asks for less motion, so a GIF loads as its first frame.
+const prefersStill = () =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia(REDUCED_MOTION_QUERY).matches
 
 function cacheFor(api: HarnessAPI): ImageCache {
   let cache = caches.get(api)
@@ -75,34 +83,41 @@ export async function loadRemoteImage(
     throw new Error('The image URL is not allowed')
   url.hash = ''
   const key = url.href
+  const animated = !prefersStill()
+  // An image's still and its animation are cached apart.
+  const entry = JSON.stringify([key, animated])
   const api = harnessAPI()
   api.lifetime.signal.throwIfAborted()
   const cache = cacheFor(api)
-  const ready = cache.ready.get(key)
+  const ready = cache.ready.get(entry)
   if (ready) return ready
-  const pending = cache.pending[queue].get(key)
+  const pending = cache.pending[queue].get(entry)
   if (pending) return pending
   const request = cache.limit[queue](async () => {
     api.lifetime.signal.throwIfAborted()
-    const cached = cache.ready.get(key)
+    const cached = cache.ready.get(entry)
     if (cached) return cached
     const image = await api.post<RemoteImage>(
       ROUTES.remoteImage,
-      { url: key },
+      {
+        url: key,
+        ...(animated ? { animated } : {}),
+      } satisfies RemoteImageRequest,
       { keyless: true },
     )
     api.lifetime.signal.throwIfAborted()
     if (
-      image.image_content_type !== PNG_TYPE ||
+      (image.image_content_type !== PNG_TYPE &&
+        (!animated || image.image_content_type !== GIF_IMAGE_TYPE)) ||
       typeof image.image_bytes !== 'string' ||
       image.image_bytes.length > MAX_ENCODED_IMAGE_LENGTH ||
       !BASE64.test(image.image_bytes)
     )
       throw new HarnessError(invalidResponse())
-    const source = `data:${PNG_TYPE};base64,${image.image_bytes}`
-    cache.ready.set(key, source)
+    const source = `data:${image.image_content_type};base64,${image.image_bytes}`
+    cache.ready.set(entry, source)
     return source
-  }).finally(() => cache.pending[queue].delete(key))
-  cache.pending[queue].set(key, request)
+  }).finally(() => cache.pending[queue].delete(entry))
+  cache.pending[queue].set(entry, request)
   return request
 }

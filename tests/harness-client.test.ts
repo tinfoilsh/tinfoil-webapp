@@ -1,8 +1,10 @@
-import { API_BASE_URL } from '@/config'
+import { API_BASE_URL, APP_VERSION } from '@/config'
 import { HarnessClient, REQUEST_TIMEOUT_MS } from '@/services/harness/client'
 import {
+  APP_HEADER,
   CHAT_END,
   INFERENCE_KEY_HEADER,
+  ROUTES,
   WORKSPACE_HEADER,
   type HarnessRoute,
 } from '@/services/harness/protocol'
@@ -1267,6 +1269,32 @@ describe('attested harness transport', () => {
           call[1].body === JSON.stringify(body),
       ),
     ).toBe(true)
+  })
+  it('names the app and its version as it opens a session, and with no other request', async () => {
+    const secure = transport()
+    secure.fetch.mockImplementation(async () => new Response('{}'))
+    const client = new HarnessClient(
+      'https://harness.example',
+      async () => 'clerk',
+      async () => secure,
+    )
+    await client.post(ROUTES.session, {})
+    await client.post(ROUTES.changes, {})
+    // The client another workspace is reached with is the same app.
+    await client.forWorkspace(null).post(ROUTES.session, {})
+    client.app = null
+    await client.post(ROUTES.session, {})
+    expect(
+      secure.fetch.mock.calls.map((call) => [
+        new URL(call[0]).pathname,
+        new Headers(call[1].headers).get(APP_HEADER),
+      ]),
+    ).toEqual([
+      [ROUTES.session, `web/${APP_VERSION}`],
+      [ROUTES.changes, null],
+      [ROUTES.session, `web/${APP_VERSION}`],
+      [ROUTES.session, null],
+    ])
   })
   it('reads a token for each request', async () => {
     const secure = transport()

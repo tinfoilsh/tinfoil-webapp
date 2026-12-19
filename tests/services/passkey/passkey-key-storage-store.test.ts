@@ -9,6 +9,8 @@
 
 import { HarnessError } from '@/services/harness/sse'
 import type { ErrorAction, ErrorCode } from '@/services/harness/types'
+import { KeyOpensNoDataError } from '@/services/keys/key-opens-no-data'
+import { KeyChangedElsewhereError } from '@/services/keys/start-fresh'
 import { deriveTinfoilKeyIdHex } from '@/services/keys/tinfoil-key-id'
 import { TINFOIL_PASSKEY_PROFILE } from '@/services/passkey/kit'
 import {
@@ -53,6 +55,7 @@ function expectedBundle(wrappedKeys: TinfoilWrappedKeyBundle) {
     credentialId: wrappedKeys.primary.credentialId,
     kekIvHex: wrappedKeys.primary.kekIvHex,
     encryptedKeysHex: wrappedKeys.primary.wrappedKeyHex,
+    removalVerifierHex: wrappedKeys.removalVerifierHex,
   }
 }
 
@@ -66,6 +69,7 @@ describe('passkey-key-storage storeEncryptedKeys (enclave wire)', () => {
       wrappedKeyHex: '02'.repeat(48),
     },
     alternatives: [],
+    removalVerifierHex: '03'.repeat(32),
   })
 
   beforeEach(async () => {
@@ -89,15 +93,48 @@ describe('passkey-key-storage storeEncryptedKeys (enclave wire)', () => {
       })
     mockRegisterKey.mockResolvedValue({ ok: true, key_id: expectedKeyId })
     const bundle = wrappedKeys('AQID')
-    await storeEncryptedKeys(bundle, {
-      ...KEY_BUNDLE,
-      authorizationMode: 'explicit_start_fresh',
-    })
+    await storeEncryptedKeys(
+      bundle,
+      { ...KEY_BUNDLE, authorizationMode: 'explicit_start_fresh' },
+      { startFresh: { etag: '*' } },
+    )
     expect(mockRegisterKey.mock.calls[0][0].createdVia).toBe('start_fresh')
     expect(mockRegisterKey.mock.calls[0][0].initialBundle).toEqual(
       expectedBundle(bundle),
     )
   })
+
+  it.each([
+    ['no key', { key_id: null, bundles: {} }],
+    ['another key', { key_id: 'deadbeef'.repeat(4), etag: 'E2', bundles: {} }],
+  ])(
+    'starts fresh over %s only as the user confirmed the registry',
+    async (_, current) => {
+      mockKeyCurrent.mockResolvedValue(current)
+      mockRegisterKey.mockRejectedValue(
+        new HarnessError(
+          {
+            message: 'stale key',
+            code: 'KEY_MISMATCH',
+            action: 'unlock',
+            keyId: 'cafe'.repeat(8),
+          },
+          409,
+        ),
+      )
+
+      await expect(
+        storeEncryptedKeys(
+          wrappedKeys('AQID'),
+          { ...KEY_BUNDLE, authorizationMode: 'explicit_start_fresh' },
+          { startFresh: { etag: 'E1' } },
+        ),
+      ).rejects.toBeInstanceOf(KeyChangedElsewhereError)
+      expect(mockRegisterKey).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ ifMatch: 'E1', createdVia: 'start_fresh' }),
+      )
+    },
+  )
 
   it('adopts the existing CEK via created_via=recovery when legacy data exists', async () => {
     mockKeyCurrent
@@ -117,21 +154,34 @@ describe('passkey-key-storage storeEncryptedKeys (enclave wire)', () => {
     expect(arg.initialBundle.credentialId).toBe('AQID')
   })
 
-  it.each<{ code: ErrorCode; action: ErrorAction; conflict: boolean }>([
-    { code: 'KEY_MISMATCH', action: 'unlock', conflict: true },
-    { code: 'REVISION_CONFLICT', action: 'reload', conflict: false },
+  it.each<{
+    code: ErrorCode
+    action: ErrorAction
+    keyId?: string
+    refusal:
+      typeof PasskeyCredentialConflictError | typeof KeyOpensNoDataError | null
+  }>([
+    {
+      code: 'KEY_MISMATCH',
+      action: 'unlock',
+      keyId: 'cafe'.repeat(8),
+      refusal: PasskeyCredentialConflictError,
+    },
+    { code: 'KEY_MISMATCH', action: 'unlock', refusal: KeyOpensNoDataError },
+    { code: 'REVISION_CONFLICT', action: 'reload', refusal: null },
   ])(
-    'maps only the harness key-mismatch refusal to a credential conflict: $code',
-    async ({ code, action, conflict }) => {
-      mockKeyCurrent.mockResolvedValue({ key_id: null, bundles: {} })
+    'tells another registered key from a key that opens no stored data: $code $keyId',
+    async ({ code, action, keyId, refusal }) => {
+      mockKeyCurrent.mockResolvedValue({
+        key_id: null,
+        has_data: true,
+        bundles: {},
+      })
       mockRegisterKey.mockRejectedValue(
-        new HarnessError({ message: 'refused', code, action }, 409),
+        new HarnessError({ message: 'refused', code, action, keyId }, 409),
       )
       const stored = storeEncryptedKeys(wrappedKeys('AQID'), KEY_BUNDLE)
-      if (conflict)
-        await expect(stored).rejects.toBeInstanceOf(
-          PasskeyCredentialConflictError,
-        )
+      if (refusal) await expect(stored).rejects.toBeInstanceOf(refusal)
       else await expect(stored).resolves.toBeNull()
       expect(mockRegisterKey).toHaveBeenCalledOnce()
     },

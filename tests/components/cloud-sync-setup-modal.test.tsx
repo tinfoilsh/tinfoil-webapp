@@ -2,9 +2,23 @@ import { CloudSyncSetupModal } from '@/components/modals/cloud-sync-setup-modal'
 import * as setupMode from '@/components/modals/cloud-sync-setup-mode'
 import { SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL } from '@/constants/storage-keys'
 import { encryptionService } from '@/services/encryption/encryption-service'
+import {
+  KeyChangedElsewhereError,
+  type StartFreshConfirmation,
+} from '@/services/keys/start-fresh'
 import { PasskeyTimeoutError, PrfNotSupportedError } from '@/services/passkey'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MotionGlobalConfig } from 'framer-motion'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
@@ -29,13 +43,26 @@ const baseProps = {
         mode: setupMode.CloudKeySetupMode,
       ) => Promise<setupMode.CloudKeySetupResult>
     >(),
+  readStartFreshConfirmation: vi.fn<() => Promise<StartFreshConfirmation>>(),
   isDarkMode: false,
 }
+
+// The steps swap at once instead of animating, so a test sees each step as
+// soon as the modal moves to it.
+beforeAll(() => {
+  MotionGlobalConfig.skipAnimations = true
+})
+afterAll(() => {
+  MotionGlobalConfig.skipAnimations = false
+})
 
 beforeEach(() => {
   baseProps.onSetupComplete
     .mockReset()
     .mockRejectedValue(new Error('Unexpected key activation'))
+  baseProps.readStartFreshConfirmation
+    .mockReset()
+    .mockResolvedValue({ etag: 'E1' })
 })
 
 afterEach(() => {
@@ -48,7 +75,6 @@ describe('CloudSyncSetupModal onboarding', () => {
     render(
       <CloudSyncSetupModal
         {...baseProps}
-        prfSupported
         onSetupWithPasskey={onSetupWithPasskey}
       />,
     )
@@ -78,7 +104,6 @@ describe('CloudSyncSetupModal onboarding', () => {
     render(
       <CloudSyncSetupModal
         {...baseProps}
-        prfSupported
         onSetupWithPasskey={vi.fn().mockRejectedValue(error)}
       />,
     )
@@ -102,7 +127,6 @@ describe('CloudSyncSetupModal onboarding', () => {
     render(
       <CloudSyncSetupModal
         {...baseProps}
-        prfSupported
         onSetupWithPasskey={vi.fn().mockRejectedValue(error)}
       />,
     )
@@ -127,52 +151,9 @@ describe('CloudSyncSetupModal onboarding', () => {
     )
   })
 
-  it('shows a generated encryption key before activating it', async () => {
-    let finishGeneration!: (key: string) => void
-    const generateKey = vi
-      .spyOn(encryptionService, 'generateKey')
-      .mockReturnValue(
-        new Promise<string>((resolve) => {
-          finishGeneration = resolve
-        }),
-      )
-    vi.spyOn(setupMode, 'determineGeneratedKeySetupMode').mockResolvedValue(
-      'recoverExisting',
-    )
-    baseProps.onSetupComplete.mockResolvedValue({ ok: true })
-    render(<CloudSyncSetupModal {...baseProps} />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    await screen.findByRole('heading', { name: 'Encryption Key' })
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Generate Encryption Key' }),
-    )
-
-    expect(screen.getByRole('button', { name: 'Generating...' })).toBeDisabled()
-    expect(generateKey).toHaveBeenCalledTimes(1)
+  it('activates a generated encryption key before showing it', async () => {
     const generatedKey = 'key_generated-for-setup'
-    await act(async () => {
-      finishGeneration(generatedKey)
-    })
-    expect(await screen.findByText(generatedKey)).toBeInTheDocument()
-    const complete = screen.getByRole('button', { name: "Let's go!" })
-    expect(complete).toBeEnabled()
-    expect(baseProps.onSetupComplete).not.toHaveBeenCalled()
-    fireEvent.click(complete)
-    await waitFor(() =>
-      expect(baseProps.onSetupComplete).toHaveBeenCalledExactlyOnceWith(
-        generatedKey,
-        'recoverExisting',
-      ),
-    )
-    await waitFor(() => expect(baseProps.onClose).toHaveBeenCalledTimes(1))
-  })
-
-  it('keeps the key it showed when its setup fails and is tried again', async () => {
-    const generateKey = vi
-      .spyOn(encryptionService, 'generateKey')
-      .mockResolvedValueOnce('key_shown-first')
-      .mockResolvedValueOnce('key_generated-again')
+    vi.spyOn(encryptionService, 'generateKey').mockResolvedValue(generatedKey)
     vi.spyOn(setupMode, 'determineGeneratedKeySetupMode').mockResolvedValue(
       'recoverExisting',
     )
@@ -188,35 +169,59 @@ describe('CloudSyncSetupModal onboarding', () => {
     fireEvent.click(
       await screen.findByRole('button', { name: 'Generate Encryption Key' }),
     )
-    await screen.findByText('key_shown-first')
-    fireEvent.click(screen.getByRole('button', { name: "Let's go!" }))
 
-    // The button says the key is being set up, and takes no second click.
-    const settingUp = await screen.findByRole('button', {
-      name: 'Setting up...',
-    })
-    expect(settingUp).toBeDisabled()
-    fireEvent.click(settingUp)
+    await waitFor(() =>
+      expect(baseProps.onSetupComplete).toHaveBeenCalledExactlyOnceWith(
+        generatedKey,
+        'recoverExisting',
+        undefined,
+      ),
+    )
+    // Renders what the modal moved to as the key started registering.
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: 'Generating...' })).toBeDisabled()
+    expect(screen.queryByText(generatedKey)).not.toBeInTheDocument()
     await act(async () => {
-      finishSetup({ ok: false, reason: 'setup_failed' })
+      finishSetup({ ok: true })
     })
+    expect(await screen.findByText(generatedKey)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: "Let's go!" }))
+    expect(baseProps.onClose).toHaveBeenCalledTimes(1)
+    expect(baseProps.onSetupComplete).toHaveBeenCalledTimes(1)
+  })
+
+  it('never shows a key whose setup failed, and tries that key again', async () => {
+    const generateKey = vi
+      .spyOn(encryptionService, 'generateKey')
+      .mockResolvedValueOnce('key_refused-first')
+      .mockResolvedValueOnce('key_generated-again')
+    vi.spyOn(setupMode, 'determineGeneratedKeySetupMode').mockResolvedValue(
+      'recoverExisting',
+    )
+    baseProps.onSetupComplete.mockResolvedValueOnce({
+      ok: false,
+      reason: 'setup_failed',
+    })
+    render(<CloudSyncSetupModal {...baseProps} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Generate Encryption Key' }),
+    )
     expect(
       await screen.findByRole('heading', { name: 'Setup Failed' }),
     ).toBeInTheDocument()
-    expect(baseProps.onSetupComplete).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('key_refused-first')).not.toBeInTheDocument()
 
     baseProps.onSetupComplete.mockResolvedValue({ ok: true })
     fireEvent.click(screen.getByRole('button', { name: 'Go Back' }))
     fireEvent.click(
       await screen.findByRole('button', { name: 'Generate Encryption Key' }),
     )
-    expect(await screen.findByText('key_shown-first')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: "Let's go!" }))
-
-    await waitFor(() => expect(baseProps.onClose).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('key_refused-first')).toBeInTheDocument()
     expect(baseProps.onSetupComplete.mock.calls).toEqual([
-      ['key_shown-first', 'recoverExisting'],
-      ['key_shown-first', 'recoverExisting'],
+      ['key_refused-first', 'recoverExisting', undefined],
+      ['key_refused-first', 'recoverExisting', undefined],
     ])
     expect(generateKey).toHaveBeenCalledTimes(1)
   })
@@ -283,6 +288,80 @@ describe('CloudSyncSetupModal onboarding', () => {
       await screen.findByRole('heading', { name: 'Passkey Setup Timed Out' }),
     ).toBeInTheDocument()
     expect(screen.getByText(error.message)).toBeInTheDocument()
+  })
+
+  it('asks again over the registry as it is now when the key changed on another device', async () => {
+    baseProps.readStartFreshConfirmation
+      .mockResolvedValueOnce({ etag: 'E1' })
+      .mockResolvedValueOnce({ etag: 'E2' })
+    const onSetupNewKey = vi
+      .fn<(startFresh: StartFreshConfirmation) => Promise<string | null>>()
+      .mockRejectedValueOnce(new KeyChangedElsewhereError())
+      .mockResolvedValueOnce('key_started-fresh')
+    render(
+      <CloudSyncSetupModal
+        {...baseProps}
+        passkeyRecoveryNeeded
+        onRecoverWithPasskey={vi.fn()}
+        onSetupNewKey={onSetupNewKey}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start Fresh' }))
+    const confirm = await screen.findByRole('button', {
+      name: 'Yes, start fresh',
+    })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    fireEvent.click(confirm)
+
+    expect(
+      await screen.findByText(
+        setupMode.describeCloudKeySetupFailure('key_changed').description,
+      ),
+    ).toBeInTheDocument()
+    const again = screen.getByRole('button', { name: 'Yes, start fresh' })
+    await waitFor(() => expect(again).toBeEnabled())
+    fireEvent.click(again)
+
+    expect(await screen.findByText('key_started-fresh')).toBeInTheDocument()
+    expect(onSetupNewKey.mock.calls).toEqual([
+      [{ etag: 'E1' }],
+      [{ etag: 'E2' }],
+    ])
+  })
+
+  it('stays where the user went back to when the registry read fails after', async () => {
+    let failRead!: (error: Error) => void
+    baseProps.readStartFreshConfirmation.mockReturnValue(
+      new Promise((_, reject) => {
+        failRead = reject
+      }),
+    )
+    render(
+      <CloudSyncSetupModal
+        {...baseProps}
+        passkeyRecoveryNeeded
+        onRecoverWithPasskey={vi.fn()}
+        onSetupNewKey={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start Fresh' }))
+    expect(
+      await screen.findByRole('button', { name: 'Yes, start fresh' }),
+    ).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Go Back' }))
+    await screen.findByRole('heading', { name: 'Unlock Your Chats' })
+    await act(async () => {
+      failRead(new Error('registry unreachable'))
+    })
+
+    expect(
+      screen.getByRole('heading', { name: 'Unlock Your Chats' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: 'Setup Failed' }),
+    ).not.toBeInTheDocument()
   })
 
   it('does not restrict the native recovery-key file picker', async () => {

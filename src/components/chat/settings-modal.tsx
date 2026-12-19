@@ -60,10 +60,10 @@ import {
 } from '@/services/notifications/push-notifications'
 import {
   deletePasskeyCredential,
+  describePasskeySetupFailure,
   getLocalPasskeyCredentialId,
   getRoamingPasskeyCredentialIds,
   loadPasskeyCredentials,
-  PrfNotSupportedError,
   type PasskeyCredentialEntry,
 } from '@/services/passkey'
 import { useReloadHold } from '@/services/reload-when-updated'
@@ -838,17 +838,14 @@ type SettingsModalProps = {
 }
 
 function getAddPasskeyErrorTitle(error: unknown): string {
-  if (error instanceof PrfNotSupportedError) {
-    return 'Passkey provider not supported'
-  }
-  return 'Passkey setup failed'
+  return describePasskeySetupFailure(error)?.title ?? 'Passkey setup failed'
 }
 
 function getAddPasskeyErrorDescription(error: unknown): string {
-  if (error instanceof PrfNotSupportedError) {
-    return error.message
-  }
-  return 'Could not add passkey for this device. You can try again later.'
+  return (
+    describePasskeySetupFailure(error)?.description ??
+    'Could not add passkey for this device. You can try again later.'
+  )
 }
 
 export function SettingsModal({
@@ -1351,15 +1348,12 @@ export function SettingsModal({
       try {
         if (await onSetupPasskey()) return
       } catch (error) {
+        const described = describePasskeySetupFailure(error)
         toast({
-          title:
-            error instanceof PrfNotSupportedError
-              ? 'Passkey provider not supported'
-              : 'Passkey setup failed',
+          title: described?.title ?? 'Passkey setup failed',
           description:
-            error instanceof PrfNotSupportedError
-              ? error.message
-              : 'Could not create passkey backup. You can try again later.',
+            described?.description ??
+            'Could not create passkey backup. You can try again later.',
           variant: 'destructive',
         })
       }
@@ -3617,9 +3611,9 @@ ${encryptionKey.replace('key_', '')}
                               if (removingPasskeyId !== null) return
                               setRemovingPasskeyId(credentialId)
                               try {
-                                const ok =
+                                const removal =
                                   await deletePasskeyCredential(credentialId)
-                                if (ok) {
+                                if (removal === 'removed') {
                                   toast({
                                     title: 'Passkey recovery removed',
                                     description:
@@ -3629,7 +3623,14 @@ ${encryptionKey.replace('key_', '')}
                                   if (onRefreshBundleState) {
                                     await onRefreshBundleState()
                                   }
-                                } else {
+                                } else if (removal === 'unproven') {
+                                  toast({
+                                    title: 'Use That Passkey to Remove It',
+                                    description:
+                                      "Removing a passkey takes the passkey itself. Use it on the device or security key it's saved on.",
+                                    variant: 'destructive',
+                                  })
+                                } else if (removal === 'failed') {
                                   toast({
                                     title: 'Could not remove passkey',
                                     description:
@@ -3675,15 +3676,15 @@ ${encryptionKey.replace('key_', '')}
                                     })
                                   }
                                 } catch (error) {
+                                  const described =
+                                    describePasskeySetupFailure(error)
                                   toast({
                                     title:
-                                      error instanceof PrfNotSupportedError
-                                        ? 'Passkey provider not supported'
-                                        : 'Passkey setup failed',
+                                      described?.title ??
+                                      'Passkey setup failed',
                                     description:
-                                      error instanceof PrfNotSupportedError
-                                        ? error.message
-                                        : 'Could not create passkey backup. You can try again later.',
+                                      described?.description ??
+                                      'Could not create passkey backup. You can try again later.',
                                     variant: 'destructive',
                                   })
                                 } finally {

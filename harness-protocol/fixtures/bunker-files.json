@@ -143,6 +143,7 @@
         "metadata": {
           "bunker": {
             "configDigest": "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d",
+            "release": "v0.1.61",
             "verifiedAt": "2026-01-01T00:00:00Z"
           }
         }
@@ -201,6 +202,7 @@
           },
           "bunker": {
             "configDigest": "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d",
+            "release": "v0.1.61",
             "verifiedAt": "2026-01-01T00:00:00Z"
           }
         }

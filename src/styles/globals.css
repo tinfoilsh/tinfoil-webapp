@@ -26,6 +26,21 @@ html[data-chat-font='dyslexic'] {
   --font-chat: var(--font-opendyslexic), sans-serif;
 }
 
+/* A textarea has no ::marker. Scale just the bullet, keeping the selected
+   font for the rest of the draft and the standard bullet in copied text. */
+@font-face {
+  font-family: 'Chat Bullet';
+  src: url('../fonts/atkinson-hyperlegible-next-variable.woff2') format('woff2');
+  unicode-range: U+2022;
+  size-adjust: 118%;
+  ascent-override: 76%;
+  descent-override: 20%;
+}
+
+textarea.font-chat {
+  font-family: 'Chat Bullet', var(--font-chat);
+}
+
 /* Conversation text size. The data-chat-text-size attribute is set on <html>
    before first paint (see public/js/boot.js) and kept in sync by
    useChatTextSizeSync; the default size has no attribute. */
@@ -142,13 +157,6 @@ html[data-chat-text-size='xx-large'] {
   overflow-x: auto !important;
   overflow-y: hidden !important;
   max-width: 100%;
-}
-
-.katex-display > .katex {
-  max-width: 100%;
-  overflow-x: auto !important;
-  overflow-y: visible !important;
-  padding: 0.5rem 0;
 }
 
 /* Ensure code blocks don't create vertical scrollbars */
@@ -467,13 +475,10 @@ html[data-chat-text-size='xx-large'] {
 }
 
 /* KaTeX specific overflow fixes */
-.katex-html {
-  overflow-x: auto !important;
-  overflow-y: visible !important;
-}
-
-.katex .katex-base {
-  overflow-y: visible !important;
+.katex-display > .katex {
+  width: max-content;
+  min-width: 100%;
+  padding: 0.5em 0;
 }
 
 /* Subtle one-shot sheen for text clipped backgrounds */

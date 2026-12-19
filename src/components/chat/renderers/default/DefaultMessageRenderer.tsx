@@ -10,13 +10,19 @@ import {
   MessageMetadata,
   USER_MESSAGE_BUBBLE_CLASS_NAME,
 } from '@tinfoil/chat-ui/message'
-import { TfBoxCheckmark, TfFork, TfTrash } from '@tinfoilsh/tinfoil-icons'
+import {
+  TfBoxCheckmark,
+  TfFlag,
+  TfFork,
+  TfTrash,
+} from '@tinfoilsh/tinfoil-icons'
 import {
   TfChevronDownAnimated,
   TfCopyAnimated,
   TfRefreshTwoArrowsAnimated,
   TfWritingAnimated,
 } from '@tinfoilsh/tinfoil-icons/animated'
+import dynamic from 'next/dynamic'
 import React, { memo, useState, type JSX } from 'react'
 import { ConfirmDialog } from '../../components/confirm-dialog'
 import { CONSTANTS } from '../../constants'
@@ -50,6 +56,14 @@ import {
   withoutRetriedWidgetCalls,
 } from './timeline-segments'
 
+const ReportReplyModalLazy = dynamic(
+  () =>
+    import('@/components/modals/report-reply-modal').then(
+      (m) => m.ReportReplyModal,
+    ),
+  { ssr: false },
+)
+
 const hasVisibleAssistantMessage = (message: MessageRenderProps['message']) =>
   !!message.content || !!message.timeline?.length
 
@@ -62,6 +76,7 @@ const DefaultMessageComponent = ({
   activeArtifactToolCallId,
   priorCitationEntries,
   hideActions,
+  allowReport,
   onEditMessage,
   onRegenerateMessage,
   onDeleteMessage,
@@ -81,6 +96,7 @@ const DefaultMessageComponent = ({
   const handleListKeyDown = useListEditing(editContent, setEditContent)
   const [copiedUser, setCopiedUser] = React.useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = React.useState(false)
+  const [isReporting, setIsReporting] = React.useState(false)
   const [isUserMessageExpanded, setIsUserMessageExpanded] =
     React.useState(false)
   const [isUserMessageOverflowing, setIsUserMessageOverflowing] =
@@ -301,6 +317,10 @@ const DefaultMessageComponent = ({
     setShowDeleteConfirm(false)
   }, [])
 
+  const handleReport = React.useCallback(() => setIsReporting(true), [])
+
+  const handleCloseReport = React.useCallback(() => setIsReporting(false), [])
+
   const handleFork = React.useCallback(() => {
     onForkMessage?.(messageIndex)
   }, [messageIndex, onForkMessage])
@@ -343,6 +363,20 @@ const DefaultMessageComponent = ({
   }, [message.timestamp])
   const showAssistantFooter =
     !isUser && showMetadata && !(isStreaming && isLastMessage)
+  // A reply without text, as one holding only a widget, can be reported too.
+  const canReport =
+    !!allowReport && !isUser && showMetadata && !isStreaming && !message.isError
+  const reportItem = React.useMemo<MessageOverflowMenuItem | null>(
+    () =>
+      canReport
+        ? {
+            label: 'Report this reply',
+            icon: <TfFlag className="h-4 w-4" aria-hidden="true" />,
+            onSelect: handleReport,
+          }
+        : null,
+    [canReport, handleReport],
+  )
 
   const assistantOverflowItems = React.useMemo<
     MessageOverflowMenuItem[]
@@ -372,6 +406,7 @@ const DefaultMessageComponent = ({
         onSelect: handleFork,
       })
     }
+    if (reportItem) items.push(reportItem)
     if (onDeleteMessage) {
       items.push({
         label: 'Delete',
@@ -387,6 +422,7 @@ const DefaultMessageComponent = ({
     onEditAssistantMessage,
     onForkMessage,
     onDeleteMessage,
+    reportItem,
     handleContinue,
     handleStartEdit,
     handleFork,
@@ -990,9 +1026,13 @@ const DefaultMessageComponent = ({
       {showAssistantFooter && (
         <div className="mt-4 flex w-full flex-col items-start gap-2 px-4 md:flex-row-reverse md:items-center md:justify-between md:gap-3">
           <MessageMetadata modelDisplayName={modelDisplayName} />
+          {/* A reply without text has only its report, which shows once the
+              reply has finished. */}
           <div
             className={`flex items-center gap-1 transition-opacity duration-500 ease-in-out ${
-              showActions ? 'opacity-100' : 'pointer-events-none opacity-0'
+              showActions || !message.content
+                ? 'opacity-100'
+                : 'pointer-events-none opacity-0'
             }`}
           >
             {!hideActions && !isEditing && message.content && (
@@ -1046,8 +1086,22 @@ const DefaultMessageComponent = ({
                 />
               </>
             )}
+            {(hideActions || !message.content) && !isEditing && reportItem && (
+              <MessageOverflowMenu
+                isDarkMode={isDarkMode}
+                items={[reportItem]}
+                triggerRef={editButtonRef}
+              />
+            )}
           </div>
         </div>
+      )}
+      {isReporting && (
+        <ReportReplyModalLazy
+          reply={message}
+          isDarkMode={isDarkMode}
+          onClose={handleCloseReport}
+        />
       )}
       <ConfirmDialog
         isOpen={showDeleteConfirm}

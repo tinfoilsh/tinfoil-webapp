@@ -272,11 +272,12 @@ describe('message actions on the chat page', () => {
     expect(
       within(menu)
         .getAllByRole('menuitem')
-        .map((item) => item.getAttribute('aria-label')),
+        .map((item) => item.getAttribute('aria-label') ?? item.textContent),
     ).toEqual([
       'Continue response',
       'Edit response',
       'Fork conversation from here',
+      'Report this reply',
       'Delete message',
     ])
   })

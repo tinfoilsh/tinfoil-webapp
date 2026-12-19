@@ -48,6 +48,9 @@ const SidebarMessage = memo(function SidebarMessage({
       isDarkMode={isDarkMode}
       isLastMessage={isLastMessage}
       isStreaming={isStreaming}
+      // An ask is not kept, so its reply can be reported once it has
+      // finished, with or without an id: a report never carries it.
+      allowReport
     />
   )
 })

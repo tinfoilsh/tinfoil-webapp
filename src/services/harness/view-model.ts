@@ -11,7 +11,11 @@ import type {
   Annotation as UIAnnotation,
   WebSearchSource,
 } from '@/components/chat/types'
-import { DEFAULT_CHAT_TITLE, PLACEHOLDER_CHAT_TITLE } from '@/constants/chat'
+import {
+  DEFAULT_CHAT_TITLE,
+  GIF_IMAGE_TYPE,
+  PLACEHOLDER_CHAT_TITLE,
+} from '@/constants/chat'
 import {
   BUNKER_FAILURE_CODES,
   BUNKER_TOOLS,
@@ -428,6 +432,11 @@ type ViewedAttachment = Pick<
 >
 
 export function attachmentView(a: ViewedAttachment): Attachment {
+  // A type the original names counts only when the chat keeps that file.
+  const animated =
+    a.kind === 'image' &&
+    (a.mimeType === GIF_IMAGE_TYPE ||
+      (!!a.hasOriginal && a.originalMimeType === GIF_IMAGE_TYPE))
   return {
     id: a.id,
     type: a.kind === 'image' ? 'image' : 'document',
@@ -439,6 +448,7 @@ export function attachmentView(a: ViewedAttachment): Attachment {
     ...(a.hasOriginal ? { hasOriginal: true } : {}),
     ...(a.originalFileName ? { originalFileName: a.originalFileName } : {}),
     ...(a.originalMimeType ? { originalMimeType: a.originalMimeType } : {}),
+    ...(animated ? { animated: true } : {}),
   }
 }
 // The files a reply's Bunker exports saved, as each call's result names
@@ -629,6 +639,7 @@ export function messageView(
     timeline,
     quote: message.quote,
     ...(message.answers?.length ? { answers: message.answers } : {}),
+    ...(message.model ? { model: message.model } : {}),
     modelDisplayName: message.modelDisplayName,
     attachments: (message.role === 'assistant'
       ? (replyAttachments(message.attachments, blocks) ?? message.attachments)

@@ -15,6 +15,7 @@ import { useSubscriptionStatus } from '@/hooks/use-subscription-status'
 import { toast } from '@/hooks/use-toast'
 import { useWorkspaceChoice } from '@/hooks/use-workspace-choice'
 import { logError } from '@/utils/error-handling'
+import { isPdfFile } from '@/utils/file-types'
 import { useAuth, useUser } from '@clerk/react'
 import { withCreditsAllowed } from '@tinfoil/chat-client/api-credits-consent'
 import {
@@ -201,12 +202,23 @@ import { createStore, useStore } from '@/services/harness/store'
 import { isAttachmentsUnavailable } from '@/services/harness/transfer'
 import type { Turn } from '@/services/harness/types'
 import { useThread } from '@/services/harness/use-thread'
-import { attachmentView } from '@/services/harness/view-model'
 import {
   authorizeCurrentPrimaryKeyOrThrow,
   registerStartFreshKeyIfNeeded,
 } from '@/services/keys/cloud-key-authorization'
-import { isPrfSupported, PrfNotSupportedError } from '@/services/passkey'
+import { KeyOpensNoDataError } from '@/services/keys/key-opens-no-data'
+import {
+  KeyChangedElsewhereError,
+  readStartFreshConfirmation,
+  requireStartFreshConfirmation,
+  type StartFreshConfirmation,
+} from '@/services/keys/start-fresh'
+import {
+  describePasskeySetupFailure,
+  isPrfSupported,
+  PasskeyNotOnThisDeviceError,
+  PrfNotSupportedError,
+} from '@/services/passkey'
 import { useReloadHold } from '@/services/reload-when-updated'
 import {
   chatStorageScope,
@@ -1433,12 +1445,17 @@ export function ChatInterface({
     setIsSubscribePromptOpen(false)
     if (dailyQuotaExhausted) quotaPromptDismissed.current = true
   }
-  const handleKeyChanged = async (key: string, options?: { mode?: string }) => {
+  const handleKeyChanged = async (
+    key: string,
+    options?: { mode?: string; startFresh?: StartFreshConfirmation },
+  ) => {
     const previous = encryptionService.getKey()
     await encryptionService.setKey(key, { persist: false })
     try {
       if (options?.mode === 'explicitStartFresh')
-        await registerStartFreshKeyIfNeeded()
+        await registerStartFreshKeyIfNeeded(
+          requireStartFreshConfirmation(options.startFresh),
+        )
       else await authorizeCurrentPrimaryKeyOrThrow()
       api.lifetime.signal.throwIfAborted()
       encryptionService.persistCurrentKeyState()
@@ -1467,6 +1484,11 @@ export function ChatInterface({
       await setupPasskey()
     } catch (error) {
       if (error instanceof PrfNotSupportedError) return
+      if (error instanceof PasskeyNotOnThisDeviceError) {
+        const described = describePasskeySetupFailure(error)
+        if (described) toast({ ...described, variant: 'destructive' })
+        return
+      }
       logError(
         'Failed to back up new key with passkey after start fresh',
         error,
@@ -1475,6 +1497,21 @@ export function ChatInterface({
           action: 'backupStartFreshKeyWithPasskey',
         },
       )
+    }
+  }
+  // A key that opens none of the account's chats cannot be backed up; the
+  // user is told so, and the backup warning then asks for the right key.
+  const setupPasskeyOrAskForKey = async () => {
+    try {
+      return await setupPasskey()
+    } catch (error) {
+      if (!(error instanceof KeyOpensNoDataError)) throw error
+      toast({
+        title: "This key doesn't open your chats",
+        description: error.message,
+        variant: 'destructive',
+      })
+      return false
     }
   }
   const sidebarChat = useSidebarChat({ context: thread.askContext, options })
@@ -1590,15 +1627,22 @@ export function ChatInterface({
     uploadsRef.current.set(localId, upload)
     composerDocuments.update((previous) => [
       ...previous,
-      { id: localId, name: file.name, time: new Date(), isUploading: true },
+      {
+        id: localId,
+        name: file.name,
+        time: new Date(),
+        isUploading: true,
+        pdf: isPdfFile(file) ? file : undefined,
+      },
     ])
     try {
       const descriptor = await thread.upload(file, upload.signal)
       changeDocument(localId, (d) => ({
-        id: descriptor.id,
+        id: localId,
         name: descriptor.fileName,
         time: d.time,
-        attachment: attachmentView(descriptor),
+        pdf: d.pdf,
+        attachment: thread.previewUpload(descriptor),
         descriptor,
       }))
     } catch (cause) {
@@ -1785,7 +1829,7 @@ export function ChatInterface({
     updateChatTitle,
     deleteChat,
     openCloudSyncSetup: handleOpenCloudSyncSetup,
-    setupPasskey,
+    setupPasskey: setupPasskeyOrAskForKey,
     dismissBackupWarning,
     enterProject: async (projectId: string, projectName?: string) => {
       // Create a new blank chat before entering project mode
@@ -3078,7 +3122,7 @@ export function ChatInterface({
           passkeyActive={passkeyActive}
           passkeySetupAvailable={passkeySetupAvailable}
           passkeyAddDeviceAvailable={passkeyAddDeviceAvailable}
-          onSetupPasskey={setupPasskey}
+          onSetupPasskey={setupPasskeyOrAskForKey}
           onAddPasskeyToThisDevice={addPasskeyToThisDevice}
           onRefreshBundleState={refreshBundleState}
           initialTab={settingsInitialTab}
@@ -3489,9 +3533,9 @@ export function ChatInterface({
               setCloudSyncEnabled(false)
             }
           }}
-          onSetupComplete={async (key: string, mode) => {
+          onSetupComplete={async (key: string, mode, startFresh) => {
             try {
-              await handleKeyChanged(key, { mode })
+              await handleKeyChanged(key, { mode, startFresh })
               if (mode === 'explicitStartFresh') {
                 void backupStartFreshKeyWithPasskey()
               }
@@ -3500,14 +3544,8 @@ export function ChatInterface({
               return { ok: false, reason: classifyCloudKeySetupError(error) }
             }
           }}
+          readStartFreshConfirmation={readStartFreshConfirmation}
           isDarkMode={isDarkMode}
-          prfSupported={
-            passkeyActive ||
-            passkeyRecoveryNeeded ||
-            passkeySetupAvailable ||
-            passkeyAddDeviceAvailable ||
-            passkeyFirstTimePromptAvailable
-          }
           passkeyRecoveryNeeded={passkeyRecoveryNeeded}
           manualRecoveryNeeded={manualRecoveryNeeded}
           passkeyRecoveryFailure={passkeyRecoveryFailure}
@@ -3539,12 +3577,17 @@ export function ChatInterface({
             }
             return true
           }}
-          onSetupNewKey={async () => {
-            const key = await setupNewKeySplit()
+          onSetupNewKey={async (startFresh) => {
+            const key = await setupNewKeySplit(startFresh)
             if (!key) return null
             try {
-              await handleKeyChanged(key, { mode: 'explicitStartFresh' })
-            } catch {
+              await handleKeyChanged(key, {
+                mode: 'explicitStartFresh',
+                startFresh,
+              })
+            } catch (error) {
+              // The setup asks again over the key another device set.
+              if (error instanceof KeyChangedElsewhereError) throw error
               return null
             }
             return key

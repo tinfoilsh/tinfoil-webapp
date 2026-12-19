@@ -170,6 +170,9 @@ export type Attachment = {
   mimeType?: string
   base64?: string
   thumbnailBase64?: string
+  // The GIF the user picked, while this page holds it, which plays in place
+  // of the still thumbnail before the chat shows the image.
+  pickedGif?: Blob
   textContent?: string
   description?: string
   fileSize?: number
@@ -180,6 +183,9 @@ export type Attachment = {
   hasOriginal?: boolean
   originalFileName?: string
   originalMimeType?: string
+  // A GIF the chat can load plays in place of the image's still thumbnail:
+  // the image itself, or the file it was uploaded as.
+  animated?: boolean
 }
 
 export type Message = {
@@ -194,6 +200,8 @@ export type Message = {
   role: 'user' | 'assistant'
   content: string
   turnId?: string
+  // The id of the model that wrote this reply: for Auto, the model it chose.
+  model?: string
   modelDisplayName?: string
   attachments?: Attachment[]
   // Legacy fields — kept for reading old messages, not written for new ones

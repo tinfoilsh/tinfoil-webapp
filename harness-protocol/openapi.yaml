@@ -14,8 +14,9 @@ info:
     served as a signed-out caller is and pays for the chat's web search as an
     API request's caller does), `X-Tinfoil-Inference-Key` the
     chat access the client minted, `X-Tinfoil-Workspace` the organization
-    workspace a signed-in caller acts in, and `Accept-Language` the caller's
-    languages. A request about a run names the instance holding it and, when
+    workspace a signed-in caller acts in, `Accept-Language` the caller's
+    languages, and `X-Tinfoil-App` the app that sends the request and its
+    version. A request about a run names the instance holding it and, when
     following it, the last event the client applied. Everything else,
     including the account's content key when a route needs it, is in the
     body.
@@ -208,6 +209,7 @@ paths:
       summary: Open the app
       tags: [session]
       description: What a client opens the app with. A signed-out caller is answered too.
+      parameters: [{$ref: "#/components/parameters/App"}]
       requestBody:
         content:
           application/json:
@@ -1483,6 +1485,13 @@ paths:
       operationId: keysRegister
       summary: Register a content key
       tags: [keys]
+      description: |
+        Registers the account's content key. On an account with no key and
+        data stored before the key registry, a key that does not start fresh
+        must open some of that data: the harness tries it on the stored rows
+        and refuses it with KEY_MISMATCH, naming no key, once it has tried
+        them all and none opened. A check that cannot try every row lets the
+        key through.
       requestBody:
         required: true
         content:
@@ -1514,6 +1523,24 @@ paths:
       operationId: keysAddBundle
       summary: Add a passkey bundle to the content key
       tags: [keys]
+      description: |
+        Stores a bundle for a credential that has none under the key. A
+        credential's bundle is never replaced, since it may be the only one
+        another device opens: a different bundle for it is refused with
+        BUNDLE_EXISTS. The stored bundle sent again, without a
+        removal_verifier or with the one it has, is not a conflict.
+
+        With attach_verifier_only, the stored bundle's credential_id, kek_iv
+        and encrypted_keys sent again byte for byte with a removal_verifier
+        give a bundle without one its verifier, as a client does once it has
+        opened the bundle with the passkey, and nothing is ever stored. The
+        display-only aaguid, authenticator_attachment and transports are
+        neither compared nor changed. A bundle the key no longer has, as when
+        another device removed it after the client read it, is refused with
+        BUNDLE_NOT_FOUND; one that differs, or keeps another verifier, with
+        BUNDLE_EXISTS. A client drops the backfill on either. A bundle keeps
+        the first verifier it gets, and only attach_verifier_only attaches
+        one to a stored bundle.
       requestBody:
         required: true
         content:
@@ -1522,9 +1549,14 @@ paths:
               type: object
               required: [credential_id, kek_iv, encrypted_keys, key_id, key, idempotency_key]
               properties:
-                credential_id: {type: string}
+                credential_id: {type: string, description: "The passkey's credential id, canonical unpadded base64url of at most 1023 bytes."}
                 kek_iv: {type: string, description: "The AES-GCM IV, hex."}
                 encrypted_keys: {type: string, description: "The wrapped content key, hex."}
+                removal_verifier: {$ref: "#/components/schemas/RemovalVerifier"}
+                aaguid: {$ref: "#/components/schemas/Aaguid"}
+                authenticator_attachment: {$ref: "#/components/schemas/AuthenticatorAttachment"}
+                transports: {$ref: "#/components/schemas/PasskeyTransports"}
+                attach_verifier_only: {type: boolean, description: "Only attach removal_verifier to the stored bundle, whose credential_id, kek_iv and encrypted_keys are sent again byte for byte; never store a bundle."}
                 key_id: {type: string}
                 key: {type: string, description: "The content key, base64."}
                 idempotency_key: {type: string}
@@ -1537,6 +1569,14 @@ paths:
       operationId: keysRemoveBundle
       summary: Remove a passkey bundle from the content key
       tags: [keys]
+      description: |
+        Removes a bundle only for the caller that proves it has the bundle's
+        passkey, with the removal secret whose SHA-256 is the bundle's
+        removal verifier, so no device removes a bundle another device
+        relies on. Without the secret, with another, or for a bundle that has
+        no verifier yet, the bundle stays and the request is refused with
+        BUNDLE_PROOF_FAILED. A bundle already gone is removed again without
+        proof.
       requestBody:
         required: true
         content:
@@ -1548,6 +1588,7 @@ paths:
                 key_id: {type: string}
                 key: {type: string, description: "The content key, base64."}
                 credential_id: {type: string}
+                removal_secret: {type: string, description: "The bundle's removal secret, 64 lowercase hex: HKDF-SHA-256 of the passkey's PRF output, salted with the bundle's kek_iv, with info tinfoil-passkey-kit-removal-v1. Secret: sent only to remove this bundle."}
                 idempotency_key: {type: string}
       responses:
         "200": {$ref: "#/components/responses/Ok"}
@@ -1894,12 +1935,12 @@ paths:
       operationId: remoteImage
       summary: Load a public image inside the enclave
       tags: [metadata]
-      description: Fetches an HTTPS image without caller headers or cookies and returns a PNG copy. Private destinations, nonstandard ports, excessive redirects, oversized downloads and images over the pixel limit are refused. Animation is reduced to its first frame. Clients never fall back to downloading the URL directly. A caller loads a bounded number of images at once. An image past them, or one that finds every converter for fetched images busy, waits briefly, then is told to retry with UPSTREAM_REFUSED and Retry-After. A request whose body does not arrive within seconds ends with REQUEST_TIMEOUT.
+      description: Fetches an HTTPS image without caller headers or cookies and returns a PNG copy by default. With animated set, GIF sources return a re-encoded GIF preserving animation, and an animation over the frame limits returns a PNG of its first frame. Private destinations, nonstandard ports, excessive redirects, oversized downloads and images over the pixel limit are refused. Clients never fall back to downloading the URL directly. A caller loads a bounded number of images at once. An image past them, or one that finds every converter for fetched images busy, waits briefly, then is told to retry with UPSTREAM_REFUSED and Retry-After. A request whose body does not arrive within seconds ends with REQUEST_TIMEOUT.
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/PageRequest"}
+            schema: {$ref: "#/components/schemas/RemoteImageRequest"}
       responses:
         "200":
           description: Image bytes for local display.
@@ -1933,6 +1974,12 @@ components:
       in: header
       description: The cursor of the last event of the run the client applied. The stream resumes after it, and starts from the run's first event without it; either starts with a checkpoint when the harness no longer holds the events that follow. A cursor the run never sent is refused.
       schema: {type: integer, minimum: 0}
+
+    App:
+      name: X-Tinfoil-App
+      in: header
+      description: The app that sends the request and its version, as name/version, where the name is web, extension, ios or android (ios/2.14.7). The harness counts the sessions each app and version opens, to tell which are in use; no answer depends on it, and it says nothing else about the caller.
+      schema: {type: string}
 
     HarnessInstance:
       name: X-Tinfoil-Harness-Instance
@@ -2098,12 +2145,23 @@ components:
       properties:
         url: {type: string}
 
+    RemoteImageRequest:
+      type: object
+      required: [url]
+      properties:
+        url: {type: string}
+        animated: {type: boolean, description: "Accept GIF animation. Omit for a PNG of the first frame."}
+
     RemoteImage:
       type: object
       required: [image_bytes, image_content_type]
       properties:
-        image_bytes: {type: string, description: "Base64-encoded PNG, no more than 8 MiB before base64 encoding."}
-        image_content_type: {type: string, const: "image/png"}
+        image_bytes: {type: string, description: "Base64-encoded image, no more than 8 MiB before base64 encoding."}
+        image_content_type:
+          description: Clients display only recognized image types and discard other responses.
+          anyOf:
+            - {type: string, enum: ["image/png", "image/gif"]}
+            - {type: string}
 
     # --- Errors ---------------------------------------------------------------
 
@@ -2173,6 +2231,9 @@ components:
             - ATTACHMENTS_UNAVAILABLE
             - BAD_REQUEST
             - BROWSER_TIMEOUT
+            - BUNDLE_EXISTS
+            - BUNDLE_NOT_FOUND
+            - BUNDLE_PROOF_FAILED
             - BUNKER_KEY_MISMATCH
             - BUNKER_STARTING
             - BUNKER_UNAVAILABLE
@@ -3651,18 +3712,20 @@ components:
         The metadata of a remote_bash or bunker_export call's
         TOOL_CALL_RESULT, kept as the block's metadata, which the model never
         reads. bunker is present once the call's run reached a Bunker it
-        verified: configDigest is the template digest, lowercase hex SHA-256,
-        of the attested configuration the harness accepted, one
-        BUNKER_CONFIG_DIGESTS names, and verifiedAt when the run's connection
-        verified the attestation. An export's also carries its attachment, as
+        verified: configDigest is the lowercase hex SHA-256 of the Bunker's
+        whole configuration, which the harness verified as a sandbox
+        release's and its attestation proved, release the tag of that
+        sandbox release, and verifiedAt when the run's connection verified
+        it. An export's also carries its attachment, as
         BunkerExportResult describes.
       type: object
       properties:
         bunker:
           type: object
-          required: [configDigest, verifiedAt]
+          required: [configDigest, release, verifiedAt]
           properties:
             configDigest: {type: string, pattern: "^[0-9a-f]{64}$"}
+            release: {type: string, minLength: 1}
             verifiedAt: {type: string, format: date-time}
         attachment: {$ref: "#/components/schemas/AttachmentView"}
 
@@ -3937,9 +4000,39 @@ components:
       type: object
       required: [credential_id, kek_iv, encrypted_keys]
       properties:
-        credential_id: {type: string}
+        credential_id: {type: string, description: "The passkey's credential id, canonical unpadded base64url of at most 1023 bytes."}
         kek_iv: {type: string, description: "The AES-GCM IV, hex."}
         encrypted_keys: {type: string, description: "The wrapped content key, hex."}
+        removal_verifier: {$ref: "#/components/schemas/RemovalVerifier"}
+        aaguid: {$ref: "#/components/schemas/Aaguid"}
+        authenticator_attachment: {$ref: "#/components/schemas/AuthenticatorAttachment"}
+        transports: {$ref: "#/components/schemas/PasskeyTransports"}
+
+    RemovalVerifier:
+      type: string
+      description: "The SHA-256 of the bundle's removal secret, 64 lowercase hex. Removing the bundle takes the secret it checks."
+
+    Aaguid:
+      type: string
+      description: "The AAGUID of the authenticator holding the passkey, a lowercase UUID, which names the password manager. Reported by the authenticator and unverified: for display only. One of zeros is kept as none."
+
+    AuthenticatorAttachment:
+      description: "How the passkey's authenticator was attached when it was created: platform, built into the device, or cross-platform, a security key or a phone used across devices. For display only. A client treats one it does not know as unknown."
+      anyOf:
+        - {type: string, enum: [platform, cross-platform]}
+        - {type: string}
+
+    PasskeyTransports:
+      description: "The WebAuthn transports the passkey reported when it was created, distinct. Kept only with a new bundle, so a bundle sent again adds none. Clients tell a security key by transports that are not empty and include neither hybrid nor internal. A bundle sent with a name WebAuthn does not define is refused."
+      type: array
+      uniqueItems: true
+      items: {$ref: "#/components/schemas/AuthenticatorTransport"}
+
+    AuthenticatorTransport:
+      description: "A WebAuthn transport. A client treats one it does not know as unknown."
+      anyOf:
+        - {type: string, enum: [usb, nfc, ble, smart-card, hybrid, internal]}
+        - {type: string}
 
     KeyCurrent:
       type: object
@@ -3960,6 +4053,10 @@ components:
               bundle_version: {type: integer}
               created_at: {type: string}
               updated_at: {type: string}
+              has_removal_verifier: {type: boolean, description: "The bundle has a removal verifier, so its passkey's holder can remove it. One without is removable only once a client that opens it sends its verifier."}
+              aaguid: {$ref: "#/components/schemas/Aaguid"}
+              authenticator_attachment: {$ref: "#/components/schemas/AuthenticatorAttachment"}
+              transports: {$ref: "#/components/schemas/PasskeyTransports"}
         created_via: {$ref: "#/components/schemas/KeyOrigin"}
         created_at: {type: string}
         has_data: {type: boolean, description: "The account has rows not sealed under this key."}
