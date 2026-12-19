@@ -117,8 +117,10 @@ export function ComposerFilePreview({ doc }: { doc: ProcessedDocument }) {
         aria-label={`Preview ${doc.name}`}
         title={doc.name}
         className={cn(
-          'flex min-w-0 items-center rounded-2xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring enabled:hover:bg-surface-muted',
-          doc.pdf ? 'flex-col' : 'gap-2 p-3 pr-7 focus-visible:ring-inset',
+          'flex min-w-0 items-center rounded-2xl text-left focus-visible:outline-none enabled:hover:bg-surface-muted',
+          doc.pdf
+            ? 'relative flex-col focus-visible:after:absolute focus-visible:after:inset-0 focus-visible:after:rounded-[inherit] focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring'
+            : 'gap-2 p-3 pr-7 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
         )}
       >
         {doc.pdf ? (
