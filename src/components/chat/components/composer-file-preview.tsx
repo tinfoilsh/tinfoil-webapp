@@ -6,6 +6,7 @@ import {
 } from '@/components/ui/dialog'
 import { cn } from '@/components/ui/utils'
 import { useImageObjectURL } from '@tinfoil/chat-ui/object-url'
+import { useReducedMotion } from 'framer-motion'
 import type { ProcessedDocument } from '../renderers/types'
 import { FilePreview, imageDataUrl } from './file-preview'
 
@@ -59,7 +60,12 @@ function PreviewContent({ doc }: { doc: ProcessedDocument }) {
 export function ComposerFilePreview({ doc }: { doc: ProcessedDocument }) {
   const { attachment } = doc
   const image = attachment?.type === 'image'
-  const gif = useImageObjectURL(attachment?.pickedGif)
+  // The chip shows a GIF's still to someone who asks for less motion; the
+  // preview they open plays it.
+  const reducedMotion = useReducedMotion()
+  const gif = useImageObjectURL(
+    reducedMotion ? undefined : attachment?.pickedGif,
+  )
   return (
     <Dialog>
       <DialogTrigger

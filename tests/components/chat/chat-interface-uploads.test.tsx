@@ -15,6 +15,10 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { recordBlobLinks } from '../../blob-url-fixture'
 import { client, fakeTimeouts, signIn } from '../../harness-fixture'
+import {
+  followMotionPreference,
+  preferReducedMotion,
+} from '../../motion-fixture'
 import { resetChatStoresAroundEachTest } from '../../services/harness/thread-fixture'
 import { refuseFetch } from './chat-interface-fixture'
 import { chatPage, errorHandling } from './chat-page-mocks'
@@ -55,6 +59,7 @@ vi.mock(
 const UPLOAD = '/v1/attachments/upload'
 
 resetChatStoresAroundEachTest()
+followMotionPreference()
 beforeEach(() => {
   chatPage.premium = false
   errorHandling.logError.mockClear()
@@ -282,6 +287,31 @@ it('shows the picked GIF in the composer and preview from links to the file whil
   expect(sentTurns()[0].attachments).toEqual([animation])
   await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:0'))
   expect(URL.createObjectURL).toHaveBeenCalledTimes(2)
+})
+
+it('shows the still of a picked GIF in the composer to someone who asks for less motion, and plays it in the preview', async () => {
+  preferReducedMotion(true)
+  const links = recordBlobLinks()
+  client.upload.mockResolvedValueOnce({ attachment: animation })
+  await showPage()
+  pick(PICKED_GIF)
+  const preview = () =>
+    screen.getByRole('button', { name: 'Preview blink.gif' })
+  await waitFor(() => expect(preview()).toBeEnabled())
+
+  expect(within(preview()).getByRole('img')).toHaveAttribute(
+    'src',
+    'data:image/jpeg;base64,dGh1bWI=',
+  )
+  expect(URL.createObjectURL).not.toHaveBeenCalled()
+  fireEvent.click(preview())
+  const dialog = within(
+    await screen.findByRole('dialog', { name: animation.fileName }),
+  )
+  await waitFor(() =>
+    expect(dialog.getByRole('img')).toHaveAttribute('src', 'blob:0'),
+  )
+  expect(await links.served(dialog.getByRole('img'))).toEqual(await servedGif())
 })
 
 it('plays a picked GIF in a message held for another upload from one link to the file, revoked once it sends', async () => {
