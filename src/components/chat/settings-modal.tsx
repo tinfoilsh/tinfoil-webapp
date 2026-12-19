@@ -2313,7 +2313,7 @@ ${encryptionKey.replace('key_', '')}
           {/* Content */}
           <div className="relative flex-1 overflow-y-auto p-6">
             <TextureGrid />
-            {activeTab === 'general' && voicePreferences && (
+            {activeTab === 'chat' && voicePreferences && (
               <div className="relative z-10 mb-6">
                 <VoiceSettings {...voicePreferences} />
               </div>

@@ -122,8 +122,9 @@ function VoiceDialog({
                     className="mt-0.5 size-5 shrink-0 text-highlight"
                     aria-hidden
                   />
-                  Your audio is processed in secure enclaves. Tinfoil doesn’t
-                  save recordings. The transcript stays in this chat.
+                  Your audio is processed in secure enclaves and Tinfoil doesn’t
+                  see or log any recordings. The conversation transcript stays
+                  in this chat.
                 </p>
                 <p className="flex gap-3">
                   <TfAdjustmentToggle
@@ -131,7 +132,7 @@ function VoiceDialog({
                     aria-hidden
                   />
                   Choose a voice and speaking speed. You can change both in
-                  Settings → General.
+                  Settings → Chat Settings.
                 </p>
               </div>
             ) : (

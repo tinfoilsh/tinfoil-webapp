@@ -1076,7 +1076,7 @@ describe('settings while the key is refused', () => {
     toasts.mockReset()
   })
 
-  it('lets General change the device voice while the synced profile is locked', async () => {
+  it('lets Chat Settings change the device voice while the synced profile is locked', async () => {
     signIn({ cloud: true, locked: true })
     const save = vi.fn()
     render(
@@ -1090,6 +1090,10 @@ describe('settings while the key is refused', () => {
       />,
     )
     expect(screen.getByRole('button', { name: 'Dark' })).toBeDisabled()
+    expect(
+      screen.queryByRole('button', { name: /Voice conversations/ }),
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Chat Settings' })[0])
     const change = screen.getByRole('button', { name: /Voice conversations/ })
     expect(change).toBeEnabled()
     fireEvent.click(change)
