@@ -36,11 +36,19 @@ test('the composer shows the top of the first PDF page and still opens the docum
   expect(
     await canvas.evaluate((element: HTMLCanvasElement) => {
       const context = element.getContext('2d')!
-      return [0.1, 0.9].map((y) =>
-        Array.from(context.getImageData(10, element.height * y, 1, 1).data),
+      return [
+        [0.1, 0.1],
+        [0.9, 0.1],
+        [0.1, 0.9],
+      ].map(([x, y]) =>
+        Array.from(
+          context.getImageData(element.width * x, element.height * y, 1, 1)
+            .data,
+        ),
       )
     }),
   ).toEqual([
+    [0, 255, 0, 255],
     [0, 255, 0, 255],
     [255, 255, 255, 255],
   ])

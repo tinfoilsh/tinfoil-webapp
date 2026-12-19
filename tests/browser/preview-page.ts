@@ -10,7 +10,8 @@ const ORIGIN = 'http://localhost'
 
 export async function previewPage(page: Page, contents: string) {
   const from = resolve('src/styles/tailwind.css')
-  const [styles, bundle] = await Promise.all([
+  const [globals, styles, bundle] = await Promise.all([
+    readFile('src/styles/globals.css', 'utf8'),
     postcss([tailwindcss(resolve('tailwind.config.js'))]).process(
       await readFile(from, 'utf8'),
       { from },
@@ -40,17 +41,25 @@ export async function previewPage(page: Page, contents: string) {
           contentType: 'text/html',
           headers: responseHeaders,
           body: `<!doctype html><link rel="stylesheet" href="/chat.css">
-            <main class="mx-auto max-w-3xl bg-surface-canvas p-4 text-content-primary"></main>
+            <main class="mx-auto max-w-3xl bg-surface-canvas p-4 font-chat text-content-primary"></main>
             <script type="module" src="/chat.js"></script>`,
         })
       case '/chat.css':
-        return route.fulfill({ contentType: 'text/css', body: styles.css })
+        return route.fulfill({
+          contentType: 'text/css',
+          body: `${globals}\n${styles.css}`,
+        })
       case '/chat.js':
         return route.fulfill({
           contentType: 'text/javascript',
           body: bundle.outputFiles[0].text,
         })
       default:
+        if (/^\/fonts\/[\w-]+\.woff2$/.test(pathname))
+          return route.fulfill({
+            path: `src${pathname}`,
+            contentType: 'font/woff2',
+          })
         if (!/^\/(preview|vendor)\//.test(pathname)) return route.abort()
         return route.fulfill({
           path: `public${pathname}`,

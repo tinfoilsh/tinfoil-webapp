@@ -22,7 +22,9 @@ test('a diagram fits inline, follows the chat theme and exports the displayed im
       document.documentElement.classList.toggle('dark', dark)
       root.render(<>
         <button onClick={() => render(!dark)}>Switch theme</button>
-        <MermaidDiagram code={${JSON.stringify(diagram)}} isDarkMode={dark} />
+        <div className="prose">
+          <MermaidDiagram code={${JSON.stringify(diagram)}} isDarkMode={dark} />
+        </div>
       </>)
     }
     render(true)
@@ -44,10 +46,12 @@ test('a diagram fits inline, follows the chat theme and exports the displayed im
       const image = new Image()
       image.src = `data:image/png;base64,${data}`
       await image.decode()
-      const ctx = document.createElement('canvas').getContext('2d')!
-      const { width, height } = ctx.canvas
-      ctx.drawImage(image, 0, 0, width, height)
-      const pixels = ctx.getImageData(0, 0, width, height).data
+      const canvas = document.createElement('canvas')
+      canvas.width = image.naturalWidth
+      canvas.height = image.naturalHeight
+      const ctx = canvas.getContext('2d')!
+      ctx.drawImage(image, 0, 0)
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data
       return {
         background: Array.from(pixels.slice(0, 4)),
         hasLightText: pixels.some(
