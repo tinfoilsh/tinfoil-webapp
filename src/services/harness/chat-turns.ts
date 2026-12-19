@@ -22,7 +22,7 @@ import {
   withoutSending,
   withSending,
 } from './reducer'
-import type { RunController } from './run-controller'
+import { pause, type RunController } from './run-controller'
 import { getView, type HarnessAPI, type Profile } from './runtime'
 import { HarnessError } from './sse'
 import type { Store } from './store'
@@ -34,6 +34,9 @@ import type {
   Session,
   ThreadMessage,
   Turn,
+  VoiceRun,
+  VoiceSession,
+  VoiceSessionRequest,
 } from './types'
 import { shownMessages } from './view-model'
 
@@ -76,6 +79,26 @@ export interface TurnContext {
   // Opens the chat the route names again, when nothing else reconnects.
   reopen(): Promise<OpenChatResult> | undefined
 }
+
+// A spoken conversation in a chat: the session the harness opened for it at
+// the voice harness beside it, and what the chat shows of it.
+export interface VoiceChat {
+  session: VoiceSession
+  // Shows the words heard so far of the turn the caller is saying, as the
+  // message they will be, or takes the message back when there are none.
+  hear(words: string): void
+  // Shows the conversation's replies, each a run of the chat the harness
+  // starts when a turn was heard, until the signal aborts or the session is
+  // over.
+  follow(signal: AbortSignal): Promise<void>
+  // Aborts when the chat takes a turn that is not the conversation's, which
+  // ends it.
+  left: AbortSignal
+}
+
+// How long after a request for a voice session's runs failed the next one
+// is made.
+const VOICE_RUNS_RETRY_MS = 1_000
 
 // The turns a research may answer: those that answer a question anew.
 const RESEARCH_KINDS: readonly Turn['kind'][] = [
@@ -281,6 +304,7 @@ export function chatTurns({
     const current = open.get()
     if (current.loadingId || (current.id && moving.has(current.id))) return
     patch({ failure: null })
+    controller.spoken?.abort()
     // A file attached before its chat became one this device keeps names
     // where the harness kept it, which the chat leaves out.
     if (threads.local && fields.attachments)
@@ -606,8 +630,114 @@ export function chatTurns({
     threadId: open.get().id,
     queueId,
   })
+  // Opens a spoken conversation in the open chat, as a turn would start it:
+  // a new chat takes its id and its prompt's settings. The harness answers
+  // what is heard on the chat as this device sends it here, so only a chat
+  // this device keeps has one, and none opens while the chat takes no turn.
+  async function converse(
+    fields: Pick<Turn, 'options'> = {},
+  ): Promise<VoiceChat | null> {
+    const threads = openStore()
+    const current = open.get()
+    if (
+      !threads.local ||
+      isRunning(controller.view.get()) ||
+      controller.startingThread() !== undefined ||
+      current.loadingId ||
+      (current.id && moving.has(current.id))
+    )
+      return null
+    patch({ failure: null })
+    controller.spoken?.abort()
+    const spoken = new AbortController()
+    controller.spoken = spoken
+    const { first, presetChosen, presetId, profile } = turnSettings(current)
+    const choice = presetChoice()
+    const threadId = startChat(choice)
+    const shown = controller.track()
+    const { thread } = await threads.askContext(threadId, profile)
+    const request: VoiceSessionRequest = {
+      threadId,
+      thread,
+      profile,
+      presetId: first && presetChosen ? presetId : undefined,
+      options: leaveToPreset(
+        { ...turnDefaults(threadId).options, ...fields.options },
+        choice,
+      ),
+    }
+    const session = await api.post<VoiceSession>(ROUTES.voiceSession, request, {
+      keyless: true,
+    })
+    if (!shown()) return null
+    // The message of the turn the caller is saying, while the chat shows it.
+    let hearing: Message | null = null
+    return {
+      session,
+      left: spoken.signal,
+      hear(words) {
+        if (!shown()) return
+        const before = hearing
+        hearing = words
+          ? {
+              id: before?.id ?? crypto.randomUUID(),
+              role: 'user',
+              createdAt: before?.createdAt ?? now(),
+              content: words,
+            }
+          : null
+        const said = hearing
+        // A reply's run shows the chat as the harness answers it, with the
+        // turn under its own id: the message is then no longer in the chat.
+        controller.view.update((state) => {
+          const at = state.messages.findIndex(({ id }) => id === before?.id)
+          const messages =
+            at < 0 ? state.messages : state.messages.toSpliced(at, 1)
+          return { ...state, messages: said ? [...messages, said] : messages }
+        })
+      },
+      async follow(signal) {
+        let after: string | undefined
+        // A reply stopped for the next one ends its stream first, so each
+        // run stores the chat after the one before it.
+        let reading: Promise<unknown> = Promise.resolve()
+        while (!signal.aborted && shown()) {
+          let runId: string | null
+          try {
+            ;({ runId } = await api.post<VoiceRun>(
+              ROUTES.voiceRuns,
+              { ticket: session.ticket, ...(after ? { after } : {}) },
+              { signal, keyless: true },
+            ))
+          } catch (cause) {
+            // The harness refuses the ticket of a session that is over. A
+            // request that failed otherwise is made again.
+            if (
+              cause instanceof HarnessError &&
+              cause.code === ERROR_CODES.unauthenticated
+            )
+              return
+            await pause(VOICE_RUNS_RETRY_MS, signal)
+            continue
+          }
+          if (!runId) continue
+          after = runId
+          await reading
+          if (signal.aborted || !shown()) return
+          hearing = null
+          api.client.locate(threadId, session.instance)
+          const { input, device } = await threads.follow(threadId, runId)
+          reading = controller.run(ROUTES.follow, input, {
+            device,
+            quiet: true,
+          })
+        }
+      },
+    }
+  }
   return {
     send,
+    converse,
     cancel,
     regenerate,
     continueReply,

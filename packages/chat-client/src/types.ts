@@ -114,6 +114,11 @@ export type TokenBudget = Schemas['TokenBudget']
 export type RateLimit = Schemas['RateLimit']
 export type SessionModel = Schemas['SessionModel']
 export type Session = Schemas['Session']
+export type VoiceSession = Schemas['VoiceSession']
+export type VoiceSessionRequest =
+  operations['voiceSession']['requestBody']['content']['application/json']
+export type VoiceRun =
+  operations['voiceRuns']['responses'][200]['content']['application/json']
 export type RemoteImage = Schemas['RemoteImage']
 export type FileGroup = Schemas['FileGroup']
 export type KeyOrigin = Schemas['KeyOrigin']

@@ -1130,6 +1130,11 @@ export function useThread(
       if (!current.id && !current.model) patch({ model: pickedModel })
       return turns.send(fields)
     },
+    converse(fields?: Pick<Turn, 'options'>) {
+      const current = open.get()
+      if (!current.id && !current.model) patch({ model: pickedModel })
+      return turns.converse(fields)
+    },
     ...actions,
     // A temporary chat saved while its reply streams is kept once no run of
     // it is left, so the reply is stored with it, unless it was left first.

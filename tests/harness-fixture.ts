@@ -92,6 +92,7 @@ export function fakeReport(
     tlsPublicKeyFP?: string
     hpkePublicKey?: string
     hpkePQPublicKey?: string
+    cryptoMaterialData?: (id: string, format: string) => string | undefined
   } = {},
 ): VerificationReport {
   return {
@@ -101,6 +102,18 @@ export function fakeReport(
     toJSON: () => json,
   } as unknown as VerificationReport
 }
+
+// A verification that endorses `spki` as the enclave's key for voice
+// sessions, or none.
+export const VOICE_KEY = 'ab'.repeat(32)
+export const VOICE_KEY_SPKI = '302a300506032b656e032100' + VOICE_KEY
+export const voiceVerification = (spki?: string) =>
+  fakeReport(VERIFICATION.toJSON(), {
+    cryptoMaterialData: (id, format) =>
+      id === 'voice-session' && format === 'https://tinfoil.sh/key/spki/v1'
+        ? spki
+        : undefined,
+  })
 
 // What verifying the fake harness's enclave proves, as the SDK reports it:
 // an AMD enclave whose launch measurement is the one its release fixes.
