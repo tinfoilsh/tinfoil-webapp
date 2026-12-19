@@ -7,6 +7,7 @@ import {
 } from '@/services/harness/connectors'
 import { ERROR_CODES } from '@/services/harness/protocol'
 import { useHarness } from '@/services/harness/provider'
+import { reportHarnessError } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import type {
   Connector,
@@ -742,7 +743,7 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
         <button
           type="button"
           className="text-link hover:underline"
-          onClick={() => void api.refreshProfile()}
+          onClick={() => void api.refreshProfile().catch(reportHarnessError)}
         >
           Try again
         </button>
