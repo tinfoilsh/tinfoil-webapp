@@ -7,7 +7,7 @@
  * error.
  */
 import { cn } from '@/components/ui/utils'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   MERMAID_PREVIEW_URL,
   SandboxUnavailable,
@@ -23,31 +23,70 @@ interface MermaidPreviewProps {
   code: string
   isDarkMode: boolean
   className?: string
+  onImage?: (image: string | null) => void
+}
+
+function diagramColors() {
+  const styles = getComputedStyle(document.documentElement)
+  const color = (token: string) =>
+    `hsl(${styles.getPropertyValue(token).trim()})`
+  return {
+    background: color('--surface-canvas'),
+    surface: color('--surface-muted'),
+    accent: color('--highlight'),
+    text: color('--content-primary'),
+    line: color('--content-muted'),
+    series: [
+      '--chart-1',
+      '--chart-2',
+      '--chart-3',
+      '--chart-4',
+      '--chart-5',
+    ].map(color),
+  }
 }
 
 export function MermaidPreview({
   code,
   isDarkMode,
   className,
+  onImage,
 }: MermaidPreviewProps) {
-  const [height, setHeight] = useState(100)
+  const [height, setHeight] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const instanceId = usePreviewInstanceId(code)
   const iframeRef = useRef<HTMLIFrameElement>(null)
 
-  const run = useMemo<SandboxRun>(
-    () => ({
-      type: 'tinfoil-sandbox-run',
-      kind: 'mermaid',
-      instanceId,
-      code,
-      isDarkMode,
-    }),
-    [instanceId, code, isDarkMode],
-  )
+  const [run, setRun] = useState<SandboxRun | null>(null)
+  useEffect(() => {
+    const update = () =>
+      setRun({
+        type: 'tinfoil-sandbox-run',
+        kind: 'mermaid',
+        instanceId,
+        code,
+        isDarkMode,
+        colors: diagramColors(),
+      })
+    update()
+    const observer = new MutationObserver(update)
+    observer.observe(document.documentElement, {
+      attributeFilter: ['data-accent'],
+    })
+    return () => observer.disconnect()
+  }, [instanceId, code, isDarkMode])
   const { src, failed } = useSandboxRunner(iframeRef, run, MERMAID_PREVIEW_URL)
 
   usePreviewMessages(iframeRef, instanceId, (message) => {
+    if (
+      message.type === 'mermaid-preview-image' &&
+      typeof message.svg === 'string'
+    ) {
+      // Keep the frame's output in an image context, even in the expanded view.
+      onImage?.(
+        `data:image/svg+xml;charset=utf-8,${encodeURIComponent(message.svg)}`,
+      )
+    }
     if (
       message.type === 'mermaid-preview-height' &&
       Number.isFinite(message.height)
@@ -61,6 +100,7 @@ export function MermaidPreview({
       message.type === 'mermaid-preview-error' &&
       typeof message.message === 'string'
     ) {
+      onImage?.(null)
       setError(message.message.slice(0, 500))
     }
   })
@@ -75,8 +115,12 @@ export function MermaidPreview({
       <iframe
         ref={iframeRef}
         src={src}
-        className={cn('w-full border-0', (error || failed) && 'hidden')}
-        style={{ height: `${height}px` }}
+        className={cn(
+          'block w-full border-0',
+          !height && 'invisible h-24',
+          (error || failed) && 'hidden',
+        )}
+        style={{ height: height ?? undefined }}
         sandbox="allow-scripts"
         referrerPolicy="no-referrer"
         title="Mermaid preview"

@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
-import { ArtifactPreviewPanel } from '@/components/chat/genui/widgets/ArtifactPreview'
+import {
+  ArtifactPreviewPanel,
+  OPEN_ARTIFACT_PREVIEW_EVENT,
+  widget as artifactWidget,
+} from '@/components/chat/genui/widgets/ArtifactPreview'
 import { MessageContent } from '@/components/chat/renderers/components/MessageContent'
 import { CodeBlock } from '@/components/code-block'
 import { MermaidPreview } from '@/components/preview/mermaid-preview'
@@ -148,7 +152,6 @@ describe('code previews', () => {
       '<svg xmlns="http://www.w3.org/2000/svg">\n<circle r="10"/>\n</svg>',
     ],
     ['css', 'body {\n  color: blue;\n  background: white;\n}'],
-    ['mermaid', 'graph TD\n  Start --> Finish'],
   ])(
     'keeps streamed %s code visible until the reader opens its preview',
     (language, code) => {
@@ -809,6 +812,61 @@ it.each([
 )
 
 describe('mermaid preview', () => {
+  it('switches a streamed fence to an inline diagram once the code is complete', () => {
+    const code = 'graph TD; A-->B'
+    const view = (isStreaming: boolean) => (
+      <MessageContent
+        content={`\`\`\`mermaid\n${code}\n\`\`\``}
+        isDarkMode={false}
+        isStreaming={isStreaming}
+      />
+    )
+    const { getByTitle, queryByTitle, getByLabelText, rerender } = render(
+      view(true),
+    )
+    expect(queryByTitle('Mermaid preview')).toBeNull()
+    const source = getByLabelText('Code block, mermaid')
+    expect(source).toHaveTextContent(code)
+    rerender(view(false))
+    expect(source).not.toBeInTheDocument()
+    expect(
+      sandboxRun(getByTitle('Mermaid preview') as HTMLIFrameElement),
+    ).toMatchObject({
+      code,
+      isDarkMode: false,
+    })
+  })
+
+  it('opens the diagram sidebar only when requested and carries the artifact details', async () => {
+    const open = vi.fn()
+    const artifact = {
+      source: { type: 'mermaid', mermaid: 'graph TD; A-->B' },
+      title: 'Order flow',
+      description: 'From start to finish',
+      footer: 'Example',
+    }
+    window.addEventListener(OPEN_ARTIFACT_PREVIEW_EVENT, open)
+    try {
+      const { getByRole, findByRole } = render(
+        artifactWidget.render!(artifact, {
+          isStreaming: true,
+          toolCallId: 'flow',
+        }),
+      )
+      expect(open).not.toHaveBeenCalled()
+      fireEvent.click(getByRole('button', { name: 'Diagram options' }))
+      fireEvent.click(await findByRole('menuitem', { name: 'Open in sidebar' }))
+      expect(open).toHaveBeenCalledOnce()
+      expect(open.mock.calls[0][0].detail).toEqual({
+        action: 'toggle',
+        toolCallId: 'flow',
+        artifact,
+      })
+    } finally {
+      window.removeEventListener(OPEN_ARTIFACT_PREVIEW_EVENT, open)
+    }
+  })
+
   it('renders in the in-origin Mermaid page and relays height and errors', () => {
     const { getByTitle, queryByText } = render(
       <MermaidPreview code="graph TD; A-->B" isDarkMode={true} />,
