@@ -7,6 +7,7 @@ import type { VoiceStatus } from '@tinfoil/chat-ui/voice-bar'
 import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { VoiceAssistant, type ServerEvent } from 'tinfoil-voice'
+import { lettersOf, type SpokenReply } from './use-spoken-messages'
 
 interface Conversation {
   assistant: VoiceAssistant | null
@@ -24,6 +25,12 @@ const NO_MICROPHONE_ERRORS: readonly string[] = [
 /** The harness's last error of a session says no more than that it is over. */
 const SESSION_ENDED = 'session_ended'
 
+/**
+ * How a reply ends that the voice spoke to its end, or of which it spoke
+ * nothing the chat does not show: any other was cut short.
+ */
+const WHOLE_REPLY_STATUSES: readonly string[] = ['completed', 'failed']
+
 /** What the user is told of an error that ended or troubled a conversation. */
 export function voiceErrorMessage(error: unknown): string {
   if (error instanceof HarnessError) return error.message
@@ -38,7 +45,8 @@ export function voiceErrorMessage(error: unknown): string {
  * A spoken conversation in the open chat. The voice harness hears the
  * microphone, finds the turns and speaks the replies; the chat shows the
  * caller's words as they are heard, and each reply as the run of the chat
- * it is.
+ * it is. `hearing` and `spoken` tell how far each side is, for a chat that
+ * prints the words as they are said.
  */
 export function useVoiceMode({
   chatId,
@@ -56,6 +64,8 @@ export function useVoiceMode({
 }) {
   const { api } = useHarness()
   const [status, setStatus] = useState<VoiceStatus>('off')
+  const [hearing, setHearing] = useState(false)
+  const [spoken, setSpoken] = useState<SpokenReply | null>(null)
   const conversationRef = useRef<Conversation | null>(null)
 
   const start = useCallback(async () => {
@@ -72,6 +82,8 @@ export function useVoiceMode({
         if (conversationRef.current === conversation)
           conversationRef.current = null
         setStatus('off')
+        setHearing(false)
+        setSpoken(null)
         if (error !== undefined) onError(error)
       },
     }
@@ -91,28 +103,55 @@ export function useVoiceMode({
       let said = ''
       let saying = ''
       const heard = () => [said, saying.trim()].filter(Boolean).join(' ')
+      const show = () => {
+        const words = heard()
+        chat.hear(words)
+        setHearing(words !== '')
+      }
+      // The reply the voice speaks: its number in the conversation, its id,
+      // and how much of each of its items playback has reached.
+      let replies = 0
+      let replying: string | null = null
+      const reached = new Map<string, number>()
+      const showSpoken = (cut: boolean) =>
+        setSpoken({
+          reply: replies,
+          reached: [...reached.values()].reduce((sum, item) => sum + item, 0),
+          cut,
+        })
       const onEvent = (event: ServerEvent) => {
         if (signal.aborted) return
         switch (event.type) {
           case 'conversation.item.input_audio_transcription.delta':
             saying += event.delta
-            chat.hear(heard())
+            show()
             break
           case 'conversation.item.input_audio_transcription.completed':
             saying = event.transcript ?? ''
             said = heard()
             saying = ''
-            chat.hear(said)
+            show()
             break
           case 'conversation.item.input_audio_transcription.failed':
             saying = ''
-            chat.hear(said)
+            show()
             break
           case 'response.created':
             // The reply's run shows the turns it answers.
             said = ''
+            setHearing(false)
+            replies++
+            replying = event.response.id
+            reached.clear()
+            showSpoken(false)
             break
           case 'response.done':
+            if (event.response.id === replying) {
+              replying = null
+              if (WHOLE_REPLY_STATUSES.includes(event.response.status))
+                setSpoken(null)
+              else showSpoken(true)
+            }
             if (event.response.status === 'failed')
               onError(
                 new Error(
@@ -132,6 +171,11 @@ export function useVoiceMode({
         onEvent,
         onActivity: (activity) => {
           if (!signal.aborted) setStatus(activity)
+        },
+        onSpoken: (words) => {
+          if (signal.aborted || words.response_id !== replying) return
+          reached.set(words.item_id, lettersOf(words.text))
+          showSpoken(false)
         },
         // The microphone as it is: with the browser's echo cancellation a
         // phone plays the replies through its call audio. The voice client
@@ -205,5 +249,5 @@ export function useVoiceMode({
 
   useEffect(() => () => conversationRef.current?.end(), [])
 
-  return { status, active, start, stop, analyser }
+  return { status, active, start, stop, analyser, hearing, spoken }
 }

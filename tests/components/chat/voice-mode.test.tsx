@@ -9,6 +9,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import {
   VoiceAssistant,
   type AssistantOptions,
+  type Response,
   type ServerEvent,
 } from 'tinfoil-voice'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -145,9 +146,68 @@ describe('voice mode', () => {
     expect(chat.hear).toHaveBeenLastCalledWith('Thanks')
   })
 
+  it('tells how far the voice is with the reply it speaks, and that a turn is being heard', async () => {
+    const { page } = await started()
+    const reply = (id: string, status: Response['status']): Response => ({
+      id,
+      object: 'realtime.response',
+      status,
+      output: [],
+      output_modalities: ['audio'],
+    })
+    const speak = (response: string, item: string, text: string) =>
+      act(() => made.onSpoken?.({ response_id: response, item_id: item, text }))
+
+    tell(heard('Which '))
+    expect(page.result.current.hearing).toBe(true)
+    expect(page.result.current.spoken).toBeNull()
+
+    tell({
+      type: 'response.created',
+      response: reply('reply-1', 'in_progress'),
+    })
+    expect(page.result.current.hearing).toBe(false)
+    expect(page.result.current.spoken).toEqual({
+      reply: 1,
+      reached: 0,
+      cut: false,
+    })
+
+    // Playback reaches the words of each of the reply's items.
+    speak('reply-1', 'item-1', 'The second')
+    speak('reply-1', 'item-2', 'door.')
+    speak('reply-1', 'item-1', 'The second one,')
+    speak('another reply', 'item-9', 'Not this conversation')
+    expect(page.result.current.spoken).toEqual({
+      reply: 1,
+      reached: 'Thesecondone,door.'.length,
+      cut: false,
+    })
+
+    // A reply said to its end shows whole.
+    tell({ type: 'response.done', response: reply('reply-1', 'completed') })
+    expect(page.result.current.spoken).toBeNull()
+
+    // One the caller talks over stays at what was heard of it.
+    tell({
+      type: 'response.created',
+      response: reply('reply-2', 'in_progress'),
+    })
+    speak('reply-2', 'item-1', 'Wait')
+    tell({ type: 'response.done', response: reply('reply-2', 'cancelled') })
+    expect(page.result.current.spoken).toEqual({
+      reply: 2,
+      reached: 4,
+      cut: true,
+    })
+
+    act(() => page.result.current.stop())
+    expect(page.result.current.spoken).toBeNull()
+  })
+
   it('takes back a turn of which nothing was recognized', async () => {
     const { chat } = voiceChat()
-    await started(chat)
+    const { page } = await started(chat)
 
     tell(heard('uh'))
     tell({
@@ -157,6 +217,7 @@ describe('voice mode', () => {
     } as ServerEvent)
 
     expect(chat.hear).toHaveBeenLastCalledWith('')
+    expect(page.result.current.hearing).toBe(false)
   })
 
   it.each([

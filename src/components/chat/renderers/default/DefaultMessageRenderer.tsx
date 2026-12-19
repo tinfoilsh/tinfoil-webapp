@@ -725,7 +725,11 @@ const DefaultMessageComponent = ({
                               content={message.content}
                               isDarkMode={isDarkMode}
                               isUser={isUser}
-                              isStreaming={isStreaming}
+                              // A user's message is written before it is
+                              // sent, unless it is being heard.
+                              isStreaming={
+                                isUser ? !!message.isBeingHeard : isStreaming
+                              }
                               citationUrlTitles={citationUrlTitles}
                             />
                           )}

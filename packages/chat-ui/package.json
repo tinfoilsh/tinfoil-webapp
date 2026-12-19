@@ -13,6 +13,7 @@
     "./delete-confirmation": "./src/delete-confirmation.tsx",
     "./dictation-button": "./src/dictation-button.tsx",
     "./dictation-notice": "./src/dictation-notice.tsx",
+    "./fading-words": "./src/fading-words.tsx",
     "./format-duration": "./src/format-duration.ts",
     "./greeting": "./src/greeting.ts",
     "./keyboard-utils": "./src/keyboard-utils.ts",

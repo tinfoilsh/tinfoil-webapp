@@ -116,6 +116,7 @@ import {
   useThinkingEnabled,
 } from './hooks/use-reasoning-effort'
 import { useSidebarChat } from './hooks/use-sidebar-chat'
+import { useSpokenMessages } from './hooks/use-spoken-messages'
 import { useStableHandlers } from './hooks/use-stable-handlers'
 import { useSuggestedQuestions } from './hooks/use-suggested-questions'
 import { useVoiceMode, voiceErrorMessage } from './hooks/use-voice-mode'
@@ -859,6 +860,8 @@ export function ChatInterface({
     },
   })
   const voice = useVoiceMode({ chatId: currentChat.id, ...voiceActions })
+  // A spoken conversation prints both sides as they are said.
+  const printed = useSpokenMessages(currentChat.messages, voice)
   const composerVoice = useMemo<ComposerVoice | undefined>(
     () =>
       voiceAvailable
@@ -3267,13 +3270,16 @@ export function ChatInterface({
                     </div>
                   ) : (
                     <ChatMessages
-                      messages={currentChat.messages}
+                      messages={printed.messages}
                       compactions={thread.compactions}
                       isDarkMode={isDarkMode}
                       chatId={currentChat.id}
-                      isWaitingForResponse={isWaitingForResponse}
+                      isWaitingForResponse={
+                        isWaitingForResponse || printed.waiting
+                      }
                       isStreamingResponse={
-                        isReplyStreaming && !thread.compacting
+                        (isReplyStreaming && !thread.compacting) ||
+                        printed.printing
                       }
                       activeArtifactToolCallId={
                         isArtifactSidebarOpen ? activeArtifactToolCallId : null
