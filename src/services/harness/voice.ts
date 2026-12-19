@@ -1,3 +1,4 @@
+import { VOICE_CHOICE } from '@/constants/storage-keys'
 import {
   SESSION_KEY_FORMAT,
   SESSION_KEY_ID,
@@ -32,6 +33,110 @@ export const VOICE_OUTPUT = {
   voice: 'neutral_male',
   speed: 1.2,
 } as const
+
+interface VoicePreset {
+  id: string
+  language: string
+  name: string
+  gender: 'male' | 'female'
+  style?: string
+}
+
+/** The speech model's voice for each kind of voice a user may ask for. */
+export const VOICES: readonly VoicePreset[] = [
+  {
+    id: VOICE_OUTPUT.voice,
+    language: 'English',
+    name: 'Reed',
+    style: 'Neutral',
+    gender: 'male',
+  },
+  {
+    id: 'neutral_female',
+    language: 'English',
+    name: 'Iris',
+    style: 'Neutral',
+    gender: 'female',
+  },
+  {
+    id: 'casual_male',
+    language: 'English',
+    name: 'Miles',
+    style: 'Casual',
+    gender: 'male',
+  },
+  {
+    id: 'casual_female',
+    language: 'English',
+    name: 'Cleo',
+    style: 'Casual',
+    gender: 'female',
+  },
+  {
+    id: 'cheerful_female',
+    language: 'English',
+    name: 'Sunny',
+    style: 'Cheerful',
+    gender: 'female',
+  },
+  { id: 'ar_male', language: 'Arabic', name: 'Sami', gender: 'male' },
+  { id: 'nl_female', language: 'Dutch', name: 'Lotte', gender: 'female' },
+  { id: 'nl_male', language: 'Dutch', name: 'Bram', gender: 'male' },
+  { id: 'fr_female', language: 'French', name: 'Lucie', gender: 'female' },
+  { id: 'fr_male', language: 'French', name: 'Hugo', gender: 'male' },
+  { id: 'de_female', language: 'German', name: 'Lena', gender: 'female' },
+  { id: 'de_male', language: 'German', name: 'Felix', gender: 'male' },
+  { id: 'hi_female', language: 'Hindi', name: 'Anya', gender: 'female' },
+  { id: 'hi_male', language: 'Hindi', name: 'Arun', gender: 'male' },
+  { id: 'it_female', language: 'Italian', name: 'Viola', gender: 'female' },
+  { id: 'it_male', language: 'Italian', name: 'Luca', gender: 'male' },
+  { id: 'pt_female', language: 'Portuguese', name: 'Clara', gender: 'female' },
+  { id: 'pt_male', language: 'Portuguese', name: 'Rui', gender: 'male' },
+  { id: 'es_female', language: 'Spanish', name: 'Inés', gender: 'female' },
+  { id: 'es_male', language: 'Spanish', name: 'Mateo', gender: 'male' },
+]
+
+export function voicePreset(id: string) {
+  return VOICES.find((preset) => preset.id === id) ?? VOICES[0]
+}
+
+export const SLOWEST_PACE = 0.8
+export const FASTEST_PACE = 1.6
+
+/** The voice and pace a conversation's replies are spoken with. */
+export interface VoiceChoice {
+  voice: string
+  speed: number
+}
+
+/** The voice and pace the user last asked for on this device, or the usual ones. */
+export function voiceChoice(): VoiceChoice {
+  const usual = { voice: VOICE_OUTPUT.voice, speed: VOICE_OUTPUT.speed }
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(VOICE_CHOICE) ?? '')
+    if (typeof kept !== 'object' || kept === null) return usual
+    const { voice, speed } = kept as Record<string, unknown>
+    return typeof voice === 'string' &&
+      voicePreset(voice).id === voice &&
+      typeof speed === 'number' &&
+      speed >= SLOWEST_PACE &&
+      speed <= FASTEST_PACE
+      ? { voice, speed }
+      : usual
+  } catch {
+    return usual
+  }
+}
+
+/** Keeps the voice and pace the user asked for, for this device's next conversations. */
+export function keepVoiceChoice(choice: VoiceChoice): void {
+  try {
+    localStorage.setItem(VOICE_CHOICE, JSON.stringify(choice))
+  } catch {
+    // A browser that keeps nothing still speaks with the choice until the
+    // page goes.
+  }
+}
 
 /**
  * When a spoken turn is answered: the patient setting of the voice harness,

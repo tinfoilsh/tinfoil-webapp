@@ -33,6 +33,7 @@ const assistant = {
   startMicrophone: vi.fn(async () => {}),
   close: vi.fn(async () => {}),
   analyser: vi.fn(),
+  update: vi.fn(),
 }
 let made!: AssistantOptions
 vi.mock('tinfoil-voice', async (original) => ({
@@ -94,6 +95,7 @@ const tell = (event: ServerEvent) => act(() => made.onEvent?.(event))
 
 beforeEach(() => {
   vi.clearAllMocks()
+  localStorage.clear()
   signIn({ userId: 'alice', locked: true })
   client.verify.mockResolvedValue(voiceVerification(VOICE_KEY_SPKI))
 })
@@ -217,6 +219,34 @@ describe('voice mode', () => {
 
     act(() => page.result.current.stop())
     expect(page.result.current.spoken).toBeNull()
+  })
+
+  it('uses the selected preset immediately, including a settings change during a conversation', async () => {
+    const { chat } = voiceChat()
+    const page = renderHook(() =>
+      useVoiceMode({
+        chatId: CHAT_ID,
+        converse: async () => chat,
+        onError: vi.fn(),
+      }),
+    )
+    const selected = { voice: 'casual_female', speed: 1.1 }
+    await act(() => page.result.current.start(selected))
+    expect(made.session?.audio?.output).toEqual({
+      model: 'voxtral-tts',
+      ...selected,
+    })
+    const saved = { voice: 'es_female', speed: 1.25 }
+    act(() => page.result.current.choose(saved))
+    expect(assistant.update).toHaveBeenLastCalledWith({
+      audio: { output: saved },
+    })
+    act(() => page.result.current.stop())
+    await started()
+    expect(made.session?.audio?.output).toEqual({
+      model: 'voxtral-tts',
+      ...saved,
+    })
   })
 
   it('takes back a turn of which nothing was recognized', async () => {

@@ -177,6 +177,7 @@ import {
   canTransferProjectData,
 } from './settings-project-policy'
 import type { Chat } from './types'
+import { VoiceSettings, type VoicePreferences } from './voice-setup'
 
 type PersonalizationDetails = Omit<
   PersonalizationSettings,
@@ -825,6 +826,7 @@ type SettingsModalProps = {
   onAllProjectsDeleted?: () => void
   isSignedIn?: boolean
   isPremium?: boolean
+  voicePreferences?: VoicePreferences
   encryptionKey: string | null
   passkeyActive?: boolean
   passkeySetupAvailable?: boolean
@@ -863,6 +865,7 @@ export function SettingsModal({
   onAllProjectsDeleted,
   isSignedIn,
   isPremium,
+  voicePreferences,
   encryptionKey,
   passkeyActive,
   passkeySetupAvailable,
@@ -2310,6 +2313,11 @@ ${encryptionKey.replace('key_', '')}
           {/* Content */}
           <div className="relative flex-1 overflow-y-auto p-6">
             <TextureGrid />
+            {activeTab === 'general' && voicePreferences && (
+              <div className="relative z-10 mb-6">
+                <VoiceSettings {...voicePreferences} />
+              </div>
+            )}
             {profileLocked && (
               <p className="relative z-10 mb-6 rounded-lg border border-highlight/30 bg-primary/10 p-4 font-aeonik-fono text-xs text-content-secondary">
                 Unlock your encryption key in Cloud Sync to change these

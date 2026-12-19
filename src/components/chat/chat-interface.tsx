@@ -193,6 +193,7 @@ import {
 import {
   ERROR_CODES,
   QUOTA_KINDS,
+  VOICE_FEATURE,
   WRITTEN_ANSWERS_FEATURE,
 } from '@/services/harness/protocol'
 import { reportProfileError, useHarness } from '@/services/harness/provider'
@@ -868,15 +869,24 @@ export function ChatInterface({
   const canChangeShownMessages = canChangeMessages && !voice.active
   const composerVoice = useMemo<ComposerVoice | undefined>(
     () =>
-      voiceAvailable
+      voiceAvailable || voice.active
         ? {
             status: voice.status,
+            choice: voice.choice,
             analyser: voice.analyser,
             onStart: voice.start,
             onEnd: voice.stop,
           }
         : undefined,
-    [voiceAvailable, voice.status, voice.analyser, voice.start, voice.stop],
+    [
+      voiceAvailable,
+      voice.active,
+      voice.status,
+      voice.choice,
+      voice.analyser,
+      voice.start,
+      voice.stop,
+    ],
   )
   const handleQuery = (content: string, fields: Partial<Turn> = {}) => {
     if (generationBlocked || promptedForQuota()) return
@@ -2266,13 +2276,12 @@ export function ChatInterface({
     const lastMessage = messageEls[messageEls.length - 1] as HTMLElement | null
     lastMessage?.focus({ preventScroll: true })
   }
-  const showEmptyChatGrid =
-    currentChat.messages.length === 0 &&
-    !isWaitingForResponse &&
-    !isChatHydrating &&
-    !historyProblem
   const showChatHeader =
-    currentChat.messages.length > 0 || isChatHydrating || !!historyProblem
+    voice.active ||
+    currentChat.messages.length > 0 ||
+    isChatHydrating ||
+    !!historyProblem
+  const showEmptyChatGrid = !showChatHeader && !isWaitingForResponse
   // The composer does not render again with each update of a streaming
   // reply, as what it is given keeps its identity.
   const composerActions = useStableHandlers({
@@ -3112,6 +3121,11 @@ export function ChatInterface({
           }}
           isSignedIn={isSignedIn}
           isPremium={isPremium}
+          voicePreferences={
+            isPremium && session.features[VOICE_FEATURE]
+              ? { choice: voice.choice, onSave: voice.choose }
+              : undefined
+          }
           encryptionKey={encryptionKey}
           passkeyActive={passkeyActive}
           passkeySetupAvailable={passkeySetupAvailable}
@@ -3391,6 +3405,7 @@ export function ChatInterface({
                   aria-busy={isForking || showChatLoading || undefined}
                   className={cn(
                     'pointer-events-none absolute inset-x-0 bottom-0 isolate z-20 min-w-0 px-4 pb-4',
+                    voice.active && 'pt-10',
                     // The fork overlay only covers the transcript; the
                     // composer lives in this sibling layer, so it goes
                     // inert here or a send could race the fork.

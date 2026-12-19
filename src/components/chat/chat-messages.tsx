@@ -555,7 +555,11 @@ export function ChatMessages({
     return <div className="h-full"></div>
   }
 
-  if (messages.length === 0 && !isWaitingForResponse) {
+  if (
+    messages.length === 0 &&
+    !isWaitingForResponse &&
+    (!voice || voice.status === 'off')
+  ) {
     return (
       <WelcomeScreen
         chatId={chatId}

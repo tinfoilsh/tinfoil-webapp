@@ -204,6 +204,51 @@ function openInputOptions() {
   return screen.getByRole('menu', { name: 'Input options' })
 }
 
+it('moves the draft to the bottom on voice entry and can stop before the first word', async () => {
+  chatPage.premium = true
+  chatPage.publicMetadata = { has_completed_voice_onboarding: true }
+  onTestFinished(() => {
+    chatPage.publicMetadata = {}
+  })
+  signIn({
+    session: {
+      ...testSession,
+      features: { ...testSession.features, voice: true },
+    },
+  })
+  const request = Promise.withResolvers<AbortSignal>()
+  client.post.mockImplementation(
+    (path: string, _input, signal: AbortSignal) => {
+      if (path !== '/v1/voice/session') throw new Error(`Unexpected ${path}`)
+      request.resolve(signal)
+      return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), {
+          once: true,
+        })
+      })
+    },
+  )
+  render(view())
+  const draft = await screen.findByRole('textbox', { name: 'Message' })
+  fireEvent.change(draft, { target: { value: 'Keep this draft' } })
+  expect(document.querySelector('[data-chat-input-area]')).toBeNull()
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Start voice conversation' }),
+  )
+
+  const stop = screen.getByRole('button', { name: 'Stop voice conversation' })
+  expect(stop.closest('[data-chat-input-area]')).not.toBeNull()
+  expect(draft).not.toBeInTheDocument()
+  const signal = await request.promise
+  expect(signal.aborted).toBe(false)
+  fireEvent.click(stop)
+  expect(signal.aborted).toBe(true)
+  expect(await screen.findByRole('textbox', { name: 'Message' })).toHaveValue(
+    'Keep this draft',
+  )
+  expect(document.querySelector('[data-chat-input-area]')).toBeNull()
+})
+
 const turnOptions = (webSearch: boolean) => ({
   model: testSession.defaultModel,
   autoIntelligence: testSession.auto!.default,

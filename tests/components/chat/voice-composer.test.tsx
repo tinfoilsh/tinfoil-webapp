@@ -1,10 +1,19 @@
 import { ChatInput, type ComposerVoice } from '@/components/chat/chat-input'
 import type { LoadingState } from '@/components/chat/types'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { API_BASE_URL } from '@/config'
+import { authTokenManager } from '@/services/auth'
+import { voiceChoice } from '@/services/harness/voice'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createRef } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signIn } from '../../harness-fixture'
 
+const user = vi.hoisted(() => ({
+  id: 'alice',
+  publicMetadata: { has_completed_voice_onboarding: true },
+  reload: vi.fn(),
+}))
+vi.mock('@clerk/react', () => ({ useUser: () => ({ user }) }))
 vi.mock('@/components/project', () => ({
   ProjectModeBanner: () => null,
   useProject: () => ({
@@ -22,8 +31,16 @@ vi.mock('@/components/chat/hooks/use-chat-font', () => ({
 }))
 
 describe('ChatInput voice mode', () => {
+  beforeEach(() => {
+    user.publicMetadata.has_completed_voice_onboarding = true
+    user.reload.mockReset()
+    authTokenManager.initialize(async () => 'voice-session-jwt')
+  })
+  afterEach(() => authTokenManager.reset())
+
   const voiceWith = (fields: Partial<ComposerVoice> = {}): ComposerVoice => ({
     status: 'off',
+    choice: voiceChoice(),
     analyser: () => undefined,
     onStart: vi.fn(),
     onEnd: vi.fn(),
@@ -78,8 +95,50 @@ describe('ChatInput voice mode', () => {
 
     expect(voice.onStart).toHaveBeenCalledOnce()
     expect(
-      screen.queryByRole('button', { name: 'End voice conversation' }),
+      screen.queryByRole('button', { name: 'Stop voice conversation' }),
     ).not.toBeInTheDocument()
+  })
+
+  it('waits for confirmation before opening the microphone or syncing the introduction', async () => {
+    signIn()
+    user.publicMetadata.has_completed_voice_onboarding = false
+    const post = vi.fn(async () => new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', post)
+    const voice = voiceWith()
+    renderComposer(voice)
+    const start = () =>
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Start voice conversation' }),
+      )
+    start()
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('radio', { name: /Cheerful/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(voice.onStart).not.toHaveBeenCalled()
+    expect(post).not.toHaveBeenCalled()
+    start()
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(screen.getByRole('radio', { name: /Neutral · Male/ })).toBeChecked()
+    fireEvent.click(screen.getByRole('radio', { name: /Casual · Female/ }))
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '1.04' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Start voice' }))
+    expect(voice.onStart).toHaveBeenCalledWith({
+      voice: 'casual_female',
+      speed: 1.04,
+    })
+    await waitFor(() => expect(user.reload).toHaveBeenCalledOnce())
+    expect(post.mock.calls).toEqual([
+      [
+        `${API_BASE_URL}/api/app/voice-onboarding`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer voice-session-jwt',
+            'Content-Type': 'application/json',
+          },
+        },
+      ],
+    ])
   })
 
   it('starts none while a reply runs, which the chat would refuse', () => {
@@ -107,14 +166,22 @@ describe('ChatInput voice mode', () => {
     expect(container.querySelector('canvas')).toBeNull()
     // The bar took the place of the button that had the focus.
     expect(
-      screen.getByRole('button', { name: 'End voice conversation' }),
+      screen.getByRole('button', { name: 'Stop voice conversation' }),
     ).toHaveFocus()
 
     rerender(composer({ ...voice, status: 'listening' }))
 
     expect(container.querySelector('canvas')).not.toBeNull()
+    expect(
+      screen.queryByRole('button', { name: 'Start recording' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Start voice conversation' }),
+    ).not.toBeInTheDocument()
+    fireEvent.focus(screen.getByRole('textbox', { name: 'Message' }))
+    expect(voice.onEnd).not.toHaveBeenCalled()
     fireEvent.click(
-      screen.getByRole('button', { name: 'End voice conversation' }),
+      screen.getByRole('button', { name: 'Stop voice conversation' }),
     )
     expect(voice.onEnd).toHaveBeenCalledOnce()
   })
