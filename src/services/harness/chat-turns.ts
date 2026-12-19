@@ -13,7 +13,12 @@ import {
   type OpenChatResult,
   type PresetChoice,
 } from './open-chat'
-import { ERROR_ACTIONS, ERROR_CODES, ROUTES } from './protocol'
+import {
+  ERROR_ACTIONS,
+  ERROR_CODES,
+  ROUTES,
+  VOICE_STORED_FEATURE,
+} from './protocol'
 import type { AnswerSaves } from './question-answers'
 import {
   isRunning,
@@ -632,9 +637,9 @@ export function chatTurns({
   })
   // Opens a spoken conversation in the open chat, as a turn would start it:
   // a new chat takes its id and its prompt's settings. The harness answers
-  // what is heard on the chat as this device sends it here, so only a chat
-  // this device keeps has one, and none opens while the chat takes no turn.
-  // The signal ends the opening.
+  // what is heard on a chat this device keeps as the device sends it here,
+  // and on a chat it stores itself where the session says it can. None
+  // opens while the chat takes no turn. The signal ends the opening.
   async function converse(
     fields: Pick<Turn, 'options'>,
     signal: AbortSignal,
@@ -642,9 +647,9 @@ export function chatTurns({
     const threads = openStore()
     const current = open.get()
     if (
-      !threads.local ||
+      (!threads.local && !session?.features[VOICE_STORED_FEATURE]) ||
       isRunning(controller.view.get()) ||
-      controller.startingThread() !== undefined ||
+      (threads.local && controller.startingThread() !== undefined) ||
       current.loadingId ||
       (current.id && moving.has(current.id))
     )
@@ -653,15 +658,22 @@ export function chatTurns({
     controller.spoken?.abort()
     const spoken = new AbortController()
     controller.spoken = spoken
-    const { first, presetChosen, presetId, profile } = turnSettings(current)
+    const { first, presetChosen, presetId, profile, projectId } =
+      turnSettings(current)
     const choice = presetChoice()
     const threadId = startChat(choice)
     const shown = controller.track()
-    const { thread } = await threads.askContext(threadId, profile)
+    // A chat on this device is sent with its profile; a stored chat is named
+    // by its key, which the request adds, and a new one by its project.
+    const chat = threads.local
+      ? {
+          thread: (await threads.askContext(threadId, profile)).thread,
+          profile,
+        }
+      : { projectId: first ? projectId : undefined }
     const request: VoiceSessionRequest = {
       threadId,
-      thread,
-      profile,
+      ...chat,
       presetId: first && presetChosen ? presetId : undefined,
       options: leaveToPreset(
         { ...turnDefaults(threadId).options, ...fields.options },
@@ -671,22 +683,22 @@ export function chatTurns({
     // The opening ends as the conversation would: with its signal, or with
     // a turn the chat takes meanwhile.
     const opening = AbortSignal.any([signal, spoken.signal])
-    let session: VoiceSession
+    let opened: VoiceSession
     try {
-      session = await api.post<VoiceSession>(ROUTES.voiceSession, request, {
+      opened = await api.post<VoiceSession>(ROUTES.voiceSession, request, {
         signal: opening,
-        keyless: true,
+        keyless: threads.local,
       })
     } catch (cause) {
       if (opening.aborted) return null
       throw cause
     }
     if (!shown() || opening.aborted) return null
-    api.client.locate(session.ticket, session.instance)
+    api.client.locate(opened.ticket, opened.instance)
     // The message of the turn the caller is saying, while the chat shows it.
     let hearing: Message | null = null
     return {
-      session,
+      session: opened,
       left: spoken.signal,
       hear(words) {
         if (!shown()) return
@@ -719,7 +731,7 @@ export function chatTurns({
           try {
             ;({ runId } = await api.post<VoiceRun>(
               ROUTES.voiceRuns,
-              { ticket: session.ticket, ...(after ? { after } : {}) },
+              { ticket: opened.ticket, ...(after ? { after } : {}) },
               { signal, keyless: true },
             ))
           } catch (cause) {
@@ -734,7 +746,7 @@ export function chatTurns({
           await reading
           if (signal.aborted || !shown()) return
           hearing = null
-          api.client.locate(threadId, session.instance)
+          api.client.locate(threadId, opened.instance)
           const { input, device } = await threads.follow(threadId, runId)
           reading = controller.run(ROUTES.follow, input, {
             device,

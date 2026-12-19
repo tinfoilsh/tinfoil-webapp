@@ -193,6 +193,7 @@ import {
   ERROR_CODES,
   QUOTA_KINDS,
   VOICE_FEATURE,
+  VOICE_STORED_FEATURE,
   WRITTEN_ANSWERS_FEATURE,
 } from '@/services/harness/protocol'
 import { reportProfileError, useHarness } from '@/services/harness/provider'
@@ -837,11 +838,14 @@ export function ChatInterface({
     genUI: profile.genUIEnabled ?? true,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   }
-  // A spoken conversation is offered where the harness carries one and
-  // this device keeps the chat, which it sends as the conversation opens.
+  // A spoken conversation is offered where the harness carries one: in a
+  // chat this device keeps, which it sends as the conversation opens, and in
+  // a chat the harness stores where it carries those too.
   const voiceAvailable =
     session?.features[VOICE_FEATURE] === true &&
-    (thread.local || thread.temporary)
+    (thread.local ||
+      thread.temporary ||
+      session.features[VOICE_STORED_FEATURE] === true)
   const voiceActions = useStableHandlers({
     converse: async (signal: AbortSignal) =>
       generationBlocked || promptedForQuota()

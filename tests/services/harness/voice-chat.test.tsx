@@ -17,6 +17,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   client,
   fakeTimeouts,
+  KEY,
   signIn,
   testSession,
   VOICE_KEY,
@@ -112,6 +113,7 @@ function answerVoice(runs: (string | null)[] = []) {
   const session = client.post.getMockImplementation()!
   client.post.mockImplementation(async (path: string, ...rest: unknown[]) => {
     if (path === '/v1/voice/session') return structuredClone(SESSION)
+    if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
     if (path !== RUNS) return session(path, ...rest)
     if (runs.length) return { runId: runs.shift() }
     throw new HarnessError(
@@ -330,16 +332,83 @@ describe('a spoken conversation in a chat this device keeps', () => {
 })
 
 describe('a spoken conversation in a chat the harness stores', () => {
-  it('opens no session', async () => {
-    signIn({ userId: 'alice', cloud: true })
-    answerVoice()
+  const signedIn = (voiceStored: boolean) =>
+    signIn({
+      userId: 'alice',
+      cloud: true,
+      session: {
+        ...testSession,
+        features: { ...testSession.features, voice: true, voiceStored },
+      },
+    })
+  const newChat = async () => {
     const page = renderHook(() => useThread())
     await waitFor(() => expect(page.result.current.model).toBe('test-model'))
+    return page
+  }
+  const sessionRequests = () =>
+    client.post.mock.calls
+      .filter(([path]) => path === '/v1/voice/session')
+      .map(([, input]) => input)
 
-    expect(await converse(page)).toBeNull()
-    expect(
-      client.post.mock.calls.filter(([path]) => path === '/v1/voice/session'),
-    ).toEqual([])
+  it('opens no session where the harness carries none in stored chats', async () => {
+    signedIn(false)
+    answerVoice()
+
+    expect(await converse(await newChat())).toBeNull()
+    expect(sessionRequests()).toEqual([])
+  })
+
+  it('names the chat by the content key, sends no chat, and follows a reply with the key', async () => {
+    signedIn(true)
+    answerVoice(['run-9', null])
+    client.events.mockImplementation(async function* (
+      _path: string,
+      input: { threadId: string; runId: string },
+    ): AsyncGenerator<Frame> {
+      const { threadId, runId } = input
+      const events: Frame['event'][] = [
+        { type: 'RUN_STARTED', threadId, runId, instance: 'instance-7' },
+        {
+          type: 'MESSAGES_SNAPSHOT',
+          messages: [SPOKEN[0]] as Message[],
+          hasOlder: false,
+        },
+        {
+          type: 'TEXT_MESSAGE_CHUNK',
+          messageId: 'reply-1',
+          role: 'assistant',
+          delta: 'The second door.',
+        },
+        { type: 'RUN_FINISHED', threadId, runId, metadata: {} },
+      ]
+      for (const [id, event] of events.entries()) yield { id, event }
+    })
+    const page = await newChat()
+
+    const chat = await converse(page, { options: { webSearch: false } })
+
+    const [request] = sessionRequests()
+    expect(request).toEqual({
+      key: KEY,
+      threadId: expect.stringMatching(/^\d{13}_[0-9a-f-]{36}$/),
+      options: {
+        model: 'test-model',
+        timezone: expect.any(String),
+        webSearch: false,
+      },
+    })
+    await act(() => chat.follow(new AbortController().signal))
+    expect(client.events.mock.calls[0].slice(0, 2)).toEqual([
+      '/v1/threads/follow',
+      { key: KEY, threadId: request.threadId, runId: 'run-9' },
+    ])
+    await waitFor(() =>
+      expect(shown(page)).toEqual([
+        ['user', 'And the second?'],
+        ['assistant', 'The second door.'],
+      ]),
+    )
   })
 })
 

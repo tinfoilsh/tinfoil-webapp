@@ -109,8 +109,10 @@ export const PROMPT_CACHE_SECRET_FEATURE = 'promptCacheSecret'
 export const WRITTEN_ANSWERS_FEATURE = 'writtenAnswers'
 
 // The session feature under which the harness carries spoken conversations
-// through the voice harness beside it.
+// through the voice harness beside it, and the one under which it carries
+// them in the chats it stores too.
 export const VOICE_FEATURE = 'voice'
+export const VOICE_STORED_FEATURE = 'voiceStored'
 // Where a voice session's WebSocket connects, on the harness's own host, and
 // the parameter of that address that names the session.
 export const VOICE_REALTIME_PATH =
