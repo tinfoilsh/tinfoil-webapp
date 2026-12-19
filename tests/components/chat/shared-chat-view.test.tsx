@@ -2,6 +2,7 @@ import { initializeRenderers } from '@/components/chat/renderers/client'
 import { SharedChatView } from '@/components/chat/shared-chat-view'
 import type { BaseModel } from '@/config/models'
 import { harnessAPI } from '@/services/harness/runtime'
+import { HarnessError } from '@/services/harness/sse'
 import { speechPlayer } from '@/services/speech/player'
 import {
   act,
@@ -155,6 +156,72 @@ it('plays a shared GIF using the key for its original even when the preview is a
     { id: 'att_animation', attKey: 'animation-key', original: true },
     expect.any(AbortSignal),
   )
+})
+
+it('shows the still image a shared GIF keeps when its original fails to load', async () => {
+  const still = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' })
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:still')
+  client.download.mockImplementation(async (_path, input) => {
+    if ((input as { original?: boolean }).original)
+      throw new HarnessError(
+        {
+          code: 'THREAD_NOT_FOUND',
+          message: 'The original was not found',
+          action: 'stop',
+        },
+        404,
+      )
+    return still
+  })
+  render(
+    <SharedChatView
+      model={model}
+      isDarkMode={false}
+      chatData={{
+        title: 'Shared animation',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        messages: [
+          {
+            id: 'message-1',
+            role: 'user',
+            content: 'Look at this',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            attachments: [
+              {
+                id: 'att_preview',
+                kind: 'image',
+                fileName: 'preview.jpg',
+                mimeType: 'image/jpeg',
+                thumbnail: 'dGh1bWI=',
+                attKey: 'preview-key',
+                originalMimeType: 'image/gif',
+                original: { id: 'att_animation', attKey: 'animation-key' },
+              },
+            ],
+          },
+        ],
+      }}
+    />,
+  )
+
+  await waitFor(() =>
+    expect(screen.getByAltText('preview.jpg')).toHaveAttribute(
+      'src',
+      'blob:still',
+    ),
+  )
+  expect(client.download.mock.calls).toEqual([
+    [
+      '/v1/attachments/get-public',
+      { id: 'att_animation', attKey: 'animation-key', original: true },
+      expect.any(AbortSignal),
+    ],
+    [
+      '/v1/attachments/get-public',
+      { id: 'att_preview', attKey: 'preview-key' },
+      expect.any(AbortSignal),
+    ],
+  ])
 })
 
 it('reads a shared document described as a GIF from its own copy, not its original', async () => {

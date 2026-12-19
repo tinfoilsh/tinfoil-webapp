@@ -186,6 +186,63 @@ describe('attachments of a stored chat', () => {
     )
   })
 
+  it('loads the still image a stored GIF keeps when its original fails to load', async () => {
+    const { result } = await openStored(gifs)
+    const [blink] = result.current.chat.messages[0].attachments!
+    const copy = new Blob([new Uint8Array([1, 2, 3])])
+    client.download.mockImplementation(async (_path, input) => {
+      if ((input as { original?: boolean }).original)
+        throw new HarnessError(
+          {
+            code: 'THREAD_NOT_FOUND',
+            message: 'The original was not found',
+            action: 'stop',
+          },
+          404,
+        )
+      return copy
+    })
+
+    expect(await result.current.loadImage(blink)).toBe(copy)
+    expect(client.download.mock.calls).toEqual([
+      [
+        '/v1/attachments/get',
+        { key: KEY, id: blink.id, threadId: THREAD_ID, original: true },
+        expect.any(AbortSignal),
+      ],
+      [
+        '/v1/attachments/get',
+        { key: KEY, id: blink.id, threadId: THREAD_ID },
+        expect.any(AbortSignal),
+      ],
+    ])
+  })
+
+  it('loads no still image in place of a GIF whose load was aborted', async () => {
+    const { result } = await openStored(gifs)
+    const [blink] = result.current.chat.messages[0].attachments!
+    // Like a fetch, a download fails once its signal aborts.
+    client.download.mockImplementation(
+      (_path, _input, signal) =>
+        new Promise((_resolve, reject) => {
+          if (signal?.aborted) reject(signal.reason)
+          signal?.addEventListener('abort', () => reject(signal.reason))
+        }),
+    )
+    const controller = new AbortController()
+
+    const loading = result.current.loadImage(blink, controller.signal)
+    await waitFor(() => expect(client.download).toHaveBeenCalledOnce())
+    controller.abort()
+
+    await expect(loading).rejects.toMatchObject({ name: 'AbortError' })
+    expect(client.download).toHaveBeenCalledExactlyOnceWith(
+      '/v1/attachments/get',
+      { key: KEY, id: blink.id, threadId: THREAD_ID, original: true },
+      expect.any(AbortSignal),
+    )
+  })
+
   it('plays no stored image only named like a GIF, which has no animation to load', async () => {
     const { result } = await openStored(gifs)
     const [, still] = result.current.chat.messages[0].attachments!

@@ -1,11 +1,35 @@
 import type { AttachmentOriginal } from '@/services/storage/indexed-db'
 import { base64ToUint8Array } from '@/utils/binary-codec'
+import { logError } from '@/utils/error-handling'
 import type { AttachmentDescriptor, StoredThread, Turn } from './types'
 
 export const imageBlob = (image: { base64: string; mimeType?: string }) =>
   new Blob([base64ToUint8Array(image.base64)], {
     type: image.mimeType || 'image/jpeg',
   })
+
+// An image's animation from the file it was uploaded as, or the copy the
+// chat stores when that file fails to load for a reason other than an abort.
+export async function originalOrCopy(
+  original: () => Promise<Blob>,
+  copy: () => Promise<Blob>,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  try {
+    return await original()
+  } catch (error) {
+    if (
+      signal?.aborted ||
+      (error instanceof DOMException && error.name === 'AbortError')
+    )
+      throw error
+    logError('Failed to load an image original', error, {
+      component: 'originalOrCopy',
+      action: 'loadImage',
+    })
+    return copy()
+  }
+}
 
 // The attachments of a turn that are new uploads, rather than ones the chat
 // stores already.

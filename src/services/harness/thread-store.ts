@@ -1,6 +1,10 @@
 import type { Attachment as UIAttachment } from '@/components/chat/types'
 import { speechSpeed } from '@/services/speech/speed'
-import { imageBlob, type OpenAttachments } from './open-attachments'
+import {
+  imageBlob,
+  originalOrCopy,
+  type OpenAttachments,
+} from './open-attachments'
 import { ROUTES } from './protocol'
 import type { DeviceRun } from './run-controller'
 import type { HarnessAPI, Profile } from './runtime'
@@ -268,14 +272,15 @@ export function cloudThreads(
     // the harness stored.
     async image(threadId, attachment, signal) {
       const original = attachments.originals.get(attachment.id)
-      return original
-        ? imageBlob(original)
-        : download(
-            threadId,
-            attachment,
+      if (original) return imageBlob(original)
+      const copy = () => download(threadId, attachment, signal)
+      return attachment.hasOriginal && attachment.animated
+        ? originalOrCopy(
+            () => download(threadId, attachment, signal, true),
+            copy,
             signal,
-            attachment.hasOriginal && attachment.animated,
           )
+        : copy()
     },
     original: (threadId, attachment) =>
       download(threadId, attachment, undefined, true),

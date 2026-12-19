@@ -1,4 +1,5 @@
 import type { BaseModel } from '@/config/models'
+import { originalOrCopy } from '@/services/harness/open-attachments'
 import { ERROR_ACTIONS, ERROR_CODES } from '@/services/harness/protocol'
 import { sharedAttachment, sharedOriginal } from '@/services/harness/shares'
 import { speakText } from '@/services/harness/speech'
@@ -53,24 +54,24 @@ export function SharedChatView({
   const readShared = useCallback(
     async (attachment: Attachment, signal?: AbortSignal) => {
       const shared = sharedFiles.get(attachment)
-      if (
-        attachment.type === 'image' &&
-        attachment.animated &&
-        shared?.original
-      )
-        return sharedOriginal(
-          shared.original.id,
-          shared.original.attKey,
-          signal,
-        )
-      const attKey = shared?.attKey
-      if (!attKey)
-        throw new HarnessError({
-          code: ERROR_CODES.threadNotFound,
-          action: ERROR_ACTIONS.stop,
-          message: 'This attachment is not part of the share.',
-        })
-      return sharedAttachment(attachment.id, attKey, signal)
+      const copy = async () => {
+        const attKey = shared?.attKey
+        if (!attKey)
+          throw new HarnessError({
+            code: ERROR_CODES.threadNotFound,
+            action: ERROR_ACTIONS.stop,
+            message: 'This attachment is not part of the share.',
+          })
+        return sharedAttachment(attachment.id, attKey, signal)
+      }
+      const original = shared?.original
+      return attachment.type === 'image' && attachment.animated && original
+        ? originalOrCopy(
+            () => sharedOriginal(original.id, original.attKey, signal),
+            copy,
+            signal,
+          )
+        : copy()
     },
     [sharedFiles],
   )
