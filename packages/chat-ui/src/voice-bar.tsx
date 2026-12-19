@@ -1,4 +1,5 @@
 import { TfStopAnimated } from '@tinfoilsh/tinfoil-icons/animated'
+import { useEffect, useRef } from 'react'
 import { PiWaveform } from 'react-icons/pi'
 import { cn } from './utils'
 import { VoiceCords, type VoiceSide } from './voice-cords'
@@ -71,6 +72,10 @@ export function VoiceBar({
   className?: string
 }) {
   const connecting = status === 'connecting'
+  // The bar takes the place of the control that had the focus: the button
+  // that ends the conversation takes it, for a keyboard to reach.
+  const endRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => endRef.current?.focus({ preventScroll: true }), [])
   return (
     <div className={cn('flex items-center gap-2', className)}>
       <div className="relative h-16 min-w-0 flex-1">
@@ -92,6 +97,7 @@ export function VoiceBar({
         </span>
       </div>
       <button
+        ref={endRef}
         type="button"
         onClick={onEnd}
         className="group flex h-10 w-10 shrink-0 items-center justify-center rounded-site-control bg-primary text-primary-foreground transition-colors hover:bg-primary-hover md:h-8 md:w-8"

@@ -29,27 +29,28 @@ describe('ChatInput voice mode', () => {
     onEnd: vi.fn(),
     ...fields,
   })
-  const renderComposer = (
+  const composer = (
     voice: ComposerVoice | undefined,
     isPremium = true,
     loadingState: LoadingState = 'idle',
-  ) =>
-    render(
-      <ChatInput
-        chatId=""
-        input=""
-        setInput={vi.fn()}
-        handleSubmit={vi.fn()}
-        loadingState={loadingState}
-        cancelGeneration={vi.fn()}
-        inputRef={createRef<HTMLTextAreaElement>()}
-        handleInputFocus={vi.fn()}
-        inputMinHeight="40px"
-        isDarkMode
-        isPremium={isPremium}
-        voice={voice}
-      />,
-    )
+  ) => (
+    <ChatInput
+      chatId=""
+      input=""
+      setInput={vi.fn()}
+      handleSubmit={vi.fn()}
+      loadingState={loadingState}
+      cancelGeneration={vi.fn()}
+      inputRef={createRef<HTMLTextAreaElement>()}
+      handleInputFocus={vi.fn()}
+      inputMinHeight="40px"
+      isDarkMode
+      isPremium={isPremium}
+      voice={voice}
+    />
+  )
+  const renderComposer = (...given: Parameters<typeof composer>) =>
+    render(composer(...given))
 
   it.each([
     { voice: undefined, isPremium: true },
@@ -95,31 +96,21 @@ describe('ChatInput voice mode', () => {
 
   it('says the connection is being verified, then shows the cords, and ends from its button', () => {
     signIn()
-    const voice = voiceWith({ status: 'connecting' })
+    const voice = voiceWith()
     const { rerender, container } = renderComposer(voice)
+
+    rerender(composer({ ...voice, status: 'connecting' }))
 
     expect(
       screen.getByText('Verifying secure connection...'),
     ).toBeInTheDocument()
     expect(container.querySelector('canvas')).toBeNull()
+    // The bar took the place of the button that had the focus.
+    expect(
+      screen.getByRole('button', { name: 'End voice conversation' }),
+    ).toHaveFocus()
 
-    const listening = { ...voice, status: 'listening' as const }
-    rerender(
-      <ChatInput
-        chatId=""
-        input=""
-        setInput={vi.fn()}
-        handleSubmit={vi.fn()}
-        loadingState="idle"
-        cancelGeneration={vi.fn()}
-        inputRef={createRef<HTMLTextAreaElement>()}
-        handleInputFocus={vi.fn()}
-        inputMinHeight="40px"
-        isDarkMode
-        isPremium
-        voice={listening}
-      />,
-    )
+    rerender(composer({ ...voice, status: 'listening' }))
 
     expect(container.querySelector('canvas')).not.toBeNull()
     fireEvent.click(
