@@ -45,12 +45,16 @@ export function bandDecibels(
 
 /**
  * A sound under ROOM_DB is taken for the room's, not for a voice, and moves
- * no cord: a room is never quite still. Where the conversation says that
- * someone speaks, a sound counts as their voice when it is within
- * HEARD_WITHIN_DB of the loudest that voice has been of late: a microphone
- * opened as it is sends a voice far more quietly than a reply is played.
+ * no cord: a room is never quite still. One that rises over it moves the
+ * cords the more the further it is over it, and all the way from
+ * ROOM_FADE_DB over it, so that a room's noise at that level does not make
+ * them jump. Where the conversation says that someone speaks, a sound counts
+ * as their voice when it is within HEARD_WITHIN_DB of the loudest that voice
+ * has been of late: a microphone opened as it is sends a voice far more
+ * quietly than a reply is played.
  */
 const ROOM_DB = -72.8
+const ROOM_FADE_DB = 13.2
 const HEARD_WITHIN_DB = 30
 
 /**
@@ -78,16 +82,19 @@ export function voiceLevels(
 ): number {
   let now = -Infinity
   for (const band of decibels) now = Math.max(now, band)
-  if (now <= ROOM_DB && !(heard && now > loudest - HEARD_WITHIN_DB)) {
+  // How much of a voice the sound is taken to be, from 0 to 1.
+  const voice =
+    heard && now > loudest - HEARD_WITHIN_DB
+      ? 1
+      : Math.min(1, Math.max(0, (now - ROOM_DB) / ROOM_FADE_DB))
+  if (voice === 0) {
     into.fill(0)
     return loudest
   }
   const against = Math.max(now, loudest - LOUDEST_FALL_DB, QUIETEST_VOICE_DB)
   for (let band = 0; band < into.length; band++) {
-    into[band] = Math.min(
-      1,
-      Math.max(0, 1 - (against - decibels[band]) / SPAN_DB),
-    )
+    into[band] =
+      voice * Math.min(1, Math.max(0, 1 - (against - decibels[band]) / SPAN_DB))
   }
   return against
 }

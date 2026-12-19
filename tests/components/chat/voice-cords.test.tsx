@@ -69,10 +69,21 @@ describe('the bands of a voice', () => {
     ])
   })
 
-  it('moves the cords as far for a voice a microphone sends quietly as for a reply played loud', () => {
-    expect(swingsOf(voiceAt(MICROPHONE_DB)).levels).toEqual(
+  it('moves the cords as far for a voice a microphone sends quietly as for a reply played loud, where the conversation hears it', () => {
+    expect(swingsOf(voiceAt(MICROPHONE_DB), { heard: true }).levels).toEqual(
       swingsOf(voiceAt(REPLY_DB)).levels,
     )
+  })
+
+  it("moves the cords the more the further a sound rises over the room's, and does not jump as it crosses it", () => {
+    const ROOM_DB = -72.8
+    const loudestSwing = (over: number) =>
+      swingsOf(voiceAt(ROOM_DB + over)).levels[0]
+
+    expect(loudestSwing(-0.1)).toBe(0)
+    expect(loudestSwing(0.1)).toBeLessThan(0.02)
+    expect(loudestSwing(6.6)).toBeCloseTo(0.46, 1)
+    expect(loudestSwing(20)).toBe(1)
   })
 
   it('reads the noise of a room as silence, and keeps the loudest the voice has been', () => {
@@ -293,6 +304,7 @@ describe('VoiceCords', () => {
     const before = canvas.cells.filter(({ color }) => color === CALLER)
 
     page.rerender(cords(true))
+    canvas.frames(5)
     page.rerender(cords(false))
     canvas.frames(40)
 
@@ -321,6 +333,7 @@ describe('VoiceCords', () => {
         analyser={(of) =>
           voiceOf(voiceAt(of === 'microphone' ? MICROPHONE_DB : REPLY_DB))
         }
+        hearing
       />,
     )
 
