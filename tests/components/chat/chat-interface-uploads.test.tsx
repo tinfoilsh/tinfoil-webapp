@@ -169,9 +169,7 @@ async function showPage() {
 }
 
 function attach(...names: string[]) {
-  fireEvent.change(document.querySelector('input[type="file"]')!, {
-    target: { files: names.map((name) => new File(['text'], name)) },
-  })
+  pick(...names.map((name) => new File(['text'], name)))
 }
 
 const fileRow = (name: string) =>
@@ -366,11 +364,7 @@ it('previews the processed copy of an image the browser cannot show, in the form
   client.upload.mockResolvedValueOnce({ attachment: image })
   answerTurns()
   await showPage()
-  fireEvent.change(document.querySelector('input[type="file"]')!, {
-    target: {
-      files: [new File(['heic'], image.fileName, { type: 'image/heic' })],
-    },
-  })
+  pick(new File(['heic'], image.fileName, { type: 'image/heic' }))
   const preview = () =>
     screen.getByRole('button', { name: 'Preview photo.heic' })
   await waitFor(() => expect(preview()).toBeEnabled())
