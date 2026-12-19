@@ -207,6 +207,51 @@ describe('voice mode', () => {
     expect(onError).not.toHaveBeenCalled()
   })
 
+  it('closes the session and reports why when its replies can no longer be followed', async () => {
+    const { chat } = voiceChat()
+    const refused = new Error('the chat could not be read')
+    chat.follow.mockRejectedValue(refused)
+
+    const { page, onError } = await started(chat)
+
+    expect(assistant.close).toHaveBeenCalledOnce()
+    expect(page.result.current.status).toBe('off')
+    expect(onError).toHaveBeenCalledExactlyOnceWith(refused)
+  })
+
+  it('closes an assistant ended while the browser is asked for the microphone only once the microphone has opened', async () => {
+    const { chat } = voiceChat()
+    let grant!: () => void
+    assistant.startMicrophone.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          grant = resolve
+        }),
+    )
+    const onError = vi.fn()
+    const page = renderHook(() =>
+      useVoiceMode({ chatId: CHAT_ID, converse: async () => chat, onError }),
+    )
+    let starting!: Promise<void>
+    act(() => {
+      starting = page.result.current.start()
+    })
+    await waitFor(() => expect(assistant.startMicrophone).toHaveBeenCalled())
+
+    act(() => page.result.current.stop())
+    expect(page.result.current.status).toBe('off')
+    // Closed now, the assistant would not stop the microphone it is given.
+    expect(assistant.close).not.toHaveBeenCalled()
+
+    await act(async () => {
+      grant()
+      await starting
+    })
+    expect(assistant.close).toHaveBeenCalledOnce()
+    expect(chat.hear).not.toHaveBeenCalled()
+    expect(onError).not.toHaveBeenCalled()
+  })
+
   it('starts nothing in a chat that took a typed turn while the session opened', async () => {
     const { chat, leave } = voiceChat()
     leave()

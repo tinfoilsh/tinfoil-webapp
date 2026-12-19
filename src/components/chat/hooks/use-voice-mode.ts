@@ -10,6 +10,11 @@ import { VoiceAssistant, type ServerEvent } from 'tinfoil-voice'
 
 interface Conversation {
   assistant: VoiceAssistant | null
+  /**
+   * Settles once the assistant's microphone has opened or failed to, while
+   * the browser is still asked for it.
+   */
+  opening: Promise<unknown> | null
   /** The chat the conversation is in, once its session is open. */
   threadId: string | null
   end(error?: unknown): void
@@ -64,11 +69,17 @@ export function useVoiceMode({
     const { signal } = over
     const conversation: Conversation = {
       assistant: null,
+      opening: null,
       threadId: null,
       end(error) {
         if (signal.aborted) return
         over.abort()
-        void conversation.assistant?.close()
+        // An assistant closed while the browser is still asked for the
+        // microphone would leave the microphone open once it is given: it
+        // is closed after that.
+        if (conversation.opening)
+          void conversation.opening.then(() => conversation.assistant?.close())
+        else void conversation.assistant?.close()
         if (conversationRef.current === conversation)
           conversationRef.current = null
         setStatus('off')
@@ -145,7 +156,13 @@ export function useVoiceMode({
       })
       conversation.assistant = assistant
       if (signal.aborted) return void assistant.close()
-      await assistant.startMicrophone()
+      const opening = assistant.startMicrophone()
+      conversation.opening = opening.catch(() => {})
+      try {
+        await opening
+      } finally {
+        conversation.opening = null
+      }
       // Once the replies are no longer followed, the chat would no longer
       // show what is said.
       void chat.follow(signal).then(
