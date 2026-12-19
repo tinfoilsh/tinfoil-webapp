@@ -862,6 +862,10 @@ export function ChatInterface({
   const voice = useVoiceMode({ chatId: currentChat.id, ...voiceActions })
   // A spoken conversation prints both sides as they are said.
   const printed = useSpokenMessages(currentChat.messages, voice)
+  // Its next reply returns the chat as the conversation holds it, which
+  // would undo a message changed meanwhile; and a reply read aloud would be
+  // heard as the caller.
+  const canChangeShownMessages = canChangeMessages && !voice.active
   const composerVoice = useMemo<ComposerVoice | undefined>(
     () =>
       voiceAvailable
@@ -3305,12 +3309,13 @@ export function ChatInterface({
                       onEditMessage={messageActions.editMessage}
                       onRegenerateMessage={messageActions.regenerateMessage}
                       onDeleteMessage={
-                        canChangeMessages && currentChat.messages.length > 1
+                        canChangeShownMessages &&
+                        currentChat.messages.length > 1
                           ? messageActions.deleteMessage
                           : undefined
                       }
                       onEditAssistantMessage={
-                        canChangeMessages
+                        canChangeShownMessages
                           ? messageActions.editAssistantMessage
                           : undefined
                       }
@@ -3326,7 +3331,7 @@ export function ChatInterface({
                       loadImage={messageActions.loadImage}
                       loadDocumentText={messageActions.loadDocumentText}
                       loadOriginalFile={messageActions.loadOriginalFile}
-                      speak={messageActions.speak}
+                      speak={voice.active ? undefined : messageActions.speak}
                       questions={questionAnswering}
                       artifactVersions={artifactVersions}
                       imagesUnsaved={storageScope === 'tab' && !isTemporaryMode}
