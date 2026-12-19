@@ -425,13 +425,14 @@ export function Composer({
           {modelSelectorButton}
         </div>
       )}
-      <div className="relative">
+      {/* Isolate the wrapper so the voice canvas paints behind the card's
+          opaque background and above the conversation. */}
+      <div className={cn('relative', voiceActive && 'isolate')}>
         {header}
         <div
           className={cn(
             // relative anchors the folder-style tabs below to the card itself.
             'relative rounded-3xl border bg-white px-3 py-3 shadow-md transition-colors dark:bg-surface-chat md:rounded-4xl md:px-6 md:py-4',
-            voiceActive && 'isolate',
             isCompact && 'md:px-4 md:py-3',
             dashed
               ? 'border-dashed border-content-muted'
@@ -532,7 +533,7 @@ export function Composer({
                 isCompact
                   ? 'contents'
                   : 'mt-3 flex items-center justify-between',
-                voiceActive && 'mt-9 flex-wrap gap-y-2',
+                voiceActive && !isCompact && 'flex-wrap gap-y-2',
               )}
             >
               {status !== undefined && (

@@ -426,7 +426,7 @@ export const ChatInput = memo(function ChatInput({
       hasMessages={hasMessages}
       // The deep research chip is too wide to sit beside the text, so the
       // controls keep their own row below it.
-      stacked={showResearchChip || speaking}
+      stacked={showResearchChip}
       enterToNewline={enterToNewline}
       promptPicker={
         onSelectPromptPreset &&

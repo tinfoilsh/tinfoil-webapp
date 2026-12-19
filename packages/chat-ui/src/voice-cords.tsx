@@ -34,6 +34,7 @@ export const VOICE_CORDS_CONSTANTS = {
   VOICE_CORDS_THINKING_CORDS: 3,
   VOICE_CORDS_THINKING_LEVEL: 0.16,
   VOICE_CORDS_THINKING_PERIOD_MS: 2600,
+  LISTENING_LEVELS: [0.34, 0.46, 0.4],
   ILLUSTRATION_LEVELS: [0.56, 0.94, 1, 0.84, 0.72],
   ILLUSTRATION_PERIOD_MS: 6000,
   ILLUSTRATION_VARIATION: 0.14,
@@ -50,6 +51,7 @@ interface VoiceCordsProps {
   thinking?: boolean
   /** The conversation hears the caller speak. */
   hearing?: boolean
+  listening?: boolean
   className?: string
 }
 
@@ -75,6 +77,7 @@ export function VoiceCords({
   analyser,
   thinking,
   hearing,
+  listening,
   className,
 }: VoiceCordsProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -129,6 +132,12 @@ export function VoiceCords({
           of === 'microphone' && !!hearing,
           cords.levels,
         )
+      }
+      if (of === 'microphone' && listening) {
+        // A quiet microphone leaves a still dither above the edge of the card.
+        CONSTANTS.LISTENING_LEVELS.forEach((level, index) => {
+          cords.levels[index] = Math.max(cords.levels[index], level)
+        })
       }
       if (of === 'playback' && thinking) {
         for (
@@ -234,7 +243,7 @@ export function VoiceCords({
     }
     frame = requestAnimationFrame(render)
     return () => cancelAnimationFrame(frame)
-  }, [analyser, thinking, hearing])
+  }, [analyser, thinking, hearing, listening])
 
   return (
     <canvas

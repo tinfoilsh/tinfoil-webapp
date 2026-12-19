@@ -67,7 +67,7 @@ test('the voice pattern reacts behind an editable draft and only Stop ends voice
               inputRef={useRef(null)}
               inputMinHeight="40px"
               busy
-              stacked
+              hasMessages
               voiceActive
               onSubmit={() => { document.title = 'sent' }}
               trailingControls={<VoiceBar
@@ -87,7 +87,7 @@ test('the voice pattern reacts behind an editable draft and only Stop ends voice
     }),
   ])
   await page.setContent(
-    '<button id="speak">Speak</button><main style="width: 40rem"></main>',
+    '<button id="speak">Speak</button><main style="max-width: 40rem; margin: 12rem auto; padding: 0 1rem"></main>',
   )
   await page.addStyleTag({ content: styles.css })
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
@@ -122,9 +122,22 @@ test('the voice pattern reacts behind an editable draft and only Stop ends voice
     bar.boundingBox(),
     draft.boundingBox(),
   ])
-  expect(cords!.height).toBeGreaterThan(input!.height + button!.height)
-  expect(cords!.y).toBeLessThan(input!.y)
+  expect(cords!.x).toBeLessThan(input!.x)
+  expect(cords!.x + cords!.width).toBeGreaterThan(button!.x + button!.width)
+  expect(cords!.y + cords!.height / 2).toBeLessThan(input!.y)
   expect(cords!.y + cords!.height).toBeGreaterThan(button!.y + button!.height)
+  const canvas = page.locator('canvas')
+  const inside = await draft.screenshot()
+  const above = { ...input!, y: input!.y - input!.height }
+  const visible = await page.screenshot({ clip: above })
+  await canvas.evaluate((node) => {
+    node.style.visibility = 'hidden'
+  })
+  expect(await draft.screenshot()).toEqual(inside)
+  expect(await page.screenshot({ clip: above })).not.toEqual(visible)
+  await canvas.evaluate((node) => {
+    node.style.visibility = ''
+  })
   await expect(
     page.getByRole('button', { name: 'Stop generation' }),
   ).toBeHidden()
@@ -134,8 +147,12 @@ test('the voice pattern reacts behind an editable draft and only Stop ends voice
     page.locator('canvas').boundingBox(),
     draft.boundingBox(),
   ])
-  expect(background!.y + background!.height / 2).toBeGreaterThan(
-    writing!.y + writing!.height,
+  expect(background!.y + background!.height / 2).toBeLessThan(writing!.y)
+  const phone = { width: 375, height: 667 }
+  await page.setViewportSize(phone)
+  await expect(bar).toBeInViewport({ ratio: 1 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    phone.width,
   )
   await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
   await expect(page).not.toHaveTitle('ended')

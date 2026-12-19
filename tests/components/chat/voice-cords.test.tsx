@@ -274,6 +274,22 @@ describe('VoiceCords', () => {
     ])
   })
 
+  it('keeps a quiet listening pattern above the card and lets speech rise past it', () => {
+    const canvas = stubCanvas(120, HEIGHT)
+    const page = render(<VoiceCords analyser={() => undefined} listening />)
+    canvas.frames(6)
+    const quiet = reachOf(canvas.cells, CALLER, MIDDLE)
+    expect(quiet).toBeGreaterThan(0)
+    page.rerender(
+      <VoiceCords
+        analyser={(of) => (of === 'microphone' ? voiceOf(LOW_LINE) : undefined)}
+        listening
+      />,
+    )
+    canvas.frames(6)
+    expect(reachOf(canvas.cells, CALLER, MIDDLE)).toBeGreaterThan(quiet)
+  })
+
   it('draws a voice that sounds as the blur of its swing alone: neither the line of the rest nor one of a cord', () => {
     const canvas = stubCanvas(120, HEIGHT)
     render(

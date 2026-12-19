@@ -12,6 +12,7 @@ export const chatPage = {
   auth: { isLoaded: true, isSignedIn: true, userId: 'alice' as string | null },
   // The account's Clerk metadata, and what saves it.
   metadata: {} as Record<string, unknown>,
+  publicMetadata: {} as Record<string, unknown>,
   updateUser: vi.fn(
     async ({ unsafeMetadata }: { unsafeMetadata: Record<string, unknown> }) => {
       chatPage.metadata = unsafeMetadata
@@ -38,6 +39,7 @@ export const clerk = {
       ? {
           id: chatPage.auth.userId,
           firstName: 'Ada',
+          publicMetadata: chatPage.publicMetadata,
           unsafeMetadata: chatPage.metadata,
           update: chatPage.updateUser,
         }

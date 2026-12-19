@@ -86,12 +86,13 @@ export function VoiceBar({
       {!connecting && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-36 max-h-full overflow-hidden rounded-[inherit] [mask-image:linear-gradient(transparent,rgba(0,0,0,0.12)_36%,black_50%,rgba(0,0,0,0.12)_64%,transparent)]"
+          className="pointer-events-none absolute left-1/2 top-0 -z-10 h-56 w-[min(100cqw,calc(100%+20rem))] -translate-x-1/2 -translate-y-1/2 [mask-image:linear-gradient(transparent_10%,black_45%,black_52%,transparent_72%)] md:h-64"
         >
           <VoiceCords
             analyser={analyser}
             thinking={status === 'thinking'}
             hearing={status === 'hearing'}
+            listening={status === 'listening' || status === 'idle'}
           />
         </div>
       )}
@@ -100,7 +101,10 @@ export function VoiceBar({
       <span
         role="status"
         aria-live="polite"
-        className="text-sm text-content-secondary"
+        className={cn(
+          'text-sm text-content-secondary',
+          !connecting && 'sr-only sm:not-sr-only',
+        )}
       >
         {STATUS_LABELS[status]}
       </span>
@@ -108,7 +112,7 @@ export function VoiceBar({
         ref={endRef}
         type="button"
         onClick={onEnd}
-        className="flex h-10 shrink-0 items-center gap-1.5 rounded-site-control bg-primary px-3.5 text-sm font-medium text-primary-foreground hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:bg-primary-active md:h-9"
+        className="flex h-10 shrink-0 items-center gap-1.5 rounded-site-control bg-primary px-3.5 text-sm font-medium text-primary-foreground hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:bg-primary-active md:h-8"
         style={{ WebkitTapHighlightColor: 'transparent' }}
         title={END_LABEL}
         aria-label={END_LABEL}
