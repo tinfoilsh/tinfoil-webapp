@@ -1297,7 +1297,7 @@ export interface paths {
     put?: never
     /**
      * Open a voice session
-     * @description Opens a spoken conversation, which a client offers only while the session's features.voice is true. The voice harness, a sidecar of this enclave, hears the caller, finds their turns and speaks the replies; this harness writes each reply as a send turn of a chat kept on the device, which starts from what this request sends and holds what was said since. The replies are runs of that one chat, one at a time, and the model is told that they are read aloud. Nothing of the conversation is stored: the client keeps the chat, from the items its voice session reports as they were heard. The harness holds what this request sends in memory until the voice harness has left the session for ten minutes, or for a minute when it never takes it up. A spoken turn neither researches nor calls the tools of connected apps, and draws no widget. A caller has at most four sessions.
+     * @description Opens a spoken conversation, which a client offers only while the session's features.voice is true, and in a chat the harness stores only while features.voiceStored is. The voice harness, a sidecar of this enclave, hears the caller, finds their turns and speaks the replies; this harness writes each reply as a send turn of the session's chat. The first starts from the chat as this request names it, and each one after it from the chat as the reply before it left it, brought to what the caller heard: a reply heard whole stays as its run wrote it, one that was cut short says what was heard of it, and one nobody heard is left out. The replies are runs of that one chat, one at a time, and the model is told that they are read aloud. A chat kept on the device is sent with this request, and nothing of the conversation is stored: the client keeps the chat that each reply's run returns. A chat the harness stores is named with its content key and sent no chat; its replies are stored turns of it. The harness holds a device chat, or a stored chat's content key, in memory until the voice harness has left the session for ten minutes, or for a minute when it never takes it up. A spoken turn neither researches nor calls the tools of connected apps, and draws no widget. A caller has at most four sessions.
      */
     post: operations['voiceSession']
     delete?: never
@@ -1317,7 +1317,7 @@ export interface paths {
     put?: never
     /**
      * Find a voice session's latest reply
-     * @description Answers with the run of the session's latest reply once it is another than the one the request names, waiting some twenty seconds for one to start, and with null when none did. A client asks again each time, and follows the run with /v1/threads/follow, under the session's threadId and instance, to show what the reply does besides being spoken: what it searches and reads, its sources, and how it ends. A reply the voice harness dropped, because the caller spoke on, ends cancelled.
+     * @description Answers with the run of the session's latest reply once it is another than the one the request names, waiting some twenty seconds for one to start, and with null when none did. A client asks again each time, and follows the run with /v1/threads/follow, under the session's threadId and instance, to show what the reply does besides being spoken: what it searches and reads, its sources, and how it ends. A reply the voice harness dropped, because the caller spoke on, ends cancelled. Once the session is over the answer is the error VOICE_SESSION_ENDED, and the client asks no more.
      */
     post: operations['voiceRuns']
     delete?: never
@@ -1471,7 +1471,7 @@ export interface paths {
     put?: never
     /**
      * Load a public image inside the enclave
-     * @description Fetches an HTTPS image without caller headers or cookies and returns a PNG copy. Private destinations, nonstandard ports, excessive redirects, oversized downloads and images over the pixel limit are refused. Animation is reduced to its first frame. Clients never fall back to downloading the URL directly. A caller loads a bounded number of images at once. An image past them, or one that finds every converter for fetched images busy, waits briefly, then is told to retry with UPSTREAM_REFUSED and Retry-After. A request whose body does not arrive within seconds ends with REQUEST_TIMEOUT.
+     * @description Fetches an HTTPS image without caller headers or cookies and returns a PNG copy by default. With animated set, GIF sources return a re-encoded GIF preserving animation, and an animation over the frame limits returns a PNG of its first frame. Private destinations, nonstandard ports, excessive redirects, oversized downloads and images over the pixel limit are refused. Clients never fall back to downloading the URL directly. A caller loads a bounded number of images at once. An image past them, or one that finds every converter for fetched images busy, waits briefly, then is told to retry with UPSTREAM_REFUSED and Retry-After. A request whose body does not arrive within seconds ends with REQUEST_TIMEOUT.
      */
     post: operations['remoteImage']
     delete?: never
@@ -1526,11 +1526,16 @@ export interface components {
     PageRequest: {
       url: string
     }
+    RemoteImageRequest: {
+      url: string
+      /** @description Accept GIF animation. Omit for a PNG of the first frame. */
+      animated?: boolean
+    }
     RemoteImage: {
-      /** @description Base64-encoded PNG, no more than 8 MiB before base64 encoding. */
+      /** @description Base64-encoded image, no more than 8 MiB before base64 encoding. */
       image_bytes: string
-      /** @constant */
-      image_content_type: 'image/png'
+      /** @description Clients display only recognized image types and discard other responses. */
+      image_content_type: ('image/png' | 'image/gif') | string
     }
     ErrorResponse: {
       error: components['schemas']['ErrorBody']
@@ -1654,6 +1659,7 @@ export interface components {
           | 'TOOL_UNAVAILABLE'
           | 'UNAUTHENTICATED'
           | 'UPSTREAM_REFUSED'
+          | 'VOICE_SESSION_ENDED'
           | 'VOICE_UNAVAILABLE'
         )
       | string
@@ -1689,7 +1695,7 @@ export interface components {
       profileDefaults: components['schemas']['Profile']
       composer: components['schemas']['Composer']
       presets: components['schemas']['Preset'][]
-      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker is true while this signed-in caller's turns of stored chats, and its deletes of them, may send bunkerKeys, which offer the replies the account's Bunker and remove the deleted chats' directories from it, as the bunker tag describes. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. */
+      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker is true while this signed-in caller's turns of stored chats, and its deletes of them, may send bunkerKeys, which offer the replies the account's Bunker and remove the deleted chats' directories from it, as the bunker tag describes. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key. */
       features: {
         [key: string]: boolean
       }
@@ -5206,11 +5212,16 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': {
+          /** @description The account's content key, base64, for a conversation in a chat the harness stores. Absent for device chats and signed-out callers. */
+          key?: string
           /** @description The chat the conversation is of, which the replies are runs of. A new chat's id when absent. */
           threadId?: components['schemas']['Identifier']
-          /** @description The chat the conversation goes on from, as a device chat's turn sends it. A new chat when absent. */
+          /** @description The chat the conversation goes on from, as a device chat's turn sends it. A new chat when absent. Not sent for a stored chat. */
           thread?: components['schemas']['ThreadInput']
+          /** @description A device chat's profile, as its turn sends it. Not sent for a stored chat. */
           profile?: components['schemas']['ProfileInput']
+          /** @description The project a new stored chat is filed under. */
+          projectId?: string | null
           presetId?: string | null
           options?: components['schemas']['TurnOptions']
         }
@@ -5475,7 +5486,7 @@ export interface operations {
     }
     requestBody: {
       content: {
-        'application/json': components['schemas']['PageRequest']
+        'application/json': components['schemas']['RemoteImageRequest']
       }
     }
     responses: {

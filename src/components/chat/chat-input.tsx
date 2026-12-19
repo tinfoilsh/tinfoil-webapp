@@ -34,6 +34,7 @@ import {
 import { AnimatePresence, motion } from 'framer-motion'
 import type { FormEvent, RefObject } from 'react'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { ComposerFilePreview } from './components/composer-file-preview'
 import {
   COMPACTING_LABEL,
   COMPACT_LABEL,
@@ -41,7 +42,6 @@ import {
   type ContextUsage,
 } from './components/context-usage-indicator'
 import { DictationNotice } from './components/dictation-notice'
-import { FilePreview, imageDataUrl } from './components/file-preview'
 import { UnsavedImagesNotice } from './components/unsaved-images-notice'
 import { CONSTANTS } from './constants'
 import { subscribeToChatTextSize } from './hooks/use-chat-text-size'
@@ -596,7 +596,7 @@ export const ChatInput = memo(function ChatInput({
                 <div
                   key={doc.id}
                   className={cn(
-                    'group relative flex min-w-[200px] max-w-[300px] flex-shrink-0 flex-col rounded-2xl border p-3 shadow-sm transition-colors',
+                    'group relative flex min-w-[200px] max-w-[300px] flex-shrink-0 flex-col rounded-2xl border shadow-sm transition-colors',
                     doc.isUnsupported
                       ? 'border-red-400/50 bg-red-950/30'
                       : 'border-border-subtle bg-surface-chat-background',
@@ -615,52 +615,7 @@ export const ChatInput = memo(function ChatInput({
                       <TfBoxX className="h-4 w-4" aria-hidden="true" />
                     </button>
                   )}
-                  <div
-                    className={cn(
-                      'flex items-center gap-2',
-                      removeDocument && 'pr-4',
-                    )}
-                  >
-                    <FilePreview
-                      filename={doc.name}
-                      imageSrc={
-                        doc.attachment?.type === 'image'
-                          ? imageDataUrl(
-                              doc.attachment.thumbnailBase64 ??
-                                doc.attachment.base64,
-                              doc.attachment.mimeType,
-                            )
-                          : null
-                      }
-                      textContent={doc.attachment?.textContent ?? doc.content}
-                      isBusy={Boolean(doc.isUploading)}
-                    />
-                    <div className="flex min-w-0 flex-col">
-                      <span
-                        className={cn(
-                          'truncate text-sm font-medium',
-                          doc.isUnsupported
-                            ? 'text-red-400'
-                            : 'text-content-primary',
-                        )}
-                      >
-                        {doc.name}
-                      </span>
-                      {doc.isUnsupported ? (
-                        <span className="text-xs font-medium text-red-400">
-                          Unsupported format
-                        </span>
-                      ) : (
-                        !doc.isUploading && (
-                          <span className="text-xs text-content-muted">
-                            {doc.attachment?.type === 'image'
-                              ? 'Image'
-                              : 'Document'}
-                          </span>
-                        )
-                      )}
-                    </div>
-                  </div>
+                  <ComposerFilePreview doc={doc} />
                 </div>
               ))}
             </div>

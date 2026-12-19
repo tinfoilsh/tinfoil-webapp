@@ -201,7 +201,6 @@ import { createStore, useStore } from '@/services/harness/store'
 import { isAttachmentsUnavailable } from '@/services/harness/transfer'
 import type { Turn } from '@/services/harness/types'
 import { useThread } from '@/services/harness/use-thread'
-import { attachmentView } from '@/services/harness/view-model'
 import {
   authorizeCurrentPrimaryKeyOrThrow,
   registerStartFreshKeyIfNeeded,
@@ -1652,7 +1651,7 @@ export function ChatInterface({
         id: descriptor.id,
         name: descriptor.fileName,
         time: d.time,
-        attachment: attachmentView(descriptor),
+        attachment: thread.previewUpload(descriptor),
         descriptor,
       }))
     } catch (cause) {

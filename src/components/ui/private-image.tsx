@@ -1,11 +1,9 @@
+import { useNearViewport } from '@/hooks/use-near-viewport'
 import {
   loadRemoteImage,
   localImageSource,
 } from '@/services/harness/remote-images'
 import { useEffect, useRef, useState, type ImgHTMLAttributes } from 'react'
-
-const IMAGE_PREFETCH_MARGIN = '256px'
-const IMAGE_SCROLL_ROOT = '[data-scroll-container]'
 
 interface PrivateImageProps extends ImgHTMLAttributes<HTMLImageElement> {
   onUnavailable?: () => void
@@ -35,34 +33,14 @@ function ImageSource({
   const local = localImageSource(src)
   const [source, setSource] = useState<string | undefined>(local)
   const [failed, setFailed] = useState(false)
-  const [visible, setVisible] = useState(false)
-  const shouldFetch =
-    visible ||
-    props.loading !== 'lazy' ||
-    typeof IntersectionObserver === 'undefined'
   const placeholder = useRef<HTMLSpanElement>(null)
+  const lazy = props.loading === 'lazy'
+  const visible = useNearViewport(placeholder, lazy && !local)
+  const shouldFetch = visible || !lazy
   const unavailable = useRef(onUnavailable)
   useEffect(() => {
     unavailable.current = onUnavailable
   })
-
-  useEffect(() => {
-    if (shouldFetch || local || !placeholder.current) return
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setVisible(true)
-          observer.disconnect()
-        }
-      },
-      {
-        root: placeholder.current.closest(IMAGE_SCROLL_ROOT),
-        rootMargin: IMAGE_PREFETCH_MARGIN,
-      },
-    )
-    observer.observe(placeholder.current)
-    return () => observer.disconnect()
-  }, [shouldFetch, local])
 
   useEffect(() => {
     if (local || !shouldFetch) return

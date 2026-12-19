@@ -144,13 +144,6 @@ html[data-chat-text-size='xx-large'] {
   max-width: 100%;
 }
 
-.katex-display > .katex {
-  max-width: 100%;
-  overflow-x: auto !important;
-  overflow-y: visible !important;
-  padding: 0.5rem 0;
-}
-
 /* Ensure code blocks don't create vertical scrollbars */
 .prose pre {
   overflow-y: visible !important;
@@ -467,13 +460,10 @@ html[data-chat-text-size='xx-large'] {
 }
 
 /* KaTeX specific overflow fixes */
-.katex-html {
-  overflow-x: auto !important;
-  overflow-y: visible !important;
-}
-
-.katex .katex-base {
-  overflow-y: visible !important;
+.katex-display > .katex {
+  width: max-content;
+  min-width: 100%;
+  padding: 0.5em 0;
 }
 
 /* Subtle one-shot sheen for text clipped backgrounds */

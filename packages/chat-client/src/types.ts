@@ -120,6 +120,7 @@ export type VoiceSessionRequest =
 export type VoiceRun =
   operations['voiceRuns']['responses'][200]['content']['application/json']
 export type RemoteImage = Schemas['RemoteImage']
+export type RemoteImageRequest = Schemas['RemoteImageRequest']
 export type FileGroup = Schemas['FileGroup']
 export type KeyOrigin = Schemas['KeyOrigin']
 

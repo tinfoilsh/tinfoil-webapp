@@ -67,12 +67,43 @@ const thread: Thread = {
 
 resetChatStoresAroundEachTest()
 
+// A GIF stored with a still preview, and one only named like a GIF, whose
+// stored copy is all the harness keeps.
+const gifs: Thread = {
+  ...thread,
+  messages: [
+    {
+      ...thread.messages[0],
+      attachments: [
+        {
+          id: 'att_blink',
+          kind: 'image',
+          fileName: 'blink.gif',
+          mimeType: 'image/jpeg',
+          size: 512,
+          thumbnail: 'Ymxpbms=',
+          hasOriginal: true,
+          originalMimeType: 'image/gif',
+        },
+        {
+          id: 'att_still',
+          kind: 'image',
+          fileName: 'still.gif',
+          mimeType: 'image/jpeg',
+          size: 512,
+          thumbnail: 'c3RpbGw=',
+        },
+      ],
+    },
+  ],
+}
+
 describe('attachments of a stored chat', () => {
-  async function openStored() {
+  async function openStored(stored = thread) {
     signIn({ cloud: true })
     client.post.mockImplementation(async (path: string) =>
       path === '/v1/threads/get'
-        ? structuredClone(thread)
+        ? structuredClone(stored)
         : { threads: [], nextCursor: null },
     )
     const hook = renderHook(() => useThread(THREAD_ID, null))
@@ -136,6 +167,92 @@ describe('attachments of a stored chat', () => {
     expect(client.download).toHaveBeenCalledExactlyOnceWith(
       '/v1/attachments/get',
       { key: KEY, id: 'att_chart', threadId: THREAD_ID },
+      expect.any(AbortSignal),
+    )
+  })
+
+  it('loads a stored GIF from its original instead of the still image sent to the model', async () => {
+    const { result } = await openStored(gifs)
+    const [blink] = result.current.chat.messages[0].attachments!
+    expect(blink.animated).toBe(true)
+    const original = new Blob(['GIF89a'])
+    client.download.mockResolvedValue(original)
+    const blob = await result.current.loadImage(blink)
+    expect(blob).toBe(original)
+    expect(client.download).toHaveBeenCalledExactlyOnceWith(
+      '/v1/attachments/get',
+      { key: KEY, id: blink.id, threadId: THREAD_ID, original: true },
+      expect.any(AbortSignal),
+    )
+  })
+
+  it('loads the still image a stored GIF keeps when its original fails to load', async () => {
+    const { result } = await openStored(gifs)
+    const [blink] = result.current.chat.messages[0].attachments!
+    const copy = new Blob([new Uint8Array([1, 2, 3])])
+    client.download.mockImplementation(async (_path, input) => {
+      if ((input as { original?: boolean }).original)
+        throw new HarnessError(
+          {
+            code: 'THREAD_NOT_FOUND',
+            message: 'The original was not found',
+            action: 'stop',
+          },
+          404,
+        )
+      return copy
+    })
+
+    expect(await result.current.loadImage(blink)).toBe(copy)
+    expect(client.download.mock.calls).toEqual([
+      [
+        '/v1/attachments/get',
+        { key: KEY, id: blink.id, threadId: THREAD_ID, original: true },
+        expect.any(AbortSignal),
+      ],
+      [
+        '/v1/attachments/get',
+        { key: KEY, id: blink.id, threadId: THREAD_ID },
+        expect.any(AbortSignal),
+      ],
+    ])
+  })
+
+  it('loads no still image in place of a GIF whose load was aborted', async () => {
+    const { result } = await openStored(gifs)
+    const [blink] = result.current.chat.messages[0].attachments!
+    // Like a fetch, a download fails once its signal aborts.
+    client.download.mockImplementation(
+      (_path, _input, signal) =>
+        new Promise((_resolve, reject) => {
+          if (signal?.aborted) reject(signal.reason)
+          signal?.addEventListener('abort', () => reject(signal.reason))
+        }),
+    )
+    const controller = new AbortController()
+
+    const loading = result.current.loadImage(blink, controller.signal)
+    await waitFor(() => expect(client.download).toHaveBeenCalledOnce())
+    controller.abort()
+
+    await expect(loading).rejects.toMatchObject({ name: 'AbortError' })
+    expect(client.download).toHaveBeenCalledExactlyOnceWith(
+      '/v1/attachments/get',
+      { key: KEY, id: blink.id, threadId: THREAD_ID, original: true },
+      expect.any(AbortSignal),
+    )
+  })
+
+  it('plays no stored image only named like a GIF, which has no animation to load', async () => {
+    const { result } = await openStored(gifs)
+    const [, still] = result.current.chat.messages[0].attachments!
+    expect(still.animated).toBeUndefined()
+    const copy = new Blob([new Uint8Array([1, 2, 3])])
+    client.download.mockResolvedValue(copy)
+    expect(await result.current.loadImage(still)).toBe(copy)
+    expect(client.download).toHaveBeenCalledExactlyOnceWith(
+      '/v1/attachments/get',
+      { key: KEY, id: still.id, threadId: THREAD_ID },
       expect.any(AbortSignal),
     )
   })
@@ -226,6 +343,42 @@ describe('attachments of a local chat', () => {
     await expect(result.current.originalFile(scan)).rejects.toMatchObject({
       code: 'THREAD_NOT_FOUND',
     })
+    expect(client.download).not.toHaveBeenCalled()
+  })
+
+  it('plays a resized GIF from the file this device keeps for it', async () => {
+    signIn({ cloud: false })
+    const [, still] = gifs.messages[0].attachments!
+    const local = storedThread(THREAD_ID, {
+      title: 'Animations',
+      titleState: 'generated',
+      messages: [
+        {
+          id: 'u1',
+          role: 'user',
+          createdAt: '2026-04-01T09:00:00Z',
+          content: 'Look at this',
+          attachments: [{ ...still, base64: 'Y29weQ==' }],
+        },
+      ],
+    })
+    await localThreadStore('device').update(
+      THREAD_ID,
+      () => local,
+      new Map([[still.id, { base64: 'R0lGODlh', mimeType: 'image/gif' }]]),
+    )
+    const { result } = renderHook(() =>
+      useThread(THREAD_ID, null, { local: true }),
+    )
+    await waitFor(() => expect(result.current.chat.messages).toHaveLength(1))
+    const [picked] = result.current.chat.messages[0].attachments!
+
+    expect(picked).toMatchObject({ animated: true, mimeType: 'image/jpeg' })
+    const blob = await result.current.loadImage(picked)
+    expect(blob.type).toBe('image/gif')
+    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(
+      new TextEncoder().encode('GIF89a'),
+    )
     expect(client.download).not.toHaveBeenCalled()
   })
 })
@@ -530,6 +683,110 @@ describe('keeping a file as it was uploaded', () => {
       },
       { kind: 'edit', key: KEY, attachments: [report] },
     ])
+  })
+
+  it('queues a picked GIF to play from the file itself, the same blob each time the queue shows it', async () => {
+    signIn({ cloud: true })
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+      throw new Error(`Unexpected ${path}`)
+    })
+    const blink: AttachmentDescriptor = {
+      id: 'att_blink',
+      kind: 'image',
+      fileName: 'blink.gif',
+      mimeType: 'image/jpeg',
+      size: 6,
+      thumbnail: 'Ymxpbms=',
+      base64: 'Y29weQ==',
+    }
+    client.upload.mockResolvedValue({ attachment: blink })
+    const replied = gate()
+    const dequeued = gate()
+    client.events
+      .mockImplementationOnce(runUntil(replied.promise))
+      .mockImplementationOnce(async function* (_path: string, input: Turn) {
+        yield {
+          id: 0,
+          event: {
+            type: 'STATE_DELTA',
+            threadId: input.threadId!,
+            runId: 'queued-1',
+            delta: [
+              {
+                op: 'add',
+                path: '/queue/-',
+                value: {
+                  queueId: 'queued-1',
+                  kind: 'send',
+                  content: input.content!,
+                  quote: null,
+                  attachments: [
+                    {
+                      id: blink.id,
+                      kind: blink.kind,
+                      fileName: blink.fileName,
+                      mimeType: blink.mimeType,
+                      thumbnail: blink.thumbnail,
+                    },
+                  ],
+                  createdAt: 't1',
+                },
+              },
+            ],
+          },
+        }
+        await dequeued.promise
+        yield {
+          id: 1,
+          event: {
+            type: 'RUN_FINISHED',
+            threadId: input.threadId!,
+            runId: 'queued-1',
+            metadata: { cancelled: true },
+          },
+        }
+      })
+    const { result, rerender } = renderHook(() => useThread())
+    await waitFor(() => expect(result.current.loadingChats).toBe(false))
+    const uploaded = await result.current.upload(
+      new File(['GIF89a'], 'blink.gif', { type: 'image/gif' }),
+    )
+
+    try {
+      act(() => {
+        void result.current.send({ content: 'Hello' })
+      })
+      await waitFor(() => expect(result.current.status).toBe('streaming'))
+      act(() => {
+        void result.current.send({
+          content: 'Look at this',
+          attachments: [uploaded],
+        })
+      })
+      await waitFor(() =>
+        expect(
+          result.current.queue.filter(({ sending }) => !sending),
+        ).toHaveLength(1),
+      )
+      const [queued] = result.current.queue[0].attachments!
+      expect(queued).toMatchObject({
+        id: blink.id,
+        mimeType: 'image/jpeg',
+        thumbnailBase64: 'Ymxpbms=',
+      })
+      expect(queued.pickedGif?.type).toBe('image/gif')
+      expect(await queued.pickedGif?.text()).toBe('GIF89a')
+      rerender()
+      expect(result.current.queue[0].attachments![0].pickedGif).toBe(
+        queued.pickedGif,
+      )
+    } finally {
+      await act(async () => {
+        dequeued.resolve()
+        replied.resolve()
+      })
+    }
   })
 
   it('leaves where the harness kept a file out of a chat this device keeps', async () => {
