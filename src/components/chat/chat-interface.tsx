@@ -192,8 +192,6 @@ import {
 import {
   ERROR_CODES,
   QUOTA_KINDS,
-  VOICE_FEATURE,
-  VOICE_STORED_FEATURE,
   WRITTEN_ANSWERS_FEATURE,
 } from '@/services/harness/protocol'
 import { reportProfileError, useHarness } from '@/services/harness/provider'
@@ -202,6 +200,7 @@ import { createStore, useStore } from '@/services/harness/store'
 import { isAttachmentsUnavailable } from '@/services/harness/transfer'
 import type { Turn } from '@/services/harness/types'
 import { useThread } from '@/services/harness/use-thread'
+import { voiceOffered } from '@/services/harness/voice'
 import {
   authorizeCurrentPrimaryKeyOrThrow,
   registerStartFreshKeyIfNeeded,
@@ -838,14 +837,10 @@ export function ChatInterface({
     genUI: profile.genUIEnabled ?? true,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   }
-  // A spoken conversation is offered where the harness carries one: in a
-  // chat this device keeps, which it sends as the conversation opens, and in
-  // a chat the harness stores where it carries those too.
-  const voiceAvailable =
-    session?.features[VOICE_FEATURE] === true &&
-    (thread.local ||
-      thread.temporary ||
-      session.features[VOICE_STORED_FEATURE] === true)
+  const voiceAvailable = voiceOffered(session, {
+    onDevice: thread.local || thread.temporary,
+    keyReady,
+  })
   const voiceActions = useStableHandlers({
     converse: async (signal: AbortSignal) =>
       generationBlocked || promptedForQuota()

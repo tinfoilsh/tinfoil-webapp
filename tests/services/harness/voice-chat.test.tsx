@@ -11,7 +11,7 @@ import type {
   VoiceSession,
 } from '@/services/harness/types'
 import { useThread } from '@/services/harness/use-thread'
-import { voiceTransport } from '@/services/harness/voice'
+import { voiceOffered, voiceTransport } from '@/services/harness/voice'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -409,6 +409,33 @@ describe('a spoken conversation in a chat the harness stores', () => {
         ['assistant', 'The second door.'],
       ]),
     )
+  })
+})
+
+describe('where a spoken conversation is offered', () => {
+  const sessionWith = (features: Record<string, boolean>) => ({
+    ...testSession,
+    features: { ...testSession.features, ...features },
+  })
+  const onDevice = { onDevice: true, keyReady: false }
+  const stored = { onDevice: false, keyReady: true }
+
+  it('is nowhere without a voice harness, and nowhere before the session loads', () => {
+    expect(voiceOffered(sessionWith({ voiceStored: true }), onDevice)).toBe(
+      false,
+    )
+    expect(voiceOffered(undefined, onDevice)).toBe(false)
+  })
+
+  it('is in a chat this device keeps, whatever the harness stores', () => {
+    expect(voiceOffered(sessionWith({ voice: true }), onDevice)).toBe(true)
+  })
+
+  it('is in a stored chat only where the harness carries one there and its key is unlocked', () => {
+    const carries = sessionWith({ voice: true, voiceStored: true })
+    expect(voiceOffered(carries, stored)).toBe(true)
+    expect(voiceOffered(carries, { ...stored, keyReady: false })).toBe(false)
+    expect(voiceOffered(sessionWith({ voice: true }), stored)).toBe(false)
   })
 })
 

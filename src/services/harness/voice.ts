@@ -4,9 +4,14 @@ import {
   sessionKey,
   type AssistantOptions,
 } from 'tinfoil-voice'
-import { VOICE_REALTIME_PATH, VOICE_SESSION_PARAMETER } from './protocol'
+import {
+  VOICE_FEATURE,
+  VOICE_REALTIME_PATH,
+  VOICE_SESSION_PARAMETER,
+  VOICE_STORED_FEATURE,
+} from './protocol'
 import type { HarnessAPI } from './runtime'
-import type { VoiceSession } from './types'
+import type { Session, VoiceSession } from './types'
 
 /**
  * Where the page serves the voice client's two worklets, which
@@ -17,6 +22,23 @@ export const VOICE_WORKLETS = {
   capture: '/vendor/voice/capture-worklet.js',
   player: '/vendor/voice/player-worklet.js',
 } as const
+
+/**
+ * Whether the open chat can have a spoken conversation. The harness carries
+ * one in a chat this device keeps, which the device sends as it opens, and
+ * in a chat the harness stores where it says so, once the content key that
+ * names the chat is unlocked.
+ */
+export function voiceOffered(
+  session: Session | null | undefined,
+  chat: { onDevice: boolean; keyReady: boolean },
+): boolean {
+  if (session?.features[VOICE_FEATURE] !== true) return false
+  return (
+    chat.onDevice ||
+    (session.features[VOICE_STORED_FEATURE] === true && chat.keyReady)
+  )
+}
 
 /**
  * How a voice session's client reaches the voice harness: through the chat
