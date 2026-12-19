@@ -1048,7 +1048,15 @@ export interface paths {
     }
     get?: never
     put?: never
-    /** Register a content key */
+    /**
+     * Register a content key
+     * @description Registers the account's content key. On an account with no key and
+     *     data stored before the key registry, a key that does not start fresh
+     *     must open some of that data: the harness tries it on the stored rows
+     *     and refuses it with KEY_MISMATCH, naming no key, once it has tried
+     *     them all and none opened. A check that cannot try every row lets the
+     *     key through.
+     */
     post: operations['keysRegister']
     delete?: never
     options?: never
@@ -1135,6 +1143,46 @@ export interface paths {
      *     than starting another.
      */
     post: operations['keysMigrateAll']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/bunker/keys/current': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Read the stored Bunker keys
+     * @description The Bunker keys the chat account's Bunker was created with, which the control plane keeps sealed under the content key, or null while the account has no Bunker. A client adopts the keys this route returns in place of any it generated.
+     */
+    post: operations['bunkerKeysCurrent']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/bunker/ensure': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Create or start the Bunker
+     * @description Creates the chat account's Bunker with the keys sent, which the control plane keeps sealed under the content key, or starts it, without waiting for it to be ready, so it is warm for a chat's first command. A client calls it once the content key is unlocked, with the keys /v1/bunker/keys/current returned or, when it returned null, keys it generated. Keys that are not the ones the Bunker was created with are refused with BUNKER_KEY_MISMATCH, whose action is reload: the client reads /v1/bunker/keys/current and adopts the keys it returns.
+     */
+    post: operations['bunkerEnsure']
     delete?: never
     options?: never
     head?: never
@@ -1232,6 +1280,106 @@ export interface paths {
      * @description Reads a message, or text a client sends, aloud. Text with nothing left to read once its code, images and bare links are left out is refused with NOTHING_TO_READ.
      */
     post: operations['speech']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/voice/session': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Open a voice session
+     * @description Opens a spoken conversation, which a client offers only while the session's features.voice is true. The voice harness, a sidecar of this enclave, hears the caller, finds their turns and speaks the replies; this harness writes each reply as a send turn of a chat kept on the device, which starts from what this request sends and holds what was said since. The replies are runs of that one chat, one at a time, and the model is told that they are read aloud. Nothing of the conversation is stored: the client keeps the chat, from the items its voice session reports as they were heard. The harness holds what this request sends in memory until the voice harness has left the session for ten minutes, or for a minute when it never takes it up. A spoken turn neither researches nor calls the tools of connected apps, and draws no widget. A caller has at most four sessions.
+     */
+    post: operations['voiceSession']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/voice/runs': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Find a voice session's latest reply
+     * @description Answers with the run of the session's latest reply once it is another than the one the request names, waiting some twenty seconds for one to start, and with null when none did. A client asks again each time, and follows the run with /v1/threads/follow, under the session's threadId and instance, to show what the reply does besides being spoken: what it searches and reads, its sources, and how it ends. A reply the voice harness dropped, because the caller spoke on, ends cancelled.
+     */
+    post: operations['voiceRuns']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/voice/realtime': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Connect a voice session
+     * @description The WebSocket of a voice session, relayed to the voice harness. A client offers the subprotocol tinfoil-noise-v1. Every message after that is sealed between the client and the voice harness, under the key this enclave's attestation endorses as voice-session, and this harness reads none of them. The client sends its session's ticket as the credential of its first event, inside that channel, and nothing that names the caller with the request itself: the voice harness trades the ticket with this harness for what its model calls carry, which no client holds. A browser attaches no credential to a WebSocket, so the address names the session, which its caller opened as a turn's caller is known: a connection that names no open session is refused, and a session has at most two connections open.
+     */
+    get: operations['voiceRealtime']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/internal/voice/credential': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Trade a voice session's ticket
+     * @description Not a route of clients: the voice harness asks it over the enclave's network, and the enclave forwards no outside request to it. The request carries a session's ticket as its bearer credential. The answer is what the voice harness's model calls carry for that session: the caller's credential as it is now, and a signed usage context that has the session's audio report its usage without billing a request of its own, as each spoken turn bills one. The voice harness trades again before the answer's time is over, which also keeps the session.
+     */
+    post: operations['voiceCredential']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/internal/voice/chat/completions': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Write a spoken turn's reply
+     * @description Not a route of clients: the voice harness asks it for each reply over the enclave's network, and the enclave forwards no outside request to it. The request is a chat completions request whose messages are the conversation as it was heard and whose bearer credential is the session's ticket. The answer streams the reply's text, and nothing of its reasoning or its tools. A request the voice harness abandons, as it does when the caller speaks on, stops the reply's run, and so does the request for the next reply.
+     */
+    post: operations['voiceReply']
     delete?: never
     options?: never
     head?: never
@@ -1459,6 +1607,9 @@ export interface components {
           | 'BUNDLE_EXISTS'
           | 'BUNDLE_NOT_FOUND'
           | 'BUNDLE_PROOF_FAILED'
+          | 'BUNKER_KEY_MISMATCH'
+          | 'BUNKER_STARTING'
+          | 'BUNKER_UNAVAILABLE'
           | 'CHAT_FLAGGED'
           | 'COMPACTION_FAILED'
           | 'CONNECTOR_LIMIT'
@@ -1503,6 +1654,7 @@ export interface components {
           | 'TOOL_UNAVAILABLE'
           | 'UNAUTHENTICATED'
           | 'UPSTREAM_REFUSED'
+          | 'VOICE_UNAVAILABLE'
         )
       | string
     Session: {
@@ -1537,7 +1689,7 @@ export interface components {
       profileDefaults: components['schemas']['Profile']
       composer: components['schemas']['Composer']
       presets: components['schemas']['Preset'][]
-      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. */
+      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker is true while this signed-in caller's turns of stored chats, and its deletes of them, may send bunkerKeys, which offer the replies the account's Bunker and remove the deleted chats' directories from it, as the bunker tag describes. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. */
       features: {
         [key: string]: boolean
       }
@@ -1612,10 +1764,55 @@ export interface components {
       used: number
       remaining: number
     }
+    /** @description A voice session, until the voice harness has left it. */
+    VoiceSession: {
+      /** @description The credential of the session's client at the voice harness, which the client sends only inside its sealed channel. */
+      ticket: string
+      /** @description Names the session in the address its client connects to, as the session query parameter. It opens that connection and nothing else. */
+      sessionId: string
+      /**
+       * Format: date-time
+       * @description When the session is over unless the voice harness has taken up its ticket by then.
+       */
+      expiresAt: string
+      /** @description The chat the session's replies are runs of. */
+      threadId: components['schemas']['Identifier']
+      /** @description The instance that holds the session, which requests about it and its runs name in X-Tinfoil-Harness-Instance. */
+      instance: string
+    }
+    /** @description What a voice session's ticket is traded for. */
+    VoiceCredential: {
+      /** @description The Authorization header of the session's model calls. */
+      authorization: string
+      /** @description The other headers of those calls: the session's signed usage context. */
+      headers: {
+        [key: string]: string
+      }
+      /** @description The seconds the answer is good for. */
+      expires_in: number
+    }
+    /** @description A piece of a spoken turn's reply, as a chat completions stream sends it. The last event of a reply names why it finished, or the error that ended it. */
+    VoiceReplyEvent:
+      | {
+          choices: {
+            delta: {
+              content?: string
+            }
+            /** @enum {string} */
+            finish_reason?: 'stop'
+          }[]
+        }
+      | {
+          error: {
+            code: string
+            message: string
+          }
+        }
     /** @description One user action on a chat, which its run carries out. */
     Turn: {
       /** @description The account's content key, base64. Absent for device chats and signed-out callers. */
       key?: string
+      bunkerKeys?: components['schemas']['BunkerKeys']
       /**
        * Format: uuid
        * @description A nonce. A turn sent again with it is answered with the run it started.
@@ -2235,6 +2432,8 @@ export interface components {
       isInterrupted?: boolean
       annotations?: components['schemas']['Annotation'][]
       research?: components['schemas']['Research']
+      /** @description The files the reply's calls gave the user, as bunker_export calls do, as the reply's view lists them. Absent when there are none. */
+      attachments?: components['schemas']['AttachmentView'][]
     }
     /** @description How a chat came by its title. A client shows the title of a state it does not know as it is. */
     TitleState: ('placeholder' | 'generated' | 'manual') | string
@@ -2308,7 +2507,7 @@ export interface components {
       messages: components['schemas']['MessageView'][]
       hasOlder: boolean
     }
-    /** @description A message as a client shows it, a question's text or a reply's timeline, with its attachments' metadata. */
+    /** @description A message as a client shows it, a question's text or a reply's timeline, with its attachments' metadata. A reply may have attachments too, the files its bunker_export calls gave the user. */
     MessageView: {
       id: string
       role: components['schemas']['Role']
@@ -2393,7 +2592,7 @@ export interface components {
       promptTokens: number
       completionTokens: number
     }
-    /** @description One step of a reply, text, reasoning, or a tool call. What a tool returned is kept as it came. */
+    /** @description One step of a reply, text, reasoning, or a tool call. What a tool returned is kept as it came. A remote_bash call's arguments are RemoteBashArguments, and its result RemoteBashResult, and a bunker_export call's BunkerExportArguments and BunkerExportResult; either that did not run has a BunkerToolFailure as its result. A Bunker call's metadata is BunkerCallMetadata. */
     Block: {
       id: string
       /** @description A client leaves out a block of a type it does not know. */
@@ -2736,6 +2935,61 @@ export interface components {
       pages?: components['schemas']['DocumentPage'][]
       /** @description Asks for the file as it was uploaded: of the attachment a stored chat names by id, or, for a share, the original that id and attKey name. */
       original?: boolean
+    }
+    /** @description A chat account's Bunker keys, which the client that first creates its Bunker generates, and which last until the account starts fresh. owner seeds the Ed25519 key the harness signs in to the Bunker with; workspace unlocks the Bunker's volume. The harness uses them for the request, or the run, that sends them, and keeps none. */
+    BunkerKeys: {
+      /** @description 32 random bytes, base64. */
+      owner: string
+      /** @description 32 random bytes, base64. */
+      workspace: string
+    }
+    /** @description Where a Bunker is. A client treats a value it does not know as starting. */
+    BunkerStatus: ('starting' | 'running' | 'stopped' | 'failed') | string
+    /** @description The arguments of a remote_bash call, which a reply offered the Bunker makes to run a command in the chat's directory in the Bunker. A client shows the call as a step that reads summary, running until the call's result and then done, or failed when the result is a BunkerToolFailure. A command that exits with a code other than 0 ran, and is done. A client may show the script and its output to the chat's owner, and never renders them in a shared chat. */
+    RemoteBashArguments: {
+      /** @description The bash script the command runs. */
+      script: string
+      /** @description What the command does, in a few plain words for the user. */
+      summary: string
+    }
+    /** @description The result of a remote_bash call that ran, as the model reads it. */
+    RemoteBashResult: {
+      exitCode: number
+      stdout: string
+      stderr: string
+      /** @description Part of stdout or stderr was cut. */
+      truncated: boolean
+      /** @description The names of the chat's files the run could not copy into the chat's directory: one that could not be read from storage, one too large to copy, or one whose name holds a different file. Present once, on the first result after the run tried to copy them. */
+      notCopied?: string[]
+    }
+    /** @description The metadata of a remote_bash or bunker_export call's TOOL_CALL_RESULT, kept as the block's metadata, which the model never reads. bunker is present once the call's run reached a Bunker it verified: configDigest is the lowercase hex SHA-256 of the Bunker's whole configuration, which the harness verified as a sandbox release's and its attestation proved, release the tag of that sandbox release, and verifiedAt when the run's connection verified it. An export's also carries its attachment, as BunkerExportResult describes. */
+    BunkerCallMetadata: {
+      bunker?: {
+        configDigest: string
+        release: string
+        /** Format: date-time */
+        verifiedAt: string
+      }
+      attachment?: components['schemas']['AttachmentView']
+    }
+    /** @description The result of a remote_bash or bunker_export call that did not run or did not finish, as the model reads it: its arguments were missing, the Bunker was starting or could not be reached, the command ran out of time, the reply was stopped, or the file could not be read, found or stored. code is BUNKER_STARTING or BUNKER_UNAVAILABLE when that is why; BUNKER_CALL_INTERRUPTED for a command whose connection was lost while it ran, which may have partly run and is not run again; BUNKER_CALL_STOPPED for a call abandoned because the user stopped the reply; BUNKER_KEY_MISMATCH when the turn's Bunker keys are not the ones the Bunker was created with, so the client fetches /v1/bunker/keys/current before its next turn; and absent otherwise. A client shows the call as failed, or as stopped for BUNKER_CALL_STOPPED, and treats a code it does not know as absent. */
+    BunkerToolFailure: {
+      error: string
+      code?: string
+    }
+    /** @description The arguments of a bunker_export call, which stores a file of the chat's directory in the Bunker as an attachment of the reply that made the call. A client shows it as remote_bash's, by its summary. */
+    BunkerExportArguments: {
+      /** @description The file's path within the chat's directory. */
+      path: string
+      /** @description What is given to the user, in a few plain words. */
+      summary: string
+    }
+    /** @description The result of a bunker_export call that ran, as the model reads it. The file is an attachment of the reply that made the call, among the reply's attachments once the run has stored it, whose original is the file. Its content is, as an upload's, an image's copy for display (kind image, with a thumbnail), or a file's text, or for a file that is not text a note saying to download the original; it downloads through /v1/attachments/get by the chat's id and attachmentId. The call's TOOL_CALL_RESULT carries the attachment as the reply will list it in its metadata, as {attachment: AttachmentView}, which a client adds to the reply's attachments as it arrives; the run's RUN_FINISHED lists it in its metadata's messages, and the reply's view lists it from then on. */
+    BunkerExportResult: {
+      attachmentId: string
+      fileName: string
+      /** @description The file's size in bytes. */
+      size: number
     }
     /** @description The account's settings. A field a profile leaves out takes its value from the session's profileDefaults. */
     Profile: {
@@ -3158,6 +3412,8 @@ export interface components {
   parameters: {
     /** @description The cursor of the last event of the run the client applied. The stream resumes after it, and starts from the run's first event without it; either starts with a checkpoint when the harness no longer holds the events that follow. A cursor the run never sent is refused. */
     LastEventId: number
+    /** @description The app that sends the request and its version, as name/version, where the name is web, extension, ios or android (ios/2.14.7). The harness counts the sessions each app and version opens, to tell which are in use; no answer depends on it, and it says nothing else about the caller. */
+    App: string
     /** @description The instance a run's RUN_STARTED named. A deployment of several harnesses routes a request about the run to it by this header, which says nothing about the caller. */
     HarnessInstance: string
   }
@@ -3213,7 +3469,10 @@ export interface operations {
   session: {
     parameters: {
       query?: never
-      header?: never
+      header?: {
+        /** @description The app that sends the request and its version, as name/version, where the name is web, extension, ios or android (ios/2.14.7). The harness counts the sessions each app and version opens, to tell which are in use; no answer depends on it, and it says nothing else about the caller. */
+        'X-Tinfoil-App'?: components['parameters']['App']
+      }
       path?: never
       cookie?: never
     }
@@ -3706,6 +3965,8 @@ export interface operations {
           revision?: string
           /** @description The chat is a device chat its client deleted. Its running reply stops and the harness drops the replies it keeps of it; nothing stored changes. */
           local?: boolean
+          /** @description Sent with key while the session's features.bunker is true, to remove the chat's directory from the account's Bunker before the chat is deleted, also when the chat is moved to the device or is already gone. An account without a Bunker deletes as without them; no Bunker is created. A Bunker that is starting, cannot be reached, or does not open with the keys refuses the delete with BUNKER_STARTING, BUNKER_UNAVAILABLE or BUNKER_KEY_MISMATCH, and the chat is left as it was. A harness without the feature ignores them. */
+          bunkerKeys?: components['schemas']['BunkerKeys']
         }
       }
     }
@@ -3733,6 +3994,8 @@ export interface operations {
           keepPinned?: boolean
           /** @description With local, the device chats the client kept, as its favorites: their replies go on. Refused without local. A client sends it only while the session's features.keepPinned is true. */
           keep?: components['schemas']['Identifier'][]
+          /** @description As on /v1/threads/delete: the directories of the chats that go are removed from the account's Bunker, on one connection, before any chat is deleted, and every directory when every chat goes. A refusal deletes no chat. */
+          bunkerKeys?: components['schemas']['BunkerKeys']
         }
       }
     }
@@ -4738,6 +5001,67 @@ export interface operations {
       default: components['responses']['Error']
     }
   }
+  bunkerKeysCurrent: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description The account's content key, base64. */
+          key: string
+        }
+      }
+    }
+    responses: {
+      /** @description The stored keys. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': {
+            bunkerKeys: components['schemas']['BunkerKeys'] | null
+          }
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  bunkerEnsure: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description The account's content key, base64. */
+          key: string
+          bunkerKeys: components['schemas']['BunkerKeys']
+        }
+      }
+    }
+    responses: {
+      /** @description Where the Bunker is now. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': {
+            status: components['schemas']['BunkerStatus']
+          }
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
   attachmentUpload: {
     parameters: {
       query?: never
@@ -4867,6 +5191,158 @@ export interface operations {
         }
         content: {
           'audio/pcm': string
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  voiceSession: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description The chat the conversation is of, which the replies are runs of. A new chat's id when absent. */
+          threadId?: components['schemas']['Identifier']
+          /** @description The chat the conversation goes on from, as a device chat's turn sends it. A new chat when absent. */
+          thread?: components['schemas']['ThreadInput']
+          profile?: components['schemas']['ProfileInput']
+          presetId?: string | null
+          options?: components['schemas']['TurnOptions']
+        }
+      }
+    }
+    responses: {
+      /** @description The session. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['VoiceSession']
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  voiceRuns: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          ticket: string
+          /** @description The run the client already follows or followed. */
+          after?: string
+        }
+      }
+    }
+    responses: {
+      /** @description The run of the session's latest reply. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': {
+            runId: string | null
+          }
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  voiceRealtime: {
+    parameters: {
+      query: {
+        /** @description The session's sessionId. */
+        session: string
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description The connection is the voice harness's session from here on. */
+      101: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      default: components['responses']['Error']
+    }
+  }
+  voiceCredential: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: {
+      content: {
+        'application/json': Record<string, never>
+      }
+    }
+    responses: {
+      /** @description What the session's model calls carry. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['VoiceCredential']
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  voiceReply: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description The conversation as it was heard. The reply answers its last message, the caller's words; the user and assistant messages before it are what was said since the session opened. Messages of other roles, the voice harness's own instructions among them, are read past. */
+          messages: {
+            role: string
+            content?: string | null
+            tool_calls?: Record<string, never>[]
+            tool_call_id?: string
+          }[]
+          /** @description Read past, as the members below are: the session's own options choose the model and how it works. */
+          model?: string
+          stream?: boolean
+          stream_options?: Record<string, never>
+          max_tokens?: number
+          reasoning_effort?: string
+          tools?: Record<string, never>[]
+          metadata?: Record<string, never>
+        }
+      }
+    }
+    responses: {
+      /** @description The reply's text as it is written. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'text/event-stream': string
         }
       }
       default: components['responses']['Error']
