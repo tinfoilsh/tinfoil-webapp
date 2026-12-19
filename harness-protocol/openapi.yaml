@@ -165,6 +165,8 @@ tags:
       a file's name is not replaced. Deleting a
       chat, or every chat, in either mode removes their directories from
       the Bunker first, and a Bunker that cannot do so refuses the delete.
+      A deletion with bunker: true refuses with RUN_IN_FLIGHT while a
+      selected chat is busy. Retry once its reply has finished.
       These routes are served while the session's features.bunker is true.
   - name: archives
     description: Imports and exports.
