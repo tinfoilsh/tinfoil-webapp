@@ -1,4 +1,3 @@
-import { TfStopAnimated } from '@tinfoilsh/tinfoil-icons/animated'
 import { useEffect, useRef } from 'react'
 import { PiWaveform } from 'react-icons/pi'
 import { cn } from './utils'
@@ -56,8 +55,8 @@ export function VoiceButton({
 
 /**
  * Takes the place of the draft during a spoken conversation: the two voices
- * as cords that swing when they sound, and the button that ends it. The
- * words of both sides are in the chat above.
+ * as cords that swing when they sound, across the whole bar. A touch on
+ * them ends the conversation. The words of both sides are in the chat above.
  */
 export function VoiceBar({
   status,
@@ -72,44 +71,38 @@ export function VoiceBar({
   className?: string
 }) {
   const connecting = status === 'connecting'
-  // The bar takes the place of the control that had the focus: the button
-  // that ends the conversation takes it, for a keyboard to reach.
+  // The bar takes the place of the control that had the focus: it takes the
+  // focus itself, for a keyboard to end the conversation.
   const endRef = useRef<HTMLButtonElement>(null)
   useEffect(() => endRef.current?.focus({ preventScroll: true }), [])
   return (
-    <div className={cn('flex items-center gap-2', className)}>
-      <div className="relative h-16 min-w-0 flex-1">
-        {!connecting && (
-          <VoiceCords analyser={analyser} thinking={status === 'thinking'} />
-        )}
-        {/* What the cords show, in words: read out, and shown until there
-            are cords. */}
-        <span
-          role="status"
-          aria-live="polite"
-          className={
-            connecting
-              ? 'absolute inset-0 flex items-center justify-center truncate px-2 text-sm text-content-secondary'
-              : 'sr-only'
-          }
-        >
-          {STATUS_LABELS[status]}
-        </span>
-      </div>
+    <div className={cn('relative h-16', className)}>
       <button
         ref={endRef}
         type="button"
         onClick={onEnd}
-        className="group flex h-10 w-10 shrink-0 items-center justify-center rounded-site-control bg-primary text-primary-foreground transition-colors hover:bg-primary-hover md:h-8 md:w-8"
+        className="block h-full w-full cursor-pointer rounded-site-control"
         style={{ WebkitTapHighlightColor: 'transparent' }}
         title={END_LABEL}
         aria-label={END_LABEL}
       >
-        <TfStopAnimated
-          className="h-6 w-6 text-current transition-colors md:h-5 md:w-5"
-          aria-hidden="true"
-        />
+        {!connecting && (
+          <VoiceCords analyser={analyser} thinking={status === 'thinking'} />
+        )}
       </button>
+      {/* What the cords show, in words: read out, and shown until there are
+          cords. */}
+      <span
+        role="status"
+        aria-live="polite"
+        className={
+          connecting
+            ? 'pointer-events-none absolute inset-0 flex items-center justify-center truncate px-2 text-sm text-content-secondary'
+            : 'sr-only'
+        }
+      >
+        {STATUS_LABELS[status]}
+      </span>
     </div>
   )
 }

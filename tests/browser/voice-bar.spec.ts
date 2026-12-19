@@ -30,7 +30,7 @@ const reachOf = (color: [number, number, number] | null) => {
   return reach
 }
 
-test('the voice bar draws the voice that sounds as cords swinging in its color', async ({
+test('the voice bar draws the voice that sounds as cords swinging in its color, and a touch on them ends the conversation', async ({
   page,
 }) => {
   const from = resolve('src/styles/tailwind.css')
@@ -58,7 +58,11 @@ test('the voice bar draws the voice that sounds as cords swinging in its color',
           })
           const analyser = (of) => (of === 'microphone' ? microphone : undefined)
           createRoot(document.querySelector('main')).render(
-            <VoiceBar status="hearing" analyser={analyser} onEnd={() => {}} />
+            <VoiceBar
+              status="hearing"
+              analyser={analyser}
+              onEnd={() => { document.title = 'ended' }}
+            />
           )
         `,
       },
@@ -96,7 +100,13 @@ test('the voice bar draws the voice that sounds as cords swinging in its color',
     .poll(() => page.evaluate(reachOf, colors.caller))
     .toBeGreaterThan(2)
   expect(await page.evaluate(reachOf, colors.assistant)).toBeLessThanOrEqual(0)
-  await expect(
-    page.getByRole('button', { name: 'End voice conversation' }),
-  ).toBeVisible()
+  // The cords are the whole bar, and the bar is what ends the conversation.
+  const bar = page.getByRole('button', { name: 'End voice conversation' })
+  const [cords, button] = await Promise.all([
+    page.locator('canvas').boundingBox(),
+    bar.boundingBox(),
+  ])
+  expect(cords).toEqual(button)
+  await page.locator('canvas').click()
+  await expect(page).toHaveTitle('ended')
 })
