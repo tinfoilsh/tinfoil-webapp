@@ -206,9 +206,9 @@ function openInputOptions() {
 
 it('moves the draft to the bottom on voice entry and can stop before the first word', async () => {
   chatPage.premium = true
-  chatPage.publicMetadata = { has_completed_voice_onboarding: true }
+  chatPage.metadata = { has_completed_voice_onboarding: true }
   onTestFinished(() => {
-    chatPage.publicMetadata = {}
+    chatPage.metadata = {}
   })
   signIn({
     session: {

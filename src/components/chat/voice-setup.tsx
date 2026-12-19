@@ -1,11 +1,12 @@
-import { useToast } from '@/hooks/use-toast'
 import {
   voiceSelection,
   type VoiceChoice,
   type VoiceSelection,
 } from '@/services/harness/voice'
-import { completeVoiceOnboarding } from '@/services/voice-onboarding'
-import { logError } from '@/utils/error-handling'
+import {
+  completeVoiceOnboarding,
+  hasCompletedVoiceOnboarding,
+} from '@/services/voice-onboarding'
 import { useUser } from '@clerk/react'
 import { Dialog, DialogPanel, DialogTitle } from '@headlessui/react'
 import { VoiceButton } from '@tinfoil/chat-ui/voice-bar'
@@ -223,36 +224,29 @@ export function VoiceLauncher({
   onStart: (choice?: VoiceChoice) => void
 }) {
   const { user } = useUser()
-  const { toast } = useToast()
   const [openFor, setOpenFor] = useState<string>()
-  const completed =
-    user?.publicMetadata?.has_completed_voice_onboarding === true
+  const start = (selected?: VoiceChoice) => {
+    if (!user) return
+    setOpenFor(undefined)
+    void completeVoiceOnboarding(user)
+    onStart(selected)
+  }
   return (
     <>
       <VoiceButton
         disabled={disabled || !user}
-        onStart={() => (completed ? onStart() : setOpenFor(user?.id))}
+        onStart={() => {
+          if (!user) return
+          if (hasCompletedVoiceOnboarding(user)) start()
+          else setOpenFor(user.id)
+        }}
       />
       {user && openFor === user.id && !disabled && (
         <VoiceDialog
           onboarding
           selection={selection}
           onClose={() => setOpenFor(undefined)}
-          onSave={(selected) => {
-            setOpenFor(undefined)
-            onStart(selected)
-            void completeVoiceOnboarding()
-              .then(() => user.reload())
-              .catch((error) => {
-                logError('Failed to sync voice onboarding', error, {
-                  component: 'VoiceLauncher',
-                })
-                toast({
-                  title: 'Couldn’t sync voice setup',
-                  description: 'You may see the introduction again next time.',
-                })
-              })
-          }}
+          onSave={start}
         />
       )}
     </>

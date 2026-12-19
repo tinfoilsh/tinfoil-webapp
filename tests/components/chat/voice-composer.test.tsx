@@ -1,17 +1,18 @@
 import { ChatInput, type ComposerVoice } from '@/components/chat/chat-input'
 import type { LoadingState } from '@/components/chat/types'
-import { API_BASE_URL } from '@/config'
-import { authTokenManager } from '@/services/auth'
 import { voiceSelection } from '@/services/harness/voice'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { createRef } from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { signIn, testVoiceCatalog } from '../../harness-fixture'
 
 const user = vi.hoisted(() => ({
   id: 'alice',
-  publicMetadata: { has_completed_voice_onboarding: true },
-  reload: vi.fn(),
+  unsafeMetadata: {
+    has_completed_voice_onboarding: true,
+    has_completed_onboarding: true,
+  },
+  update: vi.fn(),
 }))
 vi.mock('@clerk/react', () => ({ useUser: () => ({ user }) }))
 vi.mock('@/components/project', () => ({
@@ -32,11 +33,10 @@ vi.mock('@/components/chat/hooks/use-chat-font', () => ({
 
 describe('ChatInput voice mode', () => {
   beforeEach(() => {
-    user.publicMetadata.has_completed_voice_onboarding = true
-    user.reload.mockReset()
-    authTokenManager.initialize(async () => 'voice-session-jwt')
+    user.id = 'alice'
+    user.unsafeMetadata.has_completed_voice_onboarding = true
+    user.update.mockReset().mockResolvedValue(undefined)
   })
-  afterEach(() => authTokenManager.reset())
 
   const voiceWith = (fields: Partial<ComposerVoice> = {}): ComposerVoice => ({
     status: 'off',
@@ -94,16 +94,17 @@ describe('ChatInput voice mode', () => {
     )
 
     expect(voice.onStart).toHaveBeenCalledOnce()
+    expect(user.update).not.toHaveBeenCalled()
     expect(
       screen.queryByRole('button', { name: 'Stop voice conversation' }),
     ).not.toBeInTheDocument()
   })
 
-  it('waits for confirmation before opening the microphone or syncing the introduction', async () => {
+  it('waits for confirmation and keeps other Clerk preferences when saving the introduction', () => {
     signIn()
-    user.publicMetadata.has_completed_voice_onboarding = false
+    user.unsafeMetadata.has_completed_voice_onboarding = false
     const play = vi.spyOn(HTMLMediaElement.prototype, 'play')
-    const post = vi.fn(async () => new Response(null, { status: 204 }))
+    const post = vi.fn()
     vi.stubGlobal('fetch', post)
     const voice = voiceWith()
     renderComposer(voice)
@@ -116,6 +117,7 @@ describe('ChatInput voice mode', () => {
     fireEvent.click(screen.getByRole('radio', { name: /Lake/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(voice.onStart).not.toHaveBeenCalled()
+    expect(user.update).not.toHaveBeenCalled()
     expect(post).not.toHaveBeenCalled()
     start()
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -133,36 +135,44 @@ describe('ChatInput voice mode', () => {
       voice: 'lake',
       speed: 1.05,
     })
-    await waitFor(() => expect(user.reload).toHaveBeenCalledOnce())
-    expect(post.mock.calls).toEqual([
-      [
-        `${API_BASE_URL}/api/app/voice-onboarding`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: 'Bearer voice-session-jwt',
-            'Content-Type': 'application/json',
-          },
-        },
-      ],
-    ])
+    expect(user.update).toHaveBeenCalledExactlyOnceWith({
+      unsafeMetadata: {
+        has_completed_onboarding: true,
+        has_completed_voice_onboarding: true,
+      },
+    })
+    expect(post).not.toHaveBeenCalled()
   })
 
-  it('starts directly from the introduction without a catalog', async () => {
+  it('keeps setup local to the caller after a failed Clerk update and retries next time', async () => {
     signIn()
-    user.publicMetadata.has_completed_voice_onboarding = false
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response(null, { status: 204 })),
-    )
+    user.unsafeMetadata.has_completed_voice_onboarding = false
+    user.update.mockRejectedValueOnce(new Error('Offline'))
     const voice = voiceWith({ selection: undefined })
-    renderComposer(voice)
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Start voice conversation' }),
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'Start voice' }))
+    const first = renderComposer(voice)
+    const start = () =>
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Start voice conversation' }),
+      )
+    start()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start voice' }))
+    })
     expect(voice.onStart).toHaveBeenCalledWith(undefined)
-    await waitFor(() => expect(user.reload).toHaveBeenCalledOnce())
+    first.unmount()
+    const second = renderComposer(voice)
+    start()
+    expect(voice.onStart).toHaveBeenCalledTimes(2)
+    expect(user.update).toHaveBeenCalledTimes(2)
+    second.unmount()
+    user.id = 'bob'
+    signIn({ userId: user.id })
+    renderComposer(voice)
+    start()
+    expect(
+      screen.getByRole('dialog', { name: 'Talk with Tinfoil' }),
+    ).toBeVisible()
+    expect(voice.onStart).toHaveBeenCalledTimes(2)
   })
 
   it('starts none while a reply runs, which the chat would refuse', () => {
