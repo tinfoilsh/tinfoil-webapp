@@ -85,6 +85,7 @@ export function ImageLightbox({
     src: image.src ?? '',
     alt: image.alt,
   }))
+  const single = slides.length <= 1
   return (
     <Lightbox
       open={open}
@@ -92,6 +93,8 @@ export function ImageLightbox({
       index={index}
       slides={slides}
       styles={LIGHTBOX_STYLES}
+      // One image does not wrap around to itself.
+      carousel={{ finite: single }}
       toolbar={
         onDownload
           ? {
@@ -130,6 +133,8 @@ export function ImageLightbox({
           )
         },
         iconClose: () => <TfBoxX className="yarl__icon" aria-hidden="true" />,
+        buttonPrev: single ? () => null : undefined,
+        buttonNext: single ? () => null : undefined,
         iconError: errorIcon,
         iconLoading: loadingIcon,
       }}
