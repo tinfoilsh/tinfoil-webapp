@@ -1371,7 +1371,7 @@ export interface paths {
     put?: never
     /**
      * Load a public image inside the enclave
-     * @description Fetches an HTTPS image without caller headers or cookies and returns a PNG copy by default. With animated set, GIF sources return a re-encoded GIF preserving animation. Private destinations, nonstandard ports, excessive redirects, oversized downloads and images over the pixel or frame limits are refused. Clients never fall back to downloading the URL directly. A caller loads a bounded number of images at once. An image past them, or one that finds every converter for fetched images busy, waits briefly, then is told to retry with UPSTREAM_REFUSED and Retry-After. A request whose body does not arrive within seconds ends with REQUEST_TIMEOUT.
+     * @description Fetches an HTTPS image without caller headers or cookies and returns a PNG copy by default. With animated set, GIF sources return a re-encoded GIF preserving animation, and an animation over the frame limits returns a PNG of its first frame. Private destinations, nonstandard ports, excessive redirects, oversized downloads and images over the pixel limit are refused. Clients never fall back to downloading the URL directly. A caller loads a bounded number of images at once. An image past them, or one that finds every converter for fetched images busy, waits briefly, then is told to retry with UPSTREAM_REFUSED and Retry-After. A request whose body does not arrive within seconds ends with REQUEST_TIMEOUT.
      */
     post: operations['remoteImage']
     delete?: never
