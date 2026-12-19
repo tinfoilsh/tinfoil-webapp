@@ -73,6 +73,7 @@ export class ConnectorList {
   // replace the connector the change answered with.
   private generation = 0
   private listing: Promise<void> | null = null
+  private readonly updates = new Map<string, Promise<void>>()
   // The storage mode and key the list was last read under.
   private scope?: string
   // The latest sign-in to each connector this tab opened a popup for, by
@@ -140,25 +141,33 @@ export class ConnectorList {
 
   // Shows a connector as the harness answered with it, in place of the one
   // listed. A listing read meanwhile no longer applies.
-  private show(connector: Connector) {
-    this.generation++
-    this.listing = null
+  private show(connector: Connector, adding = false) {
     const { connectors } = this.state
     const listed = connectors.some(({ id }) => id === connector.id)
-    this.set({
-      loading: false,
-      connectors: listed
+    if (!listed && !adding) return
+    this.publishChange(
+      listed
         ? connectors.map((kept) =>
             kept.id === connector.id ? connector : kept,
           )
         : [...connectors, connector],
-    })
+    )
+  }
+
+  // A single row cannot tell us what changed elsewhere in a list we
+  // interrupted, especially the first time we load the account.
+  private publishChange(connectors: Connector[]) {
+    const interrupted = this.listing !== null
+    this.generation++
+    this.listing = null
+    this.set({ loading: false, connectors })
+    if (interrupted) void this.refresh()
   }
 
   // Connects a server, and sends the user to sign in to it when it asks.
   async add(name: string, url: string): Promise<Connector> {
     const answer = await addConnector(this.api, name, url)
-    this.show(answer.connector)
+    this.show(answer.connector, true)
     this.signInIfAsked(answer)
     return answer.connector
   }
@@ -171,7 +180,7 @@ export class ConnectorList {
   }
 
   private signInIfAsked({ connector, authorizationUrl }: ConnectorAnswer) {
-    if (!authorizationUrl) return
+    if (!authorizationUrl || this.api.lifetime.signal.aborted) return
     const opened = openSignIn(authorizationUrl, connector.id, returnAddress())
     if (opened.opened !== 'popup') return
     this.awaited.set(connector.id, opened.signIn)
@@ -227,15 +236,29 @@ export class ConnectorList {
   // Changes a connector. The change shows at once, and goes back when the
   // harness refuses it.
   async update(id: string, changes: ConnectorChanges) {
+    const previous = this.updates.get(id)
+    const save = () => this.saveUpdate(id, changes)
+    const next = previous ? previous.then(save, save) : save()
+    this.updates.set(id, next)
+    try {
+      await next
+    } finally {
+      if (this.updates.get(id) === next) this.updates.delete(id)
+    }
+  }
+
+  private async saveUpdate(id: string, changes: ConnectorChanges) {
     const before = this.state.connectors.find(
       (connector) => connector.id === id,
     )
-    if (before) this.show(changed(before, changes))
+    const optimistic = before && changed(before, changes)
+    if (optimistic) this.show(optimistic)
     try {
       const { connector } = await updateConnector(this.api, id, changes)
       this.show(connector)
     } catch (cause) {
-      if (before) this.show(before)
+      if (before && optimistic && this.state.connectors.includes(optimistic))
+        this.show(before)
       throw cause
     }
   }
@@ -259,14 +282,9 @@ export class ConnectorList {
   async remove(id: string) {
     await deleteConnector(this.api, id)
     this.stopAwaiting(id)
-    this.generation++
-    this.listing = null
-    this.set({
-      loading: false,
-      connectors: this.state.connectors.filter(
-        (connector) => connector.id !== id,
-      ),
-    })
+    this.publishChange(
+      this.state.connectors.filter((connector) => connector.id !== id),
+    )
   }
 }
 

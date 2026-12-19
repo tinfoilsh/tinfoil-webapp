@@ -145,15 +145,13 @@ function ConnectorRow({
 }) {
   const detailsId = useId()
   const [expanded, setExpanded] = useState(false)
-  const [busy, setBusy] = useState<'signIn' | 'refresh' | 'remove' | null>(null)
+  type Action = 'signIn' | 'refresh' | 'remove' | 'update'
+  const [busy, setBusy] = useState<Action | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [confirmingRemoval, setConfirmingRemoval] = useState(false)
   const connected = isConnected(connector)
 
-  const run = async (
-    action: 'signIn' | 'refresh' | 'remove' | null,
-    change: () => Promise<unknown>,
-  ) => {
+  const run = async (action: Action, change: () => Promise<unknown>) => {
     setError(null)
     setBusy(action)
     try {
@@ -181,7 +179,7 @@ function ConnectorRow({
             <span
               className={cn(
                 'h-1.5 w-1.5 shrink-0 rounded-full',
-                connected ? 'bg-emerald-500' : 'bg-orange-500',
+                connected ? 'bg-highlight' : 'bg-content-muted',
               )}
               aria-hidden="true"
             />
@@ -207,10 +205,11 @@ function ConnectorRow({
           <input
             type="checkbox"
             checked={connector.enabled}
+            disabled={busy !== null}
             aria-label={`Use ${connector.name} in chats`}
             onChange={(event) => {
               const enabled = event.target.checked
-              void run(null, () => list.update(connector.id, { enabled }))
+              void run('update', () => list.update(connector.id, { enabled }))
             }}
             className="peer sr-only"
           />
@@ -254,7 +253,7 @@ function ConnectorRow({
                   tool={tool}
                   disabled={busy !== null}
                   onChange={(permission) =>
-                    void run(null, () =>
+                    void run('update', () =>
                       list.update(connector.id, {
                         tools: { [tool.name]: permission },
                       }),
@@ -686,8 +685,8 @@ function AddCustomConnector({
 }
 
 export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
-  const { cloud, keyLocked } = useHarness()
-  const { connectors, loading, listed, error, list } = useConnectors()
+  const { api, cloud, keyLocked, keyReady, error: accountError } = useHarness()
+  const { connectors, listed, error, list } = useConnectors()
   const [catalog, setCatalog] = useState<CatalogEntry[] | null>(null)
   const [addingCustom, setAddingCustom] = useState(false)
   const cardClass = cn(
@@ -733,6 +732,27 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
       </p>
     )
 
+  if (!keyReady)
+    return accountError ? (
+      <div
+        role="alert"
+        className={cn(cardClass, 'p-4 text-sm text-content-secondary')}
+      >
+        Your account could not be loaded.{' '}
+        <button
+          type="button"
+          className="text-link hover:underline"
+          onClick={() => void api.refreshProfile()}
+        >
+          Try again
+        </button>
+      </div>
+    ) : (
+      <p role="status" className="p-4 text-sm text-content-muted">
+        Loading your connectors…
+      </p>
+    )
+
   return (
     <>
       <div className="space-y-3">
@@ -765,7 +785,7 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
                 Try again
               </button>
             </div>
-          ) : !listed && loading ? (
+          ) : !listed ? (
             <p role="status" className="p-4 text-sm text-content-muted">
               Loading your connectors…
             </p>

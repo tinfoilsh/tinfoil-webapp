@@ -144,7 +144,14 @@ describe('the composer’s connectors', () => {
     // The app checks for changes as its window gains focus.
     const checkForChanges = () =>
       act(async () => {
+        const synced = new Promise<void>((resolve) => {
+          const stop = api.syncStatus.subscribe(() => {
+            stop()
+            resolve()
+          })
+        })
         window.dispatchEvent(new Event('focus'))
+        await synced
       })
     onTestFinished(api.watchChanges())
     renderComposer(true)

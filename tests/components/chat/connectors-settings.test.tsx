@@ -1,4 +1,5 @@
 import { ConnectorsSettings } from '@/components/chat/connectors-settings'
+import { ConnectorList } from '@/hooks/use-connectors'
 import { unconfirmed, unverified } from '@/services/harness/protocol'
 import { HarnessError } from '@/services/harness/sse'
 import type { Connector } from '@/services/harness/types'
@@ -66,6 +67,67 @@ const requests = (path: string) =>
   client.post.mock.calls.filter(([called]) => called === path)
 
 describe('the Connectors settings', () => {
+  it('keeps existing connectors when an add finishes before the first listing', async () => {
+    const list = new ConnectorList(signIn({ cloud: true, session }))
+    const first = connector()
+    const added = connector({
+      id: 'next',
+      name: 'Notes',
+      url: 'https://notes.test/mcp',
+    })
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let saved = false
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/connectors/add') {
+        saved = true
+        return { connector: added }
+      }
+      if (path !== '/v1/connectors/list') throw new Error(`Unexpected ${path}`)
+      if (saved) return { connectors: [first, added] }
+      await held
+      return { connectors: [first] }
+    })
+    const original = list.refresh()
+    await waitFor(() => expect(requests('/v1/connectors/list')).toHaveLength(1))
+    await list.add(added.name, added.url)
+    release()
+    await original
+    await waitFor(() => expect(list.read().connectors).toEqual([first, added]))
+    expect(list.read().listed).toBe(true)
+  })
+
+  it('saves a second edit after a refused first edit without undoing the second choice', async () => {
+    const list = new ConnectorList(signIn({ cloud: true, session }))
+    const initial = connector()
+    const renamed = connector({ name: 'Team docs' })
+    let refuse!: () => void
+    const pending = new Promise<never>((_, reject) => {
+      refuse = () => reject(new Error('refused'))
+    })
+    client.post.mockImplementation(
+      async (path: string, input: Record<string, unknown>) => {
+        if (path === '/v1/connectors/list') return { connectors: [initial] }
+        if (path !== '/v1/connectors/update')
+          throw new Error(`Unexpected ${path}`)
+        return input.enabled === false ? pending : { connector: renamed }
+      },
+    )
+    await list.refresh()
+    const first = list.update(initial.id, { enabled: false })
+    const second = list.update(initial.id, { name: renamed.name })
+    await waitFor(() =>
+      expect(requests('/v1/connectors/update')).toHaveLength(1),
+    )
+    refuse()
+    await expect(first).rejects.toThrow('refused')
+    await second
+    expect(list.read().connectors).toEqual([renamed])
+    expect(requests('/v1/connectors/update')).toHaveLength(2)
+  })
+
   it('connects a server the catalog lists and shows it as added', async () => {
     answer = async (path) => {
       if (path !== '/v1/connectors/add')
@@ -128,6 +190,10 @@ describe('the Connectors settings', () => {
     expect(
       within(permission).getByRole('radio', { name: 'Always allow' }),
     ).toHaveAttribute('aria-checked', 'true')
+    expect(
+      within(permission).getByRole('radio', { name: 'Off' }),
+    ).toBeDisabled()
+    expect(screen.getByLabelText('Use Docs in chats')).toBeDisabled()
     await waitFor(() =>
       expect(requests('/v1/connectors/update')).toEqual([
         [
@@ -152,6 +218,7 @@ describe('the Connectors settings', () => {
       within(permission).getByRole('radio', { name: 'Ask first' }),
     ).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.getByLabelText('Use Docs in chats')).toBeEnabled()
   })
 
   it('asks for a sign-in once listing its tools finds a connector signed out', async () => {

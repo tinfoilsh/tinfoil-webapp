@@ -400,19 +400,22 @@ it('asks the harness for connectors in cloud chats alone, while the session offe
     ...testSession,
     features: { ...testSession.features, connectors: true },
   }
+  signIn({ cloud: true, session })
   client.post.mockImplementation(async (path: string) => {
     if (path === '/v1/connectors/list') return { connectors: [] }
     if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
     if (path === '/v1/projects/list') return { projects: [], nextCursor: null }
     throw new Error(`Unexpected ${path}`)
   })
-  signIn({ cloud: true, session })
   answerTurns()
   const cloud = render(view())
 
   await send('Find my notes')
   await waitFor(() => expect(sentTurns()).toHaveLength(1))
   expect(sentTurns()[0].options).toMatchObject({ connectors: true })
+  expect(
+    client.post.mock.calls.some(([path]) => path === '/v1/connectors/list'),
+  ).toBe(true)
   cloud.unmount()
 
   signIn({ session })
@@ -421,6 +424,9 @@ it('asks the harness for connectors in cloud chats alone, while the session offe
   await send('Find my notes')
   await waitFor(() => expect(sentTurns()).toHaveLength(1))
   expect(sentTurns()[0].options).not.toHaveProperty('connectors')
+  expect(
+    client.post.mock.calls.some(([path]) => path === '/v1/connectors/list'),
+  ).toBe(false)
 })
 
 it('stops a streaming reply when Escape is pressed in the composer', async () => {
