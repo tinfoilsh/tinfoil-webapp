@@ -147,7 +147,8 @@ describe('ChatInput voice mode', () => {
   it('keeps setup local to the caller after a failed Clerk update and retries next time', async () => {
     signIn()
     user.unsafeMetadata.has_completed_voice_onboarding = false
-    user.update.mockRejectedValueOnce(new Error('Offline'))
+    const sync = Promise.withResolvers<void>()
+    user.update.mockReturnValueOnce(sync.promise)
     const voice = voiceWith({ selection: undefined })
     const first = renderComposer(voice)
     const start = () =>
@@ -155,24 +156,26 @@ describe('ChatInput voice mode', () => {
         screen.getByRole('button', { name: 'Start voice conversation' }),
       )
     start()
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Start voice' }))
-    })
+    fireEvent.click(screen.getByRole('button', { name: 'Start voice' }))
     expect(voice.onStart).toHaveBeenCalledWith(undefined)
     first.unmount()
-    const second = renderComposer(voice)
-    start()
-    expect(voice.onStart).toHaveBeenCalledTimes(2)
-    expect(user.update).toHaveBeenCalledTimes(2)
-    second.unmount()
     user.id = 'bob'
     signIn({ userId: user.id })
-    renderComposer(voice)
+    const second = renderComposer(voice)
     start()
     expect(
       screen.getByRole('dialog', { name: 'Talk with Tinfoil' }),
     ).toBeVisible()
+    expect(voice.onStart).toHaveBeenCalledOnce()
+    await act(async () => sync.reject(new Error('Offline')))
+    second.unmount()
+
+    user.id = 'alice'
+    signIn({ userId: user.id })
+    renderComposer(voice)
+    start()
     expect(voice.onStart).toHaveBeenCalledTimes(2)
+    expect(user.update).toHaveBeenCalledTimes(2)
   })
 
   it('starts none while a reply runs, which the chat would refuse', () => {

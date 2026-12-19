@@ -25,9 +25,10 @@ export function hasCompletedVoiceOnboarding(user: User) {
 
 export async function completeVoiceOnboarding(user: User) {
   if (syncedOrPending(user)) return
-  pending.add(user.id)
+  const userId = user.id
+  pending.add(userId)
   try {
-    localStorage.setItem(keyFor(user.id), 'true')
+    localStorage.setItem(keyFor(userId), 'true')
   } catch (error) {
     logError('Could not save voice onboarding on this device', error, {
       component: 'VoiceLauncher',
@@ -45,6 +46,6 @@ export async function completeVoiceOnboarding(user: User) {
       component: 'VoiceLauncher',
     })
   } finally {
-    pending.delete(user.id)
+    pending.delete(userId)
   }
 }
