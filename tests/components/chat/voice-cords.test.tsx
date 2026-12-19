@@ -1,28 +1,48 @@
 import { act, render } from '@testing-library/react'
 import { VOICE_CORDS_CONSTANTS, VoiceCords } from '@tinfoil/chat-ui/voice-cords'
 import {
-  againstLoudest,
-  bandLevels,
+  bandDecibels,
   blurInk,
   CORD_COUNT,
-  cordRows,
-  cordSpan,
   dithered,
   followLevels,
+  QUIETEST_VOICE_DB,
+  voiceLevels,
 } from '@tinfoil/chat-ui/voice-cords-model'
 import { describe, expect, it, vi } from 'vitest'
 
 const SAMPLE_RATE = 48_000
 const LINES = 1024
-const FULL = 255
 // A line of the spectrum inside the lowest band, and one inside the highest.
 const LOW_LINE = 5
 const HIGH_LINE = 150
+// How loud the loudest line of a reply is as it is played, and of a voice as
+// a microphone opened as it is sends it, in decibels.
+const REPLY_DB = -35
+const MICROPHONE_DB = -62
+// A voice too quiet to tell from a room by its sound alone.
+const FAINT_DB = -80
+const ROOM_NOISE_DB = -85
 
-const spectrumWith = (line: number, value = FULL) => {
-  const spectrum = new Uint8Array(LINES)
-  spectrum[line] = value
+const spectrumWith = (lines: Record<number, number>) => {
+  const spectrum = new Float32Array(LINES).fill(-Infinity)
+  for (const [line, decibels] of Object.entries(lines))
+    spectrum[Number(line)] = decibels
   return spectrum
+}
+
+// How far under its loudest band each band of a voice is, in decibels: loud
+// in its low bands, less so in its high ones, and almost nothing in the last.
+const VOICE_UNDER_LOUDEST_DB = [0, 6, 12, 18, 24, 30, 36, 48]
+const voiceAt = (loudest: number) =>
+  Float32Array.from(VOICE_UNDER_LOUDEST_DB, (under) => loudest - under)
+const swingsOf = (
+  bands: Float32Array,
+  { loudest = QUIETEST_VOICE_DB, heard = false } = {},
+) => {
+  const levels = new Float32Array(CORD_COUNT)
+  const next = voiceLevels(bands, loudest, heard, levels)
+  return { levels: [...levels].map((level) => Number(level.toFixed(2))), next }
 }
 
 describe('the bands of a voice', () => {
@@ -30,39 +50,62 @@ describe('the bands of a voice', () => {
     { line: LOW_LINE, band: 0 },
     { line: HIGH_LINE, band: CORD_COUNT - 1 },
   ])('a tone at line $line sounds band $band alone', ({ line, band }) => {
-    const levels = bandLevels(
-      spectrumWith(line),
+    const bands = bandDecibels(
+      spectrumWith({ [line]: REPLY_DB }),
       SAMPLE_RATE,
       new Float32Array(CORD_COUNT),
     )
 
-    expect([...levels].map((level, index) => [index, level])).toEqual(
-      [...levels].map((_, index) => [index, index === band ? 1 : 0]),
+    expect([...bands]).toEqual(
+      Array.from({ length: CORD_COUNT }, (_, index) =>
+        index === band ? REPLY_DB : -Infinity,
+      ),
     )
   })
 
-  it('reads the noise of a room as silence', () => {
-    const levels = bandLevels(
-      new Uint8Array(LINES).fill(25),
-      SAMPLE_RATE,
-      new Float32Array(CORD_COUNT),
-    )
-
-    expect([...levels]).toEqual(new Array(CORD_COUNT).fill(0))
+  it("swings each cord by how near its band is to the voice's loudest, and none for a band far under it", () => {
+    expect(swingsOf(voiceAt(REPLY_DB)).levels).toEqual([
+      1, 0.86, 0.71, 0.57, 0.43, 0.29, 0.14, 0,
+    ])
   })
 
-  it('moves the cords as far for a quiet voice as for a loud one, but not for a faint sound', () => {
-    const quiet = Float32Array.of(0.3, 0.15)
-    const loud = Float32Array.of(1, 0.5)
-    const faint = Float32Array.of(0.05, 0)
+  it('moves the cords as far for a voice a microphone sends quietly as for a reply played loud', () => {
+    expect(swingsOf(voiceAt(MICROPHONE_DB)).levels).toEqual(
+      swingsOf(voiceAt(REPLY_DB)).levels,
+    )
+  })
 
-    const quietest = againstLoudest(quiet, 0.3)
-    againstLoudest(loud, 1)
-    againstLoudest(faint, 0)
+  it('reads the noise of a room as silence, and keeps the loudest the voice has been', () => {
+    const room = new Float32Array(CORD_COUNT).fill(ROOM_NOISE_DB)
 
-    expect([...quiet]).toEqual([...loud])
-    expect(quietest).toBeCloseTo(0.3)
-    expect(faint[0]).toBeLessThan(0.5)
+    expect(swingsOf(room, { loudest: MICROPHONE_DB })).toEqual({
+      levels: new Array(CORD_COUNT).fill(0),
+      next: MICROPHONE_DB,
+    })
+  })
+
+  it('takes a faint sound for a voice only where the conversation hears someone speak', () => {
+    const faint = voiceAt(FAINT_DB)
+
+    expect(swingsOf(faint).levels).toEqual(new Array(CORD_COUNT).fill(0))
+    const heard = swingsOf(faint, { heard: true })
+    // Against the quietest voice the cords are held to, not blown up to a
+    // loud one.
+    expect(heard.next).toBe(QUIETEST_VOICE_DB)
+    expect(heard.levels.slice(0, 3)).toEqual([0.76, 0.62, 0.48])
+    // Nor is the room, further under the voice than a voice is.
+    expect(
+      swingsOf(new Float32Array(CORD_COUNT).fill(-110), { heard: true }).levels,
+    ).toEqual(new Array(CORD_COUNT).fill(0))
+  })
+
+  it('swings less for a quieter word after a loud one, and lets the loudest of late fall while the voice goes on', () => {
+    const loud = swingsOf(voiceAt(REPLY_DB))
+    const quieter = swingsOf(voiceAt(REPLY_DB - 21), { loudest: loud.next })
+
+    expect(quieter.levels[0]).toBe(0.5)
+    expect(quieter.next).toBeLessThan(loud.next)
+    expect(quieter.next).toBeGreaterThan(REPLY_DB - 1)
   })
 
   it('follows a sound up faster than it lets it ring out', () => {
@@ -77,55 +120,6 @@ describe('the bands of a voice', () => {
     expect(up).toBeGreaterThan(0)
     expect(down).toBeGreaterThan(0)
     expect(up).toBeGreaterThan(2 * down)
-  })
-})
-
-describe('a cord on the grid', () => {
-  const ROWS = 21
-  const MIDDLE = 10
-  const REACH = 0.4
-  const rowsOf = (cord: number, swing: number, columns = 41) =>
-    cordRows(cord, swing, 0, ROWS, REACH, new Int16Array(columns))
-
-  it('lies on the middle row at rest', () => {
-    expect(new Set(rowsOf(0, 0))).toEqual(new Set([MIDDLE]))
-  })
-
-  it('is held at both ends and swings in one bulge more for each cord', () => {
-    const lowest = rowsOf(0, 1)
-    const second = rowsOf(1, 1)
-
-    expect([lowest[0], lowest[20], lowest[40]]).toEqual([MIDDLE, 18, MIDDLE])
-    // Two bulges: one to each side of the rest line, with a still point
-    // between them.
-    expect([second[0], second[10], second[20], second[30], second[40]]).toEqual(
-      [MIDDLE, 16, MIDDLE, 4, MIDDLE],
-    )
-  })
-
-  it('stays on the grid however loud its band', () => {
-    const rows = rowsOf(0, 50)
-
-    expect(Math.min(...rows)).toBeGreaterThanOrEqual(0)
-    expect(Math.max(...rows)).toBe(ROWS - 1)
-  })
-
-  it('stays in one piece where it climbs several rows between two columns', () => {
-    const columns = 9
-    const rows = cordRows(3, 1, 0, 61, REACH, new Int16Array(columns))
-    const steps = [...rows].slice(1).map((row, at) => Math.abs(row - rows[at]))
-    expect(Math.max(...steps)).toBeGreaterThan(1)
-
-    for (let column = 1; column < columns; column++) {
-      const [top, bottom] = cordSpan(rows, column)
-      const before = rows[column - 1]
-      expect(top).toBeLessThanOrEqual(rows[column])
-      expect(bottom).toBeGreaterThanOrEqual(rows[column])
-      // The span ends on the row beside the one the cord was in.
-      expect(Math.min(Math.abs(top - before), Math.abs(bottom - before))).toBe(
-        1,
-      )
-    }
   })
 })
 
@@ -174,6 +168,7 @@ interface Cell {
   color: string
   column: number
   row: number
+  columns: number
   rows: number
 }
 
@@ -187,8 +182,8 @@ function stubCanvas(width: number, height: number) {
     clearRect: () => {
       cells.length = 0
     },
-    fillRect(column: number, row: number, _columns: number, rows: number) {
-      cells.push({ color: context.fillStyle, column, row, rows })
+    fillRect(column: number, row: number, columns: number, rows: number) {
+      cells.push({ color: context.fillStyle, column, row, columns, rows })
     },
   }
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
@@ -219,13 +214,19 @@ function stubCanvas(width: number, height: number) {
   }
 }
 
-const voiceOf = (line: number) =>
+// An analyser that hears a voice whose bands are this loud, by a line of
+// each band.
+const BAND_LINES = [5, 10, 16, 26, 41, 64, 102, 150]
+const voiceOf = (bands: Float32Array | number) =>
   ({
     fftSize: 0,
     context: { sampleRate: SAMPLE_RATE },
-    getByteFrequencyData: (spectrum: Uint8Array) => {
-      spectrum.fill(0)
-      spectrum[line] = FULL
+    getFloatFrequencyData: (spectrum: Float32Array) => {
+      spectrum.fill(-Infinity)
+      if (typeof bands === 'number') spectrum[bands] = REPLY_DB
+      else
+        for (const [band, line] of BAND_LINES.entries())
+          spectrum[line] = bands[band]
     },
   }) as unknown as AnalyserNode
 
@@ -245,21 +246,58 @@ describe('VoiceCords', () => {
   const HEIGHT = 300
   const MIDDLE = Math.round((HEIGHT / CELL_PX - 1) / 2)
 
-  it('draws both voices at rest as one line of cells across the bar', () => {
+  it('draws the cords at rest as one line across the bar', () => {
     const canvas = stubCanvas(120, HEIGHT)
     render(<VoiceCords analyser={() => undefined} />)
 
     canvas.frames(3)
 
-    expect(new Set(canvas.cells.map(({ row }) => row))).toEqual(
-      new Set([MIDDLE]),
+    expect(canvas.cells).toEqual([
+      {
+        color: ASSISTANT,
+        column: 0,
+        row: MIDDLE,
+        columns: 120 / CELL_PX,
+        rows: 1,
+      },
+    ])
+  })
+
+  it('draws a voice that sounds as the blur of its swing alone: neither the line of the rest nor one of a cord', () => {
+    const canvas = stubCanvas(120, HEIGHT)
+    render(
+      <VoiceCords
+        analyser={(of) => (of === 'playback' ? voiceOf(LOW_LINE) : undefined)}
+      />,
     )
-    expect(new Set(canvas.cells.map(({ column }) => column)).size).toBe(
-      120 / CELL_PX,
+
+    canvas.frames(6)
+
+    expect(canvas.cells.length).toBeGreaterThan(100)
+    expect(
+      canvas.cells.filter(({ columns, rows }) => columns !== 1 || rows !== 1),
+    ).toEqual([])
+  })
+
+  it('draws a voice the same after the assistant has thought as before', () => {
+    const canvas = stubCanvas(120, HEIGHT)
+    const voice = voiceOf(LOW_LINE)
+    const cords = (thinking: boolean) => (
+      <VoiceCords
+        analyser={(of) => (of === 'microphone' ? voice : undefined)}
+        thinking={thinking}
+      />
     )
-    expect(new Set(canvas.cells.map(({ color }) => color))).toEqual(
-      new Set([CALLER, ASSISTANT]),
-    )
+    const page = render(cords(false))
+    canvas.frames(40)
+    const before = canvas.cells.filter(({ color }) => color === CALLER)
+
+    page.rerender(cords(true))
+    page.rerender(cords(false))
+    canvas.frames(40)
+
+    expect(before.length).toBeGreaterThan(100)
+    expect(canvas.cells.filter(({ color }) => color === CALLER)).toEqual(before)
   })
 
   it('swings the cords of the voice that sounds, in its own color', () => {
@@ -276,19 +314,51 @@ describe('VoiceCords', () => {
     expect(reachOf(canvas.cells, ASSISTANT, MIDDLE)).toBe(0)
   })
 
-  it('sets the range it hears a voice in, on an analyser of any size', () => {
+  it("swings the caller's cords as far as the assistant's, though the microphone sends its voice far more quietly", () => {
     const canvas = stubCanvas(120, HEIGHT)
-    // The size an analyser has when it is made is the one the cords use.
-    const voice = Object.assign(voiceOf(LOW_LINE), {
-      fftSize: VOICE_CORDS_CONSTANTS.VOICE_CORDS_ANALYSER_LINES,
-    })
+    render(
+      <VoiceCords
+        analyser={(of) =>
+          voiceOf(voiceAt(of === 'microphone' ? MICROPHONE_DB : REPLY_DB))
+        }
+      />,
+    )
+
+    canvas.frames(6)
+
+    const assistant = reachOf(canvas.cells, ASSISTANT, MIDDLE)
+    expect(assistant).toBeGreaterThan(20)
+    expect(reachOf(canvas.cells, CALLER, MIDDLE)).toBe(assistant)
+  })
+
+  it("moves the caller's cords for a faint voice once the conversation hears it", () => {
+    const canvas = stubCanvas(120, HEIGHT)
+    const microphone = voiceOf(voiceAt(FAINT_DB))
+    const cords = (hearing: boolean) => (
+      <VoiceCords
+        analyser={(of) => (of === 'microphone' ? microphone : undefined)}
+        hearing={hearing}
+      />
+    )
+    const page = render(cords(false))
+    canvas.frames(6)
+    expect(reachOf(canvas.cells, CALLER, MIDDLE)).toBe(0)
+
+    page.rerender(cords(true))
+    canvas.frames(6)
+
+    expect(reachOf(canvas.cells, CALLER, MIDDLE)).toBeGreaterThan(20)
+  })
+
+  it('sets how finely and how steadily it hears a voice, on an analyser of any size', () => {
+    const canvas = stubCanvas(120, HEIGHT)
+    const voice = voiceOf(LOW_LINE)
     render(<VoiceCords analyser={() => voice} />)
 
     canvas.frames(1)
 
     expect(voice).toMatchObject({
-      minDecibels: VOICE_CORDS_CONSTANTS.VOICE_CORDS_ANALYSER_QUIETEST_DB,
-      maxDecibels: VOICE_CORDS_CONSTANTS.VOICE_CORDS_ANALYSER_LOUDEST_DB,
+      fftSize: VOICE_CORDS_CONSTANTS.VOICE_CORDS_ANALYSER_LINES,
       smoothingTimeConstant:
         VOICE_CORDS_CONSTANTS.VOICE_CORDS_ANALYSER_SMOOTHING,
     })

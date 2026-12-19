@@ -1,8 +1,8 @@
 // The cords of voice mode, their pure pieces. Each cord stands for a band of a
 // voice and swings the way a string held at both ends does: in one bulge for
-// the lowest band, in more and shorter ones for the higher bands. They are
-// drawn on a coarse grid, a cell at a time, with the blur of their swing as an
-// ordered dither. The component owns the canvas and the clock.
+// the lowest band, in more and shorter ones for the higher bands. What is
+// drawn of a cord is the blur of its swing, on a coarse grid, a cell at a
+// time, as an ordered dither. The component owns the canvas.
 
 /** The edges of the bands, in hertz: from a low voice's pitch to the hiss of an s. */
 export const CORD_BAND_EDGES_HZ = [
@@ -11,18 +11,13 @@ export const CORD_BAND_EDGES_HZ = [
 
 export const CORD_COUNT = CORD_BAND_EDGES_HZ.length - 1
 
-/** The share of an analyser's range that counts as silence: a room is never quite still. */
-const QUIET_LEVEL = 0.12
-
-const BYTE_MAX = 255
-
 /**
- * How loud each band is, from 0 to 1, in a spectrum as an `AnalyserNode`
- * gives it with `getByteFrequencyData`. A band is as loud as its loudest
- * line: a voice puts its harmonics in a few of them.
+ * How loud each band of a voice is, in decibels, in a spectrum as an
+ * `AnalyserNode` gives it with `getFloatFrequencyData`. A band is as loud as
+ * its loudest line: a voice puts its harmonics in a few of them.
  */
-export function bandLevels(
-  spectrum: Uint8Array,
+export function bandDecibels(
+  spectrum: Float32Array,
   sampleRate: number,
   into: Float32Array,
 ): Float32Array {
@@ -39,34 +34,60 @@ export function bandLevels(
         Math.round(CORD_BAND_EDGES_HZ[band + 1] / hertzPerLine),
       ),
     )
-    let loudest = 0
+    let loudest = -Infinity
     for (let line = from; line < to; line++) {
       loudest = Math.max(loudest, spectrum[line])
     }
-    into[band] = Math.max(
-      0,
-      (loudest / BYTE_MAX - QUIET_LEVEL) / (1 - QUIET_LEVEL),
-    )
+    into[band] = loudest
   }
   return into
 }
 
 /**
- * A voice's cords swing against the loudest it has been of late, so that a
- * quiet voice moves them as far as a loud one. That loudest falls by
- * LOUDEST_FALL a frame, and is never taken to be under QUIETEST_VOICE: a
- * room's noise is not a voice.
+ * A sound under ROOM_DB is taken for the room's, not for a voice, and moves
+ * no cord: a room is never quite still. Where the conversation says that
+ * someone speaks, a sound counts as their voice when it is within
+ * HEARD_WITHIN_DB of the loudest that voice has been of late: a microphone
+ * opened as it is sends a voice far more quietly than a reply is played.
  */
-const LOUDEST_FALL = 0.997
-const QUIETEST_VOICE = 0.25
+const ROOM_DB = -72.8
+const HEARD_WITHIN_DB = 30
 
-/** Scales a voice's band levels against the loudest it has been of late, and returns that loudest for the next frame. */
-export function againstLoudest(levels: Float32Array, loudest: number): number {
-  let now = 0
-  for (const level of levels) now = Math.max(now, level)
-  const against = Math.max(now, loudest * LOUDEST_FALL, QUIETEST_VOICE)
-  for (let band = 0; band < levels.length; band++) {
-    levels[band] = levels[band] / against
+/**
+ * A voice's cords swing against the loudest the voice has been of late, so
+ * that a quiet voice moves them as a loud one does: a band swings its cord
+ * all the way when it is that loud, and not at all when it is SPAN_DB under
+ * it. That loudest falls by LOUDEST_FALL_DB a frame while the voice sounds,
+ * and is never taken to be under QUIETEST_VOICE_DB.
+ */
+const SPAN_DB = 42
+const LOUDEST_FALL_DB = 0.05
+export const QUIETEST_VOICE_DB = -70
+
+/**
+ * How far each cord swings for a voice, from 0 to 1, given how loud its
+ * bands are now and the loudest the voice has been of late. `heard` is
+ * whether the conversation says that this voice speaks. Returns that loudest
+ * for the next frame.
+ */
+export function voiceLevels(
+  decibels: Float32Array,
+  loudest: number,
+  heard: boolean,
+  into: Float32Array,
+): number {
+  let now = -Infinity
+  for (const band of decibels) now = Math.max(now, band)
+  if (now <= ROOM_DB && !(heard && now > loudest - HEARD_WITHIN_DB)) {
+    into.fill(0)
+    return loudest
+  }
+  const against = Math.max(now, loudest - LOUDEST_FALL_DB, QUIETEST_VOICE_DB)
+  for (let band = 0; band < into.length; band++) {
+    into[band] = Math.min(
+      1,
+      Math.max(0, 1 - (against - decibels[band]) / SPAN_DB),
+    )
   }
   return against
 }
@@ -92,57 +113,6 @@ export function followLevels(swings: Float32Array, levels: Float32Array): void {
 export function cordReach(cord: number, along: number): number {
   const bulges = cord + 1
   return Math.abs(Math.sin(bulges * Math.PI * along)) / Math.sqrt(bulges)
-}
-
-/** Where a cord is at `along` its length, from -1 to 1 of its swing, at `phase` of its swing. */
-export function cordOffset(cord: number, along: number, phase: number): number {
-  const bulges = cord + 1
-  return (
-    (Math.sin(bulges * Math.PI * along) * Math.cos(phase)) / Math.sqrt(bulges)
-  )
-}
-
-/** How many times a second a cord is seen to swing: slow enough to follow, the higher cords faster. */
-export function cordSwingsPerSecond(cord: number): number {
-  return 1.1 + 0.45 * cord
-}
-
-/**
- * The cells of one column that a cord fills on a grid: from the row it is in
- * to the row it is in at the column before, so that a cord that climbs
- * several rows between two columns stays in one piece. `rows` are the
- * cord's rows by column, as `cordRows` gives them.
- */
-export function cordSpan(rows: Int16Array, column: number): [number, number] {
-  const row = rows[column]
-  if (column === 0) return [row, row]
-  const before = rows[column - 1]
-  if (before === row) return [row, row]
-  // The step belongs to this column, up to the row beside the one before.
-  return before < row ? [before + 1, row] : [row, before - 1]
-}
-
-/**
- * The row of each column that a cord is in, on a grid of `into.length`
- * columns by `gridRows` rows whose middle row is the cord at rest. `reach` is
- * how far the lowest cord swings at its loudest, as a share of the height.
- */
-export function cordRows(
-  cord: number,
-  swing: number,
-  phase: number,
-  gridRows: number,
-  reach: number,
-  into: Int16Array,
-): Int16Array {
-  const middle = (gridRows - 1) / 2
-  const last = Math.max(1, into.length - 1)
-  for (let column = 0; column < into.length; column++) {
-    const offset = cordOffset(cord, column / last, phase)
-    const row = Math.round(middle + swing * reach * gridRows * offset)
-    into[column] = Math.min(gridRows - 1, Math.max(0, row))
-  }
-  return into
 }
 
 /**

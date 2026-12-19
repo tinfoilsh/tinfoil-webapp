@@ -87,7 +87,11 @@ export function VoiceBar({
         aria-label={END_LABEL}
       >
         {!connecting && (
-          <VoiceCords analyser={analyser} thinking={status === 'thinking'} />
+          <VoiceCords
+            analyser={analyser}
+            thinking={status === 'thinking'}
+            hearing={status === 'hearing'}
+          />
         )}
       </button>
       {/* What the cords show, in words: read out, and shown until there are
