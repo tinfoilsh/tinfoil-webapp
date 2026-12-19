@@ -219,13 +219,13 @@ describe('voice mode', () => {
     expect(onError).toHaveBeenCalledExactlyOnceWith(refused)
   })
 
-  it('closes an assistant ended while the browser is asked for the microphone only once the microphone has opened', async () => {
+  it('closes the session at once when it ends while the browser is asked for the microphone', async () => {
     const { chat } = voiceChat()
-    let grant!: () => void
+    let refuse!: (error: Error) => void
     assistant.startMicrophone.mockImplementationOnce(
       () =>
-        new Promise<void>((resolve) => {
-          grant = resolve
+        new Promise<void>((_resolve, reject) => {
+          refuse = reject
         }),
     )
     const onError = vi.fn()
@@ -239,16 +239,15 @@ describe('voice mode', () => {
     await waitFor(() => expect(assistant.startMicrophone).toHaveBeenCalled())
 
     act(() => page.result.current.stop())
+    expect(assistant.close).toHaveBeenCalledOnce()
     expect(page.result.current.status).toBe('off')
-    // Closed now, the assistant would not stop the microphone it is given.
-    expect(assistant.close).not.toHaveBeenCalled()
 
+    // The closed assistant gives the microphone back and says so.
     await act(async () => {
-      grant()
+      refuse(new Error('the session is over'))
       await starting
     })
-    expect(assistant.close).toHaveBeenCalledOnce()
-    expect(chat.hear).not.toHaveBeenCalled()
+    expect(chat.follow).not.toHaveBeenCalled()
     expect(onError).not.toHaveBeenCalled()
   })
 
