@@ -19,6 +19,7 @@ import {
   TfQuote,
   TfStack,
   TfWebSearch,
+  TfXmark,
 } from '@tinfoilsh/tinfoil-icons'
 import {
   TfFolderAnimated,
@@ -583,13 +584,18 @@ export const ChatInput = memo(function ChatInput({
                         removeDocument(doc.id)
                       }}
                       className={cn(
-                        'absolute right-1.5 top-1.5 z-10 flex h-5 w-5 items-center justify-center text-content-secondary transition-colors hover:text-content-primary',
-                        doc.pdf &&
-                          'rounded-full bg-surface-raised shadow-sm ring-1 ring-border-subtle',
+                        'absolute right-1.5 top-1.5 z-10 flex items-center justify-center text-content-secondary transition-colors hover:text-content-primary',
+                        doc.pdf
+                          ? 'h-6 w-6 rounded-full bg-surface-raised shadow-sm ring-1 ring-border-subtle'
+                          : 'h-5 w-5',
                       )}
                       aria-label={`Remove ${doc.name}`}
                     >
-                      <TfBoxX className="h-4 w-4" aria-hidden="true" />
+                      {doc.pdf ? (
+                        <TfXmark className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <TfBoxX className="h-4 w-4" aria-hidden="true" />
+                      )}
                     </button>
                   )}
                   <ComposerFilePreview doc={doc} />
