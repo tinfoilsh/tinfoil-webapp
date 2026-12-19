@@ -2033,23 +2033,27 @@ describe('attested harness transport', () => {
       },
     )
 
-    it('allows a cold start for Bunker cleanup but still bounds a stalled delete', async () => {
-      fakeTimeouts()
-      const { client, signalOf } = stalled()
-      const request = track(
-        client.post('/v1/threads/delete', { id: 't', bunker: true }),
-      )
-      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS)
-      expect(request.settled).toBe(false)
-      expect(signalOf(0)?.aborted).toBe(false)
-      await vi.advanceTimersByTimeAsync(
-        BUNKER_DELETE_TIMEOUT_MS - REQUEST_TIMEOUT_MS,
-      )
-      expect(request.failure).toMatchObject({
-        detail: { code: 'CONNECTION', action: 'retry' },
-      })
-      expect(signalOf(0)?.aborted).toBe(true)
-    })
+    it.each([
+      { path: '/v1/threads/delete', input: { id: 't', bunker: true } },
+      { path: '/v1/threads/delete-all', input: { bunker: true } },
+    ] as const)(
+      'allows a cold start for Bunker cleanup but still bounds a stalled $path',
+      async ({ path, input }) => {
+        fakeTimeouts()
+        const { client, signalOf } = stalled()
+        const request = track(client.post(path, input))
+        await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS)
+        expect(request.settled).toBe(false)
+        expect(signalOf(0)?.aborted).toBe(false)
+        await vi.advanceTimersByTimeAsync(
+          BUNKER_DELETE_TIMEOUT_MS - REQUEST_TIMEOUT_MS,
+        )
+        expect(request.failure).toMatchObject({
+          detail: { code: 'CONNECTION', action: 'retry' },
+        })
+        expect(signalOf(0)?.aborted).toBe(true)
+      },
+    )
 
     it('fails a request about a chat in time while the account token it waits for stalls', async () => {
       fakeTimeouts()

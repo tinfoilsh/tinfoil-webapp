@@ -715,12 +715,12 @@ export class HarnessClient {
       }
     }
     const bunkerDelete =
-      path === ROUTES.delete &&
+      (path === ROUTES.delete || path === ROUTES.deleteAll) &&
       typeof input === 'object' &&
       input !== null &&
       (('bunker' in input && input.bunker === true) ||
         ('bunkerKeys' in input && !!input.bunkerKeys))
-    return PROMPT_ROUTES.has(path)
+    return bunkerDelete || PROMPT_ROUTES.has(path)
       ? withDeadline(
           (bunkerDelete ? BUNKER_DELETE_TIMEOUT_MS : REQUEST_TIMEOUT_MS) +
             Math.floor(
