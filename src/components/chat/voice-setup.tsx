@@ -12,18 +12,19 @@ import { useUser } from '@clerk/react'
 import { Dialog, DialogPanel, DialogTitle } from '@headlessui/react'
 import { VoiceButton } from '@tinfoil/chat-ui/voice-bar'
 import { VoiceCords } from '@tinfoil/chat-ui/voice-cords'
-import { useId, useState } from 'react'
 import {
-  PiArrowLeft,
-  PiCheckBold,
-  PiLockKey,
-  PiSlidersHorizontal,
-  PiWaveform,
-  PiX,
-} from 'react-icons/pi'
+  TfAdjustmentToggle,
+  TfArrowLeft,
+  TfAudio,
+  TfBoxX,
+  TfCheckmark,
+  TfLockLocked,
+} from '@tinfoilsh/tinfoil-icons'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 
 const LANGUAGES = [...new Set(VOICES.map((voice) => voice.language))]
 const PACE_INCREMENT = 0.01
+const SAMPLE_DIRECTORY = '/voice-samples'
 const ICON_BUTTON =
   'flex size-9 items-center justify-center rounded-full text-content-secondary hover:bg-surface-muted hover:text-content-primary focus-visible:ring-2 focus-visible:ring-ring'
 
@@ -40,8 +41,33 @@ function VoiceDialog({
 }: VoicePreferences & { onClose: () => void; onboarding?: boolean }) {
   const [intro, setIntro] = useState(onboarding)
   const [draft, setDraft] = useState(choice)
+  const sample = useRef<HTMLAudioElement | null>(null)
+  const [previewFailed, setPreviewFailed] = useState(false)
   const { language } = voicePreset(draft.voice)
   const group = useId()
+  const stopSample = useCallback(() => {
+    const audio = sample.current
+    sample.current = null
+    audio?.pause()
+  }, [])
+  useEffect(() => stopSample, [stopSample])
+
+  const preview = (voice: string) => {
+    stopSample()
+    setPreviewFailed(false)
+    const audio = new Audio(`${SAMPLE_DIRECTORY}/${voice}.mp3`)
+    sample.current = audio
+    audio.defaultPlaybackRate = draft.speed
+    audio.playbackRate = draft.speed
+    void audio.play().catch(() => {
+      if (sample.current === audio) setPreviewFailed(true)
+    })
+  }
+
+  const selectVoice = (voice: string) => {
+    setDraft({ ...draft, voice })
+    preview(voice)
+  }
   return (
     <Dialog open onClose={onClose} className="relative z-[60] font-aeonik">
       <div className="fixed inset-0 bg-black/50" aria-hidden="true" />
@@ -53,9 +79,13 @@ function VoiceDialog({
                 type="button"
                 aria-label="Back"
                 className={ICON_BUTTON}
-                onClick={() => setIntro(true)}
+                onClick={() => {
+                  stopSample()
+                  setPreviewFailed(false)
+                  setIntro(true)
+                }}
               >
-                <PiArrowLeft className="size-5" />
+                <TfArrowLeft className="size-5" aria-hidden />
               </button>
             )}
             <button
@@ -64,7 +94,7 @@ function VoiceDialog({
               className={`${ICON_BUTTON} ml-auto`}
               onClick={onClose}
             >
-              <PiX className="size-5" />
+              <TfBoxX className="size-5" aria-hidden />
             </button>
           </div>
           <div className="min-h-0 overflow-y-auto overscroll-contain px-6 sm:px-8">
@@ -80,7 +110,7 @@ function VoiceDialog({
             {intro ? (
               <div className="space-y-5 text-sm leading-relaxed text-content-secondary">
                 <p className="flex gap-3">
-                  <PiWaveform
+                  <TfAudio
                     className="mt-0.5 size-5 shrink-0 text-highlight"
                     aria-hidden
                   />
@@ -88,7 +118,7 @@ function VoiceDialog({
                   any time by speaking again.
                 </p>
                 <p className="flex gap-3">
-                  <PiLockKey
+                  <TfLockLocked
                     className="mt-0.5 size-5 shrink-0 text-highlight"
                     aria-hidden
                   />
@@ -96,7 +126,7 @@ function VoiceDialog({
                   save recordings. The transcript stays in this chat.
                 </p>
                 <p className="flex gap-3">
-                  <PiSlidersHorizontal
+                  <TfAdjustmentToggle
                     className="mt-0.5 size-5 shrink-0 text-highlight"
                     aria-hidden
                   />
@@ -116,7 +146,7 @@ function VoiceDialog({
                         const preset = VOICES.find(
                           (item) => item.language === event.target.value,
                         )
-                        if (preset) setDraft({ ...draft, voice: preset.id })
+                        if (preset) selectVoice(preset.id)
                       }}
                     >
                       {LANGUAGES.map((name) => (
@@ -139,11 +169,12 @@ function VoiceDialog({
                           name={group}
                           value={preset.id}
                           checked={draft.voice === preset.id}
-                          onChange={() =>
-                            setDraft({ ...draft, voice: preset.id })
-                          }
+                          onChange={() => selectVoice(preset.id)}
+                          onClick={() => {
+                            if (draft.voice === preset.id) preview(preset.id)
+                          }}
                         />
-                        <PiCheckBold
+                        <TfCheckmark
                           className="invisible size-4 text-highlight peer-checked:visible"
                           aria-hidden
                         />
@@ -156,6 +187,14 @@ function VoiceDialog({
                     ))}
                   </fieldset>
                 </div>
+                {previewFailed && (
+                  <p
+                    role="status"
+                    className="mt-2 text-sm text-content-secondary"
+                  >
+                    Couldn’t play the preview. Select the voice to try again.
+                  </p>
+                )}
                 <label className="mt-5 block text-sm">
                   <span className="flex justify-between">
                     Speaking speed
@@ -171,9 +210,11 @@ function VoiceDialog({
                     step={PACE_INCREMENT}
                     value={draft.speed}
                     aria-valuetext={`${draft.speed}×`}
-                    onChange={(event) =>
-                      setDraft({ ...draft, speed: event.target.valueAsNumber })
-                    }
+                    onChange={(event) => {
+                      const speed = event.target.valueAsNumber
+                      if (sample.current) sample.current.playbackRate = speed
+                      setDraft({ ...draft, speed })
+                    }}
                   />
                 </label>
               </>
@@ -184,7 +225,11 @@ function VoiceDialog({
               type="button"
               data-autofocus
               className="w-full rounded-site-control bg-primary px-4 py-3 text-sm font-medium text-primary-foreground hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring active:bg-primary-active"
-              onClick={() => (intro ? setIntro(false) : onSave(draft))}
+              onClick={() => {
+                if (intro) return setIntro(false)
+                stopSample()
+                onSave(draft)
+              }}
             >
               {intro ? 'Continue' : onboarding ? 'Start voice' : 'Save'}
             </button>
@@ -252,7 +297,7 @@ export function VoiceSettings({ choice, onSave }: VoicePreferences) {
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
       >
-        <PiWaveform className="size-5 shrink-0 text-highlight" aria-hidden />
+        <TfAudio className="size-5 shrink-0 text-highlight" aria-hidden />
         <span className="flex-1">
           <span className="block font-medium">Voice conversations</span>
           <span className="font-aeonik-fono text-xs text-content-secondary">
