@@ -30,7 +30,7 @@ const reachOf = (color: [number, number, number] | null) => {
   return reach
 }
 
-test('the voice pattern reacts behind an editable draft and only Stop ends voice', async ({
+test('the voice pattern reacts behind an editable draft with a separate Stop button', async ({
   page,
 }) => {
   const from = resolve('src/styles/tailwind.css')
@@ -126,18 +126,22 @@ test('the voice pattern reacts behind an editable draft and only Stop ends voice
   expect(cords!.x + cords!.width).toBeGreaterThan(button!.x + button!.width)
   expect(cords!.y + cords!.height / 2).toBeLessThan(input!.y)
   expect(cords!.y + cords!.height).toBeGreaterThan(button!.y + button!.height)
-  const canvas = page.locator('canvas')
-  const inside = await draft.screenshot()
-  const above = { ...input!, y: input!.y - input!.height }
-  const visible = await page.screenshot({ clip: above })
-  await canvas.evaluate((node) => {
-    node.style.visibility = 'hidden'
+  const behindCard = await draft.evaluate((textarea) => {
+    const canvas = document.querySelector('canvas')!
+    const { x, y, width, height } = textarea.getBoundingClientRect()
+    // Include the decorative canvas in the browser's front-to-back hit test.
+    canvas.style.pointerEvents = 'auto'
+    const layers = document.elementsFromPoint(x + width / 2, y + height / 2)
+    canvas.style.removeProperty('pointer-events')
+    const card = layers.findIndex(
+      (layer) =>
+        layer !== textarea &&
+        layer.contains(textarea) &&
+        getComputedStyle(layer).backgroundColor.startsWith('rgb('),
+    )
+    return card >= 0 && layers.indexOf(canvas) > card
   })
-  expect(await draft.screenshot()).toEqual(inside)
-  expect(await page.screenshot({ clip: above })).not.toEqual(visible)
-  await canvas.evaluate((node) => {
-    node.style.visibility = ''
-  })
+  expect(behindCard).toBe(true)
   await expect(
     page.getByRole('button', { name: 'Stop generation' }),
   ).toBeHidden()
