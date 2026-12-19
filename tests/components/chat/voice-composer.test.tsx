@@ -1,6 +1,5 @@
 import { ChatInput, type ComposerVoice } from '@/components/chat/chat-input'
 import type { LoadingState } from '@/components/chat/types'
-import { VoiceSettings } from '@/components/chat/voice-setup'
 import { API_BASE_URL } from '@/config'
 import { authTokenManager } from '@/services/auth'
 import { voiceChoice } from '@/services/harness/voice'
@@ -140,25 +139,6 @@ describe('ChatInput voice mode', () => {
         },
       ],
     ])
-  })
-
-  it('lets settings change the preset language without repeating onboarding or losing the pace', () => {
-    const save = vi.fn()
-    render(
-      <VoiceSettings
-        choice={{ voice: 'casual_male', speed: 1.38 }}
-        onSave={save}
-      />,
-    )
-    fireEvent.click(screen.getByRole('button', { name: /Voice conversations/ }))
-    expect(screen.getByRole('radio', { name: /Casual · Male/ })).toBeChecked()
-    fireEvent.change(screen.getByRole('combobox'), {
-      target: { value: 'French' },
-    })
-    fireEvent.click(screen.getByRole('radio', { name: /Male/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(save).toHaveBeenCalledWith({ voice: 'fr_male', speed: 1.38 })
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('starts none while a reply runs, which the chat would refuse', () => {

@@ -239,7 +239,17 @@ export function VoiceCords({
     if (still) {
       const observer = new ResizeObserver(() => render(0))
       observer.observe(canvas)
-      return () => observer.disconnect()
+      const theme = new MutationObserver(() => {
+        colors.readAt = -Infinity
+        render(0)
+      })
+      theme.observe(document.documentElement, {
+        attributeFilter: ['class', 'data-theme', 'data-accent'],
+      })
+      return () => {
+        observer.disconnect()
+        theme.disconnect()
+      }
     }
     frame = requestAnimationFrame(render)
     return () => cancelAnimationFrame(frame)

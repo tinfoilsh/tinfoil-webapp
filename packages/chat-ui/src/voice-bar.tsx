@@ -102,7 +102,7 @@ export function VoiceBar({
         role="status"
         aria-live="polite"
         className={cn(
-          'text-sm text-content-secondary',
+          'min-w-0 truncate text-sm text-content-secondary',
           !connecting && 'sr-only sm:not-sr-only',
         )}
       >

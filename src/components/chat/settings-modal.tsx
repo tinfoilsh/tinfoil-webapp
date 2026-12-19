@@ -2313,6 +2313,11 @@ ${encryptionKey.replace('key_', '')}
           {/* Content */}
           <div className="relative flex-1 overflow-y-auto p-6">
             <TextureGrid />
+            {activeTab === 'general' && voicePreferences && (
+              <div className="relative z-10 mb-6">
+                <VoiceSettings {...voicePreferences} />
+              </div>
+            )}
             {profileLocked && (
               <p className="relative z-10 mb-6 rounded-lg border border-highlight/30 bg-primary/10 p-4 font-aeonik-fono text-xs text-content-secondary">
                 Unlock your encryption key in Cloud Sync to change these
@@ -2594,9 +2599,6 @@ ${encryptionKey.replace('key_', '')}
                         ))}
                       </div>
                     </div>
-                    {voicePreferences && (
-                      <VoiceSettings {...voicePreferences} />
-                    )}
                     {/* Read aloud speed */}
                     <div
                       className={cn(

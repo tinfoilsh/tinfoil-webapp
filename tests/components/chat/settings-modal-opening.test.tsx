@@ -1076,6 +1076,36 @@ describe('settings while the key is refused', () => {
     toasts.mockReset()
   })
 
+  it('lets General change the device voice while the synced profile is locked', async () => {
+    signIn({ cloud: true, locked: true })
+    const save = vi.fn()
+    render(
+      <Harness
+        isSignedIn
+        isPremium
+        voicePreferences={{
+          choice: { voice: 'casual_male', speed: 1.38 },
+          onSave: save,
+        }}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Dark' })).toBeDisabled()
+    const change = screen.getByRole('button', { name: /Voice conversations/ })
+    expect(change).toBeEnabled()
+    fireEvent.click(change)
+    const picker = within(
+      await screen.findByRole('dialog', { name: 'Choose a voice' }),
+    )
+    expect(picker.getByRole('radio', { name: /Casual · Male/ })).toBeChecked()
+    fireEvent.change(picker.getByRole('combobox'), {
+      target: { value: 'French' },
+    })
+    fireEvent.click(picker.getByRole('radio', { name: /Male/ }))
+    fireEvent.click(picker.getByRole('button', { name: 'Save' }))
+    expect(save).toHaveBeenCalledWith({ voice: 'fr_male', speed: 1.38 })
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeVisible()
+  })
+
   it('shows the settings it kept as unavailable and keeps Cloud Sync usable', () => {
     signIn({
       cloud: true,
