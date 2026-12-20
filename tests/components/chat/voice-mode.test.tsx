@@ -17,6 +17,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   client,
+  fakeTimeouts,
   signIn,
   testSession,
   testVoiceCatalog,
@@ -46,6 +47,7 @@ vi.mock('tinfoil-voice', async (original) => ({
 }))
 
 const CHAT_ID = 'chat-1'
+const TEN_SECONDS_MS = 10_000
 
 function voiceChat() {
   const left = new AbortController()
@@ -91,6 +93,7 @@ const said = (transcript: string): ServerEvent => ({
   transcript,
 })
 const tell = (event: ServerEvent) => act(() => made.onEvent?.(event))
+const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -100,6 +103,111 @@ beforeEach(() => {
 })
 
 describe('voice mode', () => {
+  it('allows time for microphone permission, then closes a silent call after ten seconds', async () => {
+    fakeTimeouts()
+    const requested = Promise.withResolvers<void>()
+    const granted = Promise.withResolvers<void>()
+    assistant.startMicrophone.mockImplementationOnce(() => {
+      requested.resolve()
+      return granted.promise
+    })
+    const { chat } = voiceChat()
+    const opening = started(chat)
+    await requested.promise
+    await vi.advanceTimersByTimeAsync(TEN_SECONDS_MS)
+    expect(assistant.close).not.toHaveBeenCalled()
+
+    granted.resolve()
+    const { page, onError } = await opening
+    await advance(TEN_SECONDS_MS - 1)
+    expect(page.result.current.active).toBe(true)
+    expect(chat.follow).toHaveBeenCalledOnce()
+    const [signal] = chat.follow.mock.calls[0]
+    expect(signal.aborted).toBe(false)
+
+    await advance(1)
+    expect(page.result.current.status).toBe('off')
+    expect(signal.aborted).toBe(true)
+    expect(assistant.close).toHaveBeenCalledOnce()
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('starts a fresh ten seconds only after both sides finish speaking', async () => {
+    fakeTimeouts()
+    const { page } = await started()
+    await advance(TEN_SECONDS_MS - 1)
+    act(() => made.onActivity?.('speaking'))
+    await advance(TEN_SECONDS_MS + 1)
+    expect(page.result.current.status).toBe('speaking')
+    tell({
+      type: 'input_audio_buffer.speech_started',
+      item_id: 'item-1',
+      audio_start_ms: TEN_SECONDS_MS * 2,
+    })
+    act(() => made.onActivity?.('hearing'))
+    await advance(TEN_SECONDS_MS)
+    expect(page.result.current.status).toBe('hearing')
+    act(() => made.onActivity?.('listening'))
+    tell({
+      type: 'input_audio_buffer.speech_stopped',
+      item_id: 'item-1',
+      audio_end_ms: TEN_SECONDS_MS * 3,
+    })
+    await advance(TEN_SECONDS_MS - 1)
+    expect(page.result.current.active).toBe(true)
+    await advance(1)
+    expect(page.result.current.active).toBe(false)
+    expect(assistant.close).toHaveBeenCalledOnce()
+  })
+
+  it('counts silence through an empty transcript and a reply that has not begun playing', async () => {
+    fakeTimeouts()
+    const { page } = await started()
+    act(() => made.onActivity?.('listening'))
+    await advance(TEN_SECONDS_MS / 2)
+    tell(said(''))
+    act(() => made.onActivity?.('thinking'))
+    await advance(TEN_SECONDS_MS / 2)
+    expect(page.result.current.status).toBe('off')
+    expect(assistant.close).toHaveBeenCalledOnce()
+  })
+
+  it('hears the caller even while the assistant is thinking', async () => {
+    fakeTimeouts()
+    const { page } = await started()
+    act(() => made.onActivity?.('thinking'))
+    await advance(TEN_SECONDS_MS - 1)
+    tell({
+      type: 'input_audio_buffer.speech_started',
+      item_id: 'item-1',
+      audio_start_ms: TEN_SECONDS_MS - 1,
+    })
+    await advance(TEN_SECONDS_MS + 1)
+    expect(page.result.current.active).toBe(true)
+    tell({
+      type: 'input_audio_buffer.speech_stopped',
+      item_id: 'item-1',
+      audio_end_ms: TEN_SECONDS_MS * 2,
+    })
+    await advance(TEN_SECONDS_MS)
+    expect(page.result.current.active).toBe(false)
+  })
+
+  it('does not carry a silence deadline over to the next call', async () => {
+    fakeTimeouts()
+    const { page } = await started()
+    await advance(TEN_SECONDS_MS / 2)
+    act(() => page.result.current.stop())
+    expect(vi.getTimerCount()).toBe(0)
+    await act(() => page.result.current.start())
+    await advance(TEN_SECONDS_MS / 2)
+    expect(page.result.current.active).toBe(true)
+    expect(assistant.close).toHaveBeenCalledOnce()
+    await advance(TEN_SECONDS_MS / 2)
+    expect(page.result.current.active).toBe(false)
+    expect(assistant.close).toHaveBeenCalledTimes(2)
+  })
+
   it('opens the session through the chat service, sealed to its attested key, and follows its replies', async () => {
     vi.stubGlobal('navigator', {
       mediaDevices: { getSupportedConstraints: () => ({}) },
