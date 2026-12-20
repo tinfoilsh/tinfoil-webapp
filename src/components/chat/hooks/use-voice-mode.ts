@@ -34,6 +34,8 @@ const NO_MICROPHONE_ERRORS: readonly string[] = [
   'NotFoundError',
 ]
 
+const IPHONE_USER_AGENT = /\biPhone\b/i
+
 /** The harness's last error of a session says no more than that it is over. */
 const SESSION_ENDED = 'session_ended'
 
@@ -209,6 +211,7 @@ export function useVoiceMode({
       // The client filter can silence the caller during playback if it
       // cannot learn the echo path. Prefer the browser's filter when available.
       const nativeEchoCancellation =
+        !IPHONE_USER_AGENT.test(navigator.userAgent) &&
         navigator.mediaDevices?.getSupportedConstraints?.().echoCancellation
       const assistant = await VoiceAssistant.create({
         ...transport,

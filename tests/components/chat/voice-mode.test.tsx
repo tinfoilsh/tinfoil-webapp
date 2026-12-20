@@ -163,8 +163,22 @@ describe('voice mode', () => {
     expect(chat.hear).toHaveBeenLastCalledWith('Thanks')
   })
 
+  it('uses client echo cancellation on iPhone even when the browser offers it', async () => {
+    vi.stubGlobal('navigator', {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS like Mac OS X)',
+      mediaDevices: {
+        getSupportedConstraints: () => ({ echoCancellation: true }),
+      },
+    })
+    const { page } = await started()
+    expect(VoiceAssistant.create).toHaveBeenCalledOnce()
+    expect(made.echoCancellation).toBe('own')
+    act(() => page.result.current.stop())
+  })
+
   it('tells how far the voice is with the reply it speaks, and that a turn is being heard', async () => {
     vi.stubGlobal('navigator', {
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X)',
       mediaDevices: {
         getSupportedConstraints: () => ({ echoCancellation: true }),
       },
