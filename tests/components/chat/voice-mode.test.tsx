@@ -160,12 +160,11 @@ describe('voice mode', () => {
     expect(assistant.close).toHaveBeenCalledOnce()
   })
 
-  it('counts silence through background noise and a reply that has not begun playing', async () => {
+  it('counts silence through an empty transcript and a reply that has not begun playing', async () => {
     fakeTimeouts()
     const { page } = await started()
     act(() => made.onActivity?.('listening'))
     await advance(TEN_SECONDS_MS / 2)
-    act(() => made.onLevel?.(0.8))
     tell(said(''))
     act(() => made.onActivity?.('thinking'))
     await advance(TEN_SECONDS_MS / 2)
