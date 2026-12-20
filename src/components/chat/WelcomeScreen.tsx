@@ -345,10 +345,12 @@ export const WelcomeScreen = memo(function WelcomeScreen({
     >
       {/* Asymmetric spacers bias the panel above center so the model menu,
           which opens below the input, has room on tall screens. */}
-      <div className="flex min-h-40 w-full flex-[2] items-center justify-center px-8">
+      {/* On desktop the privacy and legal notices share the space equally
+          above and below the greeting, composer and visible questions. */}
+      <div className="flex min-h-40 w-full flex-[2] items-center justify-center px-8 md:min-h-fit md:flex-1">
         <WelcomePrivacyButton onClick={() => setIsPrivacyOpen(true)} />
       </div>
-      <div className="relative z-10 flex w-full max-w-4xl justify-center px-8 pb-8">
+      <div className="relative z-10 flex w-full max-w-4xl justify-center px-8 md:py-4">
         <div className="w-full max-w-2xl">
           <motion.h1
             className="flex items-center justify-center gap-3 text-2xl font-medium tracking-tight text-content-primary md:text-3xl"
@@ -456,9 +458,10 @@ export const WelcomeScreen = memo(function WelcomeScreen({
               </motion.div>
             )}
 
-            {suggestedQuestions && onAskSuggestedQuestion && (
+            {!!suggestedQuestions?.length && onAskSuggestedQuestion && (
               <motion.div
-                className="mt-3 hidden md:block"
+                hidden={hasDraft}
+                className="mt-3 max-md:hidden"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 transition={{
@@ -470,37 +473,38 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                 <SuggestedQuestions
                   questions={suggestedQuestions}
                   onAsk={onAskSuggestedQuestion}
-                  hidden={hasDraft}
                 />
               </motion.div>
-            )}
-            {isSignedIn === false && (
-              <p className="mt-4 text-balance px-4 text-center text-xs leading-relaxed text-content-secondary">
-                By using this chat, you agree to our{' '}
-                <a
-                  href={TERMS_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline transition-colors hover:text-content-primary"
-                >
-                  Terms of Service
-                </a>{' '}
-                and{' '}
-                <a
-                  href={PRIVACY_POLICY_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline transition-colors hover:text-content-primary"
-                >
-                  Privacy Policy
-                </a>
-                .
-              </p>
             )}
           </div>
         </div>
       </div>
-      <div className="flex-[3]" />
+      <div className="w-full px-8 pb-8 md:flex-1 md:pb-0">
+        {isSignedIn === false && (
+          <p className="mx-auto max-w-2xl text-balance px-4 text-center text-xs leading-relaxed text-content-secondary">
+            By using this chat, you agree to our{' '}
+            <a
+              href={TERMS_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline transition-colors hover:text-content-primary"
+            >
+              Terms of Service
+            </a>{' '}
+            and{' '}
+            <a
+              href={PRIVACY_POLICY_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline transition-colors hover:text-content-primary"
+            >
+              Privacy Policy
+            </a>
+            .
+          </p>
+        )}
+      </div>
+      <div className="flex-[3] md:hidden" />
     </motion.div>
   )
 })
