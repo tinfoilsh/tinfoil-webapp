@@ -28,6 +28,9 @@ import { cn, getUnzoomedViewportHeight } from './utils'
 export const AI_DISCLAIMER =
   'AI can make mistakes. Verify important information.'
 
+export const COMPOSER_ACTION_CLASS_NAME =
+  'group flex h-10 w-10 items-center justify-center rounded-site-control bg-primary text-primary-foreground transition-colors hover:bg-primary-hover active:bg-primary-active disabled:opacity-50 md:h-8 md:w-8'
+
 // What an empty composer says, before and during a conversation.
 const INPUT_PLACEHOLDER = 'How can I help you today?'
 const VOICE_PLACEHOLDER = 'Type a message'
@@ -73,10 +76,7 @@ export function SendButton({
     <button
       id="send-button"
       type="button"
-      className={cn(
-        'group flex h-10 w-10 items-center justify-center rounded-site-control bg-primary text-primary-foreground transition-colors hover:bg-primary-hover disabled:opacity-50 md:h-8 md:w-8',
-        className,
-      )}
+      className={cn(COMPOSER_ACTION_CLASS_NAME, className)}
       style={{ WebkitTapHighlightColor: 'transparent' }}
       aria-label={stop ? 'Stop generation' : 'Send'}
       {...props}
@@ -149,6 +149,7 @@ export type ComposerProps = {
   // the send button.
   leadingControls?: ReactNode
   trailingControls?: ReactNode
+  renderVoiceButton?: (primary: boolean) => ReactNode
   // Shown beside the model selector: in the card before a conversation
   // starts, and below it afterwards.
   cardUsage?: ReactNode
@@ -187,6 +188,7 @@ export function Composer({
   status,
   leadingControls,
   trailingControls,
+  renderVoiceButton,
   cardUsage,
   footerUsage,
 }: ComposerProps) {
@@ -416,6 +418,8 @@ export function Composer({
   const isCompact = Boolean(hasMessages) && !stacked
   const hasSubmittableContent = Boolean(input.trim()) || hasAttachedContent
   const showStopAction = busy && !hasSubmittableContent
+  const voiceIsPrimary =
+    !!renderVoiceButton && !hasMessages && !busy && !hasSubmittableContent
   const hasFooterControls = Boolean(footerUsage || modelSelectorButton)
 
   return (
@@ -564,30 +568,33 @@ export function Composer({
                   <div>{modelSelectorButton}</div>
                 )}
                 {trailingControls}
-                <SendButton
-                  stop={showStopAction}
-                  onClick={(e) => {
-                    if (showStopAction) {
-                      e.preventDefault()
-                      onCancel()
-                    } else {
-                      shouldRemountOnClearRef.current = true
-                      onSubmit(e)
-                      // On iOS Safari, forcing blur here can lead to a "dead" touch region
-                      // after the keyboard dismisses. Keep focus on mobile; desktop can blur.
-                      if (!isMobileDevice()) {
-                        ownTextareaRef.current?.blur()
+                {renderVoiceButton?.(voiceIsPrimary)}
+                {!voiceIsPrimary && (
+                  <SendButton
+                    stop={showStopAction}
+                    onClick={(e) => {
+                      if (showStopAction) {
+                        e.preventDefault()
+                        onCancel()
+                      } else {
+                        shouldRemountOnClearRef.current = true
+                        onSubmit(e)
+                        // On iOS Safari, forcing blur here can lead to a "dead" touch region
+                        // after the keyboard dismisses. Keep focus on mobile; desktop can blur.
+                        if (!isMobileDevice()) {
+                          ownTextareaRef.current?.blur()
+                        }
                       }
+                    }}
+                    className={cn(
+                      !isCompact && 'ml-2',
+                      voiceActive && !hasSubmittableContent && 'hidden',
+                    )}
+                    disabled={
+                      showStopAction ? false : locked || !hasSubmittableContent
                     }
-                  }}
-                  className={cn(
-                    !isCompact && 'ml-2',
-                    voiceActive && !hasSubmittableContent && 'hidden',
-                  )}
-                  disabled={
-                    showStopAction ? false : locked || !hasSubmittableContent
-                  }
-                />
+                  />
+                )}
               </div>
             </div>
           </div>

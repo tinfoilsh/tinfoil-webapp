@@ -278,10 +278,12 @@ function VoiceOnboarding({
 export function VoiceLauncher({
   selection,
   disabled,
+  primary,
   onStart,
 }: {
   selection: VoiceSelection | undefined
   disabled: boolean
+  primary: boolean
   onStart: (choice?: VoiceChoice) => void
 }) {
   const { user } = useUser()
@@ -295,6 +297,7 @@ export function VoiceLauncher({
   return (
     <>
       <VoiceButton
+        primary={primary}
         disabled={disabled || !user}
         onStart={() => {
           if (!user) return

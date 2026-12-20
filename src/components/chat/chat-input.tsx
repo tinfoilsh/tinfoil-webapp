@@ -806,18 +806,23 @@ export const ChatInput = memo(function ChatInput({
               onStop={stopRecording}
             />
           )}
-          {!speaking && isPremium && voice && (
-            <VoiceLauncher
-              key={chatId}
-              selection={voice.selection}
-              onStart={voice.onStart}
-              disabled={
-                isRecording || isTranscribing || loadingState !== 'idle'
-              }
-            />
-          )}
           {voice?.status !== 'connecting' && voiceBar}
         </>
+      }
+      renderVoiceButton={
+        !speaking && isPremium && voice
+          ? (primary) => (
+              <VoiceLauncher
+                key={chatId}
+                primary={primary}
+                selection={voice.selection}
+                onStart={voice.onStart}
+                disabled={
+                  isRecording || isTranscribing || loadingState !== 'idle'
+                }
+              />
+            )
+          : undefined
       }
       cardUsage={
         contextUsage && (

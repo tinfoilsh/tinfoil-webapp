@@ -1,6 +1,7 @@
 import { TfStop } from '@tinfoilsh/tinfoil-icons'
 import { useEffect, useRef } from 'react'
 import { PiWaveform } from 'react-icons/pi'
+import { COMPOSER_ACTION_CLASS_NAME } from './composer'
 import { cn } from './utils'
 import { VoiceCords, type VoiceSide } from './voice-cords'
 
@@ -35,21 +36,30 @@ const END_LABEL = 'Stop voice conversation'
 export function VoiceButton({
   onStart,
   disabled,
+  primary,
 }: {
   onStart: () => void
   disabled?: boolean
+  primary: boolean
 }) {
   return (
     <button
       type="button"
       onClick={onStart}
-      className="rounded-lg bg-transparent p-2.5 text-content-secondary transition-colors hover:bg-surface-chat-background hover:text-content-primary disabled:opacity-50 md:p-1.5"
+      className={
+        primary
+          ? cn(COMPOSER_ACTION_CLASS_NAME, 'ml-2')
+          : 'rounded-lg bg-transparent p-2.5 text-content-secondary transition-colors hover:bg-surface-chat-background hover:text-content-primary disabled:opacity-50 md:p-1.5'
+      }
       style={{ WebkitTapHighlightColor: 'transparent' }}
       title={START_LABEL}
       aria-label={START_LABEL}
       disabled={disabled}
     >
-      <PiWaveform className="h-6 w-6 md:h-4 md:w-4" aria-hidden="true" />
+      <PiWaveform
+        className={cn('size-6', primary ? 'md:size-5' : 'md:size-4')}
+        aria-hidden="true"
+      />
     </button>
   )
 }
