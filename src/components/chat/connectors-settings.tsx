@@ -474,7 +474,7 @@ function Discover({
                 setShownCount(CATALOG_PAGE)
               }}
               className={cn(
-                'rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
+                'rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
                 category === name
                   ? 'border-transparent bg-primary text-primary-foreground'
                   : 'border-border-subtle text-content-secondary hover:bg-surface-chat',
