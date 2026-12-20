@@ -1,3 +1,4 @@
+import { cn } from '@/components/ui/utils'
 import {
   voiceSelection,
   type VoiceChoice,
@@ -26,34 +27,172 @@ const ICON_BUTTON =
 
 export interface VoicePreferences {
   selection: VoiceSelection
-  onSave: (choice: VoiceChoice) => void
+  onChange: (choice: VoiceChoice) => void
 }
 
-function VoiceDialog({
+function VoiceOptions({
+  selection: { catalog, choice, preset: selected },
+  onChange,
+  inline = false,
+}: VoicePreferences & { inline?: boolean }) {
+  const group = useId()
+  const languages = [...new Set(catalog.voices.map((item) => item.language))]
+  const voices = catalog.voices.filter(
+    (item) => item.language === selected.language,
+  )
+  return (
+    <>
+      <div
+        className={
+          inline
+            ? 'space-y-3'
+            : 'overflow-hidden rounded-2xl border border-border-subtle'
+        }
+      >
+        <label
+          className={cn(
+            'flex items-center justify-between gap-2 text-sm',
+            inline
+              ? 'flex-wrap font-medium text-content-primary'
+              : 'bg-surface-muted px-4 py-3 text-content-secondary',
+          )}
+        >
+          Voice language
+          <select
+            value={selected.language}
+            className={cn(
+              'min-w-0 max-w-full rounded-md text-sm text-content-primary focus-visible:ring-2 focus-visible:ring-ring',
+              inline
+                ? 'border border-border-subtle bg-surface-sidebar py-2 pl-3 pr-8 font-normal dark:border-border-strong dark:bg-surface-chat dark:text-content-secondary'
+                : 'bg-transparent font-medium',
+            )}
+            onChange={(event) => {
+              const preset = catalog.voices.find(
+                (item) => item.language === event.target.value,
+              )
+              if (preset) onChange({ ...choice, voice: preset.id })
+            }}
+          >
+            {languages.map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        </label>
+        <fieldset
+          className={cn(
+            'min-w-0',
+            inline
+              ? 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,6.5rem),1fr))] gap-2'
+              : 'divide-y divide-border-subtle',
+          )}
+        >
+          <legend className="sr-only">Voice</legend>
+          {voices.map((preset) => (
+            <label
+              key={preset.id}
+              className={cn(
+                'flex min-w-0 cursor-pointer items-center text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+                inline
+                  ? 'flex-col justify-center gap-1 rounded-lg border p-2 text-center transition-colors'
+                  : 'gap-2.5 px-4 py-3 hover:bg-surface-muted has-[:checked]:bg-primary/10 has-[:focus-visible]:ring-inset',
+                inline &&
+                  (choice.voice === preset.id
+                    ? 'border-highlight bg-primary/20'
+                    : 'border-border-subtle hover:border-border-strong'),
+              )}
+            >
+              <input
+                className="peer sr-only"
+                type="radio"
+                name={group}
+                value={preset.id}
+                checked={choice.voice === preset.id}
+                onChange={() => onChange({ ...choice, voice: preset.id })}
+              />
+              {!inline && (
+                <TfCheckmark
+                  className="invisible size-4 text-highlight peer-checked:visible"
+                  aria-hidden
+                />
+              )}
+              <span className="flex items-center gap-1 font-medium text-content-primary [overflow-wrap:anywhere]">
+                {inline && choice.voice === preset.id && (
+                  <TfCheckmark
+                    aria-hidden
+                    className="size-3.5 shrink-0 text-highlight"
+                  />
+                )}
+                {preset.name}
+              </span>
+              {(preset.style || preset.gender) && (
+                <span
+                  className={cn(
+                    'text-content-secondary [overflow-wrap:anywhere]',
+                    inline ? 'text-[11px]' : 'ml-auto text-xs',
+                  )}
+                >
+                  {preset.style}
+                  {preset.style && preset.gender && ' · '}
+                  {preset.gender && (
+                    <span className="capitalize">{preset.gender}</span>
+                  )}
+                </span>
+              )}
+            </label>
+          ))}
+        </fieldset>
+      </div>
+      <label
+        className={cn(
+          'block text-sm text-content-primary',
+          inline
+            ? 'mt-4 border-t border-border-subtle pt-4 font-medium'
+            : 'mt-5',
+        )}
+      >
+        <span className="flex justify-between">
+          Speaking speed
+          <span className="tabular-nums text-highlight" aria-hidden>
+            {choice.speed}×
+          </span>
+        </span>
+        <input
+          type="range"
+          className="mt-1 block h-7 w-full cursor-pointer accent-primary focus-visible:ring-2 focus-visible:ring-ring"
+          min={catalog.minSpeed}
+          max={catalog.maxSpeed}
+          step={catalog.speedStep}
+          value={choice.speed}
+          aria-valuetext={`${choice.speed}×`}
+          onChange={(event) =>
+            onChange({ ...choice, speed: event.target.valueAsNumber })
+          }
+        />
+      </label>
+    </>
+  )
+}
+
+function VoiceOnboarding({
   selection,
-  onSave,
+  onStart,
   onClose,
-  onboarding = false,
 }: {
   selection: VoiceSelection | undefined
-  onSave: (choice?: VoiceChoice) => void
+  onStart: (choice?: VoiceChoice) => void
   onClose: () => void
-  onboarding?: boolean
 }) {
-  const [showIntro, setShowIntro] = useState(onboarding)
+  const [showIntro, setShowIntro] = useState(true)
   const [edit, setDraft] = useState<VoiceChoice>()
   const current = edit ? voiceSelection(selection?.catalog, edit) : selection
-  const { catalog, choice: draft, preset: selected } = current ?? {}
-  const intro = showIntro || !catalog || !draft || !selected
-  const languages = [...new Set(catalog?.voices.map((item) => item.language))]
-  const group = useId()
+  const intro = showIntro || !current
   return (
     <Dialog open onClose={onClose} className="relative z-[60] font-aeonik">
       <div className="fixed inset-0 bg-black/50" aria-hidden="true" />
       <div className="fixed inset-0 flex items-center justify-center p-4">
         <DialogPanel className="relative flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col rounded-site-lg border border-border-subtle bg-surface-raised text-content-primary shadow-xl">
           <div className="flex shrink-0 items-center justify-between px-3 pt-3">
-            {onboarding && !intro && (
+            {!intro && (
               <button
                 type="button"
                 aria-label="Back"
@@ -113,83 +252,7 @@ function VoiceDialog({
                 )}
               </div>
             ) : (
-              <>
-                <div className="overflow-hidden rounded-2xl border border-border-subtle">
-                  <label className="flex items-center justify-between gap-2 bg-surface-muted px-4 py-3 text-sm text-content-secondary">
-                    Voice language
-                    <select
-                      value={selected.language}
-                      className="min-w-0 rounded-md bg-transparent text-sm font-medium text-content-primary focus-visible:ring-2 focus-visible:ring-ring"
-                      onChange={(event) => {
-                        const preset = catalog.voices.find(
-                          (item) => item.language === event.target.value,
-                        )
-                        if (preset) setDraft({ ...draft, voice: preset.id })
-                      }}
-                    >
-                      {languages.map((name) => (
-                        <option key={name}>{name}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <fieldset className="divide-y divide-border-subtle">
-                    <legend className="sr-only">Voice</legend>
-                    {catalog.voices
-                      .filter((preset) => preset.language === selected.language)
-                      .map((preset) => (
-                        <label
-                          key={preset.id}
-                          className="flex cursor-pointer items-center gap-2.5 px-4 py-3 text-sm hover:bg-surface-muted has-[:checked]:bg-primary/10 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring"
-                        >
-                          <input
-                            className="peer sr-only"
-                            type="radio"
-                            name={group}
-                            value={preset.id}
-                            checked={draft.voice === preset.id}
-                            onChange={() =>
-                              setDraft({ ...draft, voice: preset.id })
-                            }
-                          />
-                          <TfCheckmark
-                            className="invisible size-4 text-highlight peer-checked:visible"
-                            aria-hidden
-                          />
-                          <span className="font-medium">{preset.name}</span>
-                          <span className="ml-auto text-xs text-content-secondary">
-                            {preset.style}
-                            {preset.style && preset.gender && ' · '}
-                            {preset.gender && (
-                              <span className="capitalize">
-                                {preset.gender}
-                              </span>
-                            )}
-                          </span>
-                        </label>
-                      ))}
-                  </fieldset>
-                </div>
-                <label className="mt-5 block text-sm">
-                  <span className="flex justify-between">
-                    Speaking speed
-                    <span className="tabular-nums text-highlight" aria-hidden>
-                      {draft.speed}×
-                    </span>
-                  </span>
-                  <input
-                    type="range"
-                    className="mt-1 h-7 w-full cursor-pointer accent-primary"
-                    min={catalog.minSpeed}
-                    max={catalog.maxSpeed}
-                    step={catalog.speedStep}
-                    value={draft.speed}
-                    aria-valuetext={`${draft.speed}×`}
-                    onChange={(event) =>
-                      setDraft({ ...draft, speed: event.target.valueAsNumber })
-                    }
-                  />
-                </label>
-              </>
+              <VoiceOptions selection={current} onChange={setDraft} />
             )}
           </div>
           <div className="shrink-0 p-6 sm:px-8">
@@ -198,14 +261,12 @@ function VoiceDialog({
               data-autofocus
               className="w-full rounded-site-control bg-primary px-4 py-3 text-sm font-medium text-primary-foreground hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring active:bg-primary-active"
               onClick={() =>
-                intro && current ? setShowIntro(false) : onSave(draft)
+                intro && current
+                  ? setShowIntro(false)
+                  : onStart(current?.choice)
               }
             >
-              {intro && current
-                ? 'Continue'
-                : onboarding
-                  ? 'Start voice'
-                  : 'Save'}
+              {intro && current ? 'Continue' : 'Start voice'}
             </button>
           </div>
         </DialogPanel>
@@ -242,47 +303,29 @@ export function VoiceLauncher({
         }}
       />
       {user && openFor === user.id && !disabled && (
-        <VoiceDialog
-          onboarding
+        <VoiceOnboarding
           selection={selection}
           onClose={() => setOpenFor(undefined)}
-          onSave={start}
+          onStart={start}
         />
       )}
     </>
   )
 }
 
-export function VoiceSettings({ selection, onSave }: VoicePreferences) {
-  const [open, setOpen] = useState(false)
-  const { preset, choice } = selection
+export function VoiceSettings(props: VoicePreferences) {
+  const title = useId()
   return (
-    <>
-      <button
-        type="button"
-        className="flex w-full items-center gap-3 rounded-lg border border-border-subtle bg-surface-raised p-4 text-left text-sm text-content-primary hover:border-border-strong focus-visible:ring-2 focus-visible:ring-ring"
-        aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
+    <section aria-labelledby={title} className="space-y-3">
+      <h3
+        id={title}
+        className="font-aeonik text-sm font-medium text-content-secondary"
       >
-        <PiWaveform className="size-5 shrink-0 text-highlight" aria-hidden />
-        <span className="flex-1">
-          <span className="block font-medium">Voice conversations</span>
-          <span className="font-aeonik-fono text-xs text-content-secondary">
-            {preset.name} · {preset.language} · {choice.speed}×
-          </span>
-        </span>
-        <span className="text-highlight">Change</span>
-      </button>
-      {open && (
-        <VoiceDialog
-          selection={selection}
-          onClose={() => setOpen(false)}
-          onSave={(next) => {
-            if (next) onSave(next)
-            setOpen(false)
-          }}
-        />
-      )}
-    </>
+        Voice conversations
+      </h3>
+      <div className="rounded-lg border border-border-subtle bg-surface-raised p-4 dark:bg-surface-sidebar">
+        <VoiceOptions {...props} inline />
+      </div>
+    </section>
   )
 }

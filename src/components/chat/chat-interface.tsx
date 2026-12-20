@@ -3123,7 +3123,7 @@ export function ChatInterface({
           isPremium={isPremium}
           voicePreferences={
             isPremium && session.features[VOICE_FEATURE] && voice.selection
-              ? { selection: voice.selection, onSave: voice.choose }
+              ? { selection: voice.selection, onChange: voice.choose }
               : undefined
           }
           encryptionKey={encryptionKey}

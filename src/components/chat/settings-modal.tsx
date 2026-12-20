@@ -2313,11 +2313,6 @@ ${encryptionKey.replace('key_', '')}
           {/* Content */}
           <div className="relative flex-1 overflow-y-auto p-6">
             <TextureGrid />
-            {activeTab === 'chat' && voicePreferences && (
-              <div className="relative z-10 mb-6">
-                <VoiceSettings {...voicePreferences} />
-              </div>
-            )}
             {profileLocked && (
               <p className="relative z-10 mb-6 rounded-lg border border-highlight/30 bg-primary/10 p-4 font-aeonik-fono text-xs text-content-secondary">
                 Unlock your encryption key in Cloud Sync to change these
@@ -2325,7 +2320,7 @@ ${encryptionKey.replace('key_', '')}
               </p>
             )}
             <fieldset
-              disabled={profileLocked}
+              disabled={profileLocked && activeTab !== 'chat'}
               className="relative z-10 min-w-0 space-y-6 disabled:opacity-60"
             >
               {/* General Tab */}
@@ -2467,7 +2462,10 @@ ${encryptionKey.replace('key_', '')}
               {activeTab === 'chat' && (
                 <>
                   {/* Conversation Settings */}
-                  <div className="space-y-3">
+                  <fieldset
+                    disabled={profileLocked}
+                    className="min-w-0 space-y-3 disabled:opacity-60"
+                  >
                     <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                       Conversation Settings
                     </h3>
@@ -2742,10 +2740,15 @@ ${encryptionKey.replace('key_', '')}
                           </div>
                         </div>
                       )}
-                  </div>
+                  </fieldset>
+
+                  {voicePreferences && <VoiceSettings {...voicePreferences} />}
 
                   {/* Advanced Settings */}
-                  <div className="space-y-3">
+                  <fieldset
+                    disabled={profileLocked}
+                    className="min-w-0 space-y-3 disabled:opacity-60"
+                  >
                     <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                       Advanced Settings
                     </h3>
@@ -2890,7 +2893,7 @@ ${encryptionKey.replace('key_', '')}
                         </div>
                       </div>
                     </div>
-                  </div>
+                  </fieldset>
                 </>
               )}
 
