@@ -164,9 +164,12 @@ export function useVoiceMode({
       // A reply the assistant is still working on is not silence: one that
       // searches the web can take longer than the timeout to begin playing.
       let assistantReplying = false
+      // Nor is the wait for the reply to a turn that was heard: the harness
+      // holds one back for a while when the caller may go on.
+      let replyOwed = false
       const watchSilence = () => {
         if (!microphoneReady) return
-        if (callerSpeaking || assistantReplying) {
+        if (callerSpeaking || assistantReplying || replyOwed) {
           clearTimeout(silenceTimer)
           silenceTimer = undefined
         } else {
@@ -188,6 +191,8 @@ export function useVoiceMode({
           .join(' ')
         chat.hear(words)
         setHearing(words !== '')
+        replyOwed = said.size > 0
+        watchSilence()
       }
       // The reply the voice speaks: its number in the conversation, its id,
       // and how much of each of its items playback has reached.
@@ -236,6 +241,7 @@ export function useVoiceMode({
           case 'response.created':
             // The reply's run shows the turns it answers.
             said.clear()
+            replyOwed = false
             setHearing(false)
             replies++
             replying = event.response.id

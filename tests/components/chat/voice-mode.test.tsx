@@ -239,6 +239,48 @@ describe('voice mode', () => {
     expect(assistant.close).toHaveBeenCalledOnce()
   })
 
+  it('waits for the reply to a turn that was heard, then for ten seconds after it', async () => {
+    fakeTimeouts()
+    const { page } = await started()
+    // The harness holds the reply back while the caller may go on.
+    tell(said('Let me think'))
+    await advance(TEN_SECONDS_MS * 2)
+    expect(page.result.current.active).toBe(true)
+    act(() => made.onActivity?.('thinking'))
+    tell({
+      type: 'response.created',
+      response: {
+        id: 'response-1',
+        object: 'realtime.response',
+        status: 'in_progress',
+        output: [],
+        output_modalities: ['audio'],
+      },
+    })
+    act(() => made.onActivity?.('listening'))
+    await advance(TEN_SECONDS_MS - 1)
+    expect(page.result.current.active).toBe(true)
+    await advance(1)
+    expect(page.result.current.active).toBe(false)
+  })
+
+  it('waits for no reply to words the harness takes for no turn', async () => {
+    fakeTimeouts()
+    const { page } = await started()
+    tell(said('uh huh'))
+    await advance(TEN_SECONDS_MS)
+    expect(page.result.current.active).toBe(true)
+    tell({
+      type: 'response.skipped',
+      item_id: 'item-1',
+      reason: 'not_an_interruption',
+    })
+    await advance(TEN_SECONDS_MS - 1)
+    expect(page.result.current.active).toBe(true)
+    await advance(1)
+    expect(page.result.current.active).toBe(false)
+  })
+
   it('hears the caller even while the assistant is thinking', async () => {
     fakeTimeouts()
     const { page } = await started()
