@@ -120,6 +120,7 @@ const SUBSCRIBER_ROUTES: ReadonlySet<HarnessRoute> = new Set([ROUTES.import])
 // is not ready answers so; the harness rebuilds it in the background.
 const PROMPT_ROUTES: ReadonlySet<HarnessRoute> = new Set([
   ROUTES.voiceSession,
+  ROUTES.voiceRuns,
   ROUTES.remoteImage,
   ROUTES.changes,
   ROUTES.list,

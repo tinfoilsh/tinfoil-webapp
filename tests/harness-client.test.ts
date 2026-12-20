@@ -2027,6 +2027,8 @@ describe('attested harness transport', () => {
     }
 
     it.each([
+      { path: '/v1/voice/session', input: { threadId: 't' } },
+      { path: '/v1/voice/runs', input: { ticket: 'ticket-1' } },
       { path: '/v1/threads/delete', input: { id: 't' } },
       { path: '/v1/threads/search', input: { query: 'peroxide', limit: 20 } },
       { path: '/v1/metadata/image', input: { url: 'https://a.example/p' } },
