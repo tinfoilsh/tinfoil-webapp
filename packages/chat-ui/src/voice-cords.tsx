@@ -25,11 +25,13 @@ export const VOICE_CORDS_CONSTANTS = {
   VOICE_CORDS_REACH: 0.44,
   // The cords at rest are one faint line, which goes as a voice sounds: it
   // is gone once a cord swings this far.
+  // The line defines the axis of the tapered dots. Only the dots are painted.
   VOICE_CORDS_REST_UNTIL_SWING: 0.6,
   VOICE_CORDS_BLUR_ALPHA: 0.4,
   // A cord that swings less than this has no blur drawn.
   VOICE_CORDS_BLUR_FROM_SWING: 0.04,
   // While the assistant thinks, its lowest cords stir a little.
+  // All quiet states share this motion, including startup before audio is available.
   REST_VARIATION: 0.13,
   REST_PERIOD_MS: 2600,
   WAVE_DRIFT: 0.12,
