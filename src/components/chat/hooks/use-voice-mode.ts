@@ -268,6 +268,7 @@ export function useVoiceMode({
           },
         },
         loudness: VOICE_LOUDNESS,
+        ducking: false,
         onEvent,
         onActivity: (activity) => {
           if (signal.aborted) return
