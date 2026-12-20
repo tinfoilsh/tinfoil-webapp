@@ -103,7 +103,7 @@ beforeEach(() => {
 })
 
 describe('voice mode', () => {
-  it('can stop before device setup if the connection is ready before the first paint', async () => {
+  it.each(['connecting', 'microphone'])('stops during %s', async (phase) => {
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
     const frames = new Map<number, FrameRequestCallback>()
     const scheduled = Promise.withResolvers<void>()
@@ -129,16 +129,28 @@ describe('voice mode', () => {
     })
     expect(page.result.current.status).toBe('connecting')
     expect(client.verify).toHaveBeenCalledOnce()
-    const [id, frame] = [...frames][0]
-    frames.delete(id)
-    await act(async () => frame(performance.now()))
+    const paint = async () => {
+      const [id, frame] = [...frames][0]
+      frames.delete(id)
+      await act(async () => frame(performance.now()))
+    }
+    await paint()
     expect(VoiceAssistant.create).not.toHaveBeenCalled()
+    if (phase === 'microphone') {
+      await paint()
+      expect(page.result.current.status).toBe('microphone')
+      await paint()
+      expect(assistant.startMicrophone).not.toHaveBeenCalled()
+    }
     await act(async () => {
       page.result.current.stop()
       await opening
     })
     expect(frames.size).toBe(0)
     expect(page.result.current.status).toBe('off')
+    expect(assistant.close).toHaveBeenCalledTimes(
+      phase === 'microphone' ? 1 : 0,
+    )
     expect(assistant.startMicrophone).not.toHaveBeenCalled()
   })
 
