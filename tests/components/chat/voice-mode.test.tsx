@@ -101,6 +101,9 @@ beforeEach(() => {
 
 describe('voice mode', () => {
   it('opens the session through the chat service, sealed to its attested key, and follows its replies', async () => {
+    vi.stubGlobal('navigator', {
+      mediaDevices: { getSupportedConstraints: () => ({}) },
+    })
     const { chat } = voiceChat()
     const { page } = await started(chat)
 
@@ -161,7 +164,14 @@ describe('voice mode', () => {
   })
 
   it('tells how far the voice is with the reply it speaks, and that a turn is being heard', async () => {
-    const { page } = await started()
+    vi.stubGlobal('navigator', {
+      mediaDevices: {
+        getSupportedConstraints: () => ({ echoCancellation: true }),
+      },
+    })
+    const { chat } = voiceChat()
+    const { page } = await started(chat)
+    expect(made.echoCancellation).toBe('browser')
     const reply = (id: string, status: Response['status']): Response => ({
       id,
       object: 'realtime.response',
@@ -175,6 +185,7 @@ describe('voice mode', () => {
     tell(heard('Which '))
     expect(page.result.current.hearing).toBe(true)
     expect(page.result.current.spoken).toBeNull()
+    tell(said('Which door?'))
 
     tell({
       type: 'response.created',
@@ -211,8 +222,13 @@ describe('voice mode', () => {
       type: 'response.created',
       response: reply('reply-2', 'in_progress'),
     })
+    act(() => made.onActivity?.('speaking'))
     speak('reply-2', 'item-1', 'Wait')
+    tell(heard('Actually, stop'))
+    expect(chat.hear).toHaveBeenLastCalledWith('Actually, stop')
     tell({ type: 'response.done', response: reply('reply-2', 'cancelled') })
+    expect(page.result.current.hearing).toBe(true)
+    expect(page.result.current.active).toBe(true)
     expect(page.result.current.spoken).toEqual({
       reply: 2,
       reached: 4,

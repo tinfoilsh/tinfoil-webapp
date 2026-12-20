@@ -206,6 +206,10 @@ export function useVoiceMode({
       const transport = await voiceTransport(api, chat.session)
       if (signal.aborted) return
       const initialVoice = conversation.voice
+      // The client filter can silence the caller during playback if it
+      // cannot learn the echo path. Prefer the browser's filter when available.
+      const nativeEchoCancellation =
+        navigator.mediaDevices?.getSupportedConstraints?.().echoCancellation
       const assistant = await VoiceAssistant.create({
         ...transport,
         session: {
@@ -228,7 +232,7 @@ export function useVoiceMode({
         // phone plays the replies through its call audio. The voice client
         // takes the assistant's own voice out of what the microphone hears
         // instead.
-        echoCancellation: 'own',
+        echoCancellation: nativeEchoCancellation ? 'browser' : 'own',
         worklets: VOICE_WORKLETS,
         onClose: (error) => conversation.end(error),
         onMicrophoneEnded: () =>
