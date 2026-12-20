@@ -15,6 +15,7 @@ import React, {
   useRef,
   useState,
 } from 'react'
+import type { ComposerVoice } from './chat-input'
 import {
   canRemoveChatSpacerWithoutJump,
   getChatContentBottomScrollTop,
@@ -120,6 +121,7 @@ type ChatMessagesProps = {
   onWebSearchToggle?: () => void
   researchEnabled?: boolean
   onResearchToggle?: () => void
+  voice?: ComposerVoice
   reasoningEffort?: ReasoningEffort
   setReasoningEffort?: (effort: ReasoningEffort) => void
   thinkingEnabled?: boolean
@@ -168,6 +170,7 @@ const ChatMessage = memo(
     isDarkMode,
     isLastMessage = false,
     isStreaming = false,
+    isSpeaking = false,
     activeArtifactToolCallId,
     priorCitationEntries,
     hideActions = false,
@@ -187,6 +190,7 @@ const ChatMessage = memo(
     isDarkMode: boolean
     isLastMessage?: boolean
     isStreaming?: boolean
+    isSpeaking?: boolean
     activeArtifactToolCallId?: string | null
     priorCitationEntries?: string
     hideActions?: boolean
@@ -214,6 +218,7 @@ const ChatMessage = memo(
         isDarkMode={isDarkMode}
         isLastMessage={isLastMessage}
         isStreaming={isStreaming}
+        isSpeaking={isSpeaking}
         activeArtifactToolCallId={activeArtifactToolCallId}
         priorCitationEntries={priorCitationEntries}
         hideActions={hideActions}
@@ -240,6 +245,7 @@ const ChatMessage = memo(
       prevProps.isDarkMode === nextProps.isDarkMode &&
       prevProps.isLastMessage === nextProps.isLastMessage &&
       prevProps.isStreaming === nextProps.isStreaming &&
+      prevProps.isSpeaking === nextProps.isSpeaking &&
       prevProps.activeArtifactToolCallId ===
         nextProps.activeArtifactToolCallId &&
       prevProps.priorCitationEntries === nextProps.priorCitationEntries &&
@@ -359,6 +365,7 @@ export function ChatMessages({
   onWebSearchToggle,
   researchEnabled,
   onResearchToggle,
+  voice,
   reasoningEffort,
   setReasoningEffort,
   thinkingEnabled,
@@ -552,7 +559,11 @@ export function ChatMessages({
     return <div className="h-full"></div>
   }
 
-  if (messages.length === 0 && !isWaitingForResponse) {
+  if (
+    messages.length === 0 &&
+    !isWaitingForResponse &&
+    (!voice || voice.status === 'off')
+  ) {
     return (
       <WelcomeScreen
         chatId={chatId}
@@ -577,6 +588,7 @@ export function ChatMessages({
         onWebSearchToggle={onWebSearchToggle}
         researchEnabled={researchEnabled}
         onResearchToggle={onResearchToggle}
+        voice={voice}
         reasoningEffort={reasoningEffort}
         setReasoningEffort={setReasoningEffort}
         thinkingEnabled={thinkingEnabled}
@@ -603,8 +615,9 @@ export function ChatMessages({
     return <div className="mx-auto w-full max-w-3xl px-4 pb-6 pt-6"></div>
   }
 
+  const isSpeaking = voice?.status === 'speaking'
   // Show loading dots only if waiting and no assistant thinking message exists yet
-  const showLoadingPlaceholder = isWaitingForResponse
+  const showLoadingPlaceholder = isWaitingForResponse && !isSpeaking
   // The messages before the chat's latest written compaction marker, which
   // the model reads only as the marker's summary. A marker still being
   // written may fail, so the messages before it stay as they are until then.
@@ -657,6 +670,7 @@ export function ChatMessages({
                   value={artifactVersions ?? null}
                 >
                   {messages.map((message, index) => {
+                    const isLast = index === messages.length - 1
                     const compaction = message.id
                       ? compactions[message.id]
                       : undefined
@@ -677,10 +691,13 @@ export function ChatMessages({
                           messageIndex={index}
                           model={currentModel}
                           isDarkMode={isDarkMode}
-                          isLastMessage={index === messages.length - 1}
+                          isLastMessage={isLast}
                           isStreaming={
-                            index === messages.length - 1 && isStreamingResponse
+                            isLast &&
+                            isStreamingResponse &&
+                            (message.role === 'user' || !isWaitingForResponse)
                           }
+                          isSpeaking={isLast && isSpeaking}
                           activeArtifactToolCallId={getMessageActiveArtifactToolCallId(
                             message,
                             activeArtifactToolCallId,

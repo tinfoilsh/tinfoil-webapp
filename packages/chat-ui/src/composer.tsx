@@ -28,8 +28,12 @@ import { cn, getUnzoomedViewportHeight } from './utils'
 export const AI_DISCLAIMER =
   'AI can make mistakes. Verify important information.'
 
+export const COMPOSER_ACTION_CLASS_NAME =
+  'group flex h-10 w-10 items-center justify-center rounded-site-control bg-primary text-primary-foreground transition-colors hover:bg-primary-hover active:bg-primary-active disabled:opacity-50 md:h-8 md:w-8'
+
 // What an empty composer says, before and during a conversation.
 const INPUT_PLACEHOLDER = 'How can I help you today?'
+const VOICE_PLACEHOLDER = 'Type a message'
 const REPLY_PLACEHOLDER = 'Reply to Al...'
 
 // Maximum height of the composer's textarea before it scrolls internally
@@ -72,10 +76,7 @@ export function SendButton({
     <button
       id="send-button"
       type="button"
-      className={cn(
-        'group flex h-10 w-10 items-center justify-center rounded-site-control bg-primary text-primary-foreground transition-colors hover:bg-primary-hover disabled:opacity-50 md:h-8 md:w-8',
-        className,
-      )}
+      className={cn(COMPOSER_ACTION_CLASS_NAME, className)}
       style={{ WebkitTapHighlightColor: 'transparent' }}
       aria-label={stop ? 'Stop generation' : 'Send'}
       {...props}
@@ -130,6 +131,10 @@ export type ComposerProps = {
   // it.
   textareaHidden?: boolean
   belowTextarea?: ReactNode
+  // Takes the place of the draft and its controls, which stay mounted out
+  // of sight, as a spoken conversation does while it lasts.
+  replacement?: ReactNode
+  voiceActive?: boolean
   dashed?: boolean
   modelSelectorButton?: ReactNode
   // Shown above the card.
@@ -144,6 +149,7 @@ export type ComposerProps = {
   // the send button.
   leadingControls?: ReactNode
   trailingControls?: ReactNode
+  renderVoiceButton?: (primary: boolean) => ReactNode
   // Shown beside the model selector: in the card before a conversation
   // starts, and below it afterwards.
   cardUsage?: ReactNode
@@ -172,6 +178,8 @@ export function Composer({
   locked = false,
   textareaHidden = false,
   belowTextarea,
+  replacement,
+  voiceActive = false,
   dashed,
   modelSelectorButton,
   header,
@@ -180,6 +188,7 @@ export function Composer({
   status,
   leadingControls,
   trailingControls,
+  renderVoiceButton,
   cardUsage,
   footerUsage,
 }: ComposerProps) {
@@ -409,6 +418,8 @@ export function Composer({
   const isCompact = Boolean(hasMessages) && !stacked
   const hasSubmittableContent = Boolean(input.trim()) || hasAttachedContent
   const showStopAction = busy && !hasSubmittableContent
+  const voiceIsPrimary =
+    !!renderVoiceButton && !hasMessages && !busy && !hasSubmittableContent
   const hasFooterControls = Boolean(footerUsage || modelSelectorButton)
 
   return (
@@ -418,7 +429,9 @@ export function Composer({
           {modelSelectorButton}
         </div>
       )}
-      <div className="relative">
+      {/* Isolate the wrapper so the voice canvas paints behind the card's
+          opaque background and above the conversation. */}
+      <div className={cn('relative', voiceActive && 'isolate')}>
         {header}
         <div
           className={cn(
@@ -437,7 +450,12 @@ export function Composer({
           {/* In compact mode the toolbar below uses display: contents so its
               button groups become flex siblings of the textarea and can be
               ordered around it. */}
-          <div className={cn(isCompact && 'flex items-end gap-2')}>
+          <div
+            className={cn(
+              isCompact && 'flex items-end gap-2',
+              replacement && 'hidden',
+            )}
+          >
             {/* The button groups are sized to the send button so a one-line
                 textarea centers against them; when it grows they stay pinned
                 to the bottom via items-end. */}
@@ -495,7 +513,11 @@ export function Composer({
                   }
                 }}
                 placeholder={
-                  hasMessages ? REPLY_PLACEHOLDER : INPUT_PLACEHOLDER
+                  voiceActive
+                    ? VOICE_PLACEHOLDER
+                    : hasMessages
+                      ? REPLY_PLACEHOLDER
+                      : INPUT_PLACEHOLDER
                 }
                 rows={1}
                 className={cn(
@@ -515,6 +537,7 @@ export function Composer({
                 isCompact
                   ? 'contents'
                   : 'mt-3 flex items-center justify-between',
+                voiceActive && !isCompact && 'flex-wrap gap-y-2',
               )}
             >
               {status !== undefined && (
@@ -535,39 +558,47 @@ export function Composer({
                 className={cn(
                   'flex items-center gap-2',
                   isCompact && 'h-10 md:h-8',
+                  voiceActive && 'ml-auto',
                 )}
               >
                 {/* Once a conversation is underway these move to the footer
                   below the card so the card itself stays focused on composing. */}
-                {!hasMessages && cardUsage}
+                {!hasMessages && !voiceActive && cardUsage}
                 {!hasMessages && modelSelectorButton && (
                   <div>{modelSelectorButton}</div>
                 )}
                 {trailingControls}
-                <SendButton
-                  stop={showStopAction}
-                  onClick={(e) => {
-                    if (showStopAction) {
-                      e.preventDefault()
-                      onCancel()
-                    } else {
-                      shouldRemountOnClearRef.current = true
-                      onSubmit(e)
-                      // On iOS Safari, forcing blur here can lead to a "dead" touch region
-                      // after the keyboard dismisses. Keep focus on mobile; desktop can blur.
-                      if (!isMobileDevice()) {
-                        ownTextareaRef.current?.blur()
+                {renderVoiceButton?.(voiceIsPrimary)}
+                {!voiceIsPrimary && (
+                  <SendButton
+                    stop={showStopAction}
+                    onClick={(e) => {
+                      if (showStopAction) {
+                        e.preventDefault()
+                        onCancel()
+                      } else {
+                        shouldRemountOnClearRef.current = true
+                        onSubmit(e)
+                        // On iOS Safari, forcing blur here can lead to a "dead" touch region
+                        // after the keyboard dismisses. Keep focus on mobile; desktop can blur.
+                        if (!isMobileDevice()) {
+                          ownTextareaRef.current?.blur()
+                        }
                       }
+                    }}
+                    className={cn(
+                      !isCompact && 'ml-2',
+                      voiceActive && !hasSubmittableContent && 'hidden',
+                    )}
+                    disabled={
+                      showStopAction ? false : locked || !hasSubmittableContent
                     }
-                  }}
-                  className={cn(!isCompact && 'ml-2')}
-                  disabled={
-                    showStopAction ? false : locked || !hasSubmittableContent
-                  }
-                />
+                  />
+                )}
               </div>
             </div>
           </div>
+          {replacement}
         </div>
       </div>
 

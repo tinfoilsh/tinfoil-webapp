@@ -24,6 +24,7 @@ export interface MessageRenderProps {
   isDarkMode: boolean
   isLastMessage?: boolean
   isStreaming?: boolean
+  isSpeaking?: boolean
   activeArtifactToolCallId?: string | null
   priorCitationEntries?: string
   hideActions?: boolean

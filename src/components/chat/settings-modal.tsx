@@ -177,6 +177,7 @@ import {
   canTransferProjectData,
 } from './settings-project-policy'
 import type { Chat } from './types'
+import { VoiceSettings, type VoicePreferences } from './voice-setup'
 
 type PersonalizationDetails = Omit<
   PersonalizationSettings,
@@ -825,6 +826,7 @@ type SettingsModalProps = {
   onAllProjectsDeleted?: () => void
   isSignedIn?: boolean
   isPremium?: boolean
+  voicePreferences?: VoicePreferences
   encryptionKey: string | null
   passkeyActive?: boolean
   passkeySetupAvailable?: boolean
@@ -863,6 +865,7 @@ export function SettingsModal({
   onAllProjectsDeleted,
   isSignedIn,
   isPremium,
+  voicePreferences,
   encryptionKey,
   passkeyActive,
   passkeySetupAvailable,
@@ -2317,7 +2320,7 @@ ${encryptionKey.replace('key_', '')}
               </p>
             )}
             <fieldset
-              disabled={profileLocked}
+              disabled={profileLocked && activeTab !== 'chat'}
               className="relative z-10 min-w-0 space-y-6 disabled:opacity-60"
             >
               {/* General Tab */}
@@ -2459,7 +2462,10 @@ ${encryptionKey.replace('key_', '')}
               {activeTab === 'chat' && (
                 <>
                   {/* Conversation Settings */}
-                  <div className="space-y-3">
+                  <fieldset
+                    disabled={profileLocked}
+                    className="min-w-0 space-y-3 disabled:opacity-60"
+                  >
                     <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                       Conversation Settings
                     </h3>
@@ -2734,10 +2740,15 @@ ${encryptionKey.replace('key_', '')}
                           </div>
                         </div>
                       )}
-                  </div>
+                  </fieldset>
+
+                  {voicePreferences && <VoiceSettings {...voicePreferences} />}
 
                   {/* Advanced Settings */}
-                  <div className="space-y-3">
+                  <fieldset
+                    disabled={profileLocked}
+                    className="min-w-0 space-y-3 disabled:opacity-60"
+                  >
                     <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                       Advanced Settings
                     </h3>
@@ -2882,7 +2893,7 @@ ${encryptionKey.replace('key_', '')}
                         </div>
                       </div>
                     </div>
-                  </div>
+                  </fieldset>
                 </>
               )}
 
