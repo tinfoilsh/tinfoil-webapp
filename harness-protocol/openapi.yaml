@@ -153,7 +153,7 @@ tags:
       of its stored chats run commands, each chat in a working directory of
       its own. When features.bunkerManagedKeys is true, send bunker: true
       with the content key on stored turns and deletions. The harness
-      generates the owner and workspace keys on the first tool call and
+      generates the owner and workspace keys on the first Bunker tool call and
       seals them under the account's content key. It opens only keys it
       generated and never sends them to a client. A client cannot supply
       Bunker keys. Eligible turns offer remote_bash and bunker_export. A chat's
@@ -2637,7 +2637,7 @@ components:
       required: [clientRequestId, threadId]
       properties:
         key: {type: string, description: "The account's content key, base64. Absent for device chats and signed-out callers."}
-        bunker: {type: boolean, description: "With features.bunkerManagedKeys, offer the Bunker tools on this stored turn. Only a tool call starts the Bunker."}
+        bunker: {type: boolean, description: "With features.bunkerManagedKeys, offer the Bunker tools on this stored turn. Only a Bunker tool call starts the Bunker."}
         clientRequestId: {type: string, format: uuid, description: "A nonce. A turn sent again with it is answered with the run it started."}
         threadId: {$ref: "#/components/schemas/Identifier"}
         kind:

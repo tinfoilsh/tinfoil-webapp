@@ -1801,7 +1801,7 @@ export interface components {
     Turn: {
       /** @description The account's content key, base64. Absent for device chats and signed-out callers. */
       key?: string
-      /** @description With features.bunkerManagedKeys, offer the Bunker tools on this stored turn. Only a tool call starts the Bunker. */
+      /** @description With features.bunkerManagedKeys, offer the Bunker tools on this stored turn. Only a Bunker tool call starts the Bunker. */
       bunker?: boolean
       /**
        * Format: uuid
