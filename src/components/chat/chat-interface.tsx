@@ -84,7 +84,7 @@ import {
   ChatHistoryStatus,
   type ChatHistoryProblem,
 } from './chat-history-status'
-import { ChatInput } from './chat-input'
+import { ChatInput, type ComposerVoice } from './chat-input'
 import { ChatMessages } from './chat-messages'
 import {
   getChatContentBottomScrollTop,
@@ -117,8 +117,10 @@ import {
   useThinkingEnabled,
 } from './hooks/use-reasoning-effort'
 import { useSidebarChat } from './hooks/use-sidebar-chat'
+import { useSpokenMessages } from './hooks/use-spoken-messages'
 import { useStableHandlers } from './hooks/use-stable-handlers'
 import { useSuggestedQuestions } from './hooks/use-suggested-questions'
+import { useVoiceMode, voiceErrorMessage } from './hooks/use-voice-mode'
 import { MessageQueue } from './message-queue'
 import { PageNotice } from './page-notice'
 import { openProjectChat } from './project-navigation'
@@ -192,6 +194,7 @@ import {
 import {
   ERROR_CODES,
   QUOTA_KINDS,
+  VOICE_FEATURE,
   WRITTEN_ANSWERS_FEATURE,
 } from '@/services/harness/protocol'
 import { reportProfileError, useHarness } from '@/services/harness/provider'
@@ -200,6 +203,7 @@ import { createStore, useStore } from '@/services/harness/store'
 import { isAttachmentsUnavailable } from '@/services/harness/transfer'
 import type { Turn } from '@/services/harness/types'
 import { useThread } from '@/services/harness/use-thread'
+import { voiceOffered } from '@/services/harness/voice'
 import {
   authorizeCurrentPrimaryKeyOrThrow,
   registerStartFreshKeyIfNeeded,
@@ -394,8 +398,6 @@ export function ChatInterface({
   // composer ready for the next message, which goes once the reply stopped.
   const isReplyStreaming = isStreaming && !thread.stopping
   const loadingState = isReplyStreaming ? 'loading' : 'idle'
-  const isWaitingForResponse =
-    isReplyStreaming && currentChat.messages.at(-1)?.role !== 'assistant'
   // A compaction runs: one the user asked for, or one a turn makes before
   // the model answers.
   const isCompacting =
@@ -836,6 +838,60 @@ export function ChatInterface({
     genUI: profile.genUIEnabled ?? true,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   }
+  const voiceAvailable =
+    !!user &&
+    voiceOffered(session, {
+      onDevice: thread.local || thread.temporary,
+      keyReady,
+    })
+  const voiceActions = useStableHandlers({
+    converse: async (signal: AbortSignal) =>
+      generationBlocked || promptedForQuota()
+        ? null
+        : thread.converse({ options }, signal),
+    onError: (error: unknown) => {
+      logError('A voice conversation failed', error, {
+        component: 'ChatInterface',
+        action: 'voice',
+      })
+      toast({
+        title: 'Voice conversation',
+        description: voiceErrorMessage(error),
+        variant: 'destructive',
+      })
+    },
+  })
+  const voice = useVoiceMode({ chatId: currentChat.id, ...voiceActions })
+  // A spoken conversation prints both sides as they are said.
+  const printed = useSpokenMessages(currentChat.messages, voice)
+  const isWaitingForResponse =
+    printed.waiting ||
+    (isReplyStreaming && printed.messages.at(-1)?.role !== 'assistant')
+  // Its next reply returns the chat as the conversation holds it, which
+  // would undo a message changed meanwhile; and a reply read aloud would be
+  // heard as the caller.
+  const canChangeShownMessages = canChangeMessages && !voice.active
+  const composerVoice = useMemo<ComposerVoice | undefined>(
+    () =>
+      voiceAvailable || voice.active
+        ? {
+            status: voice.status,
+            selection: voice.selection,
+            analyser: voice.analyser,
+            onStart: voice.start,
+            onEnd: voice.stop,
+          }
+        : undefined,
+    [
+      voiceAvailable,
+      voice.active,
+      voice.status,
+      voice.selection,
+      voice.analyser,
+      voice.start,
+      voice.stop,
+    ],
+  )
   const handleQuery = (content: string, fields: Partial<Turn> = {}) => {
     if (generationBlocked || promptedForQuota()) return
     return thread.send({ content, options, ...fields })
@@ -2231,13 +2287,12 @@ export function ChatInterface({
     const lastMessage = messageEls[messageEls.length - 1] as HTMLElement | null
     lastMessage?.focus({ preventScroll: true })
   }
-  const showEmptyChatGrid =
-    currentChat.messages.length === 0 &&
-    !isWaitingForResponse &&
-    !isChatHydrating &&
-    !historyProblem
   const showChatHeader =
-    currentChat.messages.length > 0 || isChatHydrating || !!historyProblem
+    voice.active ||
+    currentChat.messages.length > 0 ||
+    isChatHydrating ||
+    !!historyProblem
+  const showEmptyChatGrid = !showChatHeader && !isWaitingForResponse
   // The composer does not render again with each update of a streaming
   // reply, as what it is given keeps its identity.
   const composerActions = useStableHandlers({
@@ -3077,6 +3132,11 @@ export function ChatInterface({
           }}
           isSignedIn={isSignedIn}
           isPremium={isPremium}
+          voicePreferences={
+            isPremium && session.features[VOICE_FEATURE] && voice.selection
+              ? { selection: voice.selection, onChange: voice.choose }
+              : undefined
+          }
           encryptionKey={encryptionKey}
           passkeyActive={passkeyActive}
           passkeySetupAvailable={passkeySetupAvailable}
@@ -3091,11 +3151,13 @@ export function ChatInterface({
 
       {/* Outside the main area so it keeps announcing while the mobile
           sidebar makes that area inert. */}
-      <ChatAnnouncer
-        messages={currentChat.messages}
-        isStreaming={isStreaming && !thread.compacting}
-        isWaitingForResponse={isWaitingForResponse}
-      />
+      {!voice.active && (
+        <ChatAnnouncer
+          messages={currentChat.messages}
+          isStreaming={isStreaming && !thread.compacting}
+          isWaitingForResponse={isWaitingForResponse}
+        />
+      )}
 
       {/* Main Chat Area - Modified for sliding effect */}
       <div
@@ -3239,13 +3301,14 @@ export function ChatInterface({
                     </div>
                   ) : (
                     <ChatMessages
-                      messages={currentChat.messages}
+                      messages={printed.messages}
                       compactions={thread.compactions}
                       isDarkMode={isDarkMode}
                       chatId={currentChat.id}
                       isWaitingForResponse={isWaitingForResponse}
                       isStreamingResponse={
-                        isReplyStreaming && !thread.compacting
+                        (isReplyStreaming && !thread.compacting) ||
+                        printed.printing
                       }
                       activeArtifactToolCallId={
                         isArtifactSidebarOpen ? activeArtifactToolCallId : null
@@ -3271,12 +3334,13 @@ export function ChatInterface({
                       onEditMessage={messageActions.editMessage}
                       onRegenerateMessage={messageActions.regenerateMessage}
                       onDeleteMessage={
-                        canChangeMessages && currentChat.messages.length > 1
+                        canChangeShownMessages &&
+                        currentChat.messages.length > 1
                           ? messageActions.deleteMessage
                           : undefined
                       }
                       onEditAssistantMessage={
-                        canChangeMessages
+                        canChangeShownMessages
                           ? messageActions.editAssistantMessage
                           : undefined
                       }
@@ -3292,7 +3356,7 @@ export function ChatInterface({
                       loadImage={messageActions.loadImage}
                       loadDocumentText={messageActions.loadDocumentText}
                       loadOriginalFile={messageActions.loadOriginalFile}
-                      speak={messageActions.speak}
+                      speak={voice.active ? undefined : messageActions.speak}
                       questions={questionAnswering}
                       artifactVersions={artifactVersions}
                       imagesUnsaved={storageScope === 'tab' && !isTemporaryMode}
@@ -3313,6 +3377,7 @@ export function ChatInterface({
                       onResearchToggle={
                         researchAvailable ? handleResearchToggle : undefined
                       }
+                      voice={composerVoice}
                       reasoningEffort={reasoningEffort}
                       setReasoningEffort={setReasoningEffort}
                       thinkingEnabled={thinkingEnabled}
@@ -3351,6 +3416,7 @@ export function ChatInterface({
                   aria-busy={isForking || showChatLoading || undefined}
                   className={cn(
                     'pointer-events-none absolute inset-x-0 bottom-0 isolate z-20 min-w-0 px-4 pb-4',
+                    voice.active && 'pt-10',
                     // The fork overlay only covers the transcript; the
                     // composer lives in this sibling layer, so it goes
                     // inert here or a send could race the fork.
@@ -3463,6 +3529,7 @@ export function ChatInterface({
                             ? composerActions.toggleResearch
                             : undefined
                         }
+                        voice={composerVoice}
                       />
                     </form>
                   )}

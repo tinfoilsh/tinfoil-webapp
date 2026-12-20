@@ -1,6 +1,7 @@
 import { useAccentSync } from '@/components/chat/hooks/use-accent'
 import { useChatFontSync } from '@/components/chat/hooks/use-chat-font'
 import { useChatTextSizeSync } from '@/components/chat/hooks/use-chat-text-size'
+import { useVoiceMode } from '@/components/chat/hooks/use-voice-mode'
 import { SettingsModal } from '@/components/chat/settings-modal'
 import { API_BASE_URL } from '@/config'
 import {
@@ -15,6 +16,7 @@ import {
 import { authTokenManager } from '@/services/auth'
 import { getView, harnessAPI, publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
+import { keepVoiceChoice, voiceChoice } from '@/services/harness/voice'
 import { enterWorkspace } from '@/services/workspaces'
 import {
   act,
@@ -34,7 +36,13 @@ import {
   onTestFinished,
   vi,
 } from 'vitest'
-import { client, KEY, signIn, testSession } from '../../harness-fixture'
+import {
+  client,
+  KEY,
+  signIn,
+  testSession,
+  testVoiceCatalog,
+} from '../../harness-fixture'
 import {
   FCM_TOKEN,
   held,
@@ -1074,6 +1082,71 @@ describe('settings while the key is refused', () => {
   beforeEach(() => {
     authState.isSignedIn = true
     toasts.mockReset()
+  })
+
+  it('saves voice changes inline while the synced chat settings stay locked', () => {
+    signIn({
+      cloud: true,
+      locked: true,
+      session: { ...testSession, voiceCatalog: testVoiceCatalog },
+    })
+    keepVoiceChoice({
+      model: testVoiceCatalog.model,
+      voice: 'lake',
+      speed: 1.35,
+    })
+    function App() {
+      const voice = useVoiceMode({
+        chatId: '',
+        converse: async () => null,
+        onError: vi.fn(),
+      })
+      return (
+        <Harness
+          isSignedIn
+          isPremium
+          voicePreferences={{
+            selection: voice.selection!,
+            onChange: voice.choose,
+          }}
+        />
+      )
+    }
+    render(<App />)
+    expect(screen.getByRole('button', { name: 'Dark' })).toBeDisabled()
+    expect(
+      screen.queryByRole('region', { name: 'Voice conversations' }),
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Chat Settings' })[0])
+    expect(screen.getByRole('checkbox', { name: 'Web Search' })).toBeDisabled()
+    expect(
+      screen.getByRole('checkbox', { name: 'Press Enter for new line' }),
+    ).toBeDisabled()
+    const picker = within(
+      screen.getByRole('region', { name: 'Voice conversations' }),
+    )
+    expect(picker.getByRole('radio', { name: /Lake/ })).toBeChecked()
+    const language = picker.getByRole('combobox', { name: 'Voice language' })
+    expect(language).toBeEnabled()
+    fireEvent.change(language, {
+      target: { value: 'French' },
+    })
+    expect(picker.getByRole('radio', { name: 'Ciel' })).toBeChecked()
+    fireEvent.click(picker.getByRole('radio', { name: 'Soleil' }))
+    expect(voiceChoice()).toEqual({
+      model: testVoiceCatalog.model,
+      voice: 'soleil',
+      speed: 1.35,
+    })
+    const speed = picker.getByRole('slider', { name: 'Speaking speed' })
+    expect(speed).toBeEnabled()
+    fireEvent.change(speed, { target: { value: '0.95' } })
+    expect(voiceChoice()).toEqual({
+      model: testVoiceCatalog.model,
+      voice: 'soleil',
+      speed: 0.95,
+    })
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
   })
 
   it('shows the settings it kept as unavailable and keeps Cloud Sync usable', () => {

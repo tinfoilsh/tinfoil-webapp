@@ -204,6 +204,113 @@ function openInputOptions() {
   return screen.getByRole('menu', { name: 'Input options' })
 }
 
+it('waits for the signed-in user before offering voice on the welcome screen', async () => {
+  chatPage.premium = true
+  chatPage.auth = { ...SIGNED_OUT, isLoaded: false }
+  signIn({
+    session: {
+      ...testSession,
+      features: { ...testSession.features, voice: true },
+    },
+  })
+  const { rerender } = render(view())
+  const draft = await screen.findByRole('textbox', { name: 'Message' })
+  const start = { name: 'Start voice conversation' }
+  expect(screen.queryByRole('button', start)).not.toBeInTheDocument()
+  fireEvent.change(draft, { target: { value: 'A typed question' } })
+  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+  fireEvent.change(draft, { target: { value: '' } })
+  chatPage.auth = SIGNED_IN
+  rerender(view())
+  expect(screen.getByRole('button', start)).toBeEnabled()
+  expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument()
+})
+
+it('moves the draft to the bottom on voice entry and can stop before the first word', async () => {
+  chatPage.premium = true
+  chatPage.metadata = { has_completed_voice_onboarding: true }
+  onTestFinished(() => {
+    chatPage.metadata = {}
+  })
+  signIn({
+    session: {
+      ...testSession,
+      features: { ...testSession.features, voice: true },
+    },
+  })
+  const request = Promise.withResolvers<AbortSignal>()
+  client.post.mockImplementation(
+    (path: string, _input, signal: AbortSignal) => {
+      if (path !== '/v1/voice/session') throw new Error(`Unexpected ${path}`)
+      request.resolve(signal)
+      return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), {
+          once: true,
+        })
+      })
+    },
+  )
+  render(view())
+  const draft = await screen.findByRole('textbox', { name: 'Message' })
+  expect(screen.getByRole('button', { name: 'Start recording' })).toBeEnabled()
+  expect(
+    screen.getByRole('button', { name: 'Start voice conversation' }),
+  ).toBeEnabled()
+  expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument()
+  fireEvent.change(draft, { target: { value: 'Keep this draft' } })
+  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+  expect(document.querySelector('[data-chat-input-area]')).toBeNull()
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Start voice conversation' }),
+  )
+
+  const stop = screen.getByRole('button', { name: 'Stop voice conversation' })
+  expect(stop.closest('[data-chat-input-area]')).not.toBeNull()
+  expect(draft).not.toBeInTheDocument()
+  const signal = await request.promise
+  expect(signal.aborted).toBe(false)
+  fireEvent.click(stop)
+  expect(signal.aborted).toBe(true)
+  expect(await screen.findByRole('textbox', { name: 'Message' })).toHaveValue(
+    'Keep this draft',
+  )
+  expect(document.querySelector('[data-chat-input-area]')).toBeNull()
+})
+
+it('keeps dictation, voice and Send together after the first message', async () => {
+  chatPage.premium = true
+  signIn({
+    session: {
+      ...testSession,
+      features: { ...testSession.features, voice: true },
+    },
+  })
+  answerTurns()
+  render(view())
+  const draft = await screen.findByRole('textbox', { name: 'Message' })
+  fireEvent.change(draft, { target: { value: 'A draft' } })
+  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+  fireEvent.change(draft, { target: { value: '   ' } })
+  expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument()
+  await send('Start with text')
+  await screen.findByRole('article', { name: 'Al said' })
+  expect(sentTurns()[0].content).toBe('Start with text')
+  const controls = screen.getAllByRole('button', {
+    name: /^(Start recording|Start voice conversation|Send)$/,
+  })
+  expect(controls.map((button) => button.getAttribute('aria-label'))).toEqual([
+    'Start recording',
+    'Start voice conversation',
+    'Send',
+  ])
+  expect(controls[1]).toBeEnabled()
+  expect(controls[2]).toBeDisabled()
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+    target: { value: 'Follow-up' },
+  })
+  expect(controls[2]).toBeEnabled()
+})
+
 const turnOptions = (webSearch: boolean) => ({
   model: testSession.defaultModel,
   autoIntelligence: testSession.auto!.default,

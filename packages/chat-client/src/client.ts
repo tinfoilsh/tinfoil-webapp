@@ -93,8 +93,17 @@ const threadOf = (input: unknown): string | undefined => {
   return typeof threadId === 'string' ? threadId : undefined
 }
 
-// The routes about a chat's run, which go to the instance holding it.
+// The ticket a request about a voice session names the session by.
+const ticketOf = (input: unknown): string | undefined => {
+  if (!input || typeof input !== 'object') return
+  const { ticket } = input as { ticket?: unknown }
+  return typeof ticket === 'string' ? ticket : undefined
+}
+
+// The routes about a chat's run or a voice session's runs, which go to the
+// instance holding it.
 const RUN_ROUTES: ReadonlySet<HarnessRoute> = new Set([
+  ROUTES.voiceRuns,
   ROUTES.follow,
   ROUTES.cancel,
   ROUTES.notify,
@@ -110,6 +119,8 @@ const SUBSCRIBER_ROUTES: ReadonlySet<HarnessRoute> = new Set([ROUTES.import])
 // Non-streaming routes that must answer by a deadline. A search whose index
 // is not ready answers so; the harness rebuilds it in the background.
 const PROMPT_ROUTES: ReadonlySet<HarnessRoute> = new Set([
+  ROUTES.voiceSession,
+  ROUTES.voiceRuns,
   ROUTES.remoteImage,
   ROUTES.changes,
   ROUTES.list,
@@ -722,17 +733,16 @@ export class HarnessClient {
       : send(signal)
   }
   // Routes requests about a chat's run to the instance a hint names, for a
-  // run this client did not see start.
-  locate(threadId: string, instance: string) {
-    this.instances.set(threadId, instance)
+  // run this client did not see start, and requests about a voice session,
+  // which name it by its ticket, to the instance that holds the session.
+  locate(named: string, instance: string) {
+    this.instances.set(named, instance)
   }
   // The instance a request about a chat's run goes to, once the chat's run
-  // named it.
+  // named it, or a request about a voice session's runs.
   private instanceFor(path: HarnessRoute, input: unknown): string | undefined {
-    const threadId = threadOf(input)
-    return RUN_ROUTES.has(path) && threadId
-      ? this.instances.get(threadId)
-      : undefined
+    const named = threadOf(input) ?? ticketOf(input)
+    return RUN_ROUTES.has(path) && named ? this.instances.get(named) : undefined
   }
   async upload<T>(
     path: HarnessRoute,

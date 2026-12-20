@@ -48,6 +48,23 @@ vi.mock(
   async () => (await import('./chat-page-mocks')).errorHandling,
 )
 
+// A spoken conversation needs a microphone and a WebSocket: a test opens one
+// by saying so.
+const conversation = vi.hoisted(() => ({ open: false }))
+vi.mock('@/components/chat/hooks/use-voice-mode', async (original) => {
+  const actual =
+    await original<typeof import('@/components/chat/hooks/use-voice-mode')>()
+  return {
+    ...actual,
+    useVoiceMode: (...options: Parameters<typeof actual.useVoiceMode>) => {
+      const voice = actual.useVoiceMode(...options)
+      return conversation.open
+        ? { ...voice, active: true, status: 'listening' as const }
+        : voice
+    },
+  }
+})
+
 const THREAD_ID = 'thread-1'
 const thread: Thread = {
   id: THREAD_ID,
@@ -114,6 +131,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  conversation.open = false
   window.getSelection()?.removeAllRanges()
   resetSafeguards()
   authTokenManager.reset()
@@ -280,6 +298,28 @@ describe('message actions on the chat page', () => {
       'Report this reply',
       'Delete message',
     ])
+  })
+
+  it('offers no change to the messages and no reading aloud during a spoken conversation, which would undo the one and hear the other', async () => {
+    conversation.open = true
+    open()
+
+    fireEvent.click((await moreActions())!)
+    expect(
+      within(screen.getByRole('menu'))
+        .getAllByRole('menuitem')
+        .map((item) => item.getAttribute('aria-label') ?? item.textContent),
+    ).toEqual([
+      'Continue response',
+      'Fork conversation from here',
+      'Report this reply',
+    ])
+    expect(
+      screen.queryByRole('button', { name: 'Delete message' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Read aloud' }),
+    ).not.toBeInTheDocument()
   })
 
   it('deletes a message once the deletion is confirmed', async () => {

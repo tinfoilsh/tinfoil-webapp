@@ -3,6 +3,7 @@ import { cn } from '@/components/ui/utils'
 import { getProjectColor } from '@/constants/project-colors'
 import { useToast } from '@/hooks/use-toast'
 import { useHarness } from '@/services/harness/provider'
+import type { VoiceChoice, VoiceSelection } from '@/services/harness/voice'
 import { useReloadHold } from '@/services/reload-when-updated'
 import { dictation } from '@/services/speech/dictation'
 import { chatStorageScope } from '@/services/storage/indexed-db'
@@ -11,6 +12,8 @@ import { Composer, type ComposerHandle } from '@tinfoil/chat-ui/composer'
 import { DictationButton } from '@tinfoil/chat-ui/dictation-button'
 import { SwitchTrack } from '@tinfoil/chat-ui/toggle-switch'
 import { useDictation } from '@tinfoil/chat-ui/use-dictation'
+import { VoiceBar, type VoiceStatus } from '@tinfoil/chat-ui/voice-bar'
+import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
 import {
   TfAttachment,
   TfBoxX,
@@ -46,6 +49,7 @@ import type { PromptPreset } from './prompts/types'
 import { RecordingWaveform } from './recording-waveform'
 import type { ProcessedDocument } from './renderers/types'
 import type { LoadingState } from './types'
+import { VoiceLauncher } from './voice-setup'
 
 type ChatInputProps = {
   // The chat the composer writes in, which dictation started here belongs
@@ -72,6 +76,8 @@ type ChatInputProps = {
   // where the session offers deep research.
   researchEnabled?: boolean
   onResearchToggle?: () => void
+  // A spoken conversation in the chat, where the chat can have one.
+  voice?: ComposerVoice
   quote?: string | null
   onClearQuote?: () => void
   isTemporaryMode?: boolean
@@ -89,6 +95,16 @@ type ChatInputProps = {
   banner?: React.ReactNode
   // Hides the tabs on the input's top edge while the banner shows there.
   hideTabs?: boolean
+}
+
+// What the composer shows of a spoken conversation, and what starts and
+// ends one.
+export interface ComposerVoice {
+  status: VoiceStatus
+  selection: VoiceSelection | undefined
+  analyser: (of: VoiceSide) => AnalyserNode | undefined
+  onStart: (choice?: VoiceChoice) => void
+  onEnd: () => void
 }
 
 // Maximum number of characters displayed in the collapsed quote preview.
@@ -118,6 +134,7 @@ export const ChatInput = memo(function ChatInput({
   onWebSearchToggle,
   researchEnabled = false,
   onResearchToggle,
+  voice,
   quote,
   onClearQuote,
   isTemporaryMode,
@@ -191,6 +208,7 @@ export const ChatInput = memo(function ChatInput({
   // transcribed has yet to reach the composer.
   useReloadHold(isRecording || isTranscribing)
   const recordingStream = dictationState.stream
+  const speaking = voice !== undefined && voice.status !== 'off'
 
   // --- Input options menu state (the "+" button) ---
   const [isInputMenuOpen, setIsInputMenuOpen] = useState(false)
@@ -386,6 +404,13 @@ export const ChatInput = memo(function ChatInput({
   )
 
   const showResearchChip = Boolean(researchEnabled && onResearchToggle)
+  const voiceBar = speaking && (
+    <VoiceBar
+      status={voice.status}
+      analyser={voice.analyser}
+      onEnd={voice.onEnd}
+    />
+  )
 
   return (
     <Composer
@@ -395,7 +420,7 @@ export const ChatInput = memo(function ChatInput({
       onSubmit={handleSubmit}
       busy={loadingState !== 'idle'}
       onCancel={cancelGeneration}
-      cancelOnEscape={loadingState === 'loading'}
+      cancelOnEscape={!speaking && loadingState === 'loading'}
       inputRef={inputRef}
       onFocus={handleInputFocus}
       inputMinHeight={inputMinHeight}
@@ -428,8 +453,12 @@ export const ChatInput = memo(function ChatInput({
           />
         )
       }
+      replacement={voice?.status === 'connecting' && voiceBar}
+      voiceActive={speaking}
       dashed={isTemporaryMode}
-      modelSelectorButton={modelSelectorButton}
+      modelSelectorButton={
+        speaking && !hasMessages ? undefined : modelSelectorButton
+      }
       header={
         <>
           {mobileHeader}
@@ -781,14 +810,30 @@ export const ChatInput = memo(function ChatInput({
       }
       trailingControls={
         <>
-          {isPremium && transcriptionAvailable && (
+          {!speaking && isPremium && transcriptionAvailable && (
             <DictationButton
               status={dictationState.status}
               onStart={startRecording}
               onStop={stopRecording}
             />
           )}
+          {voice?.status !== 'connecting' && voiceBar}
         </>
+      }
+      renderVoiceButton={
+        !speaking && isPremium && voice
+          ? (primary) => (
+              <VoiceLauncher
+                key={chatId}
+                primary={primary}
+                selection={voice.selection}
+                onStart={voice.onStart}
+                disabled={
+                  isRecording || isTranscribing || loadingState !== 'idle'
+                }
+              />
+            )
+          : undefined
       }
       cardUsage={
         contextUsage && (
