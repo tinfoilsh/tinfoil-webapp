@@ -837,10 +837,12 @@ export function ChatInterface({
     genUI: profile.genUIEnabled ?? true,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   }
-  const voiceAvailable = voiceOffered(session, {
-    onDevice: thread.local || thread.temporary,
-    keyReady,
-  })
+  const voiceAvailable =
+    !!user &&
+    voiceOffered(session, {
+      onDevice: thread.local || thread.temporary,
+      keyReady,
+    })
   const voiceActions = useStableHandlers({
     converse: async (signal: AbortSignal) =>
       generationBlocked || promptedForQuota()

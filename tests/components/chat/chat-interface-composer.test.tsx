@@ -204,6 +204,28 @@ function openInputOptions() {
   return screen.getByRole('menu', { name: 'Input options' })
 }
 
+it('waits for the signed-in user before offering voice on the welcome screen', async () => {
+  chatPage.premium = true
+  chatPage.auth = { ...SIGNED_OUT, isLoaded: false }
+  signIn({
+    session: {
+      ...testSession,
+      features: { ...testSession.features, voice: true },
+    },
+  })
+  const { rerender } = render(view())
+  const draft = await screen.findByRole('textbox', { name: 'Message' })
+  const start = { name: 'Start voice conversation' }
+  expect(screen.queryByRole('button', start)).not.toBeInTheDocument()
+  fireEvent.change(draft, { target: { value: 'A typed question' } })
+  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+  fireEvent.change(draft, { target: { value: '' } })
+  chatPage.auth = SIGNED_IN
+  rerender(view())
+  expect(screen.getByRole('button', start)).toBeEnabled()
+  expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument()
+})
+
 it('moves the draft to the bottom on voice entry and can stop before the first word', async () => {
   chatPage.premium = true
   chatPage.metadata = { has_completed_voice_onboarding: true }
