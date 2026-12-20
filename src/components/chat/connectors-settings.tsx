@@ -6,8 +6,10 @@ import {
 } from '@/hooks/use-connector-catalog'
 import { useConnectors, type ConnectorList } from '@/hooks/use-connectors'
 import {
+  TOOL_PERMISSIONS,
   describeConnectorError,
   isConnected,
+  toolPermission,
 } from '@/services/harness/connectors'
 import { ERROR_CODES } from '@/services/harness/protocol'
 import { useHarness } from '@/services/harness/provider'
@@ -44,15 +46,6 @@ const CATALOG_PAGE = 24
 const MAX_NAME_LENGTH = 64
 const ALL_CATEGORIES = 'All'
 
-const PERMISSIONS: { value: ToolPermission; label: string }[] = [
-  { value: 'allow', label: 'Always allow' },
-  { value: 'ask', label: 'Ask first' },
-  { value: 'off', label: 'Off' },
-]
-// A permission this client does not know shows as ask.
-const shownPermission = (permission: ToolPermission): ToolPermission =>
-  PERMISSIONS.some(({ value }) => value === permission) ? permission : 'ask'
-
 const hostOf = (url: string) => {
   try {
     return new URL(url).host
@@ -78,7 +71,8 @@ function ToolRow({
   onChange: (permission: ToolPermission) => void
 }) {
   const labelId = useId()
-  const permission = shownPermission(tool.permission)
+  // A permission this client does not know shows as ask.
+  const permission = toolPermission(tool.permission)
   return (
     <li className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
@@ -106,7 +100,7 @@ function ToolRow({
         aria-labelledby={labelId}
         className="flex shrink-0 rounded-lg border border-border-subtle p-0.5"
       >
-        {PERMISSIONS.map(({ value, label }) => (
+        {TOOL_PERMISSIONS.map(({ value, label }) => (
           <button
             key={value}
             type="button"

@@ -59,6 +59,7 @@ beforeEach(() => {
 })
 
 function renderComposer(available: boolean) {
+  const onManage = vi.fn()
   render(
     <ChatInput
       chatId="chat-1"
@@ -71,16 +72,110 @@ function renderComposer(available: boolean) {
       handleInputFocus={vi.fn()}
       inputMinHeight="40px"
       isDarkMode={false}
-      connectors={{ available, onManage: vi.fn() }}
+      connectors={{ available, onManage }}
     />,
   )
   fireEvent.click(screen.getByRole('button', { name: 'Input options' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Plugins' }))
+  return onManage
 }
 
 const updates = () =>
   client.post.mock.calls.filter(([path]) => path === '/v1/connectors/update')
 
-describe('the composer’s connectors', () => {
+describe('the composer’s plugins', () => {
+  it('filters the list and closes both menus to manage plugins even with no matches', async () => {
+    const onManage = renderComposer(true)
+    const search = screen.getByRole('searchbox', { name: 'Search plugins' })
+    const notion = await screen.findByRole('menuitemcheckbox', {
+      name: 'Notion',
+    })
+    fireEvent.change(search, { target: { value: 'missing' } })
+    expect(notion).not.toBeInTheDocument()
+    fireEvent.change(search, { target: { value: ' oTi ' } })
+    expect(
+      screen.getByRole('menuitemcheckbox', { name: 'Notion' }),
+    ).toBeInTheDocument()
+    fireEvent.change(search, { target: { value: 'missing' } })
+    fireEvent.click(
+      screen.getByRole('menuitem', { name: 'Add or manage plugins' }),
+    )
+    expect(onManage).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(updates()).toEqual([])
+  })
+
+  it('navigates back one level at a time and saves only the selected tool permission', async () => {
+    const plugin: Connector = {
+      ...NOTION,
+      tools: [
+        { name: 'search', title: 'Search pages', permission: 'allow' },
+        { name: 'create_page', title: 'Create a page', permission: 'ask' },
+      ],
+    }
+    client.post.mockImplementation(async (path: string) => {
+      switch (path) {
+        case '/v1/session':
+          return structuredClone(session)
+        case '/v1/connectors/list':
+          return { connectors: [plugin] }
+        case '/v1/connectors/update':
+          return {
+            connector: {
+              ...plugin,
+              tools: [
+                plugin.tools[0],
+                { ...plugin.tools[1], permission: 'off' },
+              ],
+            },
+          }
+        default:
+          throw new Error(`Unexpected harness request: ${path}`)
+      }
+    })
+    renderComposer(true)
+    const search = screen.getByRole('searchbox')
+    expect(search).toHaveFocus()
+    const notion = await screen.findByRole('menuitemcheckbox', {
+      name: 'Notion',
+    })
+    fireEvent.keyDown(search, { key: 'ArrowDown' })
+    expect(notion).toHaveFocus()
+    fireEvent.keyDown(notion, { key: 'ArrowRight' })
+    const read = screen.getByRole('combobox', {
+      name: 'Permission for Search pages',
+    })
+    const write = screen.getByRole('combobox', {
+      name: 'Permission for Create a page',
+    })
+    expect(read).toHaveFocus()
+    expect(read).toHaveValue('allow')
+    expect(write).toHaveValue('ask')
+    expect(updates()).toEqual([])
+    fireEvent.change(write, { target: { value: 'off' } })
+    await waitFor(() =>
+      expect(updates()).toEqual([
+        [
+          '/v1/connectors/update',
+          { key: KEY, id: plugin.id, tools: { create_page: 'off' } },
+          expect.any(AbortSignal),
+        ],
+      ]),
+    )
+    expect(write).toHaveValue('off')
+    expect(read).toHaveValue('allow')
+    fireEvent.keyDown(write, { key: 'Escape' })
+    expect(write).not.toBeInTheDocument()
+    const tools = screen.getByRole('menuitem', { name: 'Notion tools' })
+    expect(tools).toHaveFocus()
+    fireEvent.keyDown(tools, { key: 'ArrowLeft' })
+    expect(search).not.toBeInTheDocument()
+    const plugins = screen.getByRole('menuitem', { name: 'Plugins' })
+    expect(plugins).toHaveFocus()
+    fireEvent.keyDown(plugins, { key: 'Escape' })
+    expect(screen.getByRole('button', { name: 'Input options' })).toHaveFocus()
+  })
+
   it('uses the catalog site for icons before Settings opens and keeps custom servers distinct', async () => {
     const cloudflare: Connector = {
       ...NOTION,

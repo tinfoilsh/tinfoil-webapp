@@ -39,6 +39,7 @@
     "@clerk/clerk-js": "6.50.4",
     "@clerk/react": "6.22.1",
     "@clerk/ui": "1.47.5",
+    "@floating-ui/react": "^0.26.28",
     "@floating-ui/react-dom": "^2.1.9",
     "@headlessui/react": "^2.1.1",
     "@heroicons/react": "^2.1.4",

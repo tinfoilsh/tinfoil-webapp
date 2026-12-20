@@ -3,10 +3,6 @@ import { cn } from '@/components/ui/utils'
 import { getProjectColor } from '@/constants/project-colors'
 import { useConnectors } from '@/hooks/use-connectors'
 import { useToast } from '@/hooks/use-toast'
-import {
-  describeConnectorError,
-  isConnected,
-} from '@/services/harness/connectors'
 import { useHarness } from '@/services/harness/provider'
 import { useReloadHold } from '@/services/reload-when-updated'
 import { dictation } from '@/services/speech/dictation'
@@ -28,7 +24,6 @@ import {
 } from '@tinfoilsh/tinfoil-icons'
 import {
   TfFolderAnimated,
-  TfPluginsAnimated,
   TfPlusAnimated,
   TfToolsAnimated,
 } from '@tinfoilsh/tinfoil-icons/animated'
@@ -36,7 +31,6 @@ import { AnimatePresence, motion } from 'framer-motion'
 import type { FormEvent, RefObject } from 'react'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { ComposerFilePreview } from './components/composer-file-preview'
-import { ConnectorIcon } from './components/connector-icon'
 import {
   COMPACTING_LABEL,
   COMPACT_LABEL,
@@ -49,6 +43,7 @@ import { CONSTANTS } from './constants'
 import { subscribeToChatTextSize } from './hooks/use-chat-text-size'
 import { useEnterToNewline } from './hooks/use-enter-to-newline'
 import { useListEditing } from './hooks/use-list-editing'
+import { PluginsMenu } from './plugins-menu'
 import type { PromptPreset } from './prompts/types'
 import { RecordingWaveform } from './recording-waveform'
 import type { ProcessedDocument } from './renderers/types'
@@ -157,21 +152,7 @@ export const ChatInput = memo(function ChatInput({
   const { isProjectMode, activeProject } = useProject()
   const { api, session } = useHarness()
   const transcriptionAvailable = !!session?.features.transcription
-  const {
-    connectors: connected,
-    offered,
-    list: connectorList,
-  } = useConnectors()
-  const connectorMenu = connectors && offered ? connectors : undefined
-  const toggleConnector = (id: string, enabled: boolean) => {
-    void connectorList.update(id, { enabled }).catch((cause) => {
-      toast({
-        title: 'Could not change the plugin',
-        description: describeConnectorError(cause),
-        variant: 'destructive',
-      })
-    })
-  }
+  const plugins = useConnectors()
   const compaction =
     onCompact && session?.features.manualCompaction
       ? { canCompact, compacting, onCompact }
@@ -231,10 +212,10 @@ export const ChatInput = memo(function ChatInput({
   const inputMenuTriggerRef = useRef<HTMLButtonElement>(null)
 
   // Items a breakpoint hides take no focus, so arrow keys skip them.
-  const getInputMenuItems = (): HTMLElement[] =>
+  const getInputMenuItems = (menu = inputMenuRef.current): HTMLElement[] =>
     Array.from(
-      inputMenuRef.current?.querySelectorAll<HTMLElement>(
-        '[role="menuitem"], [role="menuitemcheckbox"]',
+      menu?.querySelectorAll<HTMLElement>(
+        '[role="menuitem"], [role="menuitemcheckbox"], input[type="search"]',
       ) ?? [],
     ).filter((item) => getComputedStyle(item).display !== 'none')
 
@@ -267,7 +248,9 @@ export const ChatInput = memo(function ChatInput({
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
-      const items = getInputMenuItems()
+      const items = getInputMenuItems(
+        (e.target as HTMLElement).closest<HTMLDivElement>('[role="menu"]'),
+      )
       if (items.length === 0) return
       const currentIndex = items.indexOf(document.activeElement as HTMLElement)
       const delta = e.key === 'ArrowDown' ? 1 : -1
@@ -675,7 +658,7 @@ export const ChatInput = memo(function ChatInput({
                   role="menu"
                   aria-label="Input options"
                   onKeyDown={handleInputMenuKeyDown}
-                  className="absolute bottom-full left-0 z-20 mb-2 min-w-[220px] rounded-xl border border-border-subtle bg-surface-chat py-1.5 shadow-lg"
+                  className="absolute bottom-full left-0 z-20 mb-2 min-w-[220px] rounded-xl border border-border-subtle bg-surface-chat py-1.5 shadow-lg max-md:has-[[aria-expanded=true]]:hidden"
                 >
                   <button
                     type="button"
@@ -764,71 +747,15 @@ export const ChatInput = memo(function ChatInput({
                       <SwitchTrack checked={researchEnabled} />
                     </button>
                   )}
-                  {connectorMenu && (
-                    <div
-                      role="group"
-                      aria-label={CONSTANTS.PLUGINS_LABEL}
-                      className="my-1.5 border-t border-border-subtle pt-1.5"
-                    >
-                      <div className="px-3 pb-1 text-xs font-medium text-content-muted">
-                        {CONSTANTS.PLUGINS_LABEL}
-                      </div>
-                      {!connectorMenu.available && (
-                        <p className="px-3 pb-1 text-xs text-content-muted">
-                          Plugins work only in chats saved to the cloud.
-                        </p>
-                      )}
-                      {connected.map((connector) => (
-                        <button
-                          key={connector.id}
-                          type="button"
-                          role="menuitemcheckbox"
-                          aria-checked={connector.enabled}
-                          aria-disabled={!connectorMenu.available}
-                          onClick={() => {
-                            if (connectorMenu.available)
-                              toggleConnector(connector.id, !connector.enabled)
-                          }}
-                          className={cn(
-                            'flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary',
-                            connectorMenu.available
-                              ? 'hover:bg-surface-chat-background'
-                              : 'cursor-default opacity-50',
-                          )}
-                        >
-                          <span className="flex h-5 w-5 items-center justify-center">
-                            <ConnectorIcon
-                              url={connector.url}
-                              name={connector.name}
-                            />
-                          </span>
-                          <span className="min-w-0 flex-1 truncate">
-                            {connector.name}
-                          </span>
-                          {!isConnected(connector) && (
-                            <span className="shrink-0 text-xs text-content-muted">
-                              Sign in needed
-                            </span>
-                          )}
-                          <SwitchTrack checked={connector.enabled} />
-                        </button>
-                      ))}
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          connectorMenu.onManage()
-                          closeInputMenu(false)
-                        }}
-                        className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary hover:bg-surface-chat-background"
-                      >
-                        <TfPluginsAnimated
-                          className="h-5 w-5 text-content-secondary"
-                          aria-hidden="true"
-                        />
-                        Manage plugins
-                      </button>
-                    </div>
+                  {connectors && plugins.offered && (
+                    <PluginsMenu
+                      plugins={plugins}
+                      available={connectors.available}
+                      onManage={() => {
+                        closeInputMenu(false)
+                        connectors.onManage()
+                      }}
+                    />
                   )}
                   {contextUsage && (
                     <div className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary md:hidden">

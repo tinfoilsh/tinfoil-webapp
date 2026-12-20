@@ -6,6 +6,7 @@ import type {
   ConnectorAnswer,
   ConnectorChanges,
   ConnectorSignIn,
+  ToolPermission,
 } from './types'
 
 // The account's connectors: the MCP servers it connected, whose tools its
@@ -44,6 +45,15 @@ export const deleteConnector = (api: HarnessAPI, id: string) =>
 // shows as signed out.
 export const isConnected = (connector: Pick<Connector, 'status'>) =>
   connector.status === 'connected'
+
+export const TOOL_PERMISSIONS: { value: ToolPermission; label: string }[] = [
+  { value: 'allow', label: 'Always allow' },
+  { value: 'ask', label: 'Ask first' },
+  { value: 'off', label: 'Off' },
+]
+
+export const toolPermission = (value: string): ToolPermission =>
+  TOOL_PERMISSIONS.find((choice) => choice.value === value)?.value ?? 'ask'
 
 // Why the harness refused a change to a connector, as the user reads it.
 const CONNECTOR_ERROR_COPY: Record<string, string> = {
