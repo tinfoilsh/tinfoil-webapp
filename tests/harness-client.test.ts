@@ -2010,8 +2010,6 @@ describe('attested harness transport', () => {
       { path: '/v1/threads/delete', input: { id: 't' } },
       { path: '/v1/threads/search', input: { query: 'peroxide', limit: 20 } },
       { path: '/v1/metadata/image', input: { url: 'https://a.example/p' } },
-      { path: '/v1/bunker/keys/current', input: {} },
-      { path: '/v1/bunker/ensure', input: { bunkerKeys: {} } },
     ] as const)(
       'fails a request to $path it does not answer in time as a lost connection',
       async ({ path, input }) => {

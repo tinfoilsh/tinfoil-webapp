@@ -118,8 +118,6 @@ export type RemoteImage = Schemas['RemoteImage']
 export type RemoteImageRequest = Schemas['RemoteImageRequest']
 export type FileGroup = Schemas['FileGroup']
 export type KeyOrigin = Schemas['KeyOrigin']
-export type BunkerKeys = Schemas['BunkerKeys']
-export type BunkerStatus = Schemas['BunkerStatus']
 export type BunkerCallVerification = NonNullable<
   Schemas['BunkerCallMetadata']['bunker']
 >

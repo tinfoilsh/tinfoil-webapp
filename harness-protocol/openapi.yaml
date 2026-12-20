@@ -60,8 +60,9 @@ info:
     - A change to what a ThreadRecord or a stored row holds changes its
       recordVersion. The harness reads a record in a version it knows as
       written, reads one without a version as an older client kept it, and
-      refuses any other with RECORD_UNSUPPORTED. It knows versions 1 and 2;
-      version 2 adds compaction markers to chats and is otherwise version 1.
+      refuses any other with RECORD_UNSUPPORTED. It knows versions 1, 2 and 3;
+      version 2 adds compaction markers to chats and is otherwise version 1,
+      and version 3 names the members below that version 2 rows may also hold.
       A version 2 profile row may also hold readAloudSpeed, accent,
       alwaysNotifyEnabled and promptCacheSecret, which a harness that does
       not name them keeps, as it keeps any profile member it does not name;
@@ -90,7 +91,8 @@ info:
       own profile sync keeps in fieldClocks, marking the clocks current
       with clockVersion, so those apps can still merge the row.
     - The harness ignores request members it does not know, except in a
-      profile patch, which refuses them.
+      profile patch, which refuses them. Turns and thread deletions reserve
+      bunkerKeys and refuse it with BAD_REQUEST.
     - Optional behavior is announced in the session's `features`. A client
       relies on it only while the feature is true.
 
@@ -151,11 +153,10 @@ tags:
       of its stored chats run commands, each chat in a working directory of
       its own. When features.bunkerManagedKeys is true, send bunker: true
       with the content key on stored turns and deletions. The harness
-      opens the account's sealed Bunker keys or generates them on the
-      first tool call. Neither key is sent to the client. Do not send
-      bunkerKeys or call the client key routes in this mode. Clients that
-      manage their own keys can still send bunkerKeys instead. Both modes
-      offer remote_bash and bunker_export on eligible turns. A chat's
+      generates the owner and workspace keys on the first tool call and
+      seals them under the account's content key. It opens only keys it
+      generated and never sends them to a client. A client cannot supply
+      Bunker keys. Eligible turns offer remote_bash and bunker_export. A chat's
       uploads stay in storage, and the harness copies each file of the
       chat's questions, images included, into the chat's directory as a
       run's first Bunker call opens it, unless it is there already; the
@@ -163,11 +164,10 @@ tags:
       file whose name is taken by an earlier one is named for the first 8
       characters of its attachment id too, and a file the model wrote under
       a file's name is not replaced. Deleting a
-      chat, or every chat, in either mode removes their directories from
+      chat, or every chat, with bunker: true removes their directories from
       the Bunker first, and a Bunker that cannot do so refuses the delete.
       A deletion with bunker: true refuses with RUN_IN_FLIGHT while a
       selected chat is busy. Retry once its reply has finished.
-      These routes are served while the session's features.bunker is true.
   - name: archives
     description: Imports and exports.
   - name: speech
@@ -661,9 +661,6 @@ paths:
                 revision: {type: string, description: "Set when a chat moved to the device is deleted from the cloud; the delete then needs the revision the move read."}
                 local: {type: boolean, description: "The chat is a device chat its client deleted. Its running reply stops and the harness drops the replies it keeps of it; nothing stored changes."}
                 bunker: {type: boolean, description: "With features.bunkerManagedKeys, clean up the chat's directory before deletion or a move to the device. Uses the stored keys, never provisions a Bunker. A failed cleanup leaves the chat in place."}
-                bunkerKeys:
-                  $ref: "#/components/schemas/BunkerKeys"
-                  description: "Sent with key while the session's features.bunker is true, to remove the chat's directory from the account's Bunker before the chat is deleted, also when the chat is moved to the device or is already gone. An account without a Bunker deletes as without them; no Bunker is created. A Bunker that is starting, cannot be reached, or does not open with the keys refuses the delete with BUNKER_STARTING, BUNKER_UNAVAILABLE or BUNKER_KEY_MISMATCH, and the chat is left as it was. A harness without the feature ignores them."
       responses:
         "200": {$ref: "#/components/responses/Empty"}
         default: {$ref: "#/components/responses/Error"}
@@ -686,9 +683,6 @@ paths:
                 keepPinned: {type: boolean, description: "The chats the account's favorites name are kept, and stay favorites; the count leaves them out. Favorites that cannot be read refuse the request, and no chat is deleted. Refused with local, since a device keeps which of its chats are favorites. A client sends it only while the session's features.keepPinned is true; a harness without that feature deletes the favorites too."}
                 keep: {type: array, items: {$ref: "#/components/schemas/Identifier"}, description: "With local, the device chats the client kept, as its favorites: their replies go on. Refused without local. A client sends it only while the session's features.keepPinned is true."}
                 bunker: {type: boolean, description: "As on /v1/threads/delete, clean up just the directories of the chats being deleted before deleting any chat."}
-                bunkerKeys:
-                  $ref: "#/components/schemas/BunkerKeys"
-                  description: "As on /v1/threads/delete: the directories of the chats that go are removed from the account's Bunker, on one connection, before any chat is deleted, and every directory when every chat goes. A refusal deletes no chat."
       responses:
         "200": {$ref: "#/components/responses/Deleted"}
         default: {$ref: "#/components/responses/Error"}
@@ -1630,77 +1624,6 @@ paths:
               schema: {$ref: "#/components/schemas/ResealReport"}
         default: {$ref: "#/components/responses/Error"}
 
-  /v1/bunker/keys/current:
-    post:
-      operationId: bunkerKeysCurrent
-      summary: Read the stored Bunker keys
-      tags: [bunker]
-      description: >-
-        The Bunker keys the chat account's Bunker was created with, which the
-        control plane keeps sealed under the content key, or null while the
-        account has no Bunker. Only client-generated keys can be read here.
-        A harness-generated pair is refused with RECORD_UNSUPPORTED.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [key]
-              properties:
-                key: {type: string, description: "The account's content key, base64."}
-      responses:
-        "200":
-          description: The stored keys.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [bunkerKeys]
-                properties:
-                  bunkerKeys:
-                    oneOf:
-                      - {$ref: "#/components/schemas/BunkerKeys"}
-                      - {type: "null"}
-        default: {$ref: "#/components/responses/Error"}
-
-  /v1/bunker/ensure:
-    post:
-      operationId: bunkerEnsure
-      summary: Create or start the Bunker
-      tags: [bunker]
-      description: >-
-        Creates the chat account's Bunker with the keys sent, which the
-        control plane keeps sealed under the content key, or starts it,
-        without waiting for it to be ready, so it is warm for a chat's first
-        command. A client calls it once the content key is unlocked, with
-        the keys /v1/bunker/keys/current returned or, when it returned null,
-        keys it generated. Keys that are not the ones the Bunker was created
-        with are refused with BUNKER_KEY_MISMATCH, whose action is reload:
-        the client reads /v1/bunker/keys/current and adopts the keys it
-        returns.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [key, bunkerKeys]
-              properties:
-                key: {type: string, description: "The account's content key, base64."}
-                bunkerKeys: {$ref: "#/components/schemas/BunkerKeys"}
-      responses:
-        "200":
-          description: Where the Bunker is now.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [status]
-                properties:
-                  status: {$ref: "#/components/schemas/BunkerStatus"}
-        default: {$ref: "#/components/responses/Error"}
-
   /v1/attachments/upload:
     post:
       operationId: attachmentUpload
@@ -2525,8 +2448,9 @@ components:
         profileDefaults: {$ref: "#/components/schemas/Profile"}
         composer: {$ref: "#/components/schemas/Composer"}
         presets: {type: array, items: {$ref: "#/components/schemas/Preset"}}
+        voiceCatalog: {$ref: "#/components/schemas/VoiceCatalog"}
         features:
-          description: Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker is true while this signed-in caller's turns of stored chats, and its deletes of them, may send bunkerKeys, which offer the replies the account's Bunker and remove the deleted chats' directories from it, as the bunker tag describes. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key.
+          description: Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns and deletions. The harness manages both Bunker keys. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key.
           type: object
           additionalProperties: {type: boolean}
 
@@ -2630,6 +2554,34 @@ components:
 
     # --- Turns and runs -------------------------------------------------------
 
+    VoiceCatalog:
+      description: |
+        The speech model and ordered voice choices for a spoken conversation.
+        Send the model, selected voice id and speed in audio.output. Use the
+        defaults if a saved choice no longer applies to this model. Without
+        this catalog, omit audio.output and let the voice service choose.
+      type: object
+      required: [model, defaultVoice, defaultSpeed, minSpeed, maxSpeed, speedStep, voices]
+      properties:
+        model: {type: string, minLength: 1}
+        defaultVoice: {type: string, minLength: 1}
+        defaultSpeed: {type: number, exclusiveMinimum: 0}
+        minSpeed: {type: number, exclusiveMinimum: 0}
+        maxSpeed: {type: number, exclusiveMinimum: 0}
+        speedStep: {type: number, exclusiveMinimum: 0}
+        voices:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [id, name, language]
+            properties:
+              id: {type: string, minLength: 1, description: Unique within this model.}
+              name: {type: string, minLength: 1}
+              language: {type: string, minLength: 1}
+              style: {type: string}
+              gender: {type: string}
+
     VoiceSession:
       description: A voice session, until the voice harness has left it.
       type: object
@@ -2685,8 +2637,7 @@ components:
       required: [clientRequestId, threadId]
       properties:
         key: {type: string, description: "The account's content key, base64. Absent for device chats and signed-out callers."}
-        bunker: {type: boolean, description: "With features.bunkerManagedKeys, offer the Bunker tools on this stored turn. Only a tool call starts the Bunker. Omit bunkerKeys."}
-        bunkerKeys: {$ref: "#/components/schemas/BunkerKeys"}
+        bunker: {type: boolean, description: "With features.bunkerManagedKeys, offer the Bunker tools on this stored turn. Only a tool call starts the Bunker."}
         clientRequestId: {type: string, format: uuid, description: "A nonce. A turn sent again with it is answered with the run it started."}
         threadId: {$ref: "#/components/schemas/Identifier"}
         kind:
@@ -3909,25 +3860,6 @@ components:
 
     # --- Bunker ---------------------------------------------------------------
 
-    BunkerKeys:
-      description: >-
-        A chat account's Bunker keys, which the client that first creates its
-        Bunker generates, and which last until the account starts fresh.
-        owner seeds the Ed25519 key the harness signs in to the Bunker with;
-        workspace unlocks the Bunker's volume. The harness uses them for the request, or the run, that sends
-        them, and keeps none.
-      type: object
-      required: [owner, workspace]
-      properties:
-        owner: {type: string, description: "32 random bytes, base64."}
-        workspace: {type: string, description: "32 random bytes, base64."}
-
-    BunkerStatus:
-      description: Where a Bunker is. A client treats a value it does not know as starting.
-      anyOf:
-        - {type: string, enum: [starting, running, stopped, failed]}
-        - {type: string}
-
     RemoteBashArguments:
       description: >-
         The arguments of a remote_bash call, which a reply offered the Bunker
@@ -3990,9 +3922,8 @@ components:
         command whose connection was lost while it ran, which may have
         partly run and is not run again; BUNKER_CALL_STOPPED for a call
         abandoned because the user stopped the reply; BUNKER_KEY_MISMATCH
-        when the turn's Bunker keys are not the ones the Bunker was created
-        with, so the client fetches /v1/bunker/keys/current before its next
-        turn; and absent otherwise. A client shows the call as failed, or as
+        when the stored keys do not open the Bunker; and absent otherwise.
+        A client shows the call as failed, or as
         stopped for BUNKER_CALL_STOPPED, and treats a code it does not know
         as absent.
       type: object

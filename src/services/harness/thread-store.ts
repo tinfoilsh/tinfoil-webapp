@@ -91,9 +91,7 @@ export interface ThreadStore {
   ): Promise<Response>
   // The key a turn and its run carry; reading it may refuse.
   runKey(): { key?: string }
-  // The Bunker keys a turn carries, read for each send of it, as they change
-  // when the account starts fresh.
-  bunkerInput(): Promise<Pick<Turn, 'bunker' | 'bunkerKeys'>>
+  bunkerInput(): Pick<Turn, 'bunker'>
   // A turn of the chat: the fields every turn has, and the action's own.
   prepareTurn(
     threadId: string,
@@ -162,16 +160,8 @@ export function cloudThreads(
   // The chats deleted here, which a change answered after the deletion
   // does not list again.
   const deleted = new Set<string>()
-  // While the session offers Bunkers, a stored chat's turns carry the
-  // Bunker keys the harness accepted, which lets the reply work in the
-  // account's Bunker.
-  const bunkerInput = async (): Promise<
-    Pick<Turn, 'bunker' | 'bunkerKeys'>
-  > => {
-    if (api.managedBunker) return { bunker: true }
-    const keys = await api.bunkerKeys()
-    return keys ? { bunkerKeys: keys } : {}
-  }
+  const bunkerInput = (): Pick<Turn, 'bunker'> =>
+    api.bunkerEnabled ? { bunker: true } : {}
   // The harness changes a stored chat's message and answers with its
   // latest window.
   const changeMessage = async (
@@ -262,7 +252,7 @@ export function cloudThreads(
       const input: Turn = {
         ...defaults,
         ...key,
-        ...(await bunkerInput()),
+        ...bunkerInput(),
         threadId,
         projectId: first ? projectId : undefined,
         // The harness starts a stored chat with the default prompt when its
@@ -270,9 +260,7 @@ export function cloudThreads(
         presetId: first && presetChosen ? presetId : undefined,
         ...fields,
       }
-      // The turn is sent again as it was, but for the content key and the
-      // Bunker keys, which reconnecting reads again.
-      const { bunkerKeys: _sent, bunker: _bunker, ...resend } = input
+      const { bunker: _bunker, ...resend } = input
       return { input, resend: { ...resend, key: undefined } }
     },
     liveRun: (thread) => thread.activeRun ?? undefined,

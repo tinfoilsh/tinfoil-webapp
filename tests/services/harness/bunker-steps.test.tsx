@@ -257,10 +257,7 @@ describe('a remote_bash call', () => {
   it.each([
     ['BUNKER_STARTING', 'The Tinfoil Bunker is still starting'],
     ['BUNKER_UNAVAILABLE', 'The Tinfoil Bunker could not be reached'],
-    [
-      'BUNKER_KEY_MISMATCH',
-      'The Tinfoil Bunker could not be opened from this device',
-    ],
+    ['BUNKER_KEY_MISMATCH', 'The Tinfoil Bunker could not be opened'],
     ['BUNKER_CALL_INTERRUPTED', 'The connection was lost while this ran'],
     [undefined, 'This step did not finish'],
   ])('failed with code %s says why', async (code, title) => {

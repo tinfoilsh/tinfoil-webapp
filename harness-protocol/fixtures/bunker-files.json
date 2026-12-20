@@ -1,5 +1,5 @@
 {
-  "description": "A turn that sends the Bunker keys, whose reply runs a command with remote_bash on a file the user attached, which the harness copied into the chat's directory in the Bunker, and gives the user the result with bunker_export, which attaches it to the reply.",
+  "description": "A stored turn with bunker: true. Its reply runs a command with remote_bash on a file the user attached, which the harness copied into the chat's directory in the Bunker, and gives the user the result with bunker_export, which attaches it to the reply.",
   "frames": [
     {
       "id": 0,

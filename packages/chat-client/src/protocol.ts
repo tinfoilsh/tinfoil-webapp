@@ -44,8 +44,6 @@ export const ROUTES = {
   threadImport: '/v1/threads/import',
   upgrade: '/v1/threads/upgrade',
   attachmentUpload: '/v1/attachments/upload',
-  bunkerKeysCurrent: '/v1/bunker/keys/current',
-  bunkerEnsure: '/v1/bunker/ensure',
   attachmentGet: '/v1/attachments/get',
   attachmentGetPublic: '/v1/attachments/get-public',
   projectsList: '/v1/projects/list',

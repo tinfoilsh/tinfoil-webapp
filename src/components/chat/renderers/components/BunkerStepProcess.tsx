@@ -11,8 +11,7 @@ import { StepHeader } from './WorkStep'
 const FAILURES: Readonly<Record<string, string>> = {
   [ERROR_CODES.bunkerStarting]: 'The Tinfoil Bunker is still starting',
   [ERROR_CODES.bunkerUnavailable]: 'The Tinfoil Bunker could not be reached',
-  [ERROR_CODES.bunkerKeyMismatch]:
-    'The Tinfoil Bunker could not be opened from this device',
+  [ERROR_CODES.bunkerKeyMismatch]: 'The Tinfoil Bunker could not be opened',
   [BUNKER_FAILURE_CODES.callInterrupted]:
     'The connection was lost while this ran',
 }

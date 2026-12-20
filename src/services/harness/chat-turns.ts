@@ -511,12 +511,10 @@ export function chatTurns({
     const threadId = open.get().id
     // A turn whose acceptance never arrived is sent again with its nonce,
     // which the harness answers with the run it may already have started.
-    // The content key and the Bunker keys are read again, as a new turn
-    // reads them.
     if (controller.pending) {
       const { input, run } = controller.pending
       const key = threads.runKey()
-      const bunker = await threads.bunkerInput()
+      const bunker = threads.bunkerInput()
       if (run) controller.begin(run)
       return controller.run(
         ROUTES.turn,

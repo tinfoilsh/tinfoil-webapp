@@ -114,8 +114,6 @@ const SUBSCRIBER_ROUTES: ReadonlySet<HarnessRoute> = new Set([ROUTES.import])
 // Bunker's `ensure` starts it without waiting for it to be ready.
 const PROMPT_ROUTES: ReadonlySet<HarnessRoute> = new Set([
   ROUTES.remoteImage,
-  ROUTES.bunkerKeysCurrent,
-  ROUTES.bunkerEnsure,
   ROUTES.changes,
   ROUTES.list,
   ROUTES.search,
@@ -718,8 +716,8 @@ export class HarnessClient {
       (path === ROUTES.delete || path === ROUTES.deleteAll) &&
       typeof input === 'object' &&
       input !== null &&
-      (('bunker' in input && input.bunker === true) ||
-        ('bunkerKeys' in input && !!input.bunkerKeys))
+      'bunker' in input &&
+      input.bunker === true
     return bunkerDelete || PROMPT_ROUTES.has(path)
       ? withDeadline(
           (bunkerDelete ? BUNKER_DELETE_TIMEOUT_MS : REQUEST_TIMEOUT_MS) +

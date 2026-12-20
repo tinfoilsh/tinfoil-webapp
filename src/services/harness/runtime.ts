@@ -6,7 +6,6 @@ import {
   USER_PREFS_PENDING_PROFILE_MERGE,
 } from '@/constants/storage-keys'
 import { encryptionService } from '@/services/encryption/encryption-service'
-import { BUNKER_TURN_WAIT_MS, BunkerKeyring } from '@/services/keys/bunker-keys'
 import { workspaceStorageKey } from '@/services/workspaces'
 import {
   CLOUD_SYNC_SETTING_CHANGED_EVENT,
@@ -46,7 +45,6 @@ import {
 import { HarnessError } from './sse'
 import { createStore } from './store'
 import type {
-  BunkerKeys,
   Json,
   PresetUpdate,
   PromptEdits,
@@ -187,10 +185,6 @@ const QUEUED_UPLOADS: ReadonlySet<HarnessRoute> = new Set([
   ROUTES.projectDocumentUpload,
 ])
 
-// The deletions of stored chats, which carry the account's Bunker keys while
-// the session offers Bunkers and the keys are held, so the harness removes
-// each chat's directory in the Bunker before the chat. It refuses a
-// deletion it cannot do so for, and leaves the chat as it was.
 const BUNKER_DELETIONS: ReadonlySet<HarnessRoute> = new Set([
   ROUTES.delete,
   ROUTES.deleteAll,
@@ -247,13 +241,6 @@ export class HarnessAPI {
   private unsavedProfile: Profile[] = []
   private changeTokens: ChangeTokens | undefined
   readonly syncStatus = createStore<CloudSyncStatus>(UNSYNCED)
-  // The account's Bunker keys, confirmed once its content key is unlocked.
-  readonly bunker = new BunkerKeyring(this, (cause) =>
-    logError('Failed to start the Bunker', cause, {
-      component: 'HarnessAPI',
-      action: 'bunkerKeys',
-    }),
-  )
 
   reportSynced() {
     if (this.lifetime.signal.aborted) return
@@ -339,7 +326,6 @@ export class HarnessAPI {
     this.syncStatus.set(UNSYNCED)
     this.contentLifetime.abort()
     this.contentLifetime = new AbortController()
-    this.bunker.reset()
     this.profileVersion++
     this.showProfile(this.keptProfile(), {
       keyReady: false,
@@ -403,22 +389,11 @@ export class HarnessAPI {
   // cloud sync, and while the session offers it. Otherwise nothing of the
   // Bunker is made, kept or sent.
   get bunkerEnabled(): boolean {
-    return this.cloud && view.session?.features[BUNKER_FEATURE] === true
-  }
-  get managedBunker(): boolean {
     return (
-      this.bunkerEnabled &&
+      this.cloud &&
+      view.session?.features[BUNKER_FEATURE] === true &&
       view.session?.features[BUNKER_MANAGED_KEYS_FEATURE] === true
     )
-  }
-  // The Bunker keys a stored chat's turns carry, once the harness accepted
-  // them. A turn goes without them rather than wait long for the Bunker, and
-  // waits no longer than `cap`.
-  async bunkerKeys(cap?: number): Promise<BunkerKeys | undefined> {
-    if (!this.bunkerEnabled || this.managedBunker) return undefined
-    const keys = await this.bunker.keys(cap)
-    this.lifetime.signal.throwIfAborted()
-    return keys
   }
   // The secret a turn scopes its prompt cache with: the one in the profile
   // the harness stores for the account, which its other devices send too,
@@ -447,57 +422,21 @@ export class HarnessAPI {
     requestSignal.throwIfAborted()
     return result
   }
-  // Deletes stored chats with the Bunker keys, waiting for them no longer
-  // than a turn does. Keys not held by then are read from the harness: none
-  // stored means the account has no Bunker, and so no files to remove; keys
-  // that cannot be read keep the deletion from happening, as a chat is not
-  // deleted while its files may be left behind. While the Bunker starts the
-  // deletion is sent again a few times; keys refused as not the stored ones
-  // are read again and the deletion sent once more with them. A deletion
-  // the Bunker still keeps from happening fails as one to try again later.
   private async deleteWithBunker<T>(
     path: HarnessRoute,
     input: object,
     signal: AbortSignal,
   ): Promise<T> {
-    const managed = this.managedBunker
-    let bunkerKeys = managed
-      ? undefined
-      : await this.bunkerKeys(BUNKER_TURN_WAIT_MS)
-    signal.throwIfAborted()
-    if (!managed && !bunkerKeys) {
-      try {
-        bunkerKeys = await this.bunker.refresh()
-      } catch (reading) {
-        signal.throwIfAborted()
-        logError('Failed to read the Bunker keys for a deletion', reading, {
-          component: 'HarnessAPI',
-          action: 'deleteWithBunker',
-        })
-        throw notDeleted(
-          path,
-          new HarnessError({
-            code: ERROR_CODES.bunkerUnavailable,
-            action: ERROR_ACTIONS.retry,
-            message: 'The Bunker keys could not be read',
-          }),
-        )
-      }
-      signal.throwIfAborted()
-    }
+    const body = { ...input, bunker: true }
     let starting = 0
-    let refreshed = false
     for (;;) {
-      const body = {
-        ...input,
-        ...(managed ? { bunker: true } : bunkerKeys ? { bunkerKeys } : {}),
-      }
+      signal.throwIfAborted()
       try {
         const result = await this.client.post<T>(path, body, signal)
         signal.throwIfAborted()
         return result
       } catch (cause) {
-        if ((!managed && !bunkerKeys) || !isBunkerRefusal(cause)) throw cause
+        if (!isBunkerRefusal(cause)) throw cause
         if (
           cause.code === ERROR_CODES.bunkerStarting &&
           starting < BUNKER_STARTING_RETRIES
@@ -509,26 +448,6 @@ export class HarnessAPI {
               : BUNKER_STARTING_WAIT_MS,
             signal,
           )
-          signal.throwIfAborted()
-          continue
-        }
-        if (
-          !managed &&
-          cause.code === ERROR_CODES.bunkerKeyMismatch &&
-          !refreshed
-        ) {
-          refreshed = true
-          try {
-            bunkerKeys = await this.bunker.refresh()
-          } catch (refreshing) {
-            signal.throwIfAborted()
-            logError('Failed to read the Bunker keys again', refreshing, {
-              component: 'HarnessAPI',
-              action: 'deleteWithBunker',
-            })
-            throw notDeleted(path, cause)
-          }
-          signal.throwIfAborted()
           continue
         }
         throw notDeleted(path, cause)
@@ -790,9 +709,6 @@ export class HarnessAPI {
         })
         writeCloudProfileCache(this.userId, profile)
         this.sharePromptCacheSecret(profile)
-        // Starts the account's Bunker as soon as the content key is
-        // unlocked, so it is warm for the first command.
-        if (this.bunkerEnabled && !this.managedBunker) this.bunker.start()
       }
     } catch (cause) {
       this.lifetime.signal.throwIfAborted()
