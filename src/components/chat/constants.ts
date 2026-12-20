@@ -16,6 +16,7 @@ export const CONSTANTS = {
   CHAT_INPUT_FADE_SOLID_AT_PX: 72,
   SINGLE_SIDEBAR_BREAKPOINT: 1024, // Below this width, only one sidebar can be open at a time
   ...RECORDING_WAVEFORM_CONSTANTS,
+  VOICE_SILENCE_TIMEOUT_MS: 10_000,
   // Copy button timeout in milliseconds (2 seconds)
   COPY_TIMEOUT_MS: 2000,
   // Gap between a message's overflow menu trigger and the dropdown
