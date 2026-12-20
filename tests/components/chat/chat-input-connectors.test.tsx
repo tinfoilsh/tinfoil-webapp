@@ -81,7 +81,7 @@ const updates = () =>
   client.post.mock.calls.filter(([path]) => path === '/v1/connectors/update')
 
 describe('the composer’s connectors', () => {
-  it('uses catalog icons before Settings opens without sending extra favicon lookups', async () => {
+  it('uses the catalog site for icons before Settings opens and keeps custom servers distinct', async () => {
     const cloudflare: Connector = {
       ...NOTION,
       name: 'Cloudflare Developer Platform',
@@ -99,7 +99,6 @@ describe('the composer’s connectors', () => {
       id: 'connector-3',
       url: 'https://custom.example/mcp',
     }
-    const notion = { ...NOTION, id: 'connector-4', name: 'Team notes' }
     const icon = (url: string) =>
       btoa(
         `<svg xmlns="http://www.w3.org/2000/svg"><title>${url}</title></svg>`,
@@ -110,7 +109,7 @@ describe('the composer’s connectors', () => {
           case '/v1/session':
             return structuredClone(session)
           case '/v1/connectors/list':
-            return { connectors: [cloudflare, excalidraw, custom, notion] }
+            return { connectors: [cloudflare, excalidraw, custom] }
           case '/v1/metadata/favicon':
             return {
               status: 'found',
@@ -125,27 +124,23 @@ describe('the composer’s connectors', () => {
 
     renderComposer(true)
 
-    const site = 'https://cloudflare.com/'
-    await waitFor(() => {
-      const [listed, drawing, sameName, renamed] =
-        screen.getAllByRole('menuitemcheckbox')
-      expect(listed.querySelector('img')).toHaveAttribute(
-        'src',
-        `data:image/svg+xml;base64,${icon(site)}`,
-      )
-      expect(sameName.querySelector('img')).toHaveAttribute(
-        'src',
-        `data:image/svg+xml;base64,${icon(custom.url)}`,
-      )
-      expect(drawing.querySelector('svg')).toBeInTheDocument()
-      expect(renamed.querySelector('svg')).toBeInTheDocument()
-    })
+    const sites = [
+      'https://cloudflare.com/',
+      'https://github.com/excalidraw',
+      custom.url,
+    ]
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole('menuitemcheckbox')
+          .map((row) => row.querySelector('img')?.getAttribute('src')),
+      ).toEqual(sites.map((url) => `data:image/svg+xml;base64,${icon(url)}`)),
+    )
     const lookups = client.post.mock.calls
       .filter(([path]) => path === '/v1/metadata/favicon')
       .map(([, body]) => body)
-    expect(lookups).toHaveLength(2)
-    expect(lookups).toContainEqual({ url: site })
-    expect(lookups).toContainEqual({ url: custom.url })
+    expect(lookups).toHaveLength(sites.length)
+    for (const url of sites) expect(lookups).toContainEqual({ url })
   })
 
   it('turns a connector off for chats from the input options', async () => {
