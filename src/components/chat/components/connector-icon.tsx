@@ -1,5 +1,6 @@
 import { Favicon } from '@/components/ui/favicon'
 import { cn } from '@/components/ui/utils'
+import { useConnectorCatalog } from '@/hooks/use-connector-catalog'
 
 // A connector's icon: its site's favicon, which the harness looks up, or
 // the first letter of its name until then and when there is none.
@@ -12,6 +13,7 @@ export function ConnectorIcon({
   name: string
   className?: string
 }) {
+  const catalog = useConnectorCatalog()
   const initial = (
     <span
       aria-hidden="true"
@@ -23,9 +25,10 @@ export function ConnectorIcon({
       {name.trim().charAt(0)}
     </span>
   )
+  if (!catalog) return initial
   return (
     <Favicon
-      url={url}
+      url={catalog.websites.get(url) ?? url}
       className={cn('shrink-0 rounded-sm', className)}
       placeholder={initial}
       fallback={initial}

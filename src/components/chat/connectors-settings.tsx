@@ -1,5 +1,9 @@
 import { Modal, ModalDescription, ModalTitle } from '@/components/ui/modal'
 import { cn } from '@/components/ui/utils'
+import {
+  useConnectorCatalog,
+  type ConnectorCatalog,
+} from '@/hooks/use-connector-catalog'
 import { useConnectors, type ConnectorList } from '@/hooks/use-connectors'
 import {
   describeConnectorError,
@@ -31,15 +35,7 @@ import { ConnectorIcon } from './components/connector-icon'
 
 // A server the catalog lists, as src/constants/connector-catalog.json holds
 // it.
-interface CatalogEntry {
-  id: string
-  name: string
-  url: string
-  vendor: string
-  website: string
-  description: string
-  categories: string[]
-}
+type CatalogEntry = ConnectorCatalog['entries'][number]
 
 // How many catalog servers show at first, and how many more each "Show
 // more" adds.
@@ -137,11 +133,9 @@ function ToolRow({
 
 function ConnectorRow({
   connector,
-  website,
   list,
 }: {
   connector: Connector
-  website?: string
   list: ConnectorList
 }) {
   const detailsId = useId()
@@ -168,7 +162,7 @@ function ConnectorRow({
     <li>
       <div className="flex items-center gap-3 px-4 py-3">
         <ConnectorIcon
-          url={website ?? connector.url}
+          url={connector.url}
           name={connector.name}
           className="h-6 w-6"
         />
@@ -362,11 +356,7 @@ function CatalogCard({
   return (
     <li className="flex flex-col gap-2 rounded-lg border border-border-subtle bg-surface-raised p-3">
       <div className="flex items-start gap-3">
-        <ConnectorIcon
-          url={entry.website}
-          name={entry.name}
-          className="h-8 w-8"
-        />
+        <ConnectorIcon url={entry.url} name={entry.name} className="h-8 w-8" />
         <div className="min-w-0 flex-1">
           <div className="truncate font-aeonik text-sm font-medium text-content-primary">
             {entry.name}
@@ -688,7 +678,6 @@ function AddCustomConnector({
 export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
   const { api, cloud, keyLocked, keyReady, error: accountError } = useHarness()
   const { connectors, listed, error, list } = useConnectors()
-  const [catalog, setCatalog] = useState<CatalogEntry[] | null>(null)
   const [addingCustom, setAddingCustom] = useState(false)
   const cardClass = cn(
     'rounded-lg border border-border-subtle',
@@ -705,19 +694,7 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
   }, [list, cloud, keyLocked])
 
   // The catalog loads with this tab, apart from the rest of the app.
-  useEffect(() => {
-    let current = true
-    void import('@/constants/connector-catalog.json').then((loaded) => {
-      if (current) setCatalog(loaded.default as CatalogEntry[])
-    })
-    return () => {
-      current = false
-    }
-  }, [])
-  const websites = useMemo(
-    () => new Map((catalog ?? []).map((entry) => [entry.url, entry.website])),
-    [catalog],
-  )
+  const catalog = useConnectorCatalog()
 
   if (!cloud)
     return (
@@ -803,7 +780,6 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
                 <ConnectorRow
                   key={connector.id}
                   connector={connector}
-                  website={websites.get(connector.url)}
                   list={list}
                 />
               ))}
@@ -812,7 +788,11 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
         </div>
       </div>
 
-      <Discover catalog={catalog} connectors={connectors} list={list} />
+      <Discover
+        catalog={catalog?.entries ?? null}
+        connectors={connectors}
+        list={list}
+      />
 
       <AddCustomConnector
         isOpen={addingCustom}

@@ -81,6 +81,68 @@ const updates = () =>
   client.post.mock.calls.filter(([path]) => path === '/v1/connectors/update')
 
 describe('the composer’s connectors', () => {
+  it('uses the catalog site for icons before Settings opens and keeps custom servers distinct', async () => {
+    const cloudflare: Connector = {
+      ...NOTION,
+      name: 'Cloudflare Developer Platform',
+      url: 'https://bindings.mcp.cloudflare.com/mcp',
+      status: 'signedOut',
+    }
+    const excalidraw: Connector = {
+      ...NOTION,
+      id: 'connector-2',
+      name: 'Excalidraw',
+      url: 'https://mcp.excalidraw.com/mcp',
+    }
+    const custom = {
+      ...excalidraw,
+      id: 'connector-3',
+      url: 'https://custom.example/mcp',
+    }
+    const icon = (url: string) =>
+      btoa(
+        `<svg xmlns="http://www.w3.org/2000/svg"><title>${url}</title></svg>`,
+      )
+    client.post.mockImplementation(
+      async (path: string, input: Record<string, string>) => {
+        switch (path) {
+          case '/v1/session':
+            return structuredClone(session)
+          case '/v1/connectors/list':
+            return { connectors: [cloudflare, excalidraw, custom] }
+          case '/v1/metadata/favicon':
+            return {
+              status: 'found',
+              favicon_bytes: icon(input.url),
+              favicon_content_type: 'image/svg+xml',
+            }
+          default:
+            throw new Error(`Unexpected harness request: ${path}`)
+        }
+      },
+    )
+
+    renderComposer(true)
+
+    const sites = [
+      'https://cloudflare.com/',
+      'https://github.com/excalidraw',
+      custom.url,
+    ]
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole('menuitemcheckbox')
+          .map((row) => row.querySelector('img')?.getAttribute('src')),
+      ).toEqual(sites.map((url) => `data:image/svg+xml;base64,${icon(url)}`)),
+    )
+    const lookups = client.post.mock.calls
+      .filter(([path]) => path === '/v1/metadata/favicon')
+      .map(([, body]) => body)
+    expect(lookups).toHaveLength(sites.length)
+    for (const url of sites) expect(lookups).toContainEqual({ url })
+  })
+
   it('turns a connector off for chats from the input options', async () => {
     renderComposer(true)
     const notion = await screen.findByRole('menuitemcheckbox', {
