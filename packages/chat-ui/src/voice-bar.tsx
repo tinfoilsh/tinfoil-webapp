@@ -12,6 +12,7 @@ import { VoiceCords, type VoiceSide } from './voice-cords'
 export type VoiceStatus =
   | 'off'
   | 'connecting'
+  | 'microphone'
   | 'idle'
   | 'listening'
   | 'hearing'
@@ -22,6 +23,7 @@ export type VoiceStatus =
 const STATUS_LABELS: Record<VoiceStatus, string> = {
   off: '',
   connecting: 'Verifying secure connection...',
+  microphone: 'Starting microphone...',
   idle: 'Listening...',
   listening: 'Listening...',
   hearing: 'Listening...',
@@ -31,6 +33,10 @@ const STATUS_LABELS: Record<VoiceStatus, string> = {
 
 const START_LABEL = 'Start voice conversation'
 const END_LABEL = 'Stop voice conversation'
+
+export function startingVoice(status: VoiceStatus) {
+  return status === 'connecting' || status === 'microphone'
+}
 
 // Starts a spoken conversation in the chat.
 export function VoiceButton({
@@ -81,7 +87,7 @@ export function VoiceBar({
   onEnd: () => void
   className?: string
 }) {
-  const connecting = status === 'connecting'
+  const connecting = startingVoice(status)
   // The bar takes the place of the control that had the focus: it takes the
   // focus itself, for a keyboard to end the conversation.
   const endRef = useRef<HTMLButtonElement>(null)
@@ -94,7 +100,7 @@ export function VoiceBar({
         className,
       )}
     >
-      {!connecting && (
+      {status !== 'off' && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute left-1/2 top-0 -z-10 h-56 w-[min(100cqw,calc(100%+20rem))] -translate-x-1/2 -translate-y-1/2 [mask-image:linear-gradient(transparent_10%,black_45%,black_52%,transparent_72%)] md:h-64"
@@ -103,7 +109,7 @@ export function VoiceBar({
             analyser={analyser}
             thinking={status === 'thinking'}
             hearing={status === 'hearing'}
-            listening={status === 'listening' || status === 'idle'}
+            speaking={status === 'speaking'}
           />
         </div>
       )}
@@ -113,11 +119,17 @@ export function VoiceBar({
         role="status"
         aria-live="polite"
         className={cn(
-          'min-w-0 truncate text-sm text-content-secondary',
+          'flex min-w-0 items-center gap-2 text-sm text-content-secondary',
           !connecting && 'sr-only sm:not-sr-only',
         )}
       >
-        {STATUS_LABELS[status]}
+        {connecting && (
+          <span
+            aria-hidden
+            className="size-4 shrink-0 animate-spin rounded-full border-2 border-highlight border-t-transparent motion-reduce:animate-none"
+          />
+        )}
+        <span className="truncate">{STATUS_LABELS[status]}</span>
       </span>
       <button
         ref={endRef}

@@ -46,6 +46,25 @@ const SESSION_ENDED = 'session_ended'
  */
 const WHOLE_REPLY_STATUSES: readonly string[] = ['completed', 'failed']
 
+// Opening the first audio device can block the main thread. Give the
+// connection status a paint while the session request is in flight.
+function connectionPaint(signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    if (document.hidden) return resolve()
+    const done = () => {
+      cancelAnimationFrame(frame)
+      signal.removeEventListener('abort', done)
+      document.removeEventListener('visibilitychange', done)
+      resolve()
+    }
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(done)
+    })
+    signal.addEventListener('abort', done, { once: true })
+    document.addEventListener('visibilitychange', done, { once: true })
+  })
+}
+
 /** What the user is told of an error that ended or troubled a conversation. */
 export function voiceErrorMessage(error: unknown): string {
   if (error instanceof HarnessError) return error.message
@@ -127,6 +146,7 @@ export function useVoiceMode({
     conversationRef.current = conversation
     setStatus('connecting')
     try {
+      const painted = connectionPaint(signal)
       const chat = await converse(signal)
       if (!chat || signal.aborted || chat.left.aborted)
         return conversation.end()
@@ -231,6 +251,7 @@ export function useVoiceMode({
         }
       }
       const transport = await voiceTransport(api, chat.session)
+      await painted
       if (signal.aborted) return
       const initialVoice = conversation.voice
       // The client filter can silence the caller during playback if it
@@ -273,6 +294,9 @@ export function useVoiceMode({
       if (signal.aborted) return void assistant.close()
       if (conversation.voice !== initialVoice)
         assistant.update({ audio: { output: conversation.voice } })
+      setStatus('microphone')
+      await connectionPaint(signal)
+      if (signal.aborted) return
       await assistant.startMicrophone()
       if (signal.aborted) return
       microphoneReady = true

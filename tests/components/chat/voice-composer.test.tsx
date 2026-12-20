@@ -190,7 +190,7 @@ describe('ChatInput voice mode', () => {
     expect(voice.onStart).not.toHaveBeenCalled()
   })
 
-  it('says the connection is being verified, then shows the cords, and ends from its button', () => {
+  it('shows the cords throughout startup and ends from its button', () => {
     signIn()
     const voice = voiceWith()
     const { rerender, container } = renderComposer(voice)
@@ -200,11 +200,17 @@ describe('ChatInput voice mode', () => {
     expect(
       screen.getByText('Verifying secure connection...'),
     ).toBeInTheDocument()
-    expect(container.querySelector('canvas')).toBeNull()
+    expect(container.querySelector('canvas')).not.toBeNull()
     // The bar took the place of the button that had the focus.
     expect(
       screen.getByRole('button', { name: 'Stop voice conversation' }),
     ).toHaveFocus()
+
+    rerender(composer({ ...voice, status: 'microphone' }))
+    expect(
+      screen.getByRole('button', { name: 'Stop voice conversation' }),
+    ).toHaveFocus()
+    expect(container.querySelector('canvas')).not.toBeNull()
 
     rerender(composer({ ...voice, status: 'listening' }))
 
