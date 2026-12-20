@@ -453,8 +453,8 @@ function Discover({
             setQuery(event.target.value)
             setShownCount(CATALOG_PAGE)
           }}
-          placeholder="Search connectors"
-          aria-label="Search connectors"
+          placeholder="Search plugins"
+          aria-label="Search plugins"
           className="min-w-0 flex-1 bg-surface-raised font-aeonik text-sm text-content-primary placeholder:text-content-muted focus:outline-none"
         />
       </div>
@@ -487,16 +487,16 @@ function Discover({
       )}
       {catalog === null ? (
         <p role="status" className="text-sm text-content-muted">
-          Loading connectors…
+          Loading plugins…
         </p>
       ) : found.length === 0 ? (
         <p className="text-sm text-content-muted">
-          No connectors match your search.
+          No plugins match your search.
         </p>
       ) : (
         <>
           <ul
-            aria-label="Connectors you can add"
+            aria-label="Plugins you can add"
             className="grid grid-cols-1 gap-2 sm:grid-cols-2"
           >
             {found.slice(0, shownCount).map((entry) => (
@@ -593,7 +593,7 @@ function AddCustomConnector({
   return (
     <Modal isOpen={isOpen} onClose={adding ? () => {} : close}>
       <form onSubmit={(event) => void submit(event)} className="space-y-4">
-        <ModalTitle>Add custom connector</ModalTitle>
+        <ModalTitle>Add custom plugin</ModalTitle>
         <ModalDescription>
           Connect an MCP server so chats can use its tools.
         </ModalDescription>
@@ -640,9 +640,9 @@ function AddCustomConnector({
             aria-hidden="true"
           />
           <p>
-            Only use connectors from developers you trust. Tinfoil does not
-            control which tools developers make available and cannot verify that
-            they will work as intended or that they won&apos;t change.
+            Only use plugins from developers you trust. Tinfoil does not control
+            which tools developers make available and cannot verify that they
+            will work as intended or that they won&apos;t change.
           </p>
         </div>
         {error && (
@@ -699,14 +699,14 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
   if (!cloud)
     return (
       <p className={cn(cardClass, 'p-4 text-sm text-content-secondary')}>
-        Connectors work in chats saved to the cloud. Turn on Cloud Sync to use
+        Plugins work in chats saved to the cloud. Turn on Cloud Sync to use
         them.
       </p>
     )
   if (keyLocked)
     return (
       <p className="rounded-lg border border-orange-500/30 bg-orange-500/10 p-4 font-aeonik-fono text-xs text-content-secondary">
-        Unlock your encryption key in Cloud Sync to manage connectors.
+        Unlock your encryption key in Cloud Sync to manage plugins.
       </p>
     )
 
@@ -727,7 +727,7 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
       </div>
     ) : (
       <p role="status" className="p-4 text-sm text-content-muted">
-        Loading your connectors…
+        Loading your plugins…
       </p>
     )
 
@@ -736,7 +736,7 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="font-aeonik text-sm font-medium text-content-secondary">
-            Your connectors
+            Your plugins
           </h3>
           <button
             type="button"
@@ -744,11 +744,11 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
             className={SECONDARY_BUTTON_CLASS_NAME}
           >
             <TfPlusAnimated className="h-3.5 w-3.5" aria-hidden="true" />
-            Add custom connector
+            Add custom plugin
           </button>
         </div>
         <p className="text-xs text-content-muted">
-          Connectors let chats use tools from apps you sign in to. Tinfoil never
+          Plugins let chats use tools from the apps you connect. Tinfoil never
           sees what they return or what you sign in with.
         </p>
         <div className={cardClass}>
@@ -765,15 +765,15 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
             </div>
           ) : !listed ? (
             <p role="status" className="p-4 text-sm text-content-muted">
-              Loading your connectors…
+              Loading your plugins…
             </p>
           ) : connectors.length === 0 ? (
             <p className="p-4 text-sm text-content-muted">
-              No connectors yet. Connect one below.
+              No plugins yet. Connect one below.
             </p>
           ) : (
             <ul
-              aria-label="Your connectors"
+              aria-label="Your plugins"
               className="divide-y divide-border-subtle"
             >
               {connectors.map((connector) => (

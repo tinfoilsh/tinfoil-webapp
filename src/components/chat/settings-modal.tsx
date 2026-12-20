@@ -16,7 +16,7 @@ import {
   PRIVACY_POLICY_URL,
   TERMS_URL,
 } from '@/constants/external-links'
-import type { SettingsTab } from '@/constants/settings-tabs'
+import { PLUGINS_TAB, type SettingsTab } from '@/constants/settings-tabs'
 import { useProjects } from '@/hooks/use-projects'
 import { useRateLimit } from '@/hooks/use-rate-limit'
 import { useSubscriptionDetails } from '@/hooks/use-subscription-status'
@@ -119,7 +119,6 @@ import {
   TfEyeSlash,
   TfGlobe,
   TfKey,
-  TfLink,
   TfMoon,
   TfNumber1,
   TfNumber2,
@@ -137,6 +136,7 @@ import {
   TfExternalLinkAnimated,
   TfLightbulbAnimated,
   TfPersonAnimated,
+  TfPluginsAnimated,
   TfPlusAnimated,
   TfShieldCheckAnimated,
   TfShieldWithExclamationAnimated,
@@ -1075,12 +1075,12 @@ export function SettingsModal({
   const signedInOnlyTab =
     activeTab === 'cloud-sync' ||
     activeTab === 'safeguards' ||
-    activeTab === 'connectors'
+    activeTab === PLUGINS_TAB
   // The Connectors tab shows only while the session offers connectors, which
   // is known once the session loads, as when a sign-in returns to the tab,
   // or once it fails to.
   const unofferedTab =
-    activeTab === 'connectors' &&
+    activeTab === PLUGINS_TAB &&
     (!!session || !!sessionError) &&
     !connectorsOffered
   useEffect(() => {
@@ -2158,9 +2158,9 @@ ${encryptionKey.replace('key_', '')}
           ...(connectorsOffered
             ? [
                 {
-                  id: 'connectors' as const,
-                  label: 'Connectors',
-                  icon: TfLink,
+                  id: PLUGINS_TAB,
+                  label: CONSTANTS.PLUGINS_LABEL,
+                  icon: TfPluginsAnimated,
                 },
               ]
             : []),
@@ -4381,11 +4381,9 @@ ${encryptionKey.replace('key_', '')}
                 </>
               )}
 
-              {activeTab === 'connectors' &&
-                isSignedIn &&
-                connectorsOffered && (
-                  <ConnectorsSettings isDarkMode={isDarkMode} />
-                )}
+              {activeTab === PLUGINS_TAB && isSignedIn && connectorsOffered && (
+                <ConnectorsSettings isDarkMode={isDarkMode} />
+              )}
 
               {activeTab === 'safeguards' && isSignedIn && (
                 <SafeguardsSettings

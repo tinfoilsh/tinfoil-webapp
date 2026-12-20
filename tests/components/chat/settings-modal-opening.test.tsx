@@ -1484,7 +1484,7 @@ describe('settings imports', () => {
   })
 })
 
-describe('the Connectors tab', () => {
+describe('the Plugins tab', () => {
   const offering = {
     ...testSession,
     features: { ...testSession.features, connectors: true },
@@ -1503,7 +1503,7 @@ describe('the Connectors tab', () => {
       throw new Error(`Unexpected harness request: ${path}`)
     })
     publish({ session: undefined })
-    render(<Harness initialTab="connectors" isSignedIn />)
+    render(<Harness initialTab="plugins" isSignedIn />)
   }
 
   it('stays open while the session loads, and shows once it offers connectors', async () => {
@@ -1515,7 +1515,7 @@ describe('the Connectors tab', () => {
     act(() => publish({ session: offering }))
 
     expect(
-      await screen.findByRole('heading', { name: 'Your connectors' }),
+      await screen.findByRole('heading', { name: 'Your plugins' }),
     ).toBeInTheDocument()
   })
 

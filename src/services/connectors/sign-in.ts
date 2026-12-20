@@ -1,3 +1,4 @@
+import { PLUGINS_TAB } from '@/constants/settings-tabs'
 import { CONNECTOR_SIGN_INS } from '@/constants/storage-keys'
 import { completeConnector } from '@/services/harness/connectors'
 import { ERROR_ACTIONS, ERROR_CODES } from '@/services/harness/protocol'
@@ -25,7 +26,7 @@ const POPUP_FEATURES = 'popup,width=520,height=720'
 // and the type of its messages.
 const SIGN_IN_CHANNEL = 'tinfoil-connector-sign-ins'
 const SIGN_IN_MESSAGE = 'connector-sign-in'
-export const CONNECTORS_SETTINGS = '#settings/connectors'
+export const CONNECTORS_SETTINGS = `#settings/${PLUGINS_TAB}`
 
 // How a sign-in ended: the harness finished it, the authorization server
 // refused it or the user canceled it, or finishing it failed.

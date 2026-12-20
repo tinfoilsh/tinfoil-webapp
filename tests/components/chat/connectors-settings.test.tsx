@@ -66,7 +66,7 @@ beforeEach(() => {
 const requests = (path: string) =>
   client.post.mock.calls.filter(([called]) => called === path)
 
-describe('the Connectors settings', () => {
+describe('the Plugins settings', () => {
   it('keeps existing connectors when an add finishes before the first listing', async () => {
     const list = new ConnectorList(signIn({ cloud: true, session }))
     const first = connector()
@@ -142,7 +142,7 @@ describe('the Connectors settings', () => {
       await screen.findByRole('button', { name: `Connect ${listed.name}` }),
     )
 
-    const yours = await screen.findByRole('list', { name: 'Your connectors' })
+    const yours = await screen.findByRole('list', { name: 'Your plugins' })
     expect(within(yours).getByText(listed.name)).toBeInTheDocument()
     expect(requests('/v1/connectors/add')).toEqual([
       [
@@ -152,7 +152,7 @@ describe('the Connectors settings', () => {
       ],
     ])
     const catalog = screen.getByRole('list', {
-      name: 'Connectors you can add',
+      name: 'Plugins you can add',
     })
     expect(
       within(catalog).queryByRole('button', { name: `Connect ${listed.name}` }),
@@ -277,16 +277,14 @@ describe('the Connectors settings', () => {
     fireEvent.click(
       await screen.findByRole('checkbox', { name: 'Use Docs in chats' }),
     )
-    const yours = screen.getByRole('list', { name: 'Your connectors' })
+    const yours = screen.getByRole('list', { name: 'Your plugins' })
     expect(await within(yours).findByRole('alert')).not.toHaveTextContent(
       'HTTPS',
     )
 
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Add custom connector' }),
-    )
+    fireEvent.click(screen.getByRole('button', { name: 'Add custom plugin' }))
     const dialog = await screen.findByRole('dialog', {
-      name: 'Add custom connector',
+      name: 'Add custom plugin',
     })
     fireEvent.change(within(dialog).getByLabelText('Name'), {
       target: { value: 'Tracker' },

@@ -52,13 +52,12 @@ const CONNECTOR_ERROR_COPY: Record<string, string> = {
   [ERROR_CODES.connectorUnsupported]:
     'This server only works with apps it approved in advance, so it cannot be connected here.',
   [ERROR_CODES.connectorLimit]:
-    'You have added the most connectors you can. Remove one to add another.',
+    'You’ve reached the plugin limit. Remove one to add another.',
   [ERROR_CODES.badRequest]: 'The chat service could not accept this request.',
   [ERROR_CODES.connectorSignInFailed]:
     'Signing in did not finish. Try signing in again.',
-  [ERROR_CODES.connectorSignedOut]:
-    'This connector needs you to sign in again.',
-  [ERROR_CODES.connectorNotFound]: 'This connector was removed.',
+  [ERROR_CODES.connectorSignedOut]: 'Sign in again to use this plugin.',
+  [ERROR_CODES.connectorNotFound]: 'This plugin was removed.',
 }
 
 // The codes of the failures this client meets on its own, as when the chat
@@ -73,9 +72,9 @@ const ACTION_COPY: Record<string, string> = {
   [ERROR_ACTIONS.retry]: 'Something went wrong. Try again.',
   [ERROR_ACTIONS.wait]: 'Try again later.',
   [ERROR_ACTIONS.unlock]:
-    'Unlock your encryption key in Cloud Sync to manage connectors.',
+    'Unlock your encryption key in Cloud Sync to manage plugins.',
   [ERROR_ACTIONS.reauthenticate]: 'Sign in again to continue.',
-  [ERROR_ACTIONS.reload]: 'This connector changed. Try again.',
+  [ERROR_ACTIONS.reload]: 'This plugin changed. Try again.',
 }
 
 // What to tell the user about a failed connector request: by the error's

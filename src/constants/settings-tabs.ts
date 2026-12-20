@@ -1,10 +1,12 @@
+export const PLUGINS_TAB = 'plugins' as const
+
 export const SETTINGS_TABS = [
   'general',
   'chat',
   'personalization',
   'prompts',
   'cloud-sync',
-  'connectors',
+  PLUGINS_TAB,
   'safeguards',
   'data',
   'account',

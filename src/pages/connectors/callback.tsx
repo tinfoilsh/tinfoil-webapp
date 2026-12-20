@@ -68,7 +68,7 @@ export default function ConnectorCallbackPage() {
     }
     if (keyLocked) {
       fail(
-        'Unlock your encryption key in Settings, under Cloud Sync, then sign in to the connector again.',
+        'Unlock your encryption key in Settings, under Cloud Sync, then sign in to the plugin again.',
         CLOUD_SYNC_RETURN,
       )
       return
@@ -80,7 +80,7 @@ export default function ConnectorCallbackPage() {
         setProgress({
           status: 'failed',
           message:
-            'Your account could not be loaded. Check your connection, then sign in to the connector again from Settings.',
+            'Your account could not be loaded. Check your connection, then sign in to the plugin again from Settings.',
           returnTo: SETTINGS_RETURN,
         })
       return

@@ -21,7 +21,6 @@ import {
   TfBoxX,
   TfGlobe,
   TfGlobeX,
-  TfLink,
   TfQuote,
   TfStack,
   TfWebSearch,
@@ -29,6 +28,7 @@ import {
 } from '@tinfoilsh/tinfoil-icons'
 import {
   TfFolderAnimated,
+  TfPluginsAnimated,
   TfPlusAnimated,
   TfToolsAnimated,
 } from '@tinfoilsh/tinfoil-icons/animated'
@@ -166,7 +166,7 @@ export const ChatInput = memo(function ChatInput({
   const toggleConnector = (id: string, enabled: boolean) => {
     void connectorList.update(id, { enabled }).catch((cause) => {
       toast({
-        title: 'Could not change the connector',
+        title: 'Could not change the plugin',
         description: describeConnectorError(cause),
         variant: 'destructive',
       })
@@ -767,15 +767,15 @@ export const ChatInput = memo(function ChatInput({
                   {connectorMenu && (
                     <div
                       role="group"
-                      aria-label="Connectors"
+                      aria-label={CONSTANTS.PLUGINS_LABEL}
                       className="my-1.5 border-t border-border-subtle pt-1.5"
                     >
                       <div className="px-3 pb-1 text-xs font-medium text-content-muted">
-                        Connectors
+                        {CONSTANTS.PLUGINS_LABEL}
                       </div>
                       {!connectorMenu.available && (
                         <p className="px-3 pb-1 text-xs text-content-muted">
-                          Connectors work only in chats saved to the cloud.
+                          Plugins work only in chats saved to the cloud.
                         </p>
                       )}
                       {connected.map((connector) => (
@@ -822,11 +822,11 @@ export const ChatInput = memo(function ChatInput({
                         }}
                         className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary hover:bg-surface-chat-background"
                       >
-                        <TfLink
+                        <TfPluginsAnimated
                           className="h-5 w-5 text-content-secondary"
                           aria-hidden="true"
                         />
-                        Manage connectors
+                        Manage plugins
                       </button>
                     </div>
                   )}

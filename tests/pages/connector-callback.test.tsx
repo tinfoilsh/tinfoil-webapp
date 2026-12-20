@@ -156,7 +156,7 @@ describe('starting a connector sign-in', () => {
       expect.objectContaining({
         state: STATE,
         connectorId: 'connector-1',
-        returnTo: '/chat/chat-1#settings/connectors',
+        returnTo: '/chat/chat-1#settings/plugins',
       }),
     ])
     expect(popup!.opener).toBeNull()
@@ -193,7 +193,7 @@ describe('the connector sign-in callback', () => {
     expect(window.location.search).toBe('')
     await waitFor(() =>
       expect(routerReplace).toHaveBeenCalledExactlyOnceWith(
-        '/chat/chat-1#settings/connectors',
+        '/chat/chat-1#settings/plugins',
       ),
     )
     expect(close).toHaveBeenCalled()
@@ -352,14 +352,14 @@ describe('the connector sign-in callback', () => {
     )
     expect(
       screen.getByRole('link', { name: 'Back to Tinfoil Chat' }),
-    ).toHaveAttribute('href', '/#settings/connectors')
+    ).toHaveAttribute('href', '/#settings/plugins')
     expect(completions()).toEqual([])
 
     act(() => publish({ profileReady: true, error: undefined }))
 
     await waitFor(() =>
       expect(routerReplace).toHaveBeenCalledExactlyOnceWith(
-        '/chat/chat-1#settings/connectors',
+        '/chat/chat-1#settings/plugins',
       ),
     )
     expect(completions()).toEqual([

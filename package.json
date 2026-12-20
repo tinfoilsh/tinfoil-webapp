@@ -56,7 +56,7 @@
     "@tinfoil/chat-client": "*",
     "@tinfoil/chat-ui": "*",
     "@tinfoilsh/passkey-kit": "0.4.0",
-    "@tinfoilsh/tinfoil-icons": "^2.11.2",
+    "@tinfoilsh/tinfoil-icons": "^2.12.1",
     "@zip.js/zip.js": "2.24.0",
     "autoprefixer": "^10.4.21",
     "barcode-detector": "3.2.6",

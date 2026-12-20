@@ -2,6 +2,7 @@ import { RECORDING_WAVEFORM_CONSTANTS } from '@tinfoil/chat-ui/recording-wavefor
 
 export const CONSTANTS = {
   PROMPT_LIBRARY_LABEL: 'Prompt library',
+  PLUGINS_LABEL: 'Plugins',
   MOBILE_BREAKPOINT: 768,
   INPUT_MIN_HEIGHT: '28px',
   // Welcome-screen composer: one comfortable line of text before it grows.

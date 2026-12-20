@@ -175,7 +175,7 @@ describe('the composer’s connectors', () => {
     expect(notion).toHaveAttribute('aria-checked', 'true')
     expect(updates()).toEqual([])
     expect(
-      screen.getByText('Connectors work only in chats saved to the cloud.'),
+      screen.getByText('Plugins work only in chats saved to the cloud.'),
     ).toBeInTheDocument()
   })
 

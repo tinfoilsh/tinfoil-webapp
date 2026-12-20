@@ -6,6 +6,7 @@ import {
   WEB_FETCH_MAX_CHARS_FEATURE,
 } from '@/constants/chat'
 import { REQUEST_UPGRADE_EVENT } from '@/constants/chat-events'
+import { PLUGINS_TAB } from '@/constants/settings-tabs'
 import { UI_EXPAND_PROJECT_DOCUMENTS } from '@/constants/storage-keys'
 import { useConnectors } from '@/hooks/use-connectors'
 import { useOnboarding } from '@/hooks/use-onboarding'
@@ -2282,7 +2283,7 @@ export function ChatInterface({
     selectPromptPreset: handleSetActivePreset,
     toggleWebSearch: handleWebSearchToggle,
     toggleResearch: handleResearchToggle,
-    manageConnectors: () => handleOpenSettingsModal('connectors'),
+    manageConnectors: () => handleOpenSettingsModal(PLUGINS_TAB),
     selectModel: handleModelSelect,
     clickLabel: handleLabelClick,
     setReasoningEffort,
