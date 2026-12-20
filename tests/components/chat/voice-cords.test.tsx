@@ -1,4 +1,5 @@
 import { act, render } from '@testing-library/react'
+import { VoiceBar } from '@tinfoil/chat-ui/voice-bar'
 import { VOICE_CORDS_CONSTANTS, VoiceCords } from '@tinfoil/chat-ui/voice-cords'
 import {
   bandDecibels,
@@ -218,9 +219,9 @@ function stubCanvas(width: number, height: number) {
   vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
   return {
     cells,
-    frames: (count: number) =>
+    frames: (count: number, now = 0) =>
       act(() => {
-        for (let frame = 0; frame < count; frame++) paint(0)
+        for (let frame = 0; frame < count; frame++) paint(now)
       }),
   }
 }
@@ -257,37 +258,77 @@ describe('VoiceCords', () => {
   const HEIGHT = 300
   const MIDDLE = Math.round((HEIGHT / CELL_PX - 1) / 2)
 
-  it('draws the cords at rest as one line across the bar', () => {
+  const QUARTER_PERIOD = VOICE_CORDS_CONSTANTS.REST_PERIOD_MS / 4
+  it.each([
+    'connecting',
+    'microphone',
+    'idle',
+    'listening',
+    'hearing',
+    'thinking',
+    'speaking',
+  ] as const)('keeps the dots moving without audio while %s', (status) => {
     const canvas = stubCanvas(120, HEIGHT)
+    render(
+      <VoiceBar status={status} analyser={() => undefined} onEnd={() => {}} />,
+    )
+
+    canvas.frames(60)
+    const first = [...canvas.cells]
+    const color =
+      status === 'thinking' || status === 'speaking' ? ASSISTANT : CALLER
+    expect(reachOf(first, color, MIDDLE)).toBeGreaterThan(1)
+    canvas.frames(1, QUARTER_PERIOD)
+    expect(canvas.cells).not.toEqual(first)
+    expect(reachOf(canvas.cells, color, MIDDLE)).toBeGreaterThan(1)
+    for (const frame of [first, canvas.cells]) {
+      expect(
+        frame.every(({ columns, rows }) => columns === 1 && rows === 1),
+      ).toBe(true)
+    }
+  })
+
+  it('honors reduced motion while the microphone is silent', () => {
+    const canvas = stubCanvas(120, HEIGHT)
+    vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: true,
+    } as MediaQueryList)
     render(<VoiceCords analyser={() => undefined} />)
+    canvas.frames(1)
+    const first = [...canvas.cells]
+    expect(reachOf(first, CALLER, MIDDLE)).toBeGreaterThan(1)
+    canvas.frames(1, QUARTER_PERIOD)
+    expect(canvas.cells).toEqual(first)
+  })
 
-    canvas.frames(3)
-
-    expect(canvas.cells).toEqual([
-      {
-        color: ASSISTANT,
-        column: 0,
-        row: MIDDLE,
-        columns: 120 / CELL_PX,
-        rows: 1,
-      },
-    ])
+  it('tapers to empty space at both ends even when the canvas fits an odd number of rows', () => {
+    const columns = 400
+    const canvas = stubCanvas(columns * CELL_PX, 85 * CELL_PX)
+    render(<VoiceCords analyser={() => undefined} />)
+    canvas.frames(1)
+    const ink = canvas.cells.map(({ column }) => column)
+    expect(ink.length).toBeGreaterThan(0)
+    expect(Math.min(...ink)).toBeGreaterThan(2)
+    expect(Math.max(...ink)).toBeLessThan(columns - 3)
   })
 
   it('keeps a quiet listening pattern above the card and lets speech rise past it', () => {
     const canvas = stubCanvas(120, HEIGHT)
-    const page = render(<VoiceCords analyser={() => undefined} listening />)
+    const page = render(<VoiceCords analyser={() => undefined} />)
     canvas.frames(6)
     const quiet = reachOf(canvas.cells, CALLER, MIDDLE)
     expect(quiet).toBeGreaterThan(0)
     page.rerender(
       <VoiceCords
         analyser={(of) => (of === 'microphone' ? voiceOf(LOW_LINE) : undefined)}
-        listening
       />,
     )
     canvas.frames(6)
     expect(reachOf(canvas.cells, CALLER, MIDDLE)).toBeGreaterThan(quiet)
+    canvas.frames(60)
+    const steady = [...canvas.cells]
+    canvas.frames(1, QUARTER_PERIOD)
+    expect(canvas.cells).not.toEqual(steady)
   })
 
   it('draws a voice that sounds as the blur of its swing alone: neither the line of the rest nor one of a cord', () => {
@@ -371,7 +412,7 @@ describe('VoiceCords', () => {
     )
     const page = render(cords(false))
     canvas.frames(6)
-    expect(reachOf(canvas.cells, CALLER, MIDDLE)).toBe(0)
+    expect(reachOf(canvas.cells, CALLER, MIDDLE)).toBeLessThan(20)
 
     page.rerender(cords(true))
     canvas.frames(6)

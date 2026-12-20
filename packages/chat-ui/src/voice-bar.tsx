@@ -100,7 +100,7 @@ export function VoiceBar({
         className,
       )}
     >
-      {!connecting && (
+      {status !== 'off' && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute left-1/2 top-0 -z-10 h-56 w-[min(100cqw,calc(100%+20rem))] -translate-x-1/2 -translate-y-1/2 [mask-image:linear-gradient(transparent_10%,black_45%,black_52%,transparent_72%)] md:h-64"
@@ -109,7 +109,7 @@ export function VoiceBar({
             analyser={analyser}
             thinking={status === 'thinking'}
             hearing={status === 'hearing'}
-            listening={status === 'listening' || status === 'idle'}
+            speaking={status === 'speaking'}
           />
         </div>
       )}
