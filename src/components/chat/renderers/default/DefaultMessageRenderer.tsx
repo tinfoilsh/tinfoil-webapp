@@ -72,6 +72,7 @@ const DefaultMessageComponent = ({
   isDarkMode,
   isLastMessage,
   isStreaming,
+  isSpeaking,
   activeArtifactToolCallId,
   priorCitationEntries,
   hideActions,
@@ -601,6 +602,7 @@ const DefaultMessageComponent = ({
       {!isUser &&
         isStreaming &&
         isLastMessage &&
+        !isSpeaking &&
         (() => {
           const lastSegment = timelineSegments.at(-1)
           // A group of steps working, or a step running, shows the reply's

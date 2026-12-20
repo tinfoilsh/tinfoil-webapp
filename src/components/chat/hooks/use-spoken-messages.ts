@@ -7,6 +7,8 @@ export interface SpokenReply {
   reply: number
   /** The characters of its text, space aside, that the voice has reached. */
   reached: number
+  /** Words heard before the chat stream catches up. */
+  transcript?: Pick<Message, 'content' | 'timestamp'>
   /** The reply ended before the voice reached its end. */
   cut: boolean
 }
@@ -68,7 +70,7 @@ interface Memory {
   /** That reply's message, once the chat shows it. */
   id: string | null
   /** The chat's latest reply when this one began, which is not its message. */
-  before: string | null
+  before: string | null | undefined
   /** The reply was cut short, and its message is held in `cuts`. */
   held: boolean
   /** The replies cut short, by message: how far each was heard, and its text then. */
@@ -78,7 +80,7 @@ interface Memory {
 const NOTHING: Memory = {
   reply: null,
   id: null,
-  before: null,
+  before: undefined,
   held: false,
   cuts: new Map(),
 }
@@ -87,10 +89,19 @@ function remember(
   memory: Memory,
   messages: Message[],
   spoken: SpokenReply | null,
+  hearing: boolean,
 ): Memory {
   let { reply, id, before, held } = memory
-  if (spoken && spoken.reply !== reply) {
+  // The chat can start writing while the voice service is still deciding
+  // whether the caller has finished. Only earlier replies belong to history.
+  if (before === undefined || (!hearing && !spoken)) {
     before = messages.findLast(({ role }) => role === 'assistant')?.id ?? null
+    id = null
+    reply = null
+    held = false
+  }
+  if (spoken && spoken.reply !== reply) {
+    before = id ?? before
     reply = spoken.reply
     id = null
     held = false
@@ -105,7 +116,9 @@ function remember(
   let changed = false
   // The next reply's run returns the chat with a cut reply as it was heard.
   for (const [cutId, cut] of memory.cuts) {
-    if (textOf(cutId) === cut.content) continue
+    const text = textOf(cutId)
+    if (text === cut.content || (cutId === id && text?.startsWith(cut.content)))
+      continue
     cuts.delete(cutId)
     changed = true
   }
@@ -146,30 +159,60 @@ export function useSpokenMessages(
   },
 ): { messages: Message[]; printing: boolean; waiting: boolean } {
   const [memory, setMemory] = useState(NOTHING)
-  const now = active ? remember(memory, messages, spoken) : NOTHING
+  const now = active ? remember(memory, messages, spoken, hearing) : NOTHING
   if (now !== memory) setMemory(now)
-  const speaking = !!spoken && !spoken.cut
+  const last = messages.at(-1)
+  const heard = active && hearing && last?.role === 'user'
+  const speaking = active && !!spoken && !spoken.cut
+  const latest =
+    active && hearing
+      ? messages.findLast(({ role }) => role === 'assistant')
+      : undefined
+  const pending =
+    latest &&
+    !latest.isError &&
+    latest.id !== now.before &&
+    latest.id !== now.id
+      ? latest.id
+      : null
   const live = speaking ? now.id : null
-  const reached = spoken?.reached ?? 0
-  const lastIsCallers = messages.at(-1)?.role === 'user'
-  const heard = active && hearing && lastIsCallers
+  const reached = speaking ? spoken.reached : 0
+  const transcript = speaking ? spoken.transcript : undefined
 
   const printed = useMemo(() => {
-    if (!live && now.cuts.size === 0 && !heard) return messages
-    return messages.map((message, index) => {
+    if (!live && !pending && !transcript && now.cuts.size === 0 && !heard)
+      return messages
+    const shown = messages.map<Message>((message, index) => {
       if (heard && index === messages.length - 1)
         return { ...message, isBeingHeard: true }
       if (!message.id) return message
-      if (message.id === live) return asSpoken(message, reached)
+      if (message.id === live) {
+        if (!transcript || lettersOf(message.content) >= reached)
+          return asSpoken(message, reached)
+        const steps =
+          message.timeline?.filter((block) => block.type !== 'content') ?? []
+        return {
+          ...message,
+          content: transcript.content,
+          timeline: [
+            ...steps,
+            { type: 'content', id: message.id, content: transcript.content },
+          ],
+        }
+      }
+      if (message.id === pending) return asSpoken(message, 0)
       const cut = now.cuts.get(message.id)
       return cut ? asSpoken(message, cut.reached) : message
     })
-  }, [messages, live, reached, now.cuts, heard])
+    if (!live && transcript && !heard)
+      shown.push({ role: 'assistant', ...transcript })
+    return shown
+  }, [messages, live, pending, reached, transcript, now.cuts, heard])
 
   return {
     messages: printed,
-    printing: active && (speaking || heard),
+    printing: speaking || heard || !!pending,
     // The reply's run has yet to show its message.
-    waiting: active && speaking && !now.id,
+    waiting: speaking && !now.id && !transcript,
   }
 }

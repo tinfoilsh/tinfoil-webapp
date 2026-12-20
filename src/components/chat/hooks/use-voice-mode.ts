@@ -144,13 +144,18 @@ export function useVoiceMode({
       // and how much of each of its items playback has reached.
       let replies = 0
       let replying: string | null = null
-      const reached = new Map<string, number>()
-      const showSpoken = (cut: boolean) =>
+      const reached = new Map<string, string>()
+      const showSpoken = (cut: boolean) => {
+        const text = [...reached.values()].join(' ')
         setSpoken({
           reply: replies,
-          reached: [...reached.values()].reduce((sum, item) => sum + item, 0),
+          reached: lettersOf(text),
+          transcript: text
+            ? { content: text, timestamp: new Date() }
+            : undefined,
           cut,
         })
+      }
       const onEvent = (event: ServerEvent) => {
         if (signal.aborted) return
         switch (event.type) {
@@ -216,7 +221,7 @@ export function useVoiceMode({
         },
         onSpoken: (words) => {
           if (signal.aborted || words.response_id !== replying) return
-          reached.set(words.item_id, lettersOf(words.text))
+          reached.set(words.item_id, words.text)
           showSpoken(false)
         },
         // The microphone as it is: with the browser's echo cancellation a

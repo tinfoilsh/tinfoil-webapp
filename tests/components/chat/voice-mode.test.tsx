@@ -195,6 +195,10 @@ describe('voice mode', () => {
     expect(page.result.current.spoken).toEqual({
       reply: 1,
       reached: 'Thesecondone,door.'.length,
+      transcript: {
+        content: 'The second one, door.',
+        timestamp: expect.any(Date),
+      },
       cut: false,
     })
 
@@ -212,6 +216,7 @@ describe('voice mode', () => {
     expect(page.result.current.spoken).toEqual({
       reply: 2,
       reached: 4,
+      transcript: { content: 'Wait', timestamp: expect.any(Date) },
       cut: true,
     })
 

@@ -1,3 +1,4 @@
+import { ChatMessages } from '@/components/chat/chat-messages'
 import {
   asSpoken,
   lettersOf,
@@ -5,9 +6,12 @@ import {
   useSpokenMessages,
   type SpokenReply,
 } from '@/components/chat/hooks/use-spoken-messages'
+import { initializeRenderers } from '@/components/chat/renderers/client'
+import { resetRendererRegistry } from '@/components/chat/renderers/registry'
 import type { Message } from '@/components/chat/types'
-import { renderHook } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { render, renderHook, screen, within } from '@testing-library/react'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { testSession } from '../../harness-fixture'
 
 const at = new Date('2026-12-19T09:00:00Z')
 const said = (id: string, content: string): Message => ({
@@ -116,6 +120,151 @@ describe('the messages a spoken conversation prints', () => {
   const texts = (page: ReturnType<typeof printed>) =>
     page.result.current.messages.map(({ content }) => content)
 
+  it('holds a reply that arrived before the voice announced it, including on the next turn', () => {
+    const before = reply('reply-0', 'Hello.')
+    const page = printed([before, QUESTION], null, true)
+    const messages = [before, QUESTION, REPLY]
+    page.rerender({ messages, spoken: null, hearing: true, active: true })
+    expect(texts(page)).toEqual(['Hello.', 'Which door?', ''])
+    expect(page.result.current.printing).toBe(true)
+    page.rerender({
+      messages,
+      spoken: speaking(lettersOf('The second')),
+      hearing: false,
+      active: true,
+    })
+    expect(page.result.current.waiting).toBe(false)
+    expect(texts(page)).toEqual(['Hello.', 'Which door?', 'The second'])
+    expect(page.result.current.messages.at(-1)?.timeline).toEqual([
+      { type: 'content', id: 'reply-1-text', content: 'The second' },
+    ])
+    page.rerender({ messages, spoken: null, hearing: false, active: true })
+    expect(page.result.current.messages).toBe(messages)
+
+    const next = [
+      ...messages,
+      said('turn-2', 'Then?'),
+      reply('reply-2', 'Go up the stairs.'),
+    ]
+    page.rerender({ messages: next, spoken: null, hearing: true, active: true })
+    expect(texts(page).slice(-3)).toEqual([REPLY.content, 'Then?', ''])
+    page.rerender({
+      messages: next,
+      spoken: speaking(lettersOf('Go up'), false, 2),
+      hearing: false,
+      active: true,
+    })
+    expect(texts(page).slice(-3)).toEqual([REPLY.content, 'Then?', 'Go up'])
+  })
+
+  it('keeps an unspoken draft hidden when the caller continues and the chat replaces it', () => {
+    const page = printed([], null)
+    const draft = [QUESTION, reply('draft', 'An early guess.')]
+    page.rerender({
+      messages: draft,
+      spoken: null,
+      hearing: true,
+      active: true,
+    })
+    expect(texts(page)).toEqual(['Which door?', ''])
+    const rest = said('turn-2', 'On this floor.')
+    page.rerender({
+      messages: [...draft, rest],
+      spoken: null,
+      hearing: true,
+      active: true,
+    })
+    expect(texts(page)).toEqual(['Which door?', '', 'On this floor.'])
+    page.rerender({
+      messages: [QUESTION, rest, REPLY],
+      spoken: speaking(lettersOf('The second')),
+      hearing: false,
+      active: true,
+    })
+    expect(texts(page)).toEqual(['Which door?', 'On this floor.', 'The second'])
+  })
+
+  it('shows a single waiting indicator and clears it when playback starts, even before the chat catches up', () => {
+    initializeRenderers()
+    onTestFinished(resetRendererRegistry)
+    const before = reply('reply-0', 'Hello.')
+    const page = printed([before], speaking(0))
+    const chat = (status: 'thinking' | 'speaking' | 'listening') => (
+      <ChatMessages
+        chatId="chat-1"
+        messages={page.result.current.messages}
+        isWaitingForResponse={page.result.current.waiting}
+        isStreamingResponse={page.result.current.printing}
+        voice={{
+          status,
+          selection: undefined,
+          analyser: () => undefined,
+          onStart: vi.fn(),
+          onEnd: vi.fn(),
+        }}
+        isDarkMode={false}
+        models={testSession.models}
+        selectedModel={testSession.defaultModel}
+        autoIntelligence="high"
+        setAutoIntelligence={vi.fn()}
+      />
+    )
+    const { rerender } = render(chat('thinking'))
+    const log = within(screen.getByRole('log'))
+    const indicators = () =>
+      log.queryAllByRole('status', {
+        name: /^(Waiting for|Streaming) response$/,
+      })
+    expect(indicators().map((dot) => dot.getAttribute('aria-label'))).toEqual([
+      'Waiting for response',
+    ])
+    rerender(chat('speaking'))
+    expect(indicators()).toEqual([])
+    const playback = {
+      spoken: {
+        ...speaking(lettersOf('The second')),
+        transcript: { content: 'The second', timestamp: at },
+      },
+      hearing: false,
+      active: true,
+    }
+    page.rerender({ messages: [before, QUESTION], ...playback })
+    rerender(chat('speaking'))
+    expect(texts(page)).toEqual(['Hello.', 'Which door?', 'The second'])
+    expect(log.getAllByRole('article').at(-1)).toHaveTextContent('The second')
+    expect(indicators()).toEqual([])
+    const thought = {
+      type: 'thinking' as const,
+      id: 'thought',
+      content: 'Check',
+      isThinking: false,
+    }
+    const partial = reply(REPLY.id!, 'The')
+    partial.timeline!.unshift(thought)
+    page.rerender({ messages: [before, QUESTION, partial], ...playback })
+    expect(texts(page)).toEqual(['Hello.', 'Which door?', 'The second'])
+    expect(page.result.current.messages.at(-1)?.timeline).toEqual([
+      thought,
+      { type: 'content', id: REPLY.id, content: 'The second' },
+    ])
+    const messages = [before, QUESTION, REPLY]
+    page.rerender({ messages, ...playback })
+    rerender(chat('speaking'))
+    expect(texts(page)).toEqual(['Hello.', 'Which door?', 'The second'])
+    const answer = log.getAllByRole('article', { name: 'Al said' }).at(-1)!
+    expect(answer).toHaveTextContent('The second')
+    expect(answer).not.toHaveTextContent('door')
+    expect(
+      within(answer).queryByRole('button', { name: 'More actions' }),
+    ).not.toBeInTheDocument()
+    expect(indicators()).toEqual([])
+    page.rerender({ messages, spoken: null, hearing: false, active: true })
+    rerender(chat('listening'))
+    expect(
+      within(answer).getByRole('button', { name: 'More actions' }),
+    ).toBeVisible()
+  })
+
   it('prints the reply as far as the voice is, and whole once it was said', () => {
     const chat = [QUESTION, REPLY]
     const page = begun(chat, speaking(0))
@@ -171,6 +320,14 @@ describe('the messages a spoken conversation prints', () => {
     const page = begun(chat, speaking(heardSoFar))
     page.rerender({
       messages: chat,
+      spoken: speaking(heardSoFar, true),
+      hearing: false,
+      active: true,
+    })
+    expect(texts(page)).toEqual(['Which door?', 'The second'])
+
+    page.rerender({
+      messages: [QUESTION, reply('reply-1', `${REPLY.content} More words.`)],
       spoken: speaking(heardSoFar, true),
       hearing: false,
       active: true,

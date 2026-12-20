@@ -397,8 +397,6 @@ export function ChatInterface({
   // composer ready for the next message, which goes once the reply stopped.
   const isReplyStreaming = isStreaming && !thread.stopping
   const loadingState = isReplyStreaming ? 'loading' : 'idle'
-  const isWaitingForResponse =
-    isReplyStreaming && currentChat.messages.at(-1)?.role !== 'assistant'
   // A compaction runs: one the user asked for, or one a turn makes before
   // the model answers.
   const isCompacting =
@@ -863,6 +861,9 @@ export function ChatInterface({
   const voice = useVoiceMode({ chatId: currentChat.id, ...voiceActions })
   // A spoken conversation prints both sides as they are said.
   const printed = useSpokenMessages(currentChat.messages, voice)
+  const isWaitingForResponse =
+    printed.waiting ||
+    (isReplyStreaming && printed.messages.at(-1)?.role !== 'assistant')
   // Its next reply returns the chat as the conversation holds it, which
   // would undo a message changed meanwhile; and a reply read aloud would be
   // heard as the caller.
@@ -3140,11 +3141,13 @@ export function ChatInterface({
 
       {/* Outside the main area so it keeps announcing while the mobile
           sidebar makes that area inert. */}
-      <ChatAnnouncer
-        messages={currentChat.messages}
-        isStreaming={isStreaming && !thread.compacting}
-        isWaitingForResponse={isWaitingForResponse}
-      />
+      {!voice.active && (
+        <ChatAnnouncer
+          messages={currentChat.messages}
+          isStreaming={isStreaming && !thread.compacting}
+          isWaitingForResponse={isWaitingForResponse}
+        />
+      )}
 
       {/* Main Chat Area - Modified for sliding effect */}
       <div
@@ -3292,9 +3295,7 @@ export function ChatInterface({
                       compactions={thread.compactions}
                       isDarkMode={isDarkMode}
                       chatId={currentChat.id}
-                      isWaitingForResponse={
-                        isWaitingForResponse || printed.waiting
-                      }
+                      isWaitingForResponse={isWaitingForResponse}
                       isStreamingResponse={
                         (isReplyStreaming && !thread.compacting) ||
                         printed.printing
