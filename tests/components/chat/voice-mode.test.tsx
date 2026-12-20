@@ -283,6 +283,7 @@ describe('voice mode', () => {
       },
     })
     expect(made.loudness).toBe(VOICE_LOUDNESS)
+    expect(made.ducking).toBe(false)
     expect(assistant.startMicrophone).toHaveBeenCalledOnce()
     expect(chat.follow).toHaveBeenCalledOnce()
     expect(page.result.current.active).toBe(true)
