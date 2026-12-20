@@ -295,6 +295,8 @@ export function useVoiceMode({
       if (conversation.voice !== initialVoice)
         assistant.update({ audio: { output: conversation.voice } })
       setStatus('microphone')
+      await connectionPaint(signal)
+      if (signal.aborted) return
       await assistant.startMicrophone()
       if (signal.aborted) return
       microphoneReady = true
