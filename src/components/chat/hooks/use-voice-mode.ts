@@ -3,6 +3,7 @@ import { useHarness } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
 import {
   keepVoiceChoice,
+  VOICE_INTERRUPTION_MODE,
   VOICE_LOUDNESS,
   VOICE_TURN_DETECTION,
   VOICE_WORKLETS,
@@ -39,6 +40,8 @@ const IPHONE_USER_AGENT = /\biPhone\b/i
 
 /** The harness's last error of a session says no more than that it is over. */
 const SESSION_ENDED = 'session_ended'
+
+const NOT_AN_INTERRUPTION = 'not_an_interruption'
 
 /**
  * How a reply ends that the voice spoke to its end, or of which it spoke
@@ -174,11 +177,13 @@ export function useVoiceMode({
       // The turns heard that no reply answers yet, and the words heard so
       // far of the one under way: a caller who goes on before the reply is
       // still saying one message.
-      let said = ''
-      let saying = ''
-      const heard = () => [said, saying.trim()].filter(Boolean).join(' ')
+      const said = new Map<string, string>()
+      const saying = new Map<string, string>()
       const show = () => {
-        const words = heard()
+        const words = [...said.values(), ...saying.values()]
+          .map((text) => text.trim())
+          .filter(Boolean)
+          .join(' ')
         chat.hear(words)
         setHearing(words !== '')
       }
@@ -207,22 +212,28 @@ export function useVoiceMode({
             watchSilence()
             break
           case 'conversation.item.input_audio_transcription.delta':
-            saying += event.delta
+            saying.set(
+              event.item_id,
+              (saying.get(event.item_id) ?? '') + event.delta,
+            )
             show()
             break
           case 'conversation.item.input_audio_transcription.completed':
-            saying = event.transcript ?? ''
-            said = heard()
-            saying = ''
+          case 'conversation.item.input_audio_transcription.failed':
+            saying.delete(event.item_id)
+            if ('transcript' in event && event.transcript)
+              said.set(event.item_id, event.transcript)
             show()
             break
-          case 'conversation.item.input_audio_transcription.failed':
-            saying = ''
-            show()
+          case 'response.skipped':
+            // The caller may already be saying the next turn when the
+            // harness rules out an interruption.
+            if (event.reason !== NOT_AN_INTERRUPTION) break
+            if (said.delete(event.item_id)) show()
             break
           case 'response.created':
             // The reply's run shows the turns it answers.
-            said = ''
+            said.clear()
             setHearing(false)
             replies++
             replying = event.response.id
@@ -262,6 +273,7 @@ export function useVoiceMode({
       const assistant = await VoiceAssistant.create({
         ...transport,
         session: {
+          interruptions: VOICE_INTERRUPTION_MODE,
           audio: {
             input: { turn_detection: VOICE_TURN_DETECTION },
             ...(initialVoice && { output: initialVoice }),
