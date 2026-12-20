@@ -190,15 +190,19 @@ export function useSpokenMessages(
         return { ...message, isBeingHeard: true }
       if (!message.id) return message
       if (message.id === live) {
-        const written = lettersOf(message.content)
-        if (!transcript || written >= reached) return asSpoken(message, reached)
+        if (!transcript || lettersOf(message.content) >= reached)
+          return asSpoken(message, reached)
         // Only the final text block can still grow. Earlier blocks stay on
         // their own side of each tool call, even if the last word is partial.
         const timeline = message.timeline?.slice() ?? []
         const tail = timeline.at(-1)
         const growing = tail?.type === 'content'
-        const prior = growing ? written - lettersOf(tail.content) : written
         if (growing) timeline.pop()
+        const prior = timeline.reduce(
+          (count, block) =>
+            block.type === 'content' ? count + lettersOf(block.content) : count,
+          0,
+        )
         const content = transcript.content
         timeline.push({
           type: 'content',

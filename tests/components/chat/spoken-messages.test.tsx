@@ -237,6 +237,29 @@ describe('the messages a spoken conversation prints', () => {
     expect(tail.content).toBe('Ta')
   })
 
+  it('keeps the whole spoken prefix when earlier text has no timeline block', () => {
+    const page = printed([QUESTION], speaking(0))
+    const content = 'The second'
+    const spoken = {
+      ...speaking(lettersOf(content)),
+      transcript: { content, timestamp: at },
+    }
+    for (const timeline of [undefined, []]) {
+      const partial = { ...REPLY, content: 'The', timeline }
+      page.rerender({
+        messages: [QUESTION, partial],
+        spoken,
+        hearing: false,
+        active: true,
+      })
+      const answer = page.result.current.messages.at(-1)!
+      expect(answer.content).toBe(content)
+      expect(answer.timeline).toEqual([
+        { type: 'content', id: REPLY.id, content },
+      ])
+    }
+  })
+
   it('shows a single waiting indicator and clears it when playback starts, even before the chat catches up', () => {
     initializeRenderers()
     onTestFinished(resetRendererRegistry)
