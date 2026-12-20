@@ -184,6 +184,59 @@ describe('the messages a spoken conversation prints', () => {
     expect(texts(page)).toEqual(['Which door?', 'On this floor.', 'The second'])
   })
 
+  it('keeps spoken prose on both sides of a tool as the chat catches up', () => {
+    const first = {
+      type: 'content' as const,
+      id: 'first',
+      content: 'Let me\ncheck.',
+    }
+    const tool = {
+      type: 'tool_call' as const,
+      id: 'lookup',
+      toolCallId: 'call-1',
+      name: 'weather',
+      arguments: '{}',
+    }
+    const content = 'Let me check. Take a coat.'
+    const spoken = {
+      ...speaking(lettersOf(content)),
+      transcript: { content, timestamp: at },
+    }
+    const partial = reply('answer', first.content)
+    partial.timeline = [first, tool]
+    const page = printed([QUESTION], speaking(0))
+    page.rerender({
+      messages: [QUESTION, partial],
+      spoken,
+      hearing: false,
+      active: true,
+    })
+    expect(page.result.current.messages.at(-1)?.timeline).toEqual([
+      first,
+      tool,
+      { type: 'content', id: 'answer', content: 'Take a coat.' },
+    ])
+
+    const tail = { type: 'content' as const, id: 'second', content: 'Ta' }
+    const next = {
+      ...partial,
+      content: first.content + tail.content,
+      timeline: [first, tool, tail],
+    }
+    page.rerender({
+      messages: [QUESTION, next],
+      spoken,
+      hearing: false,
+      active: true,
+    })
+    expect(page.result.current.messages.at(-1)?.timeline).toEqual([
+      first,
+      tool,
+      { ...tail, content: 'Take a coat.' },
+    ])
+    expect(tail.content).toBe('Ta')
+  })
+
   it('shows a single waiting indicator and clears it when playback starts, even before the chat catches up', () => {
     initializeRenderers()
     onTestFinished(resetRendererRegistry)
@@ -245,7 +298,7 @@ describe('the messages a spoken conversation prints', () => {
     expect(texts(page)).toEqual(['Hello.', 'Which door?', 'The second'])
     expect(page.result.current.messages.at(-1)?.timeline).toEqual([
       thought,
-      { type: 'content', id: REPLY.id, content: 'The second' },
+      { type: 'content', id: 'reply-1-text', content: 'The second' },
     ])
     const messages = [before, QUESTION, REPLY]
     page.rerender({ messages, ...playback })

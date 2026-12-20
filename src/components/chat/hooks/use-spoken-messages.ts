@@ -15,27 +15,30 @@ export interface SpokenReply {
 
 const SPACE = /\s/u
 
+function nextLetter(text: string, reached: number): number {
+  let at = 0
+  for (const character of text) {
+    if (!SPACE.test(character)) {
+      if (reached <= 0) break
+      reached -= character.length
+    }
+    at += character.length
+  }
+  return at
+}
+
 /**
  * The start of a text that holds so many characters other than space. The
  * voice's words and the reply's text differ in their space at most, and a
  * word shows whole.
  */
 export function partReached(text: string, reached: number): string {
-  let left = reached
-  let at = 0
-  for (const character of text) {
-    if (!SPACE.test(character)) {
-      if (left <= 0) {
-        const inWord = at > 0 && !SPACE.test(text[at - 1])
-        if (!inWord) return text.slice(0, at).trimEnd()
-        const rest = text.slice(at).search(SPACE)
-        return rest < 0 ? text : text.slice(0, at + rest)
-      }
-      left -= character.length
-    }
-    at += character.length
-  }
-  return text
+  const at = nextLetter(text, reached)
+  if (at === text.length) return text
+  const inWord = at > 0 && !SPACE.test(text[at - 1])
+  if (!inWord) return text.slice(0, at).trimEnd()
+  const rest = text.slice(at).search(SPACE)
+  return rest < 0 ? text : text.slice(0, at + rest)
 }
 
 /** How many characters other than space a text holds. */
@@ -187,18 +190,22 @@ export function useSpokenMessages(
         return { ...message, isBeingHeard: true }
       if (!message.id) return message
       if (message.id === live) {
-        if (!transcript || lettersOf(message.content) >= reached)
-          return asSpoken(message, reached)
-        const steps =
-          message.timeline?.filter((block) => block.type !== 'content') ?? []
-        return {
-          ...message,
-          content: transcript.content,
-          timeline: [
-            ...steps,
-            { type: 'content', id: message.id, content: transcript.content },
-          ],
-        }
+        const written = lettersOf(message.content)
+        if (!transcript || written >= reached) return asSpoken(message, reached)
+        // Only the final text block can still grow. Earlier blocks stay on
+        // their own side of each tool call, even if the last word is partial.
+        const timeline = message.timeline?.slice() ?? []
+        const tail = timeline.at(-1)
+        const growing = tail?.type === 'content'
+        const prior = growing ? written - lettersOf(tail.content) : written
+        if (growing) timeline.pop()
+        const content = transcript.content
+        timeline.push({
+          type: 'content',
+          id: growing ? tail.id : message.id,
+          content: prior ? content.slice(nextLetter(content, prior)) : content,
+        })
+        return { ...message, content, timeline }
       }
       if (message.id === pending) return asSpoken(message, 0)
       const cut = now.cuts.get(message.id)
