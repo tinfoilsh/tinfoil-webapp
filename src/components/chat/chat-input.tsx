@@ -12,7 +12,11 @@ import { Composer, type ComposerHandle } from '@tinfoil/chat-ui/composer'
 import { DictationButton } from '@tinfoil/chat-ui/dictation-button'
 import { SwitchTrack } from '@tinfoil/chat-ui/toggle-switch'
 import { useDictation } from '@tinfoil/chat-ui/use-dictation'
-import { VoiceBar, type VoiceStatus } from '@tinfoil/chat-ui/voice-bar'
+import {
+  startingVoice,
+  VoiceBar,
+  type VoiceStatus,
+} from '@tinfoil/chat-ui/voice-bar'
 import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
 import {
   TfAttachment,
@@ -34,8 +38,8 @@ import type { FormEvent, RefObject } from 'react'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { ComposerFilePreview } from './components/composer-file-preview'
 import {
-  COMPACTING_LABEL,
   COMPACT_LABEL,
+  COMPACTING_LABEL,
   ContextUsageIndicator,
   type ContextUsage,
 } from './components/context-usage-indicator'
@@ -209,6 +213,7 @@ export const ChatInput = memo(function ChatInput({
   useReloadHold(isRecording || isTranscribing)
   const recordingStream = dictationState.stream
   const speaking = voice !== undefined && voice.status !== 'off'
+  const connecting = voice && startingVoice(voice.status)
 
   // --- Input options menu state (the "+" button) ---
   const [isInputMenuOpen, setIsInputMenuOpen] = useState(false)
@@ -453,7 +458,7 @@ export const ChatInput = memo(function ChatInput({
           />
         )
       }
-      replacement={voice?.status === 'connecting' && voiceBar}
+      replacement={connecting && voiceBar}
       voiceActive={speaking}
       dashed={isTemporaryMode}
       modelSelectorButton={
@@ -817,7 +822,7 @@ export const ChatInput = memo(function ChatInput({
               onStop={stopRecording}
             />
           )}
-          {voice?.status !== 'connecting' && voiceBar}
+          {!connecting && voiceBar}
         </>
       }
       renderVoiceButton={

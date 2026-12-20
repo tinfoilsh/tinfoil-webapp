@@ -103,6 +103,45 @@ beforeEach(() => {
 })
 
 describe('voice mode', () => {
+  it('can stop before device setup if the connection is ready before the first paint', async () => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const frames = new Map<number, FrameRequestCallback>()
+    const scheduled = Promise.withResolvers<void>()
+    let next = 0
+    vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => {
+      frames.set(++next, frame)
+      scheduled.resolve()
+      return next
+    })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
+    const { chat } = voiceChat()
+    const page = renderHook(() =>
+      useVoiceMode({
+        chatId: CHAT_ID,
+        converse: async () => chat,
+        onError: vi.fn(),
+      }),
+    )
+    let opening!: Promise<void>
+    await act(async () => {
+      opening = page.result.current.start()
+      await scheduled.promise
+    })
+    expect(page.result.current.status).toBe('connecting')
+    expect(client.verify).toHaveBeenCalledOnce()
+    const [id, frame] = [...frames][0]
+    frames.delete(id)
+    await act(async () => frame(performance.now()))
+    expect(VoiceAssistant.create).not.toHaveBeenCalled()
+    await act(async () => {
+      page.result.current.stop()
+      await opening
+    })
+    expect(frames.size).toBe(0)
+    expect(page.result.current.status).toBe('off')
+    expect(assistant.startMicrophone).not.toHaveBeenCalled()
+  })
+
   it('allows time for microphone permission, then closes a silent call after ten seconds', async () => {
     fakeTimeouts()
     const requested = Promise.withResolvers<void>()
@@ -533,6 +572,7 @@ describe('voice mode', () => {
       starting = page.result.current.start()
     })
     await waitFor(() => expect(assistant.startMicrophone).toHaveBeenCalled())
+    expect(page.result.current.status).toBe('microphone')
 
     act(() => page.result.current.stop())
     expect(assistant.close).toHaveBeenCalledOnce()

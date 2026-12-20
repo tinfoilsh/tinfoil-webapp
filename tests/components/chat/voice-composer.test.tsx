@@ -206,6 +206,12 @@ describe('ChatInput voice mode', () => {
       screen.getByRole('button', { name: 'Stop voice conversation' }),
     ).toHaveFocus()
 
+    rerender(composer({ ...voice, status: 'microphone' }))
+    expect(
+      screen.getByRole('button', { name: 'Stop voice conversation' }),
+    ).toHaveFocus()
+    expect(container.querySelector('canvas')).toBeNull()
+
     rerender(composer({ ...voice, status: 'listening' }))
 
     expect(container.querySelector('canvas')).not.toBeNull()
