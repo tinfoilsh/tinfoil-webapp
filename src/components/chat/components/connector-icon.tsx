@@ -1,6 +1,13 @@
 import { Favicon } from '@/components/ui/favicon'
 import { cn } from '@/components/ui/utils'
 import { useConnectorCatalog } from '@/hooks/use-connector-catalog'
+import { SiExcalidraw, SiNotion } from 'react-icons/si'
+
+// These catalog sites return no favicon or the hosting site's logo.
+const BUNDLED_ICONS = new Map([
+  ['notion', SiNotion],
+  ['excalidraw-app-demo', SiExcalidraw],
+])
 
 // A connector's icon: its site's favicon, which the harness looks up, or
 // the first letter of its name until then and when there is none.
@@ -26,9 +33,18 @@ export function ConnectorIcon({
     </span>
   )
   if (!catalog) return initial
+  const entry = catalog.byUrl.get(url)
+  const Icon = entry && BUNDLED_ICONS.get(entry.id)
+  if (Icon)
+    return (
+      <Icon
+        aria-hidden="true"
+        className={cn('shrink-0 text-content-primary', className)}
+      />
+    )
   return (
     <Favicon
-      url={catalog.websites.get(url) ?? url}
+      url={entry?.website ?? url}
       className={cn('shrink-0 rounded-sm', className)}
       placeholder={initial}
       fallback={initial}

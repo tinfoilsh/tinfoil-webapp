@@ -5,7 +5,7 @@ import { useEffect } from 'react'
 
 export interface ConnectorCatalog {
   entries: typeof entries
-  websites: ReadonlyMap<string, string>
+  byUrl: ReadonlyMap<string, (typeof entries)[number]>
 }
 
 const catalog = createStore<ConnectorCatalog | null>(null)
@@ -17,7 +17,7 @@ export function useConnectorCatalog() {
       .then(({ default: entries }) => {
         catalog.set({
           entries,
-          websites: new Map(entries.map(({ url, website }) => [url, website])),
+          byUrl: new Map(entries.map((entry) => [entry.url, entry])),
         })
       })
       .catch((cause) => {
