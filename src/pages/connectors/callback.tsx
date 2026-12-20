@@ -1,5 +1,6 @@
 import { LogoLoading } from '@/components/ui/logo-loading'
 import {
+  CONNECTORS_SETTINGS,
   announceSignIn,
   callbackAnswer,
   finishSignIn,
@@ -14,7 +15,7 @@ import { useRouter } from 'next/router'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 // Where the user goes when the sign-in names no page of its own.
-const SETTINGS_RETURN = '/#settings/connectors'
+const SETTINGS_RETURN = `/${CONNECTORS_SETTINGS}`
 const CLOUD_SYNC_RETURN = '/#settings/cloud-sync'
 const STARTED_ELSEWHERE =
   'This sign-in was not started in this tab. Go back to where you started it, in Settings or in the Tinfoil app, and try again.'

@@ -25,6 +25,7 @@ const POPUP_FEATURES = 'popup,width=520,height=720'
 // and the type of its messages.
 const SIGN_IN_CHANNEL = 'tinfoil-connector-sign-ins'
 const SIGN_IN_MESSAGE = 'connector-sign-in'
+export const CONNECTORS_SETTINGS = '#settings/connectors'
 
 // How a sign-in ended: the harness finished it, the authorization server
 // refused it or the user canceled it, or finishing it failed.
@@ -230,10 +231,11 @@ export async function finishSignIn(
 ): Promise<SignInOutcome> {
   const pending = state ? takeSignIn(state) : undefined
   if (!pending) return { status: 'unknown' }
+  const path = sanitizeRelativeRedirect(pending.returnTo)
   const ended = {
     connectorId: pending.connectorId,
     signIn: pending.signIn,
-    returnTo: sanitizeRelativeRedirect(pending.returnTo),
+    returnTo: path ? `${path}${CONNECTORS_SETTINGS}` : null,
   }
   if (error || !code) return { status: 'refused', ...ended }
   try {

@@ -1,6 +1,6 @@
-import type { SettingsTab } from '@/constants/settings-tabs'
 import { toast } from '@/hooks/use-toast'
 import {
+  CONNECTORS_SETTINGS,
   listenForSignIns,
   openSignIn,
   type SignInStatus,
@@ -27,8 +27,6 @@ import { logError } from '@/utils/error-handling'
 import { stripMessageMarkers } from '@/utils/redirect-url'
 import { useEffect, useSyncExternalStore } from 'react'
 
-const CONNECTORS_TAB: SettingsTab = 'connectors'
-
 interface ConnectorListState {
   connectors: Connector[]
   loading: boolean
@@ -48,7 +46,7 @@ const UNLISTED: ConnectorListState = {
 // Where a sign-in that takes this whole tab brings the user back: this
 // page, with the settings' Connectors tab open.
 function returnAddress(): string {
-  return `${stripMessageMarkers(window.location.pathname + window.location.search)}#settings/${CONNECTORS_TAB}`
+  return `${stripMessageMarkers(window.location.pathname + window.location.search)}${CONNECTORS_SETTINGS}`
 }
 
 // A connector with the changes an update makes to it.
