@@ -25,15 +25,14 @@ export const VOICE_CORDS_CONSTANTS = {
   VOICE_CORDS_REACH: 0.44,
   // The cords at rest are one faint line, which goes as a voice sounds: it
   // is gone once a cord swings this far.
-  VOICE_CORDS_REST_ALPHA: 0.45,
-  VOICE_CORDS_REST_UNTIL_SWING: 0.2,
+  VOICE_CORDS_REST_UNTIL_SWING: 0.6,
   VOICE_CORDS_BLUR_ALPHA: 0.4,
   // A cord that swings less than this has no blur drawn.
   VOICE_CORDS_BLUR_FROM_SWING: 0.04,
   // While the assistant thinks, its lowest cords stir a little.
-  VOICE_CORDS_THINKING_CORDS: 3,
-  VOICE_CORDS_THINKING_LEVEL: 0.16,
-  VOICE_CORDS_THINKING_PERIOD_MS: 2600,
+  REST_VARIATION: 0.13,
+  REST_PERIOD_MS: 2600,
+  WAVE_DRIFT: 0.12,
   LISTENING_LEVELS: [0.34, 0.46, 0.4],
   ILLUSTRATION_LEVELS: [0.56, 0.94, 1, 0.84, 0.72],
   ILLUSTRATION_PERIOD_MS: 6000,
@@ -51,7 +50,7 @@ interface VoiceCordsProps {
   thinking?: boolean
   /** The conversation hears the caller speak. */
   hearing?: boolean
-  listening?: boolean
+  speaking?: boolean
   className?: string
 }
 
@@ -77,7 +76,7 @@ export function VoiceCords({
   analyser,
   thinking,
   hearing,
-  listening,
+  speaking,
   className,
 }: VoiceCordsProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -100,6 +99,8 @@ export function VoiceCords({
     })
     const colors = { caller: '', assistant: '', readAt: -Infinity }
     const tuned = new WeakSet<AnalyserNode>()
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const resting = new Float32Array(CONSTANTS.LISTENING_LEVELS.length)
 
     /** Moves a voice's cords toward what its analyser hears now. */
     const hear = (of: VoiceSide, swings: Float32Array, now: number) => {
@@ -133,54 +134,35 @@ export function VoiceCords({
           cords.levels,
         )
       }
-      if (of === 'microphone' && listening) {
-        // A quiet microphone leaves a still dither above the edge of the card.
-        CONSTANTS.LISTENING_LEVELS.forEach((level, index) => {
-          cords.levels[index] = Math.max(cords.levels[index], level)
-        })
-      }
-      if (of === 'playback' && thinking) {
-        for (
-          let cord = 0;
-          cord < CONSTANTS.VOICE_CORDS_THINKING_CORDS;
-          cord++
-        ) {
-          const stir =
-            0.5 +
-            0.5 *
-              Math.sin(
-                (2 * Math.PI * now) / CONSTANTS.VOICE_CORDS_THINKING_PERIOD_MS +
-                  cord,
-              )
-          cords.levels[cord] = Math.max(
-            cords.levels[cord],
-            CONSTANTS.VOICE_CORDS_THINKING_LEVEL * stir,
-          )
-        }
-      }
       followLevels(swings, cords.levels)
     }
 
+    let drift = 0
     const draw = (
       swings: Float32Array,
       color: string,
       columns: number,
       gridRows: number,
+      opacity = 1,
     ) => {
       const middle = (gridRows - 1) / 2
       const last = Math.max(1, columns - 1)
       context.fillStyle = color
       context.globalAlpha =
-        analyser === 'illustration' ? 1 : CONSTANTS.VOICE_CORDS_BLUR_ALPHA
-      for (let cord = 0; cord < CORD_COUNT; cord++) {
+        analyser === 'illustration'
+          ? 1
+          : CONSTANTS.VOICE_CORDS_BLUR_ALPHA * opacity
+      for (let cord = 0; cord < swings.length; cord++) {
         const swing = swings[cord]
         if (swing <= CONSTANTS.VOICE_CORDS_BLUR_FROM_SWING) continue
         for (let column = 0; column < columns; column++) {
+          const along = column / last
+          // Keep both ends fixed as the peaks move, even for a steady tone.
           const width =
             swing *
             CONSTANTS.VOICE_CORDS_REACH *
             gridRows *
-            cordReach(cord, column / last)
+            cordReach(cord, along + drift * along * (1 - along))
           const from = Math.max(0, Math.ceil(middle - width))
           const to = Math.min(gridRows - 1, Math.floor(middle + width))
           for (let row = from; row <= to; row++) {
@@ -192,21 +174,34 @@ export function VoiceCords({
     }
 
     /** The line the cords lie in at rest, fainter the further one swings. */
-    const drawRest = (color: string, columns: number, gridRows: number) => {
+    const drawRest = (phase: number, columns: number, gridRows: number) => {
+      if (analyser === 'illustration') return
       let widest = 0
       for (const swing of cords.caller) widest = Math.max(widest, swing)
       for (const swing of cords.assistant) widest = Math.max(widest, swing)
       const rest = 1 - widest / CONSTANTS.VOICE_CORDS_REST_UNTIL_SWING
       if (rest <= 0) return
-      context.fillStyle = color
-      context.globalAlpha = CONSTANTS.VOICE_CORDS_REST_ALPHA * rest
-      context.fillRect(0, Math.round((gridRows - 1) / 2), columns, 1)
+      if (reducedMotion.matches) {
+        // A quiet microphone leaves a still dither above the edge of the card.
+        resting.set(CONSTANTS.LISTENING_LEVELS)
+      } else {
+        CONSTANTS.LISTENING_LEVELS.forEach((level, index) => {
+          const offset = (2 * Math.PI * index) / resting.length
+          resting[index] =
+            level + CONSTANTS.REST_VARIATION * Math.sin(phase + offset)
+        })
+      }
+      draw(
+        resting,
+        thinking || speaking ? colors.assistant : colors.caller,
+        columns,
+        gridRows,
+        rest,
+      )
     }
 
     let frame = 0
-    const still =
-      analyser === 'illustration' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const still = analyser === 'illustration' && reducedMotion.matches
     const render = (now: number) => {
       if (!still) frame = requestAnimationFrame(render)
       // One canvas pixel is one cell: the browser enlarges it without
@@ -215,10 +210,13 @@ export function VoiceCords({
         1,
         Math.floor(canvas.clientWidth / CONSTANTS.VOICE_CORDS_CELL_PX),
       )
-      const gridRows = Math.max(
+      // Align the center between rows. A sample exactly on the axis has
+      // full ink even at the tapered ends, drawing a dotted horizontal line.
+      const halfRows = Math.max(
         1,
-        Math.floor(canvas.clientHeight / CONSTANTS.VOICE_CORDS_CELL_PX),
+        Math.round(canvas.clientHeight / (2 * CONSTANTS.VOICE_CORDS_CELL_PX)),
       )
+      const gridRows = 2 * halfRows
       if (canvas.width !== columns || canvas.height !== gridRows) {
         canvas.width = columns
         canvas.height = gridRows
@@ -232,7 +230,12 @@ export function VoiceCords({
       context.clearRect(0, 0, columns, gridRows)
       hear('microphone', cords.caller, now)
       hear('playback', cords.assistant, now)
-      drawRest(colors.assistant, columns, gridRows)
+      const phase = (2 * Math.PI * now) / CONSTANTS.REST_PERIOD_MS
+      drift =
+        analyser === 'illustration' || reducedMotion.matches
+          ? 0
+          : CONSTANTS.WAVE_DRIFT * Math.sin(phase)
+      drawRest(phase, columns, gridRows)
       draw(cords.assistant, colors.assistant, columns, gridRows)
       draw(cords.caller, colors.caller, columns, gridRows)
     }
@@ -253,7 +256,7 @@ export function VoiceCords({
     }
     frame = requestAnimationFrame(render)
     return () => cancelAnimationFrame(frame)
-  }, [analyser, thinking, hearing, listening])
+  }, [analyser, thinking, hearing, speaking])
 
   return (
     <canvas

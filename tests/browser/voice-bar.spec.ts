@@ -106,13 +106,17 @@ test('the voice pattern reacts behind an editable draft with a separate Stop but
   })
 
   // At rest both voices lie on the middle row.
-  await expect.poll(() => page.evaluate(reachOf, null)).toBe(0)
+  await expect.poll(() => page.evaluate(reachOf, null)).toBeGreaterThan(2)
+  const pattern = () =>
+    page.evaluate(() => document.querySelector('canvas')!.toDataURL())
+  const quiet = await pattern()
+  await expect.poll(pattern).not.toBe(quiet)
 
   await page.getByRole('button', { name: 'Speak' }).click()
 
   await expect
     .poll(() => page.evaluate(reachOf, colors.caller))
-    .toBeGreaterThan(2)
+    .toBeGreaterThan(20)
   expect(await page.evaluate(reachOf, colors.assistant)).toBeLessThanOrEqual(0)
   // The cords are the whole bar, and the bar is what ends the conversation.
   const bar = page.getByRole('button', { name: 'Stop voice conversation' })
