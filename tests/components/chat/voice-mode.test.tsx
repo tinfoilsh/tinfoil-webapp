@@ -82,14 +82,14 @@ async function started(chat: VoiceChat | null = voiceChat().chat) {
   return { page, onError, converse }
 }
 
-const heard = (delta: string): ServerEvent => ({
+const heard = (delta: string, itemId = 'item-1'): ServerEvent => ({
   type: 'conversation.item.input_audio_transcription.delta',
-  item_id: 'item-1',
+  item_id: itemId,
   delta,
 })
-const said = (transcript: string): ServerEvent => ({
+const said = (transcript: string, itemId = 'item-1'): ServerEvent => ({
   type: 'conversation.item.input_audio_transcription.completed',
-  item_id: 'item-1',
+  item_id: itemId,
   transcript,
 })
 const tell = (event: ServerEvent) => act(() => made.onEvent?.(event))
@@ -278,6 +278,7 @@ describe('voice mode', () => {
     // The microphone as it is, and the replies in the chat's voice, louder.
     expect(made.echoCancellation).toBe('own')
     expect(made.session).toEqual({
+      interruptions: 'intentional',
       audio: {
         input: { turn_detection: VOICE_TURN_DETECTION },
       },
@@ -303,9 +304,14 @@ describe('voice mode', () => {
     expect(chat.hear).toHaveBeenLastCalledWith('What is it?')
 
     // The caller goes on before the reply.
-    tell(heard('And why'))
+    tell({
+      type: 'response.skipped',
+      item_id: 'item-1',
+      reason: 'turn_continued',
+    })
+    tell(heard('And why', 'item-2'))
     expect(chat.hear).toHaveBeenLastCalledWith('What is it? And why')
-    tell(said('And why?'))
+    tell(said('And why?', 'item-2'))
     expect(chat.hear).toHaveBeenLastCalledWith('What is it? And why?')
 
     // Once a reply starts, the next turn is a message of its own.
@@ -319,8 +325,37 @@ describe('voice mode', () => {
         output_modalities: ['audio'],
       },
     })
-    tell(heard('Thanks'))
+    tell(heard('Thanks', 'item-3'))
     expect(chat.hear).toHaveBeenLastCalledWith('Thanks')
+  })
+
+  it('withdraws a rejected echo without losing a short interruption that follows it', async () => {
+    const { chat } = voiceChat()
+    const { page } = await started(chat)
+    act(() => made.onActivity?.('speaking'))
+    tell(said('The second door.'))
+    expect(page.result.current.hearing).toBe(true)
+    tell({
+      type: 'response.skipped',
+      item_id: 'item-1',
+      reason: 'not_an_interruption',
+    })
+    expect(chat.hear).toHaveBeenLastCalledWith('')
+    expect(page.result.current.hearing).toBe(false)
+    expect(page.result.current.status).toBe('speaking')
+
+    tell(heard('Down the hall', 'item-2'))
+    tell(heard('Stop', 'item-3'))
+    tell(said('Down the hall.', 'item-2'))
+    tell({
+      type: 'response.skipped',
+      item_id: 'item-2',
+      reason: 'not_an_interruption',
+    })
+    expect(chat.hear).toHaveBeenLastCalledWith('Stop')
+    expect(page.result.current.hearing).toBe(true)
+    tell(said('Stop!', 'item-3'))
+    expect(chat.hear).toHaveBeenLastCalledWith('Stop!')
   })
 
   it('uses client echo cancellation on iPhone even when the browser offers it', async () => {

@@ -123,6 +123,12 @@ export const VOICE_TURN_DETECTION = {
 } as const
 
 /**
+ * The harness compares overlapping speech with the reply to distinguish
+ * echoes from requests like "stop".
+ */
+export const VOICE_INTERRUPTION_MODE = 'intentional'
+
+/**
  * The gain replies are played with, behind the voice client's limiter: a
  * phone's loudspeaker is quiet while its microphone is open.
  */
