@@ -16,7 +16,7 @@ import {
   PRIVACY_POLICY_URL,
   TERMS_URL,
 } from '@/constants/external-links'
-import type { SettingsTab } from '@/constants/settings-tabs'
+import { PLUGINS_TAB, type SettingsTab } from '@/constants/settings-tabs'
 import { useProjects } from '@/hooks/use-projects'
 import { useRateLimit } from '@/hooks/use-rate-limit'
 import { useSubscriptionDetails } from '@/hooks/use-subscription-status'
@@ -40,6 +40,7 @@ import {
 import { deleteAllProjects } from '@/services/harness/projects'
 import {
   ALWAYS_NOTIFY_FEATURE,
+  CONNECTORS_FEATURE,
   ERROR_CODES,
   KEEP_PINNED_FEATURE,
 } from '@/services/harness/protocol'
@@ -135,6 +136,7 @@ import {
   TfExternalLinkAnimated,
   TfLightbulbAnimated,
   TfPersonAnimated,
+  TfPluginsAnimated,
   TfPlusAnimated,
   TfShieldCheckAnimated,
   TfShieldWithExclamationAnimated,
@@ -157,6 +159,7 @@ import {
   CloudSyncStatusLine,
 } from './cloud-sync-health-card'
 import { ConfirmedDeleteButton } from './confirmed-delete-button'
+import { ConnectorsSettings } from './connectors-settings'
 import { CONSTANTS } from './constants'
 import { useAlwaysNotify } from './hooks/use-always-notify'
 import { normalizeChatFont, type ChatFont } from './hooks/use-chat-font'
@@ -896,6 +899,7 @@ export function SettingsModal({
     cloud: cloudSyncEnabled,
     profileReady,
     error: sessionError,
+    session,
   } = useHarness()
 
   const { refresh: refreshProjects } = useProjects({ autoLoad: false })
@@ -980,6 +984,7 @@ export function SettingsModal({
   )
 
   const localChatsEnabled = useLocalChatsSetting()
+  const connectorsOffered = useSessionFeature(CONNECTORS_FEATURE)
 
   // Web Search PII check setting (defaults to on)
   const [piiCheckEnabled, setPiiCheckEnabled] = useProfileSetting(
@@ -1072,12 +1077,21 @@ export function SettingsModal({
   // tab that still exists so the modal is not left with blank content. This
   // runs after the initial-tab effect so a requested hidden tab cannot win.
   const signedInOnlyTab =
-    activeTab === 'cloud-sync' || activeTab === 'safeguards'
+    activeTab === 'cloud-sync' ||
+    activeTab === 'safeguards' ||
+    activeTab === PLUGINS_TAB
+  // The Connectors tab shows only while the session offers connectors, which
+  // is known once the session loads, as when a sign-in returns to the tab,
+  // or once it fails to.
+  const unofferedTab =
+    activeTab === PLUGINS_TAB &&
+    (!!session || !!sessionError) &&
+    !connectorsOffered
   useEffect(() => {
-    if (!isSignedIn && signedInOnlyTab) {
+    if ((!isSignedIn && signedInOnlyTab) || unofferedTab) {
       setActiveTab('account')
     }
-  }, [isSignedIn, signedInOnlyTab])
+  }, [isSignedIn, signedInOnlyTab, unofferedTab])
 
   // The plan can change outside this tab, as by an upgrade in the dashboard,
   // so showing it asks the control plane for the account's access again.
@@ -2142,6 +2156,15 @@ ${encryptionKey.replace('key_', '')}
             label: 'Cloud Sync',
             icon: TfCloudSync,
           },
+          ...(connectorsOffered
+            ? [
+                {
+                  id: PLUGINS_TAB,
+                  label: CONSTANTS.PLUGINS_LABEL,
+                  icon: TfPluginsAnimated,
+                },
+              ]
+            : []),
           {
             id: 'safeguards' as const,
             label: 'Safeguards',
@@ -4365,6 +4388,10 @@ ${encryptionKey.replace('key_', '')}
                     </div>
                   )}
                 </>
+              )}
+
+              {activeTab === PLUGINS_TAB && isSignedIn && connectorsOffered && (
+                <ConnectorsSettings isDarkMode={isDarkMode} />
               )}
 
               {activeTab === 'safeguards' && isSignedIn && (

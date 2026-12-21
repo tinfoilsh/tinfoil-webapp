@@ -8,7 +8,11 @@ import { timeOfDayGreeting } from '@tinfoil/chat-ui/greeting'
 import { TfChevronRight } from '@tinfoilsh/tinfoil-icons'
 import { motion } from 'framer-motion'
 import React, { memo, useRef, useState } from 'react'
-import { ChatInput, type ComposerVoice } from './chat-input'
+import {
+  ChatInput,
+  type ComposerConnectors,
+  type ComposerVoice,
+} from './chat-input'
 import { SuggestedQuestions } from './components/suggested-questions'
 import { ComposerModelSelector } from './composer-model-selector'
 import { CONSTANTS } from './constants'
@@ -245,6 +249,7 @@ interface WelcomeScreenProps {
   onWebSearchToggle?: () => void
   researchEnabled?: boolean
   onResearchToggle?: () => void
+  connectors?: ComposerConnectors
   voice?: ComposerVoice
   reasoningEffort?: ReasoningEffort
   setReasoningEffort?: (effort: ReasoningEffort) => void
@@ -293,6 +298,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
   onWebSearchToggle,
   researchEnabled,
   onResearchToggle,
+  connectors,
   voice,
   reasoningEffort,
   setReasoningEffort,
@@ -448,6 +454,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                   onWebSearchToggle={onWebSearchToggle}
                   researchEnabled={researchEnabled}
                   onResearchToggle={onResearchToggle}
+                  connectors={connectors}
                   voice={voice}
                   isTemporaryMode={isTemporaryMode}
                   activePromptPreset={activePromptPreset}
