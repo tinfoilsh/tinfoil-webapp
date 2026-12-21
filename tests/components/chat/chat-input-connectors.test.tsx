@@ -1,5 +1,5 @@
 import { ChatInput } from '@/components/chat/chat-input'
-import type { HarnessAPI } from '@/services/harness/runtime'
+import { publish, type HarnessAPI } from '@/services/harness/runtime'
 import type { Connector } from '@/services/harness/types'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createRef } from 'react'
@@ -257,6 +257,21 @@ describe('the composer’s plugins', () => {
         ],
       ]),
     )
+  })
+
+  it('explains a locked key and lists plugins once the key is unlocked', async () => {
+    publish({ keyLocked: true, keyReady: false, error: 'Key required' })
+    renderComposer(true)
+    const hint = screen.getByText(/Unlock your encryption key in Cloud Sync/)
+    expect(
+      client.post.mock.calls.some(([path]) => path === '/v1/connectors/list'),
+    ).toBe(false)
+
+    act(() => publish({ keyLocked: false, keyReady: true, error: undefined }))
+    expect(
+      await screen.findByRole('menuitemcheckbox', { name: 'Notion' }),
+    ).toHaveAttribute('aria-checked', 'true')
+    expect(hint).not.toBeInTheDocument()
   })
 
   it('changes nothing in a chat that does not run connectors', async () => {

@@ -78,11 +78,13 @@ const CLIENT_CODES: ReadonlySet<string> = new Set([
   ERROR_CODES.signInUnconfirmed,
 ])
 
+export const PLUGIN_UNLOCK_HINT =
+  'Unlock your encryption key in Cloud Sync to manage plugins.'
+
 const ACTION_COPY: Record<string, string> = {
   [ERROR_ACTIONS.retry]: 'Something went wrong. Try again.',
   [ERROR_ACTIONS.wait]: 'Try again later.',
-  [ERROR_ACTIONS.unlock]:
-    'Unlock your encryption key in Cloud Sync to manage plugins.',
+  [ERROR_ACTIONS.unlock]: PLUGIN_UNLOCK_HINT,
   [ERROR_ACTIONS.reauthenticate]: 'Sign in again to continue.',
   [ERROR_ACTIONS.reload]: 'This plugin changed. Try again.',
 }

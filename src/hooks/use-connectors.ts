@@ -6,6 +6,7 @@ import {
   type SignInStatus,
 } from '@/services/connectors/sign-in'
 import {
+  PLUGIN_UNLOCK_HINT,
   addConnector,
   authorizeConnector,
   deleteConnector,
@@ -302,7 +303,8 @@ function connectorList(api: HarnessAPI): ConnectorList {
 // signed in, and its session has the feature. They are listed again when
 // they change elsewhere: on another device, or as the harness signs one out.
 export function useConnectors() {
-  const { api, cloud, keyReady, connectorRevision } = useHarness()
+  const { api, cloud, keyReady, keyLocked, error, connectorRevision } =
+    useHarness()
   const offered = useSessionFeature(CONNECTORS_FEATURE) && !!api.userId
   const list = connectorList(api)
   const state = useSyncExternalStore(list.subscribe, list.read, list.read)
@@ -310,5 +312,12 @@ export function useConnectors() {
     if (offered)
       void list.load(`${cloud}:${keyReady}:${connectorRevision ?? ''}`)
   }, [offered, list, cloud, keyReady, connectorRevision])
+  if (!keyReady)
+    return {
+      ...UNLISTED,
+      offered,
+      list,
+      error: keyLocked ? PLUGIN_UNLOCK_HINT : (error ?? null),
+    }
   return { ...state, offered, list }
 }
