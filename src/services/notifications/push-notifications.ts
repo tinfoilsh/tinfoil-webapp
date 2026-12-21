@@ -383,7 +383,7 @@ export async function revokePushRegistration(): Promise<void> {
     try {
       await revoke
     } catch (error) {
-      logError('Failed to unregister this browser from FCM', error, {
+      logError('Failed to revoke push registration', error, {
         component: 'push-notifications',
         action: 'revokePushRegistration',
       })
