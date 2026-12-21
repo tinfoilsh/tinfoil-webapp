@@ -871,7 +871,7 @@ it('puts held messages back in the composer when the chat refuses the first as i
   )
 
   expect(
-    await screen.findByRole('dialog', { name: 'No more free requests' }),
+    await screen.findByRole('dialog', { name: 'Upgrade to Premium' }),
   ).toBeVisible()
   expect(heldMessages()).toEqual([])
   expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
@@ -1277,7 +1277,7 @@ it('asks a free account out of daily requests to subscribe once per exhaustion, 
   render(view())
   const composer = await screen.findByRole('textbox', { name: 'Message' })
   const prompt = () =>
-    screen.queryByRole('dialog', { name: 'No more free requests' })
+    screen.queryByRole('dialog', { name: 'Upgrade to Premium' })
   const dismiss = async () => {
     fireEvent.click(within(prompt()!).getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(prompt()).not.toBeInTheDocument())
@@ -1286,7 +1286,7 @@ it('asks a free account out of daily requests to subscribe once per exhaustion, 
   fireEvent.blur(composer)
   fireEvent.focus(composer)
   expect(
-    await screen.findByRole('dialog', { name: 'No more free requests' }),
+    await screen.findByRole('dialog', { name: 'Upgrade to Premium' }),
   ).toBeVisible()
   await dismiss()
   fireEvent.blur(composer)
@@ -1294,7 +1294,7 @@ it('asks a free account out of daily requests to subscribe once per exhaustion, 
   expect(prompt()).not.toBeInTheDocument()
   await send('Keep this question')
   expect(
-    await screen.findByRole('dialog', { name: 'No more free requests' }),
+    await screen.findByRole('dialog', { name: 'Upgrade to Premium' }),
   ).toBeVisible()
   await dismiss()
   expect(composer).toHaveValue('Keep this question')
@@ -1313,7 +1313,7 @@ it('asks a free account out of daily requests to subscribe once per exhaustion, 
   fireEvent.blur(composer)
   fireEvent.focus(composer)
   expect(
-    await screen.findByRole('dialog', { name: 'No more free requests' }),
+    await screen.findByRole('dialog', { name: 'Upgrade to Premium' }),
   ).toBeVisible()
   await dismiss()
 
@@ -1339,7 +1339,7 @@ it('does not ask a subscriber at the hourly cap to subscribe', async () => {
   await send('Hourly question')
   await waitFor(() => expect(sentTurns()).toHaveLength(1))
   expect(
-    screen.queryByRole('dialog', { name: 'No more free requests' }),
+    screen.queryByRole('dialog', { name: 'Upgrade to Premium' }),
   ).not.toBeInTheDocument()
 })
 
@@ -1351,7 +1351,7 @@ it.each(['projects', 'premium'])(
     chatPage.router.query = { upgrade }
     render(view())
     expect(
-      await screen.findByRole('dialog', { name: 'No more free requests' }),
+      await screen.findByRole('dialog', { name: 'Upgrade to Premium' }),
     ).toBeVisible()
     expect(chatPage.router.replace).toHaveBeenCalledWith('/chat', undefined, {
       shallow: true,
@@ -1372,7 +1372,7 @@ it('clears a link that asks for Premium without offering it to a subscriber', as
   )
   await screen.findByRole('textbox', { name: 'Message' })
   expect(
-    screen.queryByRole('dialog', { name: 'No more free requests' }),
+    screen.queryByRole('dialog', { name: 'Upgrade to Premium' }),
   ).not.toBeInTheDocument()
 })
 
@@ -1383,7 +1383,7 @@ it('leaves a link with an upgrade value it does not know alone', async () => {
   render(view())
   await screen.findByRole('textbox', { name: 'Message' })
   expect(
-    screen.queryByRole('dialog', { name: 'No more free requests' }),
+    screen.queryByRole('dialog', { name: 'Upgrade to Premium' }),
   ).not.toBeInTheDocument()
   expect(chatPage.router.replace).not.toHaveBeenCalledWith('/chat', undefined, {
     shallow: true,
@@ -1420,7 +1420,7 @@ it('asks a free account out of daily requests to subscribe instead of regenerati
   )
 
   expect(
-    await screen.findByRole('dialog', { name: 'No more free requests' }),
+    await screen.findByRole('dialog', { name: 'Upgrade to Premium' }),
   ).toBeVisible()
   expect(client.events).not.toHaveBeenCalled()
 })
