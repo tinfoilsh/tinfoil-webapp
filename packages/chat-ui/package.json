@@ -16,6 +16,7 @@
     "./dither": "./src/dither.ts",
     "./fading-words": "./src/fading-words.tsx",
     "./format-duration": "./src/format-duration.ts",
+    "./free-plan": "./src/free-plan.ts",
     "./greeting": "./src/greeting.ts",
     "./keyboard-utils": "./src/keyboard-utils.ts",
     "./LoadingDots": "./src/LoadingDots.tsx",

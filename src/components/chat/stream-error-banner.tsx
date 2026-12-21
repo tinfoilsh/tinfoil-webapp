@@ -2,10 +2,10 @@
 
 import { cn } from '@/components/ui/utils'
 import { REQUEST_UPGRADE_EVENT } from '@/constants/chat-events'
-import { FREE_MESSAGES_USED_MESSAGE } from '@/constants/rate-limits'
 import {
   ERROR_ACTIONS,
   ERROR_CODES,
+  FREE_CHAT_KIND,
   QUOTA_KINDS,
 } from '@/services/harness/protocol'
 import type { ErrorAction } from '@/services/harness/types'
@@ -16,6 +16,12 @@ import {
   API_CREDITS_RAN_OUT_SUGGESTION,
   API_CREDITS_URL,
 } from '@tinfoil/chat-ui/api-credits'
+import {
+  FREE_DAILY_LIMIT_TITLE,
+  FREE_PLAN_LIMIT_TITLE,
+  freeDailyLimitMessage,
+  freePlanLimitMessage,
+} from '@tinfoil/chat-ui/free-plan'
 import { TfBoxX } from '@tinfoilsh/tinfoil-icons'
 import {
   TfChevronDownAnimated,
@@ -101,41 +107,21 @@ function useIsOnline(): boolean {
   return useSyncExternalStore(subscribeToConnectivity, getIsOnline, () => true)
 }
 
-const FREE_CHAT_KIND = 'free_chat'
-
 function freeChatClassification(error: StreamErrorInfo): ErrorClassification {
-  switch (error.code) {
-    case ERROR_CODES.contextTooLarge:
-      return {
-        ...CLASSIFICATIONS['free-plan'],
-        suggestion: error.hasEarlierMessages
-          ? 'This chat is too long for the free plan. Start a new chat to keep going for free.'
-          : 'This message is too long for the free plan. Send a shorter message or a smaller file.',
-      }
-    case ERROR_CODES.modelUnavailable:
-      return {
-        ...CLASSIFICATIONS['free-plan'],
-        suggestion:
-          'This model needs Premium. Choose another model to keep going for free.',
-      }
-    case ERROR_CODES.attachmentTooLarge:
-      return {
-        ...CLASSIFICATIONS['free-plan'],
-        suggestion:
-          'This file is too large for the free plan. Remove it or choose a smaller file to keep going for free.',
-      }
-    default:
-      return CLASSIFICATIONS['free-plan']
+  return {
+    kind: 'free-plan',
+    title: FREE_PLAN_LIMIT_TITLE,
+    suggestion: freePlanLimitMessage(
+      error.code ?? '',
+      !!error.hasEarlierMessages,
+    ),
   }
 }
 
-const CLASSIFICATIONS: Record<ErrorKind, ErrorClassification> = {
-  'free-plan': {
-    kind: 'free-plan',
-    title: 'Free plan limit',
-    suggestion:
-      'This feature needs Premium. Start a new chat to keep going for free.',
-  },
+const CLASSIFICATIONS: Record<
+  Exclude<ErrorKind, 'free-plan'>,
+  ErrorClassification
+> = {
   revise: {
     kind: 'revise',
     title: 'This message cannot be sent as it is',
@@ -256,8 +242,8 @@ function quotaClassification(error: StreamErrorInfo): ErrorClassification {
   if (error.kind === QUOTA_KINDS.freeDaily)
     return {
       kind: 'free-plan',
-      title: 'Daily free limit reached',
-      suggestion: `${FREE_MESSAGES_USED_MESSAGE} Upgrade to Premium to keep chatting, or come back ${resetLabel ? `after ${resetLabel}` : 'later'}.`,
+      title: FREE_DAILY_LIMIT_TITLE,
+      suggestion: freeDailyLimitMessage(resetLabel),
     }
   return resetLabel
     ? {

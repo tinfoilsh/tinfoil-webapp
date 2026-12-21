@@ -226,6 +226,10 @@ export const QUOTA_KINDS = {
   credits: 'credits',
 } as const
 
+// The kind of an error that a limit of the free plan left, which only
+// Premium lifts.
+export const FREE_CHAT_KIND = 'free_chat'
+
 // What this client does about an error it has no handling of its own for.
 export const ERROR_ACTIONS = {
   reauthenticate: 'reauthenticate',
