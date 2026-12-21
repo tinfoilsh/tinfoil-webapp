@@ -12,6 +12,26 @@ const CONNECTION_ERROR: StreamErrorInfo = {
 }
 
 describe('StreamErrorBanner', () => {
+  it.each(['CONTEXT_TOO_LARGE', 'MODEL_UNAVAILABLE'])(
+    'offers an upgrade and explains how to revise a free %s refusal',
+    (code) => {
+      const message = 'Choose Auto or shorten the chat.'
+      render(
+        <StreamErrorBanner
+          error={{ code, message, kind: 'free_chat', action: 'revise' }}
+          isDarkMode={false}
+          onRetry={vi.fn()}
+          onDismiss={vi.fn()}
+        />,
+      )
+      expect(screen.getByRole('alert')).toHaveTextContent(message)
+      expect(screen.getByRole('button', { name: /upgrade/i })).toBeEnabled()
+      expect(
+        screen.queryByRole('button', { name: /try again|resend/i }),
+      ).not.toBeInTheDocument()
+    },
+  )
+
   it('explains an authentication failure without blaming connectivity', () => {
     render(
       <StreamErrorBanner
