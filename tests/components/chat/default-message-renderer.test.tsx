@@ -195,7 +195,8 @@ describe('DefaultMessageRenderer spoken turn with speakers', () => {
     expect(shadeOf('No, the red one is right.')).toBe('green')
   })
 
-  it('sets another speaker apart when a turn is theirs alone', () => {
+  it('sets another speaker apart when a turn is theirs alone, whatever the accent of the page', () => {
+    act(() => publish({ profile: { accent: 'oak' } }))
     renderMessage(spoken('Speaker 2: I can pick you up at eight.'))
 
     expect(shadeOf('I can pick you up at eight.')).toBe('blue')

@@ -76,6 +76,23 @@ function contrast(a: string, b: string): number {
   return (lighter + 0.05) / (darker + 0.05)
 }
 
+describe('speaker shades', () => {
+  it('are the same in both themes', async () => {
+    const [light, dark] = await Promise.all(
+      THEMES.map((theme) =>
+        Promise.all(
+          SPEAKER_SHADES.map(
+            async (name) => (await tokens(theme, undefined, name)).shade,
+          ),
+        ),
+      ),
+    )
+
+    expect(light.every(Boolean)).toBe(true)
+    expect(dark).toEqual(light)
+  })
+})
+
 describe.each(THEMES)('accent presets in the %s theme', (theme) => {
   it.each(ACCENTS.map(({ id }) => id))(
     'keeps %s readable on its buttons and as accent text on every surface',
