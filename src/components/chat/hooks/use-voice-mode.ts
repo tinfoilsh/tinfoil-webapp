@@ -152,17 +152,13 @@ export function useVoiceMode({
     const over = new AbortController()
     const { signal } = over
     let silenceTimer: ReturnType<typeof setTimeout> | undefined
-    const clearSilence = () => {
-      clearTimeout(silenceTimer)
-      silenceTimer = undefined
-    }
     const conversation: Conversation = {
       assistant: null,
       threadId: null,
       voice: selected ? choose(selected) : preferred?.choice,
       end(error) {
         if (signal.aborted) return
-        clearSilence()
+        clearTimeout(silenceTimer)
         over.abort()
         void conversation.assistant?.close()
         if (conversationRef.current === conversation)
@@ -212,7 +208,8 @@ export function useVoiceMode({
           replyOwed ||
           transcribing.size > 0
         ) {
-          clearSilence()
+          clearTimeout(silenceTimer)
+          silenceTimer = undefined
         } else {
           silenceTimer ??= setTimeout(
             () => conversation.end(),
@@ -259,11 +256,7 @@ export function useVoiceMode({
             // A reconnect during a call must not replace the draft or take focus.
             if (microphoneReady && transcriptionReady) break
             transcriptionReady = event.state === 'ready'
-            if (microphoneReady && transcriptionReady) {
-              clearSilence()
-              watchSilence()
-              showActivity()
-            }
+            showActivity()
             break
           case 'session.updated': {
             const { model, voice, speed } = event.session.audio.output

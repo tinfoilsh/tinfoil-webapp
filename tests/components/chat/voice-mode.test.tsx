@@ -225,19 +225,22 @@ describe('voice mode', () => {
     expect(page.result.current.status).toBe('off')
   })
 
-  it('gives the caller the full silence interval once recognition is ready', async () => {
+  it('counts silence from microphone startup through recognition and reconnects', async () => {
     fakeTimeouts()
     assistant.startMicrophone.mockImplementationOnce(async () => {
       made.onActivity?.('listening')
     })
     const { page } = await started()
-    await advance(TEN_SECONDS_MS - 1)
+    expect(page.result.current.status).toBe('transcription')
+    await advance(TEN_SECONDS_MS / 2)
     tell(transcriptionReady)
-    await advance(TEN_SECONDS_MS - 1)
+    await advance(TEN_SECONDS_MS / 2 - 1)
+    tell({ ...transcriptionReady, state: 'connecting' })
+    tell(transcriptionReady)
     expect(page.result.current.status).toBe('listening')
-    tell(transcriptionReady)
     await advance(1)
     expect(page.result.current.status).toBe('off')
+    expect(assistant.close).toHaveBeenCalledOnce()
   })
 
   it('allows time for microphone permission, then closes a silent call after ten seconds', async () => {
