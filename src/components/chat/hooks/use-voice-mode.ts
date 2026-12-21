@@ -161,10 +161,12 @@ export function useVoiceMode({
       // microphone's speech detector independently of playback.
       let microphoneReady = false
       let callerSpeaking = false
-      let assistantSpeaking = false
+      // A reply the assistant is still working on is not silence: one that
+      // searches the web can take longer than the timeout to begin playing.
+      let assistantReplying = false
       const watchSilence = () => {
         if (!microphoneReady) return
-        if (callerSpeaking || assistantSpeaking) {
+        if (callerSpeaking || assistantReplying) {
           clearTimeout(silenceTimer)
           silenceTimer = undefined
         } else {
@@ -284,7 +286,7 @@ export function useVoiceMode({
         onEvent,
         onActivity: (activity) => {
           if (signal.aborted) return
-          assistantSpeaking = activity === 'speaking'
+          assistantReplying = activity === 'thinking' || activity === 'speaking'
           watchSilence()
           setStatus(activity)
         },

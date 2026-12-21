@@ -211,15 +211,31 @@ describe('voice mode', () => {
     expect(assistant.close).toHaveBeenCalledOnce()
   })
 
-  it('counts silence through an empty transcript and a reply that has not begun playing', async () => {
+  it('counts silence through an empty transcript', async () => {
     fakeTimeouts()
     const { page } = await started()
     act(() => made.onActivity?.('listening'))
     await advance(TEN_SECONDS_MS / 2)
     tell(said(''))
-    act(() => made.onActivity?.('thinking'))
     await advance(TEN_SECONDS_MS / 2)
     expect(page.result.current.status).toBe('off')
+    expect(assistant.close).toHaveBeenCalledOnce()
+  })
+
+  it('waits for a reply that is slow to begin playing, then for ten seconds after it', async () => {
+    fakeTimeouts()
+    const { page } = await started()
+    await advance(TEN_SECONDS_MS - 1)
+    act(() => made.onActivity?.('thinking'))
+    await advance(TEN_SECONDS_MS * 3)
+    expect(page.result.current.status).toBe('thinking')
+    act(() => made.onActivity?.('speaking'))
+    await advance(TEN_SECONDS_MS)
+    act(() => made.onActivity?.('listening'))
+    await advance(TEN_SECONDS_MS - 1)
+    expect(page.result.current.active).toBe(true)
+    await advance(1)
+    expect(page.result.current.active).toBe(false)
     expect(assistant.close).toHaveBeenCalledOnce()
   })
 
@@ -233,6 +249,8 @@ describe('voice mode', () => {
       item_id: 'item-1',
       audio_start_ms: TEN_SECONDS_MS - 1,
     })
+    // The caller's words end the reply and go on after it.
+    act(() => made.onActivity?.('listening'))
     await advance(TEN_SECONDS_MS + 1)
     expect(page.result.current.active).toBe(true)
     tell({
@@ -240,7 +258,9 @@ describe('voice mode', () => {
       item_id: 'item-1',
       audio_end_ms: TEN_SECONDS_MS * 2,
     })
-    await advance(TEN_SECONDS_MS)
+    await advance(TEN_SECONDS_MS - 1)
+    expect(page.result.current.active).toBe(true)
+    await advance(1)
     expect(page.result.current.active).toBe(false)
   })
 
