@@ -82,7 +82,7 @@ test('signing in on a narrow screen reveals tools and leaves the switch alone', 
       })
       const list = {
         async signIn(id) {
-          if (id === plugin.id) setPlugin(current => ({
+          if (id === plugin.id) window.finishSignIn = () => setPlugin(current => ({
             ...current,
             status: 'connected',
             tools: [{ name: 'search', title: 'Search pages', permission: 'ask' }],
@@ -105,10 +105,22 @@ test('signing in on a narrow screen reveals tools and leaves the switch alone', 
   await expect(toggle).toBeInViewport({ ratio: 1 })
   await expect(toggle).not.toBeChecked()
   await action.tap()
+  await expect(action).toBeFocused()
+  await page.evaluate('window.finishSignIn()')
   await expect(action).toBeHidden()
+  await expect(toggle).toBeFocused()
   await expect(toggle).not.toBeChecked()
   await page.getByRole('menuitem', { name: /Team.* tools/ }).tap()
   await expect(
     page.getByRole('combobox', { name: /Search pages/ }),
   ).toHaveValue('ask')
+
+  await page.reload()
+  await page.getByRole('menuitem', { name: 'Plugins', exact: true }).tap()
+  await action.press('Enter')
+  const search = page.getByRole('searchbox')
+  await search.focus()
+  await page.evaluate('window.finishSignIn()')
+  await expect(action).toBeHidden()
+  await expect(search).toBeFocused()
 })

@@ -252,6 +252,7 @@ export function PluginsMenu({
   const [query, setQuery] = useState('')
   const [toolsFor, setToolsFor] = useState<string | null>(null)
   const [signingIn, setSigningIn] = useState<string | null>(null)
+  const focusedSignIn = useRef<string | null>(null)
   const term = query.trim().toLowerCase()
   const matches = connectors.filter(({ name }) =>
     name.toLowerCase().includes(term),
@@ -291,6 +292,7 @@ export function PluginsMenu({
         setOpen={(next) => {
           setOpen(next)
           if (!next) {
+            focusedSignIn.current = null
             setQuery('')
             setToolsFor(null)
           }
@@ -347,6 +349,16 @@ export function PluginsMenu({
             const toggle = (
               <button
                 key={plugin.id}
+                ref={(button) => {
+                  if (
+                    button &&
+                    connected &&
+                    focusedSignIn.current === plugin.id
+                  ) {
+                    focusedSignIn.current = null
+                    button.focus({ preventScroll: true })
+                  }
+                }}
                 type="button"
                 role="menuitemcheckbox"
                 aria-label={plugin.name}
@@ -374,6 +386,12 @@ export function PluginsMenu({
                     aria-label={`Sign in to ${plugin.name}`}
                     aria-busy={busy}
                     aria-disabled={!available || signingIn !== null}
+                    onFocus={() => {
+                      focusedSignIn.current = plugin.id
+                    }}
+                    onBlur={() => {
+                      focusedSignIn.current = null
+                    }}
                     onClick={() => void signIn(plugin.id)}
                     className="relative inline-flex shrink-0 items-center justify-center rounded-md bg-primary px-2 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring active:bg-primary-active aria-disabled:cursor-default aria-disabled:opacity-50 md:py-1"
                   >
