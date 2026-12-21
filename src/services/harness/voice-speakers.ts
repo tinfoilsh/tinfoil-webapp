@@ -9,10 +9,10 @@ export interface SpokenPart {
 // model that reads it and in the chat that keeps it: "Speaker 2: words". A
 // number of more digits than a room holds people is no speaker's.
 const SPEAKER_LINE = /^Speaker (\d{1,3}): (.*)$/
-// A sentence up to what closes it, or what is left of the text without an
-// end. A point inside a word or a number, as in 1.5, closes nothing.
-const SENTENCES = /\S[\s\S]*?(?:[.?!…]+["')\]]*(?=\s|$)|$)/g
-const SENTENCE_END = /[.?!…]["')\]]*$/
+// What closes a sentence, and what may follow it before the next one.
+const SENTENCE_CLOSERS = '.?!…'
+const AFTER_A_CLOSER = `${SENTENCE_CLOSERS}"')]`
+const SPACE = /\s/u
 
 /**
  * How many words a voice other than the first has to say in a row before
@@ -37,6 +37,29 @@ export const heardWords = (turns: string[]): string =>
 
 const wordsOf = (text: string) => text.split(/\s+/u).filter(Boolean).length
 
+/**
+ * A text cut into its sentences, and whether each is closed: by a point or
+ * the like that a space or the end of the text follows. A point inside a
+ * word or a number, as in 1.5, closes nothing.
+ */
+function sentencesOf(text: string): { text: string; closed: boolean }[] {
+  const sentences: { text: string; closed: boolean }[] = []
+  let start = 0
+  for (let at = 0; at < text.length; at++) {
+    if (!SENTENCE_CLOSERS.includes(text[at])) continue
+    let end = at + 1
+    while (end < text.length && AFTER_A_CLOSER.includes(text[end])) end++
+    if (end === text.length || SPACE.test(text[end])) {
+      sentences.push({ text: text.slice(start, end).trim(), closed: true })
+      start = end
+    }
+    at = end - 1
+  }
+  const rest = text.slice(start).trim()
+  if (rest) sentences.push({ text: rest, closed: false })
+  return sentences
+}
+
 /** Who said most words of a sentence, or the speaker before it on a tie. */
 function mostSaid(pieces: SpokenPart[], before: number | undefined): number {
   const said = new Map<number, number>()
@@ -56,15 +79,12 @@ function mostSaid(pieces: SpokenPart[], before: number | undefined): number {
  */
 function settled(parts: SpokenPart[]): SpokenPart[] {
   const pieces = parts.flatMap(({ speaker, text }) =>
-    (text.match(SENTENCES) ?? [text])
-      .map((sentence) => ({ speaker, text: sentence.trim() }))
-      .filter((piece) => piece.text),
+    sentencesOf(text).map((sentence) => ({ speaker, ...sentence })),
   )
   const whole: SpokenPart[] = []
   for (let at = 0; at < pieces.length;) {
     let end = at
-    while (end < pieces.length - 1 && !SENTENCE_END.test(pieces[end].text))
-      end++
+    while (end < pieces.length - 1 && !pieces[end].closed) end++
     const sentence = pieces.slice(at, end + 1)
     const last = whole.at(-1)
     const speaker = mostSaid(sentence, last?.speaker)

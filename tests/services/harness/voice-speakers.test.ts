@@ -67,6 +67,14 @@ describe('spokenParts', () => {
     ])
   })
 
+  it('reads a long run of marks that close nothing in one pass', () => {
+    const marks = '!'.repeat(200_000)
+
+    expect(spokenParts(`Speaker 1: ${marks}a`)).toEqual([
+      { speaker: 1, text: `${marks}a` },
+    ])
+  })
+
   it('gives an evenly split sentence to the speaker before it', () => {
     expect(
       spokenParts('Speaker 1: Okay.\nSpeaker 2: one\nSpeaker 1: two'),
