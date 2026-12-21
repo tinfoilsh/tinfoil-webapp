@@ -939,6 +939,49 @@ describe('settings billing', () => {
     expect(screen.getAllByText('Tinfoil Max')).not.toHaveLength(0)
   })
 
+  it('keeps standard Chat labeled Premium while displaying its usage windows', () => {
+    authState.publicMetadata = {
+      chat_subscription_status: 'active',
+      chat_subscription_source: 'stripe',
+    }
+    const chatUsage = {
+      kind: 'hourly' as const,
+      plan: 'chat',
+      windows: [
+        {
+          id: 'session',
+          window_hours: 3,
+          used_percent: 20,
+          resets_at: '2026-12-08T15:00:00Z',
+          resets_in_full: true,
+        },
+        {
+          id: 'day',
+          window_hours: 24,
+          used_percent: 10,
+          resets_at: '2026-12-09T12:00:00Z',
+          resets_in_full: true,
+        },
+        {
+          id: 'month',
+          used_percent: 3,
+          resets_at: '2027-01-01T00:00:00Z',
+          resets_in_full: true,
+        },
+      ],
+    }
+    publish({ rateLimit: chatUsage })
+    render(<Harness initialTab="account" isSignedIn isPremium />)
+    expect(screen.getByText('Premium')).toBeInTheDocument()
+    expect(screen.queryByText('Tinfoil Max')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('progressbar', { name: '3 hours' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('progressbar', { name: 'Calendar month' }),
+    ).toBeInTheDocument()
+  })
+
   it('sends an App Store subscriber to Apple to manage billing, without the Stripe lookup', async () => {
     authState.publicMetadata = {
       chat_subscription_status: 'active',

@@ -202,6 +202,54 @@ describe('RateLimitUsage', () => {
     ).toHaveAttribute('aria-valuenow', '0')
   })
 
+  it('renders standard Chat multi-window usage without labeling the plan Tinfoil Max', () => {
+    const sessionEnd = '2026-07-24T13:00:00Z'
+    const dayEnd = '2026-07-25T10:00:00Z'
+    const monthEnd = '2026-08-01T00:00:00Z'
+    const chatUsage = {
+      kind: 'hourly' as const,
+      plan: 'chat',
+      windows: [
+        {
+          id: 'session',
+          window_hours: 3,
+          used_percent: 42.9,
+          resets_at: sessionEnd,
+          resets_in_full: true,
+        },
+        {
+          id: 'day',
+          window_hours: 24,
+          used_percent: 21,
+          resets_at: dayEnd,
+          resets_in_full: true,
+        },
+        {
+          id: 'month',
+          used_percent: 5,
+          resets_at: monthEnd,
+          resets_in_full: true,
+        },
+      ],
+    }
+    render(<RateLimitUsage isPremium />)
+    act(() => client.onRateLimit?.(chatUsage))
+    expect(screen.getByText('Usage')).toBeInTheDocument()
+    expect(screen.queryByText('Tinfoil Max')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('progressbar', { name: '3 hours' }),
+    ).toHaveAttribute('aria-valuenow', '42.9')
+    expect(
+      screen.getByRole('progressbar', { name: '24 hours' }),
+    ).toHaveAttribute('aria-valuenow', '21')
+    expect(
+      screen.getByRole('progressbar', { name: 'Calendar month' }),
+    ).toHaveAttribute('aria-valuenow', '5')
+    expect(screen.getByText('42% used')).toBeInTheDocument()
+    expect(screen.getByText('21% used')).toBeInTheDocument()
+    expect(screen.getByText('5% used')).toBeInTheDocument()
+  })
+
   it('refreshes rolling usage without promising a daily reset', async () => {
     const quota = (used: number, refill: string) => ({
       kind: 'hourly' as const,
