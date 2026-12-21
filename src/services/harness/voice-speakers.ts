@@ -9,8 +9,9 @@ export interface SpokenPart {
 // model that reads it and in the chat that keeps it: "Speaker 2: words". A
 // number of more digits than a room holds people is no speaker's.
 const SPEAKER_LINE = /^Speaker (\d{1,3}): (.*)$/
-// A sentence with what closes it, or what is left of the text without one.
-const SENTENCES = /[^.?!…]*[.?!…]+["')\]]*|[^.?!…]+$/g
+// A sentence up to what closes it, or what is left of the text without an
+// end. A point inside a word or a number, as in 1.5, closes nothing.
+const SENTENCES = /\S[\s\S]*?(?:[.?!…]+["')\]]*(?=\s|$)|$)/g
 const SENTENCE_END = /[.?!…]["')\]]*$/
 
 /**

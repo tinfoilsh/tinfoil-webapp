@@ -56,6 +56,17 @@ describe('spokenParts', () => {
     ])
   })
 
+  it('keeps a number with a point in it whole', () => {
+    expect(
+      spokenParts(
+        'Speaker 1: It costs 1.5 dollars. Is that\nSpeaker 2: fine with you now?',
+      ),
+    ).toEqual([
+      { speaker: 1, text: 'It costs 1.5 dollars.' },
+      { speaker: 2, text: 'Is that fine with you now?' },
+    ])
+  })
+
   it('gives an evenly split sentence to the speaker before it', () => {
     expect(
       spokenParts('Speaker 1: Okay.\nSpeaker 2: one\nSpeaker 1: two'),
