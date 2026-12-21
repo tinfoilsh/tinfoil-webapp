@@ -740,6 +740,8 @@ export function ChatPanel({
       <ChatsModal
         isOpen={chatsOpen}
         onClose={() => setChatsOpen(false)}
+        owner={owner}
+        store={keptStore()}
         chats={view.tasks}
         currentId={task?.id}
         runningId={task?.phase === 'running' ? task.id : undefined}
