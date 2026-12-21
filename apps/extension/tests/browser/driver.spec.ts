@@ -2114,17 +2114,30 @@ test('a task frames only the tab it is working in', async () => {
   }
 })
 
-test('the white dither stays visible in green throughout a capture', async () => {
+test('fine dots travel over a steady deep teal fade and hold still for captures', async () => {
   const { page, tabId } = await startFixture('/next')
   await page.setContent('<style>html{background:black}</style>')
   await execute({ action: 'read', tabId })
   const edge = page.locator('tinfoil-cursor #glow')
-  const idle = 'rgb(255, 255, 255)'
-  await expect(edge).toHaveCSS('color', idle)
+  const deepTeal = 'rgb(0, 68, 68)'
+  await expect(edge).toHaveCSS('color', deepTeal)
+  const motion = () =>
+    edge.evaluate((border) => {
+      const dots = border.firstElementChild!
+      return {
+        fade: getComputedStyle(border, '::before').boxShadow,
+        position: getComputedStyle(dots).transform,
+      }
+    })
+  const first = await motion()
+  await expect
+    .poll(async () => (await motion()).position)
+    .not.toBe(first.position)
+  expect((await motion()).fade).toBe(first.fade)
 
   const during = await edge.evaluateHandle((border) => {
     const cursor = (border.getRootNode() as ShadowRoot).getElementById('layer')!
-    const seen: string[] = []
+    const seen: { color: string; animations: number }[] = []
     const observer = new MutationObserver(() => {
       if (getComputedStyle(cursor).visibility !== 'hidden') return
       observer.disconnect()
@@ -2134,15 +2147,20 @@ test('the white dither stays visible in green throughout a capture', async () =>
           opacityProperty: true,
         })
       )
-        seen.push(getComputedStyle(border).color)
+        seen.push({
+          color: getComputedStyle(border).color,
+          animations: border.getAnimations({ subtree: true }).length,
+        })
     })
     observer.observe(cursor, { attributes: true })
     return seen
   })
   await execute({ action: 'screenshot', tabId })
-  expect(await during.jsonValue()).toEqual(['rgb(34, 197, 94)'])
-  await expect(edge).toHaveCSS('color', idle)
+  expect(await during.jsonValue()).toEqual([{ color: deepTeal, animations: 0 }])
+  await expect(edge).toHaveCSS('color', deepTeal)
   expect(await edge.evaluate((border) => border.getAnimations().length)).toBe(0)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  expect(await motion()).toEqual({ fade: first.fade, position: 'none' })
 
   // Once the capture has settled the viewport, sample neighboring cells
   // on all four edges, away from the corners, and the clear area inside.
@@ -2154,22 +2172,30 @@ test('the white dither stays visible in green throughout a capture', async () =>
     const { width, height } = image
     const context = new OffscreenCanvas(width, height).getContext('2d')!
     context.drawImage(image, 0, 0)
-    const inked = (x: number, y: number) =>
-      context.getImageData(x, y, 1, 1).data[0] > 0
-    const start = 61
-    const cell = 3
-    return [start, start + cell].map((along) => [
-      inked(along, 0),
-      inked(width - 1, along),
-      inked(width - 1 - along, height - 1),
-      inked(0, height - 1 - along),
-      inked(along, start),
-    ])
+    const tone = (x: number, y: number) => {
+      const [red, green, blue] = context.getImageData(x, y, 1, 1).data
+      return green > red && green === blue ? green : 0
+    }
+    const start = 60
+    const cell = 1
+    const beyondDots = 16
+    const along = (x: number) => [
+      tone(x, 0),
+      tone(width - 1, x),
+      tone(width - 1 - x, height - 1),
+      tone(0, height - 1 - x),
+    ]
+    return {
+      dots: along(start),
+      gaps: along(start + cell),
+      fade: tone(start, beyondDots),
+      center: tone(width / 2, height / 2),
+    }
   }, frame.toString('base64'))
-  expect(cells).toEqual([
-    [true, true, true, true, false],
-    [false, false, false, false, false],
-  ])
+  expect(Math.min(...cells.dots)).toBeGreaterThan(Math.max(...cells.gaps))
+  expect(Math.min(...cells.gaps)).toBeGreaterThan(cells.fade)
+  expect(cells.fade).toBeGreaterThan(cells.center)
+  expect(cells.center).toBe(0)
 })
 
 test('a task can visit more tabs than it keeps attached and releases every attachment when stopped', async () => {

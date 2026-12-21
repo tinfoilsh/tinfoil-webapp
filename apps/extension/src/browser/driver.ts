@@ -1,11 +1,6 @@
 import { logError } from '@tinfoil/chat-client/logging'
 import type { BrowserAction, BrowserResult } from '@tinfoil/chat-client/types'
-import {
-  BAYER_SIZE,
-  blurInk,
-  DITHER_CELL_PX,
-  dithered,
-} from '@tinfoil/chat-ui/dither'
+import { BAYER_SIZE, blurInk, dithered } from '@tinfoil/chat-ui/dither'
 import type { Protocol } from 'devtools-protocol'
 import type { ProtocolMapping } from 'devtools-protocol/types/protocol-mapping'
 import { continueWith, startOf } from './continuation'
@@ -21,7 +16,6 @@ import {
   nodeText,
   readableText,
   removeMark,
-  restMark,
   selectText,
   setValue,
   stableElement,
@@ -52,14 +46,16 @@ const TASK_GROUP_COLOR = 'green'
 const PANEL_FORWARD_LOCK = 'panelForward'
 // The cursor that shows the user where a task points on a page.
 const CURSOR_TAG = 'tinfoil-cursor'
+const EDGE_CELL_PX = 1
 const EDGE_ROWS = 12
+const EDGE_TILE_PX = BAYER_SIZE * EDGE_CELL_PX
 
 // Each row repeats one tile along the edge. Hard color stops keep the cells
 // square, and currentColor lets the whole pattern change color in place.
 function edgePattern() {
   const layers: string[] = []
-  const cell = `${DITHER_CELL_PX}px`
-  const tile = `${BAYER_SIZE * DITHER_CELL_PX}px`
+  const cell = `${EDGE_CELL_PX}px`
+  const tile = `${EDGE_TILE_PX}px`
   for (let row = 0; row < EDGE_ROWS; row++) {
     const ink = blurInk(row, EDGE_ROWS, 1)
     const dots = Array.from({ length: BAYER_SIZE }, (_, column) =>
@@ -69,15 +65,12 @@ function edgePattern() {
     const stops = dots
       .map(
         (dot, i) =>
-          `${dot ? 'currentColor' : 'transparent'} 0 ${(i + 1) * DITHER_CELL_PX}px`,
+          `${dot ? 'currentColor' : 'transparent'} 0 ${(i + 1) * EDGE_CELL_PX}px`,
       )
       .join(',')
-    const inset = `${row * DITHER_CELL_PX}px`
+    const inset = `${row * EDGE_CELL_PX}px`
     layers.push(
       `linear-gradient(to right,${stops}) left 0 top ${inset}/${tile} ${cell} repeat-x`,
-      `linear-gradient(to bottom,${stops}) right ${inset} top 0/${cell} ${tile} repeat-y`,
-      `linear-gradient(to left,${stops}) right 0 bottom ${inset}/${tile} ${cell} repeat-x`,
-      `linear-gradient(to top,${stops}) left ${inset} bottom 0/${cell} ${tile} repeat-y`,
     )
   }
   return layers.join(',')
@@ -88,9 +81,9 @@ function edgePattern() {
 const MARK_LOOK = {
   ink: '#004444',
   glow: '#A8C7D1',
-  idle: '#FFFFFF',
-  active: '#22C55E',
   edge: edgePattern(),
+  tilePx: EDGE_TILE_PX,
+  depthPx: EDGE_ROWS * EDGE_CELL_PX,
 }
 // How long the cursor takes to reach a point: in proportion to how far it
 // is, and never so little that the user cannot follow it.
@@ -601,14 +594,7 @@ export class BrowserDriver {
     })()
     const rest = () => {
       this.signal = this.stopped
-      const tabId = this.currentTabId
-      if (tabId === undefined || !this.pages.get(tabId)?.marked) return
       // Queue the color change before the next action, even if this one timed out.
-      void chrome.debugger
-        .sendCommand({ tabId }, 'Runtime.evaluate', {
-          expression: `(${restMark.toString()})(${JSON.stringify(CURSOR_TAG)})`,
-        })
-        .catch(() => undefined)
     }
     this.unwound = working.then(rest, rest)
     try {

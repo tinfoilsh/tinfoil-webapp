@@ -371,9 +371,9 @@ export function markPage(
   look: {
     ink: string
     glow: string
-    idle: string
-    active: string
     edge: string
+    tilePx: number
+    depthPx: number
   },
   // The task the mark is of.
   task: string,
@@ -395,6 +395,7 @@ export function markPage(
   const PRESS_MS = 320
   const RING_MS = 650
   const PULSE_MS = 450
+  const EDGE_TRAVEL_MS = 1800
   // How long past its travel time a cursor that never arrives is waited for.
   const LATE_MS = 100
   let host = document.documentElement.querySelector<HTMLElement>(
@@ -414,14 +415,21 @@ export function markPage(
         '#layer{position:absolute;inset:0}' +
         // A line and a glow in each of two shades, so that one of them shows
         // on a page of any color.
-        `#glow{position:absolute;inset:0;color:${look.idle};background:${look.edge};opacity:.6;filter:drop-shadow(0 0 1px rgb(0 0 0/.75))}` +
-        `#glow[data-active]{color:${look.active}}` +
+        `#ring{border:3px solid ${look.ink};box-shadow:0 0 0 1px ${look.glow}}` +
+        // The fade and dots share one ink. Only the dots travel along the edge.
+        `#glow{position:absolute;inset:0;color:${look.ink};opacity:.9}` +
+        '#glow::before{content:"";position:absolute;inset:0;box-shadow:inset 0 0 20px 4px,inset 0 0 48px 10px;opacity:.55}' +
+        `#glow>div{position:absolute;left:0;top:0;width:calc(100vmax + ${look.tilePx}px);height:${look.depthPx}px;transform-origin:0 0;background:${look.edge}}` +
+        '#glow>#right{left:100%;rotate:90deg}' +
+        '#glow>#bottom{left:100%;top:100%;rotate:180deg}' +
+        '#glow>#left{top:100%;rotate:270deg}' +
+        `@keyframes drift{from{transform:translateX(-${look.tilePx}px)}to{transform:translateX(0)}}` +
+        `@media (prefers-reduced-motion:no-preference){#glow:not([data-capture])>div{animation:drift ${EDGE_TRAVEL_MS}ms linear infinite}}` +
         '#arrow,#ring,#pulse{position:absolute;left:0;top:0}' +
         // The cursor is not shown before the task has pointed. It is left out
         // rather than hidden, so that it is out of sight with the layer.
         `#arrow{width:${CURSOR_PX}px;height:${CURSOR_PX}px;display:none;transform-origin:${TIP_X}px ${TIP_Y}px;filter:drop-shadow(0 2px 4px rgb(0 0 0/.35))}` +
         `#ring,#pulse{width:${PULSE_PX}px;height:${PULSE_PX}px;margin:${-PULSE_PX / 2}px 0 0 ${-PULSE_PX / 2}px;box-sizing:border-box;border-radius:50%;opacity:0}` +
-        `#ring{border:3px solid ${look.ink};box-shadow:0 0 0 1px ${look.glow}}` +
         `#pulse{background:${look.ink}}`,
     )
     const tree = created.attachShadow({ mode: 'open' })
@@ -445,8 +453,9 @@ export function markPage(
     }
     // Only the moving cursor layer leaves the capture. The translucent edge
     // stays in place, identical for the screenshot and its coordinate checks.
+    // Each capture freezes the dots at the start of their repeating pattern.
     tree.append(
-      part('glow'),
+      part('glow', part('top'), part('right'), part('bottom'), part('left')),
       part(
         'layer',
         part('pulse'),
@@ -467,7 +476,6 @@ export function markPage(
     document.documentElement.append(created)
   }
   const tree = host.shadowRoot!
-  tree.getElementById('glow')!.toggleAttribute('data-active', true)
   const layer = tree.getElementById('layer') as HTMLElement
   layer.style.visibility = ''
   if (!point) return Promise.resolve(true)
@@ -534,22 +542,19 @@ export function markPage(
   })
 }
 
-export function restMark(tag: string) {
-  document.documentElement
-    .querySelector(`:scope > ${tag}`)
-    ?.shadowRoot?.getElementById('glow')
-    ?.removeAttribute('data-active')
-}
-
 // Takes the task's mark out of sight, as while the page is captured, or
 // brings it back. Says whether the page has one.
 // Only the cursor and its click effects are hidden. The dithered border stays visible.
 export function hideMark(tag: string, hidden: boolean): boolean {
   const FADE_MS = 200
-  const layer = document.documentElement
-    .querySelector(`:scope > ${tag}`)
-    ?.shadowRoot?.getElementById('layer')
+  const tree = document.documentElement.querySelector(
+    `:scope > ${tag}`,
+  )?.shadowRoot
+  if (!tree) return false
+  const layer = tree.getElementById('layer')
   if (!layer) return false
+  // Align the dots to the same grid for each pixel comparison.
+  tree.getElementById('glow')?.toggleAttribute('data-capture', hidden)
   layer.style.visibility = hidden ? 'hidden' : ''
   // It comes back gently, where it left at once to be out of the capture.
   if (!hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches)
