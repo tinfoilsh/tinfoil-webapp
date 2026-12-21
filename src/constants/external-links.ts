@@ -7,3 +7,4 @@ export const PLAY_STORE_SUBSCRIPTIONS_URL =
   'https://play.google.com/store/account/subscriptions?sku=sh.tinfoil.chat.premium&package=sh.tinfoil.chat'
 export const SUPPORT_EMAIL = 'contact@tinfoil.sh'
 export const SAFEGUARDS_INFO_URL = 'https://tinfoil.sh/safety-and-safeguards'
+export const SOCIAL_PREVIEW_IMAGE_URL = 'https://tinfoil.sh/social-banner.jpg'
