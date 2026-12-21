@@ -1,3 +1,4 @@
+import { SPEAKER_SHADES } from '@/services/harness/voice-speakers'
 import { ACCENTS } from '@tinfoil/chat-ui/accent'
 import { Window } from 'happy-dom'
 import { readFile } from 'node:fs/promises'
@@ -10,6 +11,8 @@ import { beforeAll, describe, expect, it } from 'vitest'
 const MIN_TEXT_CONTRAST = 4.5
 const THEMES = ['light', 'dark'] as const
 const SURFACES = ['--surface-canvas', '--surface-raised', '--surface-muted']
+// The hues from green to blue; a gray keeps one of them at a low saturation.
+const GREEN_TO_BLUE_HUES = [150, 230]
 
 let css: string
 
@@ -22,8 +25,13 @@ beforeAll(async () => {
 })
 
 // The page's color tokens, as "H S% L%" triples, with the theme and accent
-// named on <html> the way the app names them.
-async function tokens(theme: (typeof THEMES)[number], accent?: string) {
+// named on <html> the way the app names them, and a speaker's shade as the
+// app names it on a bubble.
+async function tokens(
+  theme: (typeof THEMES)[number],
+  accent?: string,
+  speakerShade?: string,
+) {
   const browserWindow = new Window()
   try {
     const style = browserWindow.document.createElement('style')
@@ -33,6 +41,7 @@ async function tokens(theme: (typeof THEMES)[number], accent?: string) {
     html.setAttribute('data-theme', theme)
     if (theme === 'dark') html.classList.add('dark')
     if (accent) html.setAttribute('data-accent', accent)
+    if (speakerShade) html.setAttribute('data-speaker-shade', speakerShade)
     const computed = browserWindow.getComputedStyle(html)
     const read = (name: string) => computed.getPropertyValue(name).trim()
     return {
@@ -41,8 +50,8 @@ async function tokens(theme: (typeof THEMES)[number], accent?: string) {
       hover: read('--primary-hover'),
       active: read('--primary-active'),
       highlight: read('--highlight'),
-      soft: read('--accent-soft'),
-      softText: read('--color-brand-dark'),
+      shade: read('--speaker-shade'),
+      shadeText: read('--color-brand-dark'),
       surfaces: SURFACES.map(read),
     }
   } finally {
@@ -85,13 +94,22 @@ describe.each(THEMES)('accent presets in the %s theme', (theme) => {
     },
   )
 
-  it('keeps the text on each colored preset soft shade readable, and the shades apart', async () => {
-    const colored = ACCENTS.map(({ id }) => id).filter((id) => id !== 'neutral')
-    const chosen = await Promise.all(colored.map((id) => tokens(theme, id)))
+  it('keeps the text on every speaker shade readable, and the shades apart and between green and blue', async () => {
+    const shades = await Promise.all(
+      SPEAKER_SHADES.map((name) => tokens(theme, undefined, name)),
+    )
 
-    for (const { soft, softText } of chosen)
-      expect(contrast(softText, soft)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST)
-    expect(new Set(chosen.map(({ soft }) => soft)).size).toBe(colored.length)
+    for (const { shade, shadeText } of shades) {
+      expect(contrast(shadeText, shade)).toBeGreaterThanOrEqual(
+        MIN_TEXT_CONTRAST,
+      )
+      const hue = Number(shade.match(/[\d.]+/)![0])
+      expect(hue).toBeGreaterThanOrEqual(GREEN_TO_BLUE_HUES[0])
+      expect(hue).toBeLessThanOrEqual(GREEN_TO_BLUE_HUES[1])
+    }
+    expect(new Set(shades.map(({ shade }) => shade)).size).toBe(
+      SPEAKER_SHADES.length,
+    )
   })
 
   it('gives every preset buttons of their own color, and a page without one the teal preset', async () => {

@@ -116,16 +116,16 @@ describe('DefaultMessageRenderer spoken turn with speakers', () => {
     content,
     timestamp: new Date('2026-12-21T09:00:00.000Z'),
   })
-  // The bubble whose own words are these, and the accent it is given.
-  const accentOf = (words: string) =>
-    screen.getByText(words).getAttribute('data-accent')
+  // The bubble whose own words are these, and the shade it is given.
+  const shadeOf = (words: string) =>
+    screen.getByText(words).getAttribute('data-speaker-shade')
 
   it('shows the words of the one speaker as typed ones, without the name the harness gave them', () => {
     const view = renderMessage(spoken('Speaker 1: Which door is it?'))
 
     expect(view.container.textContent).toContain('Which door is it?')
     expect(view.container.textContent).not.toContain('Speaker 1')
-    expect(view.container.querySelector('[data-accent]')).toBeNull()
+    expect(view.container.querySelector('[data-speaker-shade]')).toBeNull()
   })
 
   it('copies and edits the words of the one speaker without that name', () => {
@@ -180,7 +180,7 @@ describe('DefaultMessageRenderer spoken turn with speakers', () => {
     expect(screen.getByRole('button', { name: 'Show more' })).toBeVisible()
   })
 
-  it('gives each speaker a bubble of their own words, and every one after the first an accent', () => {
+  it('gives each speaker a bubble of their own words, and every one after the first a shade', () => {
     renderMessage(
       spoken(
         'Speaker 1: Which door is it?\n' +
@@ -190,16 +190,15 @@ describe('DefaultMessageRenderer spoken turn with speakers', () => {
       ),
     )
 
-    expect(accentOf('Which door is it?')).toBeNull()
-    expect(accentOf('The blue one. It is on the left.')).toBe('blue')
-    expect(accentOf('No, the red one is right.')).toBe('oak')
+    expect(shadeOf('Which door is it?')).toBeNull()
+    expect(shadeOf('The blue one. It is on the left.')).toBe('blue')
+    expect(shadeOf('No, the red one is right.')).toBe('green')
   })
 
-  it('sets another speaker apart when a turn is theirs alone, in an accent that is not the page own', () => {
-    act(() => publish({ profile: { accent: 'blue' } }))
+  it('sets another speaker apart when a turn is theirs alone', () => {
     renderMessage(spoken('Speaker 2: I can pick you up at eight.'))
 
-    expect(accentOf('I can pick you up at eight.')).toBe('oak')
+    expect(shadeOf('I can pick you up at eight.')).toBe('blue')
   })
 })
 

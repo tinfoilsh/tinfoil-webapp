@@ -1,5 +1,3 @@
-import { ACCENTS, type Accent } from '@tinfoil/chat-ui/accent'
-
 /** A stretch of a spoken turn that one person said. */
 export interface SpokenPart {
   /** The speaker's number, from 1 in the order the voices were first heard. */
@@ -101,21 +99,18 @@ export const hasSecondVoice = (content: string): boolean =>
     (part) => part.speaker > 1 && wordsOf(part.text) >= SECOND_VOICE_WORDS,
   )
 
-// The accent that is no color, and so sets nobody apart.
-const COLORLESS_ACCENT: Accent = 'neutral'
+// The shades that set speakers apart, in the order they are given: blue,
+// green and gray, and no other hue. Each names a fill in the web app's
+// tailwind.css.
+export const SPEAKER_SHADES = ['blue', 'green', 'gray'] as const
+
+export type SpeakerShade = (typeof SPEAKER_SHADES)[number]
 
 /**
- * The accent whose soft shade sets a speaker's words apart, or undefined for
- * the conversation's first speaker, whose words look as typed ones do. The
- * page's own accent stays the page's.
+ * The shade that sets a speaker's words apart, or undefined for the
+ * conversation's first speaker, whose words look as typed ones do.
  */
-export function speakerAccent(
-  speaker: number,
-  own: Accent,
-): Accent | undefined {
-  if (speaker <= 1) return undefined
-  const others = ACCENTS.filter(
-    ({ id }) => id !== own && id !== COLORLESS_ACCENT,
-  )
-  return others[(speaker - 2) % others.length].id
-}
+export const speakerShade = (speaker: number): SpeakerShade | undefined =>
+  speaker <= 1
+    ? undefined
+    : SPEAKER_SHADES[(speaker - 2) % SPEAKER_SHADES.length]

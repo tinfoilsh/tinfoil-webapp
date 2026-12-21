@@ -1,11 +1,11 @@
 import {
   hasSecondVoice,
   heardWords,
-  speakerAccent,
+  SPEAKER_SHADES,
   speakerLine,
+  speakerShade,
   spokenParts,
 } from '@/services/harness/voice-speakers'
-import { ACCENTS } from '@tinfoil/chat-ui/accent'
 import { describe, expect, it } from 'vitest'
 
 describe('spokenParts', () => {
@@ -115,25 +115,15 @@ describe('hasSecondVoice', () => {
   })
 })
 
-describe('speakerAccent', () => {
-  const colored = ACCENTS.map(({ id }) => id).filter((id) => id !== 'neutral')
-
+describe('speakerShade', () => {
   it('leaves the first speaker as typed words look', () => {
-    expect(speakerAccent(1, 'teal')).toBeUndefined()
+    expect(speakerShade(1)).toBeUndefined()
   })
 
-  it('gives every other speaker a colored accent that is not the page own', () => {
-    for (const { id: own } of ACCENTS) {
-      const others = colored.filter((id) => id !== own)
-      const given = others.map((_, at) => speakerAccent(at + 2, own))
-      expect(new Set(given)).toEqual(new Set(others))
-    }
-  })
-
-  it('starts over when there are more speakers than colors', () => {
-    expect(speakerAccent(colored.length + 1, 'teal')).toBe(
-      speakerAccent(2, 'teal'),
-    )
+  it('gives the speakers after the first a shade each, then starts over', () => {
+    const given = SPEAKER_SHADES.map((_, at) => speakerShade(at + 2))
+    expect(given).toEqual([...SPEAKER_SHADES])
+    expect(speakerShade(SPEAKER_SHADES.length + 2)).toBe(SPEAKER_SHADES[0])
   })
 })
 
