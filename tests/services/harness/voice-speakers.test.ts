@@ -86,20 +86,22 @@ describe('hasSecondVoice', () => {
 })
 
 describe('speakerAccent', () => {
+  const colored = ACCENTS.map(({ id }) => id).filter((id) => id !== 'neutral')
+
   it('leaves the first speaker as typed words look', () => {
     expect(speakerAccent(1, 'teal')).toBeUndefined()
   })
 
-  it('gives every other speaker an accent that is not the page own', () => {
+  it('gives every other speaker a colored accent that is not the page own', () => {
     for (const { id: own } of ACCENTS) {
-      const given = [2, 3, 4, 5].map((speaker) => speakerAccent(speaker, own))
-      expect(given).not.toContain(own)
-      expect(new Set(given).size).toBe(ACCENTS.length - 1)
+      const others = colored.filter((id) => id !== own)
+      const given = others.map((_, at) => speakerAccent(at + 2, own))
+      expect(new Set(given)).toEqual(new Set(others))
     }
   })
 
-  it('starts over when there are more speakers than accents', () => {
-    expect(speakerAccent(ACCENTS.length + 1, 'teal')).toBe(
+  it('starts over when there are more speakers than colors', () => {
+    expect(speakerAccent(colored.length + 1, 'teal')).toBe(
       speakerAccent(2, 'teal'),
     )
   })

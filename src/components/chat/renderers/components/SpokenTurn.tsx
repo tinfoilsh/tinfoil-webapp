@@ -9,9 +9,9 @@ import { USER_MESSAGE_BUBBLE_CLASS_NAME } from '@tinfoil/chat-ui/message'
 
 /**
  * A spoken turn in which more than one person is heard: each one's words in
- * a bubble of their own, set apart by the chat's accent colors. The first
- * speaker's words look as typed ones do. Nobody is named on the page; who
- * spoke is said only to assistive technology.
+ * a bubble of their own, set apart by the soft shade of one of the chat's
+ * accent colors. The first speaker's words look as typed ones do. Nobody is
+ * named on the page; who spoke is said only to assistive technology.
  */
 export function SpokenTurn({ parts }: { parts: SpokenPart[] }) {
   const [accent] = useProfileSetting<string>('accent', DEFAULT_ACCENT)
@@ -27,7 +27,7 @@ export function SpokenTurn({ parts }: { parts: SpokenPart[] }) {
             className={cn(
               'max-w-[95%] whitespace-pre-wrap break-words text-base leading-relaxed',
               other
-                ? 'rounded-site-lg bg-primary px-4 py-2 text-primary-foreground shadow-sm'
+                ? 'rounded-site-lg bg-accent-soft px-4 py-2 text-brand-dark shadow-sm'
                 : cn(USER_MESSAGE_BUBBLE_CLASS_NAME, 'text-content-primary'),
             )}
           >

@@ -92,9 +92,12 @@ export const hasSecondVoice = (content: string): boolean =>
     (part) => part.speaker > 1 && wordsOf(part.text) >= SECOND_VOICE_WORDS,
   )
 
+// The accent that is no color, and so sets nobody apart.
+const COLORLESS_ACCENT: Accent = 'neutral'
+
 /**
- * The accent that sets a speaker's words apart, or undefined for the
- * conversation's first speaker, whose words look as typed ones do. The
+ * The accent whose soft shade sets a speaker's words apart, or undefined for
+ * the conversation's first speaker, whose words look as typed ones do. The
  * page's own accent stays the page's.
  */
 export function speakerAccent(
@@ -102,6 +105,8 @@ export function speakerAccent(
   own: Accent,
 ): Accent | undefined {
   if (speaker <= 1) return undefined
-  const others = ACCENTS.filter((accent) => accent.id !== own)
+  const others = ACCENTS.filter(
+    ({ id }) => id !== own && id !== COLORLESS_ACCENT,
+  )
   return others[(speaker - 2) % others.length].id
 }

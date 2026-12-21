@@ -276,6 +276,23 @@
     --primary-active: 220 13% 91%;
     --highlight: var(--color-brand-light);
   }
+
+  /* The light shade of each colored accent, the same in both themes: a fill
+     that sets something apart by its color alone and is no action. It takes
+     text in brand-dark. Neutral has no color and so no shade of its own. */
+  :root,
+  [data-accent='teal'] {
+    --accent-soft: 178.9 26.7% 60.4%;
+  }
+  [data-accent='blue'] {
+    --accent-soft: var(--color-accent-light);
+  }
+  [data-accent='oak'] {
+    --accent-soft: 34.8 55.4% 78%;
+  }
+  [data-accent='twilight'] {
+    --accent-soft: 257.1 32% 70%;
+  }
 }
 
 @layer utilities {

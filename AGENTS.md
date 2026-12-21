@@ -7,7 +7,10 @@ each must pass WCAG AA in both themes. Never hard-code these colors: use
 `primary`, `primary-foreground`, `primary-hover`, and `primary-active` for
 buttons, selected tabs (with a `highlight` border), and other filled
 controls, and `highlight` for accent text, icons, borders, notices, and
-status indicators. The default accent is teal: Deep Teal (`#004444`) with
+status indicators. Use `accent-soft` with `brand-dark` text for a fill that
+sets content apart by an accent's color alone, as the speakers of a voice
+conversation are: it is each colored preset's light shade in both themes.
+The default accent is teal: Deep Teal (`#004444`) with
 Bone (`#F9F8F6`) text in light mode, and light teal (`#7FB5B4`) with Midnight
 Petrol (`#05252E`) text in dark mode, which are also its highlights. Keep Twilight purple (`#6B5B95`,
 light `#A89ACB` on dark surfaces) for secondary accents and Deep Teal

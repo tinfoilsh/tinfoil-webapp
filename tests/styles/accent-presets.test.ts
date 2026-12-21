@@ -41,6 +41,8 @@ async function tokens(theme: (typeof THEMES)[number], accent?: string) {
       hover: read('--primary-hover'),
       active: read('--primary-active'),
       highlight: read('--highlight'),
+      soft: read('--accent-soft'),
+      softText: read('--color-brand-dark'),
       surfaces: SURFACES.map(read),
     }
   } finally {
@@ -82,6 +84,15 @@ describe.each(THEMES)('accent presets in the %s theme', (theme) => {
         )
     },
   )
+
+  it('keeps the text on each colored preset soft shade readable, and the shades apart', async () => {
+    const colored = ACCENTS.map(({ id }) => id).filter((id) => id !== 'neutral')
+    const chosen = await Promise.all(colored.map((id) => tokens(theme, id)))
+
+    for (const { soft, softText } of chosen)
+      expect(contrast(softText, soft)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST)
+    expect(new Set(chosen.map(({ soft }) => soft)).size).toBe(colored.length)
+  })
 
   it('gives every preset buttons of their own color, and a page without one the teal preset', async () => {
     const chosen = await Promise.all(ACCENTS.map(({ id }) => tokens(theme, id)))
