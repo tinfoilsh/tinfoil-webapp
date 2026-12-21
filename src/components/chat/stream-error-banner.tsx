@@ -112,7 +112,7 @@ function freeChatClassification(error: StreamErrorInfo): ErrorClassification {
         kind: 'revise',
         title: 'Free plan limit',
         suggestion:
-          'This model requires a subscription. Choose Auto or another model to continue for free.',
+          'This model requires a subscription. Choose another model to continue for free.',
       }
     case ERROR_CODES.subscriptionRequired:
       return {
