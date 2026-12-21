@@ -43,28 +43,35 @@ describe('shouldShowRateLimitBanner', () => {
 })
 
 describe('RateLimitBanner', () => {
-  it('shows the first whole second to retry when multiple Max limits apply', () => {
-    const limit = {
-      kind: 'hourly' as const,
-      plan: 'max',
-      remaining: 0,
-      resetsAt: '2026-09-26T11:00:00.512473Z',
-      windows: [
-        { id: 'session', used_percent: 100, resets_at: '2026-09-26T10:00:00Z' },
-        {
-          id: 'day',
-          used_percent: 100,
-          resets_at: '2026-09-26T11:00:00.512473Z',
-        },
-        { id: 'month', used_percent: 10, resets_at: '2026-10-01T00:00:00Z' },
-      ],
-    }
-    render(<RateLimitBanner rateLimit={limit} />)
-    const retry = new Date('2026-09-26T11:00:01Z').toLocaleString()
-    expect(screen.getByRole('status')).toHaveTextContent(
-      `try again at ${retry}`,
-    )
-  })
+  it.each(['max', 'chat'] as const)(
+    'shows the first whole second to retry when multiple %s limits apply',
+    (plan) => {
+      const limit = {
+        kind: 'hourly' as const,
+        plan,
+        remaining: 0,
+        resetsAt: '2026-09-26T11:00:00.512473Z',
+        windows: [
+          {
+            id: 'session',
+            used_percent: 100,
+            resets_at: '2026-09-26T10:00:00Z',
+          },
+          {
+            id: 'day',
+            used_percent: 100,
+            resets_at: '2026-09-26T11:00:00.512473Z',
+          },
+          { id: 'month', used_percent: 10, resets_at: '2026-10-01T00:00:00Z' },
+        ],
+      }
+      render(<RateLimitBanner rateLimit={limit} />)
+      const retry = new Date('2026-09-26T11:00:01Z').toLocaleString()
+      expect(screen.getByRole('status')).toHaveTextContent(
+        `try again at ${retry}`,
+      )
+    },
+  )
 
   it('counts down the remaining free requests politely', () => {
     render(

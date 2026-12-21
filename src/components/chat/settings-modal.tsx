@@ -99,7 +99,7 @@ import {
   RESPONSE_LANGUAGES,
   SYSTEM_RESPONSE_LANGUAGE,
 } from '@tinfoil/chat-client/response-language'
-import { maxWindows } from '@tinfoil/chat-client/usage-limit'
+import { isMaxPlan, usageWindows } from '@tinfoil/chat-client/usage-limit'
 import { DEFAULT_ACCENT, normalizeAccent } from '@tinfoil/chat-ui/accent'
 import { AccentPicker } from '@tinfoil/chat-ui/accent-picker'
 import {
@@ -881,7 +881,8 @@ export function SettingsModal({
   const workspace = useCurrentWorkspace()
   const subscription = useSubscriptionDetails()
   const rateLimit = useRateLimit()
-  const isMax = !workspace && isPremium && !!maxWindows(rateLimit)
+  const isMax = !workspace && isPremium && isMaxPlan(rateLimit)
+  const hasUsageWindows = isPremium && !!usageWindows(rateLimit)
   // The prompt new chats start with replaces the custom default prompt, as
   // on main.
   const { builtInPresets, userPresets, defaultPreset, setDefaultPreset } =
@@ -1080,14 +1081,11 @@ export function SettingsModal({
 
   // The plan can change outside this tab, as by an upgrade in the dashboard,
   // so showing it asks the control plane for the account's access again.
-  const showsOwnPlan =
-    isOpen &&
-    activeTab === 'account' &&
-    Boolean(isSignedIn && isPremium) &&
-    !workspace
+  const showsPlan =
+    isOpen && activeTab === 'account' && Boolean(isSignedIn && isPremium)
   useEffect(() => {
-    if (showsOwnPlan) void api.client.refreshUsage()
-  }, [showsOwnPlan, api])
+    if (showsPlan) void api.client.refreshUsage()
+  }, [showsPlan, api])
 
   // Sync URL fragment with active tab
   useEffect(() => {
@@ -4480,7 +4478,9 @@ ${encryptionKey.replace('key_', '')}
                                 : 'Free'}
                             </div>
                           </div>
-                          {isMax && <RateLimitUsage isPremium={isPremium} />}
+                          {hasUsageWindows && (
+                            <RateLimitUsage isPremium={isPremium} />
+                          )}
                           {!isPremium && (
                             <button
                               type="button"

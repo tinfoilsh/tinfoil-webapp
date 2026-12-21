@@ -9,10 +9,11 @@ import type {
   TokenBudget,
 } from '@/services/harness/types'
 import {
-  MAX_WINDOWS,
-  maxResetTime,
-  maxWindows,
   usageLabel,
+  usagePlanTitle,
+  usageResetTime,
+  usageWindowLabel,
+  usageWindows,
 } from '@tinfoil/chat-client/usage-limit'
 import { useResetCountdown } from '@tinfoil/chat-ui/reset-countdown'
 import { useEffect } from 'react'
@@ -41,7 +42,7 @@ export function hasTokenUsage(
 ): rateLimit is RateLimitInfo {
   return (
     rateLimit !== null &&
-    (maxWindows(rateLimit) !== undefined ||
+    (usageWindows(rateLimit) !== undefined ||
       rateLimit.inputTokens !== undefined ||
       rateLimit.outputTokens !== undefined)
   )
@@ -101,11 +102,13 @@ interface RateLimitUsageProps {
 export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
   const rateLimit = useRateLimit()
   const rolling = rateLimit?.kind === 'hourly'
-  const windows = maxWindows(rateLimit)?.map((entry) => ({
+  const planUsage = usageWindows(rateLimit)
+  const windows = planUsage?.windows.map((entry) => ({
     ...entry,
+    label: usageWindowLabel(entry, planUsage.plan),
     refreshAt:
       entry.id === 'month' || entry.used_percent > 0
-        ? maxResetTime(entry.resets_at)
+        ? usageResetTime(entry.resets_at)
         : null,
   }))
   const resetsAt = windows
@@ -127,33 +130,37 @@ export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
 
   if (!isPremium || !hasTokenUsage(rateLimit)) return null
 
-  if (windows) {
+  if (planUsage && windows) {
     return (
       <div className="space-y-3 px-3 py-2 text-xs text-content-primary">
-        <p className="font-aeonik font-medium">Tinfoil Max</p>
-        {windows.map(({ id, used_percent, refreshAt, resets_in_full }) => (
-          <div key={id} className="space-y-1">
-            <div className="flex justify-between gap-2">
-              <span>{MAX_WINDOWS[id]}</span>
-              <span>{Math.floor(used_percent)}% used</span>
+        <p className="font-aeonik font-medium">
+          {usagePlanTitle(planUsage.plan)}
+        </p>
+        {windows.map(
+          ({ id, label, used_percent, refreshAt, resets_in_full }) => (
+            <div key={id} className="space-y-1">
+              <div className="flex justify-between gap-2">
+                <span>{label}</span>
+                <span>{Math.floor(used_percent)}% used</span>
+              </div>
+              <Progress
+                aria-label={label}
+                value={used_percent}
+                className="h-1.5"
+              />
+              {refreshAt && (
+                <p className="text-content-muted">
+                  {id === 'month' || resets_in_full
+                    ? `Resets ${refreshAt.toLocaleString(undefined, {
+                        dateStyle: 'short',
+                        timeStyle: 'medium',
+                      })}`
+                    : 'Refills gradually'}
+                </p>
+              )}
             </div>
-            <Progress
-              aria-label={MAX_WINDOWS[id]}
-              value={used_percent}
-              className="h-1.5"
-            />
-            {refreshAt && (
-              <p className="text-content-muted">
-                {id === 'month' || resets_in_full
-                  ? `Resets ${refreshAt.toLocaleString(undefined, {
-                      dateStyle: 'short',
-                      timeStyle: 'medium',
-                    })}`
-                  : 'Refills gradually'}
-              </p>
-            )}
-          </div>
-        ))}
+          ),
+        )}
       </div>
     )
   }
