@@ -621,6 +621,13 @@ test.each([
       'This message is too long for the free plan. Send a shorter message or a smaller file.',
   },
   {
+    held: 'earlier messages outside the window shown',
+    messages: [asked('question')],
+    hasOlder: true,
+    explained:
+      'This chat is too long for the free plan. Start a new chat to keep going for free.',
+  },
+  {
     held: 'earlier messages',
     messages: [
       asked('earlier'),
@@ -637,7 +644,7 @@ test.each([
   },
 ])(
   'a task too long for the free plan, with $held, says why in its own words and offers Premium, not to resume it',
-  async ({ messages, explained }) => {
+  async ({ messages, hasOlder = false, explained }) => {
     vi.stubGlobal('browser', fakeBrowser)
     vi.stubGlobal('chrome', {
       runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
@@ -660,7 +667,7 @@ test.each([
           verified: true,
           task: {
             ...freeLimited().task!,
-            state: { ...initialChat(), messages },
+            state: { ...initialChat(), messages, hasOlder },
             error: said,
             quota: 'free_chat',
             code: ERROR_CODES.contextTooLarge,

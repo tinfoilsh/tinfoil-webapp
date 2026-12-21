@@ -440,6 +440,7 @@ export function ChatPanel({
   // Whether the chat held more than the message the limit stopped, which
   // tells a chat too long for the free plan from a message too long for it.
   const hasEarlierMessages =
+    !!task?.state.hasOlder ||
     messages.map(({ role }) => role).lastIndexOf('user') > 0
   // The task waits out a limit whose reset is known to be ahead. One that
   // names no reset may be resumed to try again.
