@@ -179,6 +179,7 @@ import { MfaSettingsCard } from './mfa-settings-card'
 import { NativeBackupExport } from './native-backup-export'
 import { NativeBackupRestore } from './native-backup-restore'
 import { RateLimitUsage } from './rate-limit-usage'
+import { RetiredKeys } from './retired-keys'
 import { SafeguardsSettings } from './safeguards-settings'
 import {
   canDeleteAllProjects,
@@ -3615,6 +3616,8 @@ ${encryptionKey.replace('key_', '')}
                       </div>
                     </div>
                   )}
+
+                  <RetiredKeys isDarkMode={isDarkMode} />
 
                   {/* Passkey Section */}
                   {cloudSyncEnabled &&
