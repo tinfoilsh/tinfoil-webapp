@@ -106,6 +106,11 @@ const said = (transcript: string, itemId = 'item-1'): ServerEvent => ({
   transcript,
 })
 const tell = (event: ServerEvent) => act(() => made.onEvent?.(event))
+const transcriptionReady = {
+  type: 'service.status',
+  service: 'transcription',
+  state: 'ready',
+} as const satisfies ServerEvent
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
 
 beforeEach(() => {
@@ -113,6 +118,10 @@ beforeEach(() => {
   localStorage.clear()
   signIn({ userId: 'alice', locked: true })
   client.verify.mockResolvedValue(voiceVerification(VOICE_KEY_SPKI))
+  assistant.startMicrophone.mockImplementation(async () => {
+    made.onEvent?.(transcriptionReady)
+    made.onActivity?.('listening')
+  })
 })
 
 describe('voice mode', () => {
@@ -165,6 +174,70 @@ describe('voice mode', () => {
       phase === 'microphone' ? 1 : 0,
     )
     expect(assistant.startMicrophone).not.toHaveBeenCalled()
+  })
+
+  it('waits for the microphone even when transcription and activity arrive first', async () => {
+    const requested = Promise.withResolvers<void>()
+    const granted = Promise.withResolvers<void>()
+    assistant.startMicrophone.mockImplementationOnce(() => {
+      made.onEvent?.(transcriptionReady)
+      made.onActivity?.('listening')
+      requested.resolve()
+      return granted.promise
+    })
+    const { chat } = voiceChat()
+    const page = renderHook(() =>
+      useVoiceMode({
+        chatId: CHAT_ID,
+        converse: async () => chat,
+        onError: vi.fn(),
+      }),
+    )
+    let opening!: Promise<void>
+    await act(async () => {
+      opening = page.result.current.start()
+      await requested.promise
+    })
+    expect(page.result.current.status).toBe('microphone')
+    await act(async () => {
+      granted.resolve()
+      await opening
+    })
+    expect(page.result.current.status).toBe('listening')
+  })
+
+  it('waits for transcription after the microphone opens and keeps the latest activity', async () => {
+    assistant.startMicrophone.mockImplementationOnce(async () => {
+      made.onActivity?.('listening')
+    })
+    const { page } = await started()
+    expect(page.result.current.status).toBe('transcription')
+    tell({ ...transcriptionReady, service: 'diarization' })
+    tell({ ...transcriptionReady, state: 'error' })
+    act(() => made.onActivity?.('hearing'))
+    expect(page.result.current.status).toBe('transcription')
+    tell(transcriptionReady)
+    expect(page.result.current.status).toBe('hearing')
+    tell({ ...transcriptionReady, state: 'connecting' })
+    expect(page.result.current.status).toBe('hearing')
+    act(() => page.result.current.stop())
+    tell(transcriptionReady)
+    expect(page.result.current.status).toBe('off')
+  })
+
+  it('gives the caller the full silence interval once recognition is ready', async () => {
+    fakeTimeouts()
+    assistant.startMicrophone.mockImplementationOnce(async () => {
+      made.onActivity?.('listening')
+    })
+    const { page } = await started()
+    await advance(TEN_SECONDS_MS - 1)
+    tell(transcriptionReady)
+    await advance(TEN_SECONDS_MS - 1)
+    expect(page.result.current.status).toBe('listening')
+    tell(transcriptionReady)
+    await advance(1)
+    expect(page.result.current.status).toBe('off')
   })
 
   it('allows time for microphone permission, then closes a silent call after ten seconds', async () => {

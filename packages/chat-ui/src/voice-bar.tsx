@@ -13,6 +13,7 @@ export type VoiceStatus =
   | 'off'
   | 'connecting'
   | 'microphone'
+  | 'transcription'
   | 'idle'
   | 'listening'
   | 'hearing'
@@ -24,6 +25,7 @@ const STATUS_LABELS: Record<VoiceStatus, string> = {
   off: '',
   connecting: 'Verifying secure connection...',
   microphone: 'Starting microphone...',
+  transcription: 'Connecting speech recognition...',
   idle: 'Listening...',
   listening: 'Listening...',
   hearing: 'Listening...',
@@ -35,7 +37,11 @@ const START_LABEL = 'Start voice conversation'
 const END_LABEL = 'Stop voice conversation'
 
 export function startingVoice(status: VoiceStatus) {
-  return status === 'connecting' || status === 'microphone'
+  return (
+    status === 'connecting' ||
+    status === 'microphone' ||
+    status === 'transcription'
+  )
 }
 
 // Starts a spoken conversation in the chat.
@@ -100,12 +106,13 @@ export function VoiceBar({
         className,
       )}
     >
-      {status !== 'off' && (
+      {!connecting && status !== 'off' && status !== 'idle' && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute left-1/2 top-0 -z-10 h-56 w-[min(100cqw,calc(100%+20rem))] -translate-x-1/2 -translate-y-1/2 [mask-image:linear-gradient(transparent_10%,black_45%,black_52%,transparent_72%)] md:h-64"
         >
           <VoiceCords
+            className="motion-safe:animate-stream-fade"
             analyser={analyser}
             thinking={status === 'thinking'}
             hearing={status === 'hearing'}
