@@ -1,13 +1,12 @@
 import { useEffect, useRef } from 'react'
+import { blurInk, DITHER_CELL_PX, dithered } from './dither'
 import { cn } from './utils'
 import {
-  CORD_COUNT,
-  QUIETEST_VOICE_DB,
   bandDecibels,
-  blurInk,
+  CORD_COUNT,
   cordReach,
-  dithered,
   followLevels,
+  QUIETEST_VOICE_DB,
   voiceLevels,
 } from './voice-cords-model'
 
@@ -16,7 +15,7 @@ export type VoiceSide = 'microphone' | 'playback'
 
 export const VOICE_CORDS_CONSTANTS = {
   // The side of a cell of the grid the cords are drawn on, in CSS pixels.
-  VOICE_CORDS_CELL_PX: 3,
+  VOICE_CORDS_CELL_PX: DITHER_CELL_PX,
   // How an analyser is set to hear a voice: lines fine enough for a low
   // pitch, and steady enough from one frame to the next.
   VOICE_CORDS_ANALYSER_LINES: 2048,

@@ -1,11 +1,10 @@
 import { act, render } from '@testing-library/react'
+import { blurInk, dithered } from '@tinfoil/chat-ui/dither'
 import { VoiceBar } from '@tinfoil/chat-ui/voice-bar'
 import { VOICE_CORDS_CONSTANTS, VoiceCords } from '@tinfoil/chat-ui/voice-cords'
 import {
   bandDecibels,
-  blurInk,
   CORD_COUNT,
-  dithered,
   followLevels,
   QUIETEST_VOICE_DB,
   voiceLevels,
