@@ -532,7 +532,7 @@ const freeLimited = (resetsAt?: string): View => ({
   },
 })
 
-test('a task the free daily limit stopped counts down to when free tasks come back and offers Premium, then offers to go on once they do', async () => {
+test('a task the free daily limit stopped counts down to when free messages come back and offers Premium, then offers to go on once they do', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   vi.stubGlobal('browser', fakeBrowser)
   vi.stubGlobal('chrome', {
@@ -550,7 +550,7 @@ test('a task the free daily limit stopped counts down to when free tasks come ba
   const resetsAt = new Date(Date.now() + 90 * 60_000).toISOString()
   act(() => answer({ type: 'state', view: freeLimited(resetsAt) }))
   const reached = screen.getByRole('region', {
-    name: "You've used up your free tasks",
+    name: 'Daily free limit reached',
   })
   expect(screen.queryByText('The daily quota is exhausted')).toBeNull()
   expect(
@@ -561,7 +561,7 @@ test('a task the free daily limit stopped counts down to when free tasks come ba
 
   act(() => vi.advanceTimersByTime(90 * 60_000))
   const lifted = screen.getByRole('region', {
-    name: 'Your free tasks are back',
+    name: 'Your free messages are back',
   })
   expect(within(lifted).queryByRole('link')).toBeNull()
   expect(screen.queryByText(/^Resets in/)).toBeNull()
@@ -591,7 +591,7 @@ test.each([undefined, 'not-a-date'])(
     )
     act(() => answer({ type: 'state', view: freeLimited(resetsAt) }))
     const reached = screen.getByRole('region', {
-      name: "You've used up your free tasks",
+      name: 'Daily free limit reached',
     })
     expect(screen.queryByText(/^Resets in/)).toBeNull()
     expect(
@@ -603,6 +603,78 @@ test.each([undefined, 'not-a-date'])(
     expect(
       toWorkerSchema.parse(sent.find((entry) => entry.type === 'command')),
     ).toMatchObject({ type: 'command', command: { kind: 'resume' } })
+  },
+)
+
+const asked = (id: string) => ({
+  id,
+  role: 'user' as const,
+  content: 'Compare these tabs',
+  createdAt: '2026-12-21T00:00:00Z',
+})
+
+test.each([
+  {
+    held: 'the message alone',
+    messages: [asked('question')],
+    explained:
+      'This message is too long for the free plan. Send a shorter message or a smaller file.',
+  },
+  {
+    held: 'earlier messages',
+    messages: [
+      asked('earlier'),
+      {
+        id: 'reply',
+        role: 'assistant' as const,
+        content: 'Here is the table.',
+        createdAt: '2026-12-21T00:00:01Z',
+      },
+      asked('question'),
+    ],
+    explained:
+      'This chat is too long for the free plan. Start a new chat to keep going for free.',
+  },
+])(
+  'a task too long for the free plan, with $held, says why in its own words and offers Premium, not to resume it',
+  async ({ messages, explained }) => {
+    vi.stubGlobal('browser', fakeBrowser)
+    vi.stubGlobal('chrome', {
+      runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+    })
+    const { ChatPanel } = await import('../src/panel/chat-panel')
+    render(
+      createElement(ChatPanel, {
+        owner: 'alice',
+        windowId: WINDOW,
+        getToken: async () => 'token',
+        isDarkMode: false,
+      }),
+    )
+    const said = 'The chat service says CONTEXT_TOO_LARGE'
+    act(() =>
+      answer({
+        type: 'state',
+        view: {
+          tasks: [],
+          verified: true,
+          task: {
+            ...freeLimited().task!,
+            state: { ...initialChat(), messages },
+            error: said,
+            quota: 'free_chat',
+            code: ERROR_CODES.contextTooLarge,
+          },
+        },
+      }),
+    )
+    const limited = screen.getByRole('region', { name: 'Free plan limit' })
+    expect(within(limited).getByText(explained)).toBeInTheDocument()
+    expect(screen.queryByText(said)).toBeNull()
+    expect(
+      within(limited).getByRole('link', { name: 'Upgrade to Premium' }),
+    ).toHaveAttribute('href', 'https://chat.tinfoil.sh/chat?upgrade=premium')
+    expect(screen.queryByRole('button', { name: 'Resume task' })).toBeNull()
   },
 )
 

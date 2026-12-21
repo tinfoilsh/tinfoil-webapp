@@ -10,6 +10,7 @@ import { logError } from '@tinfoil/chat-client/logging'
 import {
   ERROR_ACTIONS,
   ERROR_CODES,
+  FREE_CHAT_KIND,
   invalidResponse,
   QUESTIONS_WIDGET,
   QUOTA_KINDS,
@@ -360,6 +361,7 @@ export class TaskController {
         error: task.error,
         quota: this.quotaOf(task),
         resetsAt: this.stoppedBy(task)?.resetsAt,
+        code: this.stoppedBy(task)?.code,
         notice: this.reconnecting
           ? RECONNECTING
           : this.resuming
@@ -375,20 +377,22 @@ export class TaskController {
     })
   }
 
-  // Keeps which quota stopped a task's run, as the chat service named it,
-  // for as long as the task shows the error it left.
+  // Keeps which quota or free plan limit stopped a task's run, as the chat
+  // service named it, for as long as the task shows the error it left.
   private noteQuota(
     task: Task,
     detail: Pick<HarnessErrorBody, 'code' | 'kind' | 'message' | 'resetsAt'>,
   ) {
     if (
-      detail.code === ERROR_CODES.quotaExhausted &&
+      (detail.code === ERROR_CODES.quotaExhausted ||
+        detail.kind === FREE_CHAT_KIND) &&
       detail.kind &&
       task.error === detail.message
     )
       task.stoppedBy = {
         error: detail.message,
         kind: detail.kind,
+        code: detail.code,
         ...(detail.resetsAt ? { resetsAt: detail.resetsAt } : {}),
       }
   }

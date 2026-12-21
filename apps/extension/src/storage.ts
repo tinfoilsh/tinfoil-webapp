@@ -46,10 +46,11 @@ export interface Task {
   // How hard the router's choice of model works, when the model is Auto.
   autoIntelligence?: string
   error?: string
-  // The quota whose end stopped the task's run, as the chat service named
-  // it, with the error it left: the task names the quota for as long as it
-  // shows that error.
-  stoppedBy?: { error: string; kind: string; resetsAt?: string }
+  // The quota whose end stopped the task's run, or the free plan limit that
+  // did, as the chat service named it, with the error it left and that
+  // error's code: the task names the quota for as long as it shows that
+  // error.
+  stoppedBy?: { error: string; kind: string; code?: string; resetsAt?: string }
   // The browser actions of the task whose picture of the page was kept, by
   // the id of the tool call each answered.
   captures?: string[]
