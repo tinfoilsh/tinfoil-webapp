@@ -129,6 +129,10 @@ describe('the Plugins settings', () => {
   })
 
   it('connects a server the catalog lists and shows it as added', async () => {
+    const redirect = vi
+      .spyOn(window.location, 'assign')
+      .mockImplementation(() => {})
+    const popup = vi.spyOn(window, 'open').mockReturnValue(null)
     answer = async (path) => {
       if (path !== '/v1/connectors/add')
         throw new Error(`Unexpected harness request: ${path}`)
@@ -144,6 +148,8 @@ describe('the Plugins settings', () => {
 
     const yours = await screen.findByRole('list', { name: 'Your plugins' })
     expect(within(yours).getByText(listed.name)).toBeInTheDocument()
+    expect(redirect).not.toHaveBeenCalled()
+    expect(popup).not.toHaveBeenCalled()
     expect(requests('/v1/connectors/add')).toEqual([
       [
         '/v1/connectors/add',

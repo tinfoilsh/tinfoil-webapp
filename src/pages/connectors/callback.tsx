@@ -109,17 +109,19 @@ export default function ConnectorCallbackPage() {
           component: 'ConnectorCallbackPage',
           action: 'finishSignIn',
         })
-      announceSignIn({
-        connectorId,
-        signIn,
-        status,
-        ...(status === 'failed'
-          ? { reason: describeConnectorError(outcome.cause) }
-          : {}),
-      })
       // Only a popup closes.
-      window.close()
-      if (window.closed) return
+      if (signIn !== null) {
+        announceSignIn({
+          connectorId,
+          signIn,
+          status,
+          ...(status === 'failed'
+            ? { reason: describeConnectorError(outcome.cause) }
+            : {}),
+        })
+        window.close()
+        if (window.closed) return
+      }
       if (status === 'completed')
         void router.replace(returnTo ?? SETTINGS_RETURN)
       else

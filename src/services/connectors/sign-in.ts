@@ -49,7 +49,8 @@ interface SignInEnded {
 interface PendingSignIn {
   state: string
   connectorId: string
-  signIn: string
+  // Only a popup needs to notify another tab and close itself.
+  signIn: string | null
   // Where the tab goes once the sign-in finishes in it.
   returnTo: string
   startedAt: number
@@ -73,7 +74,7 @@ function isPending(value: unknown): value is PendingSignIn {
   return (
     typeof entry.state === 'string' &&
     typeof entry.connectorId === 'string' &&
-    typeof entry.signIn === 'string' &&
+    (entry.signIn === null || typeof entry.signIn === 'string') &&
     typeof entry.returnTo === 'string' &&
     typeof entry.startedAt === 'number'
   )
@@ -152,6 +153,7 @@ export function openSignIn(
   authorizationUrl: string,
   connectorId: string,
   returnTo: string,
+  target: OpenedSignIn['opened'],
 ): OpenedSignIn {
   let page: URL
   try {
@@ -162,24 +164,26 @@ export function openSignIn(
   const state = page.searchParams.get('state')
   if (page.protocol !== 'https:' || !state)
     throw signInRefused('The sign-in page has an invalid address.')
-  const signIn = crypto.randomUUID()
-  keepSignIns([
-    ...pendingSignIns().filter((entry) => entry.state !== state),
-    { state, connectorId, signIn, returnTo, startedAt: Date.now() },
-  ])
+  const previous = pendingSignIns().filter((entry) => entry.state !== state)
+  const pending = { state, connectorId, returnTo, startedAt: Date.now() }
   if (signInWindow && !signInWindow.closed) signInWindow.close()
   signInWindow = null
   // A window of the popup's name left open would be reused, with its copy
   // of this tab's sign-ins from before this one, so each popup is new.
-  const popup = window.open('', `${POPUP_NAME}-${signIn}`, POPUP_FEATURES)
-  if (!popup) {
-    window.location.assign(page.href)
-    return { opened: 'tab' }
+  if (target === 'popup') {
+    const signIn = crypto.randomUUID()
+    keepSignIns([...previous, { ...pending, signIn }])
+    const popup = window.open('', `${POPUP_NAME}-${signIn}`, POPUP_FEATURES)
+    if (popup) {
+      popup.opener = null
+      popup.location.replace(page.href)
+      signInWindow = popup
+      return { opened: 'popup', signIn }
+    }
   }
-  popup.opener = null
-  popup.location.replace(page.href)
-  signInWindow = popup
-  return { opened: 'popup', signIn }
+  keepSignIns([...previous, { ...pending, signIn: null }])
+  window.location.assign(page.href)
+  return { opened: 'tab' }
 }
 
 // Calls `ended` with each sign-in a callback page in another window says
@@ -217,7 +221,7 @@ export type SignInOutcome =
   | {
       status: SignInStatus
       connectorId: string
-      signIn: string
+      signIn: string | null
       returnTo: string | null
       // Why finishing the sign-in failed.
       cause?: unknown

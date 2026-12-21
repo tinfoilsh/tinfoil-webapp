@@ -82,6 +82,7 @@ const fakePopup = (): FakePopup => ({
 })
 let popup: FakePopup | null
 let keptWhenOpened: string | null
+let authorizationUrl: string
 // The harness has the connector connected once the sign-in completed.
 let completed: boolean
 
@@ -89,6 +90,7 @@ beforeEach(() => {
   routerReplace.mockReset().mockResolvedValue(true)
   toast.mockReset()
   completed = false
+  authorizationUrl = AUTHORIZATION_URL
   signIn({ cloud: true, session })
   client.post.mockImplementation(async (path: string) => {
     switch (path) {
@@ -99,10 +101,7 @@ beforeEach(() => {
       case '/v1/connectors/add':
         return { connector: connector(), authorizationUrl: AUTHORIZATION_URL }
       case '/v1/connectors/authorize':
-        return {
-          connector: connector(),
-          authorizationUrl: pageWith('state-started-again'),
-        }
+        return { connector: connector(), authorizationUrl }
       case '/v1/connectors/complete':
         completed = true
         return { connector: CONNECTED }
@@ -139,7 +138,7 @@ function closingAsA(kind: 'popup' | 'tab') {
 async function connectFromChat() {
   setLocation('/chat/chat-1')
   const { result } = renderHook(() => useConnectors())
-  await act(() => result.current.list.add('Notion', SERVER))
+  await act(() => result.current.list.signIn('connector-1'))
   return result
 }
 
@@ -178,10 +177,25 @@ describe('starting a connector sign-in', () => {
 })
 
 describe('the connector sign-in callback', () => {
-  it('finishes a sign-in in the tab it took, and returns to where it started', async () => {
-    popup = null
-    vi.spyOn(window.location, 'assign').mockImplementation(() => {})
-    await connectFromChat()
+  it('redirects a new plugin in the same tab and returns to Plugins after sign-in', async () => {
+    setLocation('/chat/chat-1?q=private')
+    const assign = vi
+      .spyOn(window.location, 'assign')
+      .mockImplementation(() => {
+        keptWhenOpened = sessionStorage.getItem(CONNECTOR_SIGN_INS)
+      })
+    const { result } = renderHook(() => useConnectors())
+    await act(() => result.current.list.add('Notion', SERVER))
+
+    expect(window.open).not.toHaveBeenCalled()
+    expect(assign).toHaveBeenCalledExactlyOnceWith(AUTHORIZATION_URL)
+    expect(JSON.parse(keptWhenOpened ?? '[]')).toEqual([
+      expect.objectContaining({
+        connectorId: 'connector-1',
+        state: STATE,
+        returnTo: '/chat/chat-1#settings/plugins',
+      }),
+    ])
     const close = closingAsA('tab')
     setLocation(
       `/connectors/callback?code=the-code&state=${STATE}&iss=https%3A%2F%2Fauth.notion.example`,
@@ -196,7 +210,7 @@ describe('the connector sign-in callback', () => {
         '/chat/chat-1#settings/plugins',
       ),
     )
-    expect(close).toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
     expect(completions()).toEqual([
       [
         '/v1/connectors/complete',
@@ -419,6 +433,7 @@ describe('a connector signed in to again', () => {
     const result = await connectFromChat()
     const first = popup!
     popup = fakePopup()
+    authorizationUrl = pageWith('state-started-again')
 
     await act(() => result.current.list.signIn('connector-1'))
 
