@@ -104,21 +104,44 @@ export function useVoiceMode({
   const [hearing, setHearing] = useState(false)
   const [spoken, setSpoken] = useState<SpokenReply | null>(null)
   const [saved, setSaved] = useState(voiceChoice)
+  const [sessionVoice, setSessionVoice] = useState<VoiceChoice>()
   const catalog = session?.voiceCatalog
-  const selection = useMemo(
+  const preferred = useMemo(
     () => voiceSelection(catalog, saved),
     [catalog, saved],
+  )
+  const selection = useMemo(
+    () => (sessionVoice ? voiceSelection(catalog, sessionVoice) : preferred),
+    [catalog, sessionVoice, preferred],
   )
   const conversationRef = useRef<Conversation | null>(null)
 
   const choose = (choice: VoiceChoice) => {
     const next = voiceSelection(catalog, choice)?.choice
     if (!next) return
-    setSaved(next)
-    keepVoiceChoice(next)
     const conversation = conversationRef.current
+    const current = conversation?.voice
+    // A manual edit saves only the field the user changed. A spoken
+    // choice for the other field belongs to this conversation alone.
+    const preference =
+      current && preferred && current.model === next.model
+        ? {
+            model: next.model,
+            voice:
+              next.voice === current.voice
+                ? preferred.choice.voice
+                : next.voice,
+            speed:
+              next.speed === current.speed
+                ? preferred.choice.speed
+                : next.speed,
+          }
+        : next
+    setSaved(preference)
+    keepVoiceChoice(preference)
     if (conversation) {
       conversation.voice = next
+      setSessionVoice(next)
       conversation.assistant?.update({ audio: { output: next } })
     }
     return next
@@ -132,7 +155,7 @@ export function useVoiceMode({
     const conversation: Conversation = {
       assistant: null,
       threadId: null,
-      voice: selected ? choose(selected) : selection?.choice,
+      voice: selected ? choose(selected) : preferred?.choice,
       end(error) {
         if (signal.aborted) return
         clearTimeout(silenceTimer)
@@ -141,6 +164,7 @@ export function useVoiceMode({
         if (conversationRef.current === conversation)
           conversationRef.current = null
         setStatus('off')
+        setSessionVoice(undefined)
         setHearing(false)
         setSpoken(null)
         if (error !== undefined) onError(error)
@@ -220,6 +244,12 @@ export function useVoiceMode({
       const onEvent = (event: ServerEvent) => {
         if (signal.aborted) return
         switch (event.type) {
+          case 'session.updated': {
+            const { model, voice, speed } = event.session.audio.output
+            conversation.voice = { model, voice, speed }
+            setSessionVoice(conversation.voice)
+            break
+          }
           case 'input_audio_buffer.speech_started':
           case 'input_audio_buffer.speech_stopped':
             callerSpeaking = event.type === 'input_audio_buffer.speech_started'
