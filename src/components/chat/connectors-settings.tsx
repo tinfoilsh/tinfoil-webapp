@@ -6,6 +6,7 @@ import {
 } from '@/hooks/use-connector-catalog'
 import { useConnectors, type ConnectorList } from '@/hooks/use-connectors'
 import {
+  PLUGIN_UNLOCK_HINT,
   TOOL_PERMISSIONS,
   describeConnectorError,
   isConnected,
@@ -403,10 +404,12 @@ function matches(entry: CatalogEntry, query: string) {
 
 function Discover({
   catalog,
+  retry,
   connectors,
   list,
 }: {
   catalog: CatalogEntry[] | null
+  retry?: () => void
   connectors: Connector[]
   list: ConnectorList
 }) {
@@ -479,7 +482,18 @@ function Discover({
           ))}
         </div>
       )}
-      {catalog === null ? (
+      {retry ? (
+        <p role="alert" className="text-sm text-content-secondary">
+          The plugin catalog could not be loaded.{' '}
+          <button
+            type="button"
+            className="text-link hover:underline"
+            onClick={retry}
+          >
+            Try again
+          </button>
+        </p>
+      ) : catalog === null ? (
         <p role="status" className="text-sm text-content-muted">
           Loading plugins…
         </p>
@@ -688,7 +702,7 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
   }, [list, cloud, keyLocked])
 
   // The catalog loads with this tab, apart from the rest of the app.
-  const catalog = useConnectorCatalog()
+  const { catalog, retry } = useConnectorCatalog()
 
   if (!cloud)
     return (
@@ -700,7 +714,7 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
   if (keyLocked)
     return (
       <p className="rounded-lg border border-orange-500/30 bg-orange-500/10 p-4 font-aeonik-fono text-xs text-content-secondary">
-        Unlock your encryption key in Cloud Sync to manage plugins.
+        {PLUGIN_UNLOCK_HINT}
       </p>
     )
 
@@ -784,6 +798,7 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
 
       <Discover
         catalog={catalog?.entries ?? null}
+        retry={retry}
         connectors={connectors}
         list={list}
       />

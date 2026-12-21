@@ -8,24 +8,38 @@ export interface ConnectorCatalog {
   websites: ReadonlyMap<string, string>
 }
 
-const catalog = createStore<ConnectorCatalog | null>(null)
-let loading: Promise<void> | undefined
+type CatalogState =
+  | { status: 'idle' | 'loading' | 'failed'; catalog: null }
+  | { status: 'ready'; catalog: ConnectorCatalog }
 
-export function useConnectorCatalog() {
-  useEffect(() => {
-    loading ??= import('@/constants/connector-catalog.json')
-      .then(({ default: entries }) => {
-        catalog.set({
+const state = createStore<CatalogState>({ status: 'idle', catalog: null })
+
+function loadCatalog() {
+  const { status } = state.get()
+  if (status === 'loading' || status === 'ready') return
+  state.set({ status: 'loading', catalog: null })
+  void import('@/constants/connector-catalog.json')
+    .then(({ default: entries }) => {
+      state.set({
+        status: 'ready',
+        catalog: {
           entries,
           websites: new Map(entries.map(({ url, website }) => [url, website])),
-        })
+        },
       })
-      .catch((cause) => {
-        loading = undefined
-        logError('Failed to load the connector catalog', cause, {
-          component: 'useConnectorCatalog',
-        })
+    })
+    .catch((cause) => {
+      state.set({ status: 'failed', catalog: null })
+      logError('Failed to load the connector catalog', cause, {
+        component: 'useConnectorCatalog',
       })
+    })
+}
+
+export function useConnectorCatalog() {
+  const { status, catalog } = useStore(state)
+  useEffect(() => {
+    if (state.get().status === 'idle') loadCatalog()
   }, [])
-  return useStore(catalog)
+  return { catalog, retry: status === 'failed' ? loadCatalog : undefined }
 }

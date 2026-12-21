@@ -13,7 +13,7 @@ export function ConnectorIcon({
   name: string
   className?: string
 }) {
-  const catalog = useConnectorCatalog()
+  const { catalog } = useConnectorCatalog()
   const initial = (
     <span
       aria-hidden="true"
@@ -25,6 +25,8 @@ export function ConnectorIcon({
       {name.trim().charAt(0)}
     </span>
   )
+  // Wait for the site mapping so a failed or pending import never sends
+  // a catalog plugin's MCP hostname to the favicon service.
   if (!catalog) return initial
   return (
     <Favicon
