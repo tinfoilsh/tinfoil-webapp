@@ -2,13 +2,26 @@ import {
   useVoiceMode,
   voiceErrorMessage,
 } from '@/components/chat/hooks/use-voice-mode'
+import { VoiceSettings } from '@/components/chat/voice-setup'
 import type { VoiceChat } from '@/services/harness/chat-turns'
 import { ERROR_ACTIONS, ERROR_CODES } from '@/services/harness/protocol'
 import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
-import { VOICE_LOUDNESS, VOICE_TURN_DETECTION } from '@/services/harness/voice'
-import { act, renderHook, waitFor } from '@testing-library/react'
 import {
+  VOICE_LOUDNESS,
+  VOICE_TURN_DETECTION,
+  voiceChoice,
+} from '@/services/harness/voice'
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  waitFor,
+} from '@testing-library/react'
+import {
+  INPUT_SAMPLE_RATE,
+  OUTPUT_SAMPLE_RATE,
   VoiceAssistant,
   type AssistantOptions,
   type Response,
@@ -538,6 +551,80 @@ describe('voice mode', () => {
     act(() => page.result.current.stop())
     expect(page.result.current.spoken).toBeNull()
   })
+
+  it.each(['speed', 'voice'])(
+    'edits only the manual %s after a spoken change',
+    async (field) => {
+      publish({ session: { ...testSession, voiceCatalog: testVoiceCatalog } })
+      const { page } = await started()
+      const { model, defaultVoice, defaultSpeed } = testVoiceCatalog
+      const active = { model, voice: 'lake', speed: 1.35 }
+      const update: ServerEvent = {
+        type: 'session.updated',
+        session: {
+          type: 'realtime',
+          instructions: '',
+          model,
+          reasoning: { effort: 'low' },
+          tools: [],
+          output_modalities: ['audio'],
+          max_output_tokens: 1024,
+          include: [],
+          assistant_name: 'Tinfoil',
+          respond: 'always',
+          interruptions: 'intentional',
+          audio: {
+            input: {
+              format: { type: 'audio/pcm', rate: INPUT_SAMPLE_RATE },
+              transcription: { model },
+              turn_detection: VOICE_TURN_DETECTION,
+              gain_control: null,
+              diarization: null,
+            },
+            output: {
+              ...active,
+              format: { type: 'audio/pcm', rate: OUTPUT_SAMPLE_RATE },
+            },
+          },
+        },
+      }
+      tell(update)
+      expect(page.result.current.selection?.choice).toEqual(active)
+      expect(voiceChoice()).toBeUndefined()
+      expect(assistant.update).not.toHaveBeenCalled()
+      const settings = render(
+        <VoiceSettings
+          selection={page.result.current.selection!}
+          onChange={page.result.current.choose}
+        />,
+      )
+      const edit = field === 'speed' ? { speed: 1.25 } : { voice: 'ciel' }
+      if (field === 'speed') {
+        fireEvent.change(settings.getByRole('slider'), {
+          target: { value: '1.25' },
+        })
+      } else {
+        fireEvent.change(settings.getByRole('combobox'), {
+          target: { value: 'French' },
+        })
+      }
+      expect(assistant.update).toHaveBeenLastCalledWith({
+        audio: { output: { ...active, ...edit } },
+      })
+      const preferred = {
+        model,
+        voice: defaultVoice,
+        speed: defaultSpeed,
+        ...edit,
+      }
+      expect(voiceChoice()).toEqual(preferred)
+      act(() => page.result.current.stop())
+      tell(update)
+      expect(page.result.current.selection?.choice).toEqual(preferred)
+      await act(() => page.result.current.start())
+      expect(made.session?.audio?.output).toEqual(preferred)
+    },
+  )
 
   it('uses the selected preset immediately, including a settings change during a conversation', async () => {
     publish({ session: { ...testSession, voiceCatalog: testVoiceCatalog } })
