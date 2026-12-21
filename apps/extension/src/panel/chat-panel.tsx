@@ -763,35 +763,10 @@ export function ChatPanel({
             <h1 className="text-center font-aeonik text-2xl font-medium tracking-tight text-content-primary">
               {user?.firstName ? timeOfDayGreeting(user.firstName) : 'Tinfoil'}
             </h1>
-            <p className="mt-3 text-balance text-center text-sm leading-relaxed text-content-secondary">
-              Ask about a page, or let Tinfoil get something done in your open
-              tabs. Type / to choose a tab or @ to choose a prompt.
+            <p className="mt-2 text-balance text-center text-sm text-content-secondary">
+              Type / for tabs or @ for saved prompts.
             </p>
-            <div className="mt-8 flex w-full max-w-sm flex-col gap-2">
-              {!task && (prompts.length > 0 || missingPrompt) && (
-                <label className="mb-2 flex items-center justify-between gap-2 text-sm text-content-secondary">
-                  Saved prompt
-                  <select
-                    className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-surface-raised p-2"
-                    value={promptId ?? ''}
-                    onChange={(event) =>
-                      setPromptChoice(event.target.value || null)
-                    }
-                  >
-                    <option value="">No prompt</option>
-                    {missingPrompt && (
-                      <option disabled value={promptId}>
-                        Prompt unavailable
-                      </option>
-                    )}
-                    {prompts.map(({ id, name }) => (
-                      <option key={id} value={id}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
+            <div className="mt-6 flex w-full max-w-sm flex-col gap-2">
               {SUGGESTIONS.map((text) => (
                 <button
                   type="button"
@@ -969,7 +944,7 @@ export function ChatPanel({
             onSend={(id) => void command({ kind: 'sendQueued', id })}
             onRemove={(id) => void command({ kind: 'removeQueued', id })}
           />
-          {task && (promptName || missingPrompt) && (
+          {(promptName || missingPrompt) && (
             <button
               type="button"
               disabled={sending}
