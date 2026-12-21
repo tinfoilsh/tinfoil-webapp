@@ -2055,7 +2055,7 @@ test('a cursor on the page shows where the task points, out of what it captures,
   expect(await tip()).toBeNull()
 })
 
-test('a tab the task works in glows around its edge, for as long as the task works there', async () => {
+test('a task frames only the tab it is working in', async () => {
   const { page, tabId } = await startFixture('/?marked')
   const mark = (of: Page = page) =>
     of.evaluate(() => {
@@ -2112,6 +2112,64 @@ test('a tab the task works in glows around its edge, for as long as the task wor
   } finally {
     await next.close()
   }
+})
+
+test('the white dither stays visible in green throughout a capture', async () => {
+  const { page, tabId } = await startFixture('/next')
+  await page.setContent('<style>html{background:black}</style>')
+  await execute({ action: 'read', tabId })
+  const edge = page.locator('tinfoil-cursor #glow')
+  const idle = 'rgb(255, 255, 255)'
+  await expect(edge).toHaveCSS('color', idle)
+
+  const during = await edge.evaluateHandle((border) => {
+    const cursor = (border.getRootNode() as ShadowRoot).getElementById('layer')!
+    const seen: string[] = []
+    const observer = new MutationObserver(() => {
+      if (getComputedStyle(cursor).visibility !== 'hidden') return
+      observer.disconnect()
+      if (
+        border.checkVisibility({
+          visibilityProperty: true,
+          opacityProperty: true,
+        })
+      )
+        seen.push(getComputedStyle(border).color)
+    })
+    observer.observe(cursor, { attributes: true })
+    return seen
+  })
+  await execute({ action: 'screenshot', tabId })
+  expect(await during.jsonValue()).toEqual(['rgb(34, 197, 94)'])
+  await expect(edge).toHaveCSS('color', idle)
+  expect(await edge.evaluate((border) => border.getAnimations().length)).toBe(0)
+
+  // Once the capture has settled the viewport, sample neighboring cells
+  // on all four edges, away from the corners, and the clear area inside.
+  const frame = await page.screenshot({ scale: 'css' })
+  const cells = await page.evaluate(async (png) => {
+    const image = new Image()
+    image.src = `data:image/png;base64,${png}`
+    await image.decode()
+    const { width, height } = image
+    const context = new OffscreenCanvas(width, height).getContext('2d')!
+    context.drawImage(image, 0, 0)
+    const inked = (x: number, y: number) =>
+      context.getImageData(x, y, 1, 1).data[0] > 0
+    const start = 61
+    const cell = 3
+    return [start, start + cell].map((along) => [
+      inked(along, 0),
+      inked(width - 1, along),
+      inked(width - 1 - along, height - 1),
+      inked(0, height - 1 - along),
+      inked(along, start),
+    ])
+  }, frame.toString('base64'))
+  expect(cells).toEqual([
+    [true, true, true, true, false],
+    [false, false, false, false, false],
+  ])
 })
 
 test('a task can visit more tabs than it keeps attached and releases every attachment when stopped', async () => {
