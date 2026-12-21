@@ -14,7 +14,7 @@ import {
 } from '@/services/harness/cloud-profile-cache'
 import { HarnessError } from '@/services/harness/sse'
 import { deriveTinfoilKeyIdHex } from '@/services/keys/tinfoil-key-id'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { client, signIn } from '../../harness-fixture'
 
 const OLD_KEY = `key_${'ar'.repeat(32)}`
@@ -66,10 +66,9 @@ function expectKept() {
 
 it('notices a start fresh elsewhere in an open page though nothing refuses the old key', async () => {
   const api = account(startedFresh)
-  const stop = api.watchChanges()
+  onTestFinished(api.watchChanges())
   window.dispatchEvent(new Event('focus'))
   await vi.waitFor(() => expect(encryptionService.getKey()).toBeNull())
-  stop()
   expectRetired()
 })
 

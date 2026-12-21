@@ -948,7 +948,8 @@ export function usePasskeyBackup({
         if (!isCurrentInitialization()) return
       }
 
-      // Without a key, as once it is retired, no passkey backs one up here.
+      // Retiring the key leaves this device without one, so a passkey backup
+      // of the old key no longer counts as active or offered here.
       if (!initializationEncryptionKey) {
         setState((prev) => ({
           ...prev,

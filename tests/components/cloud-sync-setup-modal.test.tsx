@@ -372,6 +372,7 @@ describe('CloudSyncSetupModal onboarding', () => {
   it.each([
     ['a passkey', { passkeyRecoveryNeeded: true }],
     ['no passkey', { manualRecoveryNeeded: true }],
+    ['recovery not yet known', {}],
   ] as const)(
     'asks for the new key after a reset elsewhere with %s, and does not offer another beside it',
     async (_, recovery) => {

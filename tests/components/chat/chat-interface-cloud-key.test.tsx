@@ -413,7 +413,7 @@ it('keeps a restored key when the session fails to reload after it', async () =>
 
 // Starts fresh with a generated key over cloud data this device cannot
 // open, through the manual recovery screen.
-async function startFresh() {
+async function startFreshToKey() {
   fireEvent.click(
     (await screen.findAllByRole('button', { name: 'Set Up Cloud Sync' }))[0],
   )
@@ -424,7 +424,10 @@ async function startFresh() {
   fireEvent.click(
     await screen.findByRole('button', { name: 'Delete and start fresh' }),
   )
-  fireEvent.click(await screen.findByRole('button', { name: /Let's go!/ }))
+  return screen.findByRole('button', { name: /Let's go!/ })
+}
+async function startFresh() {
+  fireEvent.click(await startFreshToKey())
 }
 
 it.each([
@@ -475,6 +478,28 @@ it('keeps the key a start fresh here replaced for the user to copy, out of use',
   expect(encryptionService.getRetiredKeys()).toEqual([
     { key: RESTORED_KEY, retiredAt: expect.any(String) },
   ])
+})
+
+it('still shows a key started fresh with that this browser cannot store', async () => {
+  passkey.state = { manualRecoveryNeeded: true }
+  passkey.isPrfSupported.mockResolvedValue(false)
+  const registered = lockedCloudAccount({ key_id: null, bundles: {} })
+  const setItem = localStorage.setItem.bind(localStorage)
+  vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+    if (name === USER_ENCRYPTION_KEY)
+      throw new DOMException('Full', 'QuotaExceededError')
+    setItem(name, value)
+  })
+  render(view())
+  await startFreshToKey()
+
+  expect(registered).toHaveLength(1)
+  expect(screen.getByText(/^key_[a-z0-9]{64}$/)).toBeInTheDocument()
+  expect(toasts.toast).toHaveBeenCalledWith(
+    expect.objectContaining({
+      title: 'Your new key could not be saved in this browser',
+    }),
+  )
 })
 
 it.each([

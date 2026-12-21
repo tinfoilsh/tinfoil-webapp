@@ -33,8 +33,11 @@ export function SignoutConfirmationModal({
   const named =
     new Set(encryptionKeys.map(({ workspace }) => workspace?.org)).size > 1
 
+  // Old keys are numbered, as one reset can replace several at once.
+  const oldKeys = encryptionKeys.filter(({ retiredAt }) => retiredAt)
+
   const downloadKeyAsPEM = useCallback(
-    ({ workspace, key, retiredAt }: WorkspaceKey) => {
+    ({ workspace, key, retiredAt }: WorkspaceKey, oldNumber: number) => {
       // Convert the key to PEM format
       const pemContent = `-----BEGIN TINFOIL CHAT ENCRYPTION KEY-----
 ${key.replace('key_', '')}
@@ -45,7 +48,7 @@ ${key.replace('key_', '')}
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
-      link.download = `tinfoil-chat-key-${workspace ? `${workspace.org}-` : ''}${retiredAt ? 'old-' : ''}${keyDate(retiredAt ?? new Date().toISOString())}.pem`
+      link.download = `tinfoil-chat-key-${workspace ? `${workspace.org}-` : ''}${retiredAt ? `old-${oldNumber}-` : ''}${keyDate(retiredAt ?? new Date().toISOString())}.pem`
       document.body.appendChild(link)
       link.click()
       document.body.removeChild(link)
@@ -72,6 +75,8 @@ ${key.replace('key_', '')}
             {named
               ? "You've been signed out. Download the encryption key of each workspace to keep access to its chats on other devices."
               : "You've been signed out. Download your encryption key to keep access to your chats on other devices."}
+            {oldKeys.length > 0 &&
+              ' Old keys only open copies of chats from before Cloud Sync was reset.'}
           </p>
         </div>
 
@@ -79,16 +84,17 @@ ${key.replace('key_', '')}
         {encryptionKeys.map((workspaceKey) => {
           const { workspace, key, retiredAt } = workspaceKey
           const downloaded = downloadedKeys.has(key)
+          const oldNumber = oldKeys.indexOf(workspaceKey) + 1
           const label = [
             named && (workspace?.name ?? 'Personal'),
-            retiredAt && `Old (${keyDate(retiredAt)})`,
+            retiredAt && `Old ${oldNumber} (${keyDate(retiredAt)})`,
           ]
             .filter(Boolean)
             .join(' ')
           return (
             <div key={key}>
               <button
-                onClick={() => downloadKeyAsPEM(workspaceKey)}
+                onClick={() => downloadKeyAsPEM(workspaceKey, oldNumber)}
                 disabled={downloaded}
                 className={`flex w-full items-center justify-center gap-2 rounded-lg border px-4 py-3 text-sm font-medium transition-all ${
                   downloaded

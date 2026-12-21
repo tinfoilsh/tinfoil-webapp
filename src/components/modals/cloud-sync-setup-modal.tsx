@@ -68,8 +68,8 @@ interface CloudSyncSetupModalBaseProps {
   // Reads the key registry for the user to confirm starting fresh over.
   readStartFreshConfirmation: () => Promise<StartFreshConfirmation>
   // A start fresh on another device replaced the key this one held. Starting
-  // fresh again would reset that device in turn, so it is not offered beside
-  // unlocking.
+  // fresh again would reset that device in turn, so it is only a secondary
+  // choice, for a user without the new key.
   resetElsewhere?: boolean
   isDarkMode: boolean
   manualRecoveryNeeded?: boolean
@@ -132,7 +132,7 @@ export function CloudSyncSetupModal({
 }: CloudSyncSetupModalProps) {
   const initialStep: SetupStep = passkeyRecoveryNeeded
     ? 'passkey-recovery'
-    : manualRecoveryNeeded
+    : manualRecoveryNeeded || resetElsewhere
       ? 'generate-or-restore'
       : 'intro'
   const [currentStep, setCurrentStep] = useState<SetupStep>(initialStep)
@@ -266,7 +266,7 @@ export function CloudSyncSetupModal({
       // try keeps it rather than generating one the account then refuses.
       const newKey = generatedKey ?? (await encryptionService.generateKey())
       const keySetupMode = await determineGeneratedKeySetupMode({
-        manualRecoveryNeeded,
+        manualRecoveryNeeded: manualRecoveryNeeded || resetElsewhere,
       })
       setGeneratedKey(newKey)
       setGeneratedKeyMode(keySetupMode)

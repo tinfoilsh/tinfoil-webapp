@@ -47,13 +47,14 @@ export function RetiredKeys({ isDarkMode }: { isDarkMode: boolean }) {
           Cloud Sync was started fresh, so these keys no longer sync anything.
           You may need one to recover chats from before the reset.
         </p>
-        {keys.map(({ key, retiredAt }) => (
+        {keys.map(({ key, retiredAt }, index) => (
           <div
             key={key}
             className="flex flex-wrap items-center justify-between gap-2"
           >
             <span className="text-sm text-content-primary">
-              Replaced {new Date(retiredAt).toLocaleDateString()}
+              Old key {index + 1}, replaced{' '}
+              {new Date(retiredAt).toLocaleDateString()}
             </span>
             <div className="flex flex-wrap items-center gap-2">
               <button

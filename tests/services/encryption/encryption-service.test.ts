@@ -79,6 +79,36 @@ describe('EncryptionService', () => {
       expect(retired()).toEqual([KEY_STRING])
     })
 
+    it('lists no key still in use as the key that replaces it could not be stored', async () => {
+      await service.setKey(ALTERNATIVE_KEY)
+      await service.setKey(KEY_STRING)
+      const setItem = localStorage.setItem.bind(localStorage)
+      vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+        if (value === REPLACEMENT_KEY)
+          throw new DOMException('Full', 'QuotaExceededError')
+        setItem(name, value)
+      })
+
+      await expect(
+        service.setKey(REPLACEMENT_KEY, { retireReplaced: true }),
+      ).rejects.toThrow('Full')
+
+      expect(service.getKey()).toBe(KEY_STRING)
+      expect(service.getStoredAlternatives()).toEqual([ALTERNATIVE_KEY])
+      expect(retired()).toEqual([])
+    })
+
+    it('keeps the other retired keys when one entry is damaged', async () => {
+      localStorage.setItem(
+        RETIRED_ENCRYPTION_KEYS,
+        JSON.stringify([
+          { key: ALTERNATIVE_KEY },
+          { key: KEY_STRING, retiredAt: '2026-12-15T20:27:38Z' },
+        ]),
+      )
+      expect(retired()).toEqual([KEY_STRING])
+    })
+
     it('deletes only the retired key named', async () => {
       await service.setKey(ALTERNATIVE_KEY)
       await service.setKey(KEY_STRING)

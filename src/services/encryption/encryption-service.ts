@@ -34,12 +34,13 @@ export class InvalidEncryptionKeyError extends Error {
   }
 }
 
-const retiredKeysSchema = z.array(
-  z.object({ key: z.string().startsWith('key_'), retiredAt: z.string() }),
-)
+const retiredKeySchema = z.object({
+  key: z.string().startsWith('key_'),
+  retiredAt: z.string(),
+})
 
 /** A key a start fresh replaced. Nothing is sealed or opened with it. */
-export type RetiredKey = z.infer<typeof retiredKeysSchema>[number]
+export type RetiredKey = z.infer<typeof retiredKeySchema>
 
 function dispatchEncryptionKeyChanged(): void {
   if (typeof window !== 'undefined') {
@@ -117,9 +118,9 @@ export class EncryptionService {
     return bytes
   }
 
-  private loadKeyHistoryFromStorage(): string[] {
+  private loadKeyHistoryFromStorage(org?: string | null): string[] {
     const rawHistory = localStorage.getItem(
-      workspaceStorageKey(USER_ENCRYPTION_KEY_HISTORY),
+      workspaceStorageKey(USER_ENCRYPTION_KEY_HISTORY, org),
     )
 
     if (!rawHistory) {
@@ -157,23 +158,25 @@ export class EncryptionService {
 
   /**
    * The keys a start fresh replaced, newest first, in the current workspace
-   * unless another is named. A key in use again is not among them.
+   * unless another is named. A key in use is not among them, as one whose
+   * replacement could not be stored.
    */
   getRetiredKeys(org?: string | null): RetiredKey[] {
     try {
-      const primary = localStorage.getItem(
-        workspaceStorageKey(USER_ENCRYPTION_KEY, org),
+      const inUse = [
+        localStorage.getItem(workspaceStorageKey(USER_ENCRYPTION_KEY, org)),
+        ...this.loadKeyHistoryFromStorage(org),
+      ]
+      const stored: unknown = JSON.parse(
+        localStorage.getItem(
+          workspaceStorageKey(RETIRED_ENCRYPTION_KEYS, org),
+        ) ?? '[]',
       )
-      const parsed = retiredKeysSchema.safeParse(
-        JSON.parse(
-          localStorage.getItem(
-            workspaceStorageKey(RETIRED_ENCRYPTION_KEYS, org),
-          ) ?? '[]',
-        ),
-      )
-      return parsed.success
-        ? parsed.data.filter(({ key }) => key !== primary)
-        : []
+      if (!Array.isArray(stored)) return []
+      return stored.flatMap((entry) => {
+        const { success, data } = retiredKeySchema.safeParse(entry)
+        return success && !inUse.includes(data.key) ? [data] : []
+      })
     } catch {
       return []
     }
