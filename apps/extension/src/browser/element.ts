@@ -371,6 +371,9 @@ export function markPage(
   look: {
     ink: string
     glow: string
+    idle: string
+    active: string
+    edge: string
   },
   // The task the mark is of.
   task: string,
@@ -411,9 +414,8 @@ export function markPage(
         '#layer{position:absolute;inset:0}' +
         // A line and a glow in each of two shades, so that one of them shows
         // on a page of any color.
-        `#glow{position:absolute;inset:0;box-shadow:inset 0 0 0 2px ${look.ink},inset 0 0 0 3px ${look.glow},inset 0 0 20px 4px ${look.ink},inset 0 0 48px 10px ${look.glow};animation:breathe 2.4s ease-in-out infinite alternate}` +
-        '@keyframes breathe{from{opacity:.5}to{opacity:1}}' +
-        '@media (prefers-reduced-motion:reduce){#glow{animation:none}}' +
+        `#glow{position:absolute;inset:0;color:${look.idle};background:${look.edge};opacity:.6;filter:drop-shadow(0 0 1px rgb(0 0 0/.75))}` +
+        `#glow[data-active]{color:${look.active}}` +
         '#arrow,#ring,#pulse{position:absolute;left:0;top:0}' +
         // The cursor is not shown before the task has pointed. It is left out
         // rather than hidden, so that it is out of sight with the layer.
@@ -441,10 +443,12 @@ export function markPage(
       element.append(...parts)
       return element
     }
+    // Only the moving cursor layer leaves the capture. The translucent edge
+    // stays in place, identical for the screenshot and its coordinate checks.
     tree.append(
+      part('glow'),
       part(
         'layer',
-        part('glow'),
         part('pulse'),
         part('ring'),
         shape(
@@ -463,6 +467,7 @@ export function markPage(
     document.documentElement.append(created)
   }
   const tree = host.shadowRoot!
+  tree.getElementById('glow')!.toggleAttribute('data-active', true)
   const layer = tree.getElementById('layer') as HTMLElement
   layer.style.visibility = ''
   if (!point) return Promise.resolve(true)
@@ -527,6 +532,13 @@ export function markPage(
     }
     return true
   })
+}
+
+export function restMark(tag: string) {
+  document.documentElement
+    .querySelector(`:scope > ${tag}`)
+    ?.shadowRoot?.getElementById('glow')
+    ?.removeAttribute('data-active')
 }
 
 // Takes the task's mark out of sight, as while the page is captured, or
