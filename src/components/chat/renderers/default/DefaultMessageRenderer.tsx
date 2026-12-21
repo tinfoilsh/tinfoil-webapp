@@ -92,10 +92,13 @@ const DefaultMessageComponent = ({
   const hasUserAnswers = isUser && !!message.answers?.length
   // A spoken turn names who said each line. One speaker's words show as
   // typed ones do; another's, or several people's, each in their own bubble.
+  // Nobody is named: the words alone are shown, copied and edited.
   const spoken = isUser && message.content ? spokenParts(message.content) : null
   const speakers =
     spoken && (spoken.length > 1 || spoken[0].speaker > 1) ? spoken : null
-  const shownContent = spoken && !speakers ? spoken[0].text : message.content
+  const shownContent = spoken
+    ? spoken.map(({ text }) => text).join('\n')
+    : message.content
   const enterToNewline = useEnterToNewline()
   const [isEditing, setIsEditing] = React.useState(false)
   const [editContent, setEditContent] = React.useState(shownContent || '')
@@ -246,6 +249,11 @@ const DefaultMessageComponent = ({
   }, [message.content, isUser, isLastMessage, isStreaming, showActions])
 
   const USER_MESSAGE_MAX_HEIGHT = 150
+  // A turn of several speakers is a stretch of talk, bubble after bubble.
+  const SPOKEN_TURN_MAX_HEIGHT = 480
+  const userMessageMaxHeight = speakers
+    ? SPOKEN_TURN_MAX_HEIGHT
+    : USER_MESSAGE_MAX_HEIGHT
   const QUOTE_PREVIEW_MAX_LENGTH = 240
   const [isQuoteExpanded, setIsQuoteExpanded] = useState(false)
   const shouldTruncateQuote =
@@ -258,10 +266,10 @@ const DefaultMessageComponent = ({
   React.useEffect(() => {
     if (isUser && userMessageContentRef.current) {
       setIsUserMessageOverflowing(
-        userMessageContentRef.current.scrollHeight > USER_MESSAGE_MAX_HEIGHT,
+        userMessageContentRef.current.scrollHeight > userMessageMaxHeight,
       )
     }
-  }, [isUser, message.content])
+  }, [isUser, message.content, userMessageMaxHeight])
 
   const handleStartEdit = React.useCallback(() => {
     setEditContent(shownContent || '')
@@ -693,8 +701,7 @@ const DefaultMessageComponent = ({
       {(message.content || hasUserAttachments || hasUserAnswers) &&
         !(!isUser && message.timeline && message.timeline.length > 0) && (
           <>
-            {!isEditing && speakers && <SpokenTurn parts={speakers} />}
-            {!isEditing && message.content && !speakers && (
+            {!isEditing && message.content && (
               <div
                 className={`w-full ${isUser ? 'flex justify-end px-4 pb-8 pt-2' : 'px-4 py-2'}`}
               >
@@ -705,7 +712,11 @@ const DefaultMessageComponent = ({
                   {isUser && message.research && !hasUserAnswers && (
                     <ResearchTab />
                   )}
-                  <div className={cn(isUser && USER_MESSAGE_BUBBLE_CLASS_NAME)}>
+                  <div
+                    className={cn(
+                      isUser && !speakers && USER_MESSAGE_BUBBLE_CLASS_NAME,
+                    )}
+                  >
                     <div className="relative">
                       <div
                         ref={isUser ? userMessageContentRef : undefined}
@@ -714,43 +725,54 @@ const DefaultMessageComponent = ({
                           isUserMessageOverflowing &&
                           !isUserMessageExpanded
                             ? {
-                                maxHeight: USER_MESSAGE_MAX_HEIGHT,
+                                maxHeight: userMessageMaxHeight,
                                 overflow: 'hidden',
                               }
                             : undefined
                         }
                       >
-                        <div className={MESSAGE_PROSE_CLASS_NAME}>
-                          {!isUser && isStreaming && isLastMessage ? (
-                            <StreamingContentWrapper isStreaming={true}>
+                        {speakers ? (
+                          <SpokenTurn parts={speakers} />
+                        ) : (
+                          <div className={MESSAGE_PROSE_CLASS_NAME}>
+                            {!isUser && isStreaming && isLastMessage ? (
+                              <StreamingContentWrapper isStreaming={true}>
+                                <StreamingChunkedText
+                                  content={shownContent}
+                                  isDarkMode={isDarkMode}
+                                  isUser={isUser}
+                                  isStreaming={isStreaming}
+                                  citationUrlTitles={citationUrlTitles}
+                                />
+                              </StreamingContentWrapper>
+                            ) : (
                               <StreamingChunkedText
                                 content={shownContent}
                                 isDarkMode={isDarkMode}
                                 isUser={isUser}
-                                isStreaming={isStreaming}
+                                // A user's message is written before it is
+                                // sent, unless it is being heard.
+                                isStreaming={
+                                  isUser ? !!message.isBeingHeard : isStreaming
+                                }
                                 citationUrlTitles={citationUrlTitles}
                               />
-                            </StreamingContentWrapper>
-                          ) : (
-                            <StreamingChunkedText
-                              content={shownContent}
-                              isDarkMode={isDarkMode}
-                              isUser={isUser}
-                              // A user's message is written before it is
-                              // sent, unless it is being heard.
-                              isStreaming={
-                                isUser ? !!message.isBeingHeard : isStreaming
-                              }
-                              citationUrlTitles={citationUrlTitles}
-                            />
-                          )}
-                        </div>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       {isUser &&
                         isUserMessageOverflowing &&
                         !isUserMessageExpanded && (
-                          <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t from-surface-message-user/90 to-transparent" />
+                          <div
+                            className={cn(
+                              'pointer-events-none absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t to-transparent',
+                              speakers
+                                ? 'from-surface-chat-background'
+                                : 'from-surface-message-user/90',
+                            )}
+                          />
                         )}
                     </div>
 

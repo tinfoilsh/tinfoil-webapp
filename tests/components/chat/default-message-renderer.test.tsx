@@ -149,6 +149,37 @@ describe('DefaultMessageRenderer spoken turn with speakers', () => {
     )
   })
 
+  it('copies the words of several speakers without their names', () => {
+    const writeText = vi.fn()
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    renderMessage(
+      spoken('Speaker 1: Which door is it?\nSpeaker 2: The blue one, I think.'),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(
+      'Which door is it?\nThe blue one, I think.',
+    )
+  })
+
+  it('folds a stretch of talk only once it is taller than a typed message may be', () => {
+    const talk = spoken(
+      'Speaker 1: Which door is it?\nSpeaker 2: The blue one, I think.',
+    )
+    const height = vi.spyOn(Element.prototype, 'scrollHeight', 'get')
+    height.mockReturnValue(300)
+    const typed = renderMessage(spoken('Which door is it, do you think?'))
+    expect(typed.getByRole('button', { name: 'Show more' })).toBeVisible()
+    typed.unmount()
+    const short = renderMessage(talk)
+    expect(short.queryByRole('button', { name: 'Show more' })).toBeNull()
+    short.unmount()
+
+    height.mockReturnValue(600)
+    renderMessage(talk)
+    expect(screen.getByRole('button', { name: 'Show more' })).toBeVisible()
+  })
+
   it('gives each speaker a bubble of their own words, and every one after the first an accent', () => {
     renderMessage(
       spoken(
