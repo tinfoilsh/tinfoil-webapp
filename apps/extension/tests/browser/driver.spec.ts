@@ -2114,13 +2114,13 @@ test('a task frames only the tab it is working in', async () => {
   }
 })
 
-test('the white dither stays visible in green throughout a capture', async () => {
+test('the fine dither stays deep teal between actions and during captures', async () => {
   const { page, tabId } = await startFixture('/next')
   await page.setContent('<style>html{background:black}</style>')
   await execute({ action: 'read', tabId })
   const edge = page.locator('tinfoil-cursor #glow')
-  const idle = 'rgb(255, 255, 255)'
-  await expect(edge).toHaveCSS('color', idle)
+  const deepTeal = 'rgb(0, 68, 68)'
+  await expect(edge).toHaveCSS('color', deepTeal)
 
   const during = await edge.evaluateHandle((border) => {
     const cursor = (border.getRootNode() as ShadowRoot).getElementById('layer')!
@@ -2140,8 +2140,8 @@ test('the white dither stays visible in green throughout a capture', async () =>
     return seen
   })
   await execute({ action: 'screenshot', tabId })
-  expect(await during.jsonValue()).toEqual(['rgb(34, 197, 94)'])
-  await expect(edge).toHaveCSS('color', idle)
+  expect(await during.jsonValue()).toEqual([deepTeal])
+  await expect(edge).toHaveCSS('color', deepTeal)
   expect(await edge.evaluate((border) => border.getAnimations().length)).toBe(0)
 
   // Once the capture has settled the viewport, sample neighboring cells
@@ -2154,10 +2154,12 @@ test('the white dither stays visible in green throughout a capture', async () =>
     const { width, height } = image
     const context = new OffscreenCanvas(width, height).getContext('2d')!
     context.drawImage(image, 0, 0)
-    const inked = (x: number, y: number) =>
-      context.getImageData(x, y, 1, 1).data[0] > 0
-    const start = 61
-    const cell = 3
+    const inked = (x: number, y: number) => {
+      const [red, green, blue] = context.getImageData(x, y, 1, 1).data
+      return green > red && green === blue
+    }
+    const start = 60
+    const cell = 1
     return [start, start + cell].map((along) => [
       inked(along, 0),
       inked(width - 1, along),

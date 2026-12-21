@@ -371,8 +371,6 @@ export function markPage(
   look: {
     ink: string
     glow: string
-    idle: string
-    active: string
     edge: string
   },
   // The task the mark is of.
@@ -414,8 +412,7 @@ export function markPage(
         '#layer{position:absolute;inset:0}' +
         // A line and a glow in each of two shades, so that one of them shows
         // on a page of any color.
-        `#glow{position:absolute;inset:0;color:${look.idle};background:${look.edge};opacity:.6;filter:drop-shadow(0 0 1px rgb(0 0 0/.75))}` +
-        `#glow[data-active]{color:${look.active}}` +
+        `#glow{position:absolute;inset:0;color:${look.ink};background:${look.edge};opacity:.9}` +
         '#arrow,#ring,#pulse{position:absolute;left:0;top:0}' +
         // The cursor is not shown before the task has pointed. It is left out
         // rather than hidden, so that it is out of sight with the layer.
@@ -467,7 +464,6 @@ export function markPage(
     document.documentElement.append(created)
   }
   const tree = host.shadowRoot!
-  tree.getElementById('glow')!.toggleAttribute('data-active', true)
   const layer = tree.getElementById('layer') as HTMLElement
   layer.style.visibility = ''
   if (!point) return Promise.resolve(true)
@@ -532,13 +528,6 @@ export function markPage(
     }
     return true
   })
-}
-
-export function restMark(tag: string) {
-  document.documentElement
-    .querySelector(`:scope > ${tag}`)
-    ?.shadowRoot?.getElementById('glow')
-    ?.removeAttribute('data-active')
 }
 
 // Takes the task's mark out of sight, as while the page is captured, or
