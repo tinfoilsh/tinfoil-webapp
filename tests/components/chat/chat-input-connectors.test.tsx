@@ -1,6 +1,6 @@
 import { ChatInput } from '@/components/chat/chat-input'
 import { publish, type HarnessAPI } from '@/services/harness/runtime'
-import type { Connector } from '@/services/harness/types'
+import type { Connector, ConnectorAnswer } from '@/services/harness/types'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createRef } from 'react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -14,8 +14,9 @@ vi.mock('@/components/project', () => ({
     loadingProject: false,
   }),
 }))
+const showToast = vi.fn()
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: vi.fn() }),
+  useToast: () => ({ toast: showToast }),
   toast: vi.fn(),
 }))
 vi.mock('@/components/chat/hooks/use-chat-font', () => ({
@@ -43,6 +44,7 @@ const NOTION: Connector = {
 let api: HarnessAPI
 
 beforeEach(() => {
+  showToast.mockReset()
   api = signIn({ cloud: true, session })
   client.post.mockImplementation(async (path: string) => {
     switch (path) {
@@ -84,6 +86,89 @@ const updates = () =>
   client.post.mock.calls.filter(([path]) => path === '/v1/connectors/update')
 
 describe('the composer’s plugins', () => {
+  it('starts sign-in for the selected plugin without toggling it, and lets a failed request retry', async () => {
+    const plugin: Connector = {
+      ...NOTION,
+      id: 'connector-2',
+      name: 'Vercel',
+      url: 'https://mcp.vercel.com/',
+      status: 'signedOut',
+      enabled: false,
+    }
+    const authorizationUrl = 'https://provider.example/authorize?state=menu'
+    const first = Promise.withResolvers<ConnectorAnswer>()
+    let retry = false
+    const popup = vi.spyOn(window, 'open').mockReturnValue(null)
+    const redirect = vi
+      .spyOn(window.location, 'assign')
+      .mockImplementation(() => {})
+    client.post.mockImplementation(async (path: string) => {
+      switch (path) {
+        case '/v1/session':
+          return structuredClone(session)
+        case '/v1/connectors/list':
+          return { connectors: [NOTION, plugin] }
+        case '/v1/connectors/authorize':
+          return retry ? { connector: plugin, authorizationUrl } : first.promise
+        case '/v1/metadata/favicon':
+          return { status: 'missing' }
+        default:
+          throw new Error(`Unexpected harness request: ${path}`)
+      }
+    })
+    const onManage = renderComposer(true)
+    const action = await screen.findByRole('menuitem', {
+      name: 'Sign in to Vercel',
+    })
+    expect(
+      screen.queryByRole('menuitem', { name: 'Sign in to Notion' }),
+    ).not.toBeInTheDocument()
+    const toggle = screen.getByRole('menuitemcheckbox', { name: 'Vercel' })
+    fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'ArrowDown' })
+    fireEvent.keyDown(
+      screen.getByRole('menuitemcheckbox', { name: 'Notion' }),
+      { key: 'ArrowDown' },
+    )
+    expect(action).toHaveFocus()
+    fireEvent.keyDown(action, { key: 'ArrowDown' })
+    expect(toggle).toHaveFocus()
+    fireEvent.keyDown(toggle, { key: 'ArrowUp' })
+    expect(action).toHaveFocus()
+    fireEvent.click(action)
+    expect(action).toHaveAttribute('aria-busy', 'true')
+    fireEvent.click(action)
+    fireEvent.click(toggle)
+    await act(async () => first.reject(new Error('Offline')))
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        variant: 'destructive',
+        description: 'Something went wrong. Try again.',
+      }),
+    )
+    expect(popup).not.toHaveBeenCalled()
+    expect(action).toHaveAttribute('aria-busy', 'false')
+
+    retry = true
+    fireEvent.click(action)
+    await waitFor(() =>
+      expect(redirect).toHaveBeenCalledExactlyOnceWith(authorizationUrl),
+    )
+    expect(popup).toHaveBeenCalledOnce()
+    const request = [
+      '/v1/connectors/authorize',
+      { key: KEY, id: plugin.id },
+      expect.any(AbortSignal),
+    ]
+    expect(
+      client.post.mock.calls.filter(
+        ([path]) => path === '/v1/connectors/authorize',
+      ),
+    ).toEqual([request, request])
+    expect(updates()).toEqual([])
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expect(onManage).not.toHaveBeenCalled()
+  })
+
   it('filters the list and closes both menus to manage plugins even with no matches', async () => {
     const onManage = renderComposer(true)
     const search = screen.getByRole('searchbox', { name: 'Search plugins' })
@@ -226,9 +311,10 @@ describe('the composer’s plugins', () => {
     ]
     await waitFor(() =>
       expect(
-        screen
-          .getAllByRole('menuitemcheckbox')
-          .map((row) => row.querySelector('img')?.getAttribute('src')),
+        Array.from(
+          screen.getByRole('menu', { name: 'Plugins' }).querySelectorAll('img'),
+          (icon) => icon.getAttribute('src'),
+        ),
       ).toEqual(sites.map((url) => `data:image/svg+xml;base64,${icon(url)}`)),
     )
     const lookups = client.post.mock.calls

@@ -41,6 +41,7 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { PiSpinner } from 'react-icons/pi'
 import { ConnectorIcon } from './components/connector-icon'
 import { CONSTANTS } from './constants'
 
@@ -250,12 +251,28 @@ export function PluginsMenu({
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [toolsFor, setToolsFor] = useState<string | null>(null)
+  const [signingIn, setSigningIn] = useState<string | null>(null)
   const term = query.trim().toLowerCase()
   const matches = connectors.filter(({ name }) =>
     name.toLowerCase().includes(term),
   )
+  const signIn = async (id: string) => {
+    if (!available || signingIn !== null) return
+    setSigningIn(id)
+    try {
+      await list.signIn(id)
+    } catch (cause) {
+      toast({
+        title: 'Could not sign in to the plugin',
+        description: describeConnectorError(cause),
+        variant: 'destructive',
+      })
+    } finally {
+      setSigningIn(null)
+    }
+  }
   const update = (id: string, changes: ConnectorChanges) => {
-    if (!available) return
+    if (!available || signingIn === id) return
     void list.update(id, changes).catch((cause) => {
       toast({
         title: 'Could not change the plugin',
@@ -318,34 +335,61 @@ export function PluginsMenu({
           {matches.map((plugin) => {
             const connected = isConnected(plugin)
             const hasTools = available && connected && plugin.tools.length > 0
+            const busy = signingIn === plugin.id
+            const label = (
+              <>
+                <ConnectorIcon url={plugin.url} name={plugin.name} />
+                <span className="min-w-0 flex-1 truncate" title={plugin.name}>
+                  {plugin.name}
+                </span>
+              </>
+            )
             const toggle = (
               <button
                 key={plugin.id}
                 type="button"
                 role="menuitemcheckbox"
+                aria-label={plugin.name}
                 aria-checked={plugin.enabled}
-                aria-disabled={!available}
+                aria-disabled={!available || busy}
                 onClick={() => update(plugin.id, { enabled: !plugin.enabled })}
                 className={cn(
                   MENU_ROW,
-                  'w-full flex-1 rounded-md pl-2 hover:bg-surface-chat-background aria-disabled:cursor-default aria-disabled:opacity-50',
-                  hasTools ? 'pr-1' : 'pr-9',
+                  'rounded-md hover:bg-surface-chat-background aria-disabled:cursor-default aria-disabled:opacity-50',
+                  connected ? 'w-full flex-1 pl-2' : 'shrink-0 p-1',
+                  connected && (hasTools ? 'pr-1' : 'pr-9'),
                 )}
               >
-                <ConnectorIcon url={plugin.url} name={plugin.name} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate" title={plugin.name}>
-                    {plugin.name}
-                  </span>
-                  {!connected && (
-                    <span className="block text-xs text-content-muted">
-                      Sign in needed
-                    </span>
-                  )}
-                </span>
+                {connected && label}
                 <SwitchTrack checked={plugin.enabled} />
               </button>
             )
+            if (!connected)
+              return (
+                <div key={plugin.id} className={cn(MENU_ROW, 'py-1 pl-2 pr-8')}>
+                  {label}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-label={`Sign in to ${plugin.name}`}
+                    aria-busy={busy}
+                    aria-disabled={!available || signingIn !== null}
+                    onClick={() => void signIn(plugin.id)}
+                    className="relative inline-flex shrink-0 items-center justify-center rounded-md bg-primary px-2 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring active:bg-primary-active aria-disabled:cursor-default aria-disabled:opacity-50 md:py-1"
+                  >
+                    {busy && (
+                      <PiSpinner
+                        className="absolute h-3.5 w-3.5 animate-spin"
+                        aria-hidden
+                      />
+                    )}
+                    <span className={busy ? 'invisible' : undefined}>
+                      Sign in
+                    </span>
+                  </button>
+                  {toggle}
+                </div>
+              )
             if (!hasTools) return toggle
             return (
               <Submenu

@@ -59,3 +59,56 @@ test('plugin menus open side by side with a mouse and one level at a time on a p
   await expect(list).toBeHidden()
   await expect(trigger).toBeVisible()
 })
+
+test('signing in on a narrow screen reveals tools and leaves the switch alone', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 600 })
+  await previewPage(
+    page,
+    `
+    import { useState } from 'react'
+    import { createRoot } from 'react-dom/client'
+    import { PluginsMenu } from './src/components/chat/plugins-menu'
+
+    function Menu() {
+      const [plugin, setPlugin] = useState({
+        id: 'docs',
+        name: 'Team documentation and shared files',
+        url: 'https://docs.example/mcp',
+        enabled: false,
+        status: 'signedOut',
+        tools: [],
+      })
+      const list = {
+        async signIn(id) {
+          if (id === plugin.id) setPlugin(current => ({
+            ...current,
+            status: 'connected',
+            tools: [{ name: 'search', title: 'Search pages', permission: 'ask' }],
+          }))
+        },
+        async update(id, changes) {
+          if (id === plugin.id) setPlugin(current => ({ ...current, ...changes }))
+        },
+      }
+      return <PluginsMenu plugins={{ listed: true, connectors: [plugin], list }} available />
+    }
+    createRoot(document.querySelector('main')).render(<Menu />)
+  `,
+  )
+
+  await page.getByRole('menuitem', { name: 'Plugins', exact: true }).tap()
+  const action = page.getByRole('menuitem', { name: /Sign in to Team/ })
+  const toggle = page.getByRole('menuitemcheckbox', { name: /Team/ })
+  await expect(action).toBeInViewport({ ratio: 1 })
+  await expect(toggle).toBeInViewport({ ratio: 1 })
+  await expect(toggle).not.toBeChecked()
+  await action.tap()
+  await expect(action).toBeHidden()
+  await expect(toggle).not.toBeChecked()
+  await page.getByRole('menuitem', { name: /Team.* tools/ }).tap()
+  await expect(
+    page.getByRole('combobox', { name: /Search pages/ }),
+  ).toHaveValue('ask')
+})
