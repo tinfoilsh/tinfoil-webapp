@@ -3,6 +3,7 @@ import {
   CONNECTORS_SETTINGS,
   listenForSignIns,
   openSignIn,
+  type OpenedSignIn,
   type SignInStatus,
 } from '@/services/connectors/sign-in'
 import {
@@ -169,7 +170,7 @@ export class ConnectorList {
   async add(name: string, url: string): Promise<Connector> {
     const answer = await addConnector(this.api, name, url)
     this.show(answer.connector, true)
-    this.signInIfAsked(answer)
+    this.signInIfAsked(answer, 'tab')
     return answer.connector
   }
 
@@ -177,12 +178,20 @@ export class ConnectorList {
   async signIn(id: string) {
     const answer = await authorizeConnector(this.api, id)
     this.show(answer.connector)
-    this.signInIfAsked(answer)
+    this.signInIfAsked(answer, 'popup')
   }
 
-  private signInIfAsked({ connector, authorizationUrl }: ConnectorAnswer) {
+  private signInIfAsked(
+    { connector, authorizationUrl }: ConnectorAnswer,
+    target: OpenedSignIn['opened'],
+  ) {
     if (!authorizationUrl || this.api.lifetime.signal.aborted) return
-    const opened = openSignIn(authorizationUrl, connector.id, returnAddress())
+    const opened = openSignIn(
+      authorizationUrl,
+      connector.id,
+      returnAddress(),
+      target,
+    )
     if (opened.opened !== 'popup') return
     this.awaited.set(connector.id, opened.signIn)
     this.listen()
