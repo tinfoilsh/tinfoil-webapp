@@ -209,7 +209,7 @@ export const ChatSidebar = memo(function ChatSidebar({
   onMoveChatToProject,
   onRemoveChatFromProject,
   onConvertChatToCloud,
-  onConvertChatToLocal,
+  onConvertChatToLocal: moveToLocal,
   onSettingsClick,
   onReportBugClick,
   onSearchClick,
@@ -291,6 +291,7 @@ export const ChatSidebar = memo(function ChatSidebar({
   const { isLoaded: isAuthLoaded, isSignedIn } = useAuth()
   const localOnlyModeEnabled = useLocalChatsSetting()
   const showStorageTabs = cloudSyncEnabled && localOnlyModeEnabled
+  const onConvertChatToLocal = showStorageTabs ? moveToLocal : undefined
   const [activeTab, setActiveTab] = useState<'cloud' | 'local'>(() => {
     if (currentChatIsBlank && currentChatIsLocalOnly) {
       return 'local'
