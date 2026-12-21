@@ -109,7 +109,9 @@ export async function placeOnDevice(
   originals?: Originals,
   revision?: string,
 ): Promise<StoredThread> {
-  const saved = await store.add(thread, originals)
+  const insert =
+    revision && api.userId ? { replaceCloudCacheFor: api.userId } : undefined
+  const saved = await store.add(thread, originals, insert)
   if (!saved) throw alreadyOnDevice()
   try {
     await api.post(ROUTES.delete, {

@@ -1208,7 +1208,6 @@ export function ChatInterface({
   const handleConvertChatToLocal = async (chatId: string): Promise<void> => {
     try {
       await thread.moveToDevice(chatId)
-      await reloadChats()
       toast({
         title: 'Chat moved to local',
         description: 'The chat is now only stored on this device.',
