@@ -28,8 +28,8 @@ const SUPPORTED_STATUSES = new Set<StripeSubscriptionStatus>([
   'unpaid',
 ])
 
-// Where the subscription was bought: on the web through Stripe, in the iOS
-// app through Apple (RevenueCat), or granted by Tinfoil staff.
+// Where the subscription was bought: on the web through Stripe, in a mobile
+// app through RevenueCat (App Store or Google Play), or granted by Tinfoil staff.
 type ChatSubscriptionSource = 'stripe' | 'ios_revenuecat' | 'backoffice'
 
 const SUPPORTED_SOURCES = new Set<ChatSubscriptionSource>([
@@ -38,6 +38,7 @@ const SUPPORTED_SOURCES = new Set<ChatSubscriptionSource>([
   'backoffice',
 ])
 
+// Store that billed a RevenueCat subscription; missing values default to the App Store.
 export type ChatSubscriptionStore = 'app_store' | 'play_store'
 
 const SUPPORTED_STORES = new Set<ChatSubscriptionStore>([
