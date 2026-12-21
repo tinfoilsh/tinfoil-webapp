@@ -306,6 +306,7 @@ describe('moving a stored chat to this device', () => {
   })
 
   it.each([
+    { syncUserId: undefined },
     { syncUserId: 'bob' },
     { locallyModified: true },
     { projectLocallyModified: true },

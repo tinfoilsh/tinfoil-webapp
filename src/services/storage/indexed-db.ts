@@ -53,7 +53,7 @@ function replaceableCloudCache(
   return (
     !!userId &&
     row.isLocalOnly === false &&
-    (!row.syncUserId || row.syncUserId === userId) &&
+    row.syncUserId === userId &&
     !row.pendingGuestSync &&
     !row.locallyModified &&
     !row.projectLocallyModified &&
