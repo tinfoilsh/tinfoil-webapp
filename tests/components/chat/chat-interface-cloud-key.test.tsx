@@ -421,6 +421,9 @@ async function startFresh() {
   fireEvent.click(
     await screen.findByRole('button', { name: /Yes, start fresh/ }),
   )
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Delete and start fresh' }),
+  )
   fireEvent.click(await screen.findByRole('button', { name: /Let's go!/ }))
 }
 
@@ -451,6 +454,28 @@ it.each([
     ])
   },
 )
+
+it('keeps the key a start fresh here replaced for the user to copy, out of use', async () => {
+  passkey.state = { manualRecoveryNeeded: true }
+  passkey.isPrfSupported.mockResolvedValue(false)
+  const registered = lockedCloudAccount({
+    key_id: 'a1'.repeat(16),
+    etag: 'E1',
+    has_data: true,
+    created_via: 'recovery',
+    bundles: {},
+  })
+  await encryptionService.setKey(RESTORED_KEY)
+  render(view())
+  await startFresh()
+
+  await waitFor(() => expect(registered).toHaveLength(1))
+  expect(encryptionService.getKey()).not.toBe(RESTORED_KEY)
+  expect(encryptionService.getStoredAlternatives()).toEqual([])
+  expect(encryptionService.getRetiredKeys()).toEqual([
+    { key: RESTORED_KEY, retiredAt: expect.any(String) },
+  ])
+})
 
 it.each([
   ['a timed-out passkey', new PasskeyTimeoutError(), 1],
@@ -539,9 +564,13 @@ async function confirmStartFreshAsKeyChanges(current: object) {
     name: /Yes, start fresh/,
   })
   await waitFor(() => expect(confirm).toBeEnabled())
+  fireEvent.click(confirm)
+  const confirmAgain = await screen.findByRole('button', {
+    name: 'Delete and start fresh',
+  })
   // Another device starts fresh while this one shows the confirmation.
   Object.assign(current, { key_id: 'b2'.repeat(32), etag: 'E2' })
-  fireEvent.click(confirm)
+  fireEvent.click(confirmAgain)
 }
 
 it('starts fresh over the key the user confirmed, and asks again once another device changed it', async () => {
@@ -564,6 +593,9 @@ it('starts fresh over the key the user confirmed, and asks again once another de
   const again = screen.getByRole('button', { name: /Yes, start fresh/ })
   await waitFor(() => expect(again).toBeEnabled())
   fireEvent.click(again)
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Delete and start fresh' }),
+  )
 
   await screen.findByRole('heading', { name: 'Success!' })
   expect(registered).toEqual([

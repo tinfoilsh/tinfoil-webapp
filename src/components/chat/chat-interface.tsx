@@ -505,6 +505,9 @@ export function ChatInterface({
   // while auth loads keeps the toolbar from reflowing once Clerk resolves.
   const showPremiumComposerControls = chat_subscription_active
   const encryptionKey = encryptionService.getKey()
+  // A start fresh on another device replaced the key this one held.
+  const cloudSyncReset =
+    !encryptionKey && encryptionService.getRetiredKeys().length > 0
   const [input, setInput] = useState('')
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const [expandedLabel, setExpandedLabel] = useState<
@@ -1548,7 +1551,9 @@ export function ChatInterface({
         )
       else await authorizeCurrentPrimaryKeyOrThrow()
       api.lifetime.signal.throwIfAborted()
-      encryptionService.persistCurrentKeyState()
+      encryptionService.persistCurrentKeyState({
+        retireReplaced: options?.mode === 'explicitStartFresh',
+      })
       // A passkey backup is encrypted again with a new key, so the passkey
       // goes on recovering the key in use.
       if (key !== previous && hasPasskeyBackup()) void updatePasskeyBackup()
@@ -1938,9 +1943,15 @@ export function ChatInterface({
     // Passkey recovery opens because remote chats need unlocking, and a
     // first passkey setup starts here so the cloud sync intro shows first.
     // Without cloud sync every chat stays on this device.
-    if (passkeyRecoveryNeeded || passkeyFirstTimePromptAvailable)
+    if (
+      passkeyRecoveryNeeded ||
+      passkeyFirstTimePromptAvailable ||
+      (cloudSyncReset && manualRecoveryNeeded)
+    )
       setShowCloudSyncSetupModal(true)
   }, [
+    cloudSyncReset,
+    manualRecoveryNeeded,
     passkeyFirstTimePromptAvailable,
     passkeyRecoveryNeeded,
     suppressIntroModals,
@@ -3600,6 +3611,8 @@ export function ChatInterface({
             if (passkeyFirstTimePromptAvailable) {
               dismissFirstTimePasskeyPrompt()
             }
+            // The reset is told once, not on every visit.
+            if (cloudSyncReset && manualRecoveryNeeded) skipPasskeyRecovery()
             if (!encryptionService.getKey() && isCloudSyncEnabled()) {
               setCloudSyncEnabled(false)
             }
@@ -3619,6 +3632,7 @@ export function ChatInterface({
           isDarkMode={isDarkMode}
           passkeyRecoveryNeeded={passkeyRecoveryNeeded}
           manualRecoveryNeeded={manualRecoveryNeeded}
+          resetElsewhere={cloudSyncReset}
           passkeyRecoveryFailure={passkeyRecoveryFailure}
           isContinuePending={isCloudSyncRoutePending}
           onSetupWithPasskey={
