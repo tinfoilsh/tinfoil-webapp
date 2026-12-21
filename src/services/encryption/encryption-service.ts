@@ -2,11 +2,13 @@
 
 import {
   LEGACY_ENCRYPTION_KEY,
+  RETIRED_ENCRYPTION_KEYS,
   USER_ENCRYPTION_KEY,
   USER_ENCRYPTION_KEY_HISTORY,
 } from '@/constants/storage-keys'
 import { workspaceStorageKey } from '@/services/workspaces'
 import { logInfo } from '@/utils/error-handling'
+import { z } from 'zod'
 
 /**
  * Custom event fired whenever the primary chat encryption key changes
@@ -31,6 +33,13 @@ export class InvalidEncryptionKeyError extends Error {
     this.name = 'InvalidEncryptionKeyError'
   }
 }
+
+const retiredKeysSchema = z.array(
+  z.object({ key: z.string().startsWith('key_'), retiredAt: z.string() }),
+)
+
+/** A key a start fresh replaced. Nothing is sealed or opened with it. */
+export type RetiredKey = z.infer<typeof retiredKeysSchema>[number]
 
 function dispatchEncryptionKeyChanged(): void {
   if (typeof window !== 'undefined') {
@@ -146,6 +155,66 @@ export class EncryptionService {
     )
   }
 
+  /**
+   * The keys a start fresh replaced, newest first, in the current workspace
+   * unless another is named. A key in use again is not among them.
+   */
+  getRetiredKeys(org?: string | null): RetiredKey[] {
+    try {
+      const primary = localStorage.getItem(
+        workspaceStorageKey(USER_ENCRYPTION_KEY, org),
+      )
+      const parsed = retiredKeysSchema.safeParse(
+        JSON.parse(
+          localStorage.getItem(
+            workspaceStorageKey(RETIRED_ENCRYPTION_KEYS, org),
+          ) ?? '[]',
+        ),
+      )
+      return parsed.success
+        ? parsed.data.filter(({ key }) => key !== primary)
+        : []
+    } catch {
+      return []
+    }
+  }
+
+  deleteRetiredKey(key: string): void {
+    this.saveRetiredKeys(
+      this.getRetiredKeys().filter((retired) => retired.key !== key),
+    )
+  }
+
+  /**
+   * Stops using `primary` and the keys before it, once a start fresh on
+   * another device replaced them. They are kept as retired keys before they
+   * leave their own storage, so no failure loses them. Returns false, having
+   * done nothing, when `primary` is no longer the key held or another is
+   * being set up.
+   */
+  retireHeldKeys(primary: string): boolean {
+    if (this.getKey() !== primary) return false
+    if (this.currentKeyString && this.currentKeyString !== primary) return false
+    this.addRetiredKeys([primary, ...this.loadKeyHistoryFromStorage()])
+    this.clearKey()
+    return true
+  }
+
+  private addRetiredKeys(keys: string[]): void {
+    if (keys.length === 0) return
+    const retiredAt = new Date().toISOString()
+    this.saveRetiredKeys([
+      ...keys.map((key) => ({ key, retiredAt })),
+      ...this.getRetiredKeys().filter(({ key }) => !keys.includes(key)),
+    ])
+  }
+
+  private saveRetiredKeys(keys: RetiredKey[]): void {
+    const name = workspaceStorageKey(RETIRED_ENCRYPTION_KEYS)
+    if (keys.length) localStorage.setItem(name, JSON.stringify(keys))
+    else localStorage.removeItem(name)
+  }
+
   // Generate a new encryption key
   async generateKey(): Promise<string> {
     const key = await crypto.subtle.generateKey(
@@ -179,12 +248,14 @@ export class EncryptionService {
     return null
   }
 
-  // Set encryption key from alphanumeric string
+  // Set encryption key from alphanumeric string. With `retireReplaced`, as
+  // for a start fresh, the keys it replaces are retired instead of joining
+  // the history.
   async setKey(
     keyString: string,
-    options: { persist?: boolean } = {},
+    options: { persist?: boolean; retireReplaced?: boolean } = {},
   ): Promise<void> {
-    const { persist = true } = options
+    const { persist = true, retireReplaced = false } = options
     const previousKey =
       this.currentKeyString ??
       localStorage.getItem(workspaceStorageKey(USER_ENCRYPTION_KEY))
@@ -204,6 +275,11 @@ export class EncryptionService {
         previousKey,
         ...history.filter((storedKey) => storedKey !== previousKey),
       ]
+    }
+
+    if (persist && retireReplaced) {
+      this.addRetiredKeys(history)
+      history = []
     }
 
     if (persist) {
@@ -240,9 +316,16 @@ export class EncryptionService {
    * accepting it), and only then persists it. Until this runs an
    * interrupted activation leaves storage untouched, so it can never
    * strand a local-only key the registry would later reject.
+   * `retireReplaced` is as for `setKey`.
    */
-  persistCurrentKeyState(): void {
+  persistCurrentKeyState({
+    retireReplaced = false,
+  }: { retireReplaced?: boolean } = {}): void {
     if (!this.currentKeyString) return
+    if (retireReplaced) {
+      this.addRetiredKeys(this.fallbackKeyStrings)
+      this.fallbackKeyStrings = []
+    }
     const previousKey = localStorage.getItem(
       workspaceStorageKey(USER_ENCRYPTION_KEY),
     )
