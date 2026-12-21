@@ -35,6 +35,27 @@ describe('spokenParts', () => {
     ])
   })
 
+  it('counts words, not letters, for who said most of a sentence', () => {
+    expect(
+      spokenParts(
+        'Speaker 1: Is it far to\nSpeaker 2: Johannesburg international?',
+      ),
+    ).toEqual([
+      { speaker: 1, text: 'Is it far to Johannesburg international?' },
+    ])
+  })
+
+  it('leaves a whole sentence with its speaker when the next one is split', () => {
+    expect(
+      spokenParts(
+        'Speaker 1: Hello there. I think\nSpeaker 2: we should really go now.\nSpeaker 2: Come on.',
+      ),
+    ).toEqual([
+      { speaker: 1, text: 'Hello there.' },
+      { speaker: 2, text: 'I think we should really go now. Come on.' },
+    ])
+  })
+
   it('gives an evenly split sentence to the speaker before it', () => {
     expect(
       spokenParts('Speaker 1: Okay.\nSpeaker 2: one\nSpeaker 1: two'),
@@ -49,6 +70,7 @@ describe('spokenParts', () => {
 
   it('reads no speakers into a message that does not start with one', () => {
     expect(spokenParts('Speaker one said hi')).toBeNull()
+    expect(spokenParts(`Speaker ${'9'.repeat(400)}: hi`)).toBeNull()
     expect(spokenParts('Notes\nSpeaker 2: hello there')).toBeNull()
     expect(spokenParts('')).toBeNull()
   })
@@ -72,10 +94,18 @@ describe('hasSecondVoice', () => {
     ).toBe(false)
   })
 
-  it('waits for more than a word or two from another voice', () => {
+  it('waits for a fourth word in a row from another voice', () => {
     expect(hasSecondVoice('Speaker 1: I will go.\nSpeaker 2: Okay.')).toBe(
       false,
     )
+    expect(
+      hasSecondVoice('Speaker 1: I will go.\nSpeaker 2: See you tomorrow.'),
+    ).toBe(false)
+    expect(
+      hasSecondVoice(
+        'Speaker 1: I will go.\nSpeaker 2: See you there tomorrow.',
+      ),
+    ).toBe(true)
   })
 
   it('finds none in the words of one speaker', () => {

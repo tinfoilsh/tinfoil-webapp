@@ -8,8 +8,11 @@ export interface SpokenPart {
 }
 
 // How the voice harness names who said a line of a spoken turn, for the
-// model that reads it and in the chat that keeps it: "Speaker 2: words".
-const SPEAKER_LINE = /^Speaker (\d+): (.*)$/
+// model that reads it and in the chat that keeps it: "Speaker 2: words". A
+// number of more digits than a room holds people is no speaker's.
+const SPEAKER_LINE = /^Speaker (\d{1,3}): (.*)$/
+// A sentence with what closes it, or what is left of the text without one.
+const SENTENCES = /[^.?!…]*[.?!…]+["')\]]*|[^.?!…]+$/g
 const SENTENCE_END = /[.?!…]["')\]]*$/
 
 /**
@@ -35,11 +38,11 @@ export const heardWords = (turns: string[]): string =>
 
 const wordsOf = (text: string) => text.split(/\s+/u).filter(Boolean).length
 
-/** Who said most of the run, or the speaker before it when nobody did. */
-function mostSaid(run: SpokenPart[], before: number | undefined): number {
+/** Who said most words of a sentence, or the speaker before it on a tie. */
+function mostSaid(pieces: SpokenPart[], before: number | undefined): number {
   const said = new Map<number, number>()
-  for (const part of run)
-    said.set(part.speaker, (said.get(part.speaker) ?? 0) + part.text.length)
+  for (const { speaker, text } of pieces)
+    said.set(speaker, (said.get(speaker) ?? 0) + wordsOf(text))
   const most = Math.max(...said.values())
   const leading = [...said.keys()].filter(
     (speaker) => said.get(speaker) === most,
@@ -50,17 +53,23 @@ function mostSaid(run: SpokenPart[], before: number | undefined): number {
 /**
  * Gives each sentence to one speaker. A short turn can come split in the
  * middle of a sentence: such a sentence goes whole to the speaker who said
- * most of it.
+ * most of its words, and the sentences around it stay whose they were.
  */
 function settled(parts: SpokenPart[]): SpokenPart[] {
+  const pieces = parts.flatMap(({ speaker, text }) =>
+    (text.match(SENTENCES) ?? [text])
+      .map((sentence) => ({ speaker, text: sentence.trim() }))
+      .filter((piece) => piece.text),
+  )
   const whole: SpokenPart[] = []
-  for (let at = 0; at < parts.length;) {
+  for (let at = 0; at < pieces.length;) {
     let end = at
-    while (end < parts.length - 1 && !SENTENCE_END.test(parts[end].text)) end++
-    const run = parts.slice(at, end + 1)
+    while (end < pieces.length - 1 && !SENTENCE_END.test(pieces[end].text))
+      end++
+    const sentence = pieces.slice(at, end + 1)
     const last = whole.at(-1)
-    const speaker = mostSaid(run, last?.speaker)
-    const text = run.map((part) => part.text).join(' ')
+    const speaker = mostSaid(sentence, last?.speaker)
+    const text = sentence.map((piece) => piece.text).join(' ')
     if (last?.speaker === speaker) last.text += ` ${text}`
     else whole.push({ speaker, text })
     at = end + 1
