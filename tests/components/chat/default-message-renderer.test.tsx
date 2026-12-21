@@ -128,6 +128,27 @@ describe('DefaultMessageRenderer spoken turn with speakers', () => {
     expect(view.container.querySelector('[data-accent]')).toBeNull()
   })
 
+  it('copies and edits the words of the one speaker without that name', () => {
+    const writeText = vi.fn()
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    render(
+      <Renderer
+        message={spoken('Speaker 1: Which door is it?')}
+        messageIndex={0}
+        model={model}
+        isDarkMode={false}
+        onEditMessage={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('Which door is it?')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit message' }))
+    expect(screen.getByRole('textbox', { name: 'Edit message' })).toHaveValue(
+      'Which door is it?',
+    )
+  })
+
   it('gives each speaker a bubble of their own words, and every one after the first an accent', () => {
     renderMessage(
       spoken(

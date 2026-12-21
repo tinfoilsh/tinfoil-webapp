@@ -98,7 +98,7 @@ const DefaultMessageComponent = ({
   const shownContent = spoken && !speakers ? spoken[0].text : message.content
   const enterToNewline = useEnterToNewline()
   const [isEditing, setIsEditing] = React.useState(false)
-  const [editContent, setEditContent] = React.useState(message.content || '')
+  const [editContent, setEditContent] = React.useState(shownContent || '')
   const handleListKeyDown = useListEditing(editContent, setEditContent)
   const [copiedUser, setCopiedUser] = React.useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = React.useState(false)
@@ -264,7 +264,7 @@ const DefaultMessageComponent = ({
   }, [isUser, message.content])
 
   const handleStartEdit = React.useCallback(() => {
-    setEditContent(message.content || '')
+    setEditContent(shownContent || '')
     setIsEditing(true)
     setTimeout(() => {
       if (editTextareaRef.current) {
@@ -275,15 +275,15 @@ const DefaultMessageComponent = ({
         )
       }
     }, 0)
-  }, [message.content])
+  }, [shownContent])
 
   const handleCancelEdit = React.useCallback(() => {
     setIsEditing(false)
-    setEditContent(message.content || '')
+    setEditContent(shownContent || '')
     setTimeout(() => {
       editButtonRef.current?.focus()
     }, 0)
-  }, [message.content])
+  }, [shownContent])
 
   const handleSubmitEdit = React.useCallback(() => {
     if (editContent.trim() && onEditMessage) {
@@ -338,12 +338,12 @@ const DefaultMessageComponent = ({
   }, [messageIndex, onRegenerateMessage])
 
   const handleCopyUser = React.useCallback(() => {
-    if (message.content) {
-      navigator.clipboard.writeText(message.content)
+    if (shownContent) {
+      navigator.clipboard.writeText(shownContent)
       setCopiedUser(true)
       setTimeout(() => setCopiedUser(false), 2000)
     }
-  }, [message.content])
+  }, [shownContent])
 
   // Format the message date (short for display, full for tooltip)
   const { formattedDate, fullDate } = React.useMemo(() => {
