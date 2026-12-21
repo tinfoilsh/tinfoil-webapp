@@ -90,6 +90,12 @@ vi.mock(
   'firebase/messaging',
   async () => (await import('../../services/notifications/push-fixture')).fcm,
 )
+vi.mock(
+  'firebase/installations',
+  async () =>
+    (await import('../../services/notifications/push-fixture'))
+      .firebaseInstallations,
+)
 
 vi.mock('@/services/passkey', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/passkey')>()),

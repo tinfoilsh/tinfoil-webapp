@@ -7,16 +7,23 @@ import {
   unregisterPushDevice,
 } from '@/services/notifications/push-notifications'
 import { REPLY_TAG_RETENTION_MS } from '@/services/notifications/reply-tags'
+import { logError } from '@/utils/error-handling'
 import { IDBKeyRange as FakeIDBKeyRange, IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   fcm,
   FCM_TOKEN,
   FIREBASE_VAPID_KEY,
+  firebaseInstallations,
   held,
   installPushBrowser,
 } from './push-fixture'
 import { storedReplyTags } from './reply-tags-fixture'
+
+const firebaseApp = vi.hoisted(() => {
+  const app = { name: 'app' }
+  return { app, initializeApp: vi.fn(() => app) }
+})
 
 vi.mock('@/config', async (original) => {
   const { FIREBASE_CONFIG, FIREBASE_VAPID_KEY } = await import('./push-fixture')
@@ -26,8 +33,12 @@ vi.mock('@/config', async (original) => {
     FIREBASE_VAPID_KEY,
   }
 })
-vi.mock('firebase/app', () => ({ initializeApp: () => ({ name: 'app' }) }))
+vi.mock('firebase/app', () => ({ initializeApp: firebaseApp.initializeApp }))
 vi.mock('firebase/messaging', async () => (await import('./push-fixture')).fcm)
+vi.mock(
+  'firebase/installations',
+  async () => (await import('./push-fixture')).firebaseInstallations,
+)
 vi.mock('@/utils/error-handling', () => ({
   logError: vi.fn(),
   logInfo: vi.fn(),
@@ -81,6 +92,8 @@ function ask(
 beforeEach(() => {
   vi.stubGlobal('indexedDB', new IDBFactory())
   vi.stubGlobal('IDBKeyRange', FakeIDBKeyRange)
+  firebaseApp.initializeApp.mockClear()
+  vi.mocked(logError).mockReset()
   signInAs('alice')
 })
 
@@ -371,33 +384,103 @@ describe('an account change while a notification is being set up', () => {
 })
 
 describe('revoking the browser’s push registration', () => {
-  it('has FCM unregister the installation and ends the subscription, with no account’s credentials', async () => {
+  it('has FCM unregister the installation, deletes the Firebase installation, and ends the subscription, with no account’s credentials', async () => {
     const browser = installPushBrowser({
       permission: 'granted',
       registered: true,
+    })
+    const order: string[] = []
+    fcm.unregister.mockImplementation(async () => {
+      order.push('unregister')
+      browser.state.token = null
+    })
+    firebaseInstallations.deleteInstallations.mockImplementation(async () => {
+      order.push('deleteInstallations')
+      browser.state.installationId = null
     })
     const requests = controlplane()
     signInAs('bob')
 
     await revokePushRegistration()
 
+    expect(order).toEqual(['unregister', 'deleteInstallations'])
     expect(browser.state.token).toBeNull()
+    expect(browser.state.installationId).toBeNull()
     expect(browser.state.subscribed).toBe(false)
+    expect(browser.subscription.unsubscribe).toHaveBeenCalledOnce()
     expect(fcm.unregister.mock.calls).toEqual([[browser.messaging]])
+    expect(firebaseInstallations.getInstallations.mock.calls).toEqual([
+      [firebaseApp.app],
+    ])
+    expect(firebaseInstallations.deleteInstallations.mock.calls).toEqual([
+      [browser.installations],
+    ])
     expect(requests).not.toHaveBeenCalled()
   })
 
-  it('ends the subscription when FCM cannot be reached', async () => {
+  it('gives the next account on this browser a fresh installation ID after revocation', async () => {
+    installPushBrowser()
+    const requests = controlplane()
+
+    await expect(ask({ userId: 'alice' }).outcome).resolves.toBe('confirmed')
+    await revokePushRegistration()
+
+    signInAs('bob')
+    await expect(ask({ userId: 'bob' }).outcome).resolves.toBe('confirmed')
+
+    const tokens = devicesRequests(requests).map(({ body }) => body.token)
+    expect(tokens).toEqual(['fcm-token-1', 'fcm-token-2'])
+  })
+
+  it('deletes the installation and ends the subscription when FCM cannot be reached', async () => {
     const browser = installPushBrowser({
       permission: 'granted',
       registered: true,
     })
-    fcm.unregister.mockRejectedValue(new TypeError('Failed to fetch'))
+    const fcmError = new TypeError('Failed to fetch')
+    fcm.unregister.mockRejectedValue(fcmError)
 
     await revokePushRegistration()
 
     expect(fcm.unregister).toHaveBeenCalledOnce()
+    expect(firebaseInstallations.deleteInstallations.mock.calls).toEqual([
+      [browser.installations],
+    ])
+    expect(browser.state.installationId).toBeNull()
+    expect(browser.subscription.unsubscribe).toHaveBeenCalledOnce()
     expect(browser.state.subscribed).toBe(false)
+    expect(logError).toHaveBeenCalledWith(
+      'Failed to unregister this browser from FCM',
+      fcmError,
+      {
+        component: 'push-notifications',
+        action: 'revokePushRegistration',
+      },
+    )
+  })
+
+  it('ends the subscription and logs without throwing when deleting the Firebase installation fails', async () => {
+    const browser = installPushBrowser({
+      permission: 'granted',
+      registered: true,
+    })
+    const deleteError = new TypeError('Failed to fetch')
+    firebaseInstallations.deleteInstallations.mockRejectedValue(deleteError)
+
+    await expect(revokePushRegistration()).resolves.toBeUndefined()
+
+    expect(fcm.unregister).toHaveBeenCalledOnce()
+    expect(firebaseInstallations.deleteInstallations).toHaveBeenCalledOnce()
+    expect(browser.subscription.unsubscribe).toHaveBeenCalledOnce()
+    expect(browser.state.subscribed).toBe(false)
+    expect(logError).toHaveBeenCalledWith(
+      'Failed to delete Firebase installation',
+      deleteError,
+      {
+        component: 'push-notifications',
+        action: 'revokePushRegistration',
+      },
+    )
   })
 
   it('ends the subscription once FCM has not answered by the deadline', async () => {
@@ -425,6 +508,35 @@ describe('revoking the browser’s push registration', () => {
     await revoking
 
     expect(browser.state.subscribed).toBe(false)
+    expect(firebaseInstallations.deleteInstallations).not.toHaveBeenCalled()
+  })
+
+  it('ends the subscription once deleting the Firebase installation misses the deadline', async () => {
+    const browser = installPushBrowser({
+      permission: 'granted',
+      registered: true,
+    })
+    const deleting = held()
+    firebaseInstallations.deleteInstallations.mockImplementation(() => {
+      deleting.resolve()
+      return held<void>().promise
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let revoked = false
+
+    const revoking = revokePushRegistration().then(() => {
+      revoked = true
+    })
+    await deleting.promise
+    await vi.advanceTimersByTimeAsync(PUSH_REVOKE_TIMEOUT_MS - 1)
+    expect(revoked).toBe(false)
+    expect(browser.state.subscribed).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(1)
+    await revoking
+
+    expect(browser.subscription.unsubscribe).toHaveBeenCalledOnce()
+    expect(browser.state.subscribed).toBe(false)
   })
 
   it('ends the subscription without a prompt when permission was taken back', async () => {
@@ -438,6 +550,7 @@ describe('revoking the browser’s push registration', () => {
     expect(browser.requestPermission).not.toHaveBeenCalled()
     expect(fcm.register).not.toHaveBeenCalled()
     expect(fcm.unregister).toHaveBeenCalledOnce()
+    expect(firebaseInstallations.deleteInstallations).toHaveBeenCalledOnce()
     expect(browser.state.subscribed).toBe(false)
   })
 
@@ -446,8 +559,12 @@ describe('revoking the browser’s push registration', () => {
 
     await revokePushRegistration()
 
+    expect(firebaseApp.initializeApp).not.toHaveBeenCalled()
+    expect(fcm.isSupported).not.toHaveBeenCalled()
     expect(fcm.register).not.toHaveBeenCalled()
     expect(fcm.unregister).not.toHaveBeenCalled()
+    expect(firebaseInstallations.getInstallations).not.toHaveBeenCalled()
+    expect(firebaseInstallations.deleteInstallations).not.toHaveBeenCalled()
     expect(browser.serviceWorker.register).not.toHaveBeenCalled()
     expect(browser.state.subscribed).toBe(false)
   })
@@ -472,6 +589,7 @@ describe('revoking the browser’s push registration', () => {
       order.push('register:start')
       await inFlight.promise
       browser.state.subscribed = true
+      browser.state.installationId = FCM_TOKEN
       browser.state.token = FCM_TOKEN
       onRegistered?.(FCM_TOKEN)
       order.push('register:done')
@@ -479,7 +597,10 @@ describe('revoking the browser’s push registration', () => {
     fcm.unregister.mockImplementation(async () => {
       order.push('unregister')
       browser.state.token = null
-      browser.state.subscribed = false
+    })
+    firebaseInstallations.deleteInstallations.mockImplementation(async () => {
+      order.push('deleteInstallations')
+      browser.state.installationId = null
     })
 
     const first = ask()
@@ -489,13 +610,20 @@ describe('revoking the browser’s push registration', () => {
 
     await Promise.resolve()
     expect(fcm.unregister).not.toHaveBeenCalled()
+    expect(firebaseInstallations.deleteInstallations).not.toHaveBeenCalled()
 
     inFlight.resolve()
     await Promise.all([first.outcome, queued.outcome, revoking])
 
     expect(fcm.register).toHaveBeenCalledOnce()
-    expect(order).toEqual(['register:start', 'register:done', 'unregister'])
+    expect(order).toEqual([
+      'register:start',
+      'register:done',
+      'unregister',
+      'deleteInstallations',
+    ])
     expect(browser.state.token).toBeNull()
+    expect(browser.state.installationId).toBeNull()
     expect(browser.state.subscribed).toBe(false)
   })
 })

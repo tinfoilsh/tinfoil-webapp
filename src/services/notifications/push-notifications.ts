@@ -71,7 +71,8 @@ async function firebaseMessaging() {
   ])
   if (!(await sdk.isSupported()))
     throw new Error('This browser does not support Firebase messaging')
-  return { sdk, messaging: sdk.getMessaging(initializeApp(FIREBASE_CONFIG)) }
+  const app = initializeApp(FIREBASE_CONFIG)
+  return { app, sdk, messaging: sdk.getMessaging(app) }
 }
 
 // Resolves once the registration has an active worker, which subscribing it
@@ -350,9 +351,30 @@ export async function revokePushRegistration(): Promise<void> {
       await settleWithAbortSignal(priorOps, deadline)
       held = await heldSubscription()
       if (!held || !pushNotificationsConfigured()) return
-      const { sdk, messaging } = await firebaseMessaging()
+      const { app, sdk, messaging } = await firebaseMessaging()
       deadline.throwIfAborted()
-      await sdk.unregister(messaging)
+      try {
+        await sdk.unregister(messaging)
+      } catch (error) {
+        if (deadline.aborted) throw error
+        logError('Failed to unregister this browser from FCM', error, {
+          component: 'push-notifications',
+          action: 'revokePushRegistration',
+        })
+      }
+      deadline.throwIfAborted()
+      try {
+        const { getInstallations, deleteInstallations } =
+          await import('firebase/installations')
+        deadline.throwIfAborted()
+        await deleteInstallations(getInstallations(app))
+      } catch (error) {
+        if (deadline.aborted) throw error
+        logError('Failed to delete Firebase installation', error, {
+          component: 'push-notifications',
+          action: 'revokePushRegistration',
+        })
+      }
     })
     fidOps = revoke.then(
       () => {},

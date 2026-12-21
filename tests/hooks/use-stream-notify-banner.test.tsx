@@ -52,6 +52,12 @@ vi.mock(
   'firebase/messaging',
   async () => (await import('../services/notifications/push-fixture')).fcm,
 )
+vi.mock(
+  'firebase/installations',
+  async () =>
+    (await import('../services/notifications/push-fixture'))
+      .firebaseInstallations,
+)
 vi.mock('@/utils/error-handling', () => ({
   logError: vi.fn(),
   logInfo: vi.fn(),
