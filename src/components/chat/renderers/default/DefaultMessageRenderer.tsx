@@ -1,5 +1,6 @@
 import { GenUIToolCallRenderer } from '@/components/chat/genui/GenUIToolCallRenderer'
 import { cn } from '@/components/ui/utils'
+import { spokenParts } from '@/services/harness/voice-speakers'
 import {
   ArrowUturnLeftIcon,
   ForwardIcon,
@@ -40,6 +41,7 @@ import { ReadAloudButton } from '../components/ReadAloudButton'
 import { ResearchTab } from '../components/ResearchTab'
 import { SentAnswers } from '../components/SentAnswers'
 import { SourcesButton } from '../components/SourcesButton'
+import { SpokenTurn } from '../components/SpokenTurn'
 import { StreamingChunkedText } from '../components/StreamingChunkedText'
 import { StreamingContentWrapper } from '../components/StreamingContentWrapper'
 import { StreamingTracerDot } from '../components/StreamingTracerDot'
@@ -88,6 +90,12 @@ const DefaultMessageComponent = ({
   const isUser = message.role === 'user'
   const hasUserAttachments = isUser && !!message.attachments?.length
   const hasUserAnswers = isUser && !!message.answers?.length
+  // A spoken turn names who said each line. One speaker's words show as
+  // typed ones do; another's, or several people's, each in their own bubble.
+  const spoken = isUser && message.content ? spokenParts(message.content) : null
+  const speakers =
+    spoken && (spoken.length > 1 || spoken[0].speaker > 1) ? spoken : null
+  const shownContent = spoken && !speakers ? spoken[0].text : message.content
   const enterToNewline = useEnterToNewline()
   const [isEditing, setIsEditing] = React.useState(false)
   const [editContent, setEditContent] = React.useState(message.content || '')
@@ -685,7 +693,8 @@ const DefaultMessageComponent = ({
       {(message.content || hasUserAttachments || hasUserAnswers) &&
         !(!isUser && message.timeline && message.timeline.length > 0) && (
           <>
-            {!isEditing && message.content && (
+            {!isEditing && speakers && <SpokenTurn parts={speakers} />}
+            {!isEditing && message.content && !speakers && (
               <div
                 className={`w-full ${isUser ? 'flex justify-end px-4 pb-8 pt-2' : 'px-4 py-2'}`}
               >
@@ -715,7 +724,7 @@ const DefaultMessageComponent = ({
                           {!isUser && isStreaming && isLastMessage ? (
                             <StreamingContentWrapper isStreaming={true}>
                               <StreamingChunkedText
-                                content={message.content}
+                                content={shownContent}
                                 isDarkMode={isDarkMode}
                                 isUser={isUser}
                                 isStreaming={isStreaming}
@@ -724,7 +733,7 @@ const DefaultMessageComponent = ({
                             </StreamingContentWrapper>
                           ) : (
                             <StreamingChunkedText
-                              content={message.content}
+                              content={shownContent}
                               isDarkMode={isDarkMode}
                               isUser={isUser}
                               // A user's message is written before it is

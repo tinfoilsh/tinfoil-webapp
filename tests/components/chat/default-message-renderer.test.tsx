@@ -110,6 +110,47 @@ describe('DefaultMessageRenderer words of a user message', () => {
   })
 })
 
+describe('DefaultMessageRenderer spoken turn with speakers', () => {
+  const spoken = (content: string): Message => ({
+    role: 'user',
+    content,
+    timestamp: new Date('2026-12-21T09:00:00.000Z'),
+  })
+  // The bubble whose own words are these, and the accent it is given.
+  const accentOf = (words: string) =>
+    screen.getByText(words).getAttribute('data-accent')
+
+  it('shows the words of the one speaker as typed ones, without the name the harness gave them', () => {
+    const view = renderMessage(spoken('Speaker 1: Which door is it?'))
+
+    expect(view.container.textContent).toContain('Which door is it?')
+    expect(view.container.textContent).not.toContain('Speaker 1')
+    expect(view.container.querySelector('[data-accent]')).toBeNull()
+  })
+
+  it('gives each speaker a bubble of their own words, and every one after the first an accent', () => {
+    renderMessage(
+      spoken(
+        'Speaker 1: Which door is it?\n' +
+          'Speaker 2: The blue one.\n' +
+          'Speaker 2: It is on the left.\n' +
+          'Speaker 3: No, the red one is right.',
+      ),
+    )
+
+    expect(accentOf('Which door is it?')).toBeNull()
+    expect(accentOf('The blue one. It is on the left.')).toBe('blue')
+    expect(accentOf('No, the red one is right.')).toBe('oak')
+  })
+
+  it('sets another speaker apart when a turn is theirs alone, in an accent that is not the page own', () => {
+    act(() => publish({ profile: { accent: 'blue' } }))
+    renderMessage(spoken('Speaker 2: I can pick you up at eight.'))
+
+    expect(accentOf('I can pick you up at eight.')).toBe('oak')
+  })
+})
+
 describe('DefaultMessageRenderer reply of a spoken conversation', () => {
   it('prints the reply as the voice reaches its words, after its run wrote it whole', async () => {
     const content = 'The second door, on the left. Mind the step.'

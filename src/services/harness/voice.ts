@@ -129,6 +129,12 @@ export const VOICE_TURN_DETECTION = {
 export const VOICE_INTERRUPTION_MODE = 'intentional'
 
 /**
+ * The people near the microphone are told apart by their voices, so that
+ * the chat shows who said what and the assistant reads it so.
+ */
+export const VOICE_DIARIZATION = {}
+
+/**
  * The gain replies are played with, behind the voice client's limiter: a
  * phone's loudspeaker is quiet while its microphone is open.
  */

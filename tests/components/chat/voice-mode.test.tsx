@@ -8,6 +8,7 @@ import { ERROR_ACTIONS, ERROR_CODES } from '@/services/harness/protocol'
 import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import {
+  VOICE_DIARIZATION,
   VOICE_LOUDNESS,
   VOICE_TURN_DETECTION,
   voiceChoice,
@@ -104,6 +105,21 @@ const said = (transcript: string, itemId = 'item-1'): ServerEvent => ({
   type: 'conversation.item.input_audio_transcription.completed',
   item_id: itemId,
   transcript,
+})
+// A part of a turn that the harness heard one speaker say.
+const part = (
+  speaker: string,
+  text: string,
+  itemId = 'item-1',
+): ServerEvent => ({
+  type: 'conversation.item.input_audio_transcription.segment',
+  item_id: itemId,
+  content_index: 0,
+  id: `${itemId}-${speaker}-${text}`,
+  speaker,
+  text,
+  start: 0,
+  end: 1,
 })
 const tell = (event: ServerEvent) => act(() => made.onEvent?.(event))
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
@@ -383,7 +399,10 @@ describe('voice mode', () => {
     expect(made.session).toEqual({
       interruptions: 'intentional',
       audio: {
-        input: { turn_detection: VOICE_TURN_DETECTION },
+        input: {
+          turn_detection: VOICE_TURN_DETECTION,
+          diarization: VOICE_DIARIZATION,
+        },
       },
     })
     expect(made.loudness).toBe(VOICE_LOUDNESS)
@@ -430,6 +449,26 @@ describe('voice mode', () => {
     })
     tell(heard('Thanks', 'item-3'))
     expect(chat.hear).toHaveBeenLastCalledWith('Thanks')
+  })
+
+  it('shows who said each part of a turn, as the chat keeps it', async () => {
+    const { chat } = voiceChat()
+    await started(chat)
+
+    tell(heard('What is'))
+    expect(chat.hear).toHaveBeenLastCalledWith('What is')
+    tell(part('Speaker 1', 'What is it?'))
+    tell(said('What is it?'))
+    expect(chat.hear).toHaveBeenLastCalledWith('Speaker 1: What is it?')
+
+    // Two people in one turn, then words nobody is named for yet.
+    tell(part('Speaker 2', 'I do not know.', 'item-2'))
+    tell(part('Speaker 1', 'Then ask.', 'item-2'))
+    tell(said('I do not know. Then ask.', 'item-2'))
+    tell(heard('Hello', 'item-3'))
+    expect(chat.hear).toHaveBeenLastCalledWith(
+      'Speaker 1: What is it?\nSpeaker 2: I do not know.\nSpeaker 1: Then ask. Hello',
+    )
   })
 
   it('withdraws a rejected echo without losing a short interruption that follows it', async () => {

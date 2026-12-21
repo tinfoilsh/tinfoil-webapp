@@ -3,6 +3,7 @@ import { useHarness } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
 import {
   keepVoiceChoice,
+  VOICE_DIARIZATION,
   VOICE_INTERRUPTION_MODE,
   VOICE_LOUDNESS,
   VOICE_TURN_DETECTION,
@@ -12,6 +13,7 @@ import {
   voiceTransport,
   type VoiceChoice,
 } from '@/services/harness/voice'
+import { heardWords, speakerLine } from '@/services/harness/voice-speakers'
 import { useReloadHold } from '@/services/reload-when-updated'
 import type { VoiceStatus } from '@tinfoil/chat-ui/voice-bar'
 import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
@@ -212,14 +214,13 @@ export function useVoiceMode({
       }
       // The turns heard that no reply answers yet, and the words heard so
       // far of the one under way: a caller who goes on before the reply is
-      // still saying one message.
+      // still saying one message. A turn is kept as the lines its speakers
+      // said, which the harness names as it does in the chat's own copy.
       const said = new Map<string, string>()
       const saying = new Map<string, string>()
+      const told = new Map<string, string[]>()
       const show = () => {
-        const words = [...said.values(), ...saying.values()]
-          .map((text) => text.trim())
-          .filter(Boolean)
-          .join(' ')
+        const words = heardWords([...said.values(), ...saying.values()])
         chat.hear(words)
         setHearing(words !== '')
         replyOwed = said.size > 0
@@ -266,14 +267,23 @@ export function useVoiceMode({
             )
             show()
             break
+          case 'conversation.item.input_audio_transcription.segment':
+            told.set(event.item_id, [
+              ...(told.get(event.item_id) ?? []),
+              speakerLine(event.speaker, event.text),
+            ])
+            break
           case 'conversation.item.input_audio_transcription.completed':
-          case 'conversation.item.input_audio_transcription.failed':
+          case 'conversation.item.input_audio_transcription.failed': {
             transcribing.delete(event.item_id)
             saying.delete(event.item_id)
+            const lines = told.get(event.item_id)
+            told.delete(event.item_id)
             if ('transcript' in event && event.transcript?.trim())
-              said.set(event.item_id, event.transcript)
+              said.set(event.item_id, lines?.join('\n') ?? event.transcript)
             show()
             break
+          }
           case 'response.skipped':
             // The caller may already be saying the next turn when the
             // harness rules out an interruption.
@@ -325,7 +335,10 @@ export function useVoiceMode({
         session: {
           interruptions: VOICE_INTERRUPTION_MODE,
           audio: {
-            input: { turn_detection: VOICE_TURN_DETECTION },
+            input: {
+              turn_detection: VOICE_TURN_DETECTION,
+              diarization: VOICE_DIARIZATION,
+            },
             ...(initialVoice && { output: initialVoice }),
           },
         },
