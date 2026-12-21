@@ -277,18 +277,18 @@
     --highlight: var(--color-brand-light);
   }
 
-  /* The fills that set the speakers of a voice conversation apart: light
-     shades of the palette's blue, green and gray, the same in both themes,
-     with text in brand-dark. The names are those of SPEAKER_SHADES in
+  /* The fills that set the speakers of a voice conversation apart: pastel
+     shades of blue, green and gray, the same in both themes, with text in
+     brand-dark. The names are those of SPEAKER_SHADES in
      src/services/harness/voice-speakers.ts. */
   [data-speaker-shade='blue'] {
-    --speaker-shade: var(--color-accent-light);
+    --speaker-shade: 196 38% 82%;
   }
   [data-speaker-shade='green'] {
-    --speaker-shade: 178.9 26.7% 60.4%;
+    --speaker-shade: 172 30% 77%;
   }
   [data-speaker-shade='gray'] {
-    --speaker-shade: 200 8% 66%;
+    --speaker-shade: 205 12% 81%;
   }
 }
 
