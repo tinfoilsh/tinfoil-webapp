@@ -752,7 +752,7 @@ describe('settings opening', () => {
       expect(localStorage.getItem(SETTINGS_CLOUD_SYNC_ENABLED)).toBe('false')
     })
 
-    it('turns sync on and off with a key and offers local chats while on', async () => {
+    it('turns sync on and off without offering local chats to new users', async () => {
       render(
         <Harness
           initialTab="cloud-sync"
@@ -770,20 +770,10 @@ describe('settings opening', () => {
       )
       expect(localStorage.getItem(SETTINGS_CLOUD_SYNC_ENABLED)).toBe('true')
 
-      const localChats = screen.getByRole('checkbox', {
-        name: 'Enable local chats',
-      })
-      expect(localChats).not.toBeChecked()
-      fireEvent.click(localChats)
-      await waitFor(() => expect(localChats).toBeChecked())
-      expect(localStorage.getItem(SETTINGS_LOCAL_ONLY_MODE_ENABLED)).toBe(
-        'true',
-      )
       expect(
-        screen.getByText(
-          'Local chats will be permanently erased when you sign out. Treat local chats as temporary.',
-        ),
-      ).toBeInTheDocument()
+        screen.queryByRole('checkbox', { name: 'Enable local chats' }),
+      ).not.toBeInTheDocument()
+      expect(screen.queryByText('Local Chats')).not.toBeInTheDocument()
 
       fireEvent.click(
         screen.getByRole('checkbox', { name: 'Encrypted Cloud Sync' }),
@@ -800,6 +790,45 @@ describe('settings opening', () => {
       expect(
         screen.queryByRole('checkbox', { name: 'Enable local chats' }),
       ).not.toBeInTheDocument()
+    })
+
+    it('lets an existing user turn local chats off once and keeps the setting hidden', async () => {
+      localStorage.setItem(SETTINGS_LOCAL_ONLY_MODE_ENABLED, 'true')
+      const page = (
+        <Harness
+          initialTab="cloud-sync"
+          isSignedIn
+          encryptionKey={`key_${'ab'.repeat(32)}`}
+        />
+      )
+      const { unmount } = render(page)
+      const localChats = () =>
+        screen.queryByRole('checkbox', { name: 'Enable local chats' })
+      expect(localChats()).not.toBeInTheDocument()
+      fireEvent.click(
+        screen.getByRole('checkbox', { name: 'Encrypted Cloud Sync' }),
+      )
+      const toggle = await screen.findByRole('checkbox', {
+        name: 'Enable local chats',
+      })
+      expect(toggle).toBeChecked()
+      expect(
+        screen.getByText(
+          'Local chats will be permanently erased when you sign out. Treat local chats as temporary.',
+        ),
+      ).toBeInTheDocument()
+      fireEvent.click(toggle)
+      expect(localChats()).not.toBeInTheDocument()
+      expect(localStorage.getItem(SETTINGS_LOCAL_ONLY_MODE_ENABLED)).toBe(
+        'false',
+      )
+      unmount()
+      render(page)
+      expect(
+        screen.getByRole('checkbox', { name: 'Encrypted Cloud Sync' }),
+      ).toBeChecked()
+      expect(localChats()).not.toBeInTheDocument()
+      expect(screen.queryByText('Local Chats')).not.toBeInTheDocument()
     })
   })
 })

@@ -3789,7 +3789,7 @@ ${encryptionKey.replace('key_', '')}
                     )}
 
                   {/* Local Chats Section */}
-                  {cloudSyncEnabled && (
+                  {cloudSyncEnabled && localChatsEnabled && (
                     <div className="space-y-3">
                       <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                         Local Chats
@@ -3807,24 +3807,22 @@ ${encryptionKey.replace('key_', '')}
                                 Enable local chats
                               </div>
                               <div className="font-aeonik-fono text-xs text-content-muted">
-                                Enable to create chats that stay only on this
-                                device and are never synced to the cloud.
+                                Turning this off hides the Local tab. You can’t
+                                turn local chats back on.
                               </div>
                             </div>
                             <ToggleSwitch
                               aria-label="Enable local chats"
                               checked={localChatsEnabled}
-                              onChange={setLocalOnlyModeEnabled}
+                              onChange={() => setLocalOnlyModeEnabled(false)}
                             />
                           </div>
-                          {localChatsEnabled && (
-                            <div className="rounded-md border border-highlight/30 bg-primary/10 px-3 py-2">
-                              <p className="text-xs font-medium text-highlight">
-                                Local chats will be permanently erased when you
-                                sign out. Treat local chats as temporary.
-                              </p>
-                            </div>
-                          )}
+                          <div className="rounded-md border border-highlight/30 bg-primary/10 px-3 py-2">
+                            <p className="text-xs font-medium text-highlight">
+                              Local chats will be permanently erased when you
+                              sign out. Treat local chats as temporary.
+                            </p>
+                          </div>
                         </div>
                       </div>
                     </div>
