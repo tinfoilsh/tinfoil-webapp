@@ -448,7 +448,7 @@ describe('accepting the offer', () => {
     expect(stateOf(result)).toBe('hidden')
   })
 
-  it('asks about a later run under a tag of its own, without registering the browser again', async () => {
+  it('refreshes the device registration and uses a separate tag for a later run', async () => {
     installPushBrowser()
     const requests = controlplane()
     const { result, ask, finish } = await openChat()
@@ -463,7 +463,7 @@ describe('accepting the offer', () => {
     await clickNotify(result)
 
     expect(stateOf(result)).toBe('confirmed')
-    expect(requests).toHaveBeenCalledOnce()
+    expect(requests).toHaveBeenCalledTimes(2)
     const asked = notifyRequests()
     expect(asked).toEqual([
       expect.objectContaining({ runId: first.runId }),
@@ -634,6 +634,7 @@ describe('an account that always asks to be notified', () => {
     const second = await ask()
     pass(DELAY)
     await settled(() => notifyRequests().length === 2)
+    expect(requests).toHaveBeenCalledTimes(2)
     expect(notifyRequests()[1]).toEqual(
       expect.objectContaining({ runId: second.runId, device: FCM_TOKEN }),
     )

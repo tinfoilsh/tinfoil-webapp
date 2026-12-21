@@ -80,7 +80,6 @@ function ask(
 ) {
   const notify = vi.fn(async (_tag: string, _device: string) => true)
   const outcome = notifyWhenReplyReady({
-    userId: 'alice',
     session: new AbortController().signal,
     path: CHAT_PATH,
     notify,
@@ -196,21 +195,25 @@ describe('asking to be notified of a reply', () => {
     expect(fcm.register).toHaveBeenCalledOnce()
   })
 
-  it('registers a token once for an account on a page, and again for another account', async () => {
+  it('refreshes the same installation for each reply with the current account’s credentials', async () => {
     installPushBrowser()
     const requests = controlplane()
 
-    await ask().outcome
-    const second = ask()
-    await second.outcome
-    expect(devicesRequests(requests)).toHaveLength(1)
-    expect(second.notify).toHaveBeenCalledOnce()
-
+    await expect(ask().outcome).resolves.toBe('confirmed')
+    await expect(ask().outcome).resolves.toBe('confirmed')
     signInAs('bob')
-    await ask({ userId: 'bob' }).outcome
-    expect(
-      devicesRequests(requests).map(({ authorization }) => authorization),
-    ).toEqual(['Bearer alice-token', 'Bearer bob-token'])
+    await expect(ask().outcome).resolves.toBe('confirmed')
+
+    const registration = {
+      method: 'POST',
+      url: DEVICES_URL,
+      body: { token: FCM_TOKEN, kind: 'fid' },
+    }
+    expect(devicesRequests(requests)).toEqual([
+      { ...registration, authorization: 'Bearer alice-token' },
+      { ...registration, authorization: 'Bearer alice-token' },
+      { ...registration, authorization: 'Bearer bob-token' },
+    ])
   })
 
   it('fails without registering anything when permission is refused', async () => {
@@ -422,11 +425,11 @@ describe('revoking the browser’s push registration', () => {
     installPushBrowser()
     const requests = controlplane()
 
-    await expect(ask({ userId: 'alice' }).outcome).resolves.toBe('confirmed')
+    await expect(ask().outcome).resolves.toBe('confirmed')
     await revokePushRegistration()
 
     signInAs('bob')
-    await expect(ask({ userId: 'bob' }).outcome).resolves.toBe('confirmed')
+    await expect(ask().outcome).resolves.toBe('confirmed')
 
     const tokens = devicesRequests(requests).map(({ body }) => body.token)
     expect(tokens).toEqual(['fcm-token-1', 'fcm-token-2'])

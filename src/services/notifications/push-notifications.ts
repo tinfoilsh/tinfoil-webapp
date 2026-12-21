@@ -12,9 +12,11 @@ const PUSH_DEVICE_KIND_FID = 'fid'
 // it goes on without them.
 export const PUSH_REVOKE_TIMEOUT_MS = 5_000
 
+// Do not use this as a cache policy:
 // The device registration this page last made with the control plane, which
 // it does not make again.
-let registered: { userId: string; token: string } | null = null
+// The control plane refreshes that record on every POST for the same FID.
+
 // Serializes FCM register/unregister operations so concurrent callers never
 // overwrite each other's single onRegistered handler or recreate a push
 // subscription after revocation begins.
@@ -164,7 +166,6 @@ async function devicesRequest(
 type ReplyNotification = 'confirmed' | 'unneeded' | 'failed'
 
 interface ReplyNotificationRequest {
-  userId: string
   // Ends with the account's session on this page, as when it signs out or
   // another account signs in.
   session: AbortSignal
@@ -213,7 +214,7 @@ export function notifyWhenReplyReadyIfPermitted(
 }
 
 async function setUpReplyNotification(
-  { userId, session, path, notify }: ReplyNotificationRequest,
+  { session, path, notify }: ReplyNotificationRequest,
   permit: () => Promise<NotificationPermission>,
   // The function that asked, which a failure is logged under.
   action: string,
@@ -240,10 +241,9 @@ async function setUpReplyNotification(
     session.throwIfAborted()
     if (epoch !== revocationEpoch) return 'failed'
 
-    if (registered?.userId !== userId || registered.token !== token) {
-      await devicesRequest('POST', token, session)
-      registered = { userId, token }
-    }
+    await devicesRequest('POST', token, session)
+    session.throwIfAborted()
+    if (epoch !== revocationEpoch) return 'failed'
 
     tag = crypto.randomUUID()
     await rememberReplyTag(tag, path)
@@ -324,7 +324,6 @@ export async function unregisterPushDevice(
       const token = await heldFid(held.registration, signal, epoch)
       if (token) await devicesRequest('DELETE', token, signal)
     })
-    registered = null
   } catch (error) {
     if (!session.aborted)
       logError('Failed to unregister this browser for notifications', error, {
@@ -342,7 +341,6 @@ export async function unregisterPushDevice(
  * none. The push subscription ends even when FCM cannot be reached.
  */
 export async function revokePushRegistration(): Promise<void> {
-  registered = null
   revocationEpoch += 1
   const priorOps = fidOps
   try {
