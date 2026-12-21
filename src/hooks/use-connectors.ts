@@ -317,7 +317,11 @@ export function useConnectors() {
       ...UNLISTED,
       offered,
       list,
-      error: keyLocked ? PLUGIN_UNLOCK_HINT : (error ?? null),
+      error: keyLocked
+        ? PLUGIN_UNLOCK_HINT
+        : error
+          ? 'Your account could not be loaded. Try again in Settings.'
+          : null,
     }
   return { ...state, offered, list }
 }

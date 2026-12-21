@@ -259,9 +259,15 @@ describe('the composer’s plugins', () => {
     )
   })
 
-  it('explains a locked key and lists plugins once the key is unlocked', async () => {
-    publish({ keyLocked: true, keyReady: false, error: 'Key required' })
+  it('keeps account errors private and lists plugins once the key is unlocked', async () => {
+    const detail = 'Internal account error details'
+    publish({ keyLocked: false, keyReady: false, error: detail })
     renderComposer(true)
+    expect(screen.queryByText(detail)).not.toBeInTheDocument()
+    expect(
+      screen.getByText(/Your account could not be loaded/),
+    ).toBeInTheDocument()
+    act(() => publish({ keyLocked: true, error: 'Key required' }))
     const hint = screen.getByText(/Unlock your encryption key in Cloud Sync/)
     expect(
       client.post.mock.calls.some(([path]) => path === '/v1/connectors/list'),
