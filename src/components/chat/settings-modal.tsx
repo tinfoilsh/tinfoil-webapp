@@ -4263,8 +4263,8 @@ ${encryptionKey.replace('key_', '')}
                             >
                               <div className="font-aeonik-fono text-xs text-content-muted">
                                 {importsOnDevice
-                                  ? 'Re-import a Tinfoil conversations export. When cloud sync is off, chats and attachments stay in this browser.'
-                                  : 'Re-import a Tinfoil conversations export or backup archive into your encrypted account.'}
+                                  ? 'Import a Tinfoil export or recovery ZIP. Chats and available files stay in this browser.'
+                                  : 'Import a Tinfoil export, backup, or recovery ZIP with its available files into your encrypted account.'}
                               </div>
                               <input
                                 ref={tinfoilFileInputRef}
@@ -4319,7 +4319,7 @@ ${encryptionKey.replace('key_', '')}
                     >
                       <div className="font-aeonik-fono text-xs text-content-muted">
                         {isSignedIn
-                          ? 'Export all your conversations as a ZIP archive. This format can be re-imported into Tinfoil Chat.'
+                          ? 'Export your conversations and available attachments as a re-importable ZIP. Anyone with the ZIP can read the chats and original uploads.'
                           : 'Export the guest chats in this browser as a ZIP archive. This format can be re-imported into Tinfoil Chat.'}
                       </div>
                       <button

@@ -970,6 +970,30 @@ export class IndexedDBStorage {
     return this.protectRead(this.getChatInternal(id, localOnly))
   }
 
+  // Opening a chat only needs to know which downloads are available. Fetch
+  // the bytes of a large upload when the user asks for it.
+  async originalIds(chatId: string): Promise<Set<string>> {
+    await this.waitForSaveQueue()
+    const db = await this.ensureDB()
+    return this.protectRead(
+      new Promise<Set<string>>((resolve, reject) => {
+        const request = db
+          .transaction(ATTACHMENT_ORIGINALS_STORE, 'readonly')
+          .objectStore(ATTACHMENT_ORIGINALS_STORE)
+          .index(ATTACHMENT_PAYLOADS_CHAT_INDEX)
+          .getAllKeys(IDBKeyRange.only(chatId))
+        request.onsuccess = () => {
+          const ids = new Set<string>()
+          for (const key of request.result)
+            if (Array.isArray(key) && typeof key[1] === 'string')
+              ids.add(key[1])
+          resolve(ids)
+        }
+        request.onerror = () => reject(request.error)
+      }),
+    )
+  }
+
   async getAttachmentOriginals(
     chatId: string,
     attachmentIds: readonly string[],
