@@ -12,46 +12,109 @@ const CONNECTION_ERROR: StreamErrorInfo = {
 }
 
 describe('StreamErrorBanner', () => {
+  const RESETS_AT = '2026-07-24T11:00:00Z'
+  const resetLabel = new Date(RESETS_AT).toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+
+  // Whatever the error asks of the client, a free plan limit offers Premium
+  // alone and never shows the service's own message.
   it.each([
     {
-      code: 'CONTEXT_TOO_LARGE',
-      expected: 'This chat is too long for the free plan.',
+      name: 'a free chat too long with earlier messages',
+      error: {
+        code: 'CONTEXT_TOO_LARGE',
+        kind: 'free_chat',
+        action: 'revise',
+        hasEarlierMessages: true,
+      },
+      expected:
+        'Free plan limitThis chat is too long for the free plan. Start a new chat to keep going for free.',
     },
     {
-      code: 'MODEL_UNAVAILABLE',
-      expected: 'This model requires a subscription.',
+      name: 'a free chat whose first message is too long',
+      error: {
+        code: 'CONTEXT_TOO_LARGE',
+        kind: 'free_chat',
+        action: 'revise',
+        hasEarlierMessages: false,
+      },
+      expected:
+        'Free plan limitThis message is too long for the free plan. Send a shorter message or a smaller file.',
     },
     {
-      code: 'SUBSCRIPTION_REQUIRED',
-      expected: 'This feature requires a subscription.',
+      name: 'a model the free plan does not offer',
+      error: { code: 'MODEL_UNAVAILABLE', kind: 'free_chat', action: 'retry' },
+      expected:
+        'Free plan limitThis model needs Premium. Choose another model to keep going for free.',
     },
-  ])(
-    'offers an upgrade and shows fixed copy for a free $code refusal',
-    ({ code, expected }) => {
+    {
+      name: 'a file too large for the free plan',
+      error: {
+        code: 'ATTACHMENT_TOO_LARGE',
+        kind: 'free_chat',
+        action: 'revise',
+      },
+      expected:
+        'Free plan limitThis file is too large for the free plan. Remove it or choose a smaller file to keep going for free.',
+    },
+    {
+      name: 'a feature the free plan does not offer',
+      error: {
+        code: 'SUBSCRIPTION_REQUIRED',
+        kind: 'free_chat',
+        action: 'stop',
+      },
+      expected:
+        'Free plan limitThis feature needs Premium. Start a new chat to keep going for free.',
+    },
+    {
+      name: 'the free daily limit with its reset time',
+      error: {
+        code: 'QUOTA_EXHAUSTED',
+        kind: 'free_daily',
+        action: 'wait',
+        resetsAt: RESETS_AT,
+      },
+      expected: `Daily free limit reachedYou've used today's free messages. Upgrade to Premium to keep chatting, or come back after ${resetLabel}.`,
+    },
+    {
+      name: 'the free daily limit without a reset time',
+      error: { code: 'QUOTA_EXHAUSTED', kind: 'free_daily', action: 'wait' },
+      expected:
+        "Daily free limit reachedYou've used today's free messages. Upgrade to Premium to keep chatting, or come back later.",
+    },
+  ] as const)('offers only Premium for $name', ({ error, expected }) => {
+    const upgrade = vi.fn()
+    window.addEventListener(REQUEST_UPGRADE_EVENT, upgrade)
+    try {
+      const onRetry = vi.fn()
       render(
         <StreamErrorBanner
-          error={{
-            code,
-            message: 'raw service log message',
-            kind: 'free_chat',
-            action: 'revise',
-          }}
+          error={{ ...error, message: 'raw service log message' }}
           isDarkMode={false}
-          onRetry={vi.fn()}
+          onRetry={onRetry}
           onDismiss={vi.fn()}
         />,
       )
-      expect(screen.getByRole('alert')).toHaveTextContent('Free plan limit')
       expect(screen.getByRole('alert')).toHaveTextContent(expected)
-      expect(screen.getByRole('alert')).not.toHaveTextContent(
-        'raw service log message',
-      )
-      expect(screen.getByRole('button', { name: /upgrade/i })).toBeEnabled()
       expect(
-        screen.queryByRole('button', { name: /try again|resend/i }),
+        screen.queryByText(/raw service log message/),
       ).not.toBeInTheDocument()
-    },
-  )
+      expect(screen.getAllByRole('button')).toEqual([
+        screen.getByRole('button', { name: 'Upgrade to Premium' }),
+        screen.getByRole('button', { name: 'Dismiss error' }),
+      ])
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Upgrade to Premium' }),
+      )
+      expect(upgrade).toHaveBeenCalledOnce()
+      expect(onRetry).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener(REQUEST_UPGRADE_EVENT, upgrade)
+    }
+  })
 
   it('explains an authentication failure without blaming connectivity', () => {
     render(
@@ -552,32 +615,6 @@ describe('StreamErrorBanner', () => {
     expect(
       screen.queryByRole('button', { name: /Resend|Try again/ }),
     ).not.toBeInTheDocument()
-  })
-
-  it('offers an upgrade for an exhausted free daily quota', () => {
-    const upgrade = vi.fn()
-    window.addEventListener(REQUEST_UPGRADE_EVENT, upgrade)
-    try {
-      render(
-        <StreamErrorBanner
-          error={{
-            code: 'QUOTA_EXHAUSTED',
-            kind: 'free_daily',
-            message: 'The daily quota is exhausted',
-          }}
-          isDarkMode={false}
-          onDismiss={vi.fn()}
-          onRetry={vi.fn()}
-        />,
-      )
-      expect(screen.getByRole('alert')).toHaveTextContent('Daily limit reached')
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Upgrade to Premium' }),
-      )
-      expect(upgrade).toHaveBeenCalledOnce()
-    } finally {
-      window.removeEventListener(REQUEST_UPGRADE_EVENT, upgrade)
-    }
   })
 
   it('sends the user to add API credits once those paying past the hourly limit run out', () => {

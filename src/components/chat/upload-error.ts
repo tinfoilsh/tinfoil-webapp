@@ -1,4 +1,7 @@
-import { DAILY_RATE_LIMIT_MESSAGE } from '@/constants/rate-limits'
+import {
+  DAILY_RATE_LIMIT_MESSAGE,
+  FREE_MESSAGES_USED_MESSAGE,
+} from '@/constants/rate-limits'
 import { ERROR_CODES, QUOTA_KINDS } from '@/services/harness/protocol'
 import { HarnessError } from '@/services/harness/sse'
 import { usageLimit } from '@tinfoil/chat-client/usage-limit'
@@ -29,7 +32,9 @@ export function uploadErrorMessage(
         ? `${API_CREDITS_RAN_OUT}. ${API_CREDITS_RAN_OUT_SUGGESTION}`
         : kind === 'hourly'
           ? `You've reached your ${usageLimit(error.detail.rateLimit?.windowHours)}.`
-          : DAILY_RATE_LIMIT_MESSAGE
+          : kind === QUOTA_KINDS.freeDaily
+            ? FREE_MESSAGES_USED_MESSAGE
+            : DAILY_RATE_LIMIT_MESSAGE
     return error.message || fallback
   }
   return error instanceof Error && error.message ? error.message : fallback
