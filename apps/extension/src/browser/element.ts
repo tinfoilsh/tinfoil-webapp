@@ -543,6 +543,7 @@ export function restMark(tag: string) {
 
 // Takes the task's mark out of sight, as while the page is captured, or
 // brings it back. Says whether the page has one.
+// Only the cursor and its click effects are hidden. The dithered border stays visible.
 export function hideMark(tag: string, hidden: boolean): boolean {
   const FADE_MS = 200
   const layer = document.documentElement

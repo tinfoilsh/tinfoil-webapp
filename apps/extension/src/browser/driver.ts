@@ -972,6 +972,8 @@ export class BrowserDriver {
 
   // Captures the page without the task's mark, which is no part of what
   // the page shows.
+  // The cursor can move between captures, so only its layer is excluded.
+  // Both images include the same static border for coordinate checks.
   private async capture(
     root: Session,
     page: Page,
