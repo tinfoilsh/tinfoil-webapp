@@ -231,7 +231,7 @@ export function useVoiceMode({
       let company = false
       const show = () => {
         const words = heardWords([...said.values(), ...saying.values()])
-        chat.hear(words)
+        chat.hear(words, replies)
         setHearing(words !== '')
         replyOwed = [...said.keys()].some((item) => !passed.has(item))
         if (!company && hasSecondVoice(words)) {

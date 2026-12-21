@@ -421,9 +421,9 @@ describe('voice mode', () => {
 
     tell(heard('What '))
     tell(heard('is it'))
-    expect(chat.hear).toHaveBeenLastCalledWith('What is it')
+    expect(chat.hear).toHaveBeenLastCalledWith('What is it', 0)
     tell(said('What is it?'))
-    expect(chat.hear).toHaveBeenLastCalledWith('What is it?')
+    expect(chat.hear).toHaveBeenLastCalledWith('What is it?', 0)
 
     // The caller goes on before the reply.
     tell({
@@ -432,9 +432,9 @@ describe('voice mode', () => {
       reason: 'turn_continued',
     })
     tell(heard('And why', 'item-2'))
-    expect(chat.hear).toHaveBeenLastCalledWith('What is it? And why')
+    expect(chat.hear).toHaveBeenLastCalledWith('What is it?\nAnd why', 0)
     tell(said('And why?', 'item-2'))
-    expect(chat.hear).toHaveBeenLastCalledWith('What is it? And why?')
+    expect(chat.hear).toHaveBeenLastCalledWith('What is it?\nAnd why?', 0)
 
     // Once a reply starts, the next turn is a message of its own.
     tell({
@@ -448,7 +448,7 @@ describe('voice mode', () => {
       },
     })
     tell(heard('Thanks', 'item-3'))
-    expect(chat.hear).toHaveBeenLastCalledWith('Thanks')
+    expect(chat.hear).toHaveBeenLastCalledWith('Thanks', 1)
   })
 
   it('shows who said each part of a turn, as the chat keeps it', async () => {
@@ -456,10 +456,10 @@ describe('voice mode', () => {
     await started(chat)
 
     tell(heard('What is'))
-    expect(chat.hear).toHaveBeenLastCalledWith('What is')
+    expect(chat.hear).toHaveBeenLastCalledWith('What is', 0)
     tell(part('Speaker 1', 'What is it?'))
     tell(said('What is it?'))
-    expect(chat.hear).toHaveBeenLastCalledWith('Speaker 1: What is it?')
+    expect(chat.hear).toHaveBeenLastCalledWith('Speaker 1: What is it?', 0)
 
     // Two people in one turn, then words nobody is named for yet.
     tell(part('Speaker 2', 'I do not know.', 'item-2'))
@@ -467,7 +467,8 @@ describe('voice mode', () => {
     tell(said('I do not know. Then ask.', 'item-2'))
     tell(heard('Hello', 'item-3'))
     expect(chat.hear).toHaveBeenLastCalledWith(
-      'Speaker 1: What is it?\nSpeaker 2: I do not know.\nSpeaker 1: Then ask. Hello',
+      'Speaker 1: What is it?\nSpeaker 2: I do not know.\nSpeaker 1: Then ask.\nHello',
+      0,
     )
   })
 
@@ -515,6 +516,7 @@ describe('voice mode', () => {
     })
     expect(chat.hear).toHaveBeenLastCalledWith(
       'Speaker 2: Are you still coming for dinner tonight?',
+      0,
     )
     await advance(TEN_SECONDS_MS - 1)
     expect(page.result.current.active).toBe(true)
@@ -550,7 +552,7 @@ describe('voice mode', () => {
       item_id: 'item-1',
       reason: 'not_an_interruption',
     })
-    expect(chat.hear).toHaveBeenLastCalledWith('')
+    expect(chat.hear).toHaveBeenLastCalledWith('', 0)
     expect(page.result.current.hearing).toBe(false)
     expect(page.result.current.status).toBe('speaking')
 
@@ -562,10 +564,10 @@ describe('voice mode', () => {
       item_id: 'item-2',
       reason: 'not_an_interruption',
     })
-    expect(chat.hear).toHaveBeenLastCalledWith('Stop')
+    expect(chat.hear).toHaveBeenLastCalledWith('Stop', 0)
     expect(page.result.current.hearing).toBe(true)
     tell(said('Stop!', 'item-3'))
-    expect(chat.hear).toHaveBeenLastCalledWith('Stop!')
+    expect(chat.hear).toHaveBeenLastCalledWith('Stop!', 0)
   })
 
   it('uses client echo cancellation on iPhone even when the browser offers it', async () => {
@@ -644,7 +646,7 @@ describe('voice mode', () => {
     act(() => made.onActivity?.('speaking'))
     speak('reply-2', 'item-1', 'Wait')
     tell(heard('Actually, stop'))
-    expect(chat.hear).toHaveBeenLastCalledWith('Actually, stop')
+    expect(chat.hear).toHaveBeenLastCalledWith('Actually, stop', 2)
     tell({ type: 'response.done', response: reply('reply-2', 'cancelled') })
     expect(page.result.current.hearing).toBe(true)
     expect(page.result.current.active).toBe(true)
@@ -822,7 +824,7 @@ describe('voice mode', () => {
       error: { code: 'transcription_failed', message: 'no words' },
     } as ServerEvent)
 
-    expect(chat.hear).toHaveBeenLastCalledWith('')
+    expect(chat.hear).toHaveBeenLastCalledWith('', 0)
     expect(page.result.current.hearing).toBe(false)
   })
 

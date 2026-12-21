@@ -10,7 +10,6 @@ export interface SpokenPart {
 // How the voice harness names who said a line of a spoken turn, for the
 // model that reads it and in the chat that keeps it: "Speaker 2: words".
 const SPEAKER_LINE = /^Speaker (\d+): (.*)$/
-const STARTS_WITH_SPEAKER = /^Speaker \d+: /
 const SENTENCE_END = /[.?!…]["')\]]*$/
 
 /**
@@ -25,21 +24,14 @@ export const speakerLine = (speaker: string | undefined, text: string) =>
   speaker ? `${speaker}: ${text}` : text
 
 /**
- * The turns heard since the last reply as the one message they are. A turn
- * whose speakers are named starts on a line of its own, as it does in the
- * chat's copy; words without a speaker go on where the ones before ended.
+ * The turns heard since the last reply as the one message they are: each on
+ * a line of its own, as the harness keeps them in the chat's copy.
  */
 export const heardWords = (turns: string[]): string =>
   turns
     .map((turn) => turn.trim())
     .filter(Boolean)
-    .reduce(
-      (all, turn) =>
-        all
-          ? `${all}${STARTS_WITH_SPEAKER.test(turn) ? '\n' : ' '}${turn}`
-          : turn,
-      '',
-    )
+    .join('\n')
 
 const wordsOf = (text: string) => text.split(/\s+/u).filter(Boolean).length
 

@@ -189,9 +189,9 @@ describe('a spoken conversation in a chat this device keeps', () => {
     answerVoice()
     const chat = await converse(page)
 
-    act(() => chat.hear('And the'))
+    act(() => chat.hear('And the', 0))
     await waitFor(() => expect(shown(page).at(-1)).toEqual(['user', 'And the']))
-    act(() => chat.hear('And the second?'))
+    act(() => chat.hear('And the second?', 0))
     await waitFor(() =>
       expect(shown(page)).toEqual([
         ['user', 'first'],
@@ -200,7 +200,7 @@ describe('a spoken conversation in a chat this device keeps', () => {
       ]),
     )
 
-    act(() => chat.hear(''))
+    act(() => chat.hear('', 0))
     await waitFor(() => expect(shown(page)).toHaveLength(2))
   })
 
@@ -209,7 +209,7 @@ describe('a spoken conversation in a chat this device keeps', () => {
     answerVoice(['run-9', null])
     client.events.mockImplementation(() => replyRun('run-9')())
     const chat = await converse(page)
-    act(() => chat.hear('And the second?'))
+    act(() => chat.hear('And the second?', 0))
 
     await act(() => chat.follow(new AbortController().signal))
 
@@ -237,6 +237,34 @@ describe('a spoken conversation in a chat this device keeps', () => {
       ]),
     )
     await waitFor(async () => expect(await stored(CHAT_ID)).toEqual(returned))
+  })
+
+  it('shows once the turns of a run the harness started and did not announce, and what is heard after it', async () => {
+    const page = await openKeptChat()
+    answerVoice(['run-9', null])
+    client.events.mockImplementation(() => replyRun('run-9')())
+    const chat = await converse(page)
+    act(() => chat.hear('And the second?', 0))
+    await act(() => chat.follow(new AbortController().signal))
+    const run = [
+      ['user', 'first'],
+      ['assistant', 'first answer'],
+      ['user', 'And the second?'],
+      ['assistant', 'The second door.'],
+    ]
+    await waitFor(() => expect(shown(page)).toEqual(run))
+
+    // No reply was announced: the turn still waits, and the run shows it.
+    act(() => chat.hear('And the second?', 0))
+    expect(shown(page)).toEqual(run)
+    act(() => chat.hear('And the second?\nOr the third', 0))
+    expect(shown(page)).toEqual([...run, ['user', 'Or the third']])
+    act(() => chat.hear('And the second?', 0))
+    expect(shown(page)).toEqual(run)
+
+    // After an announced reply the same words are a new turn.
+    act(() => chat.hear('And the second?', 1))
+    expect(shown(page)).toEqual([...run, ['user', 'And the second?']])
   })
 
   it('asks again for runs after a request the harness gave no answer to', async () => {

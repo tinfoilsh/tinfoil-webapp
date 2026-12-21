@@ -120,21 +120,16 @@ describe('speakerLine', () => {
 })
 
 describe('heardWords', () => {
-  it('starts each turn that names its speakers on a line of its own', () => {
+  it('keeps each turn on a line of its own, as the chat keeps them', () => {
     expect(
       heardWords([
         'Speaker 1: What is it?',
         'Speaker 2: I do not know.\nSpeaker 1: Then ask.',
+        '',
         ' and ',
       ]),
     ).toBe(
-      'Speaker 1: What is it?\nSpeaker 2: I do not know.\nSpeaker 1: Then ask. and',
-    )
-  })
-
-  it('keeps turns without speakers as one run of words', () => {
-    expect(heardWords(['What is it?', '', 'And why'])).toBe(
-      'What is it? And why',
+      'Speaker 1: What is it?\nSpeaker 2: I do not know.\nSpeaker 1: Then ask.\nand',
     )
   })
 })
