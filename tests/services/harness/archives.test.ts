@@ -94,9 +94,10 @@ beforeEach(() => {
 describe('runImports', () => {
   it('keeps originals separate from chat content and exports each under the correct chat', async () => {
     const device = localThreadStore('device')
-    const chats = ['paper', 'recording'].map((id, i) =>
+    const chats = ['paper', 'recording', 'text-only'].map((id, i) =>
       storedThread(id, {
         title: id,
+        updatedAt: `2026-04-01T09:0${3 - i}:00Z`,
         messages: [
           {
             id: 'm',
@@ -109,7 +110,7 @@ describe('runImports', () => {
                 kind: i ? 'audio' : 'document',
                 fileName: i ? 'audio.ogg' : 'scan.pdf',
                 mimeType: i ? 'audio/ogg' : 'application/pdf',
-                originalBase64: btoa(id),
+                originalBase64: id === 'text-only' ? undefined : btoa(id),
                 textContent: `Text of ${id}`,
               },
             ],
@@ -124,7 +125,9 @@ describe('runImports', () => {
       expect(stored?.messages[0].attachments?.[0]).not.toHaveProperty(
         'originalBase64',
       )
-      expect(await device.originalIds(id)).toEqual(new Set(['shared-id']))
+      expect(await device.originalIds(id)).toEqual(
+        new Set(id === 'text-only' ? [] : ['shared-id']),
+      )
     }
     client.multipart.mockReset()
     client.multipart.mockResolvedValue(new Response(new Blob(['zip'])))
@@ -132,11 +135,16 @@ describe('runImports', () => {
     const [, form] = client.multipart.mock.calls[0] as [string, FormData]
     const parts = form.getAll('file') as File[]
     expect(parts).toHaveLength(2)
-    expect(form.getAll('thread')).toHaveLength(2)
+    expect(form.getAll('thread')).toHaveLength(3)
     for (const row of form.getAll('thread')) {
       const chat = JSON.parse(row as string)
       const attachment = chat.messages[0].attachments[0]
       const file = parts.find((item) => item.name === attachment.id)
+      if (chat.id === 'text-only') {
+        expect(file).toBeUndefined()
+        expect(attachment.textContent).toBe('Text of text-only')
+        continue
+      }
       expect(file?.type).toBe(attachment.mimeType)
       expect(await file?.text()).toBe(chat.id)
       expect(attachment.textContent).toBe(`Text of ${chat.id}`)

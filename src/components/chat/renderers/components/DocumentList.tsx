@@ -1,7 +1,7 @@
 import { cn } from '@/components/ui/utils'
 import { useNearViewport } from '@/hooks/use-near-viewport'
 import { logError } from '@/utils/error-handling'
-import { saveDownload } from '@/utils/save-download'
+import { saveOriginalDownload } from '@/utils/save-download'
 import { TfBoxX, TfDownload, TfImageSlash } from '@tinfoilsh/tinfoil-icons'
 import { useReducedMotion } from 'framer-motion'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
@@ -181,12 +181,7 @@ export const DocumentList = memo(function DocumentList({
     setOriginalDownload('loading')
     try {
       const file = await loadOriginal(attachment)
-      saveDownload(
-        new Blob([file], {
-          type: attachment.originalMimeType ?? attachment.mimeType,
-        }),
-        attachment.originalFileName ?? attachment.fileName,
-      )
+      saveOriginalDownload(file, attachment)
       if (request === textRequest.current) setOriginalDownload('idle')
     } catch (error) {
       logError('Failed to download an uploaded file', error, {

@@ -519,6 +519,7 @@ export function deviceThreads({
       return imageBlob(image)
     },
     // A chat on this device keeps no file as it was uploaded.
+    // An imported archive can supply the original separately in the file store.
     async original(threadId, attachment) {
       if (threadId) {
         const original = (await store.originals(threadId, [attachment.id])).get(

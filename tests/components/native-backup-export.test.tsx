@@ -83,7 +83,11 @@ describe('NativeBackupExport', () => {
       'manifest.json',
       new TextReader(
         JSON.stringify({
-          omissions: [{ kind: 'original_file' }, { kind: 'attachment' }],
+          omissions: [
+            { kind: 'original_file' },
+            { kind: 'attachment' },
+            { kind: 'relationship' },
+          ],
           warnings: [{ code: 'source_items_omitted', count: 2 }],
         }),
       ),
@@ -92,6 +96,10 @@ describe('NativeBackupExport', () => {
     render(<NativeBackupExport available />)
     startBackup()
     expect(await screen.findByText(/omitted 2 items/)).toBeVisible()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '1 chat was saved without a project.',
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('Check manifest.json')
     expect(downloads.map(({ name }) => name)).toEqual(['tinfoil-backup.zip'])
   })
 

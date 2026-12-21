@@ -74,10 +74,23 @@ async function exportWarnings(archive: Blob): Promise<string[]> {
     const { warnings, omissions } = (JSON.parse(
       await entry.getData(new TextWriter()),
     ) ?? {}) as { warnings?: unknown; omissions?: unknown }
-    if (Array.isArray(omissions) && omissions.length)
-      return [
-        `The backup omitted ${omissions.length} items. Check manifest.json before deleting your data.`,
-      ]
+    if (Array.isArray(omissions) && omissions.length) {
+      const detached = omissions.filter(
+        (item) => item?.kind === 'relationship',
+      ).length
+      const missing = omissions.length - detached
+      const notes = []
+      if (missing)
+        notes.push(
+          `The backup omitted ${missing} ${missing === 1 ? 'item' : 'items'}.`,
+        )
+      if (detached)
+        notes.push(
+          `${detached} ${detached === 1 ? 'chat was' : 'chats were'} saved without a project.`,
+        )
+      notes.push('Check manifest.json before deleting your data.')
+      return notes
+    }
     return Array.isArray(warnings)
       ? warnings.filter((warning) => typeof warning === 'string')
       : []
@@ -187,6 +200,7 @@ export async function exportArchive(
             original.base64
         )
           continue
+        // A chat without an original must not pick up another chat's file.
         renamed.set(attachmentId, crypto.randomUUID())
       }
       const name = renamed.get(attachmentId) ?? attachmentId

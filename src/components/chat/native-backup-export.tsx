@@ -73,7 +73,7 @@ export function NativeBackupExport({ available }: { available: boolean }) {
       if (!isCurrent() || !availableRef.current) return
       setMessage(
         result?.warnings.length
-          ? `Backup saved with warnings. ${result.warnings[0]}`
+          ? `Backup saved with warnings. ${result.warnings.join(' ')}`
           : 'Backup saved successfully.',
       )
     } catch (error) {

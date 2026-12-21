@@ -2,7 +2,7 @@
 
 import { toast } from '@/hooks/use-toast'
 import { logError } from '@/utils/error-handling'
-import { saveDownload } from '@/utils/save-download'
+import { saveOriginalDownload } from '@/utils/save-download'
 import { imageObjectURL } from '@tinfoil/chat-ui/object-url'
 import { TfBoxX, TfDownload, TfImageSlash } from '@tinfoilsh/tinfoil-icons'
 import {
@@ -390,13 +390,7 @@ export function ImageGalleryProvider({
                 const attachment = images[index].attachment
                 return loadOriginal(attachment)
                   .then((file) => {
-                    saveDownload(
-                      new Blob([file], {
-                        type:
-                          attachment.originalMimeType ?? attachment.mimeType,
-                      }),
-                      attachment.originalFileName ?? attachment.fileName,
-                    )
+                    saveOriginalDownload(file, attachment)
                   })
                   .catch((error) => {
                     if (
