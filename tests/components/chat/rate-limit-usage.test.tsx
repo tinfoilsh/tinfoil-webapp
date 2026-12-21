@@ -148,11 +148,11 @@ describe('RateLimitUsage', () => {
     expect(screen.getByText('100K / 2M')).toBeInTheDocument()
   })
 
-  it('shows an idle Max session after its reset while the day keeps its deadline', async () => {
+  it('shows the Max session deadline only between first use and reset', async () => {
     const sessionEnd = '2026-07-24T10:16:00.000001Z'
     const dayEnd = '2026-07-25T02:00:00Z'
     const monthEnd = '2026-08-01T00:00:00Z'
-    const quota = (used: number) => ({
+    const quota = (used: number, dayUsed: number) => ({
       kind: 'hourly' as const,
       plan: 'max',
       windows: [
@@ -164,11 +164,11 @@ describe('RateLimitUsage', () => {
         },
         {
           id: 'day',
-          used_percent: 30,
-          resets_at: dayEnd,
-          resets_in_full: true,
+          used_percent: dayUsed,
+          resets_at: dayUsed ? dayEnd : monthEnd,
+          resets_in_full: dayUsed > 0,
         },
-        { id: 'month', used_percent: 3, resets_at: monthEnd },
+        { id: 'month', used_percent: dayUsed ? 3 : 0, resets_at: monthEnd },
       ],
     })
     const resetLabel = (date: string) =>
@@ -176,23 +176,78 @@ describe('RateLimitUsage', () => {
         dateStyle: 'short',
         timeStyle: 'medium',
       })}`
+    const caption = (name: string) =>
+      screen.getByRole('progressbar', { name }).nextElementSibling
     render(<RateLimitUsage isPremium />)
-    act(() => client.onRateLimit?.(quota(40)))
-    expect(
-      screen.getByText(resetLabel('2026-07-24T10:16:01Z')),
-    ).toBeInTheDocument()
+    act(() => client.onRateLimit?.(quota(0, 0)))
+    expect(caption('5 hours')).toBeNull()
+    expect(caption('24 hours')).toBeNull()
+    expect(screen.getByText(resetLabel(monthEnd))).toBeInTheDocument()
+
+    act(() => client.onRateLimit?.(quota(0.01, 30)))
+    expect(caption('5 hours')).toHaveTextContent(
+      resetLabel('2026-07-24T10:16:01Z'),
+    )
     client.refreshUsage.mockImplementationOnce(async () => {
-      client.onRateLimit?.(quota(0))
+      client.onRateLimit?.(quota(0, 30))
     })
     await act(async () => {
       await vi.advanceTimersByTimeAsync(31 * 1000)
     })
-    expect(screen.getByText('Starts on first use')).toBeInTheDocument()
+    expect(caption('5 hours')).toBeNull()
     expect(screen.getByText(resetLabel(dayEnd))).toBeInTheDocument()
     expect(screen.getByText(resetLabel(monthEnd))).toBeInTheDocument()
     expect(
       screen.getByRole('progressbar', { name: '5 hours' }),
     ).toHaveAttribute('aria-valuenow', '0')
+  })
+
+  it('renders standard Chat multi-window usage without labeling the plan Tinfoil Max', () => {
+    const sessionEnd = '2026-07-24T13:00:00Z'
+    const dayEnd = '2026-07-25T10:00:00Z'
+    const monthEnd = '2026-08-01T00:00:00Z'
+    const chatUsage = {
+      kind: 'hourly' as const,
+      plan: 'chat',
+      windows: [
+        {
+          id: 'session',
+          window_hours: 3,
+          used_percent: 42.9,
+          resets_at: sessionEnd,
+          resets_in_full: true,
+        },
+        {
+          id: 'day',
+          window_hours: 24,
+          used_percent: 21,
+          resets_at: dayEnd,
+          resets_in_full: true,
+        },
+        {
+          id: 'month',
+          used_percent: 5,
+          resets_at: monthEnd,
+          resets_in_full: true,
+        },
+      ],
+    }
+    render(<RateLimitUsage isPremium />)
+    act(() => client.onRateLimit?.(chatUsage))
+    expect(screen.getByText('Usage')).toBeInTheDocument()
+    expect(screen.queryByText('Tinfoil Max')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('progressbar', { name: '3 hours' }),
+    ).toHaveAttribute('aria-valuenow', '42.9')
+    expect(
+      screen.getByRole('progressbar', { name: '24 hours' }),
+    ).toHaveAttribute('aria-valuenow', '21')
+    expect(
+      screen.getByRole('progressbar', { name: 'Calendar month' }),
+    ).toHaveAttribute('aria-valuenow', '5')
+    expect(screen.getByText('42% used')).toBeInTheDocument()
+    expect(screen.getByText('21% used')).toBeInTheDocument()
+    expect(screen.getByText('5% used')).toBeInTheDocument()
   })
 
   it('refreshes rolling usage without promising a daily reset', async () => {

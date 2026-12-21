@@ -14,7 +14,7 @@ import {
 import { logError } from '@/utils/error-handling'
 import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
 import type { ReplyReport } from '@tinfoil/chat-client/reply-reports'
-import { maxWindows } from '@tinfoil/chat-client/usage-limit'
+import { usageWindows } from '@tinfoil/chat-client/usage-limit'
 import { HarnessClient } from './client'
 import {
   clearCloudProfileCache,
@@ -463,7 +463,7 @@ export class HarnessAPI {
   reportRateLimit(rateLimit: RateLimit | undefined) {
     if (active !== this || this.lifetime.signal.aborted || !rateLimit?.kind)
       return
-    if (maxWindows(view.rateLimit)) return
+    if (usageWindows(view.rateLimit)) return
     const known = showsRateLimit(rateLimit)
     if (!known && view.rateLimit?.kind === 'hourly') return
     const shown = known ? rateLimit : undefined
@@ -477,7 +477,7 @@ export class HarnessAPI {
   reportUsage(usage: Json | undefined) {
     const limit = view.rateLimit
     if (active !== this || limit?.kind !== 'hourly' || !usage) return
-    if (maxWindows(limit)) return
+    if (usageWindows(limit)) return
     const spend = (budget: TokenBudget | undefined, tokens: unknown) =>
       budget && typeof tokens === 'number' && tokens > 0
         ? {

@@ -36,6 +36,10 @@ NEVER use raw fetch() for API requests to Tinfoil enclaves. Always use the Tinfo
 
 The harness's wire types come from `harness-protocol/openapi.yaml` through `packages/chat-client/src/openapi.ts`; `types.ts` only names them. Never hand-write a harness request, response or event type, or edit the generated file: sync the protocol from the harness (see DEVELOPMENT.md).
 
+# Voice
+
+Keep voice selection silent. Never call inference to preview a voice or bundle samples keyed to model or voice IDs. Only offer playback if the harness explicitly supplies a matching prerecorded clip for that voice. Take the available voices, defaults and speed limits from the harness.
+
 # Error Classification
 
 NEVER string match on error messages to drive control flow (retries, fallbacks, recovery). Messages vary across browsers, SDK versions, and locales. Classify errors with structured signals instead: error classes (instanceof, e.g. the OpenAI SDK's APIConnectionError), spec-defined error names (DOMException "AbortError"), error codes, and HTTP status codes. A harness error with a code this client has no handling for is handled by its `action`; every error this client creates names one too.

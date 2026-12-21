@@ -100,7 +100,7 @@ import {
   RESPONSE_LANGUAGES,
   SYSTEM_RESPONSE_LANGUAGE,
 } from '@tinfoil/chat-client/response-language'
-import { maxWindows } from '@tinfoil/chat-client/usage-limit'
+import { isMaxPlan, usageWindows } from '@tinfoil/chat-client/usage-limit'
 import { DEFAULT_ACCENT, normalizeAccent } from '@tinfoil/chat-ui/accent'
 import { AccentPicker } from '@tinfoil/chat-ui/accent-picker'
 import {
@@ -180,6 +180,7 @@ import {
   canTransferProjectData,
 } from './settings-project-policy'
 import type { Chat } from './types'
+import { VoiceSettings, type VoicePreferences } from './voice-setup'
 
 type PersonalizationDetails = Omit<
   PersonalizationSettings,
@@ -828,6 +829,7 @@ type SettingsModalProps = {
   onAllProjectsDeleted?: () => void
   isSignedIn?: boolean
   isPremium?: boolean
+  voicePreferences?: VoicePreferences
   encryptionKey: string | null
   passkeyActive?: boolean
   passkeySetupAvailable?: boolean
@@ -866,6 +868,7 @@ export function SettingsModal({
   onAllProjectsDeleted,
   isSignedIn,
   isPremium,
+  voicePreferences,
   encryptionKey,
   passkeyActive,
   passkeySetupAvailable,
@@ -881,7 +884,8 @@ export function SettingsModal({
   const workspace = useCurrentWorkspace()
   const subscription = useSubscriptionDetails()
   const rateLimit = useRateLimit()
-  const isMax = !workspace && isPremium && !!maxWindows(rateLimit)
+  const isMax = !workspace && isPremium && isMaxPlan(rateLimit)
+  const hasUsageWindows = isPremium && !!usageWindows(rateLimit)
   // The prompt new chats start with replaces the custom default prompt, as
   // on main.
   const { builtInPresets, userPresets, defaultPreset, setDefaultPreset } =
@@ -1091,14 +1095,11 @@ export function SettingsModal({
 
   // The plan can change outside this tab, as by an upgrade in the dashboard,
   // so showing it asks the control plane for the account's access again.
-  const showsOwnPlan =
-    isOpen &&
-    activeTab === 'account' &&
-    Boolean(isSignedIn && isPremium) &&
-    !workspace
+  const showsPlan =
+    isOpen && activeTab === 'account' && Boolean(isSignedIn && isPremium)
   useEffect(() => {
-    if (showsOwnPlan) void api.client.refreshUsage()
-  }, [showsOwnPlan, api])
+    if (showsPlan) void api.client.refreshUsage()
+  }, [showsPlan, api])
 
   // Sync URL fragment with active tab
   useEffect(() => {
@@ -2340,7 +2341,7 @@ ${encryptionKey.replace('key_', '')}
               </p>
             )}
             <fieldset
-              disabled={profileLocked}
+              disabled={profileLocked && activeTab !== 'chat'}
               className="relative z-10 min-w-0 space-y-6 disabled:opacity-60"
             >
               {/* General Tab */}
@@ -2482,7 +2483,10 @@ ${encryptionKey.replace('key_', '')}
               {activeTab === 'chat' && (
                 <>
                   {/* Conversation Settings */}
-                  <div className="space-y-3">
+                  <fieldset
+                    disabled={profileLocked}
+                    className="min-w-0 space-y-3 disabled:opacity-60"
+                  >
                     <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                       Conversation Settings
                     </h3>
@@ -2757,10 +2761,15 @@ ${encryptionKey.replace('key_', '')}
                           </div>
                         </div>
                       )}
-                  </div>
+                  </fieldset>
+
+                  {voicePreferences && <VoiceSettings {...voicePreferences} />}
 
                   {/* Advanced Settings */}
-                  <div className="space-y-3">
+                  <fieldset
+                    disabled={profileLocked}
+                    className="min-w-0 space-y-3 disabled:opacity-60"
+                  >
                     <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                       Advanced Settings
                     </h3>
@@ -2905,7 +2914,7 @@ ${encryptionKey.replace('key_', '')}
                         </div>
                       </div>
                     </div>
-                  </div>
+                  </fieldset>
                 </>
               )}
 
@@ -4496,7 +4505,9 @@ ${encryptionKey.replace('key_', '')}
                                 : 'Free'}
                             </div>
                           </div>
-                          {isMax && <RateLimitUsage isPremium={isPremium} />}
+                          {hasUsageWindows && (
+                            <RateLimitUsage isPremium={isPremium} />
+                          )}
                           {!isPremium && (
                             <button
                               type="button"

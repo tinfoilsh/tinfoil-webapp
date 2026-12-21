@@ -128,7 +128,6 @@ test('the composer picks a prompt and a tab without sending either shortcut as t
   const type = (value: string) =>
     fireEvent.change(composer, { target: { value } })
   const press = (key: string) => fireEvent.keyDown(composer, { key })
-  await screen.findByRole('option', { name: saved.name })
   type('https://example.org/a/b')
   expect(screen.queryByRole('listbox')).toBeNull()
   type('/')
@@ -140,11 +139,15 @@ test('the composer picks a prompt and a tab without sending either shortcut as t
   const prompts = within(
     screen.getByRole('listbox', { name: 'Prompt library' }),
   )
+  const recap = await prompts.findByRole('option', { name: saved.name })
   expect(
     prompts.getAllByRole('option').map((item) => item.textContent),
   ).toEqual([preset.name, saved.name])
-  fireEvent.click(prompts.getByRole('option', { name: saved.name }))
+  fireEvent.click(recap)
   expect(composer.value).toBe('Explain ')
+  expect(
+    screen.getByRole('button', { name: `Remove prompt: ${saved.name}` }),
+  ).toBeVisible()
   type('Explain /')
   const tabs = within(await screen.findByRole('listbox', { name: 'Open tabs' }))
   expect(query).toHaveBeenCalledWith({ windowId: WINDOW })
@@ -187,6 +190,40 @@ test('the composer picks a prompt and a tab without sending either shortcut as t
   expect(
     screen.queryByRole('button', { name: 'Remove tab: Report' }),
   ).toBeNull()
+})
+
+test('a new chat can skip its default prompt before sending a suggestion', async () => {
+  const saved = {
+    id: crypto.randomUUID(),
+    name: 'Tutor',
+    instructions: 'Explain each step.',
+  }
+  await fakeBrowser.storage.local.set({
+    'prompts:alice': { prompts: [saved], defaultId: saved.id },
+  })
+  const { commands } = await panelShowing({
+    session: testSession,
+    tasks: [],
+    verified: true,
+  })
+  const remove = await screen.findByRole('button', {
+    name: `Remove prompt: ${saved.name}`,
+  })
+  expect(within(screen.getByRole('main')).queryByRole('combobox')).toBeNull()
+  fireEvent.click(remove)
+  expect(remove).not.toBeInTheDocument()
+  const content = 'Summarize the current page'
+  fireEvent.click(screen.getByRole('button', { name: content }))
+  expect(commands()).toEqual([
+    {
+      kind: 'send',
+      content,
+      model: 'auto',
+      autoIntelligence: 'high',
+      effort: 'medium',
+      promptId: null,
+    },
+  ])
 })
 
 test('the side panel sends picked, dropped and pasted files together without a typed message', async () => {

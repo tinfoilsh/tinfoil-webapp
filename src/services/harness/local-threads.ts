@@ -573,8 +573,8 @@ function indexedDBBackend(storage: IndexedDBStorage): Backend {
         }))
     },
     async read(id) {
-      const row = await storage.getChat(id)
-      return row?.isLocalOnly ? obj(row) : null
+      const row = await storage.getChat(id, { localOnly: true })
+      return row ? obj(row) : null
     },
     async write(thread, originals, insert) {
       const row = rowOf(thread)

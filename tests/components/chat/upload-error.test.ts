@@ -4,6 +4,23 @@ import { HarnessError } from '@/services/harness/sse'
 import { describe, expect, it } from 'vitest'
 
 describe('uploadErrorMessage', () => {
+  it('keeps the free upload explanation instead of a conversion failure', () => {
+    const message = 'This file is too large for the free plan.'
+    expect(
+      uploadErrorMessage(
+        new HarnessError(
+          {
+            code: 'ATTACHMENT_TOO_LARGE',
+            kind: 'free_chat',
+            message,
+            action: 'revise',
+          },
+          413,
+        ),
+      ),
+    ).toBe(message)
+  })
+
   it("shows a document failure's own explanation", () => {
     const message =
       'Document processing exceeded the time limit. Try splitting the document into smaller files.'

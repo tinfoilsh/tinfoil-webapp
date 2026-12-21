@@ -205,6 +205,9 @@ export type Message = {
   research?: boolean
   searchReasoning?: string // Search agent's reasoning for multi-turn context
   quote?: string // Highlighted text the user is replying to
+  // The caller of a voice conversation is still saying this message: its
+  // words show as they are heard. Never stored.
+  isBeingHeard?: boolean
   // The answers to questions widgets a user message sent the model.
   answers?: WidgetAnswers[]
   timeline?: TimelineBlock[] // Chronological sequence of blocks for rendering

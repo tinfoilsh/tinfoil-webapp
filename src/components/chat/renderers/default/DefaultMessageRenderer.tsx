@@ -75,6 +75,7 @@ const DefaultMessageComponent = ({
   isDarkMode,
   isLastMessage,
   isStreaming,
+  isSpeaking,
   activeArtifactToolCallId,
   priorCitationEntries,
   hideActions,
@@ -628,6 +629,7 @@ const DefaultMessageComponent = ({
       {!isUser &&
         isStreaming &&
         isLastMessage &&
+        !isSpeaking &&
         (() => {
           const lastSegment = timelineSegments.at(-1)
           // A group of steps working, or a step running, shows the reply's
@@ -752,7 +754,11 @@ const DefaultMessageComponent = ({
                               content={message.content}
                               isDarkMode={isDarkMode}
                               isUser={isUser}
-                              isStreaming={isStreaming}
+                              // A user's message is written before it is
+                              // sent, unless it is being heard.
+                              isStreaming={
+                                isUser ? !!message.isBeingHeard : isStreaming
+                              }
                               citationUrlTitles={citationUrlTitles}
                             />
                           )}

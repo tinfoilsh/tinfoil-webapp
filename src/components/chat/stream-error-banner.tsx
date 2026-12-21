@@ -96,6 +96,39 @@ function useIsOnline(): boolean {
   return useSyncExternalStore(subscribeToConnectivity, getIsOnline, () => true)
 }
 
+const FREE_CHAT_KIND = 'free_chat'
+
+function freeChatClassification(error: StreamErrorInfo): ErrorClassification {
+  switch (error.code) {
+    case ERROR_CODES.contextTooLarge:
+      return {
+        kind: 'revise',
+        title: 'Free plan limit',
+        suggestion:
+          'This chat is too long for the free plan. Shorten your message, remove a file, or start a new chat.',
+      }
+    case ERROR_CODES.modelUnavailable:
+      return {
+        kind: 'revise',
+        title: 'Free plan limit',
+        suggestion:
+          'This model requires a subscription. Choose another model to continue for free.',
+      }
+    case ERROR_CODES.subscriptionRequired:
+      return {
+        kind: 'revise',
+        title: 'Free plan limit',
+        suggestion:
+          'This feature requires a subscription. Start a new chat or adjust your request to continue for free.',
+      }
+    default:
+      return {
+        ...CLASSIFICATIONS.revise,
+        title: 'Free plan limit',
+      }
+  }
+}
+
 const CLASSIFICATIONS: Record<ErrorKind, ErrorClassification> = {
   revise: {
     kind: 'revise',
@@ -238,6 +271,8 @@ function quotaClassification(error: StreamErrorInfo): ErrorClassification {
 // can never disagree. The raw message stays available in the expandable
 // details section.
 function classifyError(error: StreamErrorInfo): ErrorClassification {
+  if (error.kind === FREE_CHAT_KIND && error.action === ERROR_ACTIONS.revise)
+    return freeChatClassification(error)
   // A document conversion failure carries the document service's fixed
   // explanation, which describes nothing in the file.
   if (error.upstreamCode?.startsWith('document_'))
@@ -394,7 +429,9 @@ export function StreamErrorBanner({
       : isResend
         ? 'Resend message'
         : 'Try again'
-  const showUpgrade = kind === 'rate-limit' && error.kind === 'free_daily'
+  const showUpgrade =
+    (kind === 'rate-limit' && error.kind === 'free_daily') ||
+    (kind === 'revise' && error.kind === FREE_CHAT_KIND)
   const showAddCredits =
     kind === 'rate-limit' && error.kind === QUOTA_KINDS.credits
   const showUnlock = kind === 'key' && !!onUnlock

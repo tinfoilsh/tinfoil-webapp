@@ -6,9 +6,9 @@ import type { RateLimit as RateLimitInfo } from '@/services/harness/types'
 import { logError } from '@/utils/error-handling'
 import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
 import {
-  maxResetTime,
-  maxWindows,
   usageLimit,
+  usageResetTime,
+  usageWindows,
 } from '@tinfoil/chat-client/usage-limit'
 import {
   apiCreditsIndicator,
@@ -65,14 +65,14 @@ export function RateLimitBanner({
   const [isChecking, setIsChecking] = useState(false)
   const exhausted = rateLimit.remaining <= 0
   const isHourly = rateLimit.kind === 'hourly'
-  const isMax = !!maxWindows(rateLimit)
+  const hasWindows = !!usageWindows(rateLimit)
   const resetLabel =
-    isMax &&
+    hasWindows &&
     rateLimit.resetsAt &&
     Number.isFinite(Date.parse(rateLimit.resetsAt))
-      ? maxResetTime(rateLimit.resetsAt).toLocaleString()
+      ? usageResetTime(rateLimit.resetsAt).toLocaleString()
       : formatResetTime(rateLimit.resetsAt)
-  const resetAction = isMax ? 'try again at' : 'resets at'
+  const resetAction = hasWindows ? 'try again at' : 'resets at'
   const creditsNote =
     isHourly && credits?.mode === 'unavailable'
       ? creditsUnavailableNote(credits.reason)

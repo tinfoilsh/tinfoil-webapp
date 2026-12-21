@@ -360,7 +360,7 @@ describe('moving chats from the chat page', () => {
     })
   })
 
-  it('moves a synced chat to the device and says so', async () => {
+  it('shows the completed local move without another cloud listing', async () => {
     await localThreadStore('device').delete(CHAT_ID)
     connect()
     cloud = [imported]
@@ -379,12 +379,15 @@ describe('moving chats from the chat page', () => {
       throw new Error(`Unexpected ${path}`)
     })
     await renderPage()
+    client.post.mockClear()
 
     await act(async () => {
       await sidebar().onConvertChatToLocal?.(CHAT_ID)
     })
 
-    expect(calls()).toEqual([
+    expect(
+      client.post.mock.calls.map(([path, input]) => [path, input]),
+    ).toEqual([
       ['/v1/threads/transcript', { key: KEY, threadId: CHAT_ID }],
       [
         '/v1/threads/delete',
@@ -395,6 +398,9 @@ describe('moving chats from the chat page', () => {
       ...deviceChat,
       updatedAt: '2026-04-02T09:00:00Z',
     })
+    expect(
+      sidebar().chats.map(({ id, isLocalOnly }) => [id, isLocalOnly]),
+    ).toEqual([[CHAT_ID, true]])
     expect(page.toast).toHaveBeenCalledExactlyOnceWith({
       title: 'Chat moved to local',
       description: 'The chat is now only stored on this device.',

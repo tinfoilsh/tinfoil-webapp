@@ -71,6 +71,8 @@ export const ROUTES = {
   linkMetadata: '/v1/metadata/link',
   speech: '/v1/speech',
   transcriptions: '/v1/transcriptions',
+  voiceSession: '/v1/voice/session',
+  voiceRuns: '/v1/voice/runs',
   export: '/v1/export',
   import: '/v1/import',
   importStatus: '/v1/import/status',
@@ -116,6 +118,17 @@ export const PROMPT_CACHE_SECRET_FEATURE = 'promptCacheSecret'
 // answer to a question; a harness without it refuses an answer that names
 // written.
 export const WRITTEN_ANSWERS_FEATURE = 'writtenAnswers'
+
+// The session feature under which the harness carries spoken conversations
+// through the voice harness beside it, and the one under which it carries
+// them in the chats it stores too.
+export const VOICE_FEATURE = 'voice'
+export const VOICE_STORED_FEATURE = 'voiceStored'
+// Where a voice session's WebSocket connects, on the harness's own host, and
+// the parameter of that address that names the session.
+export const VOICE_REALTIME_PATH =
+  '/v1/voice/realtime' as const satisfies keyof paths
+export const VOICE_SESSION_PARAMETER = 'session'
 
 // The longest chat title the harness keeps, which it refuses a rename past.
 export const MAX_TITLE_LENGTH = 256
