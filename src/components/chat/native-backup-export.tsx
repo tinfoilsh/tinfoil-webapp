@@ -63,7 +63,7 @@ export function NativeBackupExport({ available }: { available: boolean }) {
     const isCurrent = () => controller.current === current
     setReceived(0)
     try {
-      await exportArchive('native', {
+      const result = await exportArchive('native', {
         cloud: true,
         signal: current.signal,
         onProgress: (bytes) => {
@@ -71,7 +71,11 @@ export function NativeBackupExport({ available }: { available: boolean }) {
         },
       })
       if (!isCurrent() || !availableRef.current) return
-      setMessage('Backup saved successfully.')
+      setMessage(
+        result?.warnings.length
+          ? `Backup saved with warnings. ${result.warnings[0]}`
+          : 'Backup saved successfully.',
+      )
     } catch (error) {
       if (!isCurrent()) return
       setFailed(true)
@@ -132,7 +136,7 @@ export function NativeBackupExport({ available }: { available: boolean }) {
       <ConfirmDialog
         isOpen={showWarning}
         title="Export readable backup?"
-        description="This ZIP is plaintext and readable by anyone who can access it. It includes document text and images, but not the original files uploaded to cloud chats or projects. Download any originals you need separately before deleting cloud data."
+        description="This ZIP is plaintext and readable by anyone who can access it. It can include original uploads, recordings, scanned pages, and project files. Check the backup for missing files before deleting your data."
         confirmLabel="I understand, create backup"
         onConfirm={() => void createBackup()}
         onCancel={() => setShowWarning(false)}

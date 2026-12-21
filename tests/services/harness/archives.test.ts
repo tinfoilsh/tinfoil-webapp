@@ -92,6 +92,57 @@ beforeEach(() => {
 })
 
 describe('runImports', () => {
+  it('keeps originals separate from chat content and exports each under the correct chat', async () => {
+    const device = localThreadStore('device')
+    const chats = ['paper', 'recording'].map((id, i) =>
+      storedThread(id, {
+        title: id,
+        messages: [
+          {
+            id: 'm',
+            role: 'user',
+            content: 'Read this',
+            createdAt: '2026-04-01T09:00:00Z',
+            attachments: [
+              {
+                id: 'shared-id',
+                kind: i ? 'audio' : 'document',
+                fileName: i ? 'audio.ogg' : 'scan.pdf',
+                mimeType: i ? 'audio/ogg' : 'application/pdf',
+                originalBase64: btoa(id),
+                textContent: `Text of ${id}`,
+              },
+            ],
+          },
+        ],
+      }),
+    )
+    deviceChats['files.zip'] = chats
+    await runImports('device', [namedFile('files.zip')], { wait: noWait })
+    for (const { id } of chats) {
+      const stored = await device.get(id)
+      expect(stored?.messages[0].attachments?.[0]).not.toHaveProperty(
+        'originalBase64',
+      )
+      expect(await device.originalIds(id)).toEqual(new Set(['shared-id']))
+    }
+    client.multipart.mockReset()
+    client.multipart.mockResolvedValue(new Response(new Blob(['zip'])))
+    await exportArchive('conversations', { cloud: false })
+    const [, form] = client.multipart.mock.calls[0] as [string, FormData]
+    const parts = form.getAll('file') as File[]
+    expect(parts).toHaveLength(2)
+    expect(form.getAll('thread')).toHaveLength(2)
+    for (const row of form.getAll('thread')) {
+      const chat = JSON.parse(row as string)
+      const attachment = chat.messages[0].attachments[0]
+      const file = parts.find((item) => item.name === attachment.id)
+      expect(file?.type).toBe(attachment.mimeType)
+      expect(await file?.text()).toBe(chat.id)
+      expect(attachment.textContent).toBe(`Text of ${chat.id}`)
+    }
+  })
+
   it.each(['cloud', 'device'] as const)(
     'refuses a signed-out %s import before uploading its archive',
     async (target) => {
