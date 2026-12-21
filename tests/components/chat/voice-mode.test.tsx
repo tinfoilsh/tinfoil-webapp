@@ -222,6 +222,31 @@ describe('voice mode', () => {
     expect(assistant.close).toHaveBeenCalledOnce()
   })
 
+  it('waits for every committed turn before counting idle time', async () => {
+    fakeTimeouts()
+    const { page } = await started()
+    await advance(TEN_SECONDS_MS - 1)
+    tell({ type: 'input_audio_buffer.committed', item_id: 'first' })
+    tell({ type: 'input_audio_buffer.committed', item_id: 'second' })
+    tell({
+      type: 'conversation.item.input_audio_transcription.failed',
+      item_id: 'first',
+      error: {
+        type: 'server_error',
+        code: 'transcription_failed',
+        message: 'No words recognized',
+      },
+    })
+    await advance(TEN_SECONDS_MS)
+    expect(page.result.current.active).toBe(true)
+    tell(said('  ', 'second'))
+    await advance(TEN_SECONDS_MS - 1)
+    expect(page.result.current.active).toBe(true)
+    await advance(1)
+    expect(page.result.current.active).toBe(false)
+    expect(assistant.close).toHaveBeenCalledOnce()
+  })
+
   it('waits for a reply that is slow to begin playing, then for ten seconds after it', async () => {
     fakeTimeouts()
     const { page } = await started()
@@ -242,6 +267,9 @@ describe('voice mode', () => {
   it('waits for the reply to a turn that was heard, then for ten seconds after it', async () => {
     fakeTimeouts()
     const { page } = await started()
+    tell({ type: 'input_audio_buffer.committed', item_id: 'item-1' })
+    await advance(TEN_SECONDS_MS + 1)
+    expect(page.result.current.active).toBe(true)
     // The harness holds the reply back while the caller may go on.
     tell(said('Let me think'))
     await advance(TEN_SECONDS_MS * 2)
