@@ -415,6 +415,8 @@ export function markPage(
         '#layer{position:absolute;inset:0}' +
         // A line and a glow in each of two shades, so that one of them shows
         // on a page of any color.
+        `#ring{border:3px solid ${look.ink};box-shadow:0 0 0 1px ${look.glow}}` +
+        // The fade and dots share one ink. Only the dots travel along the edge.
         `#glow{position:absolute;inset:0;color:${look.ink};opacity:.9}` +
         '#glow::before{content:"";position:absolute;inset:0;box-shadow:inset 0 0 20px 4px,inset 0 0 48px 10px;opacity:.55}' +
         `#glow>div{position:absolute;left:0;top:0;width:calc(100vmax + ${look.tilePx}px);height:${look.depthPx}px;transform-origin:0 0;background:${look.edge}}` +
@@ -428,7 +430,6 @@ export function markPage(
         // rather than hidden, so that it is out of sight with the layer.
         `#arrow{width:${CURSOR_PX}px;height:${CURSOR_PX}px;display:none;transform-origin:${TIP_X}px ${TIP_Y}px;filter:drop-shadow(0 2px 4px rgb(0 0 0/.35))}` +
         `#ring,#pulse{width:${PULSE_PX}px;height:${PULSE_PX}px;margin:${-PULSE_PX / 2}px 0 0 ${-PULSE_PX / 2}px;box-sizing:border-box;border-radius:50%;opacity:0}` +
-        `#ring{border:3px solid ${look.ink};box-shadow:0 0 0 1px ${look.glow}}` +
         `#pulse{background:${look.ink}}`,
     )
     const tree = created.attachShadow({ mode: 'open' })
@@ -452,6 +453,7 @@ export function markPage(
     }
     // Only the moving cursor layer leaves the capture. The translucent edge
     // stays in place, identical for the screenshot and its coordinate checks.
+    // Each capture freezes the dots at the start of their repeating pattern.
     tree.append(
       part('glow', part('top'), part('right'), part('bottom'), part('left')),
       part(
