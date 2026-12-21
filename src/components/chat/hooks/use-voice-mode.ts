@@ -167,9 +167,16 @@ export function useVoiceMode({
       // Nor is the wait for the reply to a turn that was heard: the harness
       // holds one back for a while when the caller may go on.
       let replyOwed = false
+      // The caller can finish another turn before the previous transcript arrives.
+      const transcribing = new Set<string>()
       const watchSilence = () => {
         if (!microphoneReady) return
-        if (callerSpeaking || assistantReplying || replyOwed) {
+        if (
+          callerSpeaking ||
+          assistantReplying ||
+          replyOwed ||
+          transcribing.size > 0
+        ) {
           clearTimeout(silenceTimer)
           silenceTimer = undefined
         } else {
@@ -218,6 +225,10 @@ export function useVoiceMode({
             callerSpeaking = event.type === 'input_audio_buffer.speech_started'
             watchSilence()
             break
+          case 'input_audio_buffer.committed':
+            transcribing.add(event.item_id)
+            watchSilence()
+            break
           case 'conversation.item.input_audio_transcription.delta':
             saying.set(
               event.item_id,
@@ -227,8 +238,9 @@ export function useVoiceMode({
             break
           case 'conversation.item.input_audio_transcription.completed':
           case 'conversation.item.input_audio_transcription.failed':
+            transcribing.delete(event.item_id)
             saying.delete(event.item_id)
-            if ('transcript' in event && event.transcript)
+            if ('transcript' in event && event.transcript?.trim())
               said.set(event.item_id, event.transcript)
             show()
             break
