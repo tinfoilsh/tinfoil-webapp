@@ -98,6 +98,37 @@ function useIsOnline(): boolean {
 
 const FREE_CHAT_KIND = 'free_chat'
 
+function freeChatClassification(error: StreamErrorInfo): ErrorClassification {
+  switch (error.code) {
+    case ERROR_CODES.contextTooLarge:
+      return {
+        kind: 'revise',
+        title: 'Free plan limit',
+        suggestion:
+          'This chat is too long for the free plan. Shorten your message, remove a file, or start a new chat.',
+      }
+    case ERROR_CODES.modelUnavailable:
+      return {
+        kind: 'revise',
+        title: 'Free plan limit',
+        suggestion:
+          'This model requires a subscription. Choose Auto or another model to continue for free.',
+      }
+    case ERROR_CODES.subscriptionRequired:
+      return {
+        kind: 'revise',
+        title: 'Free plan limit',
+        suggestion:
+          'This feature requires a subscription. Start a new chat or adjust your request to continue for free.',
+      }
+    default:
+      return {
+        ...CLASSIFICATIONS.revise,
+        title: 'Free plan limit',
+      }
+  }
+}
+
 const CLASSIFICATIONS: Record<ErrorKind, ErrorClassification> = {
   revise: {
     kind: 'revise',
@@ -241,11 +272,7 @@ function quotaClassification(error: StreamErrorInfo): ErrorClassification {
 // details section.
 function classifyError(error: StreamErrorInfo): ErrorClassification {
   if (error.kind === FREE_CHAT_KIND && error.action === ERROR_ACTIONS.revise)
-    return {
-      kind: 'revise',
-      title: 'Free plan limit',
-      suggestion: error.message,
-    }
+    return freeChatClassification(error)
   // A document conversion failure carries the document service's fixed
   // explanation, which describes nothing in the file.
   if (error.upstreamCode?.startsWith('document_'))

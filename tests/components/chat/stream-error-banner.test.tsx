@@ -12,19 +12,40 @@ const CONNECTION_ERROR: StreamErrorInfo = {
 }
 
 describe('StreamErrorBanner', () => {
-  it.each(['CONTEXT_TOO_LARGE', 'MODEL_UNAVAILABLE'])(
-    'offers an upgrade and explains how to revise a free %s refusal',
-    (code) => {
-      const message = 'Choose Auto or shorten the chat.'
+  it.each([
+    {
+      code: 'CONTEXT_TOO_LARGE',
+      expected: 'This chat is too long for the free plan.',
+    },
+    {
+      code: 'MODEL_UNAVAILABLE',
+      expected: 'This model requires a subscription.',
+    },
+    {
+      code: 'SUBSCRIPTION_REQUIRED',
+      expected: 'This feature requires a subscription.',
+    },
+  ])(
+    'offers an upgrade and shows fixed copy for a free $code refusal',
+    ({ code, expected }) => {
       render(
         <StreamErrorBanner
-          error={{ code, message, kind: 'free_chat', action: 'revise' }}
+          error={{
+            code,
+            message: 'raw service log message',
+            kind: 'free_chat',
+            action: 'revise',
+          }}
           isDarkMode={false}
           onRetry={vi.fn()}
           onDismiss={vi.fn()}
         />,
       )
-      expect(screen.getByRole('alert')).toHaveTextContent(message)
+      expect(screen.getByRole('alert')).toHaveTextContent('Free plan limit')
+      expect(screen.getByRole('alert')).toHaveTextContent(expected)
+      expect(screen.getByRole('alert')).not.toHaveTextContent(
+        'raw service log message',
+      )
       expect(screen.getByRole('button', { name: /upgrade/i })).toBeEnabled()
       expect(
         screen.queryByRole('button', { name: /try again|resend/i }),
