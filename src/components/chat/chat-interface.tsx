@@ -445,6 +445,10 @@ export function ChatInterface({
   const rateLimit = useRateLimit()
   const retryInfo = null
   const failure = thread.errorDetail
+  // The latest message the user sent, which a refused turn leaves shown.
+  const lastSentIndex = currentChat.messages.findLastIndex(
+    ({ role }) => role === 'user',
+  )
   const streamError = thread.error
     ? {
         message: thread.error,
@@ -457,6 +461,7 @@ export function ChatInterface({
         action: failure?.action,
         timestamp: thread.errorAt,
         compactTurn: thread.compactTurn,
+        hasEarlierMessages: thread.hasOlder || lastSentIndex > 0,
       }
     : null
   // A capped subscriber's cap may lift before it resets.
