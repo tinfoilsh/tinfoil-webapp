@@ -6,6 +6,7 @@ import {
   VOICE_DIARIZATION,
   VOICE_INTERRUPTION_MODE,
   VOICE_LOUDNESS,
+  VOICE_RESPOND_IN_COMPANY,
   VOICE_TURN_DETECTION,
   VOICE_WORKLETS,
   voiceChoice,
@@ -13,7 +14,11 @@ import {
   voiceTransport,
   type VoiceChoice,
 } from '@/services/harness/voice'
-import { heardWords, speakerLine } from '@/services/harness/voice-speakers'
+import {
+  hasSecondVoice,
+  heardWords,
+  speakerLine,
+} from '@/services/harness/voice-speakers'
 import { useReloadHold } from '@/services/reload-when-updated'
 import type { VoiceStatus } from '@tinfoil/chat-ui/voice-bar'
 import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
@@ -44,6 +49,7 @@ const IPHONE_USER_AGENT = /\biPhone\b/i
 const SESSION_ENDED = 'session_ended'
 
 const NOT_AN_INTERRUPTION = 'not_an_interruption'
+const NOT_ADDRESSED = 'not_addressed'
 
 /**
  * How a reply ends that the voice spoke to its end, or of which it spoke
@@ -219,11 +225,19 @@ export function useVoiceMode({
       const said = new Map<string, string>()
       const saying = new Map<string, string>()
       const told = new Map<string, string[]>()
+      // The turns the harness leaves unanswered: people talking to each
+      // other, whose words stay in view and wait for no reply.
+      const passed = new Set<string>()
+      let company = false
       const show = () => {
         const words = heardWords([...said.values(), ...saying.values()])
         chat.hear(words)
         setHearing(words !== '')
-        replyOwed = said.size > 0
+        replyOwed = [...said.keys()].some((item) => !passed.has(item))
+        if (!company && hasSecondVoice(words)) {
+          company = true
+          conversation.assistant?.update({ respond: VOICE_RESPOND_IN_COMPANY })
+        }
         watchSilence()
       }
       // The reply the voice speaks: its number in the conversation, its id,
@@ -285,6 +299,12 @@ export function useVoiceMode({
             break
           }
           case 'response.skipped':
+            if (event.reason === NOT_ADDRESSED) {
+              // The verdict is on everything heard since the last reply.
+              for (const item of said.keys()) passed.add(item)
+              show()
+              break
+            }
             // The caller may already be saying the next turn when the
             // harness rules out an interruption.
             if (event.reason !== NOT_AN_INTERRUPTION) break
@@ -293,6 +313,7 @@ export function useVoiceMode({
           case 'response.created':
             // The reply's run shows the turns it answers.
             said.clear()
+            passed.clear()
             replyOwed = false
             setHearing(false)
             replies++

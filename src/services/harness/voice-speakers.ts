@@ -13,6 +13,13 @@ const SPEAKER_LINE = /^Speaker (\d+): (.*)$/
 const STARTS_WITH_SPEAKER = /^Speaker \d+: /
 const SENTENCE_END = /[.?!…]["')\]]*$/
 
+/**
+ * How many words a voice other than the first has to say in a row before
+ * the conversation counts as one of several people: the harness tells
+ * voices apart word by word, and a word or two can go to the wrong one.
+ */
+const SECOND_VOICE_WORDS = 4
+
 /** A line of a spoken turn as the voice harness writes it for its speaker. */
 export const speakerLine = (speaker: string | undefined, text: string) =>
   speaker ? `${speaker}: ${text}` : text
@@ -33,6 +40,8 @@ export const heardWords = (turns: string[]): string =>
           : turn,
       '',
     )
+
+const wordsOf = (text: string) => text.split(/\s+/u).filter(Boolean).length
 
 /** Who said most of the run, or the speaker before it when nobody did. */
 function mostSaid(run: SpokenPart[], before: number | undefined): number {
@@ -84,6 +93,12 @@ export function spokenParts(content: string): SpokenPart[] | null {
   }
   return parts.length > 0 ? settled(parts) : null
 }
+
+/** Whether a spoken turn holds a voice other than the conversation's first. */
+export const hasSecondVoice = (content: string): boolean =>
+  !!spokenParts(content)?.some(
+    (part) => part.speaker > 1 && wordsOf(part.text) >= SECOND_VOICE_WORDS,
+  )
 
 /**
  * The accent that sets a speaker's words apart, or undefined for the

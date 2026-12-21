@@ -1,4 +1,5 @@
 import {
+  hasSecondVoice,
   heardWords,
   speakerAccent,
   speakerLine,
@@ -50,6 +51,37 @@ describe('spokenParts', () => {
     expect(spokenParts('Speaker one said hi')).toBeNull()
     expect(spokenParts('Notes\nSpeaker 2: hello there')).toBeNull()
     expect(spokenParts('')).toBeNull()
+  })
+})
+
+describe('hasSecondVoice', () => {
+  it('finds a second person who said a whole line', () => {
+    expect(
+      hasSecondVoice(
+        'Speaker 1: What is the capital of Australia?\n' +
+          'Speaker 2: Hey. Are you still coming for dinner tonight?',
+      ),
+    ).toBe(true)
+  })
+
+  it('does not take a few words inside one speaker sentence for a second person', () => {
+    expect(
+      hasSecondVoice(
+        'Speaker 1: Could you\nSpeaker 2: tell me what time\nSpeaker 1: it is in Paris right now?',
+      ),
+    ).toBe(false)
+  })
+
+  it('waits for more than a word or two from another voice', () => {
+    expect(hasSecondVoice('Speaker 1: I will go.\nSpeaker 2: Okay.')).toBe(
+      false,
+    )
+  })
+
+  it('finds none in the words of one speaker', () => {
+    expect(
+      hasSecondVoice('Speaker 1: Tell me about the weather in Paris today.'),
+    ).toBe(false)
   })
 })
 

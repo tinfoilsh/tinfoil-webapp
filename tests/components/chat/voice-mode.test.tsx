@@ -471,6 +471,74 @@ describe('voice mode', () => {
     )
   })
 
+  it('answers only what is meant for it once a second person has spoken', async () => {
+    await started()
+
+    tell(part('Speaker 1', 'What is the capital of Australia?'))
+    tell(said('What is the capital of Australia?'))
+    // A few words of one sentence that went to another voice are no person.
+    tell(part('Speaker 1', 'Could you', 'item-2'))
+    tell(part('Speaker 2', 'tell me what time', 'item-2'))
+    tell(part('Speaker 1', 'it is in Paris right now?', 'item-2'))
+    tell(
+      said('Could you tell me what time it is in Paris right now?', 'item-2'),
+    )
+    expect(assistant.update).not.toHaveBeenCalled()
+
+    tell(
+      part('Speaker 2', 'Are you still coming for dinner tonight?', 'item-3'),
+    )
+    tell(said('Are you still coming for dinner tonight?', 'item-3'))
+    expect(assistant.update).toHaveBeenCalledExactlyOnceWith({
+      respond: 'when_addressed',
+    })
+
+    tell(part('Speaker 2', 'I can pick you up at eight.', 'item-4'))
+    tell(said('I can pick you up at eight.', 'item-4'))
+    expect(assistant.update).toHaveBeenCalledOnce()
+  })
+
+  it('keeps in view what people said to each other, and waits for no reply to it', async () => {
+    fakeTimeouts()
+    const { chat } = voiceChat()
+    const { page } = await started(chat)
+
+    tell(part('Speaker 2', 'Are you still coming for dinner tonight?'))
+    tell(said('Are you still coming for dinner tonight?'))
+    await advance(TEN_SECONDS_MS * 2)
+    expect(page.result.current.active).toBe(true)
+
+    tell({
+      type: 'response.skipped',
+      item_id: 'item-1',
+      reason: 'not_addressed',
+    })
+    expect(chat.hear).toHaveBeenLastCalledWith(
+      'Speaker 2: Are you still coming for dinner tonight?',
+    )
+    await advance(TEN_SECONDS_MS - 1)
+    expect(page.result.current.active).toBe(true)
+    await advance(1)
+    expect(page.result.current.active).toBe(false)
+  })
+
+  it('waits again for the reply to what is said after words meant for nobody', async () => {
+    fakeTimeouts()
+    const { page } = await started()
+
+    tell(part('Speaker 2', 'Are you still coming for dinner tonight?'))
+    tell(said('Are you still coming for dinner tonight?'))
+    tell({
+      type: 'response.skipped',
+      item_id: 'item-1',
+      reason: 'not_addressed',
+    })
+    tell(part('Speaker 1', 'Tinfoil, how far is Sydney?', 'item-2'))
+    tell(said('Tinfoil, how far is Sydney?', 'item-2'))
+    await advance(TEN_SECONDS_MS * 2)
+    expect(page.result.current.active).toBe(true)
+  })
+
   it('withdraws a rejected echo without losing a short interruption that follows it', async () => {
     const { chat } = voiceChat()
     const { page } = await started(chat)
