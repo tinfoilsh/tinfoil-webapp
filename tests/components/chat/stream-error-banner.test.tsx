@@ -12,6 +12,47 @@ const CONNECTION_ERROR: StreamErrorInfo = {
 }
 
 describe('StreamErrorBanner', () => {
+  it.each([
+    {
+      code: 'CONTEXT_TOO_LARGE',
+      expected: 'This chat is too long for the free plan.',
+    },
+    {
+      code: 'MODEL_UNAVAILABLE',
+      expected: 'This model requires a subscription.',
+    },
+    {
+      code: 'SUBSCRIPTION_REQUIRED',
+      expected: 'This feature requires a subscription.',
+    },
+  ])(
+    'offers an upgrade and shows fixed copy for a free $code refusal',
+    ({ code, expected }) => {
+      render(
+        <StreamErrorBanner
+          error={{
+            code,
+            message: 'raw service log message',
+            kind: 'free_chat',
+            action: 'revise',
+          }}
+          isDarkMode={false}
+          onRetry={vi.fn()}
+          onDismiss={vi.fn()}
+        />,
+      )
+      expect(screen.getByRole('alert')).toHaveTextContent('Free plan limit')
+      expect(screen.getByRole('alert')).toHaveTextContent(expected)
+      expect(screen.getByRole('alert')).not.toHaveTextContent(
+        'raw service log message',
+      )
+      expect(screen.getByRole('button', { name: /upgrade/i })).toBeEnabled()
+      expect(
+        screen.queryByRole('button', { name: /try again|resend/i }),
+      ).not.toBeInTheDocument()
+    },
+  )
+
   it('explains an authentication failure without blaming connectivity', () => {
     render(
       <StreamErrorBanner
