@@ -142,16 +142,16 @@ export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
               value={used_percent}
               className="h-1.5"
             />
-            <p className="text-content-muted">
-              {refreshAt && (id === 'month' || resets_in_full)
-                ? `Resets ${refreshAt.toLocaleString(undefined, {
-                    dateStyle: 'short',
-                    timeStyle: 'medium',
-                  })}`
-                : used_percent === 0
-                  ? 'Starts on first use'
+            {refreshAt && (
+              <p className="text-content-muted">
+                {id === 'month' || resets_in_full
+                  ? `Resets ${refreshAt.toLocaleString(undefined, {
+                      dateStyle: 'short',
+                      timeStyle: 'medium',
+                    })}`
                   : 'Refills gradually'}
-            </p>
+              </p>
+            )}
           </div>
         ))}
       </div>
