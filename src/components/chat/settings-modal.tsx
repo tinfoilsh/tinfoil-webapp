@@ -13,13 +13,18 @@ import {
 import {
   APP_STORE_SUBSCRIPTIONS_URL,
   DASHBOARD_URL,
+  PLAY_STORE_SUBSCRIPTIONS_URL,
   PRIVACY_POLICY_URL,
   TERMS_URL,
 } from '@/constants/external-links'
 import type { SettingsTab } from '@/constants/settings-tabs'
 import { useProjects } from '@/hooks/use-projects'
 import { useRateLimit } from '@/hooks/use-rate-limit'
-import { useSubscriptionDetails } from '@/hooks/use-subscription-status'
+import {
+  DEFAULT_REVENUECAT_STORE,
+  useSubscriptionDetails,
+  type ChatSubscriptionStore,
+} from '@/hooks/use-subscription-status'
 import { useToast } from '@/hooks/use-toast'
 import { authTokenManager, AuthTokenUnavailableError } from '@/services/auth'
 import {
@@ -198,6 +203,30 @@ const CHAT_SUBSCRIPTION_PLAN = 'chat'
 // Subscriptions from before plans were reported that way are told by what
 // their product's name contains.
 const CHAT_PRODUCT_NAME_PART = 'chat'
+const MOBILE_STORE_BILLING: Record<
+  ChatSubscriptionStore,
+  {
+    url: string
+    heading: string
+    description: string
+    storeName: string
+  }
+> = {
+  app_store: {
+    url: APP_STORE_SUBSCRIPTIONS_URL,
+    heading: 'App Store Billing',
+    description:
+      'Billed through the App Store. Manage or cancel it from your Apple account.',
+    storeName: 'App Store',
+  },
+  play_store: {
+    url: PLAY_STORE_SUBSCRIPTIONS_URL,
+    heading: 'Google Play Billing',
+    description:
+      'Billed through Google Play. Manage or cancel it from your Google account.',
+    storeName: 'Google Play',
+  },
+}
 // The tabs of settings the profile holds, which the chat service cannot
 // save while the account's key is refused.
 const PROFILE_SETTINGS_TABS: readonly SettingsTab[] = [
@@ -1412,8 +1441,11 @@ export function SettingsModal({
   // An App Store plan that won't renew can be followed by a web subscription,
   // which starts billing now; while Apple still renews, it would bill twice
   // indefinitely.
-  const offersWebSubscription =
-    ownPlanSource === 'ios_revenuecat' && ownPlanEndDate !== null
+  const ownPlanStore =
+    ownPlanSource === 'ios_revenuecat'
+      ? MOBILE_STORE_BILLING[subscription.store ?? DEFAULT_REVENUECAT_STORE]
+      : null
+  const offersWebSubscription = ownPlanStore !== null && ownPlanEndDate !== null
 
   const handleManageBilling = useCallback(async () => {
     if (!getToken) return
@@ -4501,9 +4533,9 @@ ${encryptionKey.replace('key_', '')}
                           )}
                         </div>
 
-                        {ownPlanSource === 'ios_revenuecat' && (
+                        {ownPlanStore && (
                           <a
-                            href={APP_STORE_SUBSCRIPTIONS_URL}
+                            href={ownPlanStore.url}
                             target="_blank"
                             rel="noopener noreferrer"
                             className={cn(
@@ -4518,12 +4550,11 @@ ${encryptionKey.replace('key_', '')}
                                   aria-hidden="true"
                                 />
                                 <div className="font-aeonik text-sm font-medium text-content-primary">
-                                  App Store Billing
+                                  {ownPlanStore.heading}
                                 </div>
                               </div>
                               <div className="mt-1 font-aeonik-fono text-xs text-content-muted">
-                                Billed through the App Store. Manage or cancel
-                                it from your Apple account.
+                                {ownPlanStore.description}
                               </div>
                             </div>
                             <TfExternalLinkAnimated
@@ -4533,7 +4564,7 @@ ${encryptionKey.replace('key_', '')}
                           </a>
                         )}
 
-                        {offersWebSubscription && (
+                        {offersWebSubscription && ownPlanStore && (
                           <button
                             type="button"
                             onClick={() => {
@@ -4559,8 +4590,8 @@ ${encryptionKey.replace('key_', '')}
                                 </div>
                               </div>
                               <div className="mt-1 font-aeonik-fono text-xs text-content-muted">
-                                Your App Store subscription ends on{' '}
-                                {ownPlanEndDate}. Subscribing here starts web
+                                Your {ownPlanStore.storeName} subscription ends
+                                on {ownPlanEndDate}. Subscribing here starts web
                                 billing now.
                               </div>
                             </div>

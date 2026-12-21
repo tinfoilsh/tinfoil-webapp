@@ -892,7 +892,7 @@ describe('settings billing', () => {
       render(<Harness initialTab="account" isSignedIn isPremium />)
       const navigations = interceptNavigation()
       expect(
-        screen.queryByRole('link', { name: /App Store/ }),
+        screen.queryByRole('link', { name: /App Store|Google Play/ }),
       ).not.toBeInTheDocument()
 
       fireEvent.click(screen.getByRole('button', { name: /Manage Billing/ }))
@@ -982,31 +982,64 @@ describe('settings billing', () => {
     ).toBeInTheDocument()
   })
 
-  it('sends an App Store subscriber to Apple to manage billing, without the Stripe lookup', async () => {
-    authState.publicMetadata = {
-      chat_subscription_status: 'active',
-      chat_subscription_source: 'ios_revenuecat',
-    }
-    const controlplane = vi.fn()
-    vi.stubGlobal('fetch', controlplane)
-    stayOnPage()
-    render(<Harness initialTab="account" isSignedIn isPremium />)
-    expect(
-      screen.queryByRole('button', { name: /Manage Billing/ }),
-    ).not.toBeInTheDocument()
-    const appStore = screen.getByRole('link', { name: /App Store Billing/ })
-    expect(appStore).toHaveAttribute(
-      'href',
-      'https://apps.apple.com/account/subscriptions',
-    )
-    expect(appStore).toHaveAttribute('target', '_blank')
-    expect(appStore).toHaveAttribute('rel', 'noopener noreferrer')
+  it.each([
+    {
+      label: 'missing store metadata',
+      store: undefined,
+      heading: /App Store Billing/,
+      otherHeading: /Google Play Billing/,
+      description:
+        'Billed through the App Store. Manage or cancel it from your Apple account.',
+      url: 'https://apps.apple.com/account/subscriptions',
+    },
+    {
+      label: 'explicit App Store metadata',
+      store: 'app_store',
+      heading: /App Store Billing/,
+      otherHeading: /Google Play Billing/,
+      description:
+        'Billed through the App Store. Manage or cancel it from your Apple account.',
+      url: 'https://apps.apple.com/account/subscriptions',
+    },
+    {
+      label: 'Google Play metadata',
+      store: 'play_store',
+      heading: /Google Play Billing/,
+      otherHeading: /App Store Billing/,
+      description:
+        'Billed through Google Play. Manage or cancel it from your Google account.',
+      url: 'https://play.google.com/store/account/subscriptions?sku=sh.tinfoil.chat.premium&package=sh.tinfoil.chat',
+    },
+  ])(
+    'sends a mobile subscriber to the right store to manage billing, without the Stripe lookup ($label)',
+    async ({ store, heading, otherHeading, description, url }) => {
+      authState.publicMetadata = {
+        chat_subscription_status: 'active',
+        chat_subscription_source: 'ios_revenuecat',
+        ...(store ? { chat_subscription_store: store } : {}),
+      }
+      const controlplane = vi.fn()
+      vi.stubGlobal('fetch', controlplane)
+      stayOnPage()
+      render(<Harness initialTab="account" isSignedIn isPremium />)
+      expect(
+        screen.queryByRole('button', { name: /Manage Billing/ }),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('link', { name: otherHeading }),
+      ).not.toBeInTheDocument()
+      const storeLink = screen.getByRole('link', { name: heading })
+      expect(storeLink).toHaveAttribute('href', url)
+      expect(storeLink).toHaveAttribute('target', '_blank')
+      expect(storeLink).toHaveAttribute('rel', 'noopener noreferrer')
+      expect(screen.getByText(description)).toBeInTheDocument()
 
-    fireEvent.click(appStore)
-    await act(async () => {})
+      fireEvent.click(storeLink)
+      await act(async () => {})
 
-    expect(controlplane).not.toHaveBeenCalled()
-  })
+      expect(controlplane).not.toHaveBeenCalled()
+    },
+  )
 
   it.each([
     { plan: 'granted by Tinfoil', source: 'backoffice', workspace: null },
@@ -1027,7 +1060,7 @@ describe('settings billing', () => {
       screen.queryByRole('button', { name: /Manage Billing/ }),
     ).not.toBeInTheDocument()
     expect(
-      screen.queryByRole('link', { name: /App Store/ }),
+      screen.queryByRole('link', { name: /App Store|Google Play/ }),
     ).not.toBeInTheDocument()
   })
 
@@ -1065,36 +1098,55 @@ describe('settings billing', () => {
     },
   )
 
-  it('starts web checkout for an App Store subscriber whose plan will not renew', async () => {
-    const STRIPE_CHECKOUT = 'https://checkout.stripe.com/c/pay/cs_chat'
-    authTokenManager.initialize(async () => 'alice-token')
-    onTestFinished(() => authTokenManager.reset())
-    authState.publicMetadata = {
-      chat_subscription_status: 'active',
-      chat_subscription_source: 'ios_revenuecat',
-      chat_subscription_expires_at: PERIOD_END,
-    }
-    const controlplane = vi.fn(
-      async (_url: string, _init: RequestInit) =>
-        new Response(JSON.stringify({ url: STRIPE_CHECKOUT })),
-    )
-    vi.stubGlobal('fetch', controlplane)
-    render(<Harness initialTab="account" isSignedIn isPremium />)
-    const navigations = interceptNavigation()
-    expect(
-      screen.getByRole('link', { name: /App Store Billing/ }),
-    ).toBeInTheDocument()
+  it.each([
+    {
+      label: 'App Store (default)',
+      store: undefined,
+      storeLink: /App Store Billing/,
+      otherStore: /Google Play/,
+      copy: 'Your App Store subscription ends on Jan 7, 2027. Subscribing here starts web billing now.',
+    },
+    {
+      label: 'Google Play',
+      store: 'play_store',
+      storeLink: /Google Play Billing/,
+      otherStore: /App Store/,
+      copy: 'Your Google Play subscription ends on Jan 7, 2027. Subscribing here starts web billing now.',
+    },
+  ])(
+    'starts web checkout for a $label subscriber whose plan will not renew',
+    async ({ store, storeLink, otherStore, copy }) => {
+      const STRIPE_CHECKOUT = 'https://checkout.stripe.com/c/pay/cs_chat'
+      authTokenManager.initialize(async () => 'alice-token')
+      onTestFinished(() => authTokenManager.reset())
+      authState.publicMetadata = {
+        chat_subscription_status: 'active',
+        chat_subscription_source: 'ios_revenuecat',
+        ...(store ? { chat_subscription_store: store } : {}),
+        chat_subscription_expires_at: PERIOD_END,
+      }
+      const controlplane = vi.fn(
+        async (_url: string, _init: RequestInit) =>
+          new Response(JSON.stringify({ url: STRIPE_CHECKOUT })),
+      )
+      vi.stubGlobal('fetch', controlplane)
+      render(<Harness initialTab="account" isSignedIn isPremium />)
+      const navigations = interceptNavigation()
+      expect(screen.getByRole('link', { name: storeLink })).toBeInTheDocument()
+      expect(screen.queryByText(otherStore)).not.toBeInTheDocument()
+      expect(screen.getByText(copy)).toBeInTheDocument()
 
-    fireEvent.click(
-      screen.getByRole('button', { name: /Subscribe on the web/ }),
-    )
+      fireEvent.click(
+        screen.getByRole('button', { name: /Subscribe on the web/ }),
+      )
 
-    await waitFor(() => expect(navigations).toEqual([STRIPE_CHECKOUT]))
-    expect(controlplane).toHaveBeenCalledExactlyOnceWith(
-      `${API_BASE_URL}/api/billing/chat-checkout-link?returnUrl=http%3A%2F%2Flocalhost%3A3000`,
-      { headers: { Authorization: 'Bearer alice-token' } },
-    )
-  })
+      await waitFor(() => expect(navigations).toEqual([STRIPE_CHECKOUT]))
+      expect(controlplane).toHaveBeenCalledExactlyOnceWith(
+        `${API_BASE_URL}/api/billing/chat-checkout-link?returnUrl=http%3A%2F%2Flocalhost%3A3000`,
+        { headers: { Authorization: 'Bearer alice-token' } },
+      )
+    },
+  )
 
   it("keeps an organization's seat apart from the account's own App Store plan", () => {
     authState.publicMetadata = {

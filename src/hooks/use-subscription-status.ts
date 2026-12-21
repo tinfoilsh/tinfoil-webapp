@@ -37,6 +37,14 @@ const SUPPORTED_SOURCES = new Set<ChatSubscriptionSource>([
   'ios_revenuecat',
   'backoffice',
 ])
+
+export type ChatSubscriptionStore = 'app_store' | 'play_store'
+
+const SUPPORTED_STORES = new Set<ChatSubscriptionStore>([
+  'app_store',
+  'play_store',
+])
+export const DEFAULT_REVENUECAT_STORE: ChatSubscriptionStore = 'app_store'
 const MAX_TIMEOUT_MS = 2_147_483_647
 const SUBSCRIPTION_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
@@ -79,6 +87,10 @@ const isValidSource = (source: unknown): source is ChatSubscriptionSource =>
   typeof source === 'string' &&
   SUPPORTED_SOURCES.has(source as ChatSubscriptionSource)
 
+const isValidStore = (store: unknown): store is ChatSubscriptionStore =>
+  typeof store === 'string' &&
+  SUPPORTED_STORES.has(store as ChatSubscriptionStore)
+
 const parseExpiration = (expiration: unknown): Date | null => {
   if (typeof expiration !== 'string' || expiration.trim().length === 0) {
     return null
@@ -96,9 +108,18 @@ const readChatSubscriptionMetadata = (metadata: unknown) => {
   const publicMetadata = (metadata ?? {}) as Record<string, unknown>
   const rawStatus = publicMetadata['chat_subscription_status']
   const rawSource = publicMetadata['chat_subscription_source']
+  const rawStore = publicMetadata['chat_subscription_store']
+  const source = isValidSource(rawSource) ? rawSource : null
+  const store =
+    source === 'ios_revenuecat'
+      ? isValidStore(rawStore)
+        ? rawStore
+        : DEFAULT_REVENUECAT_STORE
+      : null
   return {
     status: isValidStatus(rawStatus) ? rawStatus : null,
-    source: isValidSource(rawSource) ? rawSource : null,
+    source,
+    store,
     expiration: parseExpiration(publicMetadata['chat_subscription_expires_at']),
   }
 }
@@ -238,14 +259,15 @@ export function useSubscriptionStatus() {
  */
 export function useSubscriptionDetails(): {
   source: ChatSubscriptionSource | null
+  store: ChatSubscriptionStore | null
   endsAt: Date | null
 } {
   const { user } = useUser()
-  const { status, source, expiration } = readChatSubscriptionMetadata(
+  const { status, source, store, expiration } = readChatSubscriptionMetadata(
     user?.publicMetadata,
   )
   // An active subscription carries an expiration only when it won't renew:
   // it was canceled, or granted until that date.
   const active = hasActiveSubscription(status, expiration, new Date())
-  return { source, endsAt: active ? expiration : null }
+  return { source, store, endsAt: active ? expiration : null }
 }
