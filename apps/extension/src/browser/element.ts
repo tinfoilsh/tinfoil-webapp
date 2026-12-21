@@ -372,6 +372,8 @@ export function markPage(
     ink: string
     glow: string
     edge: string
+    tilePx: number
+    depthPx: number
   },
   // The task the mark is of.
   task: string,
@@ -393,6 +395,7 @@ export function markPage(
   const PRESS_MS = 320
   const RING_MS = 650
   const PULSE_MS = 450
+  const EDGE_TRAVEL_MS = 1800
   // How long past its travel time a cursor that never arrives is waited for.
   const LATE_MS = 100
   let host = document.documentElement.querySelector<HTMLElement>(
@@ -412,7 +415,14 @@ export function markPage(
         '#layer{position:absolute;inset:0}' +
         // A line and a glow in each of two shades, so that one of them shows
         // on a page of any color.
-        `#glow{position:absolute;inset:0;color:${look.ink};background:${look.edge};opacity:.9}` +
+        `#glow{position:absolute;inset:0;color:${look.ink};opacity:.9}` +
+        '#glow::before{content:"";position:absolute;inset:0;box-shadow:inset 0 0 20px 4px,inset 0 0 48px 10px;opacity:.55}' +
+        `#glow>div{position:absolute;left:0;top:0;width:calc(100vmax + ${look.tilePx}px);height:${look.depthPx}px;transform-origin:0 0;background:${look.edge}}` +
+        '#glow>#right{left:100%;rotate:90deg}' +
+        '#glow>#bottom{left:100%;top:100%;rotate:180deg}' +
+        '#glow>#left{top:100%;rotate:270deg}' +
+        `@keyframes drift{from{transform:translateX(-${look.tilePx}px)}to{transform:translateX(0)}}` +
+        `@media (prefers-reduced-motion:no-preference){#glow:not([data-capture])>div{animation:drift ${EDGE_TRAVEL_MS}ms linear infinite}}` +
         '#arrow,#ring,#pulse{position:absolute;left:0;top:0}' +
         // The cursor is not shown before the task has pointed. It is left out
         // rather than hidden, so that it is out of sight with the layer.
@@ -443,7 +453,7 @@ export function markPage(
     // Only the moving cursor layer leaves the capture. The translucent edge
     // stays in place, identical for the screenshot and its coordinate checks.
     tree.append(
-      part('glow'),
+      part('glow', part('top'), part('right'), part('bottom'), part('left')),
       part(
         'layer',
         part('pulse'),
@@ -535,10 +545,14 @@ export function markPage(
 // Only the cursor and its click effects are hidden. The dithered border stays visible.
 export function hideMark(tag: string, hidden: boolean): boolean {
   const FADE_MS = 200
-  const layer = document.documentElement
-    .querySelector(`:scope > ${tag}`)
-    ?.shadowRoot?.getElementById('layer')
+  const tree = document.documentElement.querySelector(
+    `:scope > ${tag}`,
+  )?.shadowRoot
+  if (!tree) return false
+  const layer = tree.getElementById('layer')
   if (!layer) return false
+  // Align the dots to the same grid for each pixel comparison.
+  tree.getElementById('glow')?.toggleAttribute('data-capture', hidden)
   layer.style.visibility = hidden ? 'hidden' : ''
   // It comes back gently, where it left at once to be out of the capture.
   if (!hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches)

@@ -48,13 +48,14 @@ const PANEL_FORWARD_LOCK = 'panelForward'
 const CURSOR_TAG = 'tinfoil-cursor'
 const EDGE_CELL_PX = 1
 const EDGE_ROWS = 12
+const EDGE_TILE_PX = BAYER_SIZE * EDGE_CELL_PX
 
 // Each row repeats one tile along the edge. Hard color stops keep the cells
 // square, and currentColor lets the whole pattern change color in place.
 function edgePattern() {
   const layers: string[] = []
   const cell = `${EDGE_CELL_PX}px`
-  const tile = `${BAYER_SIZE * EDGE_CELL_PX}px`
+  const tile = `${EDGE_TILE_PX}px`
   for (let row = 0; row < EDGE_ROWS; row++) {
     const ink = blurInk(row, EDGE_ROWS, 1)
     const dots = Array.from({ length: BAYER_SIZE }, (_, column) =>
@@ -70,9 +71,6 @@ function edgePattern() {
     const inset = `${row * EDGE_CELL_PX}px`
     layers.push(
       `linear-gradient(to right,${stops}) left 0 top ${inset}/${tile} ${cell} repeat-x`,
-      `linear-gradient(to bottom,${stops}) right ${inset} top 0/${cell} ${tile} repeat-y`,
-      `linear-gradient(to left,${stops}) right 0 bottom ${inset}/${tile} ${cell} repeat-x`,
-      `linear-gradient(to top,${stops}) left ${inset} bottom 0/${cell} ${tile} repeat-y`,
     )
   }
   return layers.join(',')
@@ -84,6 +82,8 @@ const MARK_LOOK = {
   ink: '#004444',
   glow: '#A8C7D1',
   edge: edgePattern(),
+  tilePx: EDGE_TILE_PX,
+  depthPx: EDGE_ROWS * EDGE_CELL_PX,
 }
 // How long the cursor takes to reach a point: in proportion to how far it
 // is, and never so little that the user cannot follow it.
