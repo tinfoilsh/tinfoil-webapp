@@ -1232,6 +1232,19 @@ ${generatedKey.replace('key_', '')}
       </div>
 
       <div className="mx-auto mt-auto grid w-fit grid-cols-1 gap-2 pt-4 sm:grid-cols-2">
+        {/* Going back takes the place the first confirmation's button had, so
+            a double click there never confirms both. */}
+        <Button
+          variant="solid"
+          size="landing"
+          chevron
+          onClick={handleConfirmStartFresh}
+          disabled={isStartingFresh}
+          className="w-full min-w-[7rem] border-red-600 bg-red-600 hover:border-red-700 hover:bg-red-700"
+        >
+          {isStartingFresh ? 'Deleting...' : 'Delete and start fresh'}
+        </Button>
+
         <Button
           variant="landingOutline"
           size="landing"
@@ -1245,17 +1258,6 @@ ${generatedKey.replace('key_', '')}
           className="w-full min-w-[7rem]"
         >
           Go Back
-        </Button>
-
-        <Button
-          variant="solid"
-          size="landing"
-          chevron
-          onClick={handleConfirmStartFresh}
-          disabled={isStartingFresh}
-          className="w-full min-w-[7rem] border-red-600 bg-red-600 hover:border-red-700 hover:bg-red-700"
-        >
-          {isStartingFresh ? 'Deleting...' : 'Delete and start fresh'}
         </Button>
       </div>
     </div>

@@ -58,7 +58,10 @@ import { LogoLoading } from '@/components/ui/logo-loading'
 import { cn, getUnzoomedViewportHeight } from '@/components/ui/utils'
 import { usePasskeyBackup } from '@/hooks/use-passkey-backup'
 
-import { encryptionService } from '@/services/encryption/encryption-service'
+import {
+  ENCRYPTION_KEY_CHANGED_EVENT,
+  encryptionService,
+} from '@/services/encryption/encryption-service'
 import {
   isCloudSyncEnabled,
   setCloudSyncEnabled,
@@ -1677,7 +1680,9 @@ export function ChatInterface({
   }
   // Messages that were not sent go back to the composer, ahead of what was
   // written since, with the files they still hold.
-  const restoreHeld = (messages: HeldMessage[]) => {
+  const restoreHeld = (
+    messages: Pick<HeldMessage, 'id' | 'text' | 'quote' | 'documents'>[],
+  ) => {
     const ids = new Set(messages.map(({ id }) => id))
     heldStore.update((held) => held.filter(({ id }) => !ids.has(id)))
     const joined = (parts: (string | null | undefined)[]) =>
@@ -1694,6 +1699,44 @@ export function ChatInterface({
       ...current,
     ])
   }
+  // The message the key refused, or whose answer is awaited, which only the
+  // open chat shows. A start fresh on another device closes that chat, so the
+  // message goes back to the composer before it does.
+  const lastMessage = currentChat.messages.at(-1)
+  const unsavedMessage = useRef<Chat['messages'][number] | null>(null)
+  unsavedMessage.current =
+    lastMessage?.role === 'user' &&
+    !currentChat.isLocalOnly &&
+    (thread.status === 'submitting' ||
+      (!thread.loadFailed && failure?.code === ERROR_CODES.keyMismatch))
+      ? lastMessage
+      : null
+  const returnUnsavedMessage = useRef(() => {})
+  returnUnsavedMessage.current = () => {
+    const message = unsavedMessage.current
+    if (!message || encryptionService.getKey()) return
+    unsavedMessage.current = null
+    restoreHeld([
+      {
+        id: crypto.randomUUID(),
+        text: message.content,
+        quote: message.quote,
+        documents: [],
+      },
+    ])
+  }
+  useEffect(() => {
+    // Capturing runs this ahead of the listener that closes the chat.
+    const options = { capture: true }
+    const listener = () => returnUnsavedMessage.current()
+    window.addEventListener(ENCRYPTION_KEY_CHANGED_EVENT, listener, options)
+    return () =>
+      window.removeEventListener(
+        ENCRYPTION_KEY_CHANGED_EVENT,
+        listener,
+        options,
+      )
+  }, [])
   // A message held for a file that did not upload goes back to the composer
   // without it, rather than being sent without it, and takes the messages
   // held after it along, so none goes ahead of it.

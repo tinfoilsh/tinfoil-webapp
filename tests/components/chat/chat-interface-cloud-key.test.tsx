@@ -684,6 +684,34 @@ it('asks again over the new key when another device changes it before a passkey 
   ])
 })
 
+it('puts a message the replaced key could not send back ahead of what was written since', async () => {
+  signIn({ cloud: true })
+  answerUnlockedAccount(() => ({ hasSeenOnboarding: true }))
+  await encryptionService.setKey(RESTORED_KEY)
+  client.events.mockImplementation(async function* (): AsyncGenerator<never> {
+    throw new HarnessError(
+      { code: 'KEY_MISMATCH', message: 'Another key', action: 'unlock' },
+      409,
+    )
+  })
+  render(view())
+  const composer = () => screen.findByRole('textbox', { name: 'Message' })
+  fireEvent.change(await composer(), { target: { value: 'My long question' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  expect(
+    await screen.findByText('Your encryption key is out of date'),
+  ).toBeInTheDocument()
+  expect(await composer()).toHaveValue('')
+  fireEvent.change(await composer(), { target: { value: 'And another' } })
+
+  act(() => {
+    encryptionService.retireHeldKeys(RESTORED_KEY)
+  })
+
+  const restored = ((await composer()) as HTMLTextAreaElement).value
+  expect(restored).toMatch(/^My long question\s+And another$/)
+})
+
 const ATTENTION = 'Cloud sync needs attention'
 
 it('points the settings entries to Cloud Sync only while the key is refused', async () => {
