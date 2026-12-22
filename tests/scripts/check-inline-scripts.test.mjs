@@ -52,4 +52,12 @@ describe('inline style check', () => {
       '<STYLE>',
     ])
   })
+
+  it('ignores markup inside script text, comments and textareas', () => {
+    expect(
+      inlineStyles(
+        `${NEXT_DATA.replace('{"page":"/"}', '{"html":"<p style=\\"a:b\\">"}')}<!-- <b style="a:b"> --><textarea>&lt;i style="a:b"&gt;<i style="a:b"></textarea><title><q style="a:b"></title><style>.a{}</style>`,
+      ),
+    ).toEqual(['<style>'])
+  })
 })
