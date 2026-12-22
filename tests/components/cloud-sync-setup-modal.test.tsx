@@ -359,7 +359,17 @@ describe('CloudSyncSetupModal onboarding', () => {
       return screen.findByRole('button', { name: 'Delete and start fresh' })
     }
 
+    // Going back is where the first confirmation was, for a double click.
+    const place = (button: HTMLElement) =>
+      [...button.parentElement!.children].indexOf(button)
+    fireEvent.click(screen.getByRole('button', { name: 'Start Fresh' }))
+    const first = place(
+      await screen.findByRole('button', { name: 'Yes, start fresh' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Go Back' }))
+    await screen.findByRole('heading', { name: 'Unlock Your Chats' })
     await confirmOnce()
+    expect(place(screen.getByRole('button', { name: 'Go Back' }))).toBe(first)
     fireEvent.click(screen.getByRole('button', { name: 'Go Back' }))
     await screen.findByRole('heading', { name: 'Unlock Your Chats' })
     expect(onSetupNewKey).not.toHaveBeenCalled()
