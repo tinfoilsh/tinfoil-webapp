@@ -1,0 +1,19 @@
+{
+  "version": "${VERSION_PLACEHOLDER}",
+  "origin": "https://chat.tinfoil.sh",
+  "source": "https://github.com/tinfoilsh/tinfoil-webapp",
+  "artifact": "https://github.com/tinfoilsh/tinfoil-webapp/releases/download/${version}/site-${version}.tar.gz",
+  "directory": ".vercel/output/static",
+  "clean_urls": true,
+  "default_csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; worker-src 'self'; style-src 'self'; sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads; font-src 'self' data:; img-src 'self' data: blob: https:; connect-src 'self' data: https://*.tinfoil.sh wss://*.tinfoil.sh https://plausible.io https://vitals.vercel-insights.com https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com; frame-src 'self' https://verification-center.tinfoil.sh https://webapp-sandbox.tinfoil.sh https://tinfoil-webapp-sandbox-tinfoil.vercel.app; frame-ancestors https://tinfoil.sh https://www.tinfoil.sh; base-uri 'self'; form-action 'self'; upgrade-insecure-requests",
+  "default_index": "index.html",
+  "fallbacks": [
+    "/404.html",
+    "/chat/[[...slug]].html",
+    "/project/[[...slug]].html",
+    "/share/[[...slug]].html"
+  ],
+  "extra_csp": {
+    "/preview/mermaid.html": "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; sandbox allow-scripts; frame-ancestors 'self'"
+  }
+}
