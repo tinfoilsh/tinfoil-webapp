@@ -9,6 +9,7 @@
       }
     }
   ],
+  "trailingSlash": false,
   "rewrites": [
     {
       "source": "/chat",
@@ -39,15 +40,7 @@
       "destination": "/newchat.html"
     },
     {
-      "source": "/newchat/",
-      "destination": "/newchat.html"
-    },
-    {
       "source": "/signin",
-      "destination": "/signin.html"
-    },
-    {
-      "source": "/signin/",
       "destination": "/signin.html"
     },
     {
@@ -55,23 +48,11 @@
       "destination": "/signup.html"
     },
     {
-      "source": "/signup/",
-      "destination": "/signup.html"
-    },
-    {
       "source": "/sso-callback",
       "destination": "/sso-callback.html"
     },
     {
-      "source": "/sso-callback/",
-      "destination": "/sso-callback.html"
-    },
-    {
       "source": "/connectors/callback",
-      "destination": "/connectors/callback.html"
-    },
-    {
-      "source": "/connectors/callback/",
       "destination": "/connectors/callback.html"
     }
   ],
