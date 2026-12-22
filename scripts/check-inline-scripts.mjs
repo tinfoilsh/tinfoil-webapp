@@ -13,6 +13,9 @@ const OUT = 'out'
 const DATA_TYPES = new Set(['application/json', 'application/ld+json'])
 const SCRIPT_TAG = /<script\b([^>]*)>/gi
 const TAG = /<([a-z][^\s>/]*)\b([^>]*)>/gi
+// Regions a browser reads as text, not markup.
+const RAW_TEXT =
+  /<!--[\s\S]*?-->|<(script|style|textarea|title)\b[^>]*>[\s\S]*?<\/\1\s*>/gi
 const ATTRIBUTE =
   /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
 
@@ -36,7 +39,13 @@ export function inlineScripts(html) {
 
 // The style elements and style attributes in `html`.
 export function inlineStyles(html) {
-  return [...html.matchAll(TAG)]
+  return [
+    ...html
+      .replace(RAW_TEXT, (region) =>
+        region.startsWith('<!--') ? '' : region.split('>')[0] + '>',
+      )
+      .matchAll(TAG),
+  ]
     .filter(
       ([, name, source]) =>
         name.toLowerCase() === 'style' || attributes(source).has('style'),
