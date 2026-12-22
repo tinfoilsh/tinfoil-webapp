@@ -13,7 +13,6 @@ const OUT = 'out'
 const DATA_TYPES = new Set(['application/json', 'application/ld+json'])
 const SCRIPT_TAG = /<script\b([^>]*)>/gi
 const TAG = /<([a-z][^\s>/]*)\b([^>]*)>/gi
-// Regions a browser reads as text, not markup.
 const RAW_TEXT =
   /<!--[\s\S]*?-->|<(script|style|textarea|title)\b[^>]*>[\s\S]*?<\/\1\s*>/gi
 const ATTRIBUTE =
@@ -26,9 +25,17 @@ function attributes(source) {
   return named
 }
 
+// `html` without the regions a browser reads as text: comments go, the text
+// of script, style, textarea and title elements goes, their opening tags stay.
+function markup(html) {
+  return html.replace(RAW_TEXT, (region) =>
+    region.startsWith('<!--') ? '' : region.split('>')[0] + '>',
+  )
+}
+
 // The opening tags of the scripts in `html` that a browser would run inline.
 export function inlineScripts(html) {
-  return [...html.matchAll(SCRIPT_TAG)]
+  return [...markup(html).matchAll(SCRIPT_TAG)]
     .filter(([, source]) => {
       const named = attributes(source)
       const type = (named.get('type') ?? '').trim().toLowerCase()
@@ -39,13 +46,7 @@ export function inlineScripts(html) {
 
 // The style elements and style attributes in `html`.
 export function inlineStyles(html) {
-  return [
-    ...html
-      .replace(RAW_TEXT, (region) =>
-        region.startsWith('<!--') ? '' : region.split('>')[0] + '>',
-      )
-      .matchAll(TAG),
-  ]
+  return [...markup(html).matchAll(TAG)]
     .filter(
       ([, name, source]) =>
         name.toLowerCase() === 'style' || attributes(source).has('style'),

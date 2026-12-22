@@ -27,6 +27,14 @@ describe('inline script check', () => {
     ).toEqual([])
   })
 
+  it('ignores script tags inside comments and textareas', () => {
+    expect(
+      inlineScripts(
+        `<!-- <script>run()</script> --><textarea><script>run()</script></textarea>${CHUNK}`,
+      ),
+    ).toEqual([])
+  })
+
   it('finds inline scripts of every runnable type', () => {
     expect(
       inlineScripts(
