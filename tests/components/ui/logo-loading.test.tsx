@@ -1,6 +1,7 @@
 import { LOCK_FRAMES } from '@/components/onboarding/lock-frames'
 import { LogoLoading } from '@/components/ui/logo-loading'
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -50,14 +51,36 @@ function animation(container: HTMLElement) {
   return container.querySelector('svg')!.parentElement!
 }
 
-function screenOpacity(container: HTMLElement) {
-  return Number.parseFloat(
-    getComputedStyle(container.firstElementChild!).opacity,
-  )
+function screen(container: HTMLElement) {
+  return container.firstElementChild!
 }
+
+// The fade and the zoom are stylesheet transitions: jsdom runs none, so the
+// test reads the classes and ends the fade itself.
+function fading(container: HTMLElement) {
+  return screen(container).classList.contains('loading-screen-finished')
+}
+
+function zooming(container: HTMLElement) {
+  return animation(container).classList.contains('loading-lock-finished')
+}
+
+function endFade(container: HTMLElement) {
+  fireEvent.transitionEnd(screen(container))
+}
+
+it('fades and zooms through stylesheet transitions, which end the loading screen', () => {
+  const css = readFileSync('src/styles/tailwind.css', 'utf8')
+  expect(css).toMatch(/\.loading-screen \{\s*transition:/)
+  expect(css).toMatch(/\.loading-screen-finished \{/)
+  expect(css).toMatch(/\.loading-lock \{\s*transition:/)
+  expect(css).toMatch(/\.loading-lock-finished \{/)
+})
 
 it('keeps the server-rendered ring and open lock out of view before styles load', () => {
   const html = renderToStaticMarkup(<LogoLoading />)
+  // style-src 'self' blocks a style attribute in the prerendered HTML
+  expect(html).not.toContain('style=')
   const { container } = render(
     <div dangerouslySetInnerHTML={{ __html: html }} />,
   )
@@ -91,23 +114,26 @@ it.each([true, false])(
     expect(onFinished).not.toHaveBeenCalled()
     await advanceUntil(() => lockPath(view.container) !== OPEN)
     expect(lockPath(view.container)).not.toBe(CLOSED)
-    expect(screenOpacity(view.container)).toBe(1)
+    expect(fading(view.container)).toBe(false)
+    expect(zooming(view.container)).toBe(false)
     expect(onFadeStart).not.toHaveBeenCalled()
     expect(onFinished).not.toHaveBeenCalled()
 
-    await advanceUntil(() => screenOpacity(view.container) < 1)
-    expect(screenOpacity(view.container)).toBeGreaterThan(0)
+    await advanceUntil(() => fading(view.container))
     expect(lockPath(view.container)).toBe(CLOSED)
-    const group = animation(view.container)
-    expect(group).toContainElement(view.container.querySelector('path'))
-    const scale = group.style.transform.match(/scale\(([^)]+)\)/)
-    expect(Number(scale?.[1])).toBeGreaterThan(1)
+    expect(zooming(view.container)).toBe(true)
+    expect(animation(view.container)).toContainElement(
+      view.container.querySelector('path'),
+    )
+    expect(Date.now() - readyAt).toBeLessThanOrEqual(READY_ANIMATION_LIMIT_MS)
     expect(onFadeStart).toHaveBeenCalledOnce()
     expect(onFinished).not.toHaveBeenCalled()
-    await advanceUntil(() => onFinished.mock.calls.length === 1)
-    expect(screenOpacity(view.container)).toBe(0)
-    expect(Date.now() - readyAt).toBeLessThanOrEqual(READY_ANIMATION_LIMIT_MS)
+    endFade(view.container)
+    expect(onFinished).toHaveBeenCalledTimes(1)
+    // a repeated end event reveals once
+    endFade(view.container)
     await act(() => vi.advanceTimersByTimeAsync(ANIMATION_TIMEOUT_MS))
+    expect(onFadeStart).toHaveBeenCalledOnce()
     expect(onFinished).toHaveBeenCalledTimes(1)
   },
 )
@@ -115,18 +141,22 @@ it.each([true, false])(
 it('cancels a pending reveal if loading resumes during the zoom', async () => {
   const onFinished = vi.fn()
   const view = render(<LogoLoading isLoading={false} onFinished={onFinished} />)
-  await advanceUntil(() => screenOpacity(view.container) < 1)
+  await advanceUntil(() => fading(view.container))
   expect(onFinished).not.toHaveBeenCalled()
   view.rerender(<LogoLoading isLoading onFinished={onFinished} />)
   expect(lockPath(view.container)).toBe(OPEN)
-  expect(screenOpacity(view.container)).toBe(1)
+  expect(fading(view.container)).toBe(false)
+  expect(zooming(view.container)).toBe(false)
+  endFade(view.container)
   await act(() => vi.advanceTimersByTimeAsync(ANIMATION_TIMEOUT_MS))
   expect(onFinished).not.toHaveBeenCalled()
   view.rerender(<LogoLoading isLoading={false} onFinished={onFinished} />)
   await act(() => vi.advanceTimersByTimeAsync(OPEN_HOLD_MS - FRAME_MS))
   expect(lockPath(view.container)).toBe(OPEN)
   expect(onFinished).not.toHaveBeenCalled()
-  await advanceUntil(() => onFinished.mock.calls.length === 1)
+  await advanceUntil(() => fading(view.container))
+  endFade(view.container)
+  expect(onFinished).toHaveBeenCalledTimes(1)
 })
 
 it('does not reveal the interface after the loader unmounts', async () => {
@@ -141,13 +171,17 @@ it('does not reveal the interface after the loader unmounts', async () => {
 it('skips the pause and motion when reduced motion is requested, while waiting for readiness', async () => {
   reducedMotion = true
   media.dispatchEvent(new Event('change'))
+  const onFadeStart = vi.fn()
   const onFinished = vi.fn()
-  const view = render(<LogoLoading isLoading onFinished={onFinished} />)
+  const callbacks = { onFadeStart, onFinished }
+  const view = render(<LogoLoading isLoading {...callbacks} />)
   await act(() => vi.advanceTimersByTimeAsync(ANIMATION_TIMEOUT_MS))
   expect(onFinished).not.toHaveBeenCalled()
-  view.rerender(<LogoLoading isLoading={false} onFinished={onFinished} />)
+  view.rerender(<LogoLoading isLoading={false} {...callbacks} />)
   expect(lockPath(view.container)).toBe(CLOSED)
   await act(() => vi.advanceTimersByTimeAsync(FRAME_MS))
+  // no transition to wait for: the reveal follows the closed lock directly
+  expect(onFadeStart).toHaveBeenCalledOnce()
   expect(onFinished).toHaveBeenCalledTimes(1)
-  expect(animation(view.container).style.transform).toBe('none')
+  expect(fading(view.container)).toBe(true)
 })
