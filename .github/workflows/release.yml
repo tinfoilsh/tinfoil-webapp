@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing version tag to release
+        description: Existing version tag to release (run the workflow from that tag to deploy it)
         required: true
         type: string
 
@@ -58,16 +58,19 @@ jobs:
           prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
 
   # Signs the exported site for WEBCAT and deploys it to production; a merge to main must not deploy on its own.
+  # The enrollment names the tag identity, so a run started from another ref would sign under a name it rejects.
   deploy:
     name: Sign and deploy
     needs: [validate, release]
+    if: github.ref == format('refs/tags/{0}', inputs.tag || github.ref_name)
     permissions:
-      contents: write   # upload the archive to the release
-      id-token: write   # the Sigstore identity the enrollment names
+      contents: write # upload the archive to the release
+      id-token: write # the Sigstore identity the enrollment names
     runs-on: ubuntu-latest
     env:
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
     steps:
       - name: Checkout code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -79,12 +82,12 @@ jobs:
         with:
           node-version: '24'
 
-      - run: npm install --global @freedomofpress/webcat-cli@1.0.0 vercel@latest
+      - run: npm install --global @freedomofpress/webcat-cli@1.0.0 vercel@69.7.0
 
-      - run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+      - run: vercel pull --yes --environment=production
 
       # Outside Vercel there is no deployment id; the tag plays its part so pages left open reload after the next release.
-      - run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+      - run: vercel build --prod
         env:
           VERCEL_DEPLOYMENT_ID: ${{ env.RELEASE_TAG }}
 
@@ -125,10 +128,8 @@ jobs:
       # main: "automatically assign custom domains" off, promotion here.
       - name: Deploy and promote
         run: |
-          DEPLOY_ID="$(vercel deploy --prebuilt --prod --json --token="$VERCEL_TOKEN" | jq -r .id)"
-          vercel promote "$DEPLOY_ID" --yes --token="$VERCEL_TOKEN"
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOY_ID="$(vercel deploy --prebuilt --prod --json | jq -r .id)"
+          vercel promote "$DEPLOY_ID" --yes
 
       # Asks the oracles to observe the new enrollment once the site serves it; old clients keep bundle-prev.json
       # until the chain has promoted it. Retried while the CDN still hands out the previous one.

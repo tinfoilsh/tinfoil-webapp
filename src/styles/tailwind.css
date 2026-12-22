@@ -35,9 +35,29 @@
     steps(var(--loading-ring-dash-count), end) infinite;
 }
 
+/* The zoom-out logo-loading.tsx ends on transitionend */
+.loading-lock {
+  transition:
+    opacity 0.15s ease-in,
+    transform 0.15s ease-in;
+}
+
+.loading-lock-finished {
+  opacity: 0;
+  transform: scale(0.25);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .loading-lock-ring-gap {
     animation: none;
+  }
+
+  .loading-lock {
+    transition: none;
+  }
+
+  .loading-lock-finished {
+    transform: none;
   }
 }
 

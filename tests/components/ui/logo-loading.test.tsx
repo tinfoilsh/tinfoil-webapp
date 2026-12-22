@@ -1,6 +1,7 @@
 import { LOCK_FRAMES } from '@/components/onboarding/lock-frames'
 import { LogoLoading } from '@/components/ui/logo-loading'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -62,6 +63,12 @@ function zooming(container: HTMLElement) {
 function endZoom(container: HTMLElement) {
   fireEvent.transitionEnd(animation(container))
 }
+
+it('zooms out through a stylesheet transition, which ends the loading screen', () => {
+  const css = readFileSync('src/styles/tailwind.css', 'utf8')
+  expect(css).toMatch(/\.loading-lock \{\s*transition:/)
+  expect(css).toMatch(/\.loading-lock-finished \{/)
+})
 
 it('keeps the server-rendered ring and open lock out of view before styles load', () => {
   const html = renderToStaticMarkup(<LogoLoading />)
