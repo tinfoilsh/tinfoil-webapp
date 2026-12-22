@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { inlineScripts } from '../../scripts/check-inline-scripts.mjs'
+import {
+  inlineScripts,
+  inlineStyles,
+} from '../../scripts/check-inline-scripts.mjs'
 
 const NEXT_DATA =
   '<script id="__NEXT_DATA__" type="application/json">{"page":"/"}</script>'
@@ -33,6 +36,20 @@ describe('inline script check', () => {
       '<script type="module">',
       '<SCRIPT TYPE="text/javascript" data-src="/a.js">',
       '<script nonce="n" type=importmap>',
+    ])
+  })
+})
+
+describe('inline style check', () => {
+  it('finds style elements and style attributes, which style-src self blocks', () => {
+    expect(
+      inlineStyles(
+        '<div class="x" style="opacity:1;transform:none"><img style=\'color:transparent\'><STYLE>.a{}</STYLE><link rel="stylesheet" href="/a.css"><p data-style="n">',
+      ),
+    ).toEqual([
+      '<div class="x" style="opacity:1;transform:none">',
+      "<img style='color:transparent'>",
+      '<STYLE>',
     ])
   })
 })
