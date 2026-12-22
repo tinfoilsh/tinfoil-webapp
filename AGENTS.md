@@ -58,3 +58,13 @@ NEVER string match on error messages to drive control flow (retries, fallbacks, 
 - Don't write tests that only check Tailwind classes, icons, fixed copy, or a constant list; that a mock was called with what the test passed in; or code that nothing in `src` calls (delete such code instead). Check that the input reaches the branch under test: a short paste into a composer without an upload handler never reached the paste-as-file length check, so its test passed with the check removed.
 - Script harness responses with `signIn` from `tests/harness-fixture.ts` and the store helpers in `tests/services/harness/thread-fixture.ts`; don't build another fake harness client, and don't answer `{}` for undeclared requests. A lenient fake once decided which branch a passkey migration test took.
 - CSP/iframe configuration lints do not prove browser enforcement or layout. Keep rendered sandbox/source/nonce tests alongside them. Script tests use local HTTP servers; the scheduled Clerk configuration check contacts the real service and is separate from the unit suite.
+
+# WEBCAT
+
+The production site is enrolled in WEBCAT: the browser extension verifies every response against a signed manifest listing each path's hash and the CSP it must carry, and refuses anything else. A release is a signed tag (`.github/workflows/release.yml`); `webcat/webcat.config.json` holds the CSP, fallbacks and the Mermaid preview's own policy.
+
+- Keep the CSP in `vercel.json` as it is: `style-src 'self'`, `script-src 'self'`, and the `sandbox` directive, which WEBCAT requires of a document that frames other origins. Never add `'unsafe-inline'`, nonces, hashes or a new allowed flag. Fix the component instead: no `style` attributes or `<style>` elements in prerendered HTML (framer-motion serialises its rest state, `next/image` inlines `color:transparent`), no inline scripts. `npm run build` fails on either.
+- A page lives at one path. Add a rewrite only to the exact page the exported HTML has, and never a trailing-slash variant (`trailingSlash: false` redirects them); an unlisted path is denied, not served. A new dynamic route needs its export in `fallbacks` in `webcat/webcat.config.json`.
+- A page with its own CSP header in `vercel.json` needs the same policy under `extra_csp` in `webcat/webcat.config.json`.
+- The sandbox origin for model-authored content is deliberately unverified; keep the chat's iframes to it sandboxed (`tests/iframes-are-sandboxed.test.ts`).
+- `tests/csp-policy.test.ts` and `tests/rewrites.test.ts` pin these; a change that needs them loosened is a WEBCAT change and needs a release, not a quick fix.
