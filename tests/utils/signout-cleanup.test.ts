@@ -457,6 +457,22 @@ describe('the organization workspaces on this device', () => {
     ])
   })
 
+  it('include those a start fresh replaced, which no passkey backs up', async () => {
+    localStorage.setItem(AUTH_ACTIVE_USER_ID, 'alice')
+    localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')
+    localStorage.setItem(USER_ENCRYPTION_KEY, ACCOUNT_KEY)
+    expect(encryptionService.retireHeldKeys(ACCOUNT_KEY)).toBe(true)
+    expect(encryptionKeysBackedUp()).toBe(false)
+
+    await performSignoutCleanup({ preserveEncryptionKey: true })
+    expect(getEncryptionKeys()).toEqual([
+      { workspace: null, key: ACCOUNT_KEY, retiredAt: expect.any(String) },
+    ])
+
+    deleteEncryptionKey()
+    expect(getEncryptionKeys()).toEqual([])
+  })
+
   it('count as backed up only when each key is', async () => {
     await seedWorkspaces()
     localStorage.setItem(SECRET_PASSKEY_BACKED_UP, 'true')

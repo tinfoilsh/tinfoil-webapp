@@ -413,7 +413,7 @@ it('keeps a restored key when the session fails to reload after it', async () =>
 
 // Starts fresh with a generated key over cloud data this device cannot
 // open, through the manual recovery screen.
-async function startFresh() {
+async function startFreshToKey() {
   fireEvent.click(
     (await screen.findAllByRole('button', { name: 'Set Up Cloud Sync' }))[0],
   )
@@ -421,7 +421,13 @@ async function startFresh() {
   fireEvent.click(
     await screen.findByRole('button', { name: /Yes, start fresh/ }),
   )
-  fireEvent.click(await screen.findByRole('button', { name: /Let's go!/ }))
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Delete and start fresh' }),
+  )
+  return screen.findByRole('button', { name: /Let's go!/ })
+}
+async function startFresh() {
+  fireEvent.click(await startFreshToKey())
 }
 
 it.each([
@@ -451,6 +457,50 @@ it.each([
     ])
   },
 )
+
+it('keeps the key a start fresh here replaced for the user to copy, out of use', async () => {
+  passkey.state = { manualRecoveryNeeded: true }
+  passkey.isPrfSupported.mockResolvedValue(false)
+  const registered = lockedCloudAccount({
+    key_id: 'a1'.repeat(16),
+    etag: 'E1',
+    has_data: true,
+    created_via: 'recovery',
+    bundles: {},
+  })
+  await encryptionService.setKey(RESTORED_KEY)
+  render(view())
+  await startFresh()
+
+  await waitFor(() => expect(registered).toHaveLength(1))
+  expect(encryptionService.getKey()).not.toBe(RESTORED_KEY)
+  expect(encryptionService.getStoredAlternatives()).toEqual([])
+  expect(encryptionService.getRetiredKeys()).toEqual([
+    { key: RESTORED_KEY, retiredAt: expect.any(String) },
+  ])
+})
+
+it('still shows a key started fresh with that this browser cannot store', async () => {
+  passkey.state = { manualRecoveryNeeded: true }
+  passkey.isPrfSupported.mockResolvedValue(false)
+  const registered = lockedCloudAccount({ key_id: null, bundles: {} })
+  const setItem = localStorage.setItem.bind(localStorage)
+  vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+    if (name === USER_ENCRYPTION_KEY)
+      throw new DOMException('Full', 'QuotaExceededError')
+    setItem(name, value)
+  })
+  render(view())
+  await startFreshToKey()
+
+  expect(registered).toHaveLength(1)
+  expect(screen.getByText(/^key_[a-z0-9]{64}$/)).toBeInTheDocument()
+  expect(toasts.toast).toHaveBeenCalledWith(
+    expect.objectContaining({
+      title: 'Your new key could not be saved in this browser',
+    }),
+  )
+})
 
 it.each([
   ['a timed-out passkey', new PasskeyTimeoutError(), 1],
@@ -539,9 +589,13 @@ async function confirmStartFreshAsKeyChanges(current: object) {
     name: /Yes, start fresh/,
   })
   await waitFor(() => expect(confirm).toBeEnabled())
+  fireEvent.click(confirm)
+  const confirmAgain = await screen.findByRole('button', {
+    name: 'Delete and start fresh',
+  })
   // Another device starts fresh while this one shows the confirmation.
   Object.assign(current, { key_id: 'b2'.repeat(32), etag: 'E2' })
-  fireEvent.click(confirm)
+  fireEvent.click(confirmAgain)
 }
 
 it('starts fresh over the key the user confirmed, and asks again once another device changed it', async () => {
@@ -564,6 +618,9 @@ it('starts fresh over the key the user confirmed, and asks again once another de
   const again = screen.getByRole('button', { name: /Yes, start fresh/ })
   await waitFor(() => expect(again).toBeEnabled())
   fireEvent.click(again)
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Delete and start fresh' }),
+  )
 
   await screen.findByRole('heading', { name: 'Success!' })
   expect(registered).toEqual([

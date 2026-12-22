@@ -283,6 +283,9 @@ describe('CloudSyncSetupModal onboarding', () => {
     fireEvent.click(
       await screen.findByRole('button', { name: 'Yes, start fresh' }),
     )
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Delete and start fresh' }),
+    )
 
     expect(
       await screen.findByRole('heading', { name: 'Passkey Setup Timed Out' }),
@@ -313,6 +316,9 @@ describe('CloudSyncSetupModal onboarding', () => {
     })
     await waitFor(() => expect(confirm).toBeEnabled())
     fireEvent.click(confirm)
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Delete and start fresh' }),
+    )
 
     expect(
       await screen.findByText(
@@ -322,6 +328,9 @@ describe('CloudSyncSetupModal onboarding', () => {
     const again = screen.getByRole('button', { name: 'Yes, start fresh' })
     await waitFor(() => expect(again).toBeEnabled())
     fireEvent.click(again)
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Delete and start fresh' }),
+    )
 
     expect(await screen.findByText('key_started-fresh')).toBeInTheDocument()
     expect(onSetupNewKey.mock.calls).toEqual([
@@ -329,6 +338,72 @@ describe('CloudSyncSetupModal onboarding', () => {
       [{ etag: 'E2' }],
     ])
   })
+
+  it('starts fresh only after a second confirmation', async () => {
+    const onSetupNewKey = vi.fn(async () => 'key_started-fresh')
+    render(
+      <CloudSyncSetupModal
+        {...baseProps}
+        passkeyRecoveryNeeded
+        onRecoverWithPasskey={vi.fn()}
+        onSetupNewKey={onSetupNewKey}
+      />,
+    )
+    const confirmOnce = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start Fresh' }))
+      const confirm = await screen.findByRole('button', {
+        name: 'Yes, start fresh',
+      })
+      await waitFor(() => expect(confirm).toBeEnabled())
+      fireEvent.click(confirm)
+      return screen.findByRole('button', { name: 'Delete and start fresh' })
+    }
+
+    await confirmOnce()
+    fireEvent.click(screen.getByRole('button', { name: 'Go Back' }))
+    await screen.findByRole('heading', { name: 'Unlock Your Chats' })
+    expect(onSetupNewKey).not.toHaveBeenCalled()
+
+    fireEvent.click(await confirmOnce())
+    expect(await screen.findByText('key_started-fresh')).toBeInTheDocument()
+    expect(onSetupNewKey).toHaveBeenCalledExactlyOnceWith({ etag: 'E1' })
+  })
+
+  it.each([
+    ['a passkey', { passkeyRecoveryNeeded: true }],
+    ['no passkey', { manualRecoveryNeeded: true }],
+    ['recovery not yet known', {}],
+  ] as const)(
+    'asks for the new key after a reset elsewhere with %s, and does not offer another beside it',
+    async (_, recovery) => {
+      render(
+        <CloudSyncSetupModal
+          {...baseProps}
+          {...(recovery as { passkeyRecoveryNeeded: true })}
+          resetElsewhere
+          onRecoverWithPasskey={vi.fn()}
+          onSetupNewKey={vi.fn()}
+        />,
+      )
+
+      expect(
+        screen.getByRole('heading', { name: 'Cloud Sync Was Reset' }),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: 'Enter New Key' }),
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Start Fresh' }),
+      ).not.toBeInTheDocument()
+
+      fireEvent.click(
+        screen.getByRole('button', { name: "I don't have the new key" }),
+      )
+      expect(
+        await screen.findByRole('button', { name: 'Yes, start fresh' }),
+      ).toBeInTheDocument()
+    },
+  )
 
   it('stays where the user went back to when the registry read fails after', async () => {
     let failRead!: (error: Error) => void

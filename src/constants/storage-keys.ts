@@ -7,6 +7,9 @@
 export const USER_ENCRYPTION_KEY = 'tinfoil-user-personal-encryption-key'
 export const USER_ENCRYPTION_KEY_HISTORY =
   'tinfoil-user-personal-encryption-key-history'
+// Keys a start fresh replaced, kept only for the user to copy or delete.
+export const RETIRED_ENCRYPTION_KEYS =
+  'tinfoil-user-personal-encryption-key-retired'
 export const LEGACY_ENCRYPTION_KEY = 'tinfoil-encryption-key'
 export const SECRET_PASSKEY_PRF_OUTPUT = 'tinfoil-secret-passkey-prf-output'
 export const SECRET_PASSKEY_BACKED_UP = 'tinfoil-secret-passkey-backed-up'
