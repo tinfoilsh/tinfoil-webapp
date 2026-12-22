@@ -27,6 +27,10 @@
 }
 
 .loading-lock-ring-gap {
+  /* RING_DASH_COUNT in logo-loading.tsx; here rather than inline so the
+     prerendered HTML needs no style-src 'unsafe-inline' */
+  --loading-ring-dash-count: 12;
+  --loading-ring-offset: -12px;
   animation: loading-lock-ring-gap 1.2s
     steps(var(--loading-ring-dash-count), end) infinite;
 }

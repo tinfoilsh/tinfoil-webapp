@@ -2,24 +2,16 @@
 
 import { Logo } from '@/components/logo'
 import { PrivacyLock } from '@/components/onboarding/privacy-lock'
-import { motion, useReducedMotion } from 'framer-motion'
-import { useId, useState, type CSSProperties } from 'react'
+import { clsx } from 'clsx'
+import { useReducedMotion } from 'framer-motion'
+import { useEffect, useId, useRef, useState } from 'react'
 
 const OPEN_HOLD_S = 0.1
 const LOCK_CLOSE_DURATION_S = 0.25
-const ZOOM_OUT_DURATION_S = 0.15
-const ZOOM_OUT_SCALE = 0.25
 const LOADING_RING_SIZE = 64
 const LOADING_LOCK_SIZE = 32
 const RING_DASH_COUNT = 12
 const RING_DASH_LENGTH = 0.7
-const RING_STYLE: CSSProperties & {
-  '--loading-ring-dash-count': number
-  '--loading-ring-offset': string
-} = {
-  '--loading-ring-dash-count': RING_DASH_COUNT,
-  '--loading-ring-offset': `${-RING_DASH_COUNT}px`,
-}
 
 function LockAnimation({
   isLoading,
@@ -31,22 +23,28 @@ function LockAnimation({
   const [closed, setClosed] = useState(false)
   const reducedMotion = useReducedMotion()
   const maskId = useId()
+  const finished = !isLoading && closed
+  const revealed = useRef(false)
+  const reveal = () => {
+    if (revealed.current) return
+    revealed.current = true
+    onFinished?.()
+  }
+  // The zoom-out is a stylesheet transition (.loading-lock-finished), so the
+  // prerendered HTML carries no style attribute, which style-src 'self' would
+  // block. Reduced motion skips the transition, and with it the end event.
+  useEffect(() => {
+    if (finished && reducedMotion) reveal()
+  })
 
   return (
-    <motion.div
-      className="relative flex h-16 w-16 items-center justify-center text-content-primary"
-      initial="waiting"
-      animate={!isLoading && closed ? 'finished' : 'waiting'}
-      variants={{
-        waiting: { scale: 1, opacity: 1 },
-        finished: { scale: reducedMotion ? 1 : ZOOM_OUT_SCALE, opacity: 0 },
-      }}
-      transition={{
-        duration: reducedMotion ? 0 : ZOOM_OUT_DURATION_S,
-        ease: 'easeIn',
-      }}
-      onAnimationComplete={(definition) => {
-        if (definition === 'finished' && !isLoading) onFinished?.()
+    <div
+      className={clsx(
+        'loading-lock relative flex h-16 w-16 items-center justify-center text-content-primary',
+        finished && 'loading-lock-finished',
+      )}
+      onTransitionEnd={(event) => {
+        if (finished && event.target === event.currentTarget) reveal()
       }}
     >
       <svg
@@ -56,7 +54,6 @@ function LockAnimation({
         height={LOADING_RING_SIZE}
         className="pointer-events-none absolute inset-0 h-16 w-16 -rotate-90"
         fill="none"
-        style={RING_STYLE}
       >
         {isLoading && (
           <defs>
@@ -106,7 +103,7 @@ function LockAnimation({
         onSettled={setClosed}
         className="h-8 w-8 text-content-primary"
       />
-    </motion.div>
+    </div>
   )
 }
 
