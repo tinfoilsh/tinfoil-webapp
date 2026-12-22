@@ -20,6 +20,7 @@ import { testSession } from '../../../tests/harness-fixture'
 import { PANEL_RECONNECT_DELAYS_MS, PANEL_SETTLED_MS } from '../src/config'
 import { toWorkerSchema, type ToPanel, type View } from '../src/messages'
 import { PanelConnection } from '../src/panel-connection'
+import { TaskStore } from '../src/storage'
 import { withTabStorage } from './tab-fixture'
 
 vi.mock('@clerk/chrome-extension', () => ({ useUser: () => ({ user: null }) }))
@@ -1382,4 +1383,79 @@ test('the card takes no answers while the task runs, and no written answer where
   expect(screen.getByRole('alert')).toHaveTextContent(
     'That question cannot be answered right now.',
   )
+})
+
+test('the chats modal searches saved history by title and message content and opens a chosen chat', async () => {
+  const store = new TaskStore()
+  const createdAt = '2026-12-21T00:00:00Z'
+  const tasks = [
+    {
+      id: 'chat-a',
+      owner: 'alice',
+      title: 'Answer Questions',
+      updatedAt: 200,
+      state: {
+        ...initialChat(),
+        messages: [
+          {
+            id: 'm1',
+            role: 'user' as const,
+            content: 'Find the renewal date for Acme Corp',
+            createdAt,
+          },
+        ],
+      },
+      phase: 'completed' as const,
+      lastPrompt: 'Find the renewal date for Acme Corp',
+      model: 'gpt-oss-120b',
+      effort: 'low' as const,
+    },
+    {
+      id: 'chat-b',
+      owner: 'alice',
+      title: 'Portfolio Analysis Review',
+      updatedAt: 100,
+      state: initialChat(),
+      phase: 'completed' as const,
+      lastPrompt: 'Review my portfolio',
+      model: 'gpt-oss-120b',
+      effort: 'low' as const,
+    },
+  ]
+  for (const task of tasks) await store.put(task)
+  try {
+    const { commands } = await panelShowing({
+      session: testSession,
+      verified: true,
+      tasks: tasks.map(({ id, title, updatedAt }) => ({
+        id,
+        title,
+        updatedAt,
+      })),
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Chats' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Recent chats' })
+    const search = within(dialog).getByRole('textbox', { name: 'Search chats' })
+    fireEvent.change(search, { target: { value: 'acme corp' } })
+    await waitFor(() =>
+      expect(
+        within(within(dialog).getByRole('list'))
+          .getAllByRole('listitem')
+          .map(
+            (item) =>
+              item.querySelector('button[data-chat-select]')?.textContent,
+          ),
+      ).toEqual(['Answer Questions']),
+    )
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Answer Questions' }),
+    )
+    expect(commands()).toEqual([{ kind: 'select', id: 'chat-a' }])
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Recent chats' })).toBeNull(),
+    )
+  } finally {
+    for (const task of tasks) await store.delete(task.owner, task.id)
+    await store.close()
+  }
 })

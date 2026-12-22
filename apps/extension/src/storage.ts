@@ -191,6 +191,23 @@ export class TaskStore {
   async get(owner: string, id: string) {
     return (await this.database).get('tasks', [owner, id])
   }
+  // Reads the named chats of an account in one transaction, projecting each
+  // while its record is in hand so full transcripts do not accumulate.
+  async readTasks<Result>(
+    owner: string,
+    ids: readonly string[],
+    read: (task: Task) => Result,
+  ): Promise<Map<string, Result>> {
+    if (ids.length === 0) return new Map()
+    const tx = (await this.database).transaction('tasks')
+    const results = new Map<string, Result>()
+    for (const id of ids) {
+      const task = await tx.store.get([owner, id])
+      if (task) results.set(id, read(task))
+    }
+    await tx.done
+    return results
+  }
   async put(task: Task) {
     await (await this.database).put('tasks', task)
   }
