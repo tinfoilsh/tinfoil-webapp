@@ -4,7 +4,6 @@ export const CONSTANTS = {
   PROMPT_LIBRARY_LABEL: 'Prompt library',
   PLUGINS_LABEL: 'Plugins',
   CONNECTORS_ANNOUNCEMENT_KEY: 'has_seen_connectors_announcement',
-  CONNECTORS_ANNOUNCEMENT_PATH: '/api/app/announcements/connectors/seen',
   MOBILE_BREAKPOINT: 768,
   INPUT_MIN_HEIGHT: '28px',
   // Welcome-screen composer: one comfortable line of text before it grows.
