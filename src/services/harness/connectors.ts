@@ -52,6 +52,13 @@ export const GITHUB_REPOSITORIES =
   'https://github.com/apps/tinfoil-chat-connector/installations/new'
 export const GITHUB_CONNECTOR_FEATURE = 'githubConnector'
 
+export function isGitHubConnector(address: string) {
+  if (!URL.canParse(address)) return false
+  const url = new URL(address)
+  url.hash = ''
+  return url.href === GITHUB_CONNECTOR || `${url.href}/` === GITHUB_CONNECTOR
+}
+
 const TOOL_PERMISSIONS: { value: ToolPermission; label: string }[] = [
   { value: 'allow', label: 'Always allow' },
   { value: 'ask', label: 'Ask first' },
@@ -59,12 +66,17 @@ const TOOL_PERMISSIONS: { value: ToolPermission; label: string }[] = [
 ]
 
 export const toolPermissions = (url: string, tool: ConnectorTool) =>
-  url === GITHUB_CONNECTOR && !tool.readOnly
+  !tool.readOnly && isGitHubConnector(url)
     ? TOOL_PERMISSIONS.filter(({ value }) => value !== 'allow')
     : TOOL_PERMISSIONS
 
-export const toolPermission = (value: string): ToolPermission =>
-  TOOL_PERMISSIONS.find((choice) => choice.value === value)?.value ?? 'ask'
+export const toolPermission = (
+  url: string,
+  tool: ConnectorTool,
+  value = tool.permission,
+): ToolPermission =>
+  toolPermissions(url, tool).find((choice) => choice.value === value)?.value ??
+  'ask'
 
 // Why the harness refused a change to a connector, as the user reads it.
 const CONNECTOR_ERROR_COPY: Record<string, string> = {

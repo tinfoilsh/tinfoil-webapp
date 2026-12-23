@@ -11,6 +11,7 @@ import {
   GITHUB_CONNECTOR_FEATURE,
   GITHUB_REPOSITORIES,
   isConnected,
+  isGitHubConnector,
   PLUGIN_UNLOCK_HINT,
   toolPermission,
   toolPermissions,
@@ -91,7 +92,7 @@ function ToolRow({
 }) {
   const labelId = useId()
   // A permission this client does not know shows as ask.
-  const permission = toolPermission(tool.permission)
+  const permission = toolPermission(url, tool)
   return (
     <li className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
@@ -250,7 +251,7 @@ function ConnectorRow({
           id={detailsId}
           className="border-t border-border-subtle bg-surface-muted/40"
         >
-          {connector.url === GITHUB_CONNECTOR && (
+          {isGitHubConnector(connector.url) && (
             <div className="px-4 pt-3">
               <GitHubRepositories />
             </div>
@@ -591,6 +592,7 @@ function AddCustomConnector({
   const nameId = useId()
   const urlId = useId()
   const urlHelpId = useId()
+  const githubOffered = useSessionFeature(GITHUB_CONNECTOR_FEATURE)
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [adding, setAdding] = useState(false)
@@ -606,6 +608,10 @@ function AddCustomConnector({
     event.preventDefault()
     const trimmedName = name.trim()
     const trimmedUrl = url.trim()
+    if (!githubOffered && isGitHubConnector(trimmedUrl)) {
+      setError('GitHub is unavailable for this account.')
+      return
+    }
     const problem = customFieldsProblem(trimmedName, trimmedUrl)
     if (problem) {
       setError(problem)

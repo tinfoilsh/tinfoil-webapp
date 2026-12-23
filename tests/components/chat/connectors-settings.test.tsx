@@ -80,7 +80,7 @@ describe('the Plugins settings', () => {
           url,
           signIn: true,
           tools: [
-            { name: 'issue_write', permission: 'ask' },
+            { name: 'issue_write', permission: 'allow' },
             { name: 'search_code', permission: 'allow', readOnly: true },
           ],
         }),

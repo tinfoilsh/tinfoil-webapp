@@ -473,10 +473,16 @@ function PluginTools({
           <select
             aria-label={`Permission for ${tool.title || tool.name}`}
             className="rounded-md border border-border-subtle bg-surface-raised px-1 py-1 text-xs text-content-primary"
-            value={toolPermission(tool.permission)}
+            value={toolPermission(plugin.url, tool)}
             onChange={(event) =>
               update(plugin.id, {
-                tools: { [tool.name]: toolPermission(event.target.value) },
+                tools: {
+                  [tool.name]: toolPermission(
+                    plugin.url,
+                    tool,
+                    event.target.value,
+                  ),
+                },
               })
             }
           >
