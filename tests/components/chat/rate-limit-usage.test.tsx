@@ -180,11 +180,16 @@ describe('RateLimitUsage', () => {
       screen.getByRole('progressbar', { name }).nextElementSibling
     render(<RateLimitUsage isPremium />)
     act(() => client.onRateLimit?.(quota(0, 0)))
+    expect(screen.getAllByText('0% used')).toHaveLength(3)
     expect(caption('5 hours')).toBeNull()
     expect(caption('24 hours')).toBeNull()
     expect(screen.getByText(resetLabel(monthEnd))).toBeInTheDocument()
 
     act(() => client.onRateLimit?.(quota(0.01, 30)))
+    expect(screen.getByText('<0.1% used')).toBeInTheDocument()
+    expect(
+      screen.getByRole('progressbar', { name: '5 hours' }),
+    ).toHaveAttribute('aria-valuetext', '<0.1%')
     expect(caption('5 hours')).toHaveTextContent(
       resetLabel('2026-07-24T10:16:01Z'),
     )
@@ -245,9 +250,26 @@ describe('RateLimitUsage', () => {
     expect(
       screen.getByRole('progressbar', { name: 'Calendar month' }),
     ).toHaveAttribute('aria-valuenow', '5')
-    expect(screen.getByText('42% used')).toBeInTheDocument()
+    expect(screen.getByText('42.9% used')).toBeInTheDocument()
     expect(screen.getByText('21% used')).toBeInTheDocument()
     expect(screen.getByText('5% used')).toBeInTheDocument()
+
+    act(() =>
+      client.onRateLimit?.({
+        ...chatUsage,
+        windows: [
+          { ...chatUsage.windows[0], used_percent: 100 },
+          { ...chatUsage.windows[1], used_percent: 99.99 },
+          { ...chatUsage.windows[2], used_percent: 0.87 },
+        ],
+      }),
+    )
+    expect(screen.getByText('100% used')).toBeInTheDocument()
+    expect(screen.getByText('>99.9% used')).toBeInTheDocument()
+    expect(screen.getByText('0.9% used')).toBeInTheDocument()
+    const month = screen.getByRole('progressbar', { name: 'Calendar month' })
+    expect(month).toHaveAttribute('aria-valuenow', '0.87')
+    expect(month).toHaveAttribute('aria-valuetext', '0.9%')
   })
 
   it('refreshes rolling usage without promising a daily reset', async () => {
