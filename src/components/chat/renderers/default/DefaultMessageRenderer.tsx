@@ -1,7 +1,7 @@
 import { GenUIToolCallRenderer } from '@/components/chat/genui/GenUIToolCallRenderer'
 import type { TimelineConnectorCallBlock } from '@/components/chat/types'
 import { cn } from '@/components/ui/utils'
-import { spokenParts } from '@/services/harness/voice-speakers'
+import { keptParts, spokenParts } from '@/services/harness/voice-speakers'
 import {
   ArrowUturnLeftIcon,
   ForwardIcon,
@@ -96,11 +96,17 @@ const DefaultMessageComponent = ({
   // A spoken turn names who said each line. One speaker's words show as
   // typed ones do; another's, or several people's, each in their own bubble.
   // Nobody is named: the words alone are shown, copied and edited.
-  const spoken = isUser && message.content ? spokenParts(message.content) : null
+  // A chat that keeps who said what beside the words gives the parts; one
+  // that does not leaves the names in the words, which are read from there.
+  const named =
+    isUser && !message.spoken && message.content
+      ? spokenParts(message.content)
+      : null
+  const spoken = isUser && message.spoken ? keptParts(message.spoken) : named
   const speakers =
     spoken && (spoken.length > 1 || spoken[0].speaker > 1) ? spoken : null
-  const shownContent = spoken
-    ? spoken.map(({ text }) => text).join('\n')
+  const shownContent = named
+    ? named.map(({ text }) => text).join('\n')
     : message.content
   const enterToNewline = useEnterToNewline()
   const [isEditing, setIsEditing] = React.useState(false)

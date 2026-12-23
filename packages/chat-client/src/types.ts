@@ -124,6 +124,8 @@ export type VoiceSessionRequest =
   operations['voiceSession']['requestBody']['content']['application/json']
 export type VoiceRun =
   operations['voiceRuns']['responses'][200]['content']['application/json']
+// Words of a spoken question with who said them, where that is known.
+export type HeardPart = Schemas['SpokenPart']
 export type RemoteImage = Schemas['RemoteImage']
 export type RemoteImageRequest = Schemas['RemoteImageRequest']
 export type FileGroup = Schemas['FileGroup']

@@ -124,6 +124,9 @@ export const WRITTEN_ANSWERS_FEATURE = 'writtenAnswers'
 // them in the chats it stores too.
 export const VOICE_FEATURE = 'voice'
 export const VOICE_STORED_FEATURE = 'voiceStored'
+// The session feature under which a spoken question keeps who said each of
+// its parts beside its words, not in them.
+export const VOICE_SPEAKERS_FEATURE = 'voiceSpeakers'
 // Where a voice session's WebSocket connects, on the harness's own host, and
 // the parameter of that address that names the session.
 export const VOICE_REALTIME_PATH =

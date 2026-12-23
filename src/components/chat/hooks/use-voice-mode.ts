@@ -1,6 +1,7 @@
 import type { VoiceChat } from '@/services/harness/chat-turns'
 import { useHarness } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
+import type { HeardPart } from '@/services/harness/types'
 import {
   keepVoiceChoice,
   VOICE_DIARIZATION,
@@ -14,11 +15,7 @@ import {
   voiceTransport,
   type VoiceChoice,
 } from '@/services/harness/voice'
-import {
-  hasSecondVoice,
-  heardWords,
-  speakerLine,
-} from '@/services/harness/voice-speakers'
+import { hasSecondVoice, heardPart } from '@/services/harness/voice-speakers'
 import { useReloadHold } from '@/services/reload-when-updated'
 import type { VoiceStatus } from '@tinfoil/chat-ui/voice-bar'
 import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
@@ -220,21 +217,24 @@ export function useVoiceMode({
       }
       // The turns heard that no reply answers yet, and the words heard so
       // far of the one under way: a caller who goes on before the reply is
-      // still saying one message. A turn is kept as the lines its speakers
-      // said, which the harness names as it does in the chat's own copy.
-      const said = new Map<string, string>()
+      // still saying one message. A turn is kept as the parts its speakers
+      // said.
+      const said = new Map<string, HeardPart[]>()
       const saying = new Map<string, string>()
-      const told = new Map<string, string[]>()
+      const told = new Map<string, HeardPart[]>()
       // The turns the harness leaves unanswered: people talking to each
       // other, whose words stay in view and wait for no reply.
       const passed = new Set<string>()
       let company = false
       const show = () => {
-        const words = heardWords([...said.values(), ...saying.values()])
-        chat.hear(words, replies)
-        setHearing(words !== '')
+        const parts = [
+          ...[...said.values()].flat(),
+          ...[...saying.values()].map((text) => ({ text })),
+        ]
+        chat.hear(parts, replies)
+        setHearing(parts.some(({ text }) => text.trim() !== ''))
         replyOwed = [...said.keys()].some((item) => !passed.has(item))
-        if (!company && hasSecondVoice(words)) {
+        if (!company && hasSecondVoice(parts)) {
           company = true
           conversation.assistant?.update({ respond: VOICE_RESPOND_IN_COMPANY })
         }
@@ -284,17 +284,17 @@ export function useVoiceMode({
           case 'conversation.item.input_audio_transcription.segment':
             told.set(event.item_id, [
               ...(told.get(event.item_id) ?? []),
-              speakerLine(event.speaker, event.text),
+              heardPart(event.speaker, event.text),
             ])
             break
           case 'conversation.item.input_audio_transcription.completed':
           case 'conversation.item.input_audio_transcription.failed': {
             transcribing.delete(event.item_id)
             saying.delete(event.item_id)
-            const lines = told.get(event.item_id)
+            const parts = told.get(event.item_id)
             told.delete(event.item_id)
             if ('transcript' in event && event.transcript?.trim())
-              said.set(event.item_id, lines?.join('\n') ?? event.transcript)
+              said.set(event.item_id, parts ?? [{ text: event.transcript }])
             show()
             break
           }

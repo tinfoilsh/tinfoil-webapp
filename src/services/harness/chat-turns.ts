@@ -17,6 +17,7 @@ import {
   ERROR_ACTIONS,
   ERROR_CODES,
   ROUTES,
+  VOICE_SPEAKERS_FEATURE,
   VOICE_STORED_FEATURE,
 } from './protocol'
 import type { AnswerSaves } from './question-answers'
@@ -34,6 +35,7 @@ import type { Store } from './store'
 import type { ThreadStore, TurnSettings } from './thread-store'
 import type {
   HarnessErrorBody,
+  HeardPart,
   Message,
   QueueItem,
   Session,
@@ -44,6 +46,12 @@ import type {
   VoiceSessionRequest,
 } from './types'
 import { shownMessages } from './view-model'
+import {
+  heardApart,
+  heardInLines,
+  partsAfter,
+  type Heard,
+} from './voice-speakers'
 
 // What a widget's card says of a retry the harness refused or could not
 // finish.
@@ -94,7 +102,7 @@ export interface VoiceChat {
   // replies is how many replies the conversation has announced: the words
   // are those heard since. A run the harness started on these turns shows
   // them itself, and only what was heard after it is shown here.
-  hear(words: string, replies: number): void
+  hear(parts: HeardPart[], replies: number): void
   // Shows the conversation's replies, each a run of the chat the harness
   // starts when a turn was heard, until the signal aborts or the session is
   // over.
@@ -115,6 +123,15 @@ function unshownWords(words: string, messages: Message[]): string {
   const shown = messages.findLast(({ role }) => role === 'user')?.content
   if (!shown || words === shown) return shown ? '' : words
   return words.startsWith(`${shown}\n`) ? words.slice(shown.length + 1) : words
+}
+
+// What of a heard turn the chat's last question does not show already. A
+// chat that keeps who said what beside the words shows them a paragraph for
+// each speaker, so the words are compared one by one.
+function unshown(turn: Heard, messages: Message[]): Heard {
+  if (!turn.spoken) return { content: unshownWords(turn.content, messages) }
+  const shown = messages.findLast(({ role }) => role === 'user')?.content
+  return shown ? heardApart(partsAfter(turn.spoken, shown)) : turn
 }
 
 // The turns a research may answer: those that answer a question anew.
@@ -735,26 +752,31 @@ export function chatTurns({
     // whether to answer it, and the run shows the turn as its own message.
     let runs = 0
     let heard = { replies: -1, runs }
+    // Whether the chat keeps who said what beside a question's words, or
+    // leaves the speakers' names in them.
+    const apart = session?.features[VOICE_SPEAKERS_FEATURE] === true
     return {
       session: opened,
       left: spoken.signal,
-      hear(words, replies) {
+      hear(parts, replies) {
         if (!shown()) return
         if (heard.replies !== replies) heard = { replies, runs }
         const before = hearing
+        const turn = apart ? heardApart(parts) : heardInLines(parts)
         // A reply's run shows the chat as the harness answers it, with the
         // turn under its own id: the message is then no longer in the chat.
         controller.view.update((state) => {
           const at = state.messages.findIndex(({ id }) => id === before?.id)
           const messages =
             at < 0 ? state.messages : state.messages.toSpliced(at, 1)
-          const rest = heard.runs < runs ? unshownWords(words, messages) : words
-          hearing = rest
+          const rest = heard.runs < runs ? unshown(turn, messages) : turn
+          hearing = rest.content
             ? {
                 id: before?.id ?? crypto.randomUUID(),
                 role: 'user',
                 createdAt: before?.createdAt ?? now(),
-                content: rest,
+                content: rest.content,
+                ...(rest.spoken ? { spoken: rest.spoken } : {}),
               }
             : null
           return {

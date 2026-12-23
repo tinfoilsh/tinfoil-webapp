@@ -81,13 +81,13 @@ const returned = {
   recordVersion: 1,
 } satisfies NonNullable<RunMetadata['thread']>
 
-function replyRun(runId: string) {
+function replyRun(runId: string, question = SPOKEN[0]) {
   return async function* (): AsyncGenerator<Frame> {
     const events: Frame['event'][] = [
       { type: 'RUN_STARTED', threadId: CHAT_ID, runId, instance: 'instance-7' },
       {
         type: 'MESSAGES_SNAPSHOT',
-        messages: [...KEPT, SPOKEN[0]] as Message[],
+        messages: [...KEPT, question] as Message[],
         hasOlder: false,
       },
       {
@@ -100,7 +100,9 @@ function replyRun(runId: string) {
         type: 'RUN_FINISHED',
         threadId: CHAT_ID,
         runId,
-        metadata: { thread: returned },
+        metadata: {
+          thread: { ...returned, messages: [...KEPT, question, SPOKEN[1]] },
+        },
       },
     ]
     for (const [id, event] of events.entries()) yield { id, event }
@@ -126,13 +128,13 @@ function answerVoice(runs: (string | null)[] = []) {
   })
 }
 
-async function openKeptChat() {
+async function openKeptChat(features: Record<string, boolean> = {}) {
   signIn({
     userId: 'alice',
     locked: true,
     session: {
       ...testSession,
-      features: { ...testSession.features, voice: true },
+      features: { ...testSession.features, voice: true, ...features },
     },
     profile: PROFILE,
   })
@@ -189,9 +191,9 @@ describe('a spoken conversation in a chat this device keeps', () => {
     answerVoice()
     const chat = await converse(page)
 
-    act(() => chat.hear('And the', 0))
+    act(() => chat.hear([{ text: 'And the' }], 0))
     await waitFor(() => expect(shown(page).at(-1)).toEqual(['user', 'And the']))
-    act(() => chat.hear('And the second?', 0))
+    act(() => chat.hear([{ text: 'And the second?' }], 0))
     await waitFor(() =>
       expect(shown(page)).toEqual([
         ['user', 'first'],
@@ -200,7 +202,7 @@ describe('a spoken conversation in a chat this device keeps', () => {
       ]),
     )
 
-    act(() => chat.hear('', 0))
+    act(() => chat.hear([], 0))
     await waitFor(() => expect(shown(page)).toHaveLength(2))
   })
 
@@ -209,7 +211,7 @@ describe('a spoken conversation in a chat this device keeps', () => {
     answerVoice(['run-9', null])
     client.events.mockImplementation(() => replyRun('run-9')())
     const chat = await converse(page)
-    act(() => chat.hear('And the second?', 0))
+    act(() => chat.hear([{ text: 'And the second?' }], 0))
 
     await act(() => chat.follow(new AbortController().signal))
 
@@ -244,7 +246,7 @@ describe('a spoken conversation in a chat this device keeps', () => {
     answerVoice(['run-9', null])
     client.events.mockImplementation(() => replyRun('run-9')())
     const chat = await converse(page)
-    act(() => chat.hear('And the second?', 0))
+    act(() => chat.hear([{ text: 'And the second?' }], 0))
     await act(() => chat.follow(new AbortController().signal))
     const run = [
       ['user', 'first'],
@@ -255,16 +257,79 @@ describe('a spoken conversation in a chat this device keeps', () => {
     await waitFor(() => expect(shown(page)).toEqual(run))
 
     // No reply was announced: the turn still waits, and the run shows it.
-    act(() => chat.hear('And the second?', 0))
+    act(() => chat.hear([{ text: 'And the second?' }], 0))
     expect(shown(page)).toEqual(run)
-    act(() => chat.hear('And the second?\nOr the third', 0))
+    act(() =>
+      chat.hear([{ text: 'And the second?' }, { text: 'Or the third' }], 0),
+    )
     expect(shown(page)).toEqual([...run, ['user', 'Or the third']])
-    act(() => chat.hear('And the second?', 0))
+    act(() => chat.hear([{ text: 'And the second?' }], 0))
     expect(shown(page)).toEqual(run)
 
     // After an announced reply the same words are a new turn.
-    act(() => chat.hear('And the second?', 1))
+    act(() => chat.hear([{ text: 'And the second?' }], 1))
     expect(shown(page)).toEqual([...run, ['user', 'And the second?']])
+  })
+
+  it("keeps who said what beside the words where the session does, and shows a run's turns once", async () => {
+    const page = await openKeptChat({ voiceSpeakers: true })
+    answerVoice(['run-9', null])
+    const question: ThreadMessage = {
+      id: 'heard-1',
+      role: 'user',
+      createdAt: 't3',
+      content: 'Shall we go?\n\nNot this year.',
+      spoken: [
+        { speaker: 1, text: 'Shall we go?' },
+        { speaker: 2, text: 'Not this year.' },
+      ],
+    }
+    client.events.mockImplementation(() => replyRun('run-9', question)())
+    const chat = await converse(page)
+    const last = () => {
+      const { role, content, spoken } =
+        page.result.current.chat.messages.at(-1)!
+      return { role, content, spoken }
+    }
+    const heard = [
+      { speaker: 1, text: 'Shall we go?' },
+      { speaker: 2, text: 'Not this' },
+      { speaker: 2, text: 'year.' },
+    ]
+
+    // What is heard shows as the chat will keep it: no name in the words.
+    act(() => chat.hear(heard, 0))
+    await waitFor(() =>
+      expect(last()).toEqual({
+        role: 'user',
+        content: question.content,
+        spoken: question.spoken,
+      }),
+    )
+    await act(() => chat.follow(new AbortController().signal))
+    await waitFor(() =>
+      expect(shown(page).slice(2)).toEqual([
+        ['user', question.content],
+        ['assistant', 'The second door.'],
+      ]),
+    )
+
+    // The run shows the turn, which still waits for its reply's word: only
+    // what is heard after it follows, with who said it.
+    act(() => chat.hear(heard, 0))
+    expect(shown(page)).toHaveLength(4)
+    act(() =>
+      chat.hear(
+        [...heard, { speaker: 2, text: 'Maybe the next.' }, { text: 'Tin' }],
+        0,
+      ),
+    )
+    expect(shown(page)).toHaveLength(5)
+    expect(last()).toEqual({
+      role: 'user',
+      content: 'Maybe the next. Tin',
+      spoken: [{ speaker: 2, text: 'Maybe the next. Tin' }],
+    })
   })
 
   it('asks again for runs after a request the harness gave no answer to', async () => {

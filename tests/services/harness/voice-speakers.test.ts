@@ -1,8 +1,11 @@
 import {
   hasSecondVoice,
-  heardWords,
+  heardApart,
+  heardInLines,
+  heardPart,
+  keptParts,
+  partsAfter,
   SPEAKER_SHADES,
-  speakerLine,
   speakerShade,
   spokenParts,
 } from '@/services/harness/voice-speakers'
@@ -98,39 +101,37 @@ describe('spokenParts', () => {
 describe('hasSecondVoice', () => {
   it('finds a second person who said a whole line', () => {
     expect(
-      hasSecondVoice(
-        'Speaker 1: What is the capital of Australia?\n' +
-          'Speaker 2: Hey. Are you still coming for dinner tonight?',
-      ),
+      hasSecondVoice([
+        { speaker: 1, text: 'What is the capital of Australia?' },
+        { speaker: 2, text: 'Hey. Are you still coming for dinner tonight?' },
+      ]),
     ).toBe(true)
   })
 
   it('does not take a few words inside one speaker sentence for a second person', () => {
     expect(
-      hasSecondVoice(
-        'Speaker 1: Could you\nSpeaker 2: tell me what time\nSpeaker 1: it is in Paris right now?',
-      ),
+      hasSecondVoice([
+        { speaker: 1, text: 'Could you' },
+        { speaker: 2, text: 'tell me what time' },
+        { speaker: 1, text: 'it is in Paris right now?' },
+      ]),
     ).toBe(false)
   })
 
   it('waits for a fourth word in a row from another voice', () => {
-    expect(hasSecondVoice('Speaker 1: I will go.\nSpeaker 2: Okay.')).toBe(
-      false,
-    )
-    expect(
-      hasSecondVoice('Speaker 1: I will go.\nSpeaker 2: See you tomorrow.'),
-    ).toBe(false)
-    expect(
-      hasSecondVoice(
-        'Speaker 1: I will go.\nSpeaker 2: See you there tomorrow.',
-      ),
-    ).toBe(true)
+    const after = (text: string) => [
+      { speaker: 1, text: 'I will go.' },
+      { speaker: 2, text },
+    ]
+    expect(hasSecondVoice(after('Okay.'))).toBe(false)
+    expect(hasSecondVoice(after('See you tomorrow.'))).toBe(false)
+    expect(hasSecondVoice(after('See you there tomorrow.'))).toBe(true)
   })
 
-  it('finds none in the words of one speaker', () => {
-    expect(
-      hasSecondVoice('Speaker 1: Tell me about the weather in Paris today.'),
-    ).toBe(false)
+  it('finds none in the words of one speaker, or of nobody yet', () => {
+    const words = 'Tell me about the weather in Paris today.'
+    expect(hasSecondVoice([{ speaker: 1, text: words }])).toBe(false)
+    expect(hasSecondVoice([{ text: words }])).toBe(false)
   })
 })
 
@@ -146,31 +147,120 @@ describe('speakerShade', () => {
   })
 })
 
-describe('speakerLine', () => {
-  it('writes a line that spokenParts reads back', () => {
-    const lines = [
-      speakerLine('Speaker 1', 'Good morning.'),
-      speakerLine('Speaker 2', 'Good morning to you too.'),
-      speakerLine(undefined, 'How are'),
-    ].join('\n')
-    expect(spokenParts(lines)).toEqual([
+describe('heardPart', () => {
+  it('reads the number of a speaker the harness told apart, and of no other label', () => {
+    expect(heardPart('Speaker 12', 'Hi')).toEqual({ speaker: 12, text: 'Hi' })
+    for (const label of [
+      undefined,
+      '',
+      'Ada',
+      'Speaker two',
+      'Speaker 2: x',
+      `Speaker ${'9'.repeat(400)}`,
+    ])
+      expect(heardPart(label, 'Hi')).toEqual({ text: 'Hi' })
+  })
+})
+
+describe('heardInLines', () => {
+  it('writes each part on a line that spokenParts reads back', () => {
+    const heard = heardInLines([
+      heardPart('Speaker 1', 'Good morning.'),
+      heardPart('Speaker 2', 'Good morning to you too.'),
+      { text: ' ' },
+      heardPart(undefined, ' How are '),
+    ])
+    expect(heard).toEqual({
+      content:
+        'Speaker 1: Good morning.\nSpeaker 2: Good morning to you too.\nHow are',
+    })
+    expect(spokenParts(heard.content)).toEqual([
       { speaker: 1, text: 'Good morning.' },
       { speaker: 2, text: 'Good morning to you too. How are' },
     ])
   })
 })
 
-describe('heardWords', () => {
-  it('keeps each turn on a line of its own, as the chat keeps them', () => {
+describe('heardApart', () => {
+  it('keeps what each voice said in a row as one part, and the words alone as the content', () => {
     expect(
-      heardWords([
-        'Speaker 1: What is it?',
-        'Speaker 2: I do not know.\nSpeaker 1: Then ask.',
-        '',
-        ' and ',
+      heardApart([
+        { speaker: 1, text: 'Shall we go?' },
+        { speaker: 2, text: ' Not this year. ' },
+        { speaker: 2, text: 'Maybe the next.' },
+        { text: '  ' },
+        { text: 'Tin, how' },
       ]),
-    ).toBe(
-      'Speaker 1: What is it?\nSpeaker 2: I do not know.\nSpeaker 1: Then ask.\nand',
-    )
+    ).toEqual({
+      content: 'Shall we go?\n\nNot this year. Maybe the next. Tin, how',
+      spoken: [
+        { speaker: 1, text: 'Shall we go?' },
+        { speaker: 2, text: 'Not this year. Maybe the next. Tin, how' },
+      ],
+    })
+  })
+
+  it('keeps words whose speaker is not known yet as a part of nobody', () => {
+    expect(heardApart([{ text: 'What is' }])).toEqual({
+      content: 'What is',
+      spoken: [{ text: 'What is' }],
+    })
+    expect(heardApart([])).toEqual({ content: '', spoken: [] })
+  })
+})
+
+describe('partsAfter', () => {
+  const heard = [
+    { speaker: 1, text: 'Shall we go?' },
+    { speaker: 2, text: 'Not this year. Maybe the next.' },
+  ]
+
+  it('leaves what the chat does not show yet, however the chat breaks its lines', () => {
+    expect(partsAfter(heard, 'Shall we go?\n\nNot this year.')).toEqual([
+      { speaker: 2, text: 'Maybe the next.' },
+    ])
+    expect(partsAfter(heard, 'Shall we go?')).toEqual([heard[1]])
+    expect(
+      partsAfter(heard, 'Shall we go?\n\nNot this year. Maybe the next.'),
+    ).toEqual([])
+  })
+
+  it('leaves everything when the chat shows other words, or more of them', () => {
+    expect(partsAfter(heard, 'Shall we stay?')).toBe(heard)
+    expect(
+      partsAfter(
+        heard,
+        'Shall we go?\n\nNot this year. Maybe the next. Or never.',
+      ),
+    ).toBe(heard)
+  })
+})
+
+describe('keptParts', () => {
+  it('gives a part of no known speaker to the one before it, or to the first', () => {
+    expect(
+      keptParts([
+        { text: 'Hello.' },
+        { speaker: 2, text: 'Hi there.' },
+        { text: 'How are you?' },
+      ]),
+    ).toEqual([
+      { speaker: 1, text: 'Hello.' },
+      { speaker: 2, text: 'Hi there. How are you?' },
+    ])
+  })
+
+  it('gives a sentence split between two voices to the one who said most of it', () => {
+    expect(
+      keptParts([
+        { speaker: 1, text: 'Tin, how far is Sydney' },
+        { speaker: 2, text: 'from Canberra?' },
+      ]),
+    ).toEqual([{ speaker: 1, text: 'Tin, how far is Sydney from Canberra?' }])
+  })
+
+  it('holds nothing without words', () => {
+    expect(keptParts([])).toBeNull()
+    expect(keptParts([{ speaker: 2, text: ' ' }])).toBeNull()
   })
 })

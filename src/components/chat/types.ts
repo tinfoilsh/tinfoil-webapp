@@ -1,4 +1,5 @@
 import type {
+  HeardPart,
   SavedAnswers,
   WidgetAnswers,
   WrittenAnswers,
@@ -210,6 +211,9 @@ export type Message = {
   isBeingHeard?: boolean
   // The answers to questions widgets a user message sent the model.
   answers?: WidgetAnswers[]
+  // Who said each part of a question a voice conversation heard, in a chat
+  // that keeps this beside the question's words.
+  spoken?: HeardPart[]
   timeline?: TimelineBlock[] // Chronological sequence of blocks for rendering
   // GenUI tool calls emitted by the model (derived from timeline)
   toolCalls?: Array<{

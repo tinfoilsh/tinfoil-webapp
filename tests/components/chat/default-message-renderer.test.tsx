@@ -149,6 +149,35 @@ describe('DefaultMessageRenderer spoken turn with speakers', () => {
     )
   })
 
+  it('draws the speakers a chat keeps beside the words, and copies the words as they are', () => {
+    const writeText = vi.fn()
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const words = 'Speaker 2: is how the note began.\n\nThe blue one, I think.'
+    renderMessage({
+      ...spoken(words),
+      spoken: [
+        { speaker: 1, text: 'Speaker 2: is how the note began.' },
+        { speaker: 3, text: 'The blue one, I think.' },
+      ],
+    })
+
+    // The words are nobody's name even where they read like one.
+    expect(shadeOf('Speaker 2: is how the note began.')).toBeNull()
+    expect(shadeOf('The blue one, I think.')).toBe('green')
+    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(words)
+  })
+
+  it('shows the one speaker a chat keeps beside the words as typed words', () => {
+    const view = renderMessage({
+      ...spoken('Which door is it?'),
+      spoken: [{ speaker: 1, text: 'Which door is it?' }],
+    })
+
+    expect(view.container.textContent).toContain('Which door is it?')
+    expect(view.container.querySelector('[data-speaker-shade]')).toBeNull()
+  })
+
   it('copies the words of several speakers without their names', () => {
     const writeText = vi.fn()
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
