@@ -1375,6 +1375,9 @@ it('keeps custom chat settings selectable and saves a numeric page limit', async
   fireEvent.click(
     screen.getByRole('button', { name: /Page truncation limit:/ }),
   )
+  expect(
+    await screen.findByRole('option', { selected: true }),
+  ).toHaveTextContent(`${profile.webFetchMaxChars.toLocaleString()} characters`)
   fireEvent.click(await screen.findByRole('option', { name: 'No limit' }))
   await waitFor(() => expect(getView().profile.webFetchMaxChars).toBe(-1))
   expect(getView().profile.language).toBe('Swiss German')
