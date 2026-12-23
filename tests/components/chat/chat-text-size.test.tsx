@@ -169,7 +169,7 @@ it.each([
       thoughtCodeBlockText: 'calc(11px * 1)',
       thoughtCitation: 'calc(10px * 1)',
       thoughtUntitledCitation: 'calc(10px * 1)',
-      composer: 'calc(18px * 1)',
+      composer: 'calc(16px * 1)',
       composerNote: 'calc(12px * 1)',
     })
 
@@ -186,7 +186,7 @@ it.each([
       thoughtCodeBlockText: `calc(11px * ${factor})`,
       thoughtCitation: `calc(10px * ${factor})`,
       thoughtUntitledCitation: `calc(10px * ${factor})`,
-      composer: `calc(18px * ${factor})`,
+      composer: `calc(16px * ${factor})`,
       composerNote: 'calc(12px * 1)',
     })
   },
