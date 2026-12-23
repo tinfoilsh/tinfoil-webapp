@@ -9,6 +9,15 @@
     "categories": ["Creative", "Education"]
   },
   {
+    "id": "github",
+    "name": "GitHub",
+    "url": "https://api.githubcopilot.com/mcp/",
+    "vendor": "GitHub",
+    "website": "https://github.com/",
+    "description": "Explore code and CI results. Changes to issues and pull requests require your approval.",
+    "categories": ["Developer tools"]
+  },
+  {
     "id": "notion",
     "name": "Notion",
     "url": "https://mcp.notion.com/mcp",

@@ -2,10 +2,10 @@ import { cn } from '@/components/ui/utils'
 import type { useConnectors } from '@/hooks/use-connectors'
 import { useToast } from '@/hooks/use-toast'
 import {
-  TOOL_PERMISSIONS,
   describeConnectorError,
   isConnected,
   toolPermission,
+  toolPermissions,
 } from '@/services/harness/connectors'
 import type { Connector, ConnectorChanges } from '@/services/harness/types'
 import {
@@ -480,7 +480,7 @@ function PluginTools({
               })
             }
           >
-            {TOOL_PERMISSIONS.map(({ value, label }) => (
+            {toolPermissions(plugin.url, tool).map(({ value, label }) => (
               <option key={value} value={value}>
                 {label}
               </option>
