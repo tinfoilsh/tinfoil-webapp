@@ -152,13 +152,14 @@ describe('RateLimitUsage', () => {
     const sessionEnd = '2026-07-24T10:16:00.000001Z'
     const dayEnd = '2026-07-25T02:00:00Z'
     const monthEnd = '2026-08-01T00:00:00Z'
-    const quota = (used: number, dayUsed: number) => ({
+    const quota = (used: number, dayUsed: number, label?: string) => ({
       kind: 'hourly' as const,
       plan: 'max',
       windows: [
         {
           id: 'session',
           used_percent: used,
+          used_percent_label: label,
           resets_at: used ? sessionEnd : monthEnd,
           resets_in_full: used > 0,
         },
@@ -180,11 +181,27 @@ describe('RateLimitUsage', () => {
       screen.getByRole('progressbar', { name }).nextElementSibling
     render(<RateLimitUsage isPremium />)
     act(() => client.onRateLimit?.(quota(0, 0)))
+    expect(screen.getAllByText('0% used')).toHaveLength(3)
     expect(caption('5 hours')).toBeNull()
     expect(caption('24 hours')).toBeNull()
     expect(screen.getByText(resetLabel(monthEnd))).toBeInTheDocument()
 
-    act(() => client.onRateLimit?.(quota(0.01, 30)))
+    act(() => client.onRateLimit?.(quota(0.0001, 99.9999)))
+    for (const [name, percent] of [
+      ['5 hours', '0.0001'],
+      ['24 hours', '99.9999'],
+    ]) {
+      const meter = screen.getByRole('progressbar', { name })
+      expect(screen.getByText(`${percent}% used`)).toBeInTheDocument()
+      expect(meter).toHaveAttribute('aria-valuenow', percent)
+      expect(meter).toHaveAttribute('aria-valuetext', `${percent}%`)
+    }
+
+    act(() => client.onRateLimit?.(quota(0.01, 30, '<0.1%')))
+    expect(screen.getByText('<0.1% used')).toBeInTheDocument()
+    expect(
+      screen.getByRole('progressbar', { name: '5 hours' }),
+    ).toHaveAttribute('aria-valuetext', '<0.1%')
     expect(caption('5 hours')).toHaveTextContent(
       resetLabel('2026-07-24T10:16:01Z'),
     )
@@ -245,9 +262,33 @@ describe('RateLimitUsage', () => {
     expect(
       screen.getByRole('progressbar', { name: 'Calendar month' }),
     ).toHaveAttribute('aria-valuenow', '5')
-    expect(screen.getByText('42% used')).toBeInTheDocument()
+    expect(screen.getByText('42.9% used')).toBeInTheDocument()
     expect(screen.getByText('21% used')).toBeInTheDocument()
     expect(screen.getByText('5% used')).toBeInTheDocument()
+
+    const updatedUsage = {
+      ...chatUsage,
+      windows: [
+        { ...chatUsage.windows[0], used_percent: 100 },
+        {
+          ...chatUsage.windows[1],
+          used_percent: 99.99,
+          used_percent_label: '>99.9%',
+        },
+        {
+          ...chatUsage.windows[2],
+          used_percent: 0.87,
+          used_percent_label: '0.9%',
+        },
+      ],
+    }
+    act(() => client.onRateLimit?.(updatedUsage))
+    expect(screen.getByText('100% used')).toBeInTheDocument()
+    expect(screen.getByText('>99.9% used')).toBeInTheDocument()
+    expect(screen.getByText('0.9% used')).toBeInTheDocument()
+    const month = screen.getByRole('progressbar', { name: 'Calendar month' })
+    expect(month).toHaveAttribute('aria-valuenow', '0.87')
+    expect(month).toHaveAttribute('aria-valuetext', '0.9%')
   })
 
   it('refreshes rolling usage without promising a daily reset', async () => {

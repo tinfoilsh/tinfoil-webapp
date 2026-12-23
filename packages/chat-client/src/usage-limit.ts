@@ -31,6 +31,7 @@ export type UsageWindow = {
   id: UsageWindowID
   window_hours?: number
   used_percent: number
+  used_percent_label?: string
   resets_at: string
   resets_in_full?: boolean
 }
@@ -101,6 +102,9 @@ export function usageWindows(
       typeof item.used_percent === 'number' &&
       item.used_percent >= 0 &&
       item.used_percent <= FULL_PERCENT &&
+      (!('used_percent_label' in item) ||
+        item.used_percent_label === undefined ||
+        typeof item.used_percent_label === 'string') &&
       (!('window_hours' in item) ||
         item.window_hours === undefined ||
         isUsageWindow(item.window_hours)) &&
