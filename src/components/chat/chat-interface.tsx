@@ -2428,15 +2428,30 @@ export function ChatInterface({
     enableAlwaysNotify,
     dismissNotifyBanner,
   })
+  const announceConnectors =
+    currentChat.isBlankChat &&
+    keyReady &&
+    isOnboardingReady &&
+    !showOnboarding &&
+    !showCloudSyncSetupModal &&
+    !passkeyFirstTimePromptAvailable &&
+    !isSettingsModalOpen &&
+    !suppressIntroModals
   const composerConnectors = useMemo<ComposerConnectors | undefined>(
     () =>
       connectorsOffered
         ? {
             available: connectorsAvailable,
             onManage: composerActions.manageConnectors,
+            announce: announceConnectors,
           }
         : undefined,
-    [connectorsOffered, connectorsAvailable, composerActions],
+    [
+      connectorsOffered,
+      connectorsAvailable,
+      composerActions,
+      announceConnectors,
+    ],
   )
   const notifyBanner = useMemo(
     () => (
