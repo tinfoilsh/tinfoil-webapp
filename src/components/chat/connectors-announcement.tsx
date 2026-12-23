@@ -1,55 +1,48 @@
-import { API_BASE_URL } from '@/config'
-import { authTokenManager } from '@/services/auth'
 import type { HarnessAPI } from '@/services/harness/runtime'
 import { logError } from '@/utils/error-handling'
+import type { useUser } from '@clerk/react'
 import { TfBoxX, TfChevronRight } from '@tinfoilsh/tinfoil-icons'
 import { TfPluginsAnimated } from '@tinfoilsh/tinfoil-icons/animated'
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import { CONSTANTS } from './constants'
 
 // Clerk can still have the pre-write metadata when another chat opens.
 const shown = new WeakMap<HarnessAPI, 'saving' | 'saved' | 'retry'>()
 
-async function markSeen(api: HarnessAPI) {
-  const { signal } = api.lifetime
-  shown.set(api, 'saving')
-  try {
-    const response = await fetch(
-      `${API_BASE_URL}${CONSTANTS.CONNECTORS_ANNOUNCEMENT_PATH}`,
-      {
-        method: 'POST',
-        headers: await authTokenManager.getAuthHeaders(signal),
-        redirect: 'error',
-        signal,
-      },
-    )
-    if (!response.ok) throw new Error(`Unexpected status: ${response.status}`)
-    shown.set(api, 'saved')
-  } catch (error) {
-    shown.set(api, 'retry')
-    if (!signal.aborted)
-      logError('Could not save connectors announcement', error, {
-        component: 'ConnectorsAnnouncement',
-      })
-  }
-}
-
 export function ConnectorsAnnouncement({
   api,
-  seen,
+  user,
   onExplore,
 }: {
   api: HarnessAPI
-  seen: boolean
+  user: NonNullable<ReturnType<typeof useUser>['user']>
   onExplore: () => void
 }) {
+  const seen =
+    user.unsafeMetadata[CONSTANTS.CONNECTORS_ANNOUNCEMENT_KEY] === true
   const [visible, setVisible] = useState(() => !seen && !shown.has(api))
+  const markSeen = useEffectEvent(async () => {
+    if (api.lifetime.signal.aborted || seen) return
+    shown.set(api, 'saving')
+    try {
+      await user.updateMetadata({
+        unsafeMetadata: { [CONSTANTS.CONNECTORS_ANNOUNCEMENT_KEY]: true },
+      })
+      shown.set(api, 'saved')
+    } catch (error) {
+      shown.set(api, 'retry')
+      if (!api.lifetime.signal.aborted)
+        logError('Could not save connectors announcement', error, {
+          component: 'ConnectorsAnnouncement',
+        })
+    }
+  })
   useEffect(() => {
     if (seen) return
     const recordDisplay = () => {
       if (document.hidden) return
       const state = shown.get(api)
-      if (!state || state === 'retry') void markSeen(api)
+      if (!state || state === 'retry') void markSeen()
     }
     if (!document.hidden) return recordDisplay()
     document.addEventListener('visibilitychange', recordDisplay)

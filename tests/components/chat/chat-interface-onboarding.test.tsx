@@ -1,6 +1,5 @@
 import { ChatInterface } from '@/components/chat/chat-interface'
 import { ProjectProvider } from '@/components/project/project-provider'
-import { API_BASE_URL } from '@/config'
 import {
   USER_PREFS_LOCAL_PROFILE,
   WORKSPACE_LAST_USED,
@@ -37,8 +36,8 @@ import { chatPage, errorHandling } from './chat-page-mocks'
 // The Clerk account's metadata, which records onboarding completed on any
 // device.
 const account = vi.hoisted(() => ({
-  publicMetadata: {} as Record<string, unknown>,
   unsafeMetadata: {} as Record<string, unknown>,
+  updateMetadata: vi.fn(),
 }))
 // Whether the page last let the passkey hook start.
 const passkeyStart = vi.hoisted(() => ({ initialized: undefined as unknown }))
@@ -56,9 +55,8 @@ vi.mock('@clerk/react', async () => {
         ? {
             id: chatPage.auth.userId,
             firstName: 'Ada',
-            publicMetadata: account.publicMetadata,
             unsafeMetadata: account.unsafeMetadata,
-            update: vi.fn(async () => {}),
+            updateMetadata: account.updateMetadata,
           }
         : null,
     }),
@@ -132,8 +130,8 @@ beforeEach(async () => {
   chatPage.premium = false
   chatPage.router.pathname = '/'
   chatPage.router.query = {}
-  account.publicMetadata = {}
   account.unsafeMetadata = {}
+  account.updateMetadata.mockReset().mockResolvedValue(undefined)
   passkeyStart.initialized = undefined
   refuseFetch()
   // The onboarding chunk is loaded, so it shows as soon as the page asks.
@@ -184,21 +182,19 @@ it.each([
 })
 
 describe('connectors announcement', () => {
-  const seenURL = `${API_BASE_URL}/api/app/announcements/connectors/seen`
   const explore = { name: /Explore plugins/ }
 
   afterEach(() => {
     window.history.replaceState(null, '', '/')
   })
 
-  function openChat(firstResponse = 204) {
+  function openChat() {
     const session = {
       ...testSession,
       features: { ...testSession.features, connectors: true },
     }
-    account.unsafeMetadata = { has_completed_onboarding: true }
+    account.unsafeMetadata.has_completed_onboarding = true
     keepChosenWorkspace('alice', null)
-    authTokenManager.initialize(async () => 'clerk-jwt')
     signIn({ cloud: true, session })
     client.post.mockImplementation(async (path) => {
       if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
@@ -207,37 +203,16 @@ describe('connectors announcement', () => {
       if (path === '/v1/connectors/list') return { connectors: [] }
       throw new Error(`Unexpected harness request: ${path}`)
     })
-    let status = firstResponse
-    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
-      if (String(url) === seenURL && init?.method === 'POST') {
-        const response = new Response(null, { status })
-        status = 204
-        return response
-      }
-      throw new Error(`Unexpected request: ${url}`)
-    })
-    vi.stubGlobal('fetch', fetch)
-    return () => fetch.mock.calls.filter(([url]) => String(url) === seenURL)
   }
 
   it('marks the first display and opens the Plugins settings from the card', async () => {
     await import('@/components/chat/settings-modal')
-    const writes = openChat()
+    openChat()
     render(view())
     const button = await screen.findByRole('button', explore)
-    await waitFor(() =>
-      expect(writes()).toEqual([
-        [
-          seenURL,
-          expect.objectContaining({
-            method: 'POST',
-            headers: expect.objectContaining({
-              Authorization: 'Bearer clerk-jwt',
-            }),
-          }),
-        ],
-      ]),
-    )
+    expect(account.updateMetadata).toHaveBeenCalledExactlyOnceWith({
+      unsafeMetadata: { has_seen_connectors_announcement: true },
+    })
     fireEvent.click(button)
     const dialog = await screen.findByRole('dialog', { name: 'Settings' })
     expect(
@@ -247,7 +222,7 @@ describe('connectors announcement', () => {
   })
 
   it('keeps a dismissal across chats before Clerk refreshes', async () => {
-    const writes = openChat()
+    openChat()
     const chat = render(view())
     fireEvent.click(
       await screen.findByRole('button', {
@@ -259,11 +234,12 @@ describe('connectors announcement', () => {
     render(view())
     await screen.findByRole('textbox', { name: 'Message' })
     expect(screen.queryByRole('button', explore)).not.toBeInTheDocument()
-    expect(writes()).toHaveLength(1)
+    expect(account.updateMetadata).toHaveBeenCalledOnce()
   })
 
   it('retries a failed save on the next chat without showing the card again', async () => {
-    const writes = openChat(503)
+    openChat()
+    account.updateMetadata.mockRejectedValueOnce(new Error('Clerk unavailable'))
     errorHandling.logError.mockClear()
     const chat = render(view())
     await screen.findByRole('button', explore)
@@ -276,12 +252,12 @@ describe('connectors announcement', () => {
     )
     chat.unmount()
     render(view())
-    await waitFor(() => expect(writes()).toHaveLength(2))
+    await waitFor(() => expect(account.updateMetadata).toHaveBeenCalledTimes(2))
     expect(screen.queryByRole('button', explore)).not.toBeInTheDocument()
   })
 
   it('waits for a visible chat with an unlocked key', async () => {
-    const writes = openChat()
+    openChat()
     publish({ keyReady: false })
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
     render(view())
@@ -289,21 +265,21 @@ describe('connectors announcement', () => {
     expect(screen.queryByRole('button', explore)).not.toBeInTheDocument()
     act(() => publish({ keyReady: true }))
     await screen.findByRole('button', explore)
-    expect(writes()).toEqual([])
+    expect(account.updateMetadata).not.toHaveBeenCalled()
     hidden.mockReturnValue(false)
     act(() => {
       document.dispatchEvent(new Event('visibilitychange'))
     })
-    await waitFor(() => expect(writes()).toHaveLength(1))
+    await waitFor(() => expect(account.updateMetadata).toHaveBeenCalledOnce())
   })
 
   it('skips an announcement seen on another device', async () => {
-    account.publicMetadata = { has_seen_connectors_announcement: true }
-    const writes = openChat()
+    account.unsafeMetadata = { has_seen_connectors_announcement: true }
+    openChat()
     render(view())
     await screen.findByRole('textbox', { name: 'Message' })
     expect(screen.queryByRole('button', explore)).not.toBeInTheDocument()
-    expect(writes()).toEqual([])
+    expect(account.updateMetadata).not.toHaveBeenCalled()
   })
 })
 

@@ -56,7 +56,7 @@ describe('OnboardingView', () => {
   it('shows safeguards last and only persists completion after Get Started', async () => {
     const update = vi.fn().mockResolvedValue(undefined)
     mocks.useUser.mockReturnValue({
-      user: { unsafeMetadata: { existing: true }, update },
+      user: { unsafeMetadata: { existing: true }, updateMetadata: update },
     })
     const onComplete = vi.fn()
     render(<OnboardingView onComplete={onComplete} />)
@@ -82,7 +82,7 @@ describe('OnboardingView', () => {
     await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1))
     expect(localStorage.getItem(SETTINGS_HAS_SEEN_ONBOARDING)).toBe('true')
     expect(update).toHaveBeenCalledWith({
-      unsafeMetadata: { existing: true, has_completed_onboarding: true },
+      unsafeMetadata: { has_completed_onboarding: true },
     })
   })
 
@@ -90,7 +90,7 @@ describe('OnboardingView', () => {
     vi.stubEnv('NODE_ENV', 'development')
     const update = vi.fn()
     mocks.useUser.mockReturnValue({
-      user: { unsafeMetadata: {}, update },
+      user: { unsafeMetadata: {}, updateMetadata: update },
     })
     render(<OnboardingFlowDevPage />)
 
@@ -155,7 +155,7 @@ describe('OnboardingView', () => {
   it('finishes onboarding and updates the account when local storage throws', async () => {
     const update = vi.fn().mockResolvedValue(undefined)
     mocks.useUser.mockReturnValue({
-      user: { unsafeMetadata: { existing: true }, update },
+      user: { unsafeMetadata: { existing: true }, updateMetadata: update },
     })
     const onComplete = vi.fn()
     render(<OnboardingView onComplete={onComplete} />)
@@ -169,7 +169,7 @@ describe('OnboardingView', () => {
     await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1))
     expect(localStorage.getItem(SETTINGS_HAS_SEEN_ONBOARDING)).toBeNull()
     expect(update).toHaveBeenCalledWith({
-      unsafeMetadata: { existing: true, has_completed_onboarding: true },
+      unsafeMetadata: { has_completed_onboarding: true },
     })
   })
 
@@ -177,7 +177,7 @@ describe('OnboardingView', () => {
     const error = new Error('Clerk unavailable')
     const update = vi.fn().mockRejectedValue(error)
     mocks.useUser.mockReturnValue({
-      user: { unsafeMetadata: {}, update },
+      user: { unsafeMetadata: {}, updateMetadata: update },
     })
     const onComplete = vi.fn()
     render(<OnboardingView onComplete={onComplete} />)

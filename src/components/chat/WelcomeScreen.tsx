@@ -474,11 +474,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                 <ConnectorsAnnouncement
                   key={user.id}
                   api={api}
-                  seen={
-                    user.publicMetadata[
-                      CONSTANTS.CONNECTORS_ANNOUNCEMENT_KEY
-                    ] === true
-                  }
+                  user={user}
                   onExplore={connectors.onManage}
                 />
               )}
