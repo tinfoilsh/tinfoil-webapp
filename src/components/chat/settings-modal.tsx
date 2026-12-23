@@ -5,7 +5,6 @@ import { API_BASE_URL } from '@/config'
 import {
   DEFAULT_WEB_FETCH_MAX_CHARS,
   formatWebFetchMaxChars,
-  NO_WEB_FETCH_CHAR_LIMIT,
   PROMPT_INJECTION_CHECK_FEATURE,
   WEB_FETCH_MAX_CHAR_OPTIONS,
   WEB_FETCH_MAX_CHARS_FEATURE,
@@ -182,15 +181,25 @@ import { ImportFileList } from './import-file-list'
 import { MfaSettingsCard } from './mfa-settings-card'
 import { NativeBackupExport } from './native-backup-export'
 import { NativeBackupRestore } from './native-backup-restore'
+import type { PromptPreset } from './prompts/types'
 import { RateLimitUsage } from './rate-limit-usage'
 import { RetiredKeys } from './retired-keys'
 import { SafeguardsSettings } from './safeguards-settings'
+import { SettingsPicker } from './settings-picker'
 import {
   canDeleteAllProjects,
   canTransferProjectData,
 } from './settings-project-policy'
 import type { Chat } from './types'
 import { VoiceSettings, type VoicePreferences } from './voice-setup'
+
+function promptOption({ id, name, Icon }: PromptPreset) {
+  return { value: id, label: name, Icon }
+}
+
+function includingCurrent<T>(choices: readonly T[], current: T) {
+  return choices.includes(current) ? choices : [current, ...choices]
+}
 
 type PersonalizationDetails = Omit<
   PersonalizationSettings,
@@ -2720,25 +2729,15 @@ ${encryptionKey.replace('key_', '')}
                             Language for AI responses
                           </div>
                         </div>
-                        <select
+                        <SettingsPicker
+                          label="Response language"
                           value={language}
-                          onChange={(e) => handleLanguageChange(e.target.value)}
-                          className={cn(
-                            'w-full rounded-md border py-2 pl-3 pr-8 text-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-border-strong',
-                            isDarkMode
-                              ? 'border-border-strong bg-surface-chat text-content-secondary'
-                              : 'border-border-subtle bg-surface-sidebar text-content-primary',
-                          )}
-                        >
-                          {!RESPONSE_LANGUAGES.some(
-                            (option) => option === language,
-                          ) && <option value={language}>{language}</option>}
-                          {RESPONSE_LANGUAGES.map((lang) => (
-                            <option key={lang} value={lang}>
-                              {lang}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={handleLanguageChange}
+                          options={includingCurrent(
+                            RESPONSE_LANGUAGES,
+                            language,
+                          ).map((lang) => ({ value: lang, label: lang }))}
+                        />
                       </div>
                     </div>
                     {/* Enter inserts newline */}
@@ -2891,39 +2890,19 @@ ${encryptionKey.replace('key_', '')}
                                 Maximum text read from each fetched web page.
                               </div>
                             </div>
-                            <select
+                            <SettingsPicker
                               id={webFetchMaxCharsId}
-                              value={String(webFetchMaxChars)}
-                              onChange={(e) => {
-                                const parsed = Number(e.target.value)
-                                if (
-                                  Number.isInteger(parsed) &&
-                                  (parsed === NO_WEB_FETCH_CHAR_LIMIT ||
-                                    parsed >= 1)
-                                ) {
-                                  setWebFetchMaxChars(parsed)
-                                }
-                              }}
-                              className={cn(
-                                'w-full rounded-md border py-2 pl-3 pr-8 text-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-border-strong',
-                                isDarkMode
-                                  ? 'border-border-strong bg-surface-chat text-content-secondary'
-                                  : 'border-border-subtle bg-surface-sidebar text-content-primary',
-                              )}
-                            >
-                              {!WEB_FETCH_MAX_CHAR_OPTIONS.some(
-                                (option) => option === webFetchMaxChars,
-                              ) && (
-                                <option value={String(webFetchMaxChars)}>
-                                  {formatWebFetchMaxChars(webFetchMaxChars)}
-                                </option>
-                              )}
-                              {WEB_FETCH_MAX_CHAR_OPTIONS.map((limit) => (
-                                <option key={limit} value={String(limit)}>
-                                  {formatWebFetchMaxChars(limit)}
-                                </option>
-                              ))}
-                            </select>
+                              label="Page truncation limit"
+                              value={webFetchMaxChars}
+                              onChange={setWebFetchMaxChars}
+                              options={includingCurrent(
+                                WEB_FETCH_MAX_CHAR_OPTIONS,
+                                webFetchMaxChars,
+                              ).map((limit) => ({
+                                value: limit,
+                                label: formatWebFetchMaxChars(limit),
+                              }))}
+                            />
                           </div>
                         )}
                       </div>
@@ -3208,37 +3187,22 @@ ${encryptionKey.replace('key_', '')}
                             You can still switch prompts in any chat.
                           </div>
                         </div>
-                        <select
+                        <SettingsPicker
+                          label="Default prompt for new chats"
                           value={defaultPreset?.id ?? ''}
-                          onChange={(e) =>
-                            setDefaultPreset(e.target.value || null)
-                          }
-                          aria-label="Default prompt for new chats"
-                          className={cn(
-                            'w-full rounded-md border py-2 pl-3 pr-8 text-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-border-strong',
-                            isDarkMode
-                              ? 'border-border-strong bg-surface-chat text-content-secondary'
-                              : 'border-border-subtle bg-surface-sidebar text-content-primary',
-                          )}
-                        >
-                          <option value="">Tinfoil default</option>
-                          {userPresets.length > 0 && (
-                            <optgroup label="Your prompts">
-                              {userPresets.map((preset) => (
-                                <option key={preset.id} value={preset.id}>
-                                  {preset.name}
-                                </option>
-                              ))}
-                            </optgroup>
-                          )}
-                          <optgroup label="Built-in">
-                            {builtInPresets.map((preset) => (
-                              <option key={preset.id} value={preset.id}>
-                                {preset.name}
-                              </option>
-                            ))}
-                          </optgroup>
-                        </select>
+                          onChange={(id) => setDefaultPreset(id || null)}
+                          options={[{ value: '', label: 'Tinfoil default' }]}
+                          groups={[
+                            {
+                              name: 'Your prompts',
+                              options: userPresets.map(promptOption),
+                            },
+                            {
+                              name: 'Built-in',
+                              options: builtInPresets.map(promptOption),
+                            },
+                          ]}
+                        />
                       </div>
                     </div>
                   </div>

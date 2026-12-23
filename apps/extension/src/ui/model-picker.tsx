@@ -5,7 +5,10 @@ import {
   type BaseModel,
   type ReasoningEffort,
 } from '@tinfoil/chat-client/models'
-import { ModelSelector } from '@tinfoil/chat-ui/model-selector'
+import {
+  ModelSelector,
+  preloadModelIcons,
+} from '@tinfoil/chat-ui/model-selector'
 import { ModelSelectorTriggerLabel } from '@tinfoil/chat-ui/model-selector-trigger-label'
 import { useEffect, useRef, useState } from 'react'
 
@@ -42,6 +45,8 @@ export function ModelPicker({
   subtle?: boolean
 }) {
   const [isOpen, setIsOpen] = useState(false)
+  const prepareMenu = () =>
+    preloadModelIcons({ models, selectedModel, isDarkMode })
   const trigger = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!isOpen) return
@@ -76,6 +81,8 @@ export function ModelPicker({
         data-model-selector
         aria-haspopup="menu"
         aria-expanded={isOpen}
+        onPointerEnter={prepareMenu}
+        onFocus={prepareMenu}
         aria-label={`Current model ${selectedModelLabel(selectedModel, models, autoLevels, autoIntelligence) ?? ''}`}
         onClick={() => setIsOpen((value) => !value)}
         className={

@@ -109,13 +109,14 @@ const chat: Thread = {
 const display = (
   status: string,
   approval?: ConnectorCall['approval'],
+  url = NOTION.url,
 ): ToolDisplay => ({
   status,
   sources: [],
   connector: {
     id: NOTION.id,
     name: NOTION.name,
-    url: NOTION.url,
+    url,
     tool: 'create_page',
     title: 'Create a page',
     ...(approval ? { approval } : {}),
@@ -131,7 +132,7 @@ const activity = (event: Partial<Frame['event']>) =>
 
 // Follows the chat's run, whose call to Notion waits for approval until
 // `answered` settles, then runs and finishes the reply.
-function followRun(answered: Promise<boolean>) {
+function followRun(answered: Promise<boolean>, url = NOTION.url) {
   client.events.mockImplementation(async function* () {
     const waiting: Frame['event'][] = [
       {
@@ -161,16 +162,20 @@ function followRun(answered: Promise<boolean>) {
           progress: 0,
           output: [],
         },
-        display: display('running'),
+        display: display('running', undefined, url),
       }),
       activity({
         type: 'ACTIVITY_DELTA',
         patch: [],
-        display: display('running', {
-          id: APPROVAL_ID,
-          status: 'pending',
-          expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
-        }),
+        display: display(
+          'running',
+          {
+            id: APPROVAL_ID,
+            status: 'pending',
+            expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+          },
+          url,
+        ),
       }),
     ]
     for (const [id, event] of waiting.entries()) yield { id, event }
@@ -182,7 +187,7 @@ function followRun(answered: Promise<boolean>) {
             activity({
               type: 'ACTIVITY_DELTA',
               patch: [],
-              display: display('running', approval),
+              display: display('running', approval, url),
             }),
           ]
         : []),
@@ -194,7 +199,7 @@ function followRun(answered: Promise<boolean>) {
         content: approved
           ? { output: 'Created "Plans"' }
           : { error: 'declined' },
-        display: display(approved ? 'completed' : 'failed', approval),
+        display: display(approved ? 'completed' : 'failed', approval, url),
       },
       {
         type: 'TEXT_MESSAGE_CHUNK',
@@ -267,12 +272,13 @@ const answerOf = (approved: boolean) => [
 ]
 
 // Opens the chat while its reply waits for the user to approve its call.
-async function openWaiting() {
+async function openWaiting(url = NOTION.url) {
   let settle!: (approved: boolean) => void
   followRun(
     new Promise((resolve) => {
       settle = resolve
     }),
+    url,
   )
   render(<ChatInterface initialChatId={THREAD_ID} />)
   const card = await screen.findByRole('group', {
@@ -283,6 +289,21 @@ async function openWaiting() {
 }
 
 describe('a reply that asks to run a connector’s tool', () => {
+  it('only approves a single call for a renamed GitHub connector', async () => {
+    const { card, settle } = await openWaiting(
+      'https://api.githubcopilot.com:443/mcp',
+    )
+    expect(
+      within(card).queryByRole('button', { name: 'Always allow' }),
+    ).toBeNull()
+    await act(async () =>
+      fireEvent.click(within(card).getByRole('button', { name: 'Allow once' })),
+    )
+    expect(posted('/v1/threads/approve')).toEqual([answerOf(true)])
+    expect(posted('/v1/connectors/update')).toEqual([])
+    await act(async () => settle(true))
+  })
+
   it.each([
     ['Allow once', true, 'Saved your plans.'],
     ['Decline', false, 'I left your plans alone.'],
