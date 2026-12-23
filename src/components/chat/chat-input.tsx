@@ -64,6 +64,7 @@ export interface ComposerConnectors {
   // device, or a temporary one, does not.
   available: boolean
   onManage: () => void
+  announce?: boolean
 }
 
 type ChatInputProps = {

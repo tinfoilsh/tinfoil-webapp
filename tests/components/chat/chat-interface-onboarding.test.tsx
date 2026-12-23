@@ -1,5 +1,6 @@
 import { ChatInterface } from '@/components/chat/chat-interface'
 import { ProjectProvider } from '@/components/project/project-provider'
+import { API_BASE_URL } from '@/config'
 import {
   USER_PREFS_LOCAL_PROFILE,
   WORKSPACE_LAST_USED,
@@ -8,6 +9,7 @@ import {
 import { authTokenManager } from '@/services/auth'
 import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
+import { keepChosenWorkspace } from '@/services/workspaces'
 import {
   act,
   fireEvent,
@@ -35,6 +37,7 @@ import { chatPage, errorHandling } from './chat-page-mocks'
 // The Clerk account's metadata, which records onboarding completed on any
 // device.
 const account = vi.hoisted(() => ({
+  publicMetadata: {} as Record<string, unknown>,
   unsafeMetadata: {} as Record<string, unknown>,
 }))
 // Whether the page last let the passkey hook start.
@@ -48,10 +51,12 @@ vi.mock('@clerk/react', async () => {
       getToken: async () => (chatPage.auth.userId ? 'clerk-jwt' : null),
     }),
     useUser: () => ({
+      isSignedIn: chatPage.auth.isSignedIn,
       user: chatPage.auth.userId
         ? {
             id: chatPage.auth.userId,
             firstName: 'Ada',
+            publicMetadata: account.publicMetadata,
             unsafeMetadata: account.unsafeMetadata,
             update: vi.fn(async () => {}),
           }
@@ -127,6 +132,7 @@ beforeEach(async () => {
   chatPage.premium = false
   chatPage.router.pathname = '/'
   chatPage.router.query = {}
+  account.publicMetadata = {}
   account.unsafeMetadata = {}
   passkeyStart.initialized = undefined
   refuseFetch()
@@ -175,6 +181,108 @@ it.each([
   expect(
     screen.queryByRole('heading', { name: 'Why Tinfoil Chat' }) !== null,
   ).toBe(shown)
+})
+
+describe('connectors announcement', () => {
+  const seenURL = `${API_BASE_URL}/api/app/announcements/connectors/seen`
+  const explore = { name: /Explore plugins/ }
+
+  afterEach(() => {
+    window.history.replaceState(null, '', '/')
+  })
+
+  function openChat() {
+    const session = {
+      ...testSession,
+      features: { ...testSession.features, connectors: true },
+    }
+    account.unsafeMetadata = { has_completed_onboarding: true }
+    keepChosenWorkspace('alice', null)
+    authTokenManager.initialize(async () => 'clerk-jwt')
+    signIn({ cloud: true, session })
+    client.post.mockImplementation(async (path) => {
+      if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+      if (path === '/v1/projects/list')
+        return { projects: [], nextCursor: null }
+      if (path === '/v1/connectors/list') return { connectors: [] }
+      throw new Error(`Unexpected harness request: ${path}`)
+    })
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url) === seenURL && init?.method === 'POST')
+        return new Response(null, { status: 204 })
+      throw new Error(`Unexpected request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetch)
+    return () => fetch.mock.calls.filter(([url]) => String(url) === seenURL)
+  }
+
+  it('marks the first display and opens the Plugins settings from the card', async () => {
+    await import('@/components/chat/settings-modal')
+    const writes = openChat()
+    render(view())
+    const button = await screen.findByRole('button', explore)
+    await waitFor(() =>
+      expect(writes()).toEqual([
+        [
+          seenURL,
+          expect.objectContaining({
+            method: 'POST',
+            headers: expect.objectContaining({
+              Authorization: 'Bearer clerk-jwt',
+            }),
+          }),
+        ],
+      ]),
+    )
+    fireEvent.click(button)
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    expect(
+      await within(dialog).findByRole('heading', { name: 'Your plugins' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', explore)).not.toBeInTheDocument()
+  })
+
+  it('keeps a dismissal across chats before Clerk refreshes', async () => {
+    const writes = openChat()
+    const chat = render(view())
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Dismiss connectors announcement',
+      }),
+    )
+    expect(screen.queryByRole('button', explore)).not.toBeInTheDocument()
+    chat.unmount()
+    render(view())
+    await screen.findByRole('textbox', { name: 'Message' })
+    expect(screen.queryByRole('button', explore)).not.toBeInTheDocument()
+    expect(writes()).toHaveLength(1)
+  })
+
+  it('waits for a visible chat with an unlocked key', async () => {
+    const writes = openChat()
+    publish({ keyReady: false })
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    render(view())
+    await screen.findByRole('textbox', { name: 'Message' })
+    expect(screen.queryByRole('button', explore)).not.toBeInTheDocument()
+    act(() => publish({ keyReady: true }))
+    await screen.findByRole('button', explore)
+    expect(writes()).toEqual([])
+    hidden.mockReturnValue(false)
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() => expect(writes()).toHaveLength(1))
+  })
+
+  it('skips an announcement seen on another device', async () => {
+    account.publicMetadata = { has_seen_connectors_announcement: true }
+    const writes = openChat()
+    render(view())
+    await screen.findByRole('textbox', { name: 'Message' })
+    expect(screen.queryByRole('button', explore)).not.toBeInTheDocument()
+    expect(writes()).toEqual([])
+  })
 })
 
 it('starts passkey prompts only once onboarding is dismissed', async () => {
