@@ -410,11 +410,6 @@ function CatalogCard({
       <p className="line-clamp-2 text-xs text-content-secondary">
         {entry.description || entry.categories.join(' · ')}
       </p>
-      {entry.url === GITHUB_CONNECTOR && !added && (
-        <p className="text-xs text-content-secondary">
-          For private code: <GitHubRepositories /> first, then connect.
-        </p>
-      )}
       {error && (
         <p role="alert" className="text-xs text-red-600">
           {error}

@@ -14,7 +14,7 @@
     "url": "https://api.githubcopilot.com/mcp/",
     "vendor": "GitHub",
     "website": "https://github.com/",
-    "description": "Explore code and CI results. Changes to issues and pull requests require your approval.",
+    "description": "",
     "categories": ["Developer tools"]
   },
   {
