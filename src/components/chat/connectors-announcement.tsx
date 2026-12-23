@@ -8,10 +8,11 @@ import { useEffect, useState } from 'react'
 import { CONSTANTS } from './constants'
 
 // Clerk can still have the pre-write metadata when another chat opens.
-const shown = new WeakSet<HarnessAPI>()
+const shown = new WeakMap<HarnessAPI, 'saving' | 'saved' | 'retry'>()
 
 async function markSeen(api: HarnessAPI) {
   const { signal } = api.lifetime
+  shown.set(api, 'saving')
   try {
     const response = await fetch(
       `${API_BASE_URL}${CONSTANTS.CONNECTORS_ANNOUNCEMENT_PATH}`,
@@ -23,7 +24,9 @@ async function markSeen(api: HarnessAPI) {
       },
     )
     if (!response.ok) throw new Error(`Unexpected status: ${response.status}`)
+    shown.set(api, 'saved')
   } catch (error) {
+    shown.set(api, 'retry')
     if (!signal.aborted)
       logError('Could not save connectors announcement', error, {
         component: 'ConnectorsAnnouncement',
@@ -42,16 +45,16 @@ export function ConnectorsAnnouncement({
 }) {
   const [visible, setVisible] = useState(() => !seen && !shown.has(api))
   useEffect(() => {
-    if (!visible || shown.has(api)) return
+    if (seen) return
     const recordDisplay = () => {
-      if (document.hidden || shown.has(api)) return
-      shown.add(api)
-      void markSeen(api)
+      if (document.hidden) return
+      const state = shown.get(api)
+      if (!state || state === 'retry') void markSeen(api)
     }
     if (!document.hidden) return recordDisplay()
     document.addEventListener('visibilitychange', recordDisplay)
     return () => document.removeEventListener('visibilitychange', recordDisplay)
-  }, [api, visible])
+  }, [api, seen])
 
   if (!visible) return null
   return (

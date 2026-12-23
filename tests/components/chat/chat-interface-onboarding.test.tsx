@@ -191,7 +191,7 @@ describe('connectors announcement', () => {
     window.history.replaceState(null, '', '/')
   })
 
-  function openChat() {
+  function openChat(firstResponse = 204) {
     const session = {
       ...testSession,
       features: { ...testSession.features, connectors: true },
@@ -207,9 +207,13 @@ describe('connectors announcement', () => {
       if (path === '/v1/connectors/list') return { connectors: [] }
       throw new Error(`Unexpected harness request: ${path}`)
     })
+    let status = firstResponse
     const fetch = vi.fn(async (url: string, init?: RequestInit) => {
-      if (String(url) === seenURL && init?.method === 'POST')
-        return new Response(null, { status: 204 })
+      if (String(url) === seenURL && init?.method === 'POST') {
+        const response = new Response(null, { status })
+        status = 204
+        return response
+      }
       throw new Error(`Unexpected request: ${url}`)
     })
     vi.stubGlobal('fetch', fetch)
@@ -256,6 +260,24 @@ describe('connectors announcement', () => {
     await screen.findByRole('textbox', { name: 'Message' })
     expect(screen.queryByRole('button', explore)).not.toBeInTheDocument()
     expect(writes()).toHaveLength(1)
+  })
+
+  it('retries a failed save on the next chat without showing the card again', async () => {
+    const writes = openChat(503)
+    errorHandling.logError.mockClear()
+    const chat = render(view())
+    await screen.findByRole('button', explore)
+    await waitFor(() =>
+      expect(errorHandling.logError).toHaveBeenCalledWith(
+        'Could not save connectors announcement',
+        expect.any(Error),
+        expect.anything(),
+      ),
+    )
+    chat.unmount()
+    render(view())
+    await waitFor(() => expect(writes()).toHaveLength(2))
+    expect(screen.queryByRole('button', explore)).not.toBeInTheDocument()
   })
 
   it('waits for a visible chat with an unlocked key', async () => {
