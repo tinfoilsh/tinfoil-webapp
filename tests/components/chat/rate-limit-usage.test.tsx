@@ -219,6 +219,27 @@ describe('RateLimitUsage', () => {
     ).toHaveAttribute('aria-valuenow', '0')
   })
 
+  it('shows Ultra daily and billing month usage without a session', () => {
+    render(<RateLimitUsage isPremium />)
+    const ultraUsage = {
+      kind: 'hourly',
+      plan: 'ultra',
+      windows: [
+        { id: 'month', used_percent: 12, resets_at: '2026-08-01T00:00:00Z' },
+        { id: 'day', used_percent: 45, resets_at: '2026-07-25T10:00:00Z' },
+      ],
+    }
+    act(() => client.onRateLimit?.(ultraUsage))
+    expect(screen.getByText('Tinfoil Ultra')).toBeInTheDocument()
+    expect(screen.getAllByRole('progressbar')).toHaveLength(2)
+    expect(
+      screen.getByRole('progressbar', { name: '24 hours' }),
+    ).toHaveAttribute('aria-valuenow', '45')
+    expect(
+      screen.getByRole('progressbar', { name: 'Billing month' }),
+    ).toHaveAttribute('aria-valuenow', '12')
+  })
+
   it('renders standard Chat multi-window usage without labeling the plan Tinfoil Max', () => {
     const sessionEnd = '2026-07-24T13:00:00Z'
     const dayEnd = '2026-07-25T10:00:00Z'
