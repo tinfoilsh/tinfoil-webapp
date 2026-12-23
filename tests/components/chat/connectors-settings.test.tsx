@@ -1,6 +1,7 @@
 import { ConnectorsSettings } from '@/components/chat/connectors-settings'
 import { ConnectorList } from '@/hooks/use-connectors'
 import { unconfirmed, unverified } from '@/services/harness/protocol'
+import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import type { Connector } from '@/services/harness/types'
 import {
@@ -67,6 +68,70 @@ const requests = (path: string) =>
   client.post.mock.calls.filter(([called]) => called === path)
 
 describe('the Plugins settings', () => {
+  it('offers GitHub only when configured and asks before changes', async () => {
+    const url = 'https://api.githubcopilot.com/mcp/'
+    answer = async (path) => {
+      if (path === '/v1/metadata/favicon') return { status: 'missing' }
+      if (path !== '/v1/connectors/add')
+        throw new Error(`Unexpected harness request: ${path}`)
+      return {
+        connector: connector({
+          name: 'GitHub',
+          url,
+          signIn: true,
+          tools: [
+            { name: 'issue_write', permission: 'allow' },
+            { name: 'search_code', permission: 'allow', readOnly: true },
+          ],
+        }),
+      }
+    }
+    render(<ConnectorsSettings isDarkMode={false} />)
+    await screen.findByRole('button', { name: `Connect ${listed.name}` })
+    const search = screen.getByRole('textbox', { name: 'Search plugins' })
+    fireEvent.change(search, { target: { value: 'GitHub' } })
+    expect(screen.queryByRole('button', { name: 'Connect GitHub' })).toBeNull()
+    act(() =>
+      publish({
+        session: {
+          ...session,
+          features: { ...session.features, githubConnector: true },
+        },
+      }),
+    )
+    const add = await screen.findByRole('button', { name: 'Connect GitHub' })
+    expect(
+      screen.getByRole('link', { name: 'Choose repositories on GitHub' }),
+    ).toHaveAttribute(
+      'href',
+      'https://github.com/apps/tinfoil-chat-connector/installations/new',
+    )
+    fireEvent.click(add)
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'GitHub details' }),
+    )
+    expect(requests('/v1/connectors/add')).toEqual([
+      [
+        '/v1/connectors/add',
+        { key: KEY, name: 'GitHub', url },
+        expect.any(AbortSignal),
+      ],
+    ])
+    const write = within(
+      screen.getByRole('radiogroup', { name: 'issue_write' }),
+    )
+    expect(write.queryByRole('radio', { name: 'Always allow' })).toBeNull()
+    expect(write.getByRole('radio', { name: 'Ask first' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    const read = within(screen.getByRole('radiogroup', { name: 'search_code' }))
+    expect(read.getByRole('radio', { name: 'Always allow' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+  })
+
   it('keeps existing connectors when an add finishes before the first listing', async () => {
     const list = new ConnectorList(signIn({ cloud: true, session }))
     const first = connector()

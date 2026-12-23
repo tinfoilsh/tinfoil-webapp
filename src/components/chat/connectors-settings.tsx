@@ -6,14 +6,18 @@ import {
 } from '@/hooks/use-connector-catalog'
 import { useConnectors, type ConnectorList } from '@/hooks/use-connectors'
 import {
-  PLUGIN_UNLOCK_HINT,
-  TOOL_PERMISSIONS,
   describeConnectorError,
+  GITHUB_CONNECTOR,
+  GITHUB_CONNECTOR_FEATURE,
+  GITHUB_REPOSITORIES,
   isConnected,
+  isGitHubConnector,
+  PLUGIN_UNLOCK_HINT,
   toolPermission,
+  toolPermissions,
 } from '@/services/harness/connectors'
 import { ERROR_CODES } from '@/services/harness/protocol'
-import { useHarness } from '@/services/harness/provider'
+import { useHarness, useSessionFeature } from '@/services/harness/provider'
 import { reportHarnessError } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import type {
@@ -62,18 +66,33 @@ const SECONDARY_BUTTON_CLASS_NAME =
 const PRIMARY_BUTTON_CLASS_NAME =
   'inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50'
 
+function GitHubRepositories() {
+  return (
+    <a
+      href={GITHUB_REPOSITORIES}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-xs text-link underline underline-offset-2"
+    >
+      Choose repositories on GitHub
+    </a>
+  )
+}
+
 function ToolRow({
+  url,
   tool,
   disabled,
   onChange,
 }: {
+  url: string
   tool: ConnectorTool
   disabled: boolean
   onChange: (permission: ToolPermission) => void
 }) {
   const labelId = useId()
   // A permission this client does not know shows as ask.
-  const permission = toolPermission(tool.permission)
+  const permission = toolPermission(url, tool)
   return (
     <li className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
@@ -101,7 +120,7 @@ function ToolRow({
         aria-labelledby={labelId}
         className="flex shrink-0 rounded-lg border border-border-subtle p-0.5"
       >
-        {TOOL_PERMISSIONS.map(({ value, label }) => (
+        {toolPermissions(url, tool).map(({ value, label }) => (
           <button
             key={value}
             type="button"
@@ -232,6 +251,11 @@ function ConnectorRow({
           id={detailsId}
           className="border-t border-border-subtle bg-surface-muted/40"
         >
+          {isGitHubConnector(connector.url) && (
+            <div className="px-4 pt-3">
+              <GitHubRepositories />
+            </div>
+          )}
           {connector.tools.length > 0 ? (
             <ul
               aria-label={`${connector.name} tools`}
@@ -240,6 +264,7 @@ function ConnectorRow({
               {connector.tools.map((tool) => (
                 <ToolRow
                   key={tool.name}
+                  url={connector.url}
                   tool={tool}
                   disabled={busy !== null}
                   onChange={(permission) =>
@@ -385,6 +410,11 @@ function CatalogCard({
       <p className="line-clamp-2 text-xs text-content-secondary">
         {entry.description || entry.categories.join(' · ')}
       </p>
+      {entry.url === GITHUB_CONNECTOR && !added && (
+        <p className="text-xs text-content-secondary">
+          For private code: <GitHubRepositories /> first, then connect.
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-xs text-red-600">
           {error}
@@ -562,6 +592,7 @@ function AddCustomConnector({
   const nameId = useId()
   const urlId = useId()
   const urlHelpId = useId()
+  const githubOffered = useSessionFeature(GITHUB_CONNECTOR_FEATURE)
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
   const [adding, setAdding] = useState(false)
@@ -577,6 +608,10 @@ function AddCustomConnector({
     event.preventDefault()
     const trimmedName = name.trim()
     const trimmedUrl = url.trim()
+    if (!githubOffered && isGitHubConnector(trimmedUrl)) {
+      setError('GitHub is unavailable for this account.')
+      return
+    }
     const problem = customFieldsProblem(trimmedName, trimmedUrl)
     if (problem) {
       setError(problem)
@@ -703,6 +738,14 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
 
   // The catalog loads with this tab, apart from the rest of the app.
   const { catalog, retry } = useConnectorCatalog()
+  const githubOffered = useSessionFeature(GITHUB_CONNECTOR_FEATURE)
+  const entries = useMemo(
+    () =>
+      catalog?.entries.filter(
+        (entry) => entry.url !== GITHUB_CONNECTOR || githubOffered,
+      ),
+    [catalog, githubOffered],
+  )
 
   if (!cloud)
     return (
@@ -797,7 +840,7 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
       </div>
 
       <Discover
-        catalog={catalog?.entries ?? null}
+        catalog={entries ?? null}
         retry={retry}
         connectors={connectors}
         list={list}

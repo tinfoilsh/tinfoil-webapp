@@ -1,6 +1,9 @@
 import { cn } from '@/components/ui/utils'
 import { toast } from '@/hooks/use-toast'
-import { describeConnectorError } from '@/services/harness/connectors'
+import {
+  describeConnectorError,
+  isGitHubConnector,
+} from '@/services/harness/connectors'
 import { ERROR_CODES } from '@/services/harness/protocol'
 import { HarnessError } from '@/services/harness/sse'
 import { logError } from '@/utils/error-handling'
@@ -120,20 +123,22 @@ export function ConnectorApprovalCard({
           )}
           Decline
         </button>
-        <button
-          type="button"
-          onClick={() => void answer('always')}
-          disabled={disabled}
-          className={cn(
-            BUTTON_CLASS_NAME,
-            'border border-border-subtle text-content-primary hover:bg-surface-chat',
-          )}
-        >
-          {sending === 'always' && (
-            <PiSpinner className="h-3.5 w-3.5 animate-spin" aria-hidden />
-          )}
-          Always allow
-        </button>
+        {!isGitHubConnector(call.connector.url) && (
+          <button
+            type="button"
+            onClick={() => void answer('always')}
+            disabled={disabled}
+            className={cn(
+              BUTTON_CLASS_NAME,
+              'border border-border-subtle text-content-primary hover:bg-surface-chat',
+            )}
+          >
+            {sending === 'always' && (
+              <PiSpinner className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            )}
+            Always allow
+          </button>
+        )}
         <button
           type="button"
           onClick={() => void answer('once')}
