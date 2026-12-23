@@ -152,13 +152,14 @@ describe('RateLimitUsage', () => {
     const sessionEnd = '2026-07-24T10:16:00.000001Z'
     const dayEnd = '2026-07-25T02:00:00Z'
     const monthEnd = '2026-08-01T00:00:00Z'
-    const quota = (used: number, dayUsed: number) => ({
+    const quota = (used: number, dayUsed: number, label?: string) => ({
       kind: 'hourly' as const,
       plan: 'max',
       windows: [
         {
           id: 'session',
           used_percent: used,
+          used_percent_label: label,
           resets_at: used ? sessionEnd : monthEnd,
           resets_in_full: used > 0,
         },
@@ -185,7 +186,7 @@ describe('RateLimitUsage', () => {
     expect(caption('24 hours')).toBeNull()
     expect(screen.getByText(resetLabel(monthEnd))).toBeInTheDocument()
 
-    act(() => client.onRateLimit?.(quota(0.01, 30)))
+    act(() => client.onRateLimit?.(quota(0.01, 30, '<0.1%')))
     expect(screen.getByText('<0.1% used')).toBeInTheDocument()
     expect(
       screen.getByRole('progressbar', { name: '5 hours' }),
@@ -258,8 +259,16 @@ describe('RateLimitUsage', () => {
       ...chatUsage,
       windows: [
         { ...chatUsage.windows[0], used_percent: 100 },
-        { ...chatUsage.windows[1], used_percent: 99.99 },
-        { ...chatUsage.windows[2], used_percent: 0.87 },
+        {
+          ...chatUsage.windows[1],
+          used_percent: 99.99,
+          used_percent_label: '>99.9%',
+        },
+        {
+          ...chatUsage.windows[2],
+          used_percent: 0.87,
+          used_percent_label: '0.9%',
+        },
       ],
     }
     act(() => client.onRateLimit?.(updatedUsage))

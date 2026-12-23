@@ -31,6 +31,7 @@ export type UsageWindow = {
   id: UsageWindowID
   window_hours?: number
   used_percent: number
+  used_percent_label?: string
   resets_at: string
   resets_in_full?: boolean
 }

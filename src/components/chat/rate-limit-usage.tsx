@@ -19,19 +19,6 @@ import { useResetCountdown } from '@tinfoil/chat-ui/reset-countdown'
 import { useEffect } from 'react'
 
 const PERCENT_MAX = 100
-const PERCENT_STEP = 0.1
-const percentNumber = new Intl.NumberFormat(undefined, {
-  maximumFractionDigits: 1,
-})
-
-function usagePercentLabel(percent: number): string {
-  if (percent > 0 && percent < PERCENT_STEP)
-    return `<${percentNumber.format(PERCENT_STEP)}%`
-  if (percent < PERCENT_MAX && percent > PERCENT_MAX - PERCENT_STEP)
-    return `>${percentNumber.format(PERCENT_MAX - PERCENT_STEP)}%`
-  return `${percentNumber.format(percent)}%`
-}
-
 /** Usage fraction at which the bar switches from neutral to warning color. */
 const USAGE_WARNING_FRACTION = 0.8
 
@@ -119,6 +106,10 @@ export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
   const windows = planUsage?.windows.map((entry) => ({
     ...entry,
     label: usageWindowLabel(entry, planUsage.plan),
+    percentLabel:
+      typeof entry.used_percent_label === 'string' && entry.used_percent_label
+        ? entry.used_percent_label
+        : `${entry.used_percent.toLocaleString()}%`,
     refreshAt:
       entry.id === 'month' || entry.used_percent > 0
         ? usageResetTime(entry.resets_at)
@@ -150,16 +141,23 @@ export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
           {usagePlanTitle(planUsage.plan)}
         </p>
         {windows.map(
-          ({ id, label, used_percent, refreshAt, resets_in_full }) => (
+          ({
+            id,
+            label,
+            used_percent,
+            percentLabel,
+            refreshAt,
+            resets_in_full,
+          }) => (
             <div key={id} className="space-y-1">
               <div className="flex justify-between gap-2">
                 <span>{label}</span>
-                <span>{usagePercentLabel(used_percent)} used</span>
+                <span>{percentLabel} used</span>
               </div>
               <Progress
                 aria-label={label}
                 value={used_percent}
-                getValueLabel={usagePercentLabel}
+                aria-valuetext={percentLabel}
                 className="h-1.5"
               />
               {refreshAt && (
