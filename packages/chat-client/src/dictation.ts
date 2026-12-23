@@ -124,6 +124,30 @@ function meter(stream: MediaStream): Meter {
   }
 }
 
+// A muted microphone can produce a valid WebM file. Check the whole recording:
+// the live meter can miss a short word or read zero while the page is hidden.
+async function isSilent(audio: Blob): Promise<boolean> {
+  if (!audio.size) return true
+  if (typeof OfflineAudioContext === 'undefined') return false
+  try {
+    const decoder = new OfflineAudioContext(
+      DICTATION.CHANNELS,
+      DICTATION.DECODE_FRAMES,
+      DICTATION.SAMPLE_RATE,
+    )
+    const decoded = await decoder.decodeAudioData(await audio.arrayBuffer())
+    for (let channel = 0; channel < decoded.numberOfChannels; channel++) {
+      for (const sample of decoded.getChannelData(channel)) {
+        if (Math.abs(sample) >= DICTATION.SILENCE_PEAK) return false
+      }
+    }
+    return true
+  } catch {
+    // A browser may record a format it cannot decode locally.
+    return false
+  }
+}
+
 // How long to wait before transcribing a recording again after an attempt
 // failed, or undefined when it waits for the user instead.
 function retryDelay(error: unknown, retries: number): number | undefined {
@@ -439,8 +463,17 @@ export class Dictation {
     const lifetime = this.lifetime.signal
     segment.inFlight = true
     try {
+      const audio = segment.audio!
+      const silent = await isSilent(audio)
+      if (lifetime.aborted || this.segments.get(segment.id) !== segment) return
+      if (silent) {
+        this.forget(segment)
+        this.deliver()
+        this.work()
+        return
+      }
       const text = await this.transcribe(
-        new File([segment.audio!], DICTATION.FILE_NAME, {
+        new File([audio], DICTATION.FILE_NAME, {
           type: segment.mimeType,
         }),
         AbortSignal.any([
