@@ -186,6 +186,10 @@ describe('RateLimitUsage', () => {
     expect(caption('24 hours')).toBeNull()
     expect(screen.getByText(resetLabel(monthEnd))).toBeInTheDocument()
 
+    act(() => client.onRateLimit?.(quota(0.0001, 99.9999)))
+    expect(screen.getByText('0.0001% used')).toBeInTheDocument()
+    expect(screen.getByText('99.9999% used')).toBeInTheDocument()
+
     act(() => client.onRateLimit?.(quota(0.01, 30, '<0.1%')))
     expect(screen.getByText('<0.1% used')).toBeInTheDocument()
     expect(
