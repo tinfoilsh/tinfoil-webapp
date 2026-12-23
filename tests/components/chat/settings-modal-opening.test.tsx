@@ -1013,7 +1013,7 @@ describe('settings billing', () => {
       screen.getByRole('progressbar', { name: '3 hours' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('progressbar', { name: 'Calendar month' }),
+      screen.getByRole('progressbar', { name: 'Billing month' }),
     ).toBeInTheDocument()
   })
 
