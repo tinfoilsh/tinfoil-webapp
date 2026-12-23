@@ -90,6 +90,12 @@ vi.mock(
   'firebase/messaging',
   async () => (await import('../../services/notifications/push-fixture')).fcm,
 )
+vi.mock(
+  'firebase/installations',
+  async () =>
+    (await import('../../services/notifications/push-fixture'))
+      .firebaseInstallations,
+)
 
 vi.mock('@/services/passkey', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/passkey')>()),
@@ -752,7 +758,7 @@ describe('settings opening', () => {
       expect(localStorage.getItem(SETTINGS_CLOUD_SYNC_ENABLED)).toBe('false')
     })
 
-    it('turns sync on and off with a key and offers local chats while on', async () => {
+    it('turns sync on and off without offering local chats to new users', async () => {
       render(
         <Harness
           initialTab="cloud-sync"
@@ -770,20 +776,10 @@ describe('settings opening', () => {
       )
       expect(localStorage.getItem(SETTINGS_CLOUD_SYNC_ENABLED)).toBe('true')
 
-      const localChats = screen.getByRole('checkbox', {
-        name: 'Enable local chats',
-      })
-      expect(localChats).not.toBeChecked()
-      fireEvent.click(localChats)
-      await waitFor(() => expect(localChats).toBeChecked())
-      expect(localStorage.getItem(SETTINGS_LOCAL_ONLY_MODE_ENABLED)).toBe(
-        'true',
-      )
       expect(
-        screen.getByText(
-          'Local chats will be permanently erased when you sign out. Treat local chats as temporary.',
-        ),
-      ).toBeInTheDocument()
+        screen.queryByRole('checkbox', { name: 'Enable local chats' }),
+      ).not.toBeInTheDocument()
+      expect(screen.queryByText('Local Chats')).not.toBeInTheDocument()
 
       fireEvent.click(
         screen.getByRole('checkbox', { name: 'Encrypted Cloud Sync' }),
@@ -800,6 +796,45 @@ describe('settings opening', () => {
       expect(
         screen.queryByRole('checkbox', { name: 'Enable local chats' }),
       ).not.toBeInTheDocument()
+    })
+
+    it('lets an existing user turn local chats off once and keeps the setting hidden', async () => {
+      localStorage.setItem(SETTINGS_LOCAL_ONLY_MODE_ENABLED, 'true')
+      const page = (
+        <Harness
+          initialTab="cloud-sync"
+          isSignedIn
+          encryptionKey={`key_${'ab'.repeat(32)}`}
+        />
+      )
+      const { unmount } = render(page)
+      const localChats = () =>
+        screen.queryByRole('checkbox', { name: 'Enable local chats' })
+      expect(localChats()).not.toBeInTheDocument()
+      fireEvent.click(
+        screen.getByRole('checkbox', { name: 'Encrypted Cloud Sync' }),
+      )
+      const toggle = await screen.findByRole('checkbox', {
+        name: 'Enable local chats',
+      })
+      expect(toggle).toBeChecked()
+      expect(
+        screen.getByText(
+          'Local chats will be permanently erased when you sign out. Treat local chats as temporary.',
+        ),
+      ).toBeInTheDocument()
+      fireEvent.click(toggle)
+      expect(localChats()).not.toBeInTheDocument()
+      expect(localStorage.getItem(SETTINGS_LOCAL_ONLY_MODE_ENABLED)).toBe(
+        'false',
+      )
+      unmount()
+      render(page)
+      expect(
+        screen.getByRole('checkbox', { name: 'Encrypted Cloud Sync' }),
+      ).toBeChecked()
+      expect(localChats()).not.toBeInTheDocument()
+      expect(screen.queryByText('Local Chats')).not.toBeInTheDocument()
     })
   })
 })
@@ -892,7 +927,7 @@ describe('settings billing', () => {
       render(<Harness initialTab="account" isSignedIn isPremium />)
       const navigations = interceptNavigation()
       expect(
-        screen.queryByRole('link', { name: /App Store/ }),
+        screen.queryByRole('link', { name: /App Store|Google Play/ }),
       ).not.toBeInTheDocument()
 
       fireEvent.click(screen.getByRole('button', { name: /Manage Billing/ }))
@@ -982,31 +1017,64 @@ describe('settings billing', () => {
     ).toBeInTheDocument()
   })
 
-  it('sends an App Store subscriber to Apple to manage billing, without the Stripe lookup', async () => {
-    authState.publicMetadata = {
-      chat_subscription_status: 'active',
-      chat_subscription_source: 'ios_revenuecat',
-    }
-    const controlplane = vi.fn()
-    vi.stubGlobal('fetch', controlplane)
-    stayOnPage()
-    render(<Harness initialTab="account" isSignedIn isPremium />)
-    expect(
-      screen.queryByRole('button', { name: /Manage Billing/ }),
-    ).not.toBeInTheDocument()
-    const appStore = screen.getByRole('link', { name: /App Store Billing/ })
-    expect(appStore).toHaveAttribute(
-      'href',
-      'https://apps.apple.com/account/subscriptions',
-    )
-    expect(appStore).toHaveAttribute('target', '_blank')
-    expect(appStore).toHaveAttribute('rel', 'noopener noreferrer')
+  it.each([
+    {
+      label: 'missing store metadata',
+      store: undefined,
+      heading: /App Store Billing/,
+      otherHeading: /Google Play Billing/,
+      description:
+        'Billed through the App Store. Manage or cancel it from your Apple account.',
+      url: 'https://apps.apple.com/account/subscriptions',
+    },
+    {
+      label: 'explicit App Store metadata',
+      store: 'app_store',
+      heading: /App Store Billing/,
+      otherHeading: /Google Play Billing/,
+      description:
+        'Billed through the App Store. Manage or cancel it from your Apple account.',
+      url: 'https://apps.apple.com/account/subscriptions',
+    },
+    {
+      label: 'Google Play metadata',
+      store: 'play_store',
+      heading: /Google Play Billing/,
+      otherHeading: /App Store Billing/,
+      description:
+        'Billed through Google Play. Manage or cancel it from your Google account.',
+      url: 'https://play.google.com/store/account/subscriptions?sku=sh.tinfoil.chat.premium&package=sh.tinfoil.chat',
+    },
+  ])(
+    'sends a mobile subscriber to the right store to manage billing, without the Stripe lookup ($label)',
+    async ({ store, heading, otherHeading, description, url }) => {
+      authState.publicMetadata = {
+        chat_subscription_status: 'active',
+        chat_subscription_source: 'ios_revenuecat',
+        ...(store ? { chat_subscription_store: store } : {}),
+      }
+      const controlplane = vi.fn()
+      vi.stubGlobal('fetch', controlplane)
+      stayOnPage()
+      render(<Harness initialTab="account" isSignedIn isPremium />)
+      expect(
+        screen.queryByRole('button', { name: /Manage Billing/ }),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('link', { name: otherHeading }),
+      ).not.toBeInTheDocument()
+      const storeLink = screen.getByRole('link', { name: heading })
+      expect(storeLink).toHaveAttribute('href', url)
+      expect(storeLink).toHaveAttribute('target', '_blank')
+      expect(storeLink).toHaveAttribute('rel', 'noopener noreferrer')
+      expect(screen.getByText(description)).toBeInTheDocument()
 
-    fireEvent.click(appStore)
-    await act(async () => {})
+      fireEvent.click(storeLink)
+      await act(async () => {})
 
-    expect(controlplane).not.toHaveBeenCalled()
-  })
+      expect(controlplane).not.toHaveBeenCalled()
+    },
+  )
 
   it.each([
     { plan: 'granted by Tinfoil', source: 'backoffice', workspace: null },
@@ -1027,7 +1095,7 @@ describe('settings billing', () => {
       screen.queryByRole('button', { name: /Manage Billing/ }),
     ).not.toBeInTheDocument()
     expect(
-      screen.queryByRole('link', { name: /App Store/ }),
+      screen.queryByRole('link', { name: /App Store|Google Play/ }),
     ).not.toBeInTheDocument()
   })
 
@@ -1065,36 +1133,55 @@ describe('settings billing', () => {
     },
   )
 
-  it('starts web checkout for an App Store subscriber whose plan will not renew', async () => {
-    const STRIPE_CHECKOUT = 'https://checkout.stripe.com/c/pay/cs_chat'
-    authTokenManager.initialize(async () => 'alice-token')
-    onTestFinished(() => authTokenManager.reset())
-    authState.publicMetadata = {
-      chat_subscription_status: 'active',
-      chat_subscription_source: 'ios_revenuecat',
-      chat_subscription_expires_at: PERIOD_END,
-    }
-    const controlplane = vi.fn(
-      async (_url: string, _init: RequestInit) =>
-        new Response(JSON.stringify({ url: STRIPE_CHECKOUT })),
-    )
-    vi.stubGlobal('fetch', controlplane)
-    render(<Harness initialTab="account" isSignedIn isPremium />)
-    const navigations = interceptNavigation()
-    expect(
-      screen.getByRole('link', { name: /App Store Billing/ }),
-    ).toBeInTheDocument()
+  it.each([
+    {
+      label: 'App Store (default)',
+      store: undefined,
+      storeLink: /App Store Billing/,
+      otherStore: /Google Play/,
+      copy: 'Your App Store subscription ends on Jan 7, 2027. Subscribing here starts web billing now.',
+    },
+    {
+      label: 'Google Play',
+      store: 'play_store',
+      storeLink: /Google Play Billing/,
+      otherStore: /App Store/,
+      copy: 'Your Google Play subscription ends on Jan 7, 2027. Subscribing here starts web billing now.',
+    },
+  ])(
+    'starts web checkout for a $label subscriber whose plan will not renew',
+    async ({ store, storeLink, otherStore, copy }) => {
+      const STRIPE_CHECKOUT = 'https://checkout.stripe.com/c/pay/cs_chat'
+      authTokenManager.initialize(async () => 'alice-token')
+      onTestFinished(() => authTokenManager.reset())
+      authState.publicMetadata = {
+        chat_subscription_status: 'active',
+        chat_subscription_source: 'ios_revenuecat',
+        ...(store ? { chat_subscription_store: store } : {}),
+        chat_subscription_expires_at: PERIOD_END,
+      }
+      const controlplane = vi.fn(
+        async (_url: string, _init: RequestInit) =>
+          new Response(JSON.stringify({ url: STRIPE_CHECKOUT })),
+      )
+      vi.stubGlobal('fetch', controlplane)
+      render(<Harness initialTab="account" isSignedIn isPremium />)
+      const navigations = interceptNavigation()
+      expect(screen.getByRole('link', { name: storeLink })).toBeInTheDocument()
+      expect(screen.queryByText(otherStore)).not.toBeInTheDocument()
+      expect(screen.getByText(copy)).toBeInTheDocument()
 
-    fireEvent.click(
-      screen.getByRole('button', { name: /Subscribe on the web/ }),
-    )
+      fireEvent.click(
+        screen.getByRole('button', { name: /Subscribe on the web/ }),
+      )
 
-    await waitFor(() => expect(navigations).toEqual([STRIPE_CHECKOUT]))
-    expect(controlplane).toHaveBeenCalledExactlyOnceWith(
-      `${API_BASE_URL}/api/billing/chat-checkout-link?returnUrl=http%3A%2F%2Flocalhost%3A3000`,
-      { headers: { Authorization: 'Bearer alice-token' } },
-    )
-  })
+      await waitFor(() => expect(navigations).toEqual([STRIPE_CHECKOUT]))
+      expect(controlplane).toHaveBeenCalledExactlyOnceWith(
+        `${API_BASE_URL}/api/billing/chat-checkout-link?returnUrl=http%3A%2F%2Flocalhost%3A3000`,
+        { headers: { Authorization: 'Bearer alice-token' } },
+      )
+    },
+  )
 
   it("keeps an organization's seat apart from the account's own App Store plan", () => {
     authState.publicMetadata = {
@@ -1264,6 +1351,38 @@ describe('settings while the key is refused', () => {
   })
 })
 
+it('keeps custom chat settings selectable and saves a numeric page limit', async () => {
+  authState.isSignedIn = false
+  const profile = { language: 'Swiss German', webFetchMaxChars: 12500 }
+  localStorage.setItem(USER_PREFS_LOCAL_PROFILE, JSON.stringify(profile))
+  publish({
+    profile,
+    session: {
+      ...testSession,
+      features: { ...testSession.features, webFetchMaxChars: true },
+    },
+  })
+  render(<Harness initialTab="chat" isClient />)
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Response language: Swiss German' }),
+  )
+  const language = await screen.findByRole('listbox')
+  expect(screen.getByRole('option', { selected: true })).toHaveTextContent(
+    'Swiss German',
+  )
+  fireEvent.keyDown(language, { key: 'Escape' })
+  expect(screen.queryByRole('listbox')).toBeNull()
+  fireEvent.click(
+    screen.getByRole('button', { name: /Page truncation limit:/ }),
+  )
+  expect(
+    await screen.findByRole('option', { selected: true }),
+  ).toHaveTextContent(`${profile.webFetchMaxChars.toLocaleString()} characters`)
+  fireEvent.click(await screen.findByRole('option', { name: 'No limit' }))
+  await waitFor(() => expect(getView().profile.webFetchMaxChars).toBe(-1))
+  expect(getView().profile.language).toBe('Swiss German')
+})
+
 describe('settings prompts', () => {
   beforeEach(() => {
     authState.isSignedIn = false
@@ -1304,17 +1423,39 @@ describe('settings prompts', () => {
     })
     render(<Harness initialTab="prompts" />)
 
-    const picker = screen.getByRole('combobox', {
-      name: 'Default prompt for new chats',
+    const picker = screen.getByRole('button', {
+      name: 'Default prompt for new chats: Tinfoil default',
     })
-    expect(picker).toHaveValue('')
-
-    fireEvent.change(picker, { target: { value: 'user:quiet' } })
+    fireEvent.click(picker)
+    fireEvent.click(await screen.findByRole('option', { name: 'Quiet' }))
 
     await waitFor(() =>
       expect(getView().profile.defaultPromptPresetId).toBe('user:quiet'),
     )
-    expect(picker).toHaveValue('user:quiet')
+    expect(picker).toHaveTextContent('Quiet')
+    fireEvent.keyDown(picker, { key: 'Enter' })
+    const list = await screen.findByRole('listbox')
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent(
+      'Quiet',
+    )
+    fireEvent.keyDown(list, { key: 'ArrowDown' })
+    await waitFor(() =>
+      expect(list).toHaveAttribute(
+        'aria-activedescendant',
+        screen.getByRole('option', { name: 'Tutor' }).id,
+      ),
+    )
+    fireEvent.keyDown(list, { key: 'Enter' })
+    await waitFor(() =>
+      expect(getView().profile.defaultPromptPresetId).toBe('builtin:tutor'),
+    )
+    fireEvent.click(picker)
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'Tinfoil default' }),
+    )
+    await waitFor(() =>
+      expect(getView().profile.defaultPromptPresetId).toBe(''),
+    )
   })
 })
 
@@ -1597,5 +1738,57 @@ describe('settings imports', () => {
       screen.getByText('1 remaining file was not imported.'),
     ).toBeInTheDocument()
     expect(client.multipart).toHaveBeenCalledOnce()
+  })
+})
+
+describe('the Plugins tab', () => {
+  const offering = {
+    ...testSession,
+    features: { ...testSession.features, connectors: true },
+  }
+
+  beforeEach(() => {
+    authState.isSignedIn = true
+  })
+
+  // Opens settings on the Connectors tab while the session still loads, as
+  // a sign-in that took the whole tab returns to it.
+  function openWhileLoading() {
+    signIn({ cloud: true, session: offering })
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/connectors/list') return { connectors: [] }
+      throw new Error(`Unexpected harness request: ${path}`)
+    })
+    publish({ session: undefined })
+    render(<Harness initialTab="plugins" isSignedIn />)
+  }
+
+  it('stays open while the session loads, and shows once it offers connectors', async () => {
+    openWhileLoading()
+    expect(
+      screen.queryByRole('button', { name: 'Sign out' }),
+    ).not.toBeInTheDocument()
+
+    act(() => publish({ session: offering }))
+
+    expect(
+      await screen.findByRole('heading', { name: 'Your plugins' }),
+    ).toBeInTheDocument()
+  })
+
+  it('falls back to Account once the session does not offer connectors', () => {
+    openWhileLoading()
+
+    act(() => publish({ session: testSession }))
+
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
+  })
+
+  it('falls back to Account when the session cannot load', () => {
+    openWhileLoading()
+
+    act(() => publish({ error: 'The chat service is unreachable' }))
+
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
   })
 })

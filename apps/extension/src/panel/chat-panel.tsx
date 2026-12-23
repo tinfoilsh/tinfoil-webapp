@@ -9,6 +9,7 @@ import { Dictation } from '@tinfoil/chat-client/dictation'
 import { logError } from '@tinfoil/chat-client/logging'
 import { DEFAULT_EFFORT } from '@tinfoil/chat-client/models'
 import {
+  FREE_CHAT_KIND,
   QUOTA_KINDS,
   unanswered,
   WRITTEN_ANSWERS_FEATURE,
@@ -31,6 +32,12 @@ import { Button } from '@tinfoil/chat-ui/button'
 import { Composer, type ComposerHandle } from '@tinfoil/chat-ui/composer'
 import { DictationButton } from '@tinfoil/chat-ui/dictation-button'
 import { DictationNotice } from '@tinfoil/chat-ui/dictation-notice'
+import {
+  FREE_DAILY_LIMIT_TITLE,
+  FREE_PLAN_LIMIT_TITLE,
+  freeDailyLimitMessage,
+  freePlanLimitMessage,
+} from '@tinfoil/chat-ui/free-plan'
 import { timeOfDayGreeting } from '@tinfoil/chat-ui/greeting'
 import { MessageQueue } from '@tinfoil/chat-ui/message-queue'
 import { RecordingWaveform } from '@tinfoil/chat-ui/recording-waveform'
@@ -96,8 +103,7 @@ const NEW_CHAT_ID = 'new'
 const MICROPHONE_NEEDED =
   'Allow microphone access in settings, then start recording again.'
 const LIMIT_RESET = 'Your usage limit has reset.'
-const FREE_LIMIT_REACHED = "You've used up your free tasks"
-const FREE_LIMIT_LIFTED = 'Your free tasks are back'
+const FREE_LIMIT_LIFTED = 'Your free messages are back'
 const INPUT_MIN_HEIGHT = '28px'
 const WELCOME_INPUT_MIN_HEIGHT = '36px'
 // How close to its end the conversation is scrolled for it to follow a reply
@@ -149,21 +155,24 @@ function ResetsIn({ countdown }: { countdown: string }) {
   )
 }
 
-// What the free daily limit leaves the user: how long until their free
-// tasks come back, Premium to keep going now, and the task to pick up once
-// they can.
+// What a limit of the free plan leaves the user: what it means and Premium
+// to keep going now, and for the daily limit, how long until their free
+// messages come back and the task to pick up once they can.
 function FreeLimitCard({
-  countdown,
-  lifted,
+  title,
+  message,
+  countdown = null,
+  lifted = false,
   onResume,
 }: {
-  countdown: string | null
+  title: string
+  message?: string
+  countdown?: string | null
   // The limit has reset since it stopped the task.
-  lifted: boolean
+  lifted?: boolean
   // Picks the task up, where it can be.
   onResume?: () => void
 }) {
-  const title = lifted ? FREE_LIMIT_LIFTED : FREE_LIMIT_REACHED
   return (
     <section
       aria-label={title}
@@ -175,6 +184,9 @@ function FreeLimitCard({
       >
         {title}
       </p>
+      {message && (
+        <p className="mt-1 text-sm text-content-secondary">{message}</p>
+      )}
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-content-secondary empty:hidden">
         {!lifted && (
           <Button asChild variant="solid" size="sm">
@@ -422,6 +434,14 @@ export function ChatPanel({
   const hourlyLimit = quota === QUOTA_KINDS.hourly && !limitLifted
   // The free daily limit has a notice of its own, which offers Premium.
   const freeLimit = quota === QUOTA_KINDS.freeDaily
+  // So does any other limit of the free plan, which taking the task up again
+  // cannot get past.
+  const freePlanLimit = quota === FREE_CHAT_KIND
+  // Whether the chat held more than the message the limit stopped, which
+  // tells a chat too long for the free plan from a message too long for it.
+  const hasEarlierMessages =
+    !!task?.state.hasOlder ||
+    messages.map(({ role }) => role).lastIndexOf('user') > 0
   // The task waits out a limit whose reset is known to be ahead. One that
   // names no reset may be resumed to try again.
   const waitingForReset = !!resetCountdown
@@ -720,6 +740,8 @@ export function ChatPanel({
       <ChatsModal
         isOpen={chatsOpen}
         onClose={() => setChatsOpen(false)}
+        owner={owner}
+        store={keptStore()}
         chats={view.tasks}
         currentId={task?.id}
         runningId={task?.phase === 'running' ? task.id : undefined}
@@ -802,6 +824,8 @@ export function ChatPanel({
         >
           {problem && freeLimit && (
             <FreeLimitCard
+              title={limitLifted ? FREE_LIMIT_LIFTED : FREE_DAILY_LIMIT_TITLE}
+              message={limitLifted ? undefined : freeDailyLimitMessage(null)}
               countdown={resetCountdown}
               lifted={limitLifted}
               onResume={
@@ -811,7 +835,16 @@ export function ChatPanel({
               }
             />
           )}
-          {problem && !freeLimit && !limitAnswered && (
+          {problem && freePlanLimit && (
+            <FreeLimitCard
+              title={FREE_PLAN_LIMIT_TITLE}
+              message={freePlanLimitMessage(
+                task?.code ?? '',
+                hasEarlierMessages,
+              )}
+            />
+          )}
+          {problem && !freeLimit && !freePlanLimit && !limitAnswered && (
             <ProblemNotice
               message={
                 creditsRanOut ? (

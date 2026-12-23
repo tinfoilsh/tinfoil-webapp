@@ -170,6 +170,19 @@ describe('DocumentList uploaded files', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it("keeps the local file's type when the preview has another type", async () => {
+    const saved = captureSavedFiles()
+    loadOriginal.mockResolvedValue(
+      new Blob(['%PDF-1.7'], { type: 'application/pdf' }),
+    )
+    renderList([{ ...kept, mimeType: 'text/plain' }], true, true)
+    fireEvent.click(screen.getByRole('button', { name: /report\.pdf/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Download original' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0].blob.type).toBe('application/pdf')
+    expect(await saved[0].blob.text()).toBe('%PDF-1.7')
+  })
+
   it('says a download failed, and downloads the file again on request', async () => {
     const saved = captureSavedFiles()
     loadOriginal

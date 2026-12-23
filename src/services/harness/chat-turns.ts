@@ -647,6 +647,26 @@ export function chatTurns({
     threadId: open.get().id,
     queueId,
   })
+  // Answers a call of the open chat's run that waits for the user's
+  // approval. Only the run streaming now takes an answer.
+  async function approve(approvalId: string, approved: boolean) {
+    const state = controller.view.get()
+    const threadId = open.get().id
+    const runId = state.runId ?? state.snapshot.thread?.activeRun?.runId
+    if (!threadId || !runId || !isRunning(state))
+      throw new HarnessError({
+        code: ERROR_CODES.runNotFound,
+        action: ERROR_ACTIONS.reload,
+        message: 'This reply is no longer running.',
+      })
+    await controller.approve({
+      ...openStore().runKey(),
+      threadId,
+      runId,
+      approvalId,
+      approved,
+    })
+  }
   // Opens a spoken conversation in the open chat, as a turn would start it:
   // a new chat takes its id and its prompt's settings. The harness answers
   // what is heard on a chat this device keeps as the device sends it here,
@@ -683,14 +703,15 @@ export function chatTurns({
           profile,
         }
       : { projectId: first ? projectId : undefined }
+    // Voice sessions cannot pause for tool approvals or run deep research.
+    const options = { ...turnDefaults(threadId).options, ...fields.options }
+    delete options.connectors
+    delete options.research
     const request: VoiceSessionRequest = {
       threadId,
       ...chat,
       presetId: first && presetChosen ? presetId : undefined,
-      options: leaveToPreset(
-        { ...turnDefaults(threadId).options, ...fields.options },
-        choice,
-      ),
+      options: leaveToPreset(options, choice),
     }
     // The opening ends as the conversation would: with its signal, or with
     // a turn the chat takes meanwhile.
@@ -788,6 +809,7 @@ export function chatTurns({
     retry,
     compact,
     retryToolCall,
+    approve,
     sendQueued: async (queueId: string) =>
       controller.sendQueued(queueInput(queueId)),
     removeQueued: async (queueId: string) =>

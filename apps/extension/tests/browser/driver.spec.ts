@@ -228,6 +228,18 @@ test.beforeAll(async () => {
       )
       return
     }
+    if (request.url === '/support') {
+      response.end(
+        '<!doctype html><title>Support</title><form onsubmit="event.preventDefault();document.querySelector(\'output\').textContent=[this.email.value,this.subject.value,this.message.value].join(\'|\')"><input name="email" placeholder="Your email address" autofocus style="display:block;width:300px;height:36px;margin-bottom:8px"><input name="subject" placeholder="Subject" style="display:block;width:300px;height:36px;margin-bottom:8px"><textarea name="message" placeholder="Your message" style="display:block;width:300px;height:80px;margin-bottom:8px"></textarea><button type="submit">Submit</button><output></output></form>',
+      )
+      return
+    }
+    if (request.url === '/autofill-overlay') {
+      response.end(
+        '<!doctype html><title>Overlay Form</title><div style="position:relative;width:320px"><input id="email" name="email" placeholder="Your email address" style="display:block;width:300px;height:36px;margin-bottom:8px"><input id="subject" name="subject" placeholder="Subject" style="display:block;width:300px;height:36px;margin-bottom:8px"><div id="popup" hidden style="position:absolute;top:36px;left:0;width:300px;height:120px;background:#fff;z-index:9999">Saved logins</div></div><script>const email=document.querySelector("#email"),popup=document.querySelector("#popup");email.addEventListener("focus",()=>popup.hidden=false);email.addEventListener("blur",()=>popup.hidden=true);</script>',
+      )
+      return
+    }
     response.end(
       `<!doctype html><title>Browser fixture</title><label>Name<input id="name" value="Before"></label><label>Password<input type="password" value="never-send-this"></label><button id="save" onclick="this.dataset.clicks=String(Number(this.dataset.clicks||0)+1);document.querySelector('output').textContent='Saved '+document.querySelector('#name').value">Save</button><output></output><select aria-label="Color"><option value="red">Red</option><option value="blue">Blue</option></select><div id="shadow"></div><iframe src="/frame"></iframe><iframe src="${origin.replace('localhost', '127.0.0.1')}/frame"></iframe><canvas id="canvas" width="80" height="40"></canvas><script>const root=document.querySelector('#shadow').attachShadow({mode:'open'});root.innerHTML='<button>Shadow button</button>';root.querySelector('button').onclick=()=>document.querySelector('output').textContent='Shadow clicked';const ctx=document.querySelector('#canvas').getContext('2d');ctx.fillStyle='red';ctx.fillRect(0,0,80,40)</script>`,
     )
@@ -485,7 +497,15 @@ async function installMenuExtension() {
     })
     return {
       menu: `chrome-extension://${id}/menu.html`,
-      remove: () => rm(directory, { recursive: true, force: true }),
+      remove: async () => {
+        const session = await context.browser()!.newBrowserCDPSession()
+        try {
+          await session.send('Extensions.uninstall', { id }).catch(() => {})
+        } finally {
+          await session.detach()
+        }
+        await rm(directory, { recursive: true, force: true })
+      },
     }
   } finally {
     await browser.detach()
@@ -933,39 +953,159 @@ test('text reads a PDF from the tab across pages and forgets it after navigation
   expect(next.text).not.toContain('Guidance notes')
 })
 
-test('a task is told in Chrome’s words why a tab is refused it, and goes on in the tab once it is not', async () => {
+test('a task clears another extension’s frame to act on the page and reports ATTACH_FAILED when the frame cannot be cleared', async () => {
   const { menu, remove } = await installMenuExtension()
   try {
     const { page, tabId } = await startFixture('/?framed-menu')
-    await execute({ action: 'read', tabId })
-    // Chrome passes no command on to a tab while another extension's page is
-    // framed in it, and connects to it no more.
+    const initial = await execute({ action: 'read', tabId })
+    // Another extension's frame in the page detaches chrome.debugger until
+    // cleared; acting again clears it and keeps existing refs working.
     await page.evaluate((menu) => {
       const frame = document.createElement('iframe')
       frame.src = menu
       document.body.append(frame)
     }, menu)
     await expect.poll(() => controls(tabId)).toBe(false)
-    await expect(execute({ action: 'read', tabId })).rejects.toThrow(
-      'Cannot access a chrome-extension:// URL of different extension',
-    )
-    expect(
-      await worker.evaluate(
-        (tabId) => browserTest.attempt({ action: 'read', tabId }),
-        tabId,
-      ),
-    ).toEqual({ ok: false, code: 'ATTACH_FAILED' })
+    await execute({ action: 'click', tabId, ref: ref(initial.text, 'Save') })
+    await expect(page.locator('output').first()).toHaveText('Saved Before')
     expect(await interruption()).toBeUndefined()
 
-    await page.evaluate(() =>
-      document.querySelector('iframe[src^="chrome-extension:"]')!.remove(),
-    )
-    const read = await execute({ action: 'read', tabId })
-    await execute({ action: 'click', tabId, ref: ref(read.text, 'Save') })
+    // When chrome.scripting cannot clear the tab (for example under a host
+    // policy), Chrome still refuses the tab in its own words without
+    // interrupting the task, and recovers once the frame leaves.
+    await worker.evaluate(() => {
+      const original = chrome.scripting.executeScript
+      ;(
+        globalThis as unknown as { restoreScripting?: () => void }
+      ).restoreScripting = () => {
+        chrome.scripting.executeScript = original
+      }
+      chrome.scripting.executeScript = (() =>
+        Promise.reject(
+          new Error('Blocked by policy'),
+        )) as typeof chrome.scripting.executeScript
+    })
+    try {
+      await page.evaluate((menu) => {
+        const frame = document.createElement('iframe')
+        frame.src = menu
+        document.body.append(frame)
+      }, menu)
+      await expect.poll(() => controls(tabId)).toBe(false)
+      await expect(execute({ action: 'read', tabId })).rejects.toThrow(
+        'Cannot access a chrome-extension:// URL of different extension',
+      )
+      expect(
+        await worker.evaluate(
+          (tabId) => browserTest.attempt({ action: 'read', tabId }),
+          tabId,
+        ),
+      ).toEqual({ ok: false, code: 'ATTACH_FAILED' })
+      expect(await interruption()).toBeUndefined()
+    } finally {
+      await worker.evaluate(() =>
+        (
+          globalThis as unknown as { restoreScripting?: () => void }
+        ).restoreScripting?.(),
+      )
+    }
+
+    const recovered = await execute({ action: 'read', tabId })
+    await execute({ action: 'click', tabId, ref: ref(recovered.text, 'Save') })
     await expect(page.locator('output').first()).toHaveText('Saved Before')
   } finally {
     await remove()
   }
+})
+
+test('filling a form succeeds when a password manager injects a closed-shadow extension frame on autofocus and focus', async () => {
+  const { menu, remove } = await installMenuExtension()
+  try {
+    const { page, tabId } = await startFixture('/support')
+    // Simulate a password manager injecting a closed-shadow chrome-extension://
+    // autofill frame immediately on the autofocused email field, synchronously
+    // whenever email regains focus, and asynchronously when subject is focused.
+    await page.evaluate((menu) => {
+      const showMenu = () => {
+        if (document.querySelector('mock-pm-menu')) return
+        const host = document.createElement('mock-pm-menu')
+        host.style.cssText =
+          'position:fixed;top:0;left:0;width:200px;height:100px'
+        const shadow = host.attachShadow({ mode: 'closed' })
+        const frame = document.createElement('iframe')
+        frame.src = menu
+        shadow.append(frame)
+        document.documentElement.append(host)
+      }
+      if (document.activeElement?.getAttribute('name') === 'email') showMenu()
+      document.addEventListener(
+        'focusin',
+        (event) => {
+          if (!(event.target instanceof Element)) return
+          const name = event.target.getAttribute('name')
+          if (name === 'email') showMenu()
+          if (name === 'subject') setTimeout(showMenu, 25)
+        },
+        true,
+      )
+    }, menu)
+    await page.waitForSelector('mock-pm-menu', { state: 'attached' })
+    const initial = await execute({ action: 'read', tabId })
+    const afterClick = await execute({
+      action: 'click',
+      tabId,
+      ref: ref(initial.text, 'Your email address'),
+    })
+    const afterEmail = await execute({
+      action: 'fill',
+      tabId,
+      ref: ref(afterClick.text, 'Your email address'),
+      text: 'ada@example.com',
+    })
+    const afterSubject = await execute({
+      action: 'fill',
+      tabId,
+      ref: ref(afterEmail.text, 'Subject'),
+      text: 'Support request',
+    })
+    const afterMessage = await execute({
+      action: 'fill',
+      tabId,
+      ref: ref(afterSubject.text, 'Your message'),
+      text: 'Please check my account.',
+    })
+    await execute({
+      action: 'click',
+      tabId,
+      ref: ref(afterMessage.text, 'Submit'),
+    })
+    await expect(page.locator('output')).toHaveText(
+      'ada@example.com|Support request|Please check my account.',
+    )
+    expect(await interruption()).toBeUndefined()
+  } finally {
+    await remove()
+  }
+})
+
+test('dismisses an autofill popup anchored to a previously focused field when filling the covered field below', async () => {
+  const { page, tabId } = await startFixture('/autofill-overlay')
+  const initial = await execute({ action: 'read', tabId })
+  const afterEmail = await execute({
+    action: 'fill',
+    tabId,
+    ref: ref(initial.text, 'Your email address'),
+    text: 'ada@example.com',
+  })
+  await expect(page.locator('#popup')).toBeVisible()
+  await execute({
+    action: 'fill',
+    tabId,
+    ref: ref(afterEmail.text, 'Subject'),
+    text: 'Follow-up',
+  })
+  await expect(page.locator('#subject')).toHaveValue('Follow-up')
+  await expect(page.locator('#popup')).toBeHidden()
 })
 
 test('a tab left under control by a task whose worker stopped is taken by the task that works in it next', async () => {

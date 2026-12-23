@@ -1686,6 +1686,23 @@ test('a task stopped once the API credits run out says so only while it shows th
   expect(flagged.task?.quota).toBeUndefined()
 })
 
+test('a task a limit of the free plan stops says which limit it was', async () => {
+  const { controller, until } = setup()
+  failingRuns({
+    code: 'CONTEXT_TOO_LARGE',
+    action: 'revise',
+    kind: 'free_chat',
+  })
+  await controller.initialize()
+  await controller.command(send)
+  const stopped = await until((view) => view.task?.phase === 'interrupted')
+  expect(stopped.task).toMatchObject({
+    error: 'The chat service says CONTEXT_TOO_LARGE',
+    quota: 'free_chat',
+    code: 'CONTEXT_TOO_LARGE',
+  })
+})
+
 test('a run that ended waiting for the browser is taken up again at once', async () => {
   const { controller, until, views } = setup()
   const turns = failingRuns(BROWSER_TIMEOUT)

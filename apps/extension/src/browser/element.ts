@@ -237,6 +237,80 @@ export function setValue(this: Element, value: string): string | undefined {
   return accepted
 }
 
+// Writes a text input or textarea without focusing it, for fields where focus
+// triggers another extension's autofill frame and detaches the debugger.
+export function setTextValue(this: Element, value: string): boolean {
+  if (
+    !(
+      (this instanceof HTMLInputElement &&
+        /^(?:text|search|url|tel|email|password|number)$/.test(this.type)) ||
+      this instanceof HTMLTextAreaElement
+    ) ||
+    this.readOnly
+  )
+    return false
+  const proto =
+    this instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype
+  const assign = Object.getOwnPropertyDescriptor(proto, 'value')?.set
+  if (!assign) return false
+  const inputType = value ? 'insertText' : 'deleteContentBackward'
+  const allowed = this.dispatchEvent(
+    new InputEvent('beforeinput', {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      inputType,
+      data: value || null,
+    }),
+  )
+  if (!allowed) return true
+  const max = this.maxLength
+  const next = max >= 0 ? value.slice(0, max) : value
+  assign.call(this, next)
+  this.dispatchEvent(
+    new InputEvent('input', {
+      bubbles: true,
+      composed: true,
+      inputType,
+      data: value || null,
+    }),
+  )
+  this.dispatchEvent(new Event('change', { bubbles: true }))
+  return true
+}
+
+// Blurs another focused text field that may be anchoring an autofill popup
+// over this element, without disturbing a combobox whose popup owns it.
+export function dismissFieldPopup(this: Element): boolean {
+  const active = this.ownerDocument.activeElement
+  if (
+    !(active instanceof HTMLElement) ||
+    active === this ||
+    active.contains(this) ||
+    this.contains(active)
+  )
+    return false
+  if (!(
+    (active instanceof HTMLInputElement &&
+      /^(?:text|search|url|tel|email|password|number)$/.test(active.type)) ||
+    active instanceof HTMLTextAreaElement
+  ))
+    return false
+  const root = this.getRootNode()
+  if (root instanceof Document || root instanceof ShadowRoot) {
+    for (const attribute of ['aria-controls', 'aria-owns']) {
+      for (const id of active.getAttribute(attribute)?.split(/\s+/) ?? []) {
+        const owned = root.getElementById(id)
+        if (owned?.contains(this)) return false
+      }
+    }
+  }
+  active.blur()
+  return true
+}
+
 export function stableViewport(
   frames: number,
   timeoutMs: number,

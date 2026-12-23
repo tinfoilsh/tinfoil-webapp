@@ -1,6 +1,7 @@
 import { useProject } from '@/components/project'
 import { cn } from '@/components/ui/utils'
 import { getProjectColor } from '@/constants/project-colors'
+import { useConnectors } from '@/hooks/use-connectors'
 import { useToast } from '@/hooks/use-toast'
 import { useHarness } from '@/services/harness/provider'
 import type { VoiceChoice, VoiceSelection } from '@/services/harness/voice'
@@ -49,11 +50,22 @@ import { CONSTANTS } from './constants'
 import { subscribeToChatTextSize } from './hooks/use-chat-text-size'
 import { useEnterToNewline } from './hooks/use-enter-to-newline'
 import { useListEditing } from './hooks/use-list-editing'
+import { PluginsMenu } from './plugins-menu'
 import type { PromptPreset } from './prompts/types'
 import { RecordingWaveform } from './recording-waveform'
 import type { ProcessedDocument } from './renderers/types'
 import type { LoadingState } from './types'
 import { VoiceLauncher } from './voice-setup'
+
+// The account's connectors the "+" menu lists, for a signed-in account the
+// session offers them to.
+export interface ComposerConnectors {
+  // The chat runs connectors: the harness stores it. A chat kept on this
+  // device, or a temporary one, does not.
+  available: boolean
+  onManage: () => void
+  announce?: boolean
+}
 
 type ChatInputProps = {
   // The chat the composer writes in, which dictation started here belongs
@@ -80,6 +92,7 @@ type ChatInputProps = {
   // where the session offers deep research.
   researchEnabled?: boolean
   onResearchToggle?: () => void
+  connectors?: ComposerConnectors
   // A spoken conversation in the chat, where the chat can have one.
   voice?: ComposerVoice
   quote?: string | null
@@ -138,6 +151,7 @@ export const ChatInput = memo(function ChatInput({
   onWebSearchToggle,
   researchEnabled = false,
   onResearchToggle,
+  connectors,
   voice,
   quote,
   onClearQuote,
@@ -160,6 +174,7 @@ export const ChatInput = memo(function ChatInput({
   const { isProjectMode, activeProject } = useProject()
   const { api, session } = useHarness()
   const transcriptionAvailable = !!session?.features.transcription
+  const plugins = useConnectors()
   const compaction =
     onCompact && session?.features.manualCompaction
       ? { canCompact, compacting, onCompact }
@@ -221,10 +236,10 @@ export const ChatInput = memo(function ChatInput({
   const inputMenuTriggerRef = useRef<HTMLButtonElement>(null)
 
   // Items a breakpoint hides take no focus, so arrow keys skip them.
-  const getInputMenuItems = (): HTMLElement[] =>
+  const getInputMenuItems = (menu = inputMenuRef.current): HTMLElement[] =>
     Array.from(
-      inputMenuRef.current?.querySelectorAll<HTMLElement>(
-        '[role="menuitem"], [role="menuitemcheckbox"]',
+      menu?.querySelectorAll<HTMLElement>(
+        '[role="menuitem"], [role="menuitemcheckbox"], input[type="search"]',
       ) ?? [],
     ).filter((item) => getComputedStyle(item).display !== 'none')
 
@@ -257,7 +272,9 @@ export const ChatInput = memo(function ChatInput({
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
-      const items = getInputMenuItems()
+      const items = getInputMenuItems(
+        (e.target as HTMLElement).closest<HTMLDivElement>('[role="menu"]'),
+      )
       if (items.length === 0) return
       const currentIndex = items.indexOf(document.activeElement as HTMLElement)
       const delta = e.key === 'ArrowDown' ? 1 : -1
@@ -676,7 +693,7 @@ export const ChatInput = memo(function ChatInput({
                   role="menu"
                   aria-label="Input options"
                   onKeyDown={handleInputMenuKeyDown}
-                  className="absolute bottom-full left-0 z-20 mb-2 min-w-[220px] rounded-xl border border-border-subtle bg-surface-chat py-1.5 shadow-lg"
+                  className="absolute bottom-full left-0 z-20 mb-2 min-w-[220px] rounded-xl border border-border-subtle bg-surface-chat py-1.5 shadow-lg max-md:has-[[aria-expanded=true]]:hidden"
                 >
                   <button
                     type="button"
@@ -764,6 +781,16 @@ export const ChatInput = memo(function ChatInput({
                       <span className="flex-1">Deep research</span>
                       <SwitchTrack checked={researchEnabled} />
                     </button>
+                  )}
+                  {connectors && plugins.offered && (
+                    <PluginsMenu
+                      plugins={plugins}
+                      available={connectors.available}
+                      onManage={() => {
+                        closeInputMenu(false)
+                        connectors.onManage()
+                      }}
+                    />
                   )}
                   {contextUsage && (
                     <div className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary md:hidden">

@@ -13,16 +13,23 @@ export function usageLimit(windowHours?: number): string {
 }
 
 export const MAX_PLAN = 'max'
+export const ULTRA_PLAN = 'ultra'
 export const CHAT_PLAN = 'chat'
 export const USAGE_WINDOW_IDS = ['session', 'day', 'month'] as const
-export type UsagePlan = typeof MAX_PLAN | typeof CHAT_PLAN
+const ULTRA_WINDOW_IDS = ['day', 'month'] as const
+export type UsagePlan = typeof MAX_PLAN | typeof ULTRA_PLAN | typeof CHAT_PLAN
 export type UsageWindowID = (typeof USAGE_WINDOW_IDS)[number]
 
-const USAGE_PLANS: ReadonlySet<string> = new Set([MAX_PLAN, CHAT_PLAN])
+const USAGE_PLANS: ReadonlySet<string> = new Set([
+  MAX_PLAN,
+  ULTRA_PLAN,
+  CHAT_PLAN,
+])
 const DEFAULT_MAX_SESSION_HOURS = 5
 const DEFAULT_CHAT_SESSION_HOURS = 3
 const DEFAULT_DAY_HOURS = 24
 const MAX_PLAN_TITLE = 'Tinfoil Max'
+const ULTRA_PLAN_TITLE = 'Tinfoil Ultra'
 const CHAT_USAGE_TITLE = 'Usage'
 const FULL_PERCENT = 100
 const MS_PER_SECOND = 1000
@@ -31,6 +38,7 @@ export type UsageWindow = {
   id: UsageWindowID
   window_hours?: number
   used_percent: number
+  used_percent_label?: string
   resets_at: string
   resets_in_full?: boolean
 }
@@ -41,6 +49,7 @@ export type PlanUsageWindows = {
 }
 
 export function usagePlanTitle(plan: UsagePlan): string {
+  if (plan === ULTRA_PLAN) return ULTRA_PLAN_TITLE
   return plan === MAX_PLAN ? MAX_PLAN_TITLE : CHAT_USAGE_TITLE
 }
 
@@ -49,7 +58,7 @@ export function usageWindowLabel(
   plan: UsagePlan,
 ): string {
   if (window.id === 'month') {
-    return plan === MAX_PLAN ? 'Billing month' : 'Calendar month'
+    return plan === CHAT_PLAN ? 'Calendar month' : 'Billing month'
   }
   const hours = isUsageWindow(window.window_hours)
     ? window.window_hours
@@ -80,14 +89,15 @@ export function usageWindows(
     !('plan' in value) ||
     typeof value.plan !== 'string' ||
     !USAGE_PLANS.has(value.plan) ||
-    (options?.allowMax === false && value.plan === MAX_PLAN) ||
+    (options?.allowMax === false && value.plan !== CHAT_PLAN) ||
     !('windows' in value) ||
     !Array.isArray(value.windows)
   )
     return undefined
   const windows: unknown[] = value.windows
-  if (windows.length !== USAGE_WINDOW_IDS.length) return undefined
-  const sorted = USAGE_WINDOW_IDS.map((id) =>
+  const ids = value.plan === ULTRA_PLAN ? ULTRA_WINDOW_IDS : USAGE_WINDOW_IDS
+  if (windows.length !== ids.length) return undefined
+  const sorted = ids.map((id) =>
     windows.find(
       (item) =>
         !!item && typeof item === 'object' && 'id' in item && item.id === id,
@@ -101,6 +111,9 @@ export function usageWindows(
       typeof item.used_percent === 'number' &&
       item.used_percent >= 0 &&
       item.used_percent <= FULL_PERCENT &&
+      (!('used_percent_label' in item) ||
+        item.used_percent_label === undefined ||
+        typeof item.used_percent_label === 'string') &&
       (!('window_hours' in item) ||
         item.window_hours === undefined ||
         isUsageWindow(item.window_hours)) &&
@@ -112,8 +125,4 @@ export function usageWindows(
   )
     ? { plan: value.plan as UsagePlan, windows: sorted }
     : undefined
-}
-
-export function isMaxPlan(value: unknown): boolean {
-  return usageWindows(value)?.plan === MAX_PLAN
 }

@@ -209,7 +209,7 @@ export const ChatSidebar = memo(function ChatSidebar({
   onMoveChatToProject,
   onRemoveChatFromProject,
   onConvertChatToCloud,
-  onConvertChatToLocal,
+  onConvertChatToLocal: moveToLocal,
   onSettingsClick,
   onReportBugClick,
   onSearchClick,
@@ -291,6 +291,7 @@ export const ChatSidebar = memo(function ChatSidebar({
   const { isLoaded: isAuthLoaded, isSignedIn } = useAuth()
   const localOnlyModeEnabled = useLocalChatsSetting()
   const showStorageTabs = cloudSyncEnabled && localOnlyModeEnabled
+  const onConvertChatToLocal = showStorageTabs ? moveToLocal : undefined
   const [activeTab, setActiveTab] = useState<'cloud' | 'local'>(() => {
     if (currentChatIsBlank && currentChatIsLocalOnly) {
       return 'local'
@@ -1177,6 +1178,9 @@ export const ChatSidebar = memo(function ChatSidebar({
           )}
 
           {favoritesAvailable && (
+            <hr className="mx-4 mt-3 border-border-subtle" />
+          )}
+          {favoritesAvailable && (
             <section
               ref={favoritesSectionRef}
               {...favoriteDropTargetProps}
@@ -1682,6 +1686,9 @@ export const ChatSidebar = memo(function ChatSidebar({
             </>
           )}
 
+          {favoritesAvailable && (
+            <hr className="mx-4 mt-3 border-border-subtle" />
+          )}
           {/* Chats section. Like Projects, header and content sit directly
               in the scroll container; the header pins below the Projects
               header while the chat list scrolls. */}

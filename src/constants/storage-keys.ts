@@ -7,6 +7,9 @@
 export const USER_ENCRYPTION_KEY = 'tinfoil-user-personal-encryption-key'
 export const USER_ENCRYPTION_KEY_HISTORY =
   'tinfoil-user-personal-encryption-key-history'
+// Keys a start fresh replaced, kept only for the user to copy or delete.
+export const RETIRED_ENCRYPTION_KEYS =
+  'tinfoil-user-personal-encryption-key-retired'
 export const LEGACY_ENCRYPTION_KEY = 'tinfoil-encryption-key'
 export const SECRET_PASSKEY_PRF_OUTPUT = 'tinfoil-secret-passkey-prf-output'
 export const SECRET_PASSKEY_BACKED_UP = 'tinfoil-secret-passkey-backed-up'
@@ -208,6 +211,11 @@ export const UI_EXPAND_PROJECT_DOCUMENTS = 'tinfoil-ui-expand-project-documents'
 // an older one does not reload for it again.
 export const UPDATE_RELOADED_FOR_DEPLOYMENT =
   'tinfoil-update-reloaded-for-deployment'
+
+// --- sessionStorage: Connectors --------------------------------------------
+// The connector sign-ins this tab started, by the state each sign-in page
+// returns, with where the user goes once it finishes.
+export const CONNECTOR_SIGN_INS = 'tinfoil-connector-sign-ins'
 
 // --- sessionStorage: Sync --------------------------------------------------
 export const SYNC_SESSION_CHATS = 'tinfoil-sync-session-chats'

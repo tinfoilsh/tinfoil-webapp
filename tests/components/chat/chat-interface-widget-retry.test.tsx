@@ -181,7 +181,7 @@ describe('retrying a widget on the chat page', () => {
     await clickRetry()
 
     expect(
-      await screen.findByRole('dialog', { name: 'No more free requests' }),
+      await screen.findByRole('dialog', { name: 'Upgrade to Premium' }),
     ).toBeVisible()
     expect(
       screen.getByText(

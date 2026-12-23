@@ -1,4 +1,8 @@
-import { SETTINGS_TABS, type SettingsTab } from '@/constants/settings-tabs'
+import {
+  PLUGINS_TAB,
+  SETTINGS_TABS,
+  type SettingsTab,
+} from '@/constants/settings-tabs'
 import { logInfo, logWarning } from '@/utils/error-handling'
 import { useEffect, useRef } from 'react'
 
@@ -39,6 +43,7 @@ export function UrlHashSettingsHandler({
       const legacyTabAliases: Record<string, SettingsTab> = {
         import: 'data',
         export: 'data',
+        connectors: PLUGINS_TAB,
       }
       const tabName = legacyTabAliases[parts[1]] ?? parts[1]
       const tab = SETTINGS_TABS.find((candidate) => candidate === tabName)

@@ -9,6 +9,11 @@ export const imageBlob = (image: { base64: string; mimeType?: string }) =>
     type: image.mimeType || 'image/jpeg',
   })
 
+export const originalBlob = (file: AttachmentOriginal) =>
+  new Blob([base64ToUint8Array(file.base64)], {
+    type: file.mimeType || 'application/octet-stream',
+  })
+
 // An image's animation from the file it was uploaded as, or the copy the
 // chat stores when that file fails to load for a reason other than an abort.
 export async function originalOrCopy(

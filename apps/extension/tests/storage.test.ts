@@ -318,3 +318,29 @@ test.each([1, 2])(
     }
   },
 )
+
+test('readTasks projects only the requested chats of one account and skips missing ids', async () => {
+  const store = open()
+  const base = {
+    updatedAt: 1,
+    state: initialChat(),
+    phase: 'completed' as const,
+    lastPrompt: 'Check',
+    model: 'gpt-oss-120b',
+    effort: 'low' as const,
+  }
+  await store.put({ ...base, owner: 'alice', id: 'one', title: 'Alice one' })
+  await store.put({ ...base, owner: 'alice', id: 'two', title: 'Alice two' })
+  await store.put({ ...base, owner: 'bob', id: 'one', title: 'Bob one' })
+  await store.put({ ...base, owner: 'bob', id: 'only-bob', title: 'Bob only' })
+
+  const titles = await store.readTasks(
+    'alice',
+    ['one', 'missing', 'only-bob'],
+    (task) => task.title,
+  )
+  expect(titles).toEqual(new Map([['one', 'Alice one']]))
+  expect(await store.readTasks('alice', [], (task) => task.title)).toEqual(
+    new Map(),
+  )
+})

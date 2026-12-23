@@ -463,7 +463,9 @@ export function usePasskeyBackup({
       )
       if (!created) return null
 
-      await encryptionService.setKey(newKey)
+      await encryptionService.setKey(newKey, {
+        retireReplaced: authorizationMode === 'explicit_start_fresh',
+      })
       return { key: newKey, credentialId: created.credentialId }
     },
     [],
@@ -944,6 +946,17 @@ export function usePasskeyBackup({
           return
         }
         if (!isCurrentInitialization()) return
+      }
+
+      // Retiring the key leaves this device without one, so a passkey backup
+      // of the old key no longer counts as active or offered here.
+      if (!initializationEncryptionKey) {
+        setState((prev) => ({
+          ...prev,
+          passkeyActive: false,
+          passkeySetupAvailable: false,
+          passkeyAddDeviceAvailable: false,
+        }))
       }
 
       if (!prfSupported) {

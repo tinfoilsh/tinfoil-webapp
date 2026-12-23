@@ -22,16 +22,19 @@ export function SubscribePromptModal({
   const workspace = useCurrentWorkspace()
   // Send users back to where they hit the limit after they authenticate,
   // instead of dropping them on the home screen.
-  const signInHref = `/signin?redirect_url=${postAuthRedirectTarget(router.asPath)}`
+  const redirectUrl = postAuthRedirectTarget(router.asPath)
+  const signInHref = `/signin?redirect_url=${redirectUrl}`
+  const signUpHref = `/signup?redirect_url=${redirectUrl}`
 
   return (
     <Modal isOpen={isOpen && !workspace} onClose={onClose}>
       <ModalTitle className="mt-2 text-balance px-8 text-center text-xl font-bold">
-        No more free requests
+        Upgrade to Premium
       </ModalTitle>
 
       <ModalDescription className="mt-2 text-balance px-2 text-center">
-        Subscribe to keep chatting without daily request limits.
+        Get every model, including Auto, longer chats, larger files, and much
+        higher usage limits.
       </ModalDescription>
 
       <p className="mt-3 text-center text-sm text-content-secondary">
@@ -66,14 +69,14 @@ export function SubscribePromptModal({
         ) : (
           <>
             <Link
-              href={signInHref}
+              href={signUpHref}
               onClick={onClose}
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
             >
-              Subscribe to Premium
+              Sign up for Premium
             </Link>
             <p className="text-center text-xs text-content-secondary">
-              Already subscribed?{' '}
+              Already have an account?{' '}
               <Link
                 href={signInHref}
                 onClick={onClose}

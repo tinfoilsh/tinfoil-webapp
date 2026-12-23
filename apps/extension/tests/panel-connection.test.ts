@@ -20,6 +20,7 @@ import { testSession } from '../../../tests/harness-fixture'
 import { PANEL_RECONNECT_DELAYS_MS, PANEL_SETTLED_MS } from '../src/config'
 import { toWorkerSchema, type ToPanel, type View } from '../src/messages'
 import { PanelConnection } from '../src/panel-connection'
+import { TaskStore } from '../src/storage'
 import { withTabStorage } from './tab-fixture'
 
 vi.mock('@clerk/chrome-extension', () => ({ useUser: () => ({ user: null }) }))
@@ -532,7 +533,7 @@ const freeLimited = (resetsAt?: string): View => ({
   },
 })
 
-test('a task the free daily limit stopped counts down to when free tasks come back and offers Premium, then offers to go on once they do', async () => {
+test('a task the free daily limit stopped counts down to when free messages come back and offers Premium, then offers to go on once they do', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   vi.stubGlobal('browser', fakeBrowser)
   vi.stubGlobal('chrome', {
@@ -550,7 +551,7 @@ test('a task the free daily limit stopped counts down to when free tasks come ba
   const resetsAt = new Date(Date.now() + 90 * 60_000).toISOString()
   act(() => answer({ type: 'state', view: freeLimited(resetsAt) }))
   const reached = screen.getByRole('region', {
-    name: "You've used up your free tasks",
+    name: 'Daily free limit reached',
   })
   expect(screen.queryByText('The daily quota is exhausted')).toBeNull()
   expect(
@@ -561,7 +562,7 @@ test('a task the free daily limit stopped counts down to when free tasks come ba
 
   act(() => vi.advanceTimersByTime(90 * 60_000))
   const lifted = screen.getByRole('region', {
-    name: 'Your free tasks are back',
+    name: 'Your free messages are back',
   })
   expect(within(lifted).queryByRole('link')).toBeNull()
   expect(screen.queryByText(/^Resets in/)).toBeNull()
@@ -591,7 +592,7 @@ test.each([undefined, 'not-a-date'])(
     )
     act(() => answer({ type: 'state', view: freeLimited(resetsAt) }))
     const reached = screen.getByRole('region', {
-      name: "You've used up your free tasks",
+      name: 'Daily free limit reached',
     })
     expect(screen.queryByText(/^Resets in/)).toBeNull()
     expect(
@@ -603,6 +604,85 @@ test.each([undefined, 'not-a-date'])(
     expect(
       toWorkerSchema.parse(sent.find((entry) => entry.type === 'command')),
     ).toMatchObject({ type: 'command', command: { kind: 'resume' } })
+  },
+)
+
+const asked = (id: string) => ({
+  id,
+  role: 'user' as const,
+  content: 'Compare these tabs',
+  createdAt: '2026-12-21T00:00:00Z',
+})
+
+test.each([
+  {
+    held: 'the message alone',
+    messages: [asked('question')],
+    explained:
+      'This message is too long for the free plan. Send a shorter message or a smaller file.',
+  },
+  {
+    held: 'earlier messages outside the window shown',
+    messages: [asked('question')],
+    hasOlder: true,
+    explained:
+      'This chat is too long for the free plan. Start a new chat to keep going for free.',
+  },
+  {
+    held: 'earlier messages',
+    messages: [
+      asked('earlier'),
+      {
+        id: 'reply',
+        role: 'assistant' as const,
+        content: 'Here is the table.',
+        createdAt: '2026-12-21T00:00:01Z',
+      },
+      asked('question'),
+    ],
+    explained:
+      'This chat is too long for the free plan. Start a new chat to keep going for free.',
+  },
+])(
+  'a task too long for the free plan, with $held, says why in its own words and offers Premium, not to resume it',
+  async ({ messages, hasOlder = false, explained }) => {
+    vi.stubGlobal('browser', fakeBrowser)
+    vi.stubGlobal('chrome', {
+      runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+    })
+    const { ChatPanel } = await import('../src/panel/chat-panel')
+    render(
+      createElement(ChatPanel, {
+        owner: 'alice',
+        windowId: WINDOW,
+        getToken: async () => 'token',
+        isDarkMode: false,
+      }),
+    )
+    const said = 'The chat service says CONTEXT_TOO_LARGE'
+    act(() =>
+      answer({
+        type: 'state',
+        view: {
+          tasks: [],
+          verified: true,
+          task: {
+            ...freeLimited().task!,
+            state: { ...initialChat(), messages, hasOlder },
+            error: said,
+            quota: 'free_chat',
+            code: ERROR_CODES.contextTooLarge,
+          },
+        },
+      }),
+    )
+    const limited = screen.getByRole('region', { name: 'Free plan limit' })
+    expect(within(limited).getByText(explained)).toBeInTheDocument()
+    expect(screen.queryByText(said)).toBeNull()
+    expect(
+      within(limited).getByRole('link', { name: 'Upgrade to Premium' }),
+    ).toHaveAttribute('href', 'https://chat.tinfoil.sh/chat?upgrade=premium')
+    expect(screen.queryByRole('button', { name: 'Resume task' })).toBeNull()
   },
 )
 
@@ -1303,4 +1383,79 @@ test('the card takes no answers while the task runs, and no written answer where
   expect(screen.getByRole('alert')).toHaveTextContent(
     'That question cannot be answered right now.',
   )
+})
+
+test('the chats modal searches saved history by title and message content and opens a chosen chat', async () => {
+  const store = new TaskStore()
+  const createdAt = '2026-12-21T00:00:00Z'
+  const tasks = [
+    {
+      id: 'chat-a',
+      owner: 'alice',
+      title: 'Answer Questions',
+      updatedAt: 200,
+      state: {
+        ...initialChat(),
+        messages: [
+          {
+            id: 'm1',
+            role: 'user' as const,
+            content: 'Find the renewal date for Acme Corp',
+            createdAt,
+          },
+        ],
+      },
+      phase: 'completed' as const,
+      lastPrompt: 'Find the renewal date for Acme Corp',
+      model: 'gpt-oss-120b',
+      effort: 'low' as const,
+    },
+    {
+      id: 'chat-b',
+      owner: 'alice',
+      title: 'Portfolio Analysis Review',
+      updatedAt: 100,
+      state: initialChat(),
+      phase: 'completed' as const,
+      lastPrompt: 'Review my portfolio',
+      model: 'gpt-oss-120b',
+      effort: 'low' as const,
+    },
+  ]
+  for (const task of tasks) await store.put(task)
+  try {
+    const { commands } = await panelShowing({
+      session: testSession,
+      verified: true,
+      tasks: tasks.map(({ id, title, updatedAt }) => ({
+        id,
+        title,
+        updatedAt,
+      })),
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Chats' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Recent chats' })
+    const search = within(dialog).getByRole('textbox', { name: 'Search chats' })
+    fireEvent.change(search, { target: { value: 'acme corp' } })
+    await waitFor(() =>
+      expect(
+        within(within(dialog).getByRole('list'))
+          .getAllByRole('listitem')
+          .map(
+            (item) =>
+              item.querySelector('button[data-chat-select]')?.textContent,
+          ),
+      ).toEqual(['Answer Questions']),
+    )
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Answer Questions' }),
+    )
+    expect(commands()).toEqual([{ kind: 'select', id: 'chat-a' }])
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Recent chats' })).toBeNull(),
+    )
+  } finally {
+    for (const task of tasks) await store.delete(task.owner, task.id)
+    await store.close()
+  }
 })

@@ -46,10 +46,11 @@ export interface Task {
   // How hard the router's choice of model works, when the model is Auto.
   autoIntelligence?: string
   error?: string
-  // The quota whose end stopped the task's run, as the chat service named
-  // it, with the error it left: the task names the quota for as long as it
-  // shows that error.
-  stoppedBy?: { error: string; kind: string; resetsAt?: string }
+  // The quota whose end stopped the task's run, or the free plan limit that
+  // did, as the chat service named it, with the error it left and that
+  // error's code: the task names the quota for as long as it shows that
+  // error.
+  stoppedBy?: { error: string; kind: string; code?: string; resetsAt?: string }
   // The browser actions of the task whose picture of the page was kept, by
   // the id of the tool call each answered.
   captures?: string[]
@@ -189,6 +190,23 @@ export class TaskStore {
   }
   async get(owner: string, id: string) {
     return (await this.database).get('tasks', [owner, id])
+  }
+  // Reads the named chats of an account in one transaction, projecting each
+  // while its record is in hand so full transcripts do not accumulate.
+  async readTasks<Result>(
+    owner: string,
+    ids: readonly string[],
+    read: (task: Task) => Result,
+  ): Promise<Map<string, Result>> {
+    if (ids.length === 0) return new Map()
+    const tx = (await this.database).transaction('tasks')
+    const results = new Map<string, Result>()
+    for (const id of ids) {
+      const task = await tx.store.get([owner, id])
+      if (task) results.set(id, read(task))
+    }
+    await tx.done
+    return results
   }
   async put(task: Task) {
     await (await this.database).put('tasks', task)

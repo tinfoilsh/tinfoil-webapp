@@ -73,16 +73,22 @@ describe('RateLimitBanner', () => {
     },
   )
 
-  it('counts down the remaining free requests politely', () => {
-    render(
-      <RateLimitBanner
-        rateLimit={{ kind: 'free_daily', maxRequests: 10, remaining: 1 }}
-      />,
-    )
-    const status = screen.getByRole('status')
-    expect(status).toHaveTextContent('You have 1 free request left today')
-    expect(status).toHaveAttribute('aria-live', 'polite')
-  })
+  it.each([
+    { remaining: 1, text: '1 free message left today' },
+    { remaining: 3, text: '3 free messages left today' },
+  ])(
+    'counts down the remaining free messages politely ($remaining left)',
+    ({ remaining, text }) => {
+      render(
+        <RateLimitBanner
+          rateLimit={{ kind: 'free_daily', maxRequests: 10, remaining }}
+        />,
+      )
+      const status = screen.getByRole('status')
+      expect(status).toHaveTextContent(new RegExp(`^${text}$`))
+      expect(status).toHaveAttribute('aria-live', 'polite')
+    },
+  )
 
   it('announces an exhausted free daily quota without an hourly recheck', () => {
     render(
@@ -97,7 +103,7 @@ describe('RateLimitBanner', () => {
       />,
     )
     const status = screen.getByRole('status')
-    expect(status).toHaveTextContent("You've reached your daily rate limit.")
+    expect(status).toHaveTextContent(/^No free messages left today$/)
     expect(status).toHaveAttribute('aria-live', 'assertive')
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })

@@ -106,6 +106,7 @@ export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
   const windows = planUsage?.windows.map((entry) => ({
     ...entry,
     label: usageWindowLabel(entry, planUsage.plan),
+    percentLabel: entry.used_percent_label || `${entry.used_percent}%`,
     refreshAt:
       entry.id === 'month' || entry.used_percent > 0
         ? usageResetTime(entry.resets_at)
@@ -137,15 +138,23 @@ export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
           {usagePlanTitle(planUsage.plan)}
         </p>
         {windows.map(
-          ({ id, label, used_percent, refreshAt, resets_in_full }) => (
+          ({
+            id,
+            label,
+            used_percent,
+            percentLabel,
+            refreshAt,
+            resets_in_full,
+          }) => (
             <div key={id} className="space-y-1">
               <div className="flex justify-between gap-2">
                 <span>{label}</span>
-                <span>{Math.floor(used_percent)}% used</span>
+                <span>{percentLabel} used</span>
               </div>
               <Progress
                 aria-label={label}
                 value={used_percent}
+                aria-valuetext={percentLabel}
                 className="h-1.5"
               />
               {refreshAt && (
