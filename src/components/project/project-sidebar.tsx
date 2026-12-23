@@ -1,6 +1,5 @@
 'use client'
 
-import { ArtifactList } from '@/components/chat/artifact-list'
 import { ChatList, type ChatItemData } from '@/components/chat/chat-list'
 import { updatedLabel } from '@/components/chat/chat-list-utils'
 import { ChatOrderMenu } from '@/components/chat/chat-order-menu'
@@ -27,7 +26,6 @@ import { cn } from '@/components/ui/utils'
 import {
   getProjectColor,
   PROJECT_COLOR_SIDEBAR_TINT_OPACITY,
-  PROJECT_COLORS,
   projectColorTintLayer,
 } from '@/constants/project-colors'
 import {
@@ -49,15 +47,11 @@ import {
 } from '@/utils/navigation'
 import { saveDownload } from '@/utils/save-download'
 import { useAuth } from '@clerk/react'
-import { NoSymbolIcon } from '@heroicons/react/24/outline'
 import {
-  TfBoxCheckmark,
   TfDocument,
   TfDocumentPlus,
-  TfDocumentWithCode,
   TfDownload,
   TfRefreshTwoArrows,
-  TfSetting,
   TfTrash,
 } from '@tinfoilsh/tinfoil-icons'
 import {
@@ -65,7 +59,6 @@ import {
   TfChat2Animated,
   TfChevronDownAnimated,
   TfChevronRightAnimated,
-  TfChevronUpAnimated,
   TfFolderAnimated,
   TfSidebarCloseAnimated,
   TfSidebarOpenAnimated,
@@ -75,6 +68,7 @@ import {
 } from '@tinfoilsh/tinfoil-icons/animated'
 import { AnimatePresence, motion } from 'framer-motion'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { ProjectActions } from './project-actions'
 import { useProject } from './project-context'
 
 const MOBILE_BREAKPOINT = 1024
@@ -150,73 +144,6 @@ function Shimmer({ className }: { className?: string }) {
   )
 }
 
-function DangerZoneAction({
-  isDarkMode,
-  triggerLabel,
-  confirmMessage,
-  confirmLabel,
-  pendingLabel,
-  isConfirmOpen,
-  isPending,
-  onOpenConfirm,
-  onCancel,
-  onConfirm,
-}: {
-  isDarkMode: boolean
-  triggerLabel: string
-  confirmMessage: string
-  confirmLabel: string
-  pendingLabel: string
-  isConfirmOpen: boolean
-  isPending: boolean
-  onOpenConfirm: () => void
-  onCancel: () => void
-  onConfirm: () => void
-}) {
-  if (isConfirmOpen) {
-    return (
-      <div className="rounded-lg bg-red-600 p-3">
-        <p role="alert" className="mb-3 font-aeonik-fono text-xs text-white">
-          {confirmMessage}
-        </p>
-        <div className="flex gap-2">
-          <button
-            onClick={onConfirm}
-            disabled={isPending}
-            className={cn(
-              'flex-1 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-red-600',
-              isPending && 'cursor-not-allowed opacity-50',
-            )}
-          >
-            {isPending ? pendingLabel : confirmLabel}
-          </button>
-          <button
-            onClick={onCancel}
-            className="flex-1 rounded-lg bg-red-800 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-red-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-red-600"
-          >
-            Cancel
-          </button>
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <button
-      onClick={onOpenConfirm}
-      className={cn(
-        'flex w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-sidebar',
-        isDarkMode
-          ? 'border-red-500/40 bg-red-950/30 text-red-300 hover:bg-red-950/50'
-          : 'border-red-300 bg-red-50 text-red-700 hover:bg-red-100',
-      )}
-    >
-      <TfTrash className="h-3.5 w-3.5" aria-hidden="true" />
-      {triggerLabel}
-    </button>
-  )
-}
-
 export const ProjectSidebar = memo(function ProjectSidebar({
   isOpen,
   setIsOpen,
@@ -271,32 +198,16 @@ export const ProjectSidebar = memo(function ProjectSidebar({
     downloadDocument,
     removeDocument,
     updateProject,
-    deleteProject,
     loading: contextLoading,
     uploadingFiles: contextUploadingFiles,
     addUploadingFile,
     removeUploadingFile,
   } = useProject()
-  const [settingsExpanded, setSettingsExpanded] = useState(false)
   const [isFavoritesExpanded, setIsFavoritesExpanded] = useState(false)
   const hasLoadedFavoritesExpandedRef = useRef(false)
   const [documentsExpanded, setDocumentsExpanded] = useState(false)
-  const [artifactsExpanded, setArtifactsExpanded] = useState(false)
 
-  const [editedName, setEditedName] = useState(project?.name ?? '')
-  const [editedDescription, setEditedDescription] = useState(
-    project?.description ?? '',
-  )
-  const [editedInstructions, setEditedInstructions] = useState(
-    project?.systemInstructions ?? '',
-  )
-  const [editedColor, setEditedColor] = useState(project?.color)
   const [isSaving, setIsSaving] = useState(false)
-  const [isDeleting, setIsDeleting] = useState(false)
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
-  const [isClearingChats, setIsClearingChats] = useState(false)
-  const [showClearChatsConfirm, setShowClearChatsConfirm] = useState(false)
-  const [dangerZoneExpanded, setDangerZoneExpanded] = useState(false)
 
   const [isEditingProjectName, setIsEditingProjectName] = useState(false)
   const [editingProjectName, setEditingProjectName] = useState(
@@ -331,10 +242,6 @@ export const ProjectSidebar = memo(function ProjectSidebar({
 
   useEffect(() => {
     if (project) {
-      setEditedName(project.name)
-      setEditedDescription(project.description)
-      setEditedInstructions(project.systemInstructions)
-      setEditedColor(project.color)
       setEditingProjectName(project.name)
 
       const shouldAnimate =
@@ -381,35 +288,6 @@ export const ProjectSidebar = memo(function ProjectSidebar({
     // An upload started while the sidebar is open asks for its documents too.
   }, [isOpen, contextUploadingFiles.length])
 
-  const handleSaveSettings = useCallback(async () => {
-    if (!project) return
-    setIsSaving(true)
-    try {
-      await updateProject(project.id, {
-        name: editedName,
-        description: editedDescription,
-        systemInstructions: editedInstructions,
-        color: editedColor ?? '',
-      })
-    } catch {
-      toast({
-        title: 'Failed to save project settings',
-        description:
-          'The project settings could not be saved. Please try again.',
-        variant: 'destructive',
-      })
-    } finally {
-      setIsSaving(false)
-    }
-  }, [
-    project,
-    editedName,
-    editedDescription,
-    editedInstructions,
-    editedColor,
-    updateProject,
-  ])
-
   const handleSaveProjectName = useCallback(async () => {
     if (!project || isSaving) return
     if (editingProjectName.trim() && editingProjectName !== project.name) {
@@ -421,7 +299,6 @@ export const ProjectSidebar = memo(function ProjectSidebar({
         await updateProject(project.id, {
           name: newName,
         })
-        setEditedName(newName)
       } catch {
         // Reset the skip flag on failure since no update will occur
         skipNextAnimationRef.current = false
@@ -444,45 +321,6 @@ export const ProjectSidebar = memo(function ProjectSidebar({
       prevProjectNameRef.current = project.name
     }
   }, [project])
-
-  const handleDeleteProject = useCallback(async () => {
-    if (!project) return
-    setIsDeleting(true)
-    try {
-      await deleteProject(project.id)
-      onExitProject()
-    } catch {
-      toast({
-        title: 'Failed to delete project',
-        description: 'The project could not be deleted. Please try again.',
-        variant: 'destructive',
-      })
-    } finally {
-      setIsDeleting(false)
-      setShowDeleteConfirm(false)
-    }
-  }, [project, deleteProject, onExitProject])
-
-  const handleClearProjectChats = useCallback(async () => {
-    if (!project || !onDeleteProjectChats) return
-    setIsClearingChats(true)
-    try {
-      await onDeleteProjectChats(project.id)
-      // The currently open chat may have been one of the deleted chats, so
-      // start a fresh blank chat in this project.
-      onNewChat()
-    } catch {
-      toast({
-        title: 'Failed to delete project chats',
-        description:
-          'The chats in this project could not be deleted. Please try again.',
-        variant: 'destructive',
-      })
-    } finally {
-      setIsClearingChats(false)
-      setShowClearChatsConfirm(false)
-    }
-  }, [project, onDeleteProjectChats, onNewChat])
 
   // Uploads files as the project's documents, or as the new version of the
   // document one replaces.
@@ -613,13 +451,6 @@ export const ProjectSidebar = memo(function ProjectSidebar({
     },
     [deleteChat],
   )
-
-  const hasUnsavedChanges = project
-    ? editedName !== project.name ||
-      editedDescription !== project.description ||
-      editedInstructions !== project.systemInstructions ||
-      (editedColor ?? '') !== (project.color ?? '')
-    : false
 
   // Convert chatsProp to ChatItemData format and sort by latest activity.
   // In the created order, each chat is placed by when it was created.
@@ -957,6 +788,20 @@ export const ProjectSidebar = memo(function ProjectSidebar({
             </Link>
           </div>
 
+          <ProjectActions
+            key={resolvedProjectId}
+            project={isLoading ? null : project}
+            showArtifacts={Boolean(
+              session?.features.artifacts && cloudSyncEnabled && keyReady,
+            )}
+            onOpenChat={handleChatSelect}
+            isDarkMode={isDarkMode}
+            onExitProject={onExitProject}
+            onDeleteProjectChats={onDeleteProjectChats}
+            onNewChat={onNewChat}
+          />
+          <hr className="mx-4 mt-3 border-border-subtle" />
+
           {isSignedIn && cloudSyncEnabled && (
             <section
               ref={favoritesSectionRef}
@@ -1060,226 +905,6 @@ export const ProjectSidebar = memo(function ProjectSidebar({
               </AnimatePresence>
             </section>
           )}
-
-          {/* Project Settings Dropdown */}
-          <div className="relative z-10 mt-2 flex-none">
-            <button
-              type="button"
-              aria-expanded={settingsExpanded && !isLoading}
-              onClick={() =>
-                !isLoading && setSettingsExpanded(!settingsExpanded)
-              }
-              disabled={isLoading}
-              className={cn(
-                SECTION_HEADER_CLASS_NAME,
-                settingsExpanded && !isLoading
-                  ? 'border-border-subtle'
-                  : 'border-transparent',
-                isLoading
-                  ? 'cursor-default opacity-50'
-                  : 'text-content-secondary hover:text-content-primary',
-              )}
-            >
-              <span className="flex items-center gap-2">
-                <TfSetting className="h-4 w-4" aria-hidden="true" />
-                <span className="font-aeonik font-medium">
-                  Project Settings
-                </span>
-              </span>
-              {settingsExpanded && !isLoading ? (
-                <TfChevronDownAnimated className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <TfChevronRightAnimated
-                  className="h-4 w-4"
-                  aria-hidden="true"
-                />
-              )}
-            </button>
-
-            <AnimatePresence initial={false}>
-              {settingsExpanded && !isLoading && (
-                <motion.div
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: 'auto', opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.2, ease: 'easeInOut' }}
-                  className={cn(
-                    '-mt-3 overflow-hidden rounded-t-lg pt-3',
-                    expandedPanelClass,
-                  )}
-                >
-                  <div className="px-4 py-4">
-                    <div className="space-y-3">
-                      {/* Description */}
-                      <div className="space-y-2">
-                        <div className="font-aeonik text-sm font-medium text-content-secondary">
-                          Project description
-                        </div>
-                        <textarea
-                          value={editedDescription}
-                          onChange={(e) => setEditedDescription(e.target.value)}
-                          placeholder="Describe your project and goals..."
-                          rows={5}
-                          className={cn(
-                            'w-full resize-none rounded-md border px-3 py-2 text-sm',
-                            isDarkMode
-                              ? 'border-border-strong bg-surface-chat text-content-secondary placeholder:text-content-muted'
-                              : 'border-border-subtle bg-surface-sidebar text-content-primary placeholder:text-content-muted',
-                            'focus:outline-none focus:ring-1 focus:ring-border-strong',
-                          )}
-                        />
-                      </div>
-
-                      {/* Response Instructions */}
-                      <div className="space-y-2">
-                        <div className="font-aeonik text-sm font-medium text-content-secondary">
-                          Response instructions
-                        </div>
-                        <textarea
-                          value={editedInstructions}
-                          onChange={(e) =>
-                            setEditedInstructions(e.target.value)
-                          }
-                          placeholder="Specific response preferences or instructions..."
-                          rows={5}
-                          className={cn(
-                            'w-full resize-none rounded-md border px-3 py-2 text-sm',
-                            isDarkMode
-                              ? 'border-border-strong bg-surface-chat text-content-secondary placeholder:text-content-muted'
-                              : 'border-border-subtle bg-surface-sidebar text-content-primary placeholder:text-content-muted',
-                            'focus:outline-none focus:ring-1 focus:ring-border-strong',
-                          )}
-                        />
-                      </div>
-
-                      {/* Color */}
-                      <div className="space-y-2">
-                        <div className="font-aeonik text-sm font-medium text-content-secondary">
-                          Color
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {PROJECT_COLORS.map((projectColor) => {
-                            const isSelected = editedColor === projectColor.id
-                            return (
-                              <button
-                                key={projectColor.id}
-                                type="button"
-                                onClick={() =>
-                                  setEditedColor(
-                                    isSelected ? undefined : projectColor.id,
-                                  )
-                                }
-                                title={projectColor.label}
-                                aria-label={projectColor.label}
-                                aria-pressed={isSelected}
-                                className={cn(
-                                  'flex h-7 w-7 items-center justify-center rounded-full transition-transform hover:scale-110 focus:outline-none focus:ring-1 focus:ring-border-strong',
-                                  isSelected &&
-                                    'ring-2 ring-content-primary ring-offset-2 ring-offset-surface-sidebar',
-                                )}
-                                style={{ backgroundColor: projectColor.hex }}
-                              >
-                                {isSelected && (
-                                  <TfBoxCheckmark
-                                    className="h-4 w-4 text-black/70"
-                                    aria-hidden="true"
-                                  />
-                                )}
-                              </button>
-                            )
-                          })}
-                          <button
-                            type="button"
-                            onClick={() => setEditedColor(undefined)}
-                            title="No color"
-                            aria-label="No color"
-                            aria-pressed={!editedColor}
-                            className={cn(
-                              'flex h-7 w-7 items-center justify-center rounded-full border border-border-strong text-content-muted transition-transform hover:scale-110 focus:outline-none focus:ring-1 focus:ring-border-strong',
-                              !editedColor &&
-                                'ring-2 ring-content-primary ring-offset-2 ring-offset-surface-sidebar',
-                            )}
-                          >
-                            <NoSymbolIcon
-                              className="h-4 w-4"
-                              aria-hidden="true"
-                            />
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Save button */}
-                      {hasUnsavedChanges && (
-                        <button
-                          onClick={handleSaveSettings}
-                          disabled={isSaving}
-                          className={cn(
-                            'w-full rounded-lg px-3 py-2 font-aeonik text-sm font-medium transition-colors',
-                            'bg-primary text-primary-foreground hover:bg-primary-hover',
-                            isSaving && 'cursor-not-allowed opacity-50',
-                          )}
-                        >
-                          {isSaving ? 'Saving...' : 'Save Changes'}
-                        </button>
-                      )}
-
-                      {/* Danger zone */}
-                      <div className="mt-2 border-t border-border-subtle pt-3">
-                        <button
-                          type="button"
-                          onClick={() => setDangerZoneExpanded((prev) => !prev)}
-                          aria-expanded={dangerZoneExpanded}
-                          className="flex w-full items-center justify-between font-aeonik text-xs font-medium tracking-wide text-content-muted transition-colors hover:text-content-secondary"
-                        >
-                          <span>Danger Zone</span>
-                          {dangerZoneExpanded ? (
-                            <TfChevronUpAnimated
-                              className="h-4 w-4"
-                              aria-hidden="true"
-                            />
-                          ) : (
-                            <TfChevronDownAnimated
-                              className="h-4 w-4"
-                              aria-hidden="true"
-                            />
-                          )}
-                        </button>
-                      </div>
-
-                      {dangerZoneExpanded && (
-                        <>
-                          <DangerZoneAction
-                            isDarkMode={isDarkMode}
-                            triggerLabel="Delete all chats"
-                            confirmMessage="Delete all chats in this project? This cannot be undone. The project and its documents are kept."
-                            confirmLabel="Delete all"
-                            pendingLabel="Deleting..."
-                            isConfirmOpen={showClearChatsConfirm}
-                            isPending={isClearingChats}
-                            onOpenConfirm={() => setShowClearChatsConfirm(true)}
-                            onCancel={() => setShowClearChatsConfirm(false)}
-                            onConfirm={handleClearProjectChats}
-                          />
-                          <DangerZoneAction
-                            isDarkMode={isDarkMode}
-                            triggerLabel="Delete Project"
-                            confirmMessage="Delete this project? This cannot be undone."
-                            confirmLabel="Delete"
-                            pendingLabel="Deleting..."
-                            isConfirmOpen={showDeleteConfirm}
-                            isPending={isDeleting}
-                            onOpenConfirm={() => setShowDeleteConfirm(true)}
-                            onCancel={() => setShowDeleteConfirm(false)}
-                            onConfirm={handleDeleteProject}
-                          />
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
 
           {/* Documents Section */}
           <div className="relative z-10 mt-2 flex-none">
@@ -1505,67 +1130,7 @@ export const ProjectSidebar = memo(function ProjectSidebar({
             </AnimatePresence>
           </div>
 
-          {/* Artifacts Section */}
-          {session?.features.artifacts && cloudSyncEnabled && keyReady && (
-            <div className="relative z-10 mt-2 flex-none">
-              <button
-                type="button"
-                aria-expanded={artifactsExpanded && !isLoading}
-                onClick={() =>
-                  !isLoading && setArtifactsExpanded(!artifactsExpanded)
-                }
-                disabled={isLoading}
-                className={cn(
-                  SECTION_HEADER_CLASS_NAME,
-                  artifactsExpanded && !isLoading
-                    ? 'border-border-subtle'
-                    : 'border-transparent',
-                  isLoading
-                    ? 'cursor-default opacity-50'
-                    : 'text-content-secondary hover:text-content-primary',
-                )}
-              >
-                <span className="flex items-center gap-2">
-                  <TfDocumentWithCode className="h-4 w-4" aria-hidden="true" />
-                  <span className="font-aeonik font-medium">Artifacts</span>
-                </span>
-                {artifactsExpanded && !isLoading ? (
-                  <TfChevronDownAnimated
-                    className="h-4 w-4"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <TfChevronRightAnimated
-                    className="h-4 w-4"
-                    aria-hidden="true"
-                  />
-                )}
-              </button>
-
-              <AnimatePresence initial={false}>
-                {artifactsExpanded && !isLoading && project && (
-                  <motion.div
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: 'auto', opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    transition={{ duration: 0.2, ease: 'easeInOut' }}
-                    className={cn(
-                      '-mt-3 overflow-hidden rounded-t-lg pt-3',
-                      expandedPanelClass,
-                    )}
-                  >
-                    <div className="px-2 py-3">
-                      <ArtifactList
-                        key={project.id}
-                        projectId={project.id}
-                        onOpenChat={handleChatSelect}
-                      />
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-          )}
+          <hr className="mx-4 mt-3 border-border-subtle" />
 
           {/* Chat History Header */}
           <section className="relative z-10 mt-2 flex min-h-48 flex-1 flex-col">

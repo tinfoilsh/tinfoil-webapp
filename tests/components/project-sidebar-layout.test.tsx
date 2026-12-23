@@ -1,7 +1,13 @@
 import { DragProvider } from '@/components/chat/drag-context'
 import { ProjectSidebar } from '@/components/project/project-sidebar'
 import type { Project } from '@/types/project'
-import { render, screen } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const projectContext = vi.hoisted(() => ({
@@ -65,7 +71,94 @@ function renderSidebar(
 describe('project sidebar layout', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    projectContext.updateProject.mockReset()
+    projectContext.deleteProject.mockReset()
   })
+
+  it('discards canceled edits, keeps failed edits and saves only the edited fields', async () => {
+    projectContext.updateProject
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValueOnce(undefined)
+    renderSidebar({
+      project: { ...project, color: 'maya-blue', description: 'Original' },
+    })
+    const open = () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Project Settings' }))
+    open()
+    const dialog = within(
+      screen.getByRole('dialog', { name: 'Project Settings' }),
+    )
+    fireEvent.change(dialog.getByLabelText('Project description'), {
+      target: { value: 'Canceled' },
+    })
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+    open()
+    expect(screen.getByLabelText('Project description')).toHaveValue('Original')
+    const save = screen.getByRole('button', { name: 'Save changes' })
+    expect(save).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Response instructions'), {
+      target: { value: 'Include citations' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'No color' }))
+    fireEvent.click(save)
+    await waitFor(() => expect(save).toBeEnabled())
+    expect(screen.getByLabelText('Response instructions')).toHaveValue(
+      'Include citations',
+    )
+    expect(screen.getByRole('button', { name: 'No color' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    fireEvent.click(save)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(projectContext.updateProject).toHaveBeenLastCalledWith(project.id, {
+      systemInstructions: 'Include citations',
+      color: '',
+    })
+  })
+
+  it.each(['chats', 'project'])(
+    'confirms deleting only the selected target: %s',
+    async (target) => {
+      const clear = vi.fn().mockResolvedValue(undefined)
+      const exit = vi.fn()
+      const start = vi.fn()
+      renderSidebar({
+        onDeleteProjectChats: clear,
+        onExitProject: exit,
+        onNewChat: start,
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Project Settings' }))
+      const request = () =>
+        fireEvent.click(
+          screen.getByRole('button', {
+            name: target === 'chats' ? 'Delete all chats' : 'Delete project',
+          }),
+        )
+      const confirmation = () =>
+        within(
+          screen.getByRole('dialog', {
+            name:
+              target === 'chats'
+                ? 'Delete all chats in this project?'
+                : 'Delete this project?',
+          }),
+        )
+      request()
+      fireEvent.click(confirmation().getByRole('button', { name: 'Cancel' }))
+      expect(clear).not.toHaveBeenCalled()
+      expect(projectContext.deleteProject).not.toHaveBeenCalled()
+      request()
+      fireEvent.click(confirmation().getByRole('button', { name: 'Delete' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(clear.mock.calls).toEqual(target === 'chats' ? [[project.id]] : [])
+      expect(projectContext.deleteProject.mock.calls).toEqual(
+        target === 'project' ? [[project.id]] : [],
+      )
+      expect(start).toHaveBeenCalledTimes(target === 'chats' ? 1 : 0)
+      expect(exit).toHaveBeenCalledTimes(target === 'project' ? 1 : 0)
+    },
+  )
 
   it('orders project chats by conversation activity instead of rename time', () => {
     const chats = [
