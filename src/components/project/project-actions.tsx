@@ -102,10 +102,16 @@ function ProjectSettingsDialog({
     null,
   )
   const { description, systemInstructions, color } = { ...project, ...edits }
-  const changed =
-    description !== project.description ||
-    systemInstructions !== project.systemInstructions ||
-    (color ?? '') !== (project.color ?? '')
+  const changed = Object.keys(edits).length > 0
+
+  function edit(field: keyof UpdateProjectData, value: string) {
+    setEdits((current) => {
+      const next = { ...current }
+      if (value === (project[field] ?? '')) delete next[field]
+      else next[field] = value
+      return next
+    })
+  }
 
   async function save() {
     setPending('save')
@@ -198,9 +204,7 @@ function ProjectSettingsDialog({
               Project description
               <textarea
                 value={description}
-                onChange={(e) =>
-                  setEdits({ ...edits, description: e.target.value })
-                }
+                onChange={(e) => edit('description', e.target.value)}
                 placeholder="Describe your project and goals..."
                 rows={3}
                 className={FIELD_CLASS}
@@ -211,9 +215,7 @@ function ProjectSettingsDialog({
               Response instructions
               <textarea
                 value={systemInstructions}
-                onChange={(e) =>
-                  setEdits({ ...edits, systemInstructions: e.target.value })
-                }
+                onChange={(e) => edit('systemInstructions', e.target.value)}
                 placeholder="Specific response preferences or instructions..."
                 rows={3}
                 className={cn(FIELD_CLASS, 'sm:min-h-24')}
@@ -227,9 +229,7 @@ function ProjectSettingsDialog({
                   <button
                     key={id}
                     type="button"
-                    onClick={() =>
-                      setEdits({ ...edits, color: color === id ? '' : id })
-                    }
+                    onClick={() => edit('color', color === id ? '' : id)}
                     title={label}
                     aria-label={label}
                     aria-pressed={color === id}
@@ -246,7 +246,7 @@ function ProjectSettingsDialog({
                 ))}
                 <button
                   type="button"
-                  onClick={() => setEdits({ ...edits, color: '' })}
+                  onClick={() => edit('color', '')}
                   title="No color"
                   aria-label="No color"
                   aria-pressed={!color}

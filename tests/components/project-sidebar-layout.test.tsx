@@ -93,8 +93,12 @@ describe('project sidebar layout', () => {
     })
     fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
     open()
-    expect(screen.getByLabelText('Project description')).toHaveValue('Original')
+    const description = screen.getByLabelText('Project description')
+    expect(description).toHaveValue('Original')
     const save = screen.getByRole('button', { name: 'Save changes' })
+    fireEvent.change(description, { target: { value: 'Revised' } })
+    expect(save).toBeEnabled()
+    fireEvent.change(description, { target: { value: 'Original' } })
     expect(save).toBeDisabled()
     fireEvent.change(screen.getByLabelText('Response instructions'), {
       target: { value: 'Include citations' },
