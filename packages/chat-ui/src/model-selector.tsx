@@ -23,6 +23,7 @@ import {
   type MouseEvent,
   type TouchEvent,
 } from 'react'
+import { preload } from 'react-dom'
 import { ModelLifecycleBadges } from './model-lifecycle-badges'
 import { SteppedSlider } from './stepped-slider'
 import { SwitchTrack } from './toggle-switch'
@@ -115,6 +116,25 @@ export function getReasoningControls({
   }
 }
 
+function modelIcon(model: BaseModel, isDarkMode: boolean) {
+  if (!model.icon) return DEFAULT_MODEL_ICON
+  if (model.icon === 'openai.png')
+    return `/model-icons/openai-${isDarkMode ? 'dark' : 'light'}.png`
+  if (model.icon === 'moonshot.png')
+    return `/model-icons/moonshot-${isDarkMode ? 'dark' : 'light'}.png`
+  return `/model-icons/${model.icon}`
+}
+
+export function preloadModelIcons({
+  models,
+  selectedModel,
+  isDarkMode,
+}: Pick<ModelSelectorProps, 'models' | 'selectedModel' | 'isDarkMode'>) {
+  for (const model of getSelectableChatModels(models, selectedModel)) {
+    if (!model.auto) preload(modelIcon(model, isDarkMode), { as: 'image' })
+  }
+}
+
 export function ModelSelector(props: ModelSelectorProps) {
   const {
     selectedModel,
@@ -128,7 +148,6 @@ export function ModelSelector(props: ModelSelectorProps) {
     onAutoIntelligenceChange,
   } = props
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({})
-  const [loadedImages, setLoadedImages] = useState<Record<string, boolean>>({})
   const menuRef = useRef<HTMLDivElement>(null)
   const isScrollingRef = useRef(false)
   const [showOtherModels, setShowOtherModels] = useState(false)
@@ -154,10 +173,6 @@ export function ModelSelector(props: ModelSelectorProps) {
 
   const handleImageError = (modelName: string) => {
     setFailedImages((prev) => ({ ...prev, [modelName]: true }))
-  }
-
-  const handleImageLoad = (modelName: string) => {
-    setLoadedImages((prev) => ({ ...prev, [modelName]: true }))
   }
 
   useLayoutEffect(() => {
@@ -360,15 +375,6 @@ export function ModelSelector(props: ModelSelectorProps) {
   const topModels = displayModels.slice(0, topModelCount)
   const otherModels = displayModels.slice(topModelCount)
 
-  const getModelIcon = (model: BaseModel) => {
-    if (!model.icon || failedImages[model.id]) return DEFAULT_MODEL_ICON
-    if (model.icon === 'openai.png')
-      return `/model-icons/openai-${isDarkMode ? 'dark' : 'light'}.png`
-    if (model.icon === 'moonshot.png')
-      return `/model-icons/moonshot-${isDarkMode ? 'dark' : 'light'}.png`
-    return `/model-icons/${model.icon}`
-  }
-
   const focusTrigger = () => {
     requestAnimationFrame(() => {
       menuRef.current?.parentElement
@@ -450,18 +456,16 @@ export function ModelSelector(props: ModelSelectorProps) {
               aria-hidden="true"
             />
           ) : (
-            <>
-              {!loadedImages[model.id] && !failedImages[model.id] && (
-                <div className="absolute h-5 w-5 rounded-full bg-gray-300 dark:bg-gray-600" />
-              )}
-              <img
-                src={getModelIcon(model)}
-                alt=""
-                className={`h-5 w-5 transition-opacity duration-200 ${!loadedImages[model.id] && !failedImages[model.id] ? 'opacity-0' : ''}`}
-                onLoad={() => handleImageLoad(model.id)}
-                onError={() => handleImageError(model.id)}
-              />
-            </>
+            <img
+              src={
+                failedImages[model.id]
+                  ? DEFAULT_MODEL_ICON
+                  : modelIcon(model, isDarkMode)
+              }
+              alt=""
+              className="h-5 w-5"
+              onError={() => handleImageError(model.id)}
+            />
           )}
         </div>
         <div className="flex min-w-0 flex-1 flex-col">

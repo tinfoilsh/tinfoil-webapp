@@ -12,6 +12,7 @@ import type { ReasoningEffort } from '@tinfoil/chat-client/models'
 import {
   EFFORT_OPTIONS,
   getReasoningControls,
+  preloadModelIcons,
   type ModelSelectorProps,
 } from '@tinfoil/chat-ui/model-selector'
 import { TfBoxCheckmark, TfBrain } from '@tinfoilsh/tinfoil-icons'
@@ -112,6 +113,7 @@ export function ComposerModelSelector({
   ...props
 }: SelectorProps & { isOpen: boolean; onToggle: () => void }) {
   const { models, selectedModel, autoIntelligence } = props
+  const prepareMenu = () => preloadModelIcons(props)
   return (
     <div className="flex items-center gap-3">
       <ReasoningSelector key={selectedModel} {...props} />
@@ -121,6 +123,8 @@ export function ComposerModelSelector({
           data-model-selector
           aria-haspopup="menu"
           aria-expanded={isOpen}
+          onPointerEnter={prepareMenu}
+          onFocus={prepareMenu}
           aria-label={`Current model ${getSelectedModelLabel(selectedModel, models, autoIntelligence) ?? ''}`}
           onClick={(e) => {
             e.preventDefault()

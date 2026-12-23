@@ -4,6 +4,70 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import postcss from 'postcss'
 import tailwindcss from 'tailwindcss'
+import { previewPage } from './preview-page'
+
+test('the model icon is ready before opening and stays visible on reopen', async ({
+  page,
+}) => {
+  await previewPage(
+    page,
+    `
+    import { createRoot } from 'react-dom/client'
+    import { ComposerPicker, MODEL } from './tests/components/chat/composer-picker'
+    createRoot(document.querySelector('main')).render(<ComposerPicker model={MODEL} />)
+  `,
+  )
+  const iconPath = '/model-icons/openai-light.png'
+  await page.route(`**${iconPath}`, (route) =>
+    route.fulfill({ path: `public${iconPath}` }),
+  )
+  const trigger = page.getByRole('button', { name: /Current model/ })
+  const loaded = page.waitForResponse(`**${iconPath}`)
+  await trigger.focus()
+  expect((await loaded).ok()).toBe(true)
+  const icon = page
+    .getByRole('menuitemradio', { name: /GPT-OSS/ })
+    .locator('img')
+  for (const open of ['first', 'second']) {
+    await trigger.click()
+    await expect(icon).toHaveAttribute('src', iconPath)
+    const appearance = await icon.evaluate((image: HTMLImageElement) => ({
+      decoded: image.naturalWidth > 0,
+      opacity: getComputedStyle(image).opacity,
+    }))
+    expect(appearance, open).toEqual({ decoded: true, opacity: '1' })
+    await icon.click()
+  }
+})
+
+test('a reply uses the chosen chat text size and the welcome draft stays larger', async ({
+  page,
+}) => {
+  await previewPage(
+    page,
+    `
+    import { createRoot } from 'react-dom/client'
+    import { useRef, useState } from 'react'
+    import { Composer } from '@tinfoil/chat-ui/composer'
+    function Chat() {
+      const [started, setStarted] = useState(false)
+      return <>
+        <button onClick={() => setStarted(true)}>Start chat</button>
+        <Composer input="" inputRef={useRef(null)} inputMinHeight="28px" hasMessages={started} />
+      </>
+    }
+    createRoot(document.querySelector('main')).render(<Chat />)
+  `,
+  )
+  const draft = page.getByRole('textbox')
+  await expect(draft).toHaveCSS('font-size', '18px')
+  await page.getByText('Start chat').click()
+  await expect(draft).toHaveCSS('font-size', '16px')
+  await page.evaluate(
+    () => (document.documentElement.dataset.chatTextSize = 'large'),
+  )
+  await expect(draft).toHaveCSS('font-size', '18px')
+})
 
 test('reasoning follows the pane width and remains in the model menu', async ({
   page,
