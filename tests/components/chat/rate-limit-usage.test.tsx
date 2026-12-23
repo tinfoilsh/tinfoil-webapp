@@ -187,8 +187,15 @@ describe('RateLimitUsage', () => {
     expect(screen.getByText(resetLabel(monthEnd))).toBeInTheDocument()
 
     act(() => client.onRateLimit?.(quota(0.0001, 99.9999)))
-    expect(screen.getByText('0.0001% used')).toBeInTheDocument()
-    expect(screen.getByText('99.9999% used')).toBeInTheDocument()
+    for (const [name, percent] of [
+      ['5 hours', '0.0001'],
+      ['24 hours', '99.9999'],
+    ]) {
+      const meter = screen.getByRole('progressbar', { name })
+      expect(screen.getByText(`${percent}% used`)).toBeInTheDocument()
+      expect(meter).toHaveAttribute('aria-valuenow', percent)
+      expect(meter).toHaveAttribute('aria-valuetext', `${percent}%`)
+    }
 
     act(() => client.onRateLimit?.(quota(0.01, 30, '<0.1%')))
     expect(screen.getByText('<0.1% used')).toBeInTheDocument()
