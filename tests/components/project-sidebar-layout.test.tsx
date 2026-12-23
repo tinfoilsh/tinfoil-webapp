@@ -160,6 +160,22 @@ describe('project sidebar layout', () => {
     },
   )
 
+  it('keeps unsaved instructions when clearing the project chats', async () => {
+    const start = vi.fn()
+    renderSidebar({ onDeleteProjectChats: async () => {}, onNewChat: start })
+    fireEvent.click(screen.getByRole('button', { name: 'Project Settings' }))
+    fireEvent.change(screen.getByLabelText('Response instructions'), {
+      target: { value: 'Draft instructions' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Delete all chats' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(start).toHaveBeenCalledOnce())
+    expect(screen.getByLabelText('Response instructions')).toHaveValue(
+      'Draft instructions',
+    )
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled()
+  })
+
   it('orders project chats by conversation activity instead of rename time', () => {
     const chats = [
       {

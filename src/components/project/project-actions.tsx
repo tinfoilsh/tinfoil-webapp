@@ -147,7 +147,8 @@ function ProjectSettingsDialog({
       // The currently open chat may have been one of the deleted chats, so
       // start a fresh blank chat in this project.
       onNewChat()
-      onClose()
+      if (changed) setPending(null)
+      else onClose()
     } catch {
       toast({
         title: 'Failed to delete project chats',
@@ -165,10 +166,10 @@ function ProjectSettingsDialog({
       onClose={() => {
         if (!pending) onClose()
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4"
     >
-      <Dialog.Panel className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-site-lg border border-border-subtle bg-surface-sidebar font-aeonik text-content-primary shadow-xl">
-        <div className="flex shrink-0 items-center gap-3 border-b border-border-subtle px-5 py-4">
+      <Dialog.Panel className="flex max-h-full w-full max-w-lg flex-col overflow-hidden rounded-site-lg border border-border-subtle bg-surface-sidebar font-aeonik text-content-primary shadow-xl sm:max-h-[90dvh]">
+        <div className="flex shrink-0 items-center gap-3 border-b border-border-subtle px-4 py-3 sm:px-5 sm:py-4">
           <div className="min-w-0 flex-1">
             <Dialog.Title className="text-lg font-medium">
               Project Settings
@@ -190,7 +191,7 @@ function ProjectSettingsDialog({
         <div className="min-h-0 overflow-y-auto overscroll-contain">
           <fieldset
             disabled={!!pending}
-            className="min-w-0 space-y-5 p-5 text-sm font-medium"
+            className="min-w-0 space-y-4 p-4 text-sm font-medium sm:space-y-5 sm:p-5"
           >
             {/* Description */}
             <label className="block">
@@ -214,14 +215,14 @@ function ProjectSettingsDialog({
                   setEdits({ ...edits, systemInstructions: e.target.value })
                 }
                 placeholder="Specific response preferences or instructions..."
-                rows={4}
-                className={FIELD_CLASS}
+                rows={3}
+                className={cn(FIELD_CLASS, 'sm:min-h-24')}
               />
             </label>
             {/* Color */}
             <fieldset>
               <legend>Color</legend>
-              <div className="mt-3 flex flex-wrap gap-3">
+              <div className="mt-3 flex flex-wrap gap-2 sm:gap-3">
                 {PROJECT_COLORS.map(({ id, label, hex }) => (
                   <button
                     key={id}
@@ -259,7 +260,7 @@ function ProjectSettingsDialog({
               </div>
             </fieldset>
             {/* Danger zone */}
-            <div className="flex flex-wrap gap-3 border-t border-border-subtle pt-5">
+            <div className="grid gap-2 border-t border-border-subtle pt-4 sm:grid-cols-2 sm:gap-3 sm:pt-5 [&>button]:w-full">
               {onDeleteProjectChats && (
                 <ConfirmedDeleteButton
                   label="Delete all chats"
@@ -283,7 +284,7 @@ function ProjectSettingsDialog({
             </div>
           </fieldset>
         </div>
-        <div className="flex shrink-0 justify-end gap-3 border-t border-border-subtle px-5 py-4 text-sm font-medium">
+        <div className="flex shrink-0 justify-end gap-3 border-t border-border-subtle px-4 py-3 text-sm font-medium sm:px-5 sm:py-4">
           <button
             type="button"
             onClick={onClose}
