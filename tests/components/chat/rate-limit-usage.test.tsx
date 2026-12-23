@@ -254,16 +254,15 @@ describe('RateLimitUsage', () => {
     expect(screen.getByText('21% used')).toBeInTheDocument()
     expect(screen.getByText('5% used')).toBeInTheDocument()
 
-    act(() =>
-      client.onRateLimit?.({
-        ...chatUsage,
-        windows: [
-          { ...chatUsage.windows[0], used_percent: 100 },
-          { ...chatUsage.windows[1], used_percent: 99.99 },
-          { ...chatUsage.windows[2], used_percent: 0.87 },
-        ],
-      }),
-    )
+    const updatedUsage = {
+      ...chatUsage,
+      windows: [
+        { ...chatUsage.windows[0], used_percent: 100 },
+        { ...chatUsage.windows[1], used_percent: 99.99 },
+        { ...chatUsage.windows[2], used_percent: 0.87 },
+      ],
+    }
+    act(() => client.onRateLimit?.(updatedUsage))
     expect(screen.getByText('100% used')).toBeInTheDocument()
     expect(screen.getByText('>99.9% used')).toBeInTheDocument()
     expect(screen.getByText('0.9% used')).toBeInTheDocument()
