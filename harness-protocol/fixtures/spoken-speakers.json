@@ -224,6 +224,20 @@
         "content": "Shall we go to Canberra?\n\nNot this year.\n\nTin, how far is it?",
         "id": "00000000-0000-4000-8000-000000000003",
         "role": "user",
+        "spoken": [
+          {
+            "speaker": 1,
+            "text": "Shall we go to Canberra?"
+          },
+          {
+            "speaker": 2,
+            "text": "Not this year."
+          },
+          {
+            "speaker": 1,
+            "text": "Tin, how far is it?"
+          }
+        ],
         "timeline": []
       },
       {
