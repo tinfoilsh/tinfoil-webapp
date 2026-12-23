@@ -181,8 +181,8 @@ it.each([
   ).toBe(shown)
 })
 
-describe('connectors announcement', () => {
-  const explore = { name: /Explore plugins/ }
+describe('plugins announcement', () => {
+  const explore = { name: /Plugins are here/ }
 
   afterEach(() => {
     window.history.replaceState(null, '', '/')
@@ -226,7 +226,7 @@ describe('connectors announcement', () => {
     const chat = render(view())
     fireEvent.click(
       await screen.findByRole('button', {
-        name: 'Dismiss connectors announcement',
+        name: 'Dismiss plugins announcement',
       }),
     )
     expect(screen.queryByRole('button', explore)).not.toBeInTheDocument()
@@ -245,7 +245,7 @@ describe('connectors announcement', () => {
     await screen.findByRole('button', explore)
     await waitFor(() =>
       expect(errorHandling.logError).toHaveBeenCalledWith(
-        'Could not save connectors announcement',
+        'Could not save plugins announcement',
         expect.any(Error),
         expect.anything(),
       ),

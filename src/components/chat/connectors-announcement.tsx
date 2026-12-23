@@ -32,7 +32,7 @@ export function ConnectorsAnnouncement({
     } catch (error) {
       shown.set(api, 'retry')
       if (!api.lifetime.signal.aborted)
-        logError('Could not save connectors announcement', error, {
+        logError('Could not save plugins announcement', error, {
           component: 'ConnectorsAnnouncement',
         })
     }
@@ -54,7 +54,6 @@ export function ConnectorsAnnouncement({
     <div className="mx-auto flex w-fit max-w-full items-center rounded-lg border border-border-subtle bg-surface-chat-background text-sm text-content-secondary md:mt-3">
       <button
         type="button"
-        aria-label="Connectors are here. Explore plugins"
         className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-left transition-colors hover:bg-surface-chat hover:text-content-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-9"
         onClick={() => {
           setVisible(false)
@@ -65,13 +64,15 @@ export function ConnectorsAnnouncement({
           className="size-5 shrink-0 text-highlight"
           aria-hidden
         />
-        <span className="font-medium">Connectors are here</span>
+        <span className="font-medium">
+          Plugins are here<span className="sr-only">. Explore plugins</span>
+        </span>
         <TfChevronRight className="size-3 shrink-0" aria-hidden />
       </button>
       <span className="h-4 border-l border-border-subtle" aria-hidden />
       <button
         type="button"
-        aria-label="Dismiss connectors announcement"
+        aria-label="Dismiss plugins announcement"
         className="flex size-11 shrink-0 items-center justify-center rounded-lg text-content-muted transition-colors hover:bg-surface-chat hover:text-content-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:size-9"
         onClick={() => setVisible(false)}
       >
