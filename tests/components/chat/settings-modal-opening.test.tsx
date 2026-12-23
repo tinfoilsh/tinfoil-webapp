@@ -1351,6 +1351,35 @@ describe('settings while the key is refused', () => {
   })
 })
 
+it('keeps custom chat settings selectable and saves a numeric page limit', async () => {
+  authState.isSignedIn = false
+  const profile = { language: 'Swiss German', webFetchMaxChars: 12500 }
+  localStorage.setItem(USER_PREFS_LOCAL_PROFILE, JSON.stringify(profile))
+  publish({
+    profile,
+    session: {
+      ...testSession,
+      features: { ...testSession.features, webFetchMaxChars: true },
+    },
+  })
+  render(<Harness initialTab="chat" isClient />)
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Response language: Swiss German' }),
+  )
+  const language = await screen.findByRole('listbox')
+  expect(screen.getByRole('option', { selected: true })).toHaveTextContent(
+    'Swiss German',
+  )
+  fireEvent.keyDown(language, { key: 'Escape' })
+  expect(screen.queryByRole('listbox')).toBeNull()
+  fireEvent.click(
+    screen.getByRole('button', { name: /Page truncation limit:/ }),
+  )
+  fireEvent.click(await screen.findByRole('option', { name: 'No limit' }))
+  await waitFor(() => expect(getView().profile.webFetchMaxChars).toBe(-1))
+  expect(getView().profile.language).toBe('Swiss German')
+})
+
 describe('settings prompts', () => {
   beforeEach(() => {
     authState.isSignedIn = false
@@ -1391,17 +1420,39 @@ describe('settings prompts', () => {
     })
     render(<Harness initialTab="prompts" />)
 
-    const picker = screen.getByRole('combobox', {
-      name: 'Default prompt for new chats',
+    const picker = screen.getByRole('button', {
+      name: 'Default prompt for new chats: Tinfoil default',
     })
-    expect(picker).toHaveValue('')
-
-    fireEvent.change(picker, { target: { value: 'user:quiet' } })
+    fireEvent.click(picker)
+    fireEvent.click(await screen.findByRole('option', { name: 'Quiet' }))
 
     await waitFor(() =>
       expect(getView().profile.defaultPromptPresetId).toBe('user:quiet'),
     )
-    expect(picker).toHaveValue('user:quiet')
+    expect(picker).toHaveTextContent('Quiet')
+    fireEvent.keyDown(picker, { key: 'Enter' })
+    const list = await screen.findByRole('listbox')
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent(
+      'Quiet',
+    )
+    fireEvent.keyDown(list, { key: 'ArrowDown' })
+    await waitFor(() =>
+      expect(list).toHaveAttribute(
+        'aria-activedescendant',
+        screen.getByRole('option', { name: 'Tutor' }).id,
+      ),
+    )
+    fireEvent.keyDown(list, { key: 'Enter' })
+    await waitFor(() =>
+      expect(getView().profile.defaultPromptPresetId).toBe('builtin:tutor'),
+    )
+    fireEvent.click(picker)
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'Tinfoil default' }),
+    )
+    await waitFor(() =>
+      expect(getView().profile.defaultPromptPresetId).toBe(''),
+    )
   })
 })
 
