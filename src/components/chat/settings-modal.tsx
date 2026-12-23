@@ -105,7 +105,11 @@ import {
   RESPONSE_LANGUAGES,
   SYSTEM_RESPONSE_LANGUAGE,
 } from '@tinfoil/chat-client/response-language'
-import { isMaxPlan, usageWindows } from '@tinfoil/chat-client/usage-limit'
+import {
+  CHAT_PLAN,
+  usagePlanTitle,
+  usageWindows,
+} from '@tinfoil/chat-client/usage-limit'
 import { DEFAULT_ACCENT, normalizeAccent } from '@tinfoil/chat-ui/accent'
 import { AccentPicker } from '@tinfoil/chat-ui/accent-picker'
 import {
@@ -914,8 +918,11 @@ export function SettingsModal({
   const workspace = useCurrentWorkspace()
   const subscription = useSubscriptionDetails()
   const rateLimit = useRateLimit()
-  const isMax = !workspace && isPremium && isMaxPlan(rateLimit)
-  const hasUsageWindows = isPremium && !!usageWindows(rateLimit)
+  const usage = isPremium
+    ? usageWindows(rateLimit, { allowMax: !workspace })
+    : undefined
+  const agentPlan = usage && usage.plan !== CHAT_PLAN ? usage.plan : undefined
+  const hasUsageWindows = isPremium && !!usage
   // The prompt new chats start with replaces the custom default prompt, as
   // on main.
   const { builtInPresets, userPresets, defaultPreset, setDefaultPreset } =
@@ -4507,8 +4514,8 @@ ${encryptionKey.replace('key_', '')}
                           <div className="flex items-start justify-between gap-3">
                             <div>
                               <div className="font-aeonik text-sm font-medium text-content-primary">
-                                {isMax
-                                  ? 'Tinfoil Max'
+                                {agentPlan
+                                  ? usagePlanTitle(agentPlan)
                                   : isPremium
                                     ? 'Premium'
                                     : 'Free Tier'}
@@ -4516,8 +4523,8 @@ ${encryptionKey.replace('key_', '')}
                               <div className="mt-1 font-aeonik-fono text-xs text-content-muted">
                                 {workspace
                                   ? `Plan provided by ${workspace.name}. Seats are managed by its admins.`
-                                  : isMax
-                                    ? 'Usage is shared with connected apps, including OpenCode, Pi, Kilo Code, and omp.'
+                                  : agentPlan
+                                    ? 'Usage is shared with connected apps, including OpenCode, Pi, Kilo Code, omp, and Hermes Agent.'
                                     : isPremium
                                       ? 'You have access to all premium features'
                                       : 'Upgrade to unlock premium features'}
