@@ -82,7 +82,7 @@ jobs:
         with:
           node-version: '24'
 
-      - run: npm install --global @freedomofpress/webcat-cli@1.0.1 vercel@69.7.0
+      - run: npm install --global @freedomofpress/webcat-cli@1.0 vercel@69.7.0
 
       - run: vercel pull --yes --environment=production
 
