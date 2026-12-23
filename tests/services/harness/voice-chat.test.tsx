@@ -313,6 +313,11 @@ describe('a spoken conversation in a chat this device keeps', () => {
         ['assistant', 'The second door.'],
       ]),
     )
+    // The run's own message of the turn says who said what too.
+    expect(page.result.current.chat.messages.at(-2)).toMatchObject({
+      id: question.id,
+      spoken: question.spoken,
+    })
 
     // The run shows the turn, which still waits for its reply's word: only
     // what is heard after it follows, with who said it.
