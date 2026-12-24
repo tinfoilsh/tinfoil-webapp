@@ -40,7 +40,7 @@ test.afterAll(async () => {
 const fill = (locator: Locator) =>
   locator.evaluate((element) => getComputedStyle(element).backgroundColor)
 
-test('Enter sends by default and the new line choice survives reopening settings', async () => {
+test('Press Enter for new line defaults to off and persists across reloads', async () => {
   const settings = await context.newPage()
   try {
     await settings.goto(

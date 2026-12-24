@@ -1019,7 +1019,7 @@ export function ChatPanel({
             input={input}
             setInput={setInput}
             onSubmit={() => void submit()}
-            enterToNewline={newline ?? true}
+            enterToNewline={newline ?? false}
             promptPicker={{ items: prompts, onSelect: setPromptChoice }}
             tabPicker={tabs.picker}
             busy={busy}
