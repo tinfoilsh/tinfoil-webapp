@@ -113,7 +113,9 @@ describe('ChatInput voice mode', () => {
         screen.getByRole('button', { name: 'Start voice conversation' }),
       )
     start()
+    expect(screen.getByRole('dialog').querySelector('canvas')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(screen.getByRole('dialog').querySelector('canvas')).toBeNull()
     fireEvent.click(screen.getByRole('radio', { name: /Lake/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(voice.onStart).not.toHaveBeenCalled()
@@ -190,7 +192,7 @@ describe('ChatInput voice mode', () => {
     expect(voice.onStart).not.toHaveBeenCalled()
   })
 
-  it('shows the cords throughout startup and ends from its button', () => {
+  it('keeps Stop available during startup and shows the cords only when ready', () => {
     signIn()
     const voice = voiceWith()
     const { rerender, container } = renderComposer(voice)
@@ -200,7 +202,7 @@ describe('ChatInput voice mode', () => {
     expect(
       screen.getByText('Verifying secure connection...'),
     ).toBeInTheDocument()
-    expect(container.querySelector('canvas')).not.toBeNull()
+    expect(container.querySelector('canvas')).toBeNull()
     // The bar took the place of the button that had the focus.
     expect(
       screen.getByRole('button', { name: 'Stop voice conversation' }),
@@ -210,11 +212,20 @@ describe('ChatInput voice mode', () => {
     expect(
       screen.getByRole('button', { name: 'Stop voice conversation' }),
     ).toHaveFocus()
-    expect(container.querySelector('canvas')).not.toBeNull()
+    expect(container.querySelector('canvas')).toBeNull()
+
+    rerender(composer({ ...voice, status: 'transcription' }))
+    expect(container.querySelector('canvas')).toBeNull()
+    expect(
+      screen.getByRole('button', { name: 'Stop voice conversation' }),
+    ).toHaveFocus()
 
     rerender(composer({ ...voice, status: 'listening' }))
 
-    expect(container.querySelector('canvas')).not.toBeNull()
+    const canvas = container.querySelector('canvas')
+    expect(canvas).not.toBeNull()
+    rerender(composer({ ...voice, status: 'speaking' }))
+    expect(container.querySelector('canvas')).toBe(canvas)
     expect(
       screen.queryByRole('button', { name: 'Start recording' }),
     ).not.toBeInTheDocument()

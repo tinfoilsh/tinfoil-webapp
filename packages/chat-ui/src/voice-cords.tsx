@@ -35,9 +35,6 @@ export const VOICE_CORDS_CONSTANTS = {
   REST_PERIOD_MS: 2600,
   WAVE_DRIFT: 0.12,
   LISTENING_LEVELS: [0.34, 0.46, 0.4],
-  ILLUSTRATION_LEVELS: [0.56, 0.94, 1, 0.84, 0.72],
-  ILLUSTRATION_PERIOD_MS: 6000,
-  ILLUSTRATION_VARIATION: 0.14,
   // How often the colors are read again, for a theme or an accent that
   // changed.
   VOICE_CORDS_COLOR_PERIOD_MS: 1000,
@@ -46,7 +43,7 @@ const CONSTANTS = VOICE_CORDS_CONSTANTS
 
 interface VoiceCordsProps {
   /** The analyser of a voice, once its audio is prepared. */
-  analyser: ((of: VoiceSide) => AnalyserNode | undefined) | 'illustration'
+  analyser: (of: VoiceSide) => AnalyserNode | undefined
   /** The assistant is working on its reply. */
   thinking?: boolean
   /** The conversation hears the caller speak. */
@@ -104,20 +101,7 @@ export function VoiceCords({
     const resting = new Float32Array(CONSTANTS.LISTENING_LEVELS.length)
 
     /** Moves a voice's cords toward what its analyser hears now. */
-    const hear = (of: VoiceSide, swings: Float32Array, now: number) => {
-      if (analyser === 'illustration') {
-        if (of === 'microphone') {
-          const phase = (2 * Math.PI * now) / CONSTANTS.ILLUSTRATION_PERIOD_MS
-          CONSTANTS.ILLUSTRATION_LEVELS.forEach((level, index) => {
-            swings[index] =
-              level *
-              (1 -
-                CONSTANTS.ILLUSTRATION_VARIATION *
-                  (1 + Math.sin(phase + index)))
-          })
-        }
-        return
-      }
+    const hear = (of: VoiceSide, swings: Float32Array) => {
       const node = analyser(of)
       cords.levels.fill(0)
       if (node) {
@@ -149,10 +133,7 @@ export function VoiceCords({
       const middle = (gridRows - 1) / 2
       const last = Math.max(1, columns - 1)
       context.fillStyle = color
-      context.globalAlpha =
-        analyser === 'illustration'
-          ? 1
-          : CONSTANTS.VOICE_CORDS_BLUR_ALPHA * opacity
+      context.globalAlpha = CONSTANTS.VOICE_CORDS_BLUR_ALPHA * opacity
       for (let cord = 0; cord < swings.length; cord++) {
         const swing = swings[cord]
         if (swing <= CONSTANTS.VOICE_CORDS_BLUR_FROM_SWING) continue
@@ -176,7 +157,6 @@ export function VoiceCords({
 
     /** The line the cords lie in at rest, fainter the further one swings. */
     const drawRest = (phase: number, columns: number, gridRows: number) => {
-      if (analyser === 'illustration') return
       let widest = 0
       for (const swing of cords.caller) widest = Math.max(widest, swing)
       for (const swing of cords.assistant) widest = Math.max(widest, swing)
@@ -202,9 +182,8 @@ export function VoiceCords({
     }
 
     let frame = 0
-    const still = analyser === 'illustration' && reducedMotion.matches
     const render = (now: number) => {
-      if (!still) frame = requestAnimationFrame(render)
+      frame = requestAnimationFrame(render)
       // One canvas pixel is one cell: the browser enlarges it without
       // smoothing, so the cells keep their edges.
       const columns = Math.max(
@@ -229,31 +208,13 @@ export function VoiceCords({
         colors.readAt = now
       }
       context.clearRect(0, 0, columns, gridRows)
-      hear('microphone', cords.caller, now)
-      hear('playback', cords.assistant, now)
+      hear('microphone', cords.caller)
+      hear('playback', cords.assistant)
       const phase = (2 * Math.PI * now) / CONSTANTS.REST_PERIOD_MS
-      drift =
-        analyser === 'illustration' || reducedMotion.matches
-          ? 0
-          : CONSTANTS.WAVE_DRIFT * Math.sin(phase)
+      drift = reducedMotion.matches ? 0 : CONSTANTS.WAVE_DRIFT * Math.sin(phase)
       drawRest(phase, columns, gridRows)
       draw(cords.assistant, colors.assistant, columns, gridRows)
       draw(cords.caller, colors.caller, columns, gridRows)
-    }
-    if (still) {
-      const observer = new ResizeObserver(() => render(0))
-      observer.observe(canvas)
-      const theme = new MutationObserver(() => {
-        colors.readAt = -Infinity
-        render(0)
-      })
-      theme.observe(document.documentElement, {
-        attributeFilter: ['class', 'data-theme', 'data-accent'],
-      })
-      return () => {
-        observer.disconnect()
-        theme.disconnect()
-      }
     }
     frame = requestAnimationFrame(render)
     return () => cancelAnimationFrame(frame)
