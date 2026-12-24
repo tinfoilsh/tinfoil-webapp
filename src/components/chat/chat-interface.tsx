@@ -2201,9 +2201,23 @@ export function ChatInterface({
       // field above the on-screen keyboard, and the shell moves with it to
       // stay in view. A zoomed page is panned the same way and stays put.
       const top = zoomed ? 0 : Math.max(0, vv?.offsetTop ?? 0)
+      // iOS Safari keeps env(safe-area-inset-bottom) for the home indicator
+      // even when the on-screen keyboard covers the bottom of the screen.
+      const keyboardOpen =
+        !!vv &&
+        !zoomed &&
+        window.innerHeight - height > CONSTANTS.KEYBOARD_INSET_THRESHOLD_PX
       const setAppViewport = () => {
         root.style.setProperty('--app-height', `${Math.round(height)}px`)
         root.style.setProperty('--app-top', `${Math.round(top)}px`)
+        if (keyboardOpen) {
+          root.style.setProperty(
+            '--app-input-padding-bottom',
+            CONSTANTS.CHAT_INPUT_KEYBOARD_PADDING_BOTTOM,
+          )
+        } else {
+          root.style.removeProperty('--app-input-padding-bottom')
+        }
       }
       if (zoomed || wasZoomed) setAppViewport()
       else resizeChatViewport(scrollContainerRef.current, setAppViewport)
@@ -2222,6 +2236,7 @@ export function ChatInterface({
         // Nothing follows the visual viewport from here on, so the next app
         // shell (the loading screen) must not inherit a keyboard's offset.
         root.style.removeProperty('--app-top')
+        root.style.removeProperty('--app-input-padding-bottom')
       }
     }
 
@@ -3562,7 +3577,8 @@ export function ChatInterface({
                   )}
                   style={{
                     minHeight: '80px',
-                    paddingBottom: 'calc(env(safe-area-inset-bottom) + 1rem)',
+                    paddingBottom:
+                      'var(--app-input-padding-bottom, max(1rem, env(safe-area-inset-bottom, 0px)))',
                   }}
                 >
                   <div

@@ -16,6 +16,11 @@ export const CONSTANTS = {
   CHAT_SCROLL_ROUNDING_PX: 1,
   CHAT_INPUT_FADE_HEIGHT_PX: 80,
   CHAT_INPUT_FADE_SOLID_AT_PX: 72,
+  // Shrinkage of the visual viewport relative to the layout viewport above
+  // which the on-screen keyboard is open on iOS Safari, exceeding browser
+  // toolbar height changes.
+  KEYBOARD_INSET_THRESHOLD_PX: 100,
+  CHAT_INPUT_KEYBOARD_PADDING_BOTTOM: '0.5rem',
   SINGLE_SIDEBAR_BREAKPOINT: 1024, // Below this width, only one sidebar can be open at a time
   ...RECORDING_WAVEFORM_CONSTANTS,
   VOICE_SILENCE_TIMEOUT_MS: 10_000,
