@@ -101,7 +101,8 @@ describe('the Plugins settings', () => {
     )
     const add = await screen.findByRole('button', { name: 'Connect GitHub' })
     const card = within(add.closest('li')!)
-    expect(card.getByText('Developer tools')).toBeInTheDocument()
+    expect(card.getByText('GitHub')).toBeInTheDocument()
+    expect(card.queryByText('Developer tools')).toBeNull()
     expect(card.queryByRole('link')).toBeNull()
     fireEvent.click(add)
     fireEvent.click(
