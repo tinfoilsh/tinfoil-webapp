@@ -131,6 +131,7 @@ describe('voice mode', () => {
     const { chat } = voiceChat()
     const { page } = await started(chat)
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
     fireEvent(document, new Event('visibilitychange'))
     tell(said('Still here'))
     expect(chat.hear).toHaveBeenLastCalledWith('Still here')
