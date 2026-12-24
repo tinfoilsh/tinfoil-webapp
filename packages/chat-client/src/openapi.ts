@@ -426,7 +426,7 @@ export interface paths {
     put?: never
     /**
      * Delete a chat
-     * @description The harness handles workspace cleanup for all stored chats. Keep the chat until the request succeeds. When moving to a device, save the transcript first and send its revision. On REVISION_CONFLICT fetch a new transcript. Once cleanup begins, the copied revision is read-only until deletion completes; retry an interrupted move with that revision.
+     * @description The harness handles workspace cleanup for all stored chats. Keep the chat until the request succeeds. When moving to a device, save the transcript first and send its revision. On REVISION_CONFLICT fetch a new transcript. While cleanup runs, the copied revision is temporarily read-only. Retry an interrupted move with that revision. Abandoned reservations expire automatically.
      */
     post: operations['delete']
     delete?: never
