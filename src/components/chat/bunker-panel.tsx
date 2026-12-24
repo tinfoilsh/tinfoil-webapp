@@ -54,78 +54,6 @@ const FACTS = [
   { icon: TfShieldCheck, text: 'Verified before every use' },
 ]
 
-// This chat's machine, sealed inside its own boundary, among the others'
-// machines, with nothing between them. The boundary draws itself once, then
-// breathes slowly; with reduced motion it simply shows.
-function IsolationIllustration({ className }: { className?: string }) {
-  const others = [6, 28, 98, 120]
-  return (
-    <svg
-      viewBox="0 0 146 56"
-      fill="none"
-      aria-hidden="true"
-      focusable="false"
-      className={className}
-    >
-      <g
-        className="text-content-muted"
-        stroke="currentColor"
-        strokeWidth={1.5}
-        strokeLinecap="round"
-        opacity={0.45}
-      >
-        {others.map((x) => (
-          <g key={x}>
-            <rect x={x} y={18} width={20} height={22} rx={3.5} />
-            <path d={`M${x} 24h20`} />
-            <circle cx={x + 10} cy={31} r={1.75} />
-          </g>
-        ))}
-      </g>
-      <g
-        className="text-highlight"
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        {/* The boundary that seals this chat's machine off. */}
-        <rect
-          x={51}
-          y={5}
-          width={44}
-          height={46}
-          rx={10}
-          strokeWidth={1.25}
-          pathLength={1}
-          className="[stroke-dasharray:1] motion-safe:animate-bunker-seal"
-        />
-        <rect
-          x={51}
-          y={5}
-          width={44}
-          height={46}
-          rx={10}
-          strokeWidth={1}
-          className="origin-center opacity-0 [transform-box:fill-box] motion-safe:animate-bunker-breathe"
-        />
-        <rect
-          x={62}
-          y={16}
-          width={22}
-          height={24}
-          rx={4}
-          strokeWidth={1.5}
-          fill="currentColor"
-          fillOpacity={0.12}
-        />
-        <path d="M62 22.5h22" strokeWidth={1.5} />
-        <circle cx={73} cy={30} r={2} strokeWidth={1.5} />
-        <path d="M73 32v3" strokeWidth={1.5} />
-      </g>
-    </svg>
-  )
-}
-
 // Matches the code block above it, which is the card surface in light mode
 // and the chat's background in dark mode.
 const OUTPUT_BOX_CLASS_NAME =
@@ -485,28 +413,23 @@ export function BunkerPanel({
 
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
           <section className="px-5 pb-3 pt-4">
-            <div className="flex items-center gap-4">
-              <IsolationIllustration className="h-14 w-[146px] shrink-0 max-[360px]:hidden" />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm text-content-primary">
-                  A private computer for this chat. Isolated, secure.
-                </p>
-                <ul className="mt-1.5 space-y-0.5">
-                  {FACTS.map(({ icon: Icon, text }) => (
-                    <li
-                      key={text}
-                      className="flex items-center gap-1.5 text-xs text-content-secondary"
-                    >
-                      <Icon
-                        className="h-3.5 w-3.5 shrink-0 text-content-muted"
-                        aria-hidden="true"
-                      />
-                      {text}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
+            <p className="text-sm text-content-primary">
+              A private computer for this chat. Isolated, secure.
+            </p>
+            <ul className="mt-1.5 space-y-0.5">
+              {FACTS.map(({ icon: Icon, text }) => (
+                <li
+                  key={text}
+                  className="flex items-center gap-1.5 text-xs text-content-secondary"
+                >
+                  <Icon
+                    className="h-3.5 w-3.5 shrink-0 text-content-muted"
+                    aria-hidden="true"
+                  />
+                  {text}
+                </li>
+              ))}
+            </ul>
             <p className="mt-2.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-content-muted">
               <a
                 href={BUNKER_SECURITY_URL}
