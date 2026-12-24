@@ -31,7 +31,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-it('keeps the shortcut and the model menu in sync when turning reasoning on and off', async () => {
+it('shares the unified effort list, default tag, and Off state between the shortcut and model menu', async () => {
   const reasoning = { effort: true, toggle: true, defaultEnabled: true }
   const submit = vi.fn((event) => event.preventDefault())
   render(
@@ -44,14 +44,38 @@ it('keeps the shortcut and the model menu in sync when turning reasoning on and 
     screen.getByRole('button', { name: 'Reasoning effort: Off' }),
     { key: 'Enter' },
   )
-  fireEvent.click(await screen.findByRole('option', { name: 'High' }))
+  const listbox = await screen.findByRole('listbox')
+  expect(
+    within(listbox).getByText(
+      'Higher effort means more thorough responses, but takes longer.',
+    ),
+  ).toBeVisible()
+  expect(within(listbox).getByRole('option', { name: 'Off' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  )
+  expect(
+    within(listbox).getByRole('option', { name: 'Medium Default' }),
+  ).toBeVisible()
+  fireEvent.click(within(listbox).getByRole('option', { name: 'High' }))
   expect(submit).not.toHaveBeenCalled()
   expect(screen.queryByRole('listbox')).toBeNull()
+
   fireEvent.click(screen.getByRole('button', { name: /Current model/ }))
-  expect(screen.getByRole('button', { name: /Effort High/ })).toBeVisible()
-  const toggle = screen.getByRole('switch', { name: /Thinking/ })
-  expect(toggle).toHaveAttribute('aria-checked', 'true')
-  fireEvent.click(toggle)
+  expect(screen.queryByRole('switch', { name: /Thinking/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /Effort High/ }))
+  expect(
+    screen.getByRole('menuitemradio', { name: 'Medium Default' }),
+  ).toHaveAttribute('aria-checked', 'false')
+  expect(screen.getByRole('menuitemradio', { name: 'High' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  )
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Off' }))
+  expect(screen.getByRole('menuitemradio', { name: 'Off' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  )
   expect(
     screen.getByRole('button', { name: 'Reasoning effort: Off' }),
   ).toBeVisible()
@@ -65,10 +89,9 @@ it('only offers applicable reasoning choices for the selected model', async () =
   fireEvent.click(
     screen.getByRole('button', { name: 'Reasoning effort: Medium' }),
   )
-  expect(await screen.findByRole('option', { name: 'Medium' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  )
+  expect(
+    await screen.findByRole('option', { name: 'Medium Default' }),
+  ).toHaveAttribute('aria-selected', 'true')
   expect(screen.queryByRole('option', { name: 'Off' })).toBeNull()
   fireEvent.click(screen.getByRole('option', { name: 'Low' }))
   expect(
@@ -86,6 +109,11 @@ it('only offers applicable reasoning choices for the selected model', async () =
   fireEvent.click(screen.getByRole('button', { name: 'Thinking: Off' }))
   fireEvent.click(await screen.findByRole('option', { name: 'On' }))
   expect(screen.getByRole('button', { name: 'Thinking: On' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: /Current model/ }))
+  const toggle = screen.getByRole('switch', { name: /Thinking/ })
+  expect(toggle).toHaveAttribute('aria-checked', 'true')
+  fireEvent.click(toggle)
+  expect(screen.getByRole('button', { name: 'Thinking: Off' })).toBeVisible()
 
   rerender(<ComposerPicker model={{ ...MODEL, auto: true, reasoning }} />)
   expect(

@@ -69,7 +69,7 @@ test('a reply uses the chosen chat text size and the welcome draft stays larger'
   await expect(draft).toHaveCSS('font-size', '18px')
 })
 
-test('reasoning follows the pane width and remains in the model menu', async ({
+test('shows only one reasoning control at a time across pane widths, with matching options', async ({
   page,
 }) => {
   const from = resolve('src/styles/tailwind.css')
@@ -85,7 +85,7 @@ test('reasoning follows the pane width and remains in the model menu', async ({
         contents: `
           import { createRoot } from 'react-dom/client'
           import { ComposerPicker, MODEL } from './tests/components/chat/composer-picker'
-          const reasoning = { effort: true, toggle: false, defaultEnabled: true }
+          const reasoning = { effort: true, toggle: true, defaultEnabled: true }
           createRoot(document.querySelector('main')).render(
             <ComposerPicker model={{ ...MODEL, reasoning }} />
           )
@@ -107,13 +107,29 @@ test('reasoning follows the pane width and remains in the model menu', async ({
   const model = page.getByRole('button', { name: /Current model/ })
   await resize('48rem')
   await expect(shortcut).toBeVisible()
+  await model.click()
+  await expect(page.getByRole('button', { name: /^Effort/ })).toBeHidden()
+  await model.click()
+
   await shortcut.click()
   await page.getByRole('option', { name: 'High' }).click()
+  await expect(shortcut).toHaveAccessibleName('Reasoning effort: High')
+  await shortcut.click()
+  await page.getByRole('option', { name: 'Off' }).click()
+  await expect(shortcut).toHaveAccessibleName('Reasoning effort: Off')
 
   await resize('calc(48rem - 1px)')
   await expect(shortcut).toBeHidden()
   await model.click()
-  await page.getByRole('button', { name: 'Effort High' }).click()
+  const effortRow = page.getByRole('button', { name: 'Effort Off' })
+  await expect(effortRow).toBeVisible()
+  await effortRow.click()
+  await expect(
+    page.getByRole('menuitemradio', { name: 'Off' }),
+  ).toHaveAttribute('aria-checked', 'true')
+  await expect(
+    page.getByRole('menuitemradio', { name: 'Medium Default' }),
+  ).toBeVisible()
   await page.getByRole('menuitemradio', { name: 'Low' }).click()
   await model.click()
 
