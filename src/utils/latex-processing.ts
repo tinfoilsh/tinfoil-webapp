@@ -2,21 +2,118 @@
  * LaTeX processing utilities for chat messages
  */
 
-// Regex to match code blocks that should be preserved without processing
-const CODE_BLOCK_SPLITTER = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`)/g
+import { closesFence, matchOpeningFence } from './markdown-preprocessing'
+
+// Indentation, block quote and list markers that may precede a fence
+const CONTAINER_PREFIX =
+  /^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t])))*[ \t]*/
+
+function stripContainers(line: string): string {
+  return line.replace(CONTAINER_PREFIX, '')
+}
+
+function lineEndFrom(text: string, index: number): number {
+  const end = text.indexOf('\n', index)
+  return end === -1 ? text.length : end
+}
+
+function isBlankLine(text: string, start: number): boolean {
+  return text.slice(start, lineEndFrom(text, start)).trim() === ''
+}
+
+function backtickRunLength(text: string, index: number): number {
+  let end = index
+  while (text[end] === '`') end++
+  return end - index
+}
+
+// An inline code span closes with a backtick run of the same length. Short runs
+// must close on the same line, so a stray backtick cannot swallow later prose;
+// runs of three or more may close on a later line of the same paragraph.
+function findCodeSpanClose(
+  text: string,
+  start: number,
+  length: number,
+): number {
+  let index = start
+  while (index < text.length) {
+    if (text[index] === '\n' && (length < 3 || isBlankLine(text, index + 1))) {
+      return -1
+    }
+    if (text[index] !== '`') {
+      index++
+      continue
+    }
+    const runLength = backtickRunLength(text, index)
+    if (runLength === length) return index
+    index += runLength
+  }
+  return -1
+}
+
+// Splits text into prose and the code this module leaves untouched, with
+// code at odd indexes. A fence that is not closed yet, as while a reply
+// streams, runs to the end of the text.
+function splitCode(text: string): string[] {
+  const parts: string[] = []
+  let proseStart = 0
+  let index = 0
+
+  const pushCode = (start: number, end: number) => {
+    parts.push(text.slice(proseStart, start), text.slice(start, end))
+    proseStart = end
+    index = end
+  }
+
+  while (index < text.length) {
+    if (index === 0 || text[index - 1] === '\n') {
+      const lineEnd = lineEndFrom(text, index)
+      const fence = matchOpeningFence(
+        stripContainers(text.slice(index, lineEnd)),
+      )
+      if (fence) {
+        let end = text.length
+        let lineStart = lineEnd + 1
+        while (lineStart <= text.length) {
+          const nextEnd = lineEndFrom(text, lineStart)
+          const line = stripContainers(text.slice(lineStart, nextEnd))
+          if (closesFence(line, fence)) {
+            end = nextEnd
+            break
+          }
+          lineStart = nextEnd + 1
+        }
+        pushCode(index, end)
+        continue
+      }
+    }
+
+    if (text[index] === '`') {
+      const runLength = backtickRunLength(text, index)
+      const close = findCodeSpanClose(text, index + runLength, runLength)
+      if (close !== -1) {
+        pushCode(index, close + runLength)
+      } else {
+        index += runLength
+      }
+      continue
+    }
+
+    index++
+  }
+
+  parts.push(text.slice(proseStart))
+  return parts
+}
 
 // Process LaTeX content for proper rendering
 // Convert \[...\] to $$ blocks and \(...\) outside of those blocks to inline $$ delimiters
 export function processLatexTags(text: string): string {
-  const parts = text.split(CODE_BLOCK_SPLITTER)
+  const parts = splitCode(text)
 
   return parts
-    .map((part) => {
-      const isCodeBlock =
-        part.startsWith('```') ||
-        part.startsWith('~~~') ||
-        (part.startsWith('`') && part.endsWith('`'))
-      if (isCodeBlock) return part
+    .map((part, index) => {
+      if (index % 2 === 1) return part
 
       const withDelimiters = transformMathDelimiters(part)
       return convertSingleDollarLatex(withDelimiters)
@@ -287,7 +384,7 @@ export function convertLatexForCopy(text: string): string {
 // Clean up common LaTeX issues that break KaTeX rendering
 export function sanitizeUnsupportedMathBlocks(text: string): string {
   // Preserve code blocks as-is
-  const parts = text.split(CODE_BLOCK_SPLITTER)
+  const parts = splitCode(text)
 
   // Simple cleanup for unsupported commands within math content
   const sanitizeMathContent = (content: string): string => {
@@ -303,12 +400,8 @@ export function sanitizeUnsupportedMathBlocks(text: string): string {
   }
 
   return parts
-    .map((part) => {
-      const isCodeBlock =
-        part.startsWith('```') ||
-        part.startsWith('~~~') ||
-        (part.startsWith('`') && part.endsWith('`'))
-      if (isCodeBlock) return part
+    .map((part, index) => {
+      if (index % 2 === 1) return part
 
       let transformed = part
 

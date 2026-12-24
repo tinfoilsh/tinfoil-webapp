@@ -275,4 +275,57 @@ describe('latex-processing', () => {
       expect(sanitizeUnsupportedMathBlocks(input)).toBe(expected)
     })
   })
+
+  describe('code that follows the CommonMark rules', () => {
+    const shell = 'export PATH="$HOME/bin:$PATH" and $$x \\label{a}$$'
+
+    it.each([
+      [
+        'longer fence containing a shorter fence',
+        `Example:\n\`\`\`\`md\n\`\`\`bash\n${shell}\n\`\`\`\n\`\`\`\``,
+      ],
+      [
+        'fence still streaming before it closes',
+        `Run:\n\`\`\`bash\n${shell}\n`,
+      ],
+      ['double backtick inline code', `Use \`\`${shell}\`\` here`],
+      [
+        'fence inside a list item',
+        `1. Run:\n   \`\`\`bash\n   ${shell}\n   \`\`\``,
+      ],
+      ['fence on a list marker line', `- \`\`\`bash\n  ${shell}\n  \`\`\``],
+      [
+        'triple backtick code that starts mid-line and closes on a later line',
+        `Run: \`\`\`bash\n${shell}\n\`\`\``,
+      ],
+      ['fence inside a block quote', `> \`\`\`bash\n> ${shell}\n> \`\`\``],
+    ])('leaves %s unchanged', (_name, input) => {
+      expect(processLatexTags(input)).toBe(input)
+      expect(sanitizeUnsupportedMathBlocks(input)).toBe(input)
+    })
+
+    it('ends a fence only at a matching closing fence', () => {
+      expect(
+        processLatexTags('````\n```\n$a$\n````\nthen $b$\n~~~\n$c$\n```\n$d$'),
+      ).toBe('````\n```\n$a$\n````\nthen $$b$$\n~~~\n$c$\n```\n$d$')
+    })
+
+    it('ends inline code only at a backtick run of the same length', () => {
+      expect(processLatexTags('``a ` $b$ `` then $c$ and `d`')).toBe(
+        '``a ` $b$ `` then $$c$$ and `d`',
+      )
+    })
+
+    it('converts math after a stray unmatched backtick', () => {
+      expect(processLatexTags('a stray ``` here\n\n$x$ and ```code```')).toBe(
+        'a stray ``` here\n\n$$x$$ and ```code```',
+      )
+      expect(processLatexTags('a stray ` then $x$ and \\(y\\)')).toBe(
+        'a stray ` then $$x$$ and $$y$$',
+      )
+      expect(
+        sanitizeUnsupportedMathBlocks('a stray `` then $$\\omicron$$'),
+      ).toBe('a stray `` then $$o$$')
+    })
+  })
 })
