@@ -2,14 +2,30 @@
  * LaTeX processing utilities for chat messages
  */
 
-import { closesFence, matchOpeningFence } from './markdown-preprocessing'
+import {
+  closesFence,
+  matchOpeningFence,
+  type CodeFence,
+} from './markdown-preprocessing'
 
 // Indentation, block quote and list markers that may precede a fence
 const CONTAINER_PREFIX =
   /^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t])))*[ \t]*/
 
-function stripContainers(line: string): string {
-  return line.replace(CONTAINER_PREFIX, '')
+// Whether a line closes a fence, allowing it only the block quote markers and
+// indentation of the opening line. A list marker starts a new item, so it never closes.
+function closesFenceIn(
+  line: string,
+  fence: CodeFence,
+  openingPrefix: string,
+): boolean {
+  const inQuote = openingPrefix.includes('>')
+  const prefix = line.match(inQuote ? /^[ \t>]*/ : /^[ \t]*/)![0]
+  const rest = line.slice(prefix.length)
+  // Four columns past the opening fence's own indentation is code, not a fence
+  const indentOf = (text: string) => text.length - text.lastIndexOf('>') - 1
+  if (indentOf(prefix) > indentOf(openingPrefix) + 3) return false
+  return !rest.startsWith('>') && closesFence(rest, fence)
 }
 
 function lineEndFrom(text: string, index: number): number {
@@ -68,16 +84,16 @@ function splitCode(text: string): string[] {
   while (index < text.length) {
     if (index === 0 || text[index - 1] === '\n') {
       const lineEnd = lineEndFrom(text, index)
-      const fence = matchOpeningFence(
-        stripContainers(text.slice(index, lineEnd)),
-      )
+      const line = text.slice(index, lineEnd)
+      const openingPrefix = line.match(CONTAINER_PREFIX)![0]
+      const fence = matchOpeningFence(line.slice(openingPrefix.length))
       if (fence) {
         let end = text.length
         let lineStart = lineEnd + 1
         while (lineStart <= text.length) {
           const nextEnd = lineEndFrom(text, lineStart)
-          const line = stripContainers(text.slice(lineStart, nextEnd))
-          if (closesFence(line, fence)) {
+          const line = text.slice(lineStart, nextEnd)
+          if (closesFenceIn(line, fence, openingPrefix)) {
             end = nextEnd
             break
           }

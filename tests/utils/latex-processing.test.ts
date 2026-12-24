@@ -310,6 +310,14 @@ describe('latex-processing', () => {
       ).toBe('````\n```\n$a$\n````\nthen $$b$$\n~~~\n$c$\n```\n$d$')
     })
 
+    it.each([
+      ['a list marker', '```\n- ```\n$a$\n```\nthen $b$'],
+      ['a block quote marker', '```\n> ```\n$a$\n```\nthen $b$'],
+      ['four spaces', '```\n    ```\n$a$\n```\nthen $b$'],
+    ])('does not end a top-level fence at a fence after %s', (_name, input) => {
+      expect(processLatexTags(input)).toBe(input.replace('$b$', '$$$$b$$$$'))
+    })
+
     it('ends inline code only at a backtick run of the same length', () => {
       expect(processLatexTags('``a ` $b$ `` then $c$ and `d`')).toBe(
         '``a ` $b$ `` then $$c$$ and `d`',
