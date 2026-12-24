@@ -73,6 +73,7 @@ import {
   chosenAutoLevel,
   chosenEffort,
   chosenModel,
+  enterToNewline,
   usePromptLibrary,
   useSetting,
 } from '../settings'
@@ -378,6 +379,7 @@ export function ChatPanel({
   const [model, setModel] = useSetting(chosenModel)
   const [effort, setEffort] = useSetting(chosenEffort)
   const [autoLevel, setAutoLevel] = useSetting(chosenAutoLevel)
+  const [newline] = useSetting(enterToNewline)
   const [lastOffered] = useSetting(catalog)
   const library = usePromptLibrary(owner)
   const tabs = useTabPicker(windowId)
@@ -1017,6 +1019,7 @@ export function ChatPanel({
             input={input}
             setInput={setInput}
             onSubmit={() => void submit()}
+            enterToNewline={newline ?? false}
             promptPicker={{ items: prompts, onSelect: setPromptChoice }}
             tabPicker={tabs.picker}
             busy={busy}

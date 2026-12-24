@@ -40,6 +40,29 @@ test.afterAll(async () => {
 const fill = (locator: Locator) =>
   locator.evaluate((element) => getComputedStyle(element).backgroundColor)
 
+test('Press Enter for new line defaults to off and persists across reloads', async () => {
+  const settings = await context.newPage()
+  try {
+    await settings.goto(
+      `chrome-extension://${extensionId}/options.html#shortcuts`,
+    )
+    const newline = settings.getByRole('checkbox', {
+      name: 'Press Enter for new line',
+    })
+    await expect(newline).toBeEnabled()
+    await expect(newline).not.toBeChecked()
+    await newline.press('Space')
+    await settings.reload()
+    await expect(newline).toBeChecked()
+    await newline.press('Space')
+    await settings.reload()
+    await expect(newline).toBeEnabled()
+    await expect(newline).not.toBeChecked()
+  } finally {
+    await settings.close()
+  }
+})
+
 test('the search engine defaults to DuckDuckGo and persists a new choice', async () => {
   const settings = await context.newPage()
   try {
