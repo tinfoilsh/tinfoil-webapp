@@ -1,6 +1,7 @@
 import { LOCK_FRAMES } from '@/components/onboarding/lock-frames'
 import { LogoLoading } from '@/components/ui/logo-loading'
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -54,8 +55,25 @@ function ring(container: HTMLElement) {
   return container.querySelector('svg > circle')!
 }
 
+// The zoom-out is a stylesheet transition: jsdom runs none, so the test ends it.
+function zooming(container: HTMLElement) {
+  return animation(container).classList.contains('loading-lock-finished')
+}
+
+function endZoom(container: HTMLElement) {
+  fireEvent.transitionEnd(animation(container))
+}
+
+it('zooms out through a stylesheet transition, which ends the loading screen', () => {
+  const css = readFileSync('src/styles/tailwind.css', 'utf8')
+  expect(css).toMatch(/\.loading-lock \{\s*transition:/)
+  expect(css).toMatch(/\.loading-lock-finished \{/)
+})
+
 it('keeps the server-rendered ring and open lock out of view before styles load', () => {
   const html = renderToStaticMarkup(<LogoLoading />)
+  // style-src 'self' blocks a style attribute in the prerendered HTML
+  expect(html).not.toContain('style=')
   const { container } = render(
     <div dangerouslySetInnerHTML={{ __html: html }} />,
   )
@@ -100,19 +118,17 @@ it.each([true, false])(
     expect(onFinished).not.toHaveBeenCalled()
     await advanceUntil(() => lockPath(view.container) !== OPEN)
     expect(lockPath(view.container)).not.toBe(CLOSED)
-    expect(animation(view.container).style.opacity).toBe('1')
+    expect(zooming(view.container)).toBe(false)
     expect(onFinished).not.toHaveBeenCalled()
 
-    await advanceUntil(
-      () => Number(animation(view.container).style.opacity) < 1,
-    )
+    await advanceUntil(() => zooming(view.container))
     expect(lockPath(view.container)).toBe(CLOSED)
-    expect(Number(animation(view.container).style.opacity)).toBeGreaterThan(0)
-    expect(onFinished).not.toHaveBeenCalled()
-    await advanceUntil(() => onFinished.mock.calls.length === 1)
     expect(Date.now() - readyAt).toBeLessThanOrEqual(READY_ANIMATION_LIMIT_MS)
-    expect(animation(view.container).style.opacity).toBe('0')
-    expect(animation(view.container).style.transform).toBe('scale(0.25)')
+    expect(onFinished).not.toHaveBeenCalled()
+    endZoom(view.container)
+    expect(onFinished).toHaveBeenCalledTimes(1)
+    // opacity and transform end separately; the reveal happens once
+    endZoom(view.container)
     await act(() => vi.advanceTimersByTimeAsync(ANIMATION_TIMEOUT_MS))
     expect(onFinished).toHaveBeenCalledTimes(1)
   },
@@ -121,20 +137,23 @@ it.each([true, false])(
 it('cancels a pending reveal if loading resumes during the zoom', async () => {
   const onFinished = vi.fn()
   const view = render(<LogoLoading isLoading={false} onFinished={onFinished} />)
-  await advanceUntil(() => Number(animation(view.container).style.opacity) < 1)
+  await advanceUntil(() => zooming(view.container))
   expect(onFinished).not.toHaveBeenCalled()
   view.rerender(<LogoLoading isLoading onFinished={onFinished} />)
   expect(lockPath(view.container)).toBe(OPEN)
   expect(ring(view.container).hasAttribute('stroke-dasharray')).toBe(true)
   expect(ring(view.container).hasAttribute('mask')).toBe(true)
-  expect(animation(view.container).style.opacity).toBe('1')
+  expect(zooming(view.container)).toBe(false)
+  endZoom(view.container)
   await act(() => vi.advanceTimersByTimeAsync(ANIMATION_TIMEOUT_MS))
   expect(onFinished).not.toHaveBeenCalled()
   view.rerender(<LogoLoading isLoading={false} onFinished={onFinished} />)
   await act(() => vi.advanceTimersByTimeAsync(OPEN_HOLD_MS - FRAME_MS))
   expect(lockPath(view.container)).toBe(OPEN)
   expect(onFinished).not.toHaveBeenCalled()
-  await advanceUntil(() => onFinished.mock.calls.length === 1)
+  await advanceUntil(() => zooming(view.container))
+  endZoom(view.container)
+  expect(onFinished).toHaveBeenCalledTimes(1)
 })
 
 it('does not reveal the interface after the loader unmounts', async () => {
@@ -156,6 +175,7 @@ it('skips the pause and motion when reduced motion is requested, while waiting f
   view.rerender(<LogoLoading isLoading={false} onFinished={onFinished} />)
   expect(lockPath(view.container)).toBe(CLOSED)
   await act(() => vi.advanceTimersByTimeAsync(FRAME_MS))
+  // no transition to wait for: the reveal follows the closed lock directly
   expect(onFinished).toHaveBeenCalledTimes(1)
-  expect(animation(view.container).style.transform).toBe('none')
+  expect(zooming(view.container)).toBe(true)
 })

@@ -1,5 +1,4 @@
 import { clsx } from 'clsx'
-import Image from 'next/image'
 
 export function Logo({
   className,
@@ -9,7 +8,8 @@ export function Logo({
   dark?: boolean
 }) {
   return (
-    <Image
+    // A plain img: next/image inlines color:transparent, which style-src 'self' blocks.
+    <img
       src={dark ? '/logo-white.svg' : '/logo-green.svg'}
       alt="Tinfoil"
       width={194}
