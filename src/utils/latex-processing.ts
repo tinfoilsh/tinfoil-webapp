@@ -12,20 +12,41 @@ import {
 const CONTAINER_PREFIX =
   /^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t])))*[ \t]*/
 
+const MAX_FENCE_EXTRA_INDENT = 3
+
+function quoteCount(prefix: string): number {
+  let count = 0
+  for (let i = 0; i < prefix.length; i++) {
+    if (prefix[i] === '>') count++
+  }
+  return count
+}
+
+function stripQuotePrefix(
+  line: string,
+  quotes: number,
+): { indent: number; rest: string } | null {
+  let pos = 0
+  for (let q = 0; q < quotes; q++) {
+    while (line[pos] === ' ' || line[pos] === '\t') pos++
+    if (line[pos] !== '>') return null
+    pos++
+  }
+  const afterQuotes = pos
+  while (line[pos] === ' ' || line[pos] === '\t') pos++
+  return { indent: pos - afterQuotes, rest: line.slice(pos) }
+}
+
 // Whether a line closes a fence, allowing it only the block quote markers and
 // indentation of the opening line. A list marker starts a new item, so it never closes.
 function closesFenceIn(
-  line: string,
+  stripped: { indent: number; rest: string },
   fence: CodeFence,
-  openingPrefix: string,
+  openingIndent: number,
 ): boolean {
-  const inQuote = openingPrefix.includes('>')
-  const prefix = line.match(inQuote ? /^[ \t>]*/ : /^[ \t]*/)![0]
-  const rest = line.slice(prefix.length)
   // Four columns past the opening fence's own indentation is code, not a fence
-  const indentOf = (text: string) => text.length - text.lastIndexOf('>') - 1
-  if (indentOf(prefix) > indentOf(openingPrefix) + 3) return false
-  return !rest.startsWith('>') && closesFence(rest, fence)
+  if (stripped.indent > openingIndent + MAX_FENCE_EXTRA_INDENT) return false
+  return !stripped.rest.includes('>') && closesFence(stripped.rest, fence)
 }
 
 function lineEndFrom(text: string, index: number): number {
@@ -88,12 +109,22 @@ function splitCode(text: string): string[] {
       const openingPrefix = line.match(CONTAINER_PREFIX)![0]
       const fence = matchOpeningFence(line.slice(openingPrefix.length))
       if (fence) {
+        const quotes = quoteCount(openingPrefix)
+        const openingIndent =
+          openingPrefix.length - openingPrefix.lastIndexOf('>') - 1
         let end = text.length
         let lineStart = lineEnd + 1
         while (lineStart <= text.length) {
           const nextEnd = lineEndFrom(text, lineStart)
-          const line = text.slice(lineStart, nextEnd)
-          if (closesFenceIn(line, fence, openingPrefix)) {
+          const stripped = stripQuotePrefix(
+            text.slice(lineStart, nextEnd),
+            quotes,
+          )
+          if (!stripped) {
+            end = lineStart - 1
+            break
+          }
+          if (closesFenceIn(stripped, fence, openingIndent)) {
             end = nextEnd
             break
           }

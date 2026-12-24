@@ -318,6 +318,15 @@ describe('latex-processing', () => {
       expect(processLatexTags(input)).toBe(input.replace('$b$', '$$$$b$$$$'))
     })
 
+    it('matches the block quote depth of an opening fence', () => {
+      expect(
+        processLatexTags('> ```md\n> > ```\n> $a$\n> ```\n> then $b$'),
+      ).toBe('> ```md\n> > ```\n> $a$\n> ```\n> then $$b$$')
+      expect(
+        processLatexTags('> ```bash\n> export PATH="$HOME:$PATH"\n\nthen $b$'),
+      ).toBe('> ```bash\n> export PATH="$HOME:$PATH"\n\nthen $$b$$')
+    })
+
     it('ends inline code only at a backtick run of the same length', () => {
       expect(processLatexTags('``a ` $b$ `` then $c$ and `d`')).toBe(
         '``a ` $b$ `` then $$c$$ and `d`',
