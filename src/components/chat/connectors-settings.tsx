@@ -1,5 +1,6 @@
 import { Modal, ModalDescription, ModalTitle } from '@/components/ui/modal'
 import { cn } from '@/components/ui/utils'
+import { PLUGIN_PRIVACY_URL } from '@/constants/external-links'
 import {
   useConnectorCatalog,
   type ConnectorCatalog,
@@ -32,6 +33,7 @@ import {
 } from '@tinfoilsh/tinfoil-icons'
 import {
   TfChevronDownAnimated,
+  TfExternalLinkAnimated,
   TfPlusAnimated,
   TfRefreshTwoArrowsAnimated,
 } from '@tinfoilsh/tinfoil-icons/animated'
@@ -787,7 +789,16 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
         </div>
         <p className="text-xs text-content-muted">
           Plugins let chats use tools from the apps you connect. Tinfoil never
-          sees what they return or what you sign in with.
+          sees what they return or what you sign in with.{' '}
+          <a
+            href={PLUGIN_PRIVACY_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-link underline underline-offset-2"
+          >
+            How plugin privacy works
+            <TfExternalLinkAnimated className="h-3 w-3" aria-hidden="true" />
+          </a>
         </p>
         <div className={cardClass}>
           {error ? (
