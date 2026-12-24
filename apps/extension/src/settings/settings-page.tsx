@@ -37,6 +37,7 @@ import {
   chosenEffort,
   chosenModel,
   chosenSearchEngine,
+  enterToNewline,
   privacyVerified,
   reviewActions,
   useSetting,
@@ -62,6 +63,7 @@ type SectionId = (typeof SECTIONS)[number]['id']
 
 const BROWSER_ALLOWED_LABEL = 'Allow Tinfoil to use Chrome'
 const REVIEW_ACTIONS_LABEL = 'Review actions before execution'
+const ENTER_TO_NEWLINE_LABEL = 'Press Enter for new line'
 const ACCOUNT_AVATAR_SIZE_PX = 48
 const NAV_AVATAR_SIZE_PX = 20
 const SHORTCUTS_URL = 'chrome://extensions/shortcuts'
@@ -509,6 +511,7 @@ function PrivacySection() {
 }
 
 function ShortcutsSection() {
+  const [newline, setNewline] = useSetting(enterToNewline)
   const [commands, setCommands] = useState<chrome.commands.Command[]>([])
   useEffect(() => {
     let current = true
@@ -534,6 +537,19 @@ function ShortcutsSection() {
   }, [])
   return (
     <Group title="Keyboard shortcuts">
+      <div className={CARD_CLASS_NAME}>
+        <Setting
+          label={ENTER_TO_NEWLINE_LABEL}
+          detail="When on, Enter inserts a new line. When off, Enter sends your message. Cmd/Ctrl+Enter always sends."
+        >
+          <ToggleSwitch
+            aria-label={ENTER_TO_NEWLINE_LABEL}
+            checked={newline ?? false}
+            disabled={newline === undefined}
+            onChange={setNewline}
+          />
+        </Setting>
+      </div>
       <ul className="divide-y divide-border-subtle rounded-lg border border-border-subtle bg-white dark:bg-surface-sidebar">
         {commands.map((command) => (
           <li
