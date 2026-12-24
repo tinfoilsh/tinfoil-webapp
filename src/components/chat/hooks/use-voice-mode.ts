@@ -37,6 +37,35 @@ const NO_MICROPHONE_ERRORS: readonly string[] = [
 ]
 
 const IPHONE_USER_AGENT = /\biPhone\b/i
+const CALL_AUDIO_TYPE = 'play-and-record'
+
+// Browsers with the Audio Session API can route the microphone and replies
+// together as a call. The browser still controls background capture.
+function configureCallAudio(signal: AbortSignal) {
+  const { audioSession } = navigator as Navigator & {
+    audioSession?: { type: string }
+  }
+  if (!audioSession) return
+  const previous = audioSession.type
+  if (previous === CALL_AUDIO_TYPE) return
+  try {
+    audioSession.type = CALL_AUDIO_TYPE
+  } catch {
+    return
+  }
+  signal.addEventListener(
+    'abort',
+    () => {
+      if (audioSession.type !== CALL_AUDIO_TYPE) return
+      try {
+        audioSession.type = previous
+      } catch {
+        // The browser may no longer allow the page to change audio routes.
+      }
+    },
+    { once: true },
+  )
+}
 
 /** The harness's last error of a session says no more than that it is over. */
 const SESSION_ENDED = 'session_ended'
@@ -334,6 +363,7 @@ export function useVoiceMode({
       const nativeEchoCancellation =
         !IPHONE_USER_AGENT.test(navigator.userAgent) &&
         navigator.mediaDevices?.getSupportedConstraints?.().echoCancellation
+      configureCallAudio(signal)
       const assistant = await VoiceAssistant.create({
         ...transport,
         session: {

@@ -125,6 +125,21 @@ beforeEach(() => {
 })
 
 describe('voice mode', () => {
+  it('keeps call audio and transcription active while hidden and restores the previous route on stop', async () => {
+    const audioSession = { type: 'playback' }
+    vi.stubGlobal('navigator', { audioSession })
+    const { chat } = voiceChat()
+    const { page } = await started(chat)
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    fireEvent(document, new Event('visibilitychange'))
+    tell(said('Still here'))
+    expect(chat.hear).toHaveBeenLastCalledWith('Still here')
+    expect(audioSession.type).toBe('play-and-record')
+    expect(assistant.close).not.toHaveBeenCalled()
+    act(() => page.result.current.stop())
+    expect(audioSession.type).toBe('playback')
+  })
+
   it.each(['connecting', 'microphone'])('stops during %s', async (phase) => {
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
     const frames = new Map<number, FrameRequestCallback>()
