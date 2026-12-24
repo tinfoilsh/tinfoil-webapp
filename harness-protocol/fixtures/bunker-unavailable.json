@@ -1,0 +1,263 @@
+{
+  "description": "An export fails because the Bunker is unavailable. Keep the failed step without adding a reply attachment.",
+  "frames": [
+    {
+      "id": 0,
+      "event": {
+        "type": "RUN_STARTED",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "threadId": "0000000000001_00000000-0000-4000-8000-000000000001",
+        "runId": "00000000000000000000000000000002",
+        "instance": "00000000000000000000000000000003"
+      }
+    },
+    {
+      "id": 1,
+      "event": {
+        "type": "MESSAGES_SNAPSHOT",
+        "timestamp": "2026-01-01T00:00:01Z",
+        "messages": [
+          {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "role": "user",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "content": "test message"
+          },
+          {
+            "id": "msg_00000000000000000000000000000005",
+            "role": "assistant",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "model": "kimi-k3",
+            "modelDisplayName": "Kimi K3",
+            "isError": false,
+            "isInterrupted": false,
+            "usage": {
+              "promptTokens": 0,
+              "completionTokens": 0
+            },
+            "timeline": [
+              {
+                "id": "msg_00000000000000000000000000000005_content_0",
+                "type": "content",
+                "content": "ok"
+              }
+            ]
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000006",
+            "role": "user",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "content": "test message"
+          }
+        ],
+        "hasOlder": false
+      }
+    },
+    {
+      "id": 2,
+      "event": {
+        "type": "STATE_SNAPSHOT",
+        "timestamp": "2026-01-01T00:00:02Z",
+        "snapshot": {
+          "thread": {
+            "id": "0000000000001_00000000-0000-4000-8000-000000000001",
+            "title": "New Chat",
+            "titleState": "placeholder",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "updatedAt": "2026-01-01T00:00:00Z",
+            "activityAt": "2026-01-01T00:00:00Z",
+            "projectId": null,
+            "model": "kimi-k3",
+            "webSearchEnabled": false,
+            "pinned": false,
+            "contextUsage": {
+              "usedTokens": 250,
+              "limitTokens": 6553,
+              "percentage": 3.8150465435678317
+            },
+            "activeRun": {
+              "runId": "00000000000000000000000000000002",
+              "expiresAt": "2026-01-01T00:00:00Z",
+              "instance": "00000000000000000000000000000003"
+            },
+            "messageCount": 3
+          },
+          "queue": [],
+          "rateLimit": {
+            "kind": null
+          }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "event": {
+        "type": "TOOL_CALL_START",
+        "timestamp": "2026-01-01T00:00:03Z",
+        "toolCallId": "out",
+        "toolCallName": "bunker_export",
+        "parentMessageId": "msg_00000000000000000000000000000007"
+      }
+    },
+    {
+      "id": 4,
+      "event": {
+        "type": "TOOL_CALL_ARGS",
+        "timestamp": "2026-01-01T00:00:04Z",
+        "toolCallId": "out",
+        "delta": "{\"path\":\"totals.csv\",\"summary\":\"Sharing the file\"}"
+      }
+    },
+    {
+      "id": 5,
+      "event": {
+        "type": "TOOL_CALL_END",
+        "timestamp": "2026-01-01T00:00:05Z",
+        "toolCallId": "out"
+      }
+    },
+    {
+      "id": 6,
+      "event": {
+        "type": "TOOL_CALL_RESULT",
+        "timestamp": "2026-01-01T00:00:06Z",
+        "messageId": "msg_00000000000000000000000000000008",
+        "toolCallId": "out",
+        "role": "tool",
+        "content": {
+          "error": "The Tinfoil Bunker could not be reached and the call did not run. Call bunker_export again once; if it fails again, tell the user the Tinfoil Bunker is unavailable.",
+          "code": "BUNKER_UNAVAILABLE"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "event": {
+        "type": "TEXT_MESSAGE_CHUNK",
+        "timestamp": "2026-01-01T00:00:07Z",
+        "messageId": "msg_00000000000000000000000000000007",
+        "role": "assistant",
+        "delta": "done"
+      }
+    },
+    {
+      "id": 8,
+      "event": {
+        "type": "STATE_SNAPSHOT",
+        "timestamp": "2026-01-01T00:00:08Z",
+        "snapshot": {
+          "thread": {
+            "id": "0000000000001_00000000-0000-4000-8000-000000000001",
+            "title": "New Chat",
+            "titleState": "placeholder",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "updatedAt": "2026-01-01T00:00:00Z",
+            "activityAt": "2026-01-01T00:00:00Z",
+            "projectId": null,
+            "model": "kimi-k3",
+            "webSearchEnabled": false,
+            "pinned": false,
+            "contextUsage": {
+              "usedTokens": 250,
+              "limitTokens": 6553,
+              "percentage": 3.8150465435678317
+            },
+            "activeRun": null,
+            "messageCount": 4
+          },
+          "queue": [],
+          "rateLimit": {
+            "kind": null
+          }
+        }
+      }
+    },
+    {
+      "id": 9,
+      "event": {
+        "type": "RUN_FINISHED",
+        "timestamp": "2026-01-01T00:00:09Z",
+        "threadId": "0000000000001_00000000-0000-4000-8000-000000000001",
+        "runId": "00000000000000000000000000000002",
+        "metadata": {
+          "messages": [
+            {
+              "id": "msg_00000000000000000000000000000007",
+              "model": "kimi-k3",
+              "modelDisplayName": "Kimi K3",
+              "usage": {
+                "promptTokens": 0,
+                "completionTokens": 0
+              },
+              "isError": false,
+              "isInterrupted": false
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0
+          },
+          "rateLimit": {
+            "kind": null
+          },
+          "cancelled": false
+        }
+      }
+    }
+  ],
+  "expected": {
+    "messages": [
+      {
+        "content": "test message",
+        "id": "00000000-0000-4000-8000-000000000004",
+        "role": "user",
+        "timeline": []
+      },
+      {
+        "id": "msg_00000000000000000000000000000005",
+        "role": "assistant",
+        "timeline": [
+          {
+            "content": "ok",
+            "id": "msg_00000000000000000000000000000005_content_0",
+            "type": "content"
+          }
+        ]
+      },
+      {
+        "content": "test message",
+        "id": "00000000-0000-4000-8000-000000000006",
+        "role": "user",
+        "timeline": []
+      },
+      {
+        "id": "msg_00000000000000000000000000000007",
+        "role": "assistant",
+        "timeline": [
+          {
+            "arguments": "{\"path\":\"totals.csv\",\"summary\":\"Sharing the file\"}",
+            "complete": true,
+            "id": "out",
+            "name": "bunker_export",
+            "progress": [],
+            "result": {
+              "error": "The Tinfoil Bunker could not be reached and the call did not run. Call bunker_export again once; if it fails again, tell the user the Tinfoil Bunker is unavailable.",
+              "code": "BUNKER_UNAVAILABLE"
+            },
+            "toolCallId": "out",
+            "type": "tool_call"
+          },
+          {
+            "content": "done",
+            "id": "msg_00000000000000000000000000000007_content_1",
+            "type": "content"
+          }
+        ]
+      }
+    ],
+    "title": "New Chat",
+    "titleState": "placeholder",
+    "status": "idle"
+  }
+}
