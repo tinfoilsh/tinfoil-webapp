@@ -375,15 +375,10 @@ function CatalogCard({
   }
   return (
     <li className="flex flex-col gap-2 rounded-lg border border-border-subtle bg-surface-raised p-3">
-      <div className="flex items-start gap-3">
+      <div className="flex items-center gap-3">
         <ConnectorIcon url={entry.url} name={entry.name} className="h-8 w-8" />
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-aeonik text-sm font-medium text-content-primary">
-            {entry.name}
-          </div>
-          <div className="truncate font-aeonik-fono text-xs text-content-muted">
-            {entry.vendor}
-          </div>
+        <div className="min-w-0 flex-1 truncate font-aeonik text-sm font-medium text-content-primary">
+          {entry.name}
         </div>
         {added ? (
           <span className="inline-flex shrink-0 items-center gap-1 text-xs text-content-muted">
@@ -407,9 +402,6 @@ function CatalogCard({
           </button>
         )}
       </div>
-      <p className="line-clamp-2 text-xs text-content-secondary">
-        {entry.description || entry.categories.join(' · ')}
-      </p>
       {error && (
         <p role="alert" className="text-xs text-red-600">
           {error}
