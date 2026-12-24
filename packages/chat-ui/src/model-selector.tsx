@@ -29,17 +29,28 @@ import { SteppedSlider } from './stepped-slider'
 import { SwitchTrack } from './toggle-switch'
 import { getUnzoomedViewportHeight } from './utils'
 
-export const EFFORT_OPTIONS: {
+export type EffortChoice = ReasoningEffort | 'off'
+
+export type EffortOption = {
+  value: EffortChoice
+  label: string
+  isDefault?: boolean
+}
+
+const GRADED_EFFORT_OPTIONS: {
   value: ReasoningEffort
   label: string
+  isDefault?: boolean
 }[] = [
   { value: 'low', label: 'Low' },
-  { value: 'medium', label: 'Medium' },
+  { value: 'medium', label: 'Medium', isDefault: DEFAULT_EFFORT === 'medium' },
   { value: 'high', label: 'High' },
 ]
 
-const EFFORT_EXPLAINER =
+export const EFFORT_EXPLAINER =
   'Higher effort means more thorough responses, but takes longer.'
+
+export const THINKING_EXPLAINER = 'Can think for more complex tasks'
 
 const INTELLIGENCE_EXPLAINER =
   'Higher intelligence picks a more capable model and thinks longer.'
@@ -102,8 +113,19 @@ export function getReasoningControls({
     onThinkingEnabledChange !== undefined
   const isThinkingActive = !showThinkingToggle || thinkingEnabled === true
   const currentEffort =
-    EFFORT_OPTIONS.find((o) => o.value === reasoningEffort) ?? EFFORT_OPTIONS[1]
-  const selectEffort = (value: ReasoningEffort) => {
+    GRADED_EFFORT_OPTIONS.find((o) => o.value === reasoningEffort) ??
+    GRADED_EFFORT_OPTIONS[1]
+  const effortOptions: EffortOption[] = showThinkingToggle
+    ? [{ value: 'off', label: 'Off' }, ...GRADED_EFFORT_OPTIONS]
+    : GRADED_EFFORT_OPTIONS
+  const selectedEffort: EffortChoice = isThinkingActive
+    ? currentEffort.value
+    : 'off'
+  const selectEffort = (value: EffortChoice) => {
+    if (value === 'off') {
+      onThinkingEnabledChange?.(false)
+      return
+    }
     if (!isThinkingActive) onThinkingEnabledChange?.(true)
     onEffortChange?.(value)
   }
@@ -112,6 +134,8 @@ export function getReasoningControls({
     showThinkingToggle,
     isThinkingActive,
     currentEffort,
+    effortOptions,
+    selectedEffort,
     selectEffort,
   }
 }
@@ -351,6 +375,8 @@ export function ModelSelector(props: ModelSelectorProps) {
     showThinkingToggle,
     isThinkingActive,
     currentEffort,
+    effortOptions,
+    selectedEffort,
     selectEffort,
   } = getReasoningControls(props)
 
@@ -364,8 +390,11 @@ export function ModelSelector(props: ModelSelectorProps) {
     (autoModel ? AUTO_MODEL_ROW_HEIGHT_PX + MENU_DIVIDER_HEIGHT_PX : 0) +
     (showIntelligenceSlider ? INTELLIGENCE_SLIDER_HEIGHT_PX : 0) +
     (showEffort || showThinkingToggle ? MENU_DIVIDER_HEIGHT_PX : 0) +
-    (showEffort ? EFFORT_ROW_HEIGHT_PX : 0) +
-    (showThinkingToggle ? THINKING_ROW_HEIGHT_PX : 0) +
+    (showEffort
+      ? EFFORT_ROW_HEIGHT_PX
+      : showThinkingToggle
+        ? THINKING_ROW_HEIGHT_PX
+        : 0) +
     MENU_DIVIDER_HEIGHT_PX +
     OTHER_MODELS_ROW_HEIGHT_PX
   const topModelCount = Math.max(
@@ -404,9 +433,8 @@ export function ModelSelector(props: ModelSelectorProps) {
   const renderEffortContent = () => (
     <>
       <p className="px-3 py-1 text-xs text-content-muted">{EFFORT_EXPLAINER}</p>
-      {EFFORT_OPTIONS.map((option) => {
-        const isActive =
-          isThinkingActive && currentEffort.value === option.value
+      {effortOptions.map((option) => {
+        const isActive = selectedEffort === option.value
         return (
           <button
             key={option.value}
@@ -417,7 +445,7 @@ export function ModelSelector(props: ModelSelectorProps) {
             {...menuItemHandlers(() => selectEffort(option.value))}
           >
             <span className="font-medium">{option.label}</span>
-            {option.value === DEFAULT_EFFORT && (
+            {option.isDefault && (
               <span className="rounded bg-surface-card px-1.5 py-0.5 text-xs text-content-muted">
                 Default
               </span>
@@ -552,58 +580,54 @@ export function ModelSelector(props: ModelSelectorProps) {
         {topModels.map((model) => renderModelItem(model))}
 
         {(showEffort || showThinkingToggle) && (
-          <div className="mx-3 my-1 border-t border-border-subtle" />
-        )}
+          <div className="@3xl/conversation:hidden">
+            <div className="mx-3 my-1 border-t border-border-subtle" />
+            {showEffort ? (
+              <>
+                <button
+                  ref={effortRowRef}
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={showEffortOptions}
+                  className={`flex w-full items-center justify-between rounded-md px-3 py-2.5 text-left text-sm font-medium transition-colors ${showEffortOptions ? 'bg-surface-card/70 text-content-primary' : 'text-content-secondary hover:bg-surface-card/70'}`}
+                  {...menuItemHandlers(() =>
+                    setShowEffortOptions((prev) => !prev),
+                  )}
+                >
+                  <span>Effort</span>
+                  <span className="flex items-center gap-1 text-content-muted">
+                    <span className="text-xs">
+                      {isThinkingActive ? currentEffort.label : 'Off'}
+                    </span>
+                    <TfChevronRightAnimated
+                      className={`h-4 w-4 transition-transform ${showEffortOptions && isMobileLayout ? 'rotate-90' : ''}`}
+                      aria-hidden="true"
+                    />
+                  </span>
+                </button>
 
-        {showEffort && (
-          <>
-            <button
-              ref={effortRowRef}
-              type="button"
-              aria-haspopup="menu"
-              aria-expanded={showEffortOptions}
-              className={`flex w-full items-center justify-between rounded-md px-3 py-2.5 text-left text-sm font-medium transition-colors ${showEffortOptions ? 'bg-surface-card/70 text-content-primary' : 'text-content-secondary hover:bg-surface-card/70'}`}
-              {...menuItemHandlers(() => setShowEffortOptions((prev) => !prev))}
-            >
-              <span>Effort</span>
-              <span className="flex items-center gap-1 text-content-muted">
-                <span className="text-xs">
-                  {isThinkingActive ? currentEffort.label : 'Off'}
-                </span>
-                <TfChevronRightAnimated
-                  className={`h-4 w-4 transition-transform ${showEffortOptions && isMobileLayout ? 'rotate-90' : ''}`}
-                  aria-hidden="true"
-                />
-              </span>
-            </button>
-
-            {showEffortOptions && isMobileLayout && renderEffortContent()}
-          </>
-        )}
-
-        {showThinkingToggle && (
-          <>
-            {showEffort && showEffortOptions && isMobileLayout && (
-              <div className="mx-3 my-1 border-t border-border-subtle" />
+                {showEffortOptions && isMobileLayout && renderEffortContent()}
+              </>
+            ) : (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isThinkingActive}
+                className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2.5 text-left text-sm font-medium text-content-secondary transition-colors hover:bg-surface-card/70"
+                {...menuItemHandlers(() =>
+                  onThinkingEnabledChange?.(!isThinkingActive),
+                )}
+              >
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span>Thinking</span>
+                  <span className="text-xs font-normal text-content-muted">
+                    {THINKING_EXPLAINER}
+                  </span>
+                </div>
+                <SwitchTrack checked={isThinkingActive} />
+              </button>
             )}
-            <button
-              type="button"
-              role="switch"
-              aria-checked={isThinkingActive}
-              className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2.5 text-left text-sm font-medium text-content-secondary transition-colors hover:bg-surface-card/70"
-              {...menuItemHandlers(() =>
-                onThinkingEnabledChange?.(!isThinkingActive),
-              )}
-            >
-              <div className="flex min-w-0 flex-1 flex-col">
-                <span>Thinking</span>
-                <span className="text-xs font-normal text-content-muted">
-                  Can think for more complex tasks
-                </span>
-              </div>
-              <SwitchTrack checked={isThinkingActive} />
-            </button>
-          </>
+          </div>
         )}
 
         {otherModels.length > 0 && (
@@ -633,7 +657,7 @@ export function ModelSelector(props: ModelSelectorProps) {
           ref={effortFlyoutRef}
           role="menu"
           aria-label="Reasoning effort"
-          className="absolute rounded-lg border border-border-subtle bg-surface-chat p-2 shadow-lg"
+          className="absolute rounded-lg border border-border-subtle bg-surface-chat p-2 shadow-lg @3xl/conversation:hidden"
           style={{
             width: `${EFFORT_FLYOUT_WIDTH_PX}px`,
             top: `${effortFlyout?.top ?? 0}px`,
