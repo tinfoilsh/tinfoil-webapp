@@ -60,12 +60,14 @@ info:
     - A change to what a ThreadRecord or a stored row holds changes its
       recordVersion. The harness reads a record in a version it knows as
       written, reads one without a version as an older client kept it, and
-      refuses any other with RECORD_UNSUPPORTED. It knows versions 1, 2 and 3;
+      refuses any other with RECORD_UNSUPPORTED. It knows versions 1 through 4;
       version 2 adds compaction markers to chats and is otherwise version 1,
       and version 3 adds readAloudSpeed, accent, alwaysNotifyEnabled and
       promptCacheSecret to profiles, research to replies, original to chat
       attachments, file to project documents, connector to a tool call's
       display, and written to questions widget calls and answered questions.
+      Version 4 adds the inherited export IDs to a stored Bunker fork only.
+      Device chat transcripts omit this server-owned field.
       A harness reads a version before it writes it. A member of a stored row it
       does not name is read past, since other clients of the same rows write
       members of their own; the harness leaves such members out when it

@@ -299,6 +299,16 @@
   "expected": {
     "messages": [
       {
+        "attachments": [
+          {
+            "id": "000000000000000000000000000000000005",
+            "kind": "document",
+            "fileName": "sales.csv",
+            "mimeType": "text/csv; charset=utf-8",
+            "size": 30,
+            "hasOriginal": true
+          }
+        ],
         "content": "test message",
         "id": "00000000-0000-4000-8000-000000000004",
         "role": "user",
