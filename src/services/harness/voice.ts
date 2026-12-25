@@ -135,6 +135,15 @@ export const VOICE_INTERRUPTION_MODE = 'intentional'
 export const VOICE_LOUDNESS = 1.8
 
 /**
+ * How many times in a row the voice client opens the session again when the
+ * network takes its connection, before the conversation ends. The chat
+ * service keeps a session for fifteen seconds after its client's connection
+ * closed, and three tries of the client end within fifteen seconds: at once,
+ * then after one and two seconds, each with four seconds to open.
+ */
+export const VOICE_RETURNS = 3
+
+/**
  * Whether the open chat can have a spoken conversation. The harness carries
  * one in a chat this device keeps, which the device sends as it opens, and
  * in a chat the harness stores where it says so, once the content key that
