@@ -671,3 +671,73 @@ it('shows a shared reply’s Bunker step as a line that opens nothing, without i
   expect(document.body).not.toHaveTextContent('41 sales.csv')
   expect(screen.queryByRole('region', { name: 'Tinfoil Bunker' })).toBeNull()
 })
+
+it('shows stripped result-less shared Bunker steps as completed summaries, not stopped', () => {
+  render(
+    <SharedChatView
+      isDarkMode={false}
+      model={model}
+      chatData={{
+        title: 'Shared chat',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        messages: [
+          {
+            id: 'message-1',
+            role: 'user',
+            content: 'Make a dashboard',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            id: 'message-2',
+            role: 'assistant',
+            content: 'Published the chart.',
+            createdAt: '2026-01-01T00:00:01.000Z',
+            timeline: [
+              {
+                id: 'view-1',
+                type: 'tool_call',
+                toolCallId: 'view-1',
+                name: 'bunker_view_image',
+                complete: true,
+                arguments: JSON.stringify({
+                  summary: 'Inspecting the rendered chart',
+                }),
+              },
+              {
+                id: 'pub-1',
+                type: 'tool_call',
+                toolCallId: 'pub-1',
+                name: 'bunker_publish_artifact',
+                complete: true,
+                arguments: JSON.stringify({
+                  summary: 'Publishing the Q4 dashboard',
+                }),
+              },
+              {
+                id: 'b1',
+                type: 'content',
+                content: 'Published the chart.',
+              },
+            ],
+          },
+        ],
+      }}
+    />,
+  )
+
+  expect(document.body).not.toHaveTextContent('stopped')
+  const group = screen.getByRole('button', {
+    name: /Worked in a Tinfoil Bunker/,
+  })
+  fireEvent.click(group)
+  expect(
+    screen.getByRole('button', {
+      name: 'Finished working Inspecting the rendered chart',
+    }),
+  ).toBeDisabled()
+  expect(
+    screen.getByRole('button', {
+      name: 'Finished working Publishing the Q4 dashboard',
+    }),
+  ).toBeDisabled()
+})

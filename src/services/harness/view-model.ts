@@ -283,12 +283,17 @@ const CUT_OFF_EXITS: ReadonlySet<unknown> = new Set([124, 137])
 // as a harness that does not name that code answers each call a stop cuts
 // off.
 function bunkerStepStatus(
-  result: unknown,
+  block: WireBlock,
   streaming: boolean,
   cutByStop: boolean,
+  shared: boolean,
 ): TimelineBunkerStepBlock['status'] {
-  if (result === undefined || result === null)
-    return streaming ? 'running' : 'stopped'
+  const { result } = block
+  if (result === undefined || result === null) {
+    if (streaming) return 'running'
+    if (shared && block.complete !== false && !cutByStop) return 'completed'
+    return 'stopped'
+  }
   const failure = bunkerFailure(result)
   if (failure)
     return failure.code === BUNKER_FAILURE_CODES.callStopped ||
@@ -306,10 +311,11 @@ function bunkerStep(
   streaming: boolean,
   cutByStop: boolean,
   starting: boolean,
+  shared: boolean,
 ): TimelineBunkerStepBlock {
   const args = parsed(block.arguments)
   const summary = bunkerSummary(args)
-  const status = bunkerStepStatus(block.result, streaming, cutByStop)
+  const status = bunkerStepStatus(block, streaming, cutByStop, shared)
   const code = bunkerFailure(block.result)?.code
   const verifiedAt = bunkerVerifiedAt(block)
   return {
@@ -374,9 +380,10 @@ function toolBlock(
   streaming: boolean,
   cutByStop = false,
   starting = false,
+  shared = false,
 ): TimelineBlock | null {
   if (BUNKER_TOOL_NAMES.has(block.name ?? ''))
-    return bunkerStep(block, streaming, cutByStop, starting)
+    return bunkerStep(block, streaming, cutByStop, starting, shared)
   const toolCallId = block.toolCallId ?? block.id
   const { display } = block
   const reported = display && toolStatus(display.status)
@@ -632,6 +639,7 @@ export function messageView(
   },
   streaming = false,
   summaries: Readonly<Record<string, string>> = {},
+  shared = false,
 ): Message {
   const blocks = message.timeline ?? []
   // Where the Bunker calls that end a stopped reply begin, which are the
@@ -672,6 +680,7 @@ export function messageView(
         streaming,
         index >= stopped,
         index === firstBunkerCall,
+        shared,
       ) ?? []
     )
   })
