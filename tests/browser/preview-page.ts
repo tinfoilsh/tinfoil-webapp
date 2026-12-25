@@ -22,9 +22,17 @@ export async function previewPage(page: Page, contents: string) {
       format: 'esm',
       jsx: 'automatic',
       bundle: true,
+      outfile: 'chat.js',
       write: false,
     }),
   ])
+  const bundleJs = bundle.outputFiles.find((file) =>
+    file.path.endsWith('.js'),
+  )!.text
+  const bundleCss = bundle.outputFiles
+    .filter((file) => file.path.endsWith('.css'))
+    .map((file) => file.text)
+    .join('\n')
   await page.route('**/*', (route) => {
     const { origin, pathname } = new URL(route.request().url())
     if (origin !== ORIGIN) return route.abort()
@@ -47,12 +55,12 @@ export async function previewPage(page: Page, contents: string) {
       case '/chat.css':
         return route.fulfill({
           contentType: 'text/css',
-          body: `${globals}\n${styles.css}`,
+          body: `${globals}\n${styles.css}\n${bundleCss}`,
         })
       case '/chat.js':
         return route.fulfill({
           contentType: 'text/javascript',
-          body: bundle.outputFiles[0].text,
+          body: bundleJs,
         })
       default:
         if (/^\/fonts\/[\w-]+\.woff2$/.test(pathname))
