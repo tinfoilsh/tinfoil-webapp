@@ -1,5 +1,6 @@
 import { Favicon } from '@/components/ui/favicon'
 import { Modal, ModalTitle } from '@/components/ui/modal'
+import { cn } from '@/components/ui/utils'
 import type { AutoIntelligenceLevelId, BaseModel } from '@/config/models'
 import { PRIVACY_POLICY_URL, TERMS_URL } from '@/constants/external-links'
 import { useHarness } from '@/services/harness/provider'
@@ -354,8 +355,16 @@ export const WelcomeScreen = memo(function WelcomeScreen({
           which opens below the input, has room on tall screens. */}
       {/* On desktop the privacy and legal notices share the space equally
           above and below the greeting, composer and visible questions. */}
-      <div className="flex min-h-40 w-full flex-[2] items-center justify-center px-8 md:min-h-fit md:flex-1">
-        <WelcomePrivacyButton onClick={() => setIsPrivacyOpen(true)} />
+      <div
+        className={cn(
+          'flex min-h-40 w-full flex-[2] items-center justify-center px-8 md:min-h-fit md:flex-1',
+          '@xl/conversation:items-start @xl/conversation:pb-4',
+          isTemporaryMode ? '@xl/conversation:pt-2' : '@xl/conversation:pt-4',
+        )}
+      >
+        <div className="flex items-center @xl/conversation:min-h-10">
+          <WelcomePrivacyButton onClick={() => setIsPrivacyOpen(true)} />
+        </div>
       </div>
       <div className="relative z-10 flex w-full max-w-4xl justify-center px-8 md:py-4">
         <div className="w-full max-w-2xl">
@@ -474,11 +483,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                 <ConnectorsAnnouncement
                   key={user.id}
                   api={api}
-                  seen={
-                    user.publicMetadata[
-                      CONSTANTS.CONNECTORS_ANNOUNCEMENT_KEY
-                    ] === true
-                  }
+                  user={user}
                   onExplore={connectors.onManage}
                 />
               )}

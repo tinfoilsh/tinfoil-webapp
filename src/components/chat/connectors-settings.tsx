@@ -1,5 +1,6 @@
 import { Modal, ModalDescription, ModalTitle } from '@/components/ui/modal'
 import { cn } from '@/components/ui/utils'
+import { PLUGIN_PRIVACY_URL } from '@/constants/external-links'
 import {
   useConnectorCatalog,
   type ConnectorCatalog,
@@ -32,6 +33,7 @@ import {
 } from '@tinfoilsh/tinfoil-icons'
 import {
   TfChevronDownAnimated,
+  TfExternalLinkAnimated,
   TfPlusAnimated,
   TfRefreshTwoArrowsAnimated,
 } from '@tinfoilsh/tinfoil-icons/animated'
@@ -375,15 +377,10 @@ function CatalogCard({
   }
   return (
     <li className="flex flex-col gap-2 rounded-lg border border-border-subtle bg-surface-raised p-3">
-      <div className="flex items-start gap-3">
+      <div className="flex items-center gap-3">
         <ConnectorIcon url={entry.url} name={entry.name} className="h-8 w-8" />
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-aeonik text-sm font-medium text-content-primary">
-            {entry.name}
-          </div>
-          <div className="truncate font-aeonik-fono text-xs text-content-muted">
-            {entry.vendor}
-          </div>
+        <div className="min-w-0 flex-1 truncate font-aeonik text-sm font-medium text-content-primary">
+          {entry.name}
         </div>
         {added ? (
           <span className="inline-flex shrink-0 items-center gap-1 text-xs text-content-muted">
@@ -407,14 +404,6 @@ function CatalogCard({
           </button>
         )}
       </div>
-      <p className="line-clamp-2 text-xs text-content-secondary">
-        {entry.description || entry.categories.join(' · ')}
-      </p>
-      {entry.url === GITHUB_CONNECTOR && !added && (
-        <p className="text-xs text-content-secondary">
-          For private code: <GitHubRepositories /> first, then connect.
-        </p>
-      )}
       {error && (
         <p role="alert" className="text-xs text-red-600">
           {error}
@@ -800,7 +789,16 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
         </div>
         <p className="text-xs text-content-muted">
           Plugins let chats use tools from the apps you connect. Tinfoil never
-          sees what they return or what you sign in with.
+          sees what they return or what you sign in with.{' '}
+          <a
+            href={PLUGIN_PRIVACY_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-link underline underline-offset-2"
+          >
+            How plugin privacy works
+            <TfExternalLinkAnimated className="h-3 w-3" aria-hidden="true" />
+          </a>
         </p>
         <div className={cardClass}>
           {error ? (

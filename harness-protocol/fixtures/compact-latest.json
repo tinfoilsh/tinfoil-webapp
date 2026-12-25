@@ -272,7 +272,7 @@
               "limitTokens": 6553,
               "percentage": 2.823134442240195
             },
-            "recordVersion": 2
+            "recordVersion": 3
           },
           "usage": {
             "prompt_tokens": 0,

@@ -20,7 +20,7 @@ import { useReloadHold } from '@/services/reload-when-updated'
 import type { VoiceStatus } from '@tinfoil/chat-ui/voice-bar'
 import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { VoiceAssistant, type ServerEvent } from 'tinfoil-voice'
+import { VoiceAssistant, type Activity, type ServerEvent } from 'tinfoil-voice'
 import { CONSTANTS } from '../constants'
 import { lettersOf, type SpokenReply } from './use-spoken-messages'
 import { useStableHandlers } from './use-stable-handlers'
@@ -41,6 +41,35 @@ const NO_MICROPHONE_ERRORS: readonly string[] = [
 ]
 
 const IPHONE_USER_AGENT = /\biPhone\b/i
+const CALL_AUDIO_TYPE = 'play-and-record'
+
+// Browsers with the Audio Session API can route the microphone and replies
+// together as a call. The browser still controls background capture.
+function configureCallAudio(signal: AbortSignal) {
+  const { audioSession } = navigator as Navigator & {
+    audioSession?: { type: string }
+  }
+  if (!audioSession) return
+  const previous = audioSession.type
+  if (previous === CALL_AUDIO_TYPE) return
+  try {
+    audioSession.type = CALL_AUDIO_TYPE
+  } catch {
+    return
+  }
+  signal.addEventListener(
+    'abort',
+    () => {
+      if (audioSession.type !== CALL_AUDIO_TYPE) return
+      try {
+        audioSession.type = previous
+      } catch {
+        // The browser may no longer allow the page to change audio routes.
+      }
+    },
+    { once: true },
+  )
+}
 
 /** The harness's last error of a session says no more than that it is over. */
 const SESSION_ENDED = 'session_ended'
@@ -189,10 +218,17 @@ export function useVoiceMode({
       // The assistant's activity can mask an interruption, so follow the
       // microphone's speech detector independently of playback.
       let microphoneReady = false
+      let transcriptionReady = false
+      let activity: Activity = 'listening'
+      const showActivity = () => {
+        if (microphoneReady)
+          setStatus(transcriptionReady ? activity : 'transcription')
+      }
       let callerSpeaking = false
       // A reply the assistant is still working on is not silence: one that
       // searches the web can take longer than the timeout to begin playing.
-      let assistantReplying = false
+      const assistantReplying = () =>
+        activity === 'thinking' || activity === 'speaking'
       // Nor is the wait for the reply to a turn that was heard: the harness
       // holds one back for a while when the caller may go on.
       let replyOwed = false
@@ -202,7 +238,7 @@ export function useVoiceMode({
         if (!microphoneReady) return
         if (
           callerSpeaking ||
-          assistantReplying ||
+          assistantReplying() ||
           replyOwed ||
           transcribing.size > 0
         ) {
@@ -259,6 +295,13 @@ export function useVoiceMode({
       const onEvent = (event: ServerEvent) => {
         if (signal.aborted) return
         switch (event.type) {
+          case 'service.status':
+            if (event.service !== 'transcription') break
+            // A reconnect during a call must not replace the draft or take focus.
+            if (microphoneReady && transcriptionReady) break
+            transcriptionReady = event.state === 'ready'
+            showActivity()
+            break
           case 'session.updated': {
             const { model, voice, speed } = event.session.audio.output
             conversation.voice = { model, voice, speed }
@@ -351,6 +394,7 @@ export function useVoiceMode({
       const nativeEchoCancellation =
         !IPHONE_USER_AGENT.test(navigator.userAgent) &&
         navigator.mediaDevices?.getSupportedConstraints?.().echoCancellation
+      configureCallAudio(signal)
       const assistant = await VoiceAssistant.create({
         ...transport,
         session: {
@@ -366,11 +410,11 @@ export function useVoiceMode({
         loudness: VOICE_LOUDNESS,
         ducking: false,
         onEvent,
-        onActivity: (activity) => {
+        onActivity: (next) => {
           if (signal.aborted) return
-          assistantReplying = activity === 'thinking' || activity === 'speaking'
+          activity = next
           watchSilence()
-          setStatus(activity)
+          showActivity()
         },
         onSpoken: (words) => {
           if (signal.aborted || words.response_id !== replying) return
@@ -397,6 +441,7 @@ export function useVoiceMode({
       await assistant.startMicrophone()
       if (signal.aborted) return
       microphoneReady = true
+      showActivity()
       watchSilence()
       // Once the replies are no longer followed, the chat would no longer
       // show what is said.

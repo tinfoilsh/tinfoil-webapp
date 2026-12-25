@@ -89,8 +89,27 @@ test('the voice pattern reacts behind an editable draft with a separate Stop but
   await page.setContent(
     '<button id="speak">Speak</button><main style="max-width: 40rem; margin: 12rem auto; padding: 0 1rem"></main>',
   )
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.addStyleTag({ content: styles.css })
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
+  const wave = page.locator('canvas')
+  const opacity = await wave.evaluate((canvas) => {
+    const [fade] = canvas.getAnimations()
+    const duration = Number(fade.effect!.getTiming().duration)
+    fade.pause()
+    return [0, 0.5, 1].map((progress) => {
+      fade.currentTime = duration * progress
+      return Number(getComputedStyle(canvas).opacity)
+    })
+  })
+  expect(opacity[0]).toBe(0)
+  expect(opacity[1]).toBeGreaterThan(0)
+  expect(opacity[1]).toBeLessThan(1)
+  expect(opacity[2]).toBe(1)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  expect(await wave.evaluate((canvas) => canvas.getAnimations().length)).toBe(0)
+  await expect(wave).toHaveCSS('opacity', '1')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   const colors = await page.locator('canvas').evaluate((canvas) => {
     const rgbOf = (token: string): [number, number, number] => {
       const probe = document.createElement('canvas').getContext('2d')!

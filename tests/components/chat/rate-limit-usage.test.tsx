@@ -281,7 +281,7 @@ describe('RateLimitUsage', () => {
       screen.getByRole('progressbar', { name: '24 hours' }),
     ).toHaveAttribute('aria-valuenow', '21')
     expect(
-      screen.getByRole('progressbar', { name: 'Calendar month' }),
+      screen.getByRole('progressbar', { name: 'Billing month' }),
     ).toHaveAttribute('aria-valuenow', '5')
     expect(screen.getByText('42.9% used')).toBeInTheDocument()
     expect(screen.getByText('21% used')).toBeInTheDocument()
@@ -307,7 +307,7 @@ describe('RateLimitUsage', () => {
     expect(screen.getByText('100% used')).toBeInTheDocument()
     expect(screen.getByText('>99.9% used')).toBeInTheDocument()
     expect(screen.getByText('0.9% used')).toBeInTheDocument()
-    const month = screen.getByRole('progressbar', { name: 'Calendar month' })
+    const month = screen.getByRole('progressbar', { name: 'Billing month' })
     expect(month).toHaveAttribute('aria-valuenow', '0.87')
     expect(month).toHaveAttribute('aria-valuetext', '0.9%')
   })

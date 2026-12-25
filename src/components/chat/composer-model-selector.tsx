@@ -8,11 +8,12 @@ import {
   ListboxOption,
   ListboxOptions,
 } from '@headlessui/react'
-import type { ReasoningEffort } from '@tinfoil/chat-client/models'
 import {
-  EFFORT_OPTIONS,
+  EFFORT_EXPLAINER,
   getReasoningControls,
   preloadModelIcons,
+  THINKING_EXPLAINER,
+  type EffortChoice,
   type ModelSelectorProps,
 } from '@tinfoil/chat-ui/model-selector'
 import { TfBoxCheckmark, TfBrain } from '@tinfoilsh/tinfoil-icons'
@@ -24,7 +25,7 @@ type SelectorProps = Omit<ModelSelectorProps, 'autoLevels'> & {
   autoIntelligence: AutoIntelligenceLevelId
 }
 
-type Choice = ReasoningEffort | 'on' | 'off'
+type Choice = EffortChoice | 'on'
 const MENU_GAP_PX = 8
 
 function ReasoningSelector(props: SelectorProps) {
@@ -32,26 +33,31 @@ function ReasoningSelector(props: SelectorProps) {
     showEffort,
     showThinkingToggle,
     isThinkingActive,
-    currentEffort,
+    effortOptions,
+    selectedEffort,
     selectEffort,
   } = getReasoningControls(props)
   if (!showEffort && !showThinkingToggle) return null
 
-  const options: { value: Choice; label: string }[] = []
-  if (showThinkingToggle) options.push({ value: 'off', label: 'Off' })
-  if (showEffort) options.push(...EFFORT_OPTIONS)
-  else options.push({ value: 'on', label: 'On' })
-  const current = !isThinkingActive
-    ? 'off'
-    : showEffort
-      ? currentEffort.value
-      : 'on'
+  const options: { value: Choice; label: string; isDefault?: boolean }[] =
+    showEffort
+      ? effortOptions
+      : [
+          { value: 'off', label: 'Off' },
+          { value: 'on', label: 'On' },
+        ]
+  const current: Choice = showEffort
+    ? selectedEffort
+    : isThinkingActive
+      ? 'on'
+      : 'off'
   const label = options.find((option) => option.value === current)?.label
   const name = showEffort ? 'Reasoning effort' : 'Thinking'
+  const explainer = showEffort ? EFFORT_EXPLAINER : THINKING_EXPLAINER
 
   const select = (choice: Choice) => {
-    if (choice === 'off' || choice === 'on') {
-      props.onThinkingEnabledChange?.(choice === 'on')
+    if (choice === 'on') {
+      props.onThinkingEnabledChange?.(true)
     } else {
       selectEffort(choice)
     }
@@ -84,19 +90,25 @@ function ReasoningSelector(props: SelectorProps) {
           to: props.preferredPosition === 'below' ? 'bottom end' : 'top end',
           gap: MENU_GAP_PX,
         }}
-        className="z-[60] w-44 rounded-lg border border-border-subtle bg-surface-chat p-2 font-aeonik-fono text-sm text-content-secondary shadow-lg focus:outline-none"
+        className="z-[60] w-60 rounded-lg border border-border-subtle bg-surface-chat p-2 font-aeonik-fono text-sm text-content-secondary shadow-lg focus:outline-none"
       >
-        <div className="px-3 py-1 text-xs text-content-muted">{name}</div>
-        {options.map(({ value, label }) => (
+        <p className="px-3 py-1 text-xs text-content-muted">{explainer}</p>
+        {options.map(({ value, label, isDefault }) => (
           <ListboxOption
             key={value}
             value={value}
-            className="flex cursor-pointer items-center justify-between rounded-md px-3 py-2 font-medium data-[focus]:bg-surface-card/70 data-[selected]:bg-primary/20 data-[selected]:text-content-primary"
+            className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 data-[focus]:bg-surface-card/70 data-[selected]:bg-primary/20 data-[selected]:text-content-primary"
           >
-            {label}
+            <span className="font-medium">{label}</span>
+            {isDefault && (
+              <span className="rounded bg-surface-card px-1.5 py-0.5 text-xs text-content-muted">
+                Default
+              </span>
+            )}
+            <span className="flex-1" />
             {current === value && (
               <TfBoxCheckmark
-                className="h-4 w-4 text-highlight"
+                className="h-4 w-4 flex-none text-highlight"
                 aria-hidden="true"
               />
             )}

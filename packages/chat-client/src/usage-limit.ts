@@ -58,7 +58,7 @@ export function usageWindowLabel(
   plan: UsagePlan,
 ): string {
   if (window.id === 'month') {
-    return plan === CHAT_PLAN ? 'Calendar month' : 'Billing month'
+    return 'Billing month'
   }
   const hours = isUsageWindow(window.window_hours)
     ? window.window_hours

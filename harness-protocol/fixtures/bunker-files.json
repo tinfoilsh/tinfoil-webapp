@@ -1,5 +1,5 @@
 {
-  "description": "A turn that sends the Bunker keys, whose reply runs a command with remote_bash on a file the user attached, which the harness copied into the chat's directory in the Bunker, and gives the user the result with bunker_export, which attaches it to the reply.",
+  "description": "A stored turn with bunker: true. Its reply runs a command with remote_bash on a file the user attached, which the harness copied into the chat's directory in the Bunker, and gives the user the result with bunker_export, which attaches it to the reply.",
   "frames": [
     {
       "id": 0,
@@ -299,6 +299,16 @@
   "expected": {
     "messages": [
       {
+        "attachments": [
+          {
+            "id": "000000000000000000000000000000000005",
+            "kind": "document",
+            "fileName": "sales.csv",
+            "mimeType": "text/csv; charset=utf-8",
+            "size": 30,
+            "hasOriginal": true
+          }
+        ],
         "content": "test message",
         "id": "00000000-0000-4000-8000-000000000004",
         "role": "user",
@@ -322,6 +332,18 @@
         "timeline": []
       },
       {
+        "attachments": [
+          {
+            "id": "00000000000000000000000000000000000b",
+            "kind": "document",
+            "fileName": "totals.csv",
+            "mimeType": "text/csv; charset=utf-8",
+            "size": 3,
+            "hasOriginal": true,
+            "originalFileName": "totals.csv",
+            "originalMimeType": "text/csv; charset=utf-8"
+          }
+        ],
         "id": "msg_00000000000000000000000000000008",
         "role": "assistant",
         "timeline": [

@@ -100,15 +100,19 @@ describe('the Plugins settings', () => {
       }),
     )
     const add = await screen.findByRole('button', { name: 'Connect GitHub' })
+    const card = within(add.closest('li')!)
+    expect(card.getByText('GitHub')).toBeInTheDocument()
+    expect(card.queryByText('Developer tools')).toBeNull()
+    expect(card.queryByRole('link')).toBeNull()
+    fireEvent.click(add)
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'GitHub details' }),
+    )
     expect(
       screen.getByRole('link', { name: 'Choose repositories on GitHub' }),
     ).toHaveAttribute(
       'href',
       'https://github.com/apps/tinfoil-chat-connector/installations/new',
-    )
-    fireEvent.click(add)
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'GitHub details' }),
     )
     expect(requests('/v1/connectors/add')).toEqual([
       [
