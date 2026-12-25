@@ -1,5 +1,5 @@
 import { MessageContent } from '@/components/chat/renderers/components/MessageContent'
-import { render } from '@testing-library/react'
+import { render, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 function swatchesIn(container: HTMLElement) {
@@ -32,14 +32,15 @@ describe('hex color swatches in rendered markdown', () => {
     for (const swatch of swatches) {
       expect(swatch).toHaveAttribute('aria-hidden', 'true')
       expect(swatch.textContent).toBe('')
-      expect(swatch.style.backgroundColor).not.toBe('')
+      expect(swatch.nextSibling?.textContent).toBe(swatch.dataset.colorSwatch)
+      expect(swatch.style.backgroundColor).toBe(swatch.dataset.colorSwatch)
     }
   })
 
   it('skips fenced code blocks, links, 3-digit hashes, and non-boundary tokens', () => {
     const markdown = [
       'Issue #123 and #abc, link [anchor](https://example.com/#004444),',
-      'embedded foo#004444, double ##004444, entity &#004444, and overlong #0044441.',
+      'embedded foo#004444, double ##004444, entity &#004444, suffix #004444_foo, and overlong #0044441.',
       '',
       '```css',
       ':root { --accent: #004444; }',
@@ -50,6 +51,17 @@ describe('hex color swatches in rendered markdown', () => {
       <MessageContent content={markdown} isDarkMode={false} />,
     )
 
+    expect(swatchesIn(container)).toHaveLength(0)
+  })
+
+  it('skips hex literals inside rendered KaTeX math blocks', async () => {
+    const { container } = render(
+      <MessageContent content={'$$\\text{\\#004444}$$'} isDarkMode={false} />,
+    )
+
+    await waitFor(() =>
+      expect(container.querySelector('.katex')).not.toBeNull(),
+    )
     expect(swatchesIn(container)).toHaveLength(0)
   })
 
@@ -65,5 +77,7 @@ describe('hex color swatches in rendered markdown', () => {
     const swatches = swatchesIn(container)
     expect(swatches.map((el) => el.dataset.colorSwatch)).toEqual(['#004444'])
     expect(swatches[0]).toHaveAttribute('aria-hidden', 'true')
+    expect(swatches[0].nextElementSibling).toHaveClass('animate-stream-fade')
+    expect(swatches[0].nextElementSibling?.textContent).toBe('#004444')
   })
 })

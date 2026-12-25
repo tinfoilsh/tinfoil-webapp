@@ -4,7 +4,7 @@ import type { Element, ElementContent, Root, RootContent } from 'hast'
 // token boundaries, avoiding issue numbers (#123), entity refs (&#004444),
 // and identifiers with embedded hashes (foo#004444).
 const HEX_COLOR_PATTERN =
-  /(?<![0-9a-zA-Z_#&])#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z])/g
+  /(?<![0-9a-zA-Z_#&])#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z_#&])/g
 
 const SKIPPED_ELEMENTS = new Set(['pre', 'svg', 'math', 'annotation', 'a'])
 const KATEX_CLASS_NAME = 'katex'
