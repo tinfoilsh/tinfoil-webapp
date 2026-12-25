@@ -133,7 +133,8 @@ export function summarizeWorkInjection(
     if (
       block.type === 'thinking' ||
       block.type === 'bunker_step' ||
-      block.type === 'connector_call'
+      block.type === 'connector_call' ||
+      block.type === 'content'
     )
       continue
     if (block.type === 'web_search') {

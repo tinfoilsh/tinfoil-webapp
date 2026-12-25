@@ -1,5 +1,6 @@
 import type {
   TimelineBlock,
+  TimelineContentBlock,
   TimelineToolCallBlock,
 } from '@/components/chat/types'
 import { isAnyURLFetching } from '../components/URLFetchProcess'
@@ -9,7 +10,9 @@ export type TimelineSegment =
   | { kind: 'block'; block: TimelineBlock; blockIndex: number }
   | { kind: 'work'; key: string; blocks: WorkBlock[] }
 
-function isWorkBlock(block: TimelineBlock): block is WorkBlock {
+type TraceBlock = Exclude<WorkBlock, TimelineContentBlock>
+
+function isTraceBlock(block: TimelineBlock): block is TraceBlock {
   return (
     block.type === 'thinking' ||
     block.type === 'web_search' ||
@@ -95,8 +98,11 @@ export function isRunningStep(block: TimelineBlock): boolean {
 /**
  * Groups consecutive trace blocks (thinking, web search, URL fetches, Bunker
  * steps and connector calls) into
- * a single "work" segment so the renderer can collapse them behind one row. Runs of a single block are left as plain blocks; answer
- * text and GenUI widgets end a run. A research's steps always show as a run,
+ * a single "work" segment so the renderer can collapse them behind one row.
+ * Text blocks between trace blocks (with no GenUI widget in between) fold into
+ * the same work segment as intermediate commentary, leaving leading text,
+ * final answer text and GenUI widgets outside. Runs of a single block are left
+ * as plain blocks. A research's steps always show as a run,
  * even a single one, as its first is while the research starts.
  */
 export function segmentTimeline(
@@ -106,6 +112,19 @@ export function segmentTimeline(
   const segments: TimelineSegment[] = []
   let run: WorkBlock[] = []
   let runStartIndex = -1
+  let pendingText: Array<{ block: TimelineContentBlock; blockIndex: number }> =
+    []
+
+  const flushPendingText = () => {
+    for (const entry of pendingText) {
+      segments.push({
+        kind: 'block',
+        block: entry.block,
+        blockIndex: entry.blockIndex,
+      })
+    }
+    pendingText = []
+  }
 
   const flush = () => {
     if (run.length > 1 || (research && run.length === 1)) {
@@ -118,13 +137,27 @@ export function segmentTimeline(
       })
     }
     run = []
+    runStartIndex = -1
+    flushPendingText()
   }
 
   timeline.forEach((block, blockIndex) => {
     if (isInvisibleBlock(block)) return
-    if (isWorkBlock(block)) {
+    if (isTraceBlock(block)) {
+      if (pendingText.length > 0) {
+        for (const entry of pendingText) run.push(entry.block)
+        pendingText = []
+      }
       if (run.length === 0) runStartIndex = blockIndex
       run.push(block)
+      return
+    }
+    if (block.type === 'content') {
+      if (run.length > 0) {
+        pendingText.push({ block, blockIndex })
+      } else {
+        segments.push({ kind: 'block', block, blockIndex })
+      }
       return
     }
     flush()
@@ -132,4 +165,29 @@ export function segmentTimeline(
   })
   flush()
   return segments
+}
+
+export function visibleOutputContent(
+  segments: TimelineSegment[],
+  fallback: string,
+): string {
+  const foldedNarration = segments.some(
+    (segment) =>
+      segment.kind === 'work' &&
+      segment.blocks.some((block) => block.type === 'content'),
+  )
+  if (!foldedNarration) return fallback
+  const output = segments
+    .filter(
+      (
+        segment,
+      ): segment is {
+        kind: 'block'
+        block: TimelineContentBlock
+        blockIndex: number
+      } => segment.kind === 'block' && segment.block.type === 'content',
+    )
+    .map((segment) => segment.block.content)
+    .join('\n\n')
+  return output || fallback
 }

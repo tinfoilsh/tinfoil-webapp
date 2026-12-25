@@ -321,6 +321,45 @@ it('expands a group that also thought, offers its Bunker panel beside the row, a
   expect(offer).toHaveFocus()
 })
 
+it('folds narration between Bunker steps into the work chevron while keeping View work focused on Bunker steps', async () => {
+  openChat([
+    bash('count', 'Counting rows', ran()),
+    {
+      id: 'mid',
+      type: 'content',
+      content: 'Rows counted. Saving the chart now.',
+    },
+    exported,
+  ])
+  await screen.findByText('There are 41 rows.')
+
+  const group = screen.getByRole('button', {
+    name: 'Worked in a Tinfoil Bunker',
+  })
+  const details = document.getElementById(
+    group.getAttribute('aria-controls') ?? '',
+  ) as HTMLElement
+  expect(details).toHaveAttribute('inert')
+  expect(
+    within(details).getByText('Rows counted. Saving the chart now.'),
+  ).toBeInTheDocument()
+
+  fireEvent.click(group)
+  expect(details).not.toHaveAttribute('inert')
+  expect(screen.queryByRole('region', { name: 'Tinfoil Bunker' })).toBeNull()
+
+  fireEvent.click(
+    screen.getByRole('button', { name: 'View the work in the Tinfoil Bunker' }),
+  )
+  const shown = panel()
+  expect(
+    within(shown)
+      .getAllByRole('heading', { level: 3 })
+      .map((step) => step.textContent),
+  ).toEqual(['Counting rows', 'Saving the chart'])
+  expect(shown).not.toHaveTextContent('Rows counted. Saving the chart now.')
+})
+
 it('closes a chat’s Bunker panel when another chat opens, so it is closed on coming back', () => {
   const step = {
     type: 'bunker_step',

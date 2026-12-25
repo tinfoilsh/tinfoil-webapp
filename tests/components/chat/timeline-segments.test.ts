@@ -1,4 +1,7 @@
-import { segmentTimeline } from '@/components/chat/renderers/default/timeline-segments'
+import {
+  segmentTimeline,
+  visibleOutputContent,
+} from '@/components/chat/renderers/default/timeline-segments'
 import type { TimelineBlock } from '@/components/chat/types'
 import { describe, expect, it } from 'vitest'
 
@@ -13,6 +16,13 @@ const search = (id: string): TimelineBlock => ({
   type: 'web_search',
   id,
   state: { query: id, status: 'completed', sources: [] },
+})
+const bunker = (id: string, summary = 'Running script'): TimelineBlock => ({
+  type: 'bunker_step',
+  id,
+  tool: 'remote_bash',
+  summary,
+  status: 'completed',
 })
 const content = (id: string, text: string): TimelineBlock => ({
   type: 'content',
@@ -53,6 +63,90 @@ describe('segmentTimeline', () => {
       { kind: 'block', block: timeline[1], blockIndex: 1 },
       { kind: 'block', block: timeline[2], blockIndex: 2 },
     ])
+  })
+
+  it('folds intermediate narration between trace blocks into one work segment', () => {
+    const timeline = [
+      thinking('t0'),
+      bunker('b1', 'Rendering charts'),
+      content('c2', 'That crop caught only the bottom.'),
+      thinking('t3'),
+      bunker('b4', 'Fixing layout'),
+      content('c5', 'All six files are written.'),
+      bunker('b6', 'Exporting charts'),
+      content('c7', 'Here are your six charts.'),
+    ]
+    expect(segmentTimeline(timeline)).toEqual([
+      {
+        kind: 'work',
+        key: 'work-t0',
+        blocks: timeline.slice(0, 7),
+      },
+      { kind: 'block', block: timeline[7], blockIndex: 7 },
+    ])
+
+    // Text before any trace block has started (such as a continued reply) stays visible.
+    const leading = [
+      content('c0', 'Earlier answer.'),
+      thinking('t1', 'Weighing whether to add more'),
+    ]
+    expect(segmentTimeline(leading)).toEqual([
+      { kind: 'block', block: leading[0], blockIndex: 0 },
+      { kind: 'block', block: leading[1], blockIndex: 1 },
+    ])
+  })
+
+  it('keeps text before a GenUI widget outside the work segment', () => {
+    const widget: TimelineBlock = {
+      type: 'tool_call',
+      id: 'w3',
+      toolCallId: 'call-3',
+      name: 'render_artifact_preview',
+      arguments: '{}',
+    }
+    const timeline = [
+      bunker('b0', 'Generating page'),
+      content('c1', 'Drafting layout.'),
+      bunker('b2', 'Publishing page'),
+      content('c3', 'Here is the interactive preview:'),
+      widget,
+      content('c4', 'Let me know if you want edits.'),
+    ]
+    expect(segmentTimeline(timeline)).toEqual([
+      {
+        kind: 'work',
+        key: 'work-b0',
+        blocks: [timeline[0], timeline[1], timeline[2]],
+      },
+      { kind: 'block', block: timeline[3], blockIndex: 3 },
+      { kind: 'block', block: timeline[4], blockIndex: 4 },
+      { kind: 'block', block: timeline[5], blockIndex: 5 },
+    ])
+  })
+
+  it('extracts only visible output text when narration was folded into work', () => {
+    const timeline = [
+      bunker('b0'),
+      content('c1', 'Working on step 2.'),
+      bunker('b2'),
+      content('c3', 'Final answer.'),
+    ]
+    const segments = segmentTimeline(timeline)
+    expect(
+      visibleOutputContent(segments, 'Working on step 2.\n\nFinal answer.'),
+    ).toBe('Final answer.')
+
+    const onlyFolded = segmentTimeline([
+      bunker('b0'),
+      content('c1', 'Stopped mid-work.'),
+      bunker('b2'),
+    ])
+    expect(visibleOutputContent(onlyFolded, 'Stopped mid-work.')).toBe(
+      'Stopped mid-work.',
+    )
+
+    const unfolded = segmentTimeline([bunker('b0'), content('c1', 'Done.')])
+    expect(visibleOutputContent(unfolded, 'Raw fallback')).toBe('Raw fallback')
   })
 
   it("shows a research's lone step as a run", () => {
