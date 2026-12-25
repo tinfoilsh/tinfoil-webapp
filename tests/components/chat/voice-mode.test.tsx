@@ -8,6 +8,7 @@ import { ERROR_ACTIONS, ERROR_CODES } from '@/services/harness/protocol'
 import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import {
+  VOICE_DIARIZATION,
   VOICE_LOUDNESS,
   VOICE_TURN_DETECTION,
   voiceChoice,
@@ -62,7 +63,9 @@ vi.mock('tinfoil-voice', async (original) => ({
 const CHAT_ID = 'chat-1'
 const TEN_SECONDS_MS = 10_000
 
-function voiceChat() {
+// A chat's side of a spoken conversation. speakers says whether the chat
+// keeps who said each part of a spoken question.
+function voiceChat(speakers = false) {
   const left = new AbortController()
   const chat = {
     session: {
@@ -72,6 +75,7 @@ function voiceChat() {
       threadId: CHAT_ID,
       instance: 'instance-7',
     },
+    speakers,
     hear: vi.fn<VoiceChat['hear']>(),
     follow: vi.fn<VoiceChat['follow']>(
       (signal) =>
@@ -105,6 +109,21 @@ const said = (transcript: string, itemId = 'item-1'): ServerEvent => ({
   item_id: itemId,
   transcript,
 })
+// A part of a turn that the harness heard one speaker say.
+const part = (
+  speaker: string,
+  text: string,
+  itemId = 'item-1',
+): ServerEvent => ({
+  type: 'conversation.item.input_audio_transcription.segment',
+  item_id: itemId,
+  content_index: 0,
+  id: `${itemId}-${speaker}-${text}`,
+  speaker,
+  text,
+  start: 0,
+  end: 1,
+})
 const tell = (event: ServerEvent) => act(() => made.onEvent?.(event))
 const transcriptionReady = {
   type: 'service.status',
@@ -134,7 +153,7 @@ describe('voice mode', () => {
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
     fireEvent(document, new Event('visibilitychange'))
     tell(said('Still here'))
-    expect(chat.hear).toHaveBeenLastCalledWith('Still here')
+    expect(chat.hear).toHaveBeenLastCalledWith([{ text: 'Still here' }], 0)
     expect(audioSession.type).toBe('play-and-record')
     expect(assistant.close).not.toHaveBeenCalled()
     act(() => page.result.current.stop())
@@ -472,11 +491,10 @@ describe('voice mode', () => {
     })
     // The microphone as it is, and the replies in the chat's voice, louder.
     expect(made.echoCancellation).toBe('own')
+    // No speakers are asked for where the chat keeps none.
     expect(made.session).toEqual({
       interruptions: 'intentional',
-      audio: {
-        input: { turn_detection: VOICE_TURN_DETECTION },
-      },
+      audio: { input: { turn_detection: VOICE_TURN_DETECTION } },
     })
     expect(made.loudness).toBe(VOICE_LOUDNESS)
     expect(made.ducking).toBe(false)
@@ -494,9 +512,9 @@ describe('voice mode', () => {
 
     tell(heard('What '))
     tell(heard('is it'))
-    expect(chat.hear).toHaveBeenLastCalledWith('What is it')
+    expect(chat.hear).toHaveBeenLastCalledWith([{ text: 'What is it' }], 0)
     tell(said('What is it?'))
-    expect(chat.hear).toHaveBeenLastCalledWith('What is it?')
+    expect(chat.hear).toHaveBeenLastCalledWith([{ text: 'What is it?' }], 0)
 
     // The caller goes on before the reply.
     tell({
@@ -505,9 +523,15 @@ describe('voice mode', () => {
       reason: 'turn_continued',
     })
     tell(heard('And why', 'item-2'))
-    expect(chat.hear).toHaveBeenLastCalledWith('What is it? And why')
+    expect(chat.hear).toHaveBeenLastCalledWith(
+      [{ text: 'What is it?' }, { text: 'And why' }],
+      0,
+    )
     tell(said('And why?', 'item-2'))
-    expect(chat.hear).toHaveBeenLastCalledWith('What is it? And why?')
+    expect(chat.hear).toHaveBeenLastCalledWith(
+      [{ text: 'What is it?' }, { text: 'And why?' }],
+      0,
+    )
 
     // Once a reply starts, the next turn is a message of its own.
     tell({
@@ -521,7 +545,101 @@ describe('voice mode', () => {
       },
     })
     tell(heard('Thanks', 'item-3'))
-    expect(chat.hear).toHaveBeenLastCalledWith('Thanks')
+    expect(chat.hear).toHaveBeenLastCalledWith([{ text: 'Thanks' }], 1)
+  })
+
+  it('shows who said each part of a turn', async () => {
+    const { chat } = voiceChat()
+    await started(chat)
+
+    tell(heard('What is'))
+    expect(chat.hear).toHaveBeenLastCalledWith([{ text: 'What is' }], 0)
+    tell(part('Speaker 1', 'What is it?'))
+    tell(said('What is it?'))
+    expect(chat.hear).toHaveBeenLastCalledWith(
+      [{ speaker: 1, text: 'What is it?' }],
+      0,
+    )
+
+    // Two people in one turn, then words nobody is named for yet.
+    tell(part('Speaker 2', 'I do not know.', 'item-2'))
+    tell(part('Speaker 1', 'Then ask.', 'item-2'))
+    tell(said('I do not know. Then ask.', 'item-2'))
+    tell(heard('Hello', 'item-3'))
+    expect(chat.hear).toHaveBeenLastCalledWith(
+      [
+        { speaker: 1, text: 'What is it?' },
+        { speaker: 2, text: 'I do not know.' },
+        { speaker: 1, text: 'Then ask.' },
+        { text: 'Hello' },
+      ],
+      0,
+    )
+  })
+
+  it('asks for speakers where the chat keeps them, and leaves it to the harness whom to answer', async () => {
+    await started(voiceChat(true).chat)
+
+    expect(made.session).toEqual({
+      interruptions: 'intentional',
+      audio: {
+        input: {
+          turn_detection: VOICE_TURN_DETECTION,
+          diarization: VOICE_DIARIZATION,
+        },
+      },
+    })
+    // A second person speaks: the harness itself answers a group only when
+    // addressed, and the page changes nothing of the session.
+    tell(part('Speaker 1', 'What is the capital of Australia?'))
+    tell(said('What is the capital of Australia?'))
+    tell(
+      part('Speaker 2', 'Are you still coming for dinner tonight?', 'item-2'),
+    )
+    tell(said('Are you still coming for dinner tonight?', 'item-2'))
+    expect(assistant.update).not.toHaveBeenCalled()
+  })
+
+  it('keeps in view what people said to each other, and waits for no reply to it', async () => {
+    fakeTimeouts()
+    const { chat } = voiceChat()
+    const { page } = await started(chat)
+
+    tell(part('Speaker 2', 'Are you still coming for dinner tonight?'))
+    tell(said('Are you still coming for dinner tonight?'))
+    await advance(TEN_SECONDS_MS * 2)
+    expect(page.result.current.active).toBe(true)
+
+    tell({
+      type: 'response.skipped',
+      item_id: 'item-1',
+      reason: 'not_addressed',
+    })
+    expect(chat.hear).toHaveBeenLastCalledWith(
+      [{ speaker: 2, text: 'Are you still coming for dinner tonight?' }],
+      0,
+    )
+    await advance(TEN_SECONDS_MS - 1)
+    expect(page.result.current.active).toBe(true)
+    await advance(1)
+    expect(page.result.current.active).toBe(false)
+  })
+
+  it('waits again for the reply to what is said after words meant for nobody', async () => {
+    fakeTimeouts()
+    const { page } = await started()
+
+    tell(part('Speaker 2', 'Are you still coming for dinner tonight?'))
+    tell(said('Are you still coming for dinner tonight?'))
+    tell({
+      type: 'response.skipped',
+      item_id: 'item-1',
+      reason: 'not_addressed',
+    })
+    tell(part('Speaker 1', 'Tinfoil, how far is Sydney?', 'item-2'))
+    tell(said('Tinfoil, how far is Sydney?', 'item-2'))
+    await advance(TEN_SECONDS_MS * 2)
+    expect(page.result.current.active).toBe(true)
   })
 
   it('withdraws a rejected echo without losing a short interruption that follows it', async () => {
@@ -535,7 +653,7 @@ describe('voice mode', () => {
       item_id: 'item-1',
       reason: 'not_an_interruption',
     })
-    expect(chat.hear).toHaveBeenLastCalledWith('')
+    expect(chat.hear).toHaveBeenLastCalledWith([], 0)
     expect(page.result.current.hearing).toBe(false)
     expect(page.result.current.status).toBe('speaking')
 
@@ -547,10 +665,10 @@ describe('voice mode', () => {
       item_id: 'item-2',
       reason: 'not_an_interruption',
     })
-    expect(chat.hear).toHaveBeenLastCalledWith('Stop')
+    expect(chat.hear).toHaveBeenLastCalledWith([{ text: 'Stop' }], 0)
     expect(page.result.current.hearing).toBe(true)
     tell(said('Stop!', 'item-3'))
-    expect(chat.hear).toHaveBeenLastCalledWith('Stop!')
+    expect(chat.hear).toHaveBeenLastCalledWith([{ text: 'Stop!' }], 0)
   })
 
   it('uses client echo cancellation on iPhone even when the browser offers it', async () => {
@@ -629,7 +747,7 @@ describe('voice mode', () => {
     act(() => made.onActivity?.('speaking'))
     speak('reply-2', 'item-1', 'Wait')
     tell(heard('Actually, stop'))
-    expect(chat.hear).toHaveBeenLastCalledWith('Actually, stop')
+    expect(chat.hear).toHaveBeenLastCalledWith([{ text: 'Actually, stop' }], 2)
     tell({ type: 'response.done', response: reply('reply-2', 'cancelled') })
     expect(page.result.current.hearing).toBe(true)
     expect(page.result.current.active).toBe(true)
@@ -807,7 +925,7 @@ describe('voice mode', () => {
       error: { code: 'transcription_failed', message: 'no words' },
     } as ServerEvent)
 
-    expect(chat.hear).toHaveBeenLastCalledWith('')
+    expect(chat.hear).toHaveBeenLastCalledWith([], 0)
     expect(page.result.current.hearing).toBe(false)
   })
 

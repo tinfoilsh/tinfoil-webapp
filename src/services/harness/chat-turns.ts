@@ -17,6 +17,7 @@ import {
   ERROR_ACTIONS,
   ERROR_CODES,
   ROUTES,
+  VOICE_SPEAKERS_FEATURE,
   VOICE_STORED_FEATURE,
 } from './protocol'
 import type { AnswerSaves } from './question-answers'
@@ -34,6 +35,7 @@ import type { Store } from './store'
 import type { ThreadStore, TurnSettings } from './thread-store'
 import type {
   HarnessErrorBody,
+  HeardPart,
   Message,
   QueueItem,
   Session,
@@ -44,6 +46,7 @@ import type {
   VoiceSessionRequest,
 } from './types'
 import { shownMessages } from './view-model'
+import { heardApart, partsAfter, type Heard } from './voice-speakers'
 
 // What a widget's card says of a retry the harness refused or could not
 // finish.
@@ -89,9 +92,15 @@ export interface TurnContext {
 // the voice harness beside it, and what the chat shows of it.
 export interface VoiceChat {
   session: VoiceSession
-  // Shows the words heard so far of the turn the caller is saying, as the
+  // Whether the chat keeps who said each part of a spoken question: the
+  // conversation then has its speakers told apart.
+  speakers: boolean
+  // Shows the words heard so far of the turns no reply answers yet, as the
   // message they will be, or takes the message back when there are none.
-  hear(words: string): void
+  // replies is how many replies the conversation has announced: the words
+  // are those heard since. A run the harness started on these turns shows
+  // them itself, and only what was heard after it is shown here.
+  hear(parts: HeardPart[], replies: number): void
   // Shows the conversation's replies, each a run of the chat the harness
   // starts when a turn was heard, until the signal aborts or the session is
   // over.
@@ -104,6 +113,15 @@ export interface VoiceChat {
 // How long after a request for a voice session's runs got no answer the
 // next one is made.
 const VOICE_RUNS_RETRY_MS = 1_000
+
+// What of the turns heard the chat's last question does not show already.
+// The harness keeps the turns it has not answered as one message, a space
+// between them or a paragraph for each speaker, so the words are compared
+// one by one.
+function unshown(turn: Heard, messages: Message[]): Heard {
+  const shown = messages.findLast(({ role }) => role === 'user')?.content
+  return shown ? heardApart(partsAfter(turn.spoken, shown)) : turn
+}
 
 // The turns a research may answer: those that answer a question anew.
 const RESEARCH_KINDS: readonly Turn['kind'][] = [
@@ -718,28 +736,41 @@ export function chatTurns({
     api.client.locate(opened.ticket, opened.instance)
     // The message of the turn the caller is saying, while the chat shows it.
     let hearing: Message | null = null
+    // The runs followed so far, and how many there were when the turns now
+    // heard began. The harness starts a run on a turn before it decides
+    // whether to answer it, and the run shows the turn as its own message.
+    let runs = 0
+    let heard = { replies: -1, runs }
+    const speakers = session?.features[VOICE_SPEAKERS_FEATURE] === true
     return {
       session: opened,
+      speakers,
       left: spoken.signal,
-      hear(words) {
+      hear(parts, replies) {
         if (!shown()) return
+        if (heard.replies !== replies) heard = { replies, runs }
         const before = hearing
-        hearing = words
-          ? {
-              id: before?.id ?? crypto.randomUUID(),
-              role: 'user',
-              createdAt: before?.createdAt ?? now(),
-              content: words,
-            }
-          : null
-        const said = hearing
+        const turn = heardApart(parts)
         // A reply's run shows the chat as the harness answers it, with the
         // turn under its own id: the message is then no longer in the chat.
         controller.view.update((state) => {
           const at = state.messages.findIndex(({ id }) => id === before?.id)
           const messages =
             at < 0 ? state.messages : state.messages.toSpliced(at, 1)
-          return { ...state, messages: said ? [...messages, said] : messages }
+          const rest = heard.runs < runs ? unshown(turn, messages) : turn
+          hearing = rest.content
+            ? {
+                id: before?.id ?? crypto.randomUUID(),
+                role: 'user',
+                createdAt: before?.createdAt ?? now(),
+                content: rest.content,
+                ...(speakers ? { spoken: rest.spoken } : {}),
+              }
+            : null
+          return {
+            ...state,
+            messages: hearing ? [...messages, hearing] : messages,
+          }
         })
       },
       async follow(signal) {
@@ -767,6 +798,7 @@ export function chatTurns({
           await reading
           if (signal.aborted || !shown()) return
           hearing = null
+          runs++
           api.client.locate(threadId, opened.instance)
           const { input, device } = await threads.follow(threadId, runId)
           reading = controller.run(ROUTES.follow, input, {

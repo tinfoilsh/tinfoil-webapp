@@ -110,6 +110,107 @@ describe('DefaultMessageRenderer words of a user message', () => {
   })
 })
 
+describe('DefaultMessageRenderer spoken turn with speakers', () => {
+  const typed = (content: string): Message => ({
+    role: 'user',
+    content,
+    timestamp: new Date('2026-12-21T09:00:00.000Z'),
+  })
+  // A question as the chat keeps what was heard: the words, and beside them
+  // who said each part.
+  const spoken = (...parts: [speaker: number, text: string][]): Message => ({
+    ...typed(parts.map(([, text]) => text).join('\n\n')),
+    spoken: parts.map(([speaker, text]) => ({ speaker, text })),
+  })
+  // The bubble whose own words are these, and the shade it is given.
+  const shadeOf = (words: string) =>
+    screen.getByText(words).getAttribute('data-speaker-shade')
+
+  it('shows the words of the one speaker as typed ones', () => {
+    const view = renderMessage(spoken([1, 'Which door is it?']))
+
+    expect(view.container.textContent).toContain('Which door is it?')
+    expect(view.container.querySelector('[data-speaker-shade]')).toBeNull()
+  })
+
+  it('shows, copies and edits a typed message that reads like a named line as it was typed', () => {
+    const writeText = vi.fn()
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const words = 'Speaker 2: is how the note began.\nSpeaker 1: and so on.'
+    const view = render(
+      <Renderer
+        message={typed(words)}
+        messageIndex={0}
+        model={model}
+        isDarkMode={false}
+        onEditMessage={vi.fn()}
+      />,
+    )
+
+    expect(view.container.querySelector('[data-speaker-shade]')).toBeNull()
+    expect(view.container.textContent).toContain('Speaker 2:')
+    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(words)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit message' }))
+    expect(screen.getByRole('textbox', { name: 'Edit message' })).toHaveValue(
+      words,
+    )
+  })
+
+  it('draws the speakers the chat keeps beside the words, and copies the words as they are', () => {
+    const writeText = vi.fn()
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const talk = spoken(
+      [1, 'Speaker 2: is how the note began.'],
+      [3, 'The blue one, I think.'],
+    )
+    renderMessage(talk)
+
+    // The words are nobody's name even where they read like one.
+    expect(shadeOf('Speaker 2: is how the note began.')).toBeNull()
+    expect(shadeOf('The blue one, I think.')).toBe('green')
+    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(talk.content)
+  })
+
+  it('folds a stretch of talk only once it is taller than a typed message may be', () => {
+    const talk = spoken([1, 'Which door is it?'], [2, 'The blue one, I think.'])
+    const height = vi.spyOn(Element.prototype, 'scrollHeight', 'get')
+    height.mockReturnValue(300)
+    const plain = renderMessage(typed('Which door is it, do you think?'))
+    expect(plain.getByRole('button', { name: 'Show more' })).toBeVisible()
+    plain.unmount()
+    const short = renderMessage(talk)
+    expect(short.queryByRole('button', { name: 'Show more' })).toBeNull()
+    short.unmount()
+
+    height.mockReturnValue(600)
+    renderMessage(talk)
+    expect(screen.getByRole('button', { name: 'Show more' })).toBeVisible()
+  })
+
+  it('gives each speaker a bubble of their own words, and every one after the first a shade', () => {
+    renderMessage(
+      spoken(
+        [1, 'Which door is it?'],
+        [2, 'The blue one. It is on the left.'],
+        [3, 'No, the red one is right.'],
+      ),
+    )
+
+    expect(shadeOf('Which door is it?')).toBeNull()
+    expect(shadeOf('The blue one. It is on the left.')).toBe('blue')
+    expect(shadeOf('No, the red one is right.')).toBe('green')
+  })
+
+  it('sets another speaker apart when a turn is theirs alone, whatever the accent of the page', () => {
+    act(() => publish({ profile: { accent: 'oak' } }))
+    renderMessage(spoken([2, 'I can pick you up at eight.']))
+
+    expect(shadeOf('I can pick you up at eight.')).toBe('blue')
+  })
+})
+
 describe('DefaultMessageRenderer reply of a spoken conversation', () => {
   it('prints the reply as the voice reaches its words, after its run wrote it whole', async () => {
     const content = 'The second door, on the left. Mind the step.'

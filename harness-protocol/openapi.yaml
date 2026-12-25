@@ -141,7 +141,9 @@ tags:
       generates the owner and workspace keys on the first Bunker tool call and
       seals them under the account's content key. It opens only keys it
       generated and never sends them to a client. A client cannot supply
-      Bunker keys. Eligible turns offer remote_bash and bunker_export. A chat's
+      Bunker keys. Eligible turns offer remote_bash and bunker_export,
+      bunker_view_image on multimodal models, and bunker_publish_artifact
+      when render_artifact_preview is enabled. A chat's
       uploads stay in storage. A stored fork keeps independent copies of
       uploads and reply attachments through the chosen message. Its fresh
       working directory includes the exported files from those replies,
@@ -151,7 +153,11 @@ tags:
       prompt of such a turn lists each file under the name it has there. A
       file whose name is taken by an earlier one is named for the first 8
       characters of its attachment id too, and a file the model wrote under
-      a file's name is not replaced. Stored chat deletion always removes the
+      a file's name is not replaced. For chats in a project, the project's
+      documents are staged once per document version and mounted read-only
+      under /workspace/project; small documents up to the combined inline
+      budget remain inline while larger ones are read from disk. Stored chat
+      deletion always removes the
       selected directories first, even when the client omits bunker or the
       harness has disabled new commands. Cleanup never creates a Bunker.
       Deletion refuses with RUN_IN_FLIGHT while a
@@ -832,7 +838,7 @@ paths:
     post:
       operationId: shareOpen
       summary: Open a shared chat
-      description: Shared remote_bash and bunker_export steps carry only BunkerSharedArguments in their JSON arguments. They have no result or metadata. Show the summary without opening a command panel. Exported files remain on the reply.
+      description: Shared remote_bash, bunker_export, bunker_view_image, and bunker_publish_artifact steps carry only BunkerSharedArguments in their JSON arguments. They have no result or metadata. Show the summary without opening a command panel. Exported files and rendered artifacts remain on the reply.
       tags: [shares]
       security: [{}, {identity: []}, {identity: [], chatAccess: [], workspace: []}]
       requestBody:
@@ -1777,11 +1783,21 @@ paths:
         changes that voice when the caller asks it to, for the rest of the
         conversation: its pace, or the voice itself, to one of the session's
         voiceCatalog. The voice harness reads the reply on with the new voice
-        and tells its client of it; the chat keeps nothing of the change. A
-        caller has at most four sessions open. At the caller's or the harness's
-        limit, a new session can replace the caller's session that has been
-        disconnected the longest. Connected sessions and tickets waiting for
-        their first connection keep their places.
+        and tells its client of it; the chat keeps nothing of the change.
+        While the session's features.voiceSpeakers is true, a conversation
+        whose client has the voice harness tell speakers apart keeps who said
+        what: a question's content is the words alone, those of each speaker
+        in a paragraph of their own, and its spoken the same words part by
+        part with who said each. Once a chat holds the words of more than one
+        speaker its model reads each such question with who said each line,
+        and is told so; from the turn in which a second person spoke, the
+        voice harness asks for a reply only to what is meant for the
+        assistant, unless the client set otherwise. A caller has at most four
+        sessions open. At the
+        caller's or the harness's limit, a new session can replace the
+        caller's session that has been disconnected the longest. Connected
+        sessions and tickets waiting for their first connection keep their
+        places.
       requestBody:
         required: true
         content:
@@ -1939,6 +1955,7 @@ paths:
                       content: {type: [string, "null"]}
                       tool_calls: {type: array, items: {type: object}}
                       tool_call_id: {type: string}
+                      spoken: {type: array, items: {$ref: "#/components/schemas/SpokenPart"}, description: "Sent with a caller's message by a voice harness that tells speakers apart: the message's words part by part with who said each. The chat keeps these in place of the content, which names the speakers for a model."}
                 model: {type: string, description: "Read past, as the members below are: the session's own options choose the model and how it works."}
                 stream: {type: boolean}
                 stream_options: {type: object}
@@ -2480,7 +2497,7 @@ components:
         presets: {type: array, items: {$ref: "#/components/schemas/Preset"}}
         voiceCatalog: {$ref: "#/components/schemas/VoiceCatalog"}
         features:
-          description: Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key.
+          description: Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key. voiceSpeakers is true while a spoken conversation whose client has the voice harness tell speakers apart keeps who said what in each question's spoken.
             githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App.
           type: object
           additionalProperties: {type: boolean}
@@ -3400,6 +3417,16 @@ components:
         answers: {type: array, items: {$ref: "#/components/schemas/WidgetAnswers"}, description: "A question's answers to questions widgets, as it sent them to the model."}
         compaction: {$ref: "#/components/schemas/Compaction"}
         research: {$ref: "#/components/schemas/Research"}
+        spoken: {type: array, items: {$ref: "#/components/schemas/SpokenPart"}, description: "Set on a question a voice session heard while it told speakers apart: the question's words part by part with who said each, no two parts in a row by the same speaker. The parts' texts, a blank line between them, are the content. A client may show each speaker's parts apart; one that does not shows the content."}
+
+    SpokenPart:
+      description: Words of a spoken question that one speaker said.
+      type: object
+      required: [text]
+      properties:
+        speaker: {type: integer, minimum: 1, description: "The speaker's number, from 1 in the order the voice session first heard the voices. The numbers start again with each voice session. Absent for a speaker the session could not tell or its client named."}
+        name: {type: string, description: "The name of a speaker the voice session's client named."}
+        text: {type: string}
 
     Research:
       description: |
@@ -3477,7 +3504,7 @@ components:
         completionTokens: {type: integer}
 
     Block:
-      description: One step of a reply, text, reasoning, or a tool call. What a tool returned is kept as it came. A remote_bash call's arguments are RemoteBashArguments, and its result RemoteBashResult, and a bunker_export call's BunkerExportArguments and BunkerExportResult; either that did not run has a BunkerToolFailure as its result. A Bunker call's metadata is BunkerCallMetadata.
+      description: One step of a reply, text, reasoning, or a tool call. What a tool returned is kept as it came. A remote_bash call's arguments are RemoteBashArguments and its result RemoteBashResult, a bunker_export call's BunkerExportArguments and BunkerExportResult, a bunker_view_image call's BunkerViewImageArguments and BunkerViewImageResult, and a bunker_publish_artifact call's BunkerPublishArtifactArguments and BunkerPublishArtifactResult; any that did not run has a BunkerToolFailure as its result. A Bunker call's metadata is BunkerCallMetadata.
       type: object
       required: [id, type]
       properties:
@@ -3768,6 +3795,7 @@ components:
         answers: {type: array, items: {$ref: "#/components/schemas/WidgetAnswers"}}
         compaction: {$ref: "#/components/schemas/Compaction"}
         research: {$ref: "#/components/schemas/Research"}
+        spoken: {type: array, items: {$ref: "#/components/schemas/SpokenPart"}}
 
     ThreadInput:
       description: |
@@ -3907,7 +3935,7 @@ components:
     # --- Bunker ---------------------------------------------------------------
 
     BunkerSharedArguments:
-      description: The public arguments of a shared remote_bash or bunker_export step.
+      description: The public arguments of a shared remote_bash, bunker_export, bunker_view_image, or bunker_publish_artifact step.
       type: object
       required: [summary]
       properties:
@@ -3952,7 +3980,7 @@ components:
 
     BunkerCallMetadata:
       description: >-
-        The metadata of a remote_bash or bunker_export call's
+        The metadata of a remote_bash, bunker_export, bunker_view_image, or bunker_publish_artifact call's
         TOOL_CALL_RESULT, kept as the block's metadata, which the model never
         reads. bunker is present once the call's run reached a Bunker it
         verified: configDigest is the lowercase hex SHA-256 of the Bunker's
@@ -3968,7 +3996,7 @@ components:
 
     BunkerToolFailure:
       description: >-
-        The result of a remote_bash or bunker_export call that
+        The result of a remote_bash, bunker_export, bunker_view_image, or bunker_publish_artifact call that
         did not run or did not finish, as the model reads it: its arguments
         were missing, the Bunker was starting or could not be reached, the
         command ran out of time, the reply was stopped, or the file could not
@@ -4019,6 +4047,63 @@ components:
         attachmentId: {type: string}
         fileName: {type: string}
         size: {type: integer, description: "The file's size in bytes."}
+
+    BunkerViewImageArguments:
+      description: >-
+        The arguments of a bunker_view_image call, which loads an image file
+        from the chat's directory in the Bunker for the model to inspect on
+        the next step without attaching it to the reply or storing its bytes
+        in history. A client shows it as remote_bash's, by its summary.
+      type: object
+      required: [path, summary]
+      properties:
+        path: {type: string, description: "The image file's path within the chat's directory, or a mounted read-only project file under /workspace/project/."}
+        summary: {type: string, description: "What image is being inspected, in a few plain words."}
+
+    BunkerViewImageResult:
+      description: >-
+        The result of a bunker_view_image call that ran, as the model reads it.
+        The converted JPEG tile(s) are passed to the vision model only for the
+        immediately following step and are never stored in the chat or shared.
+      type: object
+      required: [path, fileName, size, tiles]
+      properties:
+        path: {type: string}
+        fileName: {type: string}
+        size: {type: integer, description: "The source image file's size in bytes."}
+        width: {type: integer, description: "Rendered image width in pixels when shown as one image."}
+        height: {type: integer, description: "Rendered image height in pixels when shown as one image."}
+        tiles: {type: integer, description: "Number of JPEG tiles sent to the model."}
+
+    BunkerPublishArtifactArguments:
+      description: >-
+        The arguments of a bunker_publish_artifact call, which reads a UTF-8
+        text file from the chat's directory in the Bunker and emits a standard
+        render_artifact_preview block so every client renders the inline
+        artifact preview card and persists the versioned artifact.
+      type: object
+      required: [path, title, kind, summary]
+      properties:
+        path: {type: string, description: "The UTF-8 text file's path within the chat's directory."}
+        title: {type: string, description: "Title shown on the artifact card."}
+        kind: {type: string, enum: [html, markdown, svg, mermaid, code]}
+        summary: {type: string, description: "What is being published, in a few plain words."}
+        language: {type: string, description: "Programming language for kind code."}
+        filename: {type: string, description: "Optional display filename for kind code."}
+        description: {type: string}
+        footer: {type: string}
+        artifactId: {type: string, pattern: "^[0-9a-f]{16}$", description: "Existing artifact id to revise."}
+
+    BunkerPublishArtifactResult:
+      description: The result of a bunker_publish_artifact call that published an artifact preview.
+      type: object
+      required: [artifactId, title, kind, path, size]
+      properties:
+        artifactId: {type: string, pattern: "^[0-9a-f]{16}$"}
+        title: {type: string}
+        kind: {type: string, enum: [html, markdown, svg, mermaid, code]}
+        path: {type: string}
+        size: {type: integer, description: "The source file's size in bytes."}
 
     # --- Profile --------------------------------------------------------------
 

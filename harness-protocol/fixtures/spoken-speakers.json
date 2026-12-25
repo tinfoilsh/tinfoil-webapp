@@ -1,0 +1,259 @@
+{
+  "description": "A spoken turn of a device chat, heard by a voice session that tells speakers apart, which two people had a part in: the question's content is their words alone, and its spoken says who said each part.",
+  "frames": [
+    {
+      "id": 0,
+      "event": {
+        "type": "RUN_STARTED",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "threadId": "0000000000001_spoken",
+        "runId": "00000000000000000000000000000001",
+        "instance": "00000000000000000000000000000002"
+      }
+    },
+    {
+      "id": 1,
+      "event": {
+        "type": "MESSAGES_SNAPSHOT",
+        "timestamp": "2026-01-01T00:00:01Z",
+        "messages": [
+          {
+            "id": "00000000-0000-4000-8000-000000000003",
+            "role": "user",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "content": "Shall we go to Canberra?\n\nNot this year.\n\nTin, how far is it?",
+            "spoken": [
+              {
+                "speaker": 1,
+                "text": "Shall we go to Canberra?"
+              },
+              {
+                "speaker": 2,
+                "text": "Not this year."
+              },
+              {
+                "speaker": 1,
+                "text": "Tin, how far is it?"
+              }
+            ]
+          }
+        ],
+        "hasOlder": false
+      }
+    },
+    {
+      "id": 2,
+      "event": {
+        "type": "STATE_SNAPSHOT",
+        "timestamp": "2026-01-01T00:00:02Z",
+        "snapshot": {
+          "thread": {
+            "id": "0000000000001_spoken",
+            "title": "New Chat",
+            "titleState": "placeholder",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "updatedAt": "2026-01-01T00:00:00Z",
+            "activityAt": "2026-01-01T00:00:00Z",
+            "projectId": null,
+            "model": "kimi-k3",
+            "webSearchEnabled": false,
+            "pinned": false,
+            "contextUsage": {
+              "usedTokens": 256,
+              "limitTokens": 6553,
+              "percentage": 3.9066076606134597
+            },
+            "activeRun": {
+              "runId": "00000000000000000000000000000001",
+              "expiresAt": "2026-01-01T00:00:00Z",
+              "instance": "00000000000000000000000000000002"
+            },
+            "messageCount": 1
+          },
+          "queue": [],
+          "rateLimit": {
+            "kind": null
+          }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "event": {
+        "type": "TEXT_MESSAGE_CHUNK",
+        "timestamp": "2026-01-01T00:00:03Z",
+        "messageId": "msg_00000000000000000000000000000004",
+        "role": "assistant",
+        "delta": "About three hours by car."
+      }
+    },
+    {
+      "id": 4,
+      "event": {
+        "type": "STATE_SNAPSHOT",
+        "timestamp": "2026-01-01T00:00:04Z",
+        "snapshot": {
+          "thread": {
+            "id": "0000000000001_spoken",
+            "title": "New Chat",
+            "titleState": "placeholder",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "updatedAt": "2026-01-01T00:00:00Z",
+            "activityAt": "2026-01-01T00:00:00Z",
+            "projectId": null,
+            "model": "kimi-k3",
+            "webSearchEnabled": false,
+            "pinned": false,
+            "contextUsage": {
+              "usedTokens": 256,
+              "limitTokens": 6553,
+              "percentage": 3.9066076606134597
+            },
+            "activeRun": null,
+            "messageCount": 2
+          },
+          "queue": [],
+          "rateLimit": {
+            "kind": null
+          }
+        }
+      }
+    },
+    {
+      "id": 5,
+      "event": {
+        "type": "RUN_FINISHED",
+        "timestamp": "2026-01-01T00:00:05Z",
+        "threadId": "0000000000001_spoken",
+        "runId": "00000000000000000000000000000001",
+        "metadata": {
+          "messages": [
+            {
+              "id": "msg_00000000000000000000000000000004",
+              "model": "kimi-k3",
+              "modelDisplayName": "Kimi K3",
+              "usage": {
+                "promptTokens": 0,
+                "completionTokens": 0
+              },
+              "isError": false,
+              "isInterrupted": false
+            }
+          ],
+          "thread": {
+            "id": "0000000000001_spoken",
+            "title": "New Chat",
+            "titleState": "placeholder",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "updatedAt": "2026-01-01T00:00:00Z",
+            "model": "kimi-k3",
+            "projectId": null,
+            "presetId": null,
+            "pinned": false,
+            "webSearchEnabled": false,
+            "messages": [
+              {
+                "id": "00000000-0000-4000-8000-000000000003",
+                "role": "user",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "content": "Shall we go to Canberra?\n\nNot this year.\n\nTin, how far is it?",
+                "attachments": [],
+                "spoken": [
+                  {
+                    "speaker": 1,
+                    "text": "Shall we go to Canberra?"
+                  },
+                  {
+                    "speaker": 2,
+                    "text": "Not this year."
+                  },
+                  {
+                    "speaker": 1,
+                    "text": "Tin, how far is it?"
+                  }
+                ]
+              },
+              {
+                "id": "msg_00000000000000000000000000000004",
+                "role": "assistant",
+                "createdAt": "2026-01-01T00:00:00Z",
+                "content": "About three hours by car.",
+                "model": "kimi-k3",
+                "modelDisplayName": "Kimi K3",
+                "timeline": [
+                  {
+                    "id": "msg_00000000000000000000000000000004_content_0",
+                    "type": "content",
+                    "content": "About three hours by car."
+                  }
+                ],
+                "usage": {
+                  "promptTokens": 0,
+                  "completionTokens": 0
+                },
+                "isError": false,
+                "isInterrupted": false
+              }
+            ],
+            "lastRequestId": "00000000-0000-4000-8000-000000000003",
+            "lastRequestKind": "send",
+            "activeRun": null,
+            "contextUsage": {
+              "usedTokens": 256,
+              "limitTokens": 6553,
+              "percentage": 3.9066076606134597
+            },
+            "recordVersion": 3
+          },
+          "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0
+          },
+          "rateLimit": {
+            "kind": null
+          },
+          "cancelled": false
+        }
+      }
+    }
+  ],
+  "expected": {
+    "messages": [
+      {
+        "content": "Shall we go to Canberra?\n\nNot this year.\n\nTin, how far is it?",
+        "id": "00000000-0000-4000-8000-000000000003",
+        "role": "user",
+        "spoken": [
+          {
+            "speaker": 1,
+            "text": "Shall we go to Canberra?"
+          },
+          {
+            "speaker": 2,
+            "text": "Not this year."
+          },
+          {
+            "speaker": 1,
+            "text": "Tin, how far is it?"
+          }
+        ],
+        "timeline": []
+      },
+      {
+        "id": "msg_00000000000000000000000000000004",
+        "role": "assistant",
+        "timeline": [
+          {
+            "content": "About three hours by car.",
+            "id": "msg_00000000000000000000000000000004_content_0",
+            "type": "content"
+          }
+        ]
+      }
+    ],
+    "title": "New Chat",
+    "titleState": "placeholder",
+    "status": "idle"
+  }
+}

@@ -574,7 +574,7 @@ export interface paths {
     put?: never
     /**
      * Open a shared chat
-     * @description Shared remote_bash and bunker_export steps carry only BunkerSharedArguments in their JSON arguments. They have no result or metadata. Show the summary without opening a command panel. Exported files remain on the reply.
+     * @description Shared remote_bash, bunker_export, bunker_view_image, and bunker_publish_artifact steps carry only BunkerSharedArguments in their JSON arguments. They have no result or metadata. Show the summary without opening a command panel. Exported files and rendered artifacts remain on the reply.
      */
     post: operations['shareOpen']
     delete?: never
@@ -1263,7 +1263,7 @@ export interface paths {
     put?: never
     /**
      * Open a voice session
-     * @description Opens a spoken conversation, which a client offers only while the session's features.voice is true, and in a chat the harness stores only while features.voiceStored is. The voice harness, a sidecar of this enclave, hears the caller, finds their turns and speaks the replies; this harness writes each reply as a send turn of the session's chat. The first starts from the chat as this request names it, and each one after it from the chat as the reply before it left it, brought to what the caller heard: a reply heard whole stays as its run wrote it, one that was cut short says what was heard of it, and one nobody heard is left out. The replies are runs of that one chat, one at a time, and the model is told that they are read aloud. A chat kept on the device is sent with this request, and nothing of the conversation is stored: the client keeps the chat that each reply's run returns. A chat the harness stores is named with its content key and sent no chat; its replies are stored turns of it. The harness holds a device chat, or a stored chat's content key, in memory until the session ends: when the voice harness has left it for ten minutes, a minute after it opened when the voice harness never takes it up, or fifteen seconds after its client's last connection closed. A spoken turn neither researches nor calls the tools of connected apps, and draws no widget. Where the voice harness tells the voice each reply is read with, a reply's model changes that voice when the caller asks it to, for the rest of the conversation: its pace, or the voice itself, to one of the session's voiceCatalog. The voice harness reads the reply on with the new voice and tells its client of it; the chat keeps nothing of the change. A caller has at most four sessions open. At the caller's or the harness's limit, a new session can replace the caller's session that has been disconnected the longest. Connected sessions and tickets waiting for their first connection keep their places.
+     * @description Opens a spoken conversation, which a client offers only while the session's features.voice is true, and in a chat the harness stores only while features.voiceStored is. The voice harness, a sidecar of this enclave, hears the caller, finds their turns and speaks the replies; this harness writes each reply as a send turn of the session's chat. The first starts from the chat as this request names it, and each one after it from the chat as the reply before it left it, brought to what the caller heard: a reply heard whole stays as its run wrote it, one that was cut short says what was heard of it, and one nobody heard is left out. The replies are runs of that one chat, one at a time, and the model is told that they are read aloud. A chat kept on the device is sent with this request, and nothing of the conversation is stored: the client keeps the chat that each reply's run returns. A chat the harness stores is named with its content key and sent no chat; its replies are stored turns of it. The harness holds a device chat, or a stored chat's content key, in memory until the session ends: when the voice harness has left it for ten minutes, a minute after it opened when the voice harness never takes it up, or fifteen seconds after its client's last connection closed. A spoken turn neither researches nor calls the tools of connected apps, and draws no widget. Where the voice harness tells the voice each reply is read with, a reply's model changes that voice when the caller asks it to, for the rest of the conversation: its pace, or the voice itself, to one of the session's voiceCatalog. The voice harness reads the reply on with the new voice and tells its client of it; the chat keeps nothing of the change. While the session's features.voiceSpeakers is true, a conversation whose client has the voice harness tell speakers apart keeps who said what: a question's content is the words alone, those of each speaker in a paragraph of their own, and its spoken the same words part by part with who said each. Once a chat holds the words of more than one speaker its model reads each such question with who said each line, and is told so; from the turn in which a second person spoke, the voice harness asks for a reply only to what is meant for the assistant, unless the client set otherwise. A caller has at most four sessions open. At the caller's or the harness's limit, a new session can replace the caller's session that has been disconnected the longest. Connected sessions and tickets waiting for their first connection keep their places.
      */
     post: operations['voiceSession']
     delete?: never
@@ -1665,7 +1665,7 @@ export interface components {
       composer: components['schemas']['Composer']
       presets: components['schemas']['Preset'][]
       voiceCatalog?: components['schemas']['VoiceCatalog']
-      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key. githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App. */
+      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key. voiceSpeakers is true while a spoken conversation whose client has the voice harness tell speakers apart keeps who said what in each question's spoken. githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App. */
       features: {
         [key: string]: boolean
       }
@@ -2538,6 +2538,16 @@ export interface components {
       answers?: components['schemas']['WidgetAnswers'][]
       compaction?: components['schemas']['Compaction']
       research?: components['schemas']['Research']
+      /** @description Set on a question a voice session heard while it told speakers apart: the question's words part by part with who said each, no two parts in a row by the same speaker. The parts' texts, a blank line between them, are the content. A client may show each speaker's parts apart; one that does not shows the content. */
+      spoken?: components['schemas']['SpokenPart'][]
+    }
+    /** @description Words of a spoken question that one speaker said. */
+    SpokenPart: {
+      /** @description The speaker's number, from 1 in the order the voice session first heard the voices. The numbers start again with each voice session. Absent for a speaker the session could not tell or its client named. */
+      speaker?: number
+      /** @description The name of a speaker the voice session's client named. */
+      name?: string
+      text: string
     }
     /**
      * @description Set on a question that asks for deep research, and on a reply that
@@ -2602,7 +2612,7 @@ export interface components {
       promptTokens: number
       completionTokens: number
     }
-    /** @description One step of a reply, text, reasoning, or a tool call. What a tool returned is kept as it came. A remote_bash call's arguments are RemoteBashArguments, and its result RemoteBashResult, and a bunker_export call's BunkerExportArguments and BunkerExportResult; either that did not run has a BunkerToolFailure as its result. A Bunker call's metadata is BunkerCallMetadata. */
+    /** @description One step of a reply, text, reasoning, or a tool call. What a tool returned is kept as it came. A remote_bash call's arguments are RemoteBashArguments and its result RemoteBashResult, a bunker_export call's BunkerExportArguments and BunkerExportResult, a bunker_view_image call's BunkerViewImageArguments and BunkerViewImageResult, and a bunker_publish_artifact call's BunkerPublishArtifactArguments and BunkerPublishArtifactResult; any that did not run has a BunkerToolFailure as its result. A Bunker call's metadata is BunkerCallMetadata. */
     Block: {
       id: string
       /** @description A client leaves out a block of a type it does not know. */
@@ -2829,6 +2839,7 @@ export interface components {
       answers?: components['schemas']['WidgetAnswers'][]
       compaction?: components['schemas']['Compaction']
       research?: components['schemas']['Research']
+      spoken?: components['schemas']['SpokenPart'][]
     }
     /**
      * @description A device chat as its client sends it: a ThreadRecord the harness
@@ -2946,7 +2957,7 @@ export interface components {
       /** @description Asks for the file as it was uploaded: of the attachment a stored chat names by id, or, for a share, the original that id and attKey name. */
       original?: boolean
     }
-    /** @description The public arguments of a shared remote_bash or bunker_export step. */
+    /** @description The public arguments of a shared remote_bash, bunker_export, bunker_view_image, or bunker_publish_artifact step. */
     BunkerSharedArguments: {
       summary: string
     }
@@ -2973,12 +2984,12 @@ export interface components {
       /** @description The names of the chat's files the run could not copy into the chat's directory: one that could not be read from storage, one too large to copy, or one whose name holds a different file. Present once, on the first result after the run tried to copy them. */
       notCopied?: string[]
     }
-    /** @description The metadata of a remote_bash or bunker_export call's TOOL_CALL_RESULT, kept as the block's metadata, which the model never reads. bunker is present once the call's run reached a Bunker it verified: configDigest is the lowercase hex SHA-256 of the Bunker's whole configuration, which the harness verified as a sandbox release's and its attestation proved, release the tag of that sandbox release, and verifiedAt when the run's connection verified it. An export's also carries its attachment, as BunkerExportResult describes. */
+    /** @description The metadata of a remote_bash, bunker_export, bunker_view_image, or bunker_publish_artifact call's TOOL_CALL_RESULT, kept as the block's metadata, which the model never reads. bunker is present once the call's run reached a Bunker it verified: configDigest is the lowercase hex SHA-256 of the Bunker's whole configuration, which the harness verified as a sandbox release's and its attestation proved, release the tag of that sandbox release, and verifiedAt when the run's connection verified it. An export's also carries its attachment, as BunkerExportResult describes. */
     BunkerCallMetadata: {
       bunker?: components['schemas']['BunkerVerification']
       attachment?: components['schemas']['AttachmentView']
     }
-    /** @description The result of a remote_bash or bunker_export call that did not run or did not finish, as the model reads it: its arguments were missing, the Bunker was starting or could not be reached, the command ran out of time, the reply was stopped, or the file could not be read, found or stored. code is BUNKER_STARTING or BUNKER_UNAVAILABLE when that is why; BUNKER_CALL_INTERRUPTED for a command whose connection was lost while it ran, which may have partly run and is not run again; BUNKER_CALL_STOPPED for a call abandoned because the user stopped the reply; BUNKER_KEY_MISMATCH when the stored keys do not open the Bunker; and absent otherwise. A client shows the call as failed, or as stopped for BUNKER_CALL_STOPPED, and treats a code it does not know as absent. */
+    /** @description The result of a remote_bash, bunker_export, bunker_view_image, or bunker_publish_artifact call that did not run or did not finish, as the model reads it: its arguments were missing, the Bunker was starting or could not be reached, the command ran out of time, the reply was stopped, or the file could not be read, found or stored. code is BUNKER_STARTING or BUNKER_UNAVAILABLE when that is why; BUNKER_CALL_INTERRUPTED for a command whose connection was lost while it ran, which may have partly run and is not run again; BUNKER_CALL_STOPPED for a call abandoned because the user stopped the reply; BUNKER_KEY_MISMATCH when the stored keys do not open the Bunker; and absent otherwise. A client shows the call as failed, or as stopped for BUNKER_CALL_STOPPED, and treats a code it does not know as absent. */
     BunkerToolFailure: {
       error: string
       code?: string
@@ -2995,6 +3006,55 @@ export interface components {
       attachmentId: string
       fileName: string
       /** @description The file's size in bytes. */
+      size: number
+    }
+    /** @description The arguments of a bunker_view_image call, which loads an image file from the chat's directory in the Bunker for the model to inspect on the next step without attaching it to the reply or storing its bytes in history. A client shows it as remote_bash's, by its summary. */
+    BunkerViewImageArguments: {
+      /** @description The image file's path within the chat's directory, or a mounted read-only project file under /workspace/project/. */
+      path: string
+      /** @description What image is being inspected, in a few plain words. */
+      summary: string
+    }
+    /** @description The result of a bunker_view_image call that ran, as the model reads it. The converted JPEG tile(s) are passed to the vision model only for the immediately following step and are never stored in the chat or shared. */
+    BunkerViewImageResult: {
+      path: string
+      fileName: string
+      /** @description The source image file's size in bytes. */
+      size: number
+      /** @description Rendered image width in pixels when shown as one image. */
+      width?: number
+      /** @description Rendered image height in pixels when shown as one image. */
+      height?: number
+      /** @description Number of JPEG tiles sent to the model. */
+      tiles: number
+    }
+    /** @description The arguments of a bunker_publish_artifact call, which reads a UTF-8 text file from the chat's directory in the Bunker and emits a standard render_artifact_preview block so every client renders the inline artifact preview card and persists the versioned artifact. */
+    BunkerPublishArtifactArguments: {
+      /** @description The UTF-8 text file's path within the chat's directory. */
+      path: string
+      /** @description Title shown on the artifact card. */
+      title: string
+      /** @enum {string} */
+      kind: 'html' | 'markdown' | 'svg' | 'mermaid' | 'code'
+      /** @description What is being published, in a few plain words. */
+      summary: string
+      /** @description Programming language for kind code. */
+      language?: string
+      /** @description Optional display filename for kind code. */
+      filename?: string
+      description?: string
+      footer?: string
+      /** @description Existing artifact id to revise. */
+      artifactId?: string
+    }
+    /** @description The result of a bunker_publish_artifact call that published an artifact preview. */
+    BunkerPublishArtifactResult: {
+      artifactId: string
+      title: string
+      /** @enum {string} */
+      kind: 'html' | 'markdown' | 'svg' | 'mermaid' | 'code'
+      path: string
+      /** @description The source file's size in bytes. */
       size: number
     }
     /** @description The account's settings. A field a profile leaves out takes its value from the session's profileDefaults. */
@@ -5279,6 +5339,8 @@ export interface operations {
             content?: string | null
             tool_calls?: Record<string, never>[]
             tool_call_id?: string
+            /** @description Sent with a caller's message by a voice harness that tells speakers apart: the message's words part by part with who said each. The chat keeps these in place of the content, which names the speakers for a model. */
+            spoken?: components['schemas']['SpokenPart'][]
           }[]
           /** @description Read past, as the members below are: the session's own options choose the model and how it works. */
           model?: string
