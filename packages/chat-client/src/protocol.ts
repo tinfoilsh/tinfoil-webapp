@@ -119,6 +119,8 @@ export const BUNKER_MANAGED_KEYS_FEATURE = 'bunkerManagedKeys'
 export const BUNKER_TOOLS = {
   remoteBash: 'remote_bash',
   export: 'bunker_export',
+  viewImage: 'bunker_view_image',
+  publishArtifact: 'bunker_publish_artifact',
 } as const
 // Codes a Bunker tool call's failure carries beyond those ERROR_CODES names.
 export const BUNKER_FAILURE_CODES = {

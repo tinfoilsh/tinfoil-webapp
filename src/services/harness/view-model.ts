@@ -157,6 +157,19 @@ function bunkerSummary(args: unknown): string | undefined {
 
 const text = (value: unknown) => (typeof value === 'string' ? value : '')
 
+function bunkerTool(name: string | undefined): TimelineBunkerStepBlock['tool'] {
+  switch (name) {
+    case BUNKER_TOOLS.export:
+      return 'bunker_export'
+    case BUNKER_TOOLS.viewImage:
+      return 'bunker_view_image'
+    case BUNKER_TOOLS.publishArtifact:
+      return 'bunker_publish_artifact'
+    default:
+      return 'remote_bash'
+  }
+}
+
 // What a call names and returned, for the Bunker panel: remote_bash's
 // script and output, or bunker_export's path and the file it saved. A value
 // of an unexpected shape is left out.
@@ -177,6 +190,43 @@ function bunkerDetails(
             saved: {
               attachmentId: result.attachmentId,
               fileName: result.fileName,
+              ...(typeof result.size === 'number' ? { size: result.size } : {}),
+            },
+          }
+        : {}),
+    }
+  if (block.name === BUNKER_TOOLS.viewImage)
+    return {
+      ...(typeof named.path === 'string' ? { path: named.path } : {}),
+      ...(typeof result.fileName === 'string'
+        ? {
+            viewed: {
+              fileName: result.fileName,
+              ...(typeof result.size === 'number' ? { size: result.size } : {}),
+              ...(typeof result.width === 'number'
+                ? { width: result.width }
+                : {}),
+              ...(typeof result.height === 'number'
+                ? { height: result.height }
+                : {}),
+              ...(typeof result.tiles === 'number'
+                ? { tiles: result.tiles }
+                : {}),
+            },
+          }
+        : {}),
+    }
+  if (block.name === BUNKER_TOOLS.publishArtifact)
+    return {
+      ...(typeof named.path === 'string' ? { path: named.path } : {}),
+      ...(typeof result.artifactId === 'string' &&
+      typeof result.title === 'string' &&
+      typeof result.kind === 'string'
+        ? {
+            published: {
+              artifactId: result.artifactId,
+              title: result.title,
+              kind: result.kind,
               ...(typeof result.size === 'number' ? { size: result.size } : {}),
             },
           }
@@ -233,12 +283,17 @@ const CUT_OFF_EXITS: ReadonlySet<unknown> = new Set([124, 137])
 // as a harness that does not name that code answers each call a stop cuts
 // off.
 function bunkerStepStatus(
-  result: unknown,
+  block: WireBlock,
   streaming: boolean,
   cutByStop: boolean,
+  shared: boolean,
 ): TimelineBunkerStepBlock['status'] {
-  if (result === undefined || result === null)
-    return streaming ? 'running' : 'stopped'
+  const { result } = block
+  if (result === undefined || result === null) {
+    if (streaming) return 'running'
+    if (shared && block.complete !== false && !cutByStop) return 'completed'
+    return 'stopped'
+  }
   const failure = bunkerFailure(result)
   if (failure)
     return failure.code === BUNKER_FAILURE_CODES.callStopped ||
@@ -256,16 +311,17 @@ function bunkerStep(
   streaming: boolean,
   cutByStop: boolean,
   starting: boolean,
+  shared: boolean,
 ): TimelineBunkerStepBlock {
   const args = parsed(block.arguments)
   const summary = bunkerSummary(args)
-  const status = bunkerStepStatus(block.result, streaming, cutByStop)
+  const status = bunkerStepStatus(block, streaming, cutByStop, shared)
   const code = bunkerFailure(block.result)?.code
   const verifiedAt = bunkerVerifiedAt(block)
   return {
     type: 'bunker_step',
     id: block.id,
-    tool: block.name === BUNKER_TOOLS.export ? 'bunker_export' : 'remote_bash',
+    tool: bunkerTool(block.name),
     ...(summary ? { summary } : {}),
     ...bunkerDetails(block, args),
     ...(verifiedAt !== undefined ? { verifiedAt } : {}),
@@ -324,9 +380,10 @@ function toolBlock(
   streaming: boolean,
   cutByStop = false,
   starting = false,
+  shared = false,
 ): TimelineBlock | null {
   if (BUNKER_TOOL_NAMES.has(block.name ?? ''))
-    return bunkerStep(block, streaming, cutByStop, starting)
+    return bunkerStep(block, streaming, cutByStop, starting, shared)
   const toolCallId = block.toolCallId ?? block.id
   const { display } = block
   const reported = display && toolStatus(display.status)
@@ -582,6 +639,7 @@ export function messageView(
   },
   streaming = false,
   summaries: Readonly<Record<string, string>> = {},
+  shared = false,
 ): Message {
   const blocks = message.timeline ?? []
   // Where the Bunker calls that end a stopped reply begin, which are the
@@ -622,6 +680,7 @@ export function messageView(
         streaming,
         index >= stopped,
         index === firstBunkerCall,
+        shared,
       ) ?? []
     )
   })
