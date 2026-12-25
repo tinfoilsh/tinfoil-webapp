@@ -138,10 +138,10 @@ export const VOICE_LOUDNESS = 1.8
  * How many times in a row the voice client opens the session again when the
  * network takes its connection, before the conversation ends. The chat
  * service keeps a session for fifteen seconds after its client's connection
- * closed, and the client's tries fall within that: at once, then after one,
- * two and four seconds.
+ * closed, and three tries of the client end within fifteen seconds: at once,
+ * then after one and two seconds, each with four seconds to open.
  */
-export const VOICE_RETURNS = 4
+export const VOICE_RETURNS = 3
 
 /**
  * Whether the open chat can have a spoken conversation. The harness carries
