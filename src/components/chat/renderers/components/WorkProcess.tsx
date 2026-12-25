@@ -5,6 +5,7 @@ import {
 import type {
   TimelineBunkerStepBlock,
   TimelineConnectorCallBlock,
+  TimelineContentBlock,
   TimelineThinkingBlock,
   TimelineURLFetchBlock,
   TimelineWebSearchBlock,
@@ -17,6 +18,7 @@ import {
   PromptInjectionNotice,
   summarizeWorkInjection,
 } from './PromptInjectionStatus'
+import { StepMarkdown } from './StepMarkdown'
 import { ThinkingLabel, ThoughtProcess } from './ThoughtProcess'
 import {
   getURLFetchHeaderLabel,
@@ -32,6 +34,7 @@ export type WorkBlock =
   | TimelineURLFetchBlock
   | TimelineBunkerStepBlock
   | TimelineConnectorCallBlock
+  | TimelineContentBlock
 
 interface WorkProcessProps {
   /** Consecutive trace blocks, in timeline order. */
@@ -67,9 +70,9 @@ function describeWork(blocks: WorkBlock[]): string {
   const linksRead = fetches.filter(
     (fetch) => fetch.status === 'completed',
   ).length
-  const actions = new Map<WorkBlock['type'], string>()
+  const actions = new Map<Exclude<WorkBlock['type'], 'content'>, string>()
   for (const block of blocks) {
-    if (actions.has(block.type)) continue
+    if (block.type === 'content' || actions.has(block.type)) continue
     actions.set(
       block.type,
       block.type === 'thinking'
@@ -148,6 +151,8 @@ function getLiveActivity(blocks: WorkBlock[]): LiveActivity {
           </span>
         ),
       }
+    case 'content':
+      return { kind: 'idle' }
   }
 }
 
@@ -173,7 +178,9 @@ export const WorkProcess = memo(function WorkProcess({
   )
   const startedAt = useMemo(() => {
     const starts = blocks.flatMap((block) =>
-      block.startedAt === undefined ? [] : [block.startedAt],
+      block.type !== 'content' && block.startedAt !== undefined
+        ? [block.startedAt]
+        : [],
     )
     return starts.length > 0 ? Math.min(...starts) : undefined
   }, [blocks])
@@ -272,6 +279,10 @@ export const WorkProcess = memo(function WorkProcess({
               <BunkerStepProcess step={block} />
             ) : block.type === 'connector_call' ? (
               <ConnectorCallProcess call={block} inGroup />
+            ) : block.type === 'content' ? (
+              <div className="py-1.5 text-sm leading-relaxed text-content-primary/70">
+                <StepMarkdown content={block.content} />
+              </div>
             ) : (
               <URLFetchProcess
                 urlFetches={block.fetches}

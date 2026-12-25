@@ -232,6 +232,50 @@ describe('WorkProcess once the run has finished', () => {
     expect(getHeader()).toHaveTextContent(new RegExp(`^${label}$`))
   })
 
+  it('renders folded narration inside expanded details without changing the summary label', () => {
+    renderWork([
+      {
+        type: 'bunker_step',
+        id: 'b0',
+        tool: 'remote_bash',
+        summary: 'Rendering charts',
+        status: 'completed',
+      },
+      {
+        type: 'content',
+        id: 'c1',
+        content: 'All six files are written. Now checking the renders.',
+      },
+      {
+        type: 'bunker_step',
+        id: 'b2',
+        tool: 'bunker_view_image',
+        summary: 'Checking rendered charts',
+        status: 'completed',
+      },
+    ])
+
+    const header = screen.getByRole('button', {
+      name: 'Worked in a Tinfoil Bunker',
+    })
+    const details = document.getElementById(
+      header.getAttribute('aria-controls') ?? '',
+    ) as HTMLElement
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(details).toHaveAttribute('inert')
+
+    fireEvent.click(header)
+
+    expect(header).toHaveAttribute('aria-expanded', 'true')
+    expect(header).toHaveAccessibleName('Worked in a Tinfoil Bunker')
+    expect(details).not.toHaveAttribute('inert')
+    expect(
+      within(details).getByText(
+        'All six files are written. Now checking the renders.',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('names a research by its searches and the links it read', () => {
     render(
       <WorkProcess
