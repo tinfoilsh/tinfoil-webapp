@@ -267,6 +267,7 @@ describe('WorkProcess once the run has finished', () => {
     fireEvent.click(header)
 
     expect(header).toHaveAttribute('aria-expanded', 'true')
+    expect(header).toHaveAccessibleName('Worked in a Tinfoil Bunker')
     expect(details).not.toHaveAttribute('inert')
     expect(
       within(details).getByText(

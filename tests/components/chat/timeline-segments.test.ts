@@ -129,11 +129,12 @@ describe('segmentTimeline', () => {
       bunker('b0'),
       content('c1', 'Working on step 2.'),
       bunker('b2'),
-      content('c3', 'Final answer.'),
+      content('c3', 'Final '),
+      content('c4', 'answer.'),
     ]
     const segments = segmentTimeline(timeline)
     expect(
-      visibleOutputContent(segments, 'Working on step 2.\n\nFinal answer.'),
+      visibleOutputContent(segments, 'Working on step 2.Final answer.'),
     ).toBe('Final answer.')
 
     const onlyFolded = segmentTimeline([
@@ -141,9 +142,7 @@ describe('segmentTimeline', () => {
       content('c1', 'Stopped mid-work.'),
       bunker('b2'),
     ])
-    expect(visibleOutputContent(onlyFolded, 'Stopped mid-work.')).toBe(
-      'Stopped mid-work.',
-    )
+    expect(visibleOutputContent(onlyFolded, 'Stopped mid-work.')).toBe('')
 
     const unfolded = segmentTimeline([bunker('b0'), content('c1', 'Done.')])
     expect(visibleOutputContent(unfolded, 'Raw fallback')).toBe('Raw fallback')

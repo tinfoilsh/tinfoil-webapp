@@ -177,7 +177,7 @@ export function visibleOutputContent(
       segment.blocks.some((block) => block.type === 'content'),
   )
   if (!foldedNarration) return fallback
-  const output = segments
+  return segments
     .filter(
       (
         segment,
@@ -188,6 +188,5 @@ export function visibleOutputContent(
       } => segment.kind === 'block' && segment.block.type === 'content',
     )
     .map((segment) => segment.block.content)
-    .join('\n\n')
-  return output || fallback
+    .join('')
 }

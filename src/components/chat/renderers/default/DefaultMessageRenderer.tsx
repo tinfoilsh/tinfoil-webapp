@@ -1081,7 +1081,7 @@ const DefaultMessageComponent = ({
                 {!(isStreaming && isLastMessage) && (
                   <SourcesButton sources={sources} />
                 )}
-                <MessageActions content={outputContent} />
+                {outputContent && <MessageActions content={outputContent} />}
               </>
             )}
             {/* Whether a reply can be read aloud depends on its chat's
@@ -1094,7 +1094,7 @@ const DefaultMessageComponent = ({
               message.id && (
                 <ReadAloudButton
                   messageId={message.id}
-                  content={outputContent}
+                  content={message.content}
                 />
               )}
             {!hideActions && !isEditing && message.content && (
