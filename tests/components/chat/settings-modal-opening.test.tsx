@@ -889,7 +889,7 @@ describe('settings billing', () => {
 
   it.each([
     { source: 'stripe', plan: 'chat', product_name: 'Tinfoil Chat' },
-    { source: 'stripe', plan: 'chat', product_name: 'Tinfoil Max' },
+    { source: 'stripe', plan: 'chat', product_name: 'Tinfoil Pro' },
     {
       source: 'stripe',
       plan: 'chat_subscription',
@@ -971,7 +971,7 @@ describe('settings billing', () => {
     act(() => answer())
 
     expect(screen.queryByText('Premium')).not.toBeInTheDocument()
-    expect(screen.getAllByText('Tinfoil Max')).not.toHaveLength(0)
+    expect(screen.getAllByText('Tinfoil Pro')).not.toHaveLength(0)
   })
 
   it('keeps standard Chat labeled Premium while displaying its usage windows', () => {
@@ -1008,7 +1008,7 @@ describe('settings billing', () => {
     publish({ rateLimit: chatUsage })
     render(<Harness initialTab="account" isSignedIn isPremium />)
     expect(screen.getByText('Premium')).toBeInTheDocument()
-    expect(screen.queryByText('Tinfoil Max')).not.toBeInTheDocument()
+    expect(screen.queryByText('Tinfoil Pro')).not.toBeInTheDocument()
     expect(
       screen.getByRole('progressbar', { name: '3 hours' }),
     ).toBeInTheDocument()

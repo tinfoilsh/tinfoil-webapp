@@ -181,6 +181,7 @@ describe('RateLimitUsage', () => {
       screen.getByRole('progressbar', { name }).nextElementSibling
     render(<RateLimitUsage isPremium />)
     act(() => client.onRateLimit?.(quota(0, 0)))
+    expect(screen.getByText('Tinfoil Pro')).toBeInTheDocument()
     expect(screen.getAllByText('0% used')).toHaveLength(3)
     expect(caption('5 hours')).toBeNull()
     expect(caption('24 hours')).toBeNull()
@@ -240,7 +241,25 @@ describe('RateLimitUsage', () => {
     ).toHaveAttribute('aria-valuenow', '12')
   })
 
-  it('renders standard Chat multi-window usage without labeling the plan Tinfoil Max', () => {
+  it('renders Tinfoil Pro for the pro wire plan value', () => {
+    render(<RateLimitUsage isPremium />)
+    const proUsage = {
+      kind: 'hourly' as const,
+      plan: 'pro',
+      windows: [
+        { id: 'session', used_percent: 25, resets_at: '2026-07-24T13:00:00Z' },
+        { id: 'day', used_percent: 15, resets_at: '2026-07-25T10:00:00Z' },
+        { id: 'month', used_percent: 5, resets_at: '2026-08-01T00:00:00Z' },
+      ],
+    }
+    act(() => client.onRateLimit?.(proUsage))
+    expect(screen.getByText('Tinfoil Pro')).toBeInTheDocument()
+    expect(
+      screen.getByRole('progressbar', { name: '5 hours' }),
+    ).toHaveAttribute('aria-valuenow', '25')
+  })
+
+  it('renders standard Chat multi-window usage without labeling the plan Tinfoil Pro', () => {
     const sessionEnd = '2026-07-24T13:00:00Z'
     const dayEnd = '2026-07-25T10:00:00Z'
     const monthEnd = '2026-08-01T00:00:00Z'
@@ -273,7 +292,7 @@ describe('RateLimitUsage', () => {
     render(<RateLimitUsage isPremium />)
     act(() => client.onRateLimit?.(chatUsage))
     expect(screen.getByText('Usage')).toBeInTheDocument()
-    expect(screen.queryByText('Tinfoil Max')).not.toBeInTheDocument()
+    expect(screen.queryByText('Tinfoil Pro')).not.toBeInTheDocument()
     expect(
       screen.getByRole('progressbar', { name: '3 hours' }),
     ).toHaveAttribute('aria-valuenow', '42.9')
