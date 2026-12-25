@@ -192,6 +192,58 @@ function SavedFile({
   )
 }
 
+function ViewedImageRow({
+  viewed,
+}: {
+  viewed: NonNullable<TimelineBunkerStepBlock['viewed']>
+}) {
+  const details: string[] = []
+  if (viewed.width !== undefined && viewed.height !== undefined)
+    details.push(`${viewed.width}×${viewed.height}`)
+  else if (viewed.tiles !== undefined && viewed.tiles > 1)
+    details.push(`${viewed.tiles} tiles`)
+  if (viewed.size !== undefined) details.push(formatFileSize(viewed.size))
+  return (
+    <div className="flex items-center gap-3 rounded-lg border border-border-subtle bg-surface-chat-background px-3 py-2.5">
+      <TfDocument
+        className="h-4 w-4 shrink-0 text-content-muted"
+        aria-hidden="true"
+      />
+      <span className="min-w-0 flex-1 text-sm text-content-primary">
+        <span className="block truncate">Inspected {viewed.fileName}</span>
+        {details.length > 0 && (
+          <span className="block text-xs text-content-muted">
+            {details.join(' · ')}
+          </span>
+        )}
+      </span>
+    </div>
+  )
+}
+
+function PublishedArtifactRow({
+  published,
+}: {
+  published: NonNullable<TimelineBunkerStepBlock['published']>
+}) {
+  const details = [published.kind]
+  if (published.size !== undefined) details.push(formatFileSize(published.size))
+  return (
+    <div className="flex items-center gap-3 rounded-lg border border-border-subtle bg-surface-chat-background px-3 py-2.5">
+      <TfDocument
+        className="h-4 w-4 shrink-0 text-content-muted"
+        aria-hidden="true"
+      />
+      <span className="min-w-0 flex-1 text-sm text-content-primary">
+        <span className="block truncate">Published {published.title}</span>
+        <span className="block text-xs text-content-muted">
+          {details.join(' · ')}
+        </span>
+      </span>
+    </div>
+  )
+}
+
 function StepOutcome({ children }: { children: ReactNode }) {
   return <div className="mt-3">{children}</div>
 }
@@ -259,6 +311,16 @@ function PanelStep({
               )}
               loadOriginal={loadOriginal}
             />
+          </StepOutcome>
+        )}
+        {step.viewed && (
+          <StepOutcome>
+            <ViewedImageRow viewed={step.viewed} />
+          </StepOutcome>
+        )}
+        {step.published && (
+          <StepOutcome>
+            <PublishedArtifactRow published={step.published} />
           </StepOutcome>
         )}
         {step.status === 'running' && (

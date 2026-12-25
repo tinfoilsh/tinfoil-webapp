@@ -370,3 +370,54 @@ it('notes no verification when the steps name none', async () => {
   ).toBeInTheDocument()
   expect(shown).not.toHaveTextContent(/Verified \d/)
 })
+
+it('shows inspected image and published artifact steps in the Bunker panel', async () => {
+  openChat([
+    {
+      id: 'view',
+      type: 'tool_call',
+      toolCallId: 'view',
+      name: 'bunker_view_image',
+      arguments: JSON.stringify({
+        path: 'plots/chart.png',
+        summary: 'Checking the revenue chart',
+      }),
+      result: JSON.stringify({
+        path: 'plots/chart.png',
+        fileName: 'chart.png',
+        size: 2048,
+        width: 800,
+        height: 600,
+        tiles: 1,
+      }),
+      complete: true,
+    },
+    {
+      id: 'pub',
+      type: 'tool_call',
+      toolCallId: 'pub',
+      name: 'bunker_publish_artifact',
+      arguments: JSON.stringify({
+        path: 'dashboard.html',
+        title: 'Q4 Dashboard',
+        kind: 'html',
+        summary: 'Publishing Q4 dashboard',
+      }),
+      result: JSON.stringify({
+        artifactId: 'abcdef0123456789',
+        title: 'Q4 Dashboard',
+        kind: 'html',
+        path: 'dashboard.html',
+        size: 4096,
+      }),
+      complete: true,
+    },
+  ])
+
+  const shown = await openPanel()
+
+  expect(within(shown).getByText('Inspected chart.png')).toBeInTheDocument()
+  expect(within(shown).getByText('800×600 · 2.0 KB')).toBeInTheDocument()
+  expect(within(shown).getByText('Published Q4 Dashboard')).toBeInTheDocument()
+  expect(within(shown).getByText('html · 4.0 KB')).toBeInTheDocument()
+})

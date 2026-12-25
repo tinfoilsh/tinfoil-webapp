@@ -345,6 +345,89 @@ describe('a stored reply that worked in the Bunker', () => {
     ])
   })
 
+  it('maps bunker_view_image and bunker_publish_artifact steps with their details', () => {
+    const view = messageView(
+      reply([
+        {
+          id: 'view',
+          type: 'tool_call',
+          toolCallId: 'view',
+          name: 'bunker_view_image',
+          arguments: JSON.stringify({
+            path: 'plots/chart.png',
+            summary: 'Checking the revenue chart',
+          }),
+          result: JSON.stringify({
+            path: 'plots/chart.png',
+            fileName: 'chart.png',
+            size: 2048,
+            width: 800,
+            height: 600,
+            tiles: 1,
+          }),
+          startedAt: 10,
+          endedAt: 11,
+        },
+        {
+          id: 'pub',
+          type: 'tool_call',
+          toolCallId: 'pub',
+          name: 'bunker_publish_artifact',
+          arguments: JSON.stringify({
+            path: 'dashboard.html',
+            title: 'Q4 Dashboard',
+            kind: 'html',
+            summary: 'Publishing Q4 dashboard',
+          }),
+          result: JSON.stringify({
+            artifactId: 'abcdef0123456789',
+            title: 'Q4 Dashboard',
+            kind: 'html',
+            path: 'dashboard.html',
+            size: 4096,
+          }),
+          startedAt: 12,
+          endedAt: 13,
+        },
+      ]),
+    )
+    expect(view.timeline).toEqual([
+      {
+        id: 'view',
+        type: 'bunker_step',
+        tool: 'bunker_view_image',
+        summary: 'Checking the revenue chart',
+        status: 'completed',
+        path: 'plots/chart.png',
+        viewed: {
+          fileName: 'chart.png',
+          size: 2048,
+          width: 800,
+          height: 600,
+          tiles: 1,
+        },
+        startedAt: 10,
+        endedAt: 11,
+      },
+      {
+        id: 'pub',
+        type: 'bunker_step',
+        tool: 'bunker_publish_artifact',
+        summary: 'Publishing Q4 dashboard',
+        status: 'completed',
+        path: 'dashboard.html',
+        published: {
+          artifactId: 'abcdef0123456789',
+          title: 'Q4 Dashboard',
+          kind: 'html',
+          size: 4096,
+        },
+        startedAt: 12,
+        endedAt: 13,
+      },
+    ])
+  })
+
   const call = (
     id: string,
     result: unknown,

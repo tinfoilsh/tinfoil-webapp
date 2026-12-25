@@ -157,6 +157,19 @@ function bunkerSummary(args: unknown): string | undefined {
 
 const text = (value: unknown) => (typeof value === 'string' ? value : '')
 
+function bunkerTool(name: string | undefined): TimelineBunkerStepBlock['tool'] {
+  switch (name) {
+    case BUNKER_TOOLS.export:
+      return 'bunker_export'
+    case BUNKER_TOOLS.viewImage:
+      return 'bunker_view_image'
+    case BUNKER_TOOLS.publishArtifact:
+      return 'bunker_publish_artifact'
+    default:
+      return 'remote_bash'
+  }
+}
+
 // What a call names and returned, for the Bunker panel: remote_bash's
 // script and output, or bunker_export's path and the file it saved. A value
 // of an unexpected shape is left out.
@@ -177,6 +190,43 @@ function bunkerDetails(
             saved: {
               attachmentId: result.attachmentId,
               fileName: result.fileName,
+              ...(typeof result.size === 'number' ? { size: result.size } : {}),
+            },
+          }
+        : {}),
+    }
+  if (block.name === BUNKER_TOOLS.viewImage)
+    return {
+      ...(typeof named.path === 'string' ? { path: named.path } : {}),
+      ...(typeof result.fileName === 'string'
+        ? {
+            viewed: {
+              fileName: result.fileName,
+              ...(typeof result.size === 'number' ? { size: result.size } : {}),
+              ...(typeof result.width === 'number'
+                ? { width: result.width }
+                : {}),
+              ...(typeof result.height === 'number'
+                ? { height: result.height }
+                : {}),
+              ...(typeof result.tiles === 'number'
+                ? { tiles: result.tiles }
+                : {}),
+            },
+          }
+        : {}),
+    }
+  if (block.name === BUNKER_TOOLS.publishArtifact)
+    return {
+      ...(typeof named.path === 'string' ? { path: named.path } : {}),
+      ...(typeof result.artifactId === 'string' &&
+      typeof result.title === 'string' &&
+      typeof result.kind === 'string'
+        ? {
+            published: {
+              artifactId: result.artifactId,
+              title: result.title,
+              kind: result.kind,
               ...(typeof result.size === 'number' ? { size: result.size } : {}),
             },
           }
@@ -265,7 +315,7 @@ function bunkerStep(
   return {
     type: 'bunker_step',
     id: block.id,
-    tool: block.name === BUNKER_TOOLS.export ? 'bunker_export' : 'remote_bash',
+    tool: bunkerTool(block.name),
     ...(summary ? { summary } : {}),
     ...bunkerDetails(block, args),
     ...(verifiedAt !== undefined ? { verifiedAt } : {}),

@@ -94,13 +94,34 @@ export type BunkerSavedFile = {
   size?: number
 }
 
+// The image a bunker_view_image step inspected temporarily for the model.
+export type BunkerViewedImage = {
+  fileName: string
+  size?: number
+  width?: number
+  height?: number
+  tiles?: number
+}
+
+// The artifact a bunker_publish_artifact step published to the chat's preview.
+export type BunkerPublishedArtifact = {
+  artifactId: string
+  title: string
+  kind: string
+  size?: number
+}
+
 // A Bunker tool's call: what the model said the call does, and how it went,
 // which its step shows; and the command, the file it names and what it
 // printed or saved, which only the Bunker panel shows.
 export type TimelineBunkerStepBlock = TimelineTiming & {
   type: 'bunker_step'
   id: string
-  tool: 'remote_bash' | 'bunker_export'
+  tool:
+    | 'remote_bash'
+    | 'bunker_export'
+    | 'bunker_view_image'
+    | 'bunker_publish_artifact'
   // The model's summary of the call; absent until its arguments name one.
   summary?: string
   // A step the reply's stop cut off is stopped, not failed.
@@ -113,9 +134,12 @@ export type TimelineBunkerStepBlock = TimelineTiming & {
   // remote_bash's script and, once it ran, its output.
   script?: string
   output?: BunkerCommandOutput
-  // bunker_export's path in the chat's directory and, once it ran, the file.
+  // bunker_export's, bunker_view_image's, or bunker_publish_artifact's path in
+  // the chat's directory and, once it ran, its outcome.
   path?: string
   saved?: BunkerSavedFile
+  viewed?: BunkerViewedImage
+  published?: BunkerPublishedArtifact
   // When the harness last verified the Bunker the call ran in, in epoch
   // milliseconds.
   verifiedAt?: number
