@@ -12,13 +12,20 @@ interface PrivateImageProps extends ImgHTMLAttributes<HTMLImageElement> {
 export function PrivateImage({
   src,
   onUnavailable,
+  alt = '',
   ...props
 }: PrivateImageProps) {
   if (src instanceof Blob) {
-    return <img {...props} src={src} srcSet={undefined} />
+    return <img {...props} src={src} srcSet={undefined} alt={alt} />
   }
   return (
-    <ImageSource key={src} src={src} onUnavailable={onUnavailable} {...props} />
+    <ImageSource
+      key={src}
+      src={src}
+      onUnavailable={onUnavailable}
+      alt={alt}
+      {...props}
+    />
   )
 }
 

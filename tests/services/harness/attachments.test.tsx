@@ -299,6 +299,44 @@ describe('attachments of a stored chat', () => {
 })
 
 describe('attachments of a local chat', () => {
+  it("downloads an imported document's original independently of its text", async () => {
+    signIn({ cloud: false })
+    const report = {
+      id: 'report',
+      fileName: 'report.pdf',
+      mimeType: 'application/pdf',
+      kind: 'document' as const,
+      textContent: 'Extracted text',
+    }
+    await localThreadStore('device').add(
+      storedThread(THREAD_ID, {
+        messages: [
+          {
+            id: 'm',
+            role: 'user',
+            createdAt: '2026-04-01T09:00:00Z',
+            content: 'Read this',
+            attachments: [report],
+          },
+        ],
+      }),
+      new Map([
+        [report.id, { base64: btoa('%PDF-file'), mimeType: report.mimeType }],
+      ]),
+    )
+    const { result } = renderHook(() =>
+      useThread(THREAD_ID, null, { local: true }),
+    )
+    await waitFor(() => expect(result.current.chat.messages).toHaveLength(1))
+    const [shown] = result.current.chat.messages[0].attachments!
+    expect(shown.hasOriginal).toBe(true)
+    expect(await result.current.documentText(shown)).toBe('Extracted text')
+    const file = await result.current.originalFile(shown)
+    expect(file.type).toBe('application/pdf')
+    expect(await file.text()).toBe('%PDF-file')
+    expect(client.download).not.toHaveBeenCalled()
+  })
+
   it("reads a document's text from its stored pages without the harness", async () => {
     signIn({ cloud: false })
     const local = storedThread(THREAD_ID, {

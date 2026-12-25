@@ -9,6 +9,7 @@ import { Dictation } from '@tinfoil/chat-client/dictation'
 import { logError } from '@tinfoil/chat-client/logging'
 import { DEFAULT_EFFORT } from '@tinfoil/chat-client/models'
 import {
+  FREE_CHAT_KIND,
   QUOTA_KINDS,
   unanswered,
   WRITTEN_ANSWERS_FEATURE,
@@ -31,6 +32,12 @@ import { Button } from '@tinfoil/chat-ui/button'
 import { Composer, type ComposerHandle } from '@tinfoil/chat-ui/composer'
 import { DictationButton } from '@tinfoil/chat-ui/dictation-button'
 import { DictationNotice } from '@tinfoil/chat-ui/dictation-notice'
+import {
+  FREE_DAILY_LIMIT_TITLE,
+  FREE_PLAN_LIMIT_TITLE,
+  freeDailyLimitMessage,
+  freePlanLimitMessage,
+} from '@tinfoil/chat-ui/free-plan'
 import { timeOfDayGreeting } from '@tinfoil/chat-ui/greeting'
 import { MessageQueue } from '@tinfoil/chat-ui/message-queue'
 import { RecordingWaveform } from '@tinfoil/chat-ui/recording-waveform'
@@ -66,6 +73,7 @@ import {
   chosenAutoLevel,
   chosenEffort,
   chosenModel,
+  enterToNewline,
   usePromptLibrary,
   useSetting,
 } from '../settings'
@@ -96,8 +104,7 @@ const NEW_CHAT_ID = 'new'
 const MICROPHONE_NEEDED =
   'Allow microphone access in settings, then start recording again.'
 const LIMIT_RESET = 'Your usage limit has reset.'
-const FREE_LIMIT_REACHED = "You've used up your free tasks"
-const FREE_LIMIT_LIFTED = 'Your free tasks are back'
+const FREE_LIMIT_LIFTED = 'Your free messages are back'
 const INPUT_MIN_HEIGHT = '28px'
 const WELCOME_INPUT_MIN_HEIGHT = '36px'
 // How close to its end the conversation is scrolled for it to follow a reply
@@ -149,21 +156,24 @@ function ResetsIn({ countdown }: { countdown: string }) {
   )
 }
 
-// What the free daily limit leaves the user: how long until their free
-// tasks come back, Premium to keep going now, and the task to pick up once
-// they can.
+// What a limit of the free plan leaves the user: what it means and Premium
+// to keep going now, and for the daily limit, how long until their free
+// messages come back and the task to pick up once they can.
 function FreeLimitCard({
-  countdown,
-  lifted,
+  title,
+  message,
+  countdown = null,
+  lifted = false,
   onResume,
 }: {
-  countdown: string | null
+  title: string
+  message?: string
+  countdown?: string | null
   // The limit has reset since it stopped the task.
-  lifted: boolean
+  lifted?: boolean
   // Picks the task up, where it can be.
   onResume?: () => void
 }) {
-  const title = lifted ? FREE_LIMIT_LIFTED : FREE_LIMIT_REACHED
   return (
     <section
       aria-label={title}
@@ -175,6 +185,9 @@ function FreeLimitCard({
       >
         {title}
       </p>
+      {message && (
+        <p className="mt-1 text-sm text-content-secondary">{message}</p>
+      )}
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-content-secondary empty:hidden">
         {!lifted && (
           <Button asChild variant="solid" size="sm">
@@ -366,6 +379,7 @@ export function ChatPanel({
   const [model, setModel] = useSetting(chosenModel)
   const [effort, setEffort] = useSetting(chosenEffort)
   const [autoLevel, setAutoLevel] = useSetting(chosenAutoLevel)
+  const [newline] = useSetting(enterToNewline)
   const [lastOffered] = useSetting(catalog)
   const library = usePromptLibrary(owner)
   const tabs = useTabPicker(windowId)
@@ -422,6 +436,14 @@ export function ChatPanel({
   const hourlyLimit = quota === QUOTA_KINDS.hourly && !limitLifted
   // The free daily limit has a notice of its own, which offers Premium.
   const freeLimit = quota === QUOTA_KINDS.freeDaily
+  // So does any other limit of the free plan, which taking the task up again
+  // cannot get past.
+  const freePlanLimit = quota === FREE_CHAT_KIND
+  // Whether the chat held more than the message the limit stopped, which
+  // tells a chat too long for the free plan from a message too long for it.
+  const hasEarlierMessages =
+    !!task?.state.hasOlder ||
+    messages.map(({ role }) => role).lastIndexOf('user') > 0
   // The task waits out a limit whose reset is known to be ahead. One that
   // names no reset may be resumed to try again.
   const waitingForReset = !!resetCountdown
@@ -720,6 +742,8 @@ export function ChatPanel({
       <ChatsModal
         isOpen={chatsOpen}
         onClose={() => setChatsOpen(false)}
+        owner={owner}
+        store={keptStore()}
         chats={view.tasks}
         currentId={task?.id}
         runningId={task?.phase === 'running' ? task.id : undefined}
@@ -763,35 +787,10 @@ export function ChatPanel({
             <h1 className="text-center font-aeonik text-2xl font-medium tracking-tight text-content-primary">
               {user?.firstName ? timeOfDayGreeting(user.firstName) : 'Tinfoil'}
             </h1>
-            <p className="mt-3 text-balance text-center text-sm leading-relaxed text-content-secondary">
-              Ask about a page, or let Tinfoil get something done in your open
-              tabs. Type / to choose a tab or @ to choose a prompt.
+            <p className="mt-2 text-balance text-center text-sm text-content-secondary">
+              Type / for tabs or @ for saved prompts.
             </p>
-            <div className="mt-8 flex w-full max-w-sm flex-col gap-2">
-              {!task && (prompts.length > 0 || missingPrompt) && (
-                <label className="mb-2 flex items-center justify-between gap-2 text-sm text-content-secondary">
-                  Saved prompt
-                  <select
-                    className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-surface-raised p-2"
-                    value={promptId ?? ''}
-                    onChange={(event) =>
-                      setPromptChoice(event.target.value || null)
-                    }
-                  >
-                    <option value="">No prompt</option>
-                    {missingPrompt && (
-                      <option disabled value={promptId}>
-                        Prompt unavailable
-                      </option>
-                    )}
-                    {prompts.map(({ id, name }) => (
-                      <option key={id} value={id}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
+            <div className="mt-6 flex w-full max-w-sm flex-col gap-2">
               {SUGGESTIONS.map((text) => (
                 <button
                   type="button"
@@ -827,6 +826,8 @@ export function ChatPanel({
         >
           {problem && freeLimit && (
             <FreeLimitCard
+              title={limitLifted ? FREE_LIMIT_LIFTED : FREE_DAILY_LIMIT_TITLE}
+              message={limitLifted ? undefined : freeDailyLimitMessage(null)}
               countdown={resetCountdown}
               lifted={limitLifted}
               onResume={
@@ -836,7 +837,16 @@ export function ChatPanel({
               }
             />
           )}
-          {problem && !freeLimit && !limitAnswered && (
+          {problem && freePlanLimit && (
+            <FreeLimitCard
+              title={FREE_PLAN_LIMIT_TITLE}
+              message={freePlanLimitMessage(
+                task?.code ?? '',
+                hasEarlierMessages,
+              )}
+            />
+          )}
+          {problem && !freeLimit && !freePlanLimit && !limitAnswered && (
             <ProblemNotice
               message={
                 creditsRanOut ? (
@@ -969,7 +979,7 @@ export function ChatPanel({
             onSend={(id) => void command({ kind: 'sendQueued', id })}
             onRemove={(id) => void command({ kind: 'removeQueued', id })}
           />
-          {task && (promptName || missingPrompt) && (
+          {(promptName || missingPrompt) && (
             <button
               type="button"
               disabled={sending}
@@ -1009,6 +1019,7 @@ export function ChatPanel({
             input={input}
             setInput={setInput}
             onSubmit={() => void submit()}
+            enterToNewline={newline ?? false}
             promptPicker={{ items: prompts, onSelect: setPromptChoice }}
             tabPicker={tabs.picker}
             busy={busy}

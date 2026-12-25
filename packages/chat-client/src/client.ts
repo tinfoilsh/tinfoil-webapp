@@ -108,6 +108,7 @@ const RUN_ROUTES: ReadonlySet<HarnessRoute> = new Set([
   ROUTES.voiceRuns,
   ROUTES.follow,
   ROUTES.cancel,
+  ROUTES.approve,
   ROUTES.notify,
   ROUTES.queueSend,
   ROUTES.queueRemove,

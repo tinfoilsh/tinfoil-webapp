@@ -3,6 +3,7 @@ import { useHarness } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
 import {
   keepVoiceChoice,
+  VOICE_INTERRUPTION_MODE,
   VOICE_LOUDNESS,
   VOICE_TURN_DETECTION,
   VOICE_WORKLETS,
@@ -15,7 +16,7 @@ import { useReloadHold } from '@/services/reload-when-updated'
 import type { VoiceStatus } from '@tinfoil/chat-ui/voice-bar'
 import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { VoiceAssistant, type ServerEvent } from 'tinfoil-voice'
+import { VoiceAssistant, type Activity, type ServerEvent } from 'tinfoil-voice'
 import { CONSTANTS } from '../constants'
 import { lettersOf, type SpokenReply } from './use-spoken-messages'
 import { useStableHandlers } from './use-stable-handlers'
@@ -36,9 +37,40 @@ const NO_MICROPHONE_ERRORS: readonly string[] = [
 ]
 
 const IPHONE_USER_AGENT = /\biPhone\b/i
+const CALL_AUDIO_TYPE = 'play-and-record'
+
+// Browsers with the Audio Session API can route the microphone and replies
+// together as a call. The browser still controls background capture.
+function configureCallAudio(signal: AbortSignal) {
+  const { audioSession } = navigator as Navigator & {
+    audioSession?: { type: string }
+  }
+  if (!audioSession) return
+  const previous = audioSession.type
+  if (previous === CALL_AUDIO_TYPE) return
+  try {
+    audioSession.type = CALL_AUDIO_TYPE
+  } catch {
+    return
+  }
+  signal.addEventListener(
+    'abort',
+    () => {
+      if (audioSession.type !== CALL_AUDIO_TYPE) return
+      try {
+        audioSession.type = previous
+      } catch {
+        // The browser may no longer allow the page to change audio routes.
+      }
+    },
+    { once: true },
+  )
+}
 
 /** The harness's last error of a session says no more than that it is over. */
 const SESSION_ENDED = 'session_ended'
+
+const NOT_AN_INTERRUPTION = 'not_an_interruption'
 
 /**
  * How a reply ends that the voice spoke to its end, or of which it spoke
@@ -101,21 +133,44 @@ export function useVoiceMode({
   const [hearing, setHearing] = useState(false)
   const [spoken, setSpoken] = useState<SpokenReply | null>(null)
   const [saved, setSaved] = useState(voiceChoice)
+  const [sessionVoice, setSessionVoice] = useState<VoiceChoice>()
   const catalog = session?.voiceCatalog
-  const selection = useMemo(
+  const preferred = useMemo(
     () => voiceSelection(catalog, saved),
     [catalog, saved],
+  )
+  const selection = useMemo(
+    () => (sessionVoice ? voiceSelection(catalog, sessionVoice) : preferred),
+    [catalog, sessionVoice, preferred],
   )
   const conversationRef = useRef<Conversation | null>(null)
 
   const choose = (choice: VoiceChoice) => {
     const next = voiceSelection(catalog, choice)?.choice
     if (!next) return
-    setSaved(next)
-    keepVoiceChoice(next)
     const conversation = conversationRef.current
+    const current = conversation?.voice
+    // A manual edit saves only the field the user changed. A spoken
+    // choice for the other field belongs to this conversation alone.
+    const preference =
+      current && preferred && current.model === next.model
+        ? {
+            model: next.model,
+            voice:
+              next.voice === current.voice
+                ? preferred.choice.voice
+                : next.voice,
+            speed:
+              next.speed === current.speed
+                ? preferred.choice.speed
+                : next.speed,
+          }
+        : next
+    setSaved(preference)
+    keepVoiceChoice(preference)
     if (conversation) {
       conversation.voice = next
+      setSessionVoice(next)
       conversation.assistant?.update({ audio: { output: next } })
     }
     return next
@@ -129,7 +184,7 @@ export function useVoiceMode({
     const conversation: Conversation = {
       assistant: null,
       threadId: null,
-      voice: selected ? choose(selected) : selection?.choice,
+      voice: selected ? choose(selected) : preferred?.choice,
       end(error) {
         if (signal.aborted) return
         clearTimeout(silenceTimer)
@@ -138,6 +193,7 @@ export function useVoiceMode({
         if (conversationRef.current === conversation)
           conversationRef.current = null
         setStatus('off')
+        setSessionVoice(undefined)
         setHearing(false)
         setSpoken(null)
         if (error !== undefined) onError(error)
@@ -157,11 +213,30 @@ export function useVoiceMode({
       // The assistant's activity can mask an interruption, so follow the
       // microphone's speech detector independently of playback.
       let microphoneReady = false
+      let transcriptionReady = false
+      let activity: Activity = 'listening'
+      const showActivity = () => {
+        if (microphoneReady)
+          setStatus(transcriptionReady ? activity : 'transcription')
+      }
       let callerSpeaking = false
-      let assistantSpeaking = false
+      // A reply the assistant is still working on is not silence: one that
+      // searches the web can take longer than the timeout to begin playing.
+      const assistantReplying = () =>
+        activity === 'thinking' || activity === 'speaking'
+      // Nor is the wait for the reply to a turn that was heard: the harness
+      // holds one back for a while when the caller may go on.
+      let replyOwed = false
+      // The caller can finish another turn before the previous transcript arrives.
+      const transcribing = new Set<string>()
       const watchSilence = () => {
         if (!microphoneReady) return
-        if (callerSpeaking || assistantSpeaking) {
+        if (
+          callerSpeaking ||
+          assistantReplying() ||
+          replyOwed ||
+          transcribing.size > 0
+        ) {
           clearTimeout(silenceTimer)
           silenceTimer = undefined
         } else {
@@ -174,13 +249,17 @@ export function useVoiceMode({
       // The turns heard that no reply answers yet, and the words heard so
       // far of the one under way: a caller who goes on before the reply is
       // still saying one message.
-      let said = ''
-      let saying = ''
-      const heard = () => [said, saying.trim()].filter(Boolean).join(' ')
+      const said = new Map<string, string>()
+      const saying = new Map<string, string>()
       const show = () => {
-        const words = heard()
+        const words = [...said.values(), ...saying.values()]
+          .map((text) => text.trim())
+          .filter(Boolean)
+          .join(' ')
         chat.hear(words)
         setHearing(words !== '')
+        replyOwed = said.size > 0
+        watchSilence()
       }
       // The reply the voice speaks: its number in the conversation, its id,
       // and how much of each of its items playback has reached.
@@ -201,28 +280,53 @@ export function useVoiceMode({
       const onEvent = (event: ServerEvent) => {
         if (signal.aborted) return
         switch (event.type) {
+          case 'service.status':
+            if (event.service !== 'transcription') break
+            // A reconnect during a call must not replace the draft or take focus.
+            if (microphoneReady && transcriptionReady) break
+            transcriptionReady = event.state === 'ready'
+            showActivity()
+            break
+          case 'session.updated': {
+            const { model, voice, speed } = event.session.audio.output
+            conversation.voice = { model, voice, speed }
+            setSessionVoice(conversation.voice)
+            break
+          }
           case 'input_audio_buffer.speech_started':
           case 'input_audio_buffer.speech_stopped':
             callerSpeaking = event.type === 'input_audio_buffer.speech_started'
             watchSilence()
             break
+          case 'input_audio_buffer.committed':
+            transcribing.add(event.item_id)
+            watchSilence()
+            break
           case 'conversation.item.input_audio_transcription.delta':
-            saying += event.delta
+            saying.set(
+              event.item_id,
+              (saying.get(event.item_id) ?? '') + event.delta,
+            )
             show()
             break
           case 'conversation.item.input_audio_transcription.completed':
-            saying = event.transcript ?? ''
-            said = heard()
-            saying = ''
+          case 'conversation.item.input_audio_transcription.failed':
+            transcribing.delete(event.item_id)
+            saying.delete(event.item_id)
+            if ('transcript' in event && event.transcript?.trim())
+              said.set(event.item_id, event.transcript)
             show()
             break
-          case 'conversation.item.input_audio_transcription.failed':
-            saying = ''
-            show()
+          case 'response.skipped':
+            // The caller may already be saying the next turn when the
+            // harness rules out an interruption.
+            if (event.reason !== NOT_AN_INTERRUPTION) break
+            if (said.delete(event.item_id)) show()
             break
           case 'response.created':
             // The reply's run shows the turns it answers.
-            said = ''
+            said.clear()
+            replyOwed = false
             setHearing(false)
             replies++
             replying = event.response.id
@@ -259,9 +363,11 @@ export function useVoiceMode({
       const nativeEchoCancellation =
         !IPHONE_USER_AGENT.test(navigator.userAgent) &&
         navigator.mediaDevices?.getSupportedConstraints?.().echoCancellation
+      configureCallAudio(signal)
       const assistant = await VoiceAssistant.create({
         ...transport,
         session: {
+          interruptions: VOICE_INTERRUPTION_MODE,
           audio: {
             input: { turn_detection: VOICE_TURN_DETECTION },
             ...(initialVoice && { output: initialVoice }),
@@ -270,11 +376,11 @@ export function useVoiceMode({
         loudness: VOICE_LOUDNESS,
         ducking: false,
         onEvent,
-        onActivity: (activity) => {
+        onActivity: (next) => {
           if (signal.aborted) return
-          assistantSpeaking = activity === 'speaking'
+          activity = next
           watchSilence()
-          setStatus(activity)
+          showActivity()
         },
         onSpoken: (words) => {
           if (signal.aborted || words.response_id !== replying) return
@@ -301,6 +407,7 @@ export function useVoiceMode({
       await assistant.startMicrophone()
       if (signal.aborted) return
       microphoneReady = true
+      showActivity()
       watchSilence()
       // Once the replies are no longer followed, the chat would no longer
       // show what is said.

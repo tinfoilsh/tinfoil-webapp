@@ -35,6 +35,31 @@ export interface SaveChatResult {
 export interface ChatInsert {
   checkOwner?: () => void
   pendingGuestSync?: string
+  replaceCloudCacheFor?: string
+}
+
+// Older clients cached synced chats in the same store as local chats. A
+// downloaded transcript can replace its own cache, but never unsynced edits.
+function replaceableCloudCache(
+  row: StoredChat & {
+    syncUserId?: string
+    locallyModified?: boolean
+    projectLocallyModified?: boolean
+    pendingUpload?: number
+    syncPending?: number
+  },
+  userId: string | undefined,
+) {
+  return (
+    !!userId &&
+    row.isLocalOnly === false &&
+    row.syncUserId === userId &&
+    !row.pendingGuestSync &&
+    !row.locallyModified &&
+    !row.projectLocallyModified &&
+    !row.pendingUpload &&
+    !row.syncPending
+  )
 }
 
 export type { StoredDictationSegment }
@@ -783,7 +808,12 @@ export class IndexedDBStorage {
 
       getRequest.onsuccess = () => {
         const existingChat = getRequest.result as StoredChat | undefined
-        if (insert && existingChat) return
+        if (
+          insert &&
+          existingChat &&
+          !replaceableCloudCache(existingChat, insert.replaceCloudCacheFor)
+        )
+          return
 
         const normalizedAttachments = normalizeAttachmentPayloadsInTransaction(
           chat,
@@ -888,7 +918,10 @@ export class IndexedDBStorage {
     })
   }
 
-  private async getChatInternal(id: string): Promise<StoredChat | null> {
+  private async getChatInternal(
+    id: string,
+    localOnly: boolean,
+  ): Promise<StoredChat | null> {
     const db = await this.ensureDB()
 
     return new Promise((resolve, reject) => {
@@ -907,7 +940,8 @@ export class IndexedDBStorage {
       chatRequest.onsuccess = () => {
         try {
           const stored = chatRequest.result as StoredChat | undefined
-          chat = stored ? deserializeStoredChat(stored) : null
+          if (stored && (!localOnly || stored.isLocalOnly === true))
+            chat = deserializeStoredChat(stored)
         } catch (error) {
           reject(error)
         }
@@ -928,9 +962,36 @@ export class IndexedDBStorage {
     })
   }
 
-  async getChat(id: string): Promise<StoredChat | null> {
+  async getChat(
+    id: string,
+    { localOnly = false } = {},
+  ): Promise<StoredChat | null> {
     await this.waitForSaveQueue()
-    return this.protectRead(this.getChatInternal(id))
+    return this.protectRead(this.getChatInternal(id, localOnly))
+  }
+
+  // Opening a chat only needs to know which downloads are available. Fetch
+  // the bytes of a large upload when the user asks for it.
+  async originalIds(chatId: string): Promise<Set<string>> {
+    await this.waitForSaveQueue()
+    const db = await this.ensureDB()
+    return this.protectRead(
+      new Promise<Set<string>>((resolve, reject) => {
+        const request = db
+          .transaction(ATTACHMENT_ORIGINALS_STORE, 'readonly')
+          .objectStore(ATTACHMENT_ORIGINALS_STORE)
+          .index(ATTACHMENT_PAYLOADS_CHAT_INDEX)
+          .getAllKeys(IDBKeyRange.only(chatId))
+        request.onsuccess = () => {
+          const ids = new Set<string>()
+          for (const key of request.result)
+            if (Array.isArray(key) && typeof key[1] === 'string')
+              ids.add(key[1])
+          resolve(ids)
+        }
+        request.onerror = () => reject(request.error)
+      }),
+    )
   }
 
   async getAttachmentOriginals(

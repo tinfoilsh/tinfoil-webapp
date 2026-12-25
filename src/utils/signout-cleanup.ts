@@ -2,6 +2,7 @@ import { resetRendererRegistry } from '@/components/chat/renderers'
 import {
   AUTH_ACCOUNT_RESET_FAILED,
   AUTH_ACTIVE_USER_ID,
+  RETIRED_ENCRYPTION_KEYS,
   SECRET_PASSKEY_BACKED_UP,
   SETTINGS_CHAT_LIST_ORDER,
   SETTINGS_CHAT_TEXT_SIZE,
@@ -62,6 +63,7 @@ const keyOrgs = () => [
   ...new Set([
     ...workspacesOnDevice().map(({ org }) => org),
     ...workspacesStoring(USER_ENCRYPTION_KEY),
+    ...workspacesStoring(RETIRED_ENCRYPTION_KEYS),
   ]),
 ]
 
@@ -130,6 +132,7 @@ async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
             ...orgs.flatMap((org) => [
               workspaceStorageKey(USER_ENCRYPTION_KEY, org),
               workspaceStorageKey(USER_ENCRYPTION_KEY_HISTORY, org),
+              workspaceStorageKey(RETIRED_ENCRYPTION_KEYS, org),
             ]),
           ]
         : []),
@@ -254,6 +257,7 @@ export function deleteEncryptionKey(): void {
     localStorage.removeItem(
       workspaceStorageKey(USER_ENCRYPTION_KEY_HISTORY, org),
     )
+    localStorage.removeItem(workspaceStorageKey(RETIRED_ENCRYPTION_KEYS, org))
   }
   localStorage.removeItem(WORKSPACE_DEVICE_ORGS)
   localStorage.removeItem(AUTH_ACTIVE_USER_ID)
@@ -288,6 +292,8 @@ export async function performUserSwitchCleanup(
 export interface WorkspaceKey {
   workspace: OrgWorkspace | null
   key: string
+  // When a start fresh replaced the key, which nothing else backs up.
+  retiredAt?: string
 }
 
 // The encryption key of every workspace on this device, the personal one
@@ -299,9 +305,14 @@ export function getEncryptionKeys(): WorkspaceKey[] {
     const key = localStorage.getItem(
       workspaceStorageKey(USER_ENCRYPTION_KEY, org),
     )
-    if (!key) return []
     const name = recorded.find((workspace) => workspace.org === org)?.name
-    return [{ workspace: org ? { org, name: name ?? org } : null, key }]
+    const workspace = org ? { org, name: name ?? org } : null
+    return [
+      ...(key ? [{ workspace, key }] : []),
+      ...encryptionService
+        .getRetiredKeys(org)
+        .map((retired) => ({ workspace, ...retired })),
+    ]
   })
 }
 
@@ -309,7 +320,8 @@ export function getEncryptionKeys(): WorkspaceKey[] {
 // device.
 export function encryptionKeysBackedUp(): boolean {
   return getEncryptionKeys().every(
-    ({ workspace }) =>
+    ({ workspace, retiredAt }) =>
+      !retiredAt &&
       localStorage.getItem(
         workspaceStorageKey(SECRET_PASSKEY_BACKED_UP, workspace?.org ?? null),
       ) === 'true',

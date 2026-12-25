@@ -11,7 +11,6 @@ import {
 import { useUser } from '@clerk/react'
 import { Dialog, DialogPanel, DialogTitle } from '@headlessui/react'
 import { VoiceButton } from '@tinfoil/chat-ui/voice-bar'
-import { VoiceCords } from '@tinfoil/chat-ui/voice-cords'
 import {
   TfAdjustmentToggle,
   TfArrowLeft,
@@ -212,9 +211,6 @@ function VoiceOnboarding({
             </button>
           </div>
           <div className="min-h-0 overflow-y-auto overscroll-contain px-6 sm:px-8">
-            <div className={intro ? 'h-32' : 'h-20'}>
-              <VoiceCords analyser="illustration" />
-            </div>
             <DialogTitle
               aria-live="polite"
               className="mb-5 mt-3 text-center text-2xl font-medium tracking-tight"

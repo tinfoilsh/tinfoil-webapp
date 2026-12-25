@@ -375,6 +375,7 @@ export function Composer({
     // measures as zero height, so it must be re-measured once it reappears.
   }, [
     input,
+    hasMessages,
     resizeTextarea,
     scheduleResize,
     textareaResetNonce,
@@ -521,7 +522,8 @@ export function Composer({
                 }
                 rows={1}
                 className={cn(
-                  'w-full resize-none bg-transparent font-chat text-lg leading-relaxed text-content-primary placeholder:text-content-muted focus:outline-none',
+                  hasMessages ? 'text-base' : 'text-lg',
+                  'w-full resize-none bg-transparent font-chat leading-relaxed text-content-primary placeholder:text-content-muted focus:outline-none',
                   textareaHidden && 'hidden',
                 )}
                 style={{

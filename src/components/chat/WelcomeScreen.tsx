@@ -8,9 +8,14 @@ import { timeOfDayGreeting } from '@tinfoil/chat-ui/greeting'
 import { TfChevronRight } from '@tinfoilsh/tinfoil-icons'
 import { motion } from 'framer-motion'
 import React, { memo, useRef, useState } from 'react'
-import { ChatInput, type ComposerVoice } from './chat-input'
+import {
+  ChatInput,
+  type ComposerConnectors,
+  type ComposerVoice,
+} from './chat-input'
 import { SuggestedQuestions } from './components/suggested-questions'
 import { ComposerModelSelector } from './composer-model-selector'
+import { ConnectorsAnnouncement } from './connectors-announcement'
 import { CONSTANTS } from './constants'
 import { DataFlowDiagram } from './DataFlowDiagram'
 import { type ReasoningEffort } from './hooks/use-reasoning-effort'
@@ -245,6 +250,7 @@ interface WelcomeScreenProps {
   onWebSearchToggle?: () => void
   researchEnabled?: boolean
   onResearchToggle?: () => void
+  connectors?: ComposerConnectors
   voice?: ComposerVoice
   reasoningEffort?: ReasoningEffort
   setReasoningEffort?: (effort: ReasoningEffort) => void
@@ -293,6 +299,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
   onWebSearchToggle,
   researchEnabled,
   onResearchToggle,
+  connectors,
   voice,
   reasoningEffort,
   setReasoningEffort,
@@ -313,7 +320,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
   onClearQuote,
 }: WelcomeScreenProps) {
   const { user, isSignedIn } = useUser()
-  const { profile } = useHarness()
+  const { api, profile } = useHarness()
   // The nickname saved in Settings greets a signed-in user.
   const nickname =
     user?.id && typeof profile.nickname === 'string' ? profile.nickname : ''
@@ -448,6 +455,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                   onWebSearchToggle={onWebSearchToggle}
                   researchEnabled={researchEnabled}
                   onResearchToggle={onResearchToggle}
+                  connectors={connectors}
                   voice={voice}
                   isTemporaryMode={isTemporaryMode}
                   activePromptPreset={activePromptPreset}
@@ -458,6 +466,18 @@ export const WelcomeScreen = memo(function WelcomeScreen({
               </motion.div>
             )}
 
+            {connectors?.available &&
+              connectors.announce &&
+              !hasDraft &&
+              isSignedIn &&
+              user.id === api.userId && (
+                <ConnectorsAnnouncement
+                  key={user.id}
+                  api={api}
+                  user={user}
+                  onExplore={connectors.onManage}
+                />
+              )}
             {!!suggestedQuestions?.length && onAskSuggestedQuestion && (
               <motion.div
                 hidden={hasDraft}

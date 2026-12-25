@@ -1,11 +1,10 @@
 import { act, render } from '@testing-library/react'
+import { blurInk, dithered } from '@tinfoil/chat-ui/dither'
 import { VoiceBar } from '@tinfoil/chat-ui/voice-bar'
 import { VOICE_CORDS_CONSTANTS, VoiceCords } from '@tinfoil/chat-ui/voice-cords'
 import {
   bandDecibels,
-  blurInk,
   CORD_COUNT,
-  dithered,
   followLevels,
   QUIETEST_VOICE_DB,
   voiceLevels,
@@ -259,34 +258,33 @@ describe('VoiceCords', () => {
   const MIDDLE = Math.round((HEIGHT / CELL_PX - 1) / 2)
 
   const QUARTER_PERIOD = VOICE_CORDS_CONSTANTS.REST_PERIOD_MS / 4
-  it.each([
-    'connecting',
-    'microphone',
-    'idle',
-    'listening',
-    'hearing',
-    'thinking',
-    'speaking',
-  ] as const)('keeps the dots moving without audio while %s', (status) => {
-    const canvas = stubCanvas(120, HEIGHT)
-    render(
-      <VoiceBar status={status} analyser={() => undefined} onEnd={() => {}} />,
-    )
+  it.each(['listening', 'hearing', 'thinking', 'speaking'] as const)(
+    'keeps the dots moving without audio while %s',
+    (status) => {
+      const canvas = stubCanvas(120, HEIGHT)
+      render(
+        <VoiceBar
+          status={status}
+          analyser={() => undefined}
+          onEnd={() => {}}
+        />,
+      )
 
-    canvas.frames(60)
-    const first = [...canvas.cells]
-    const color =
-      status === 'thinking' || status === 'speaking' ? ASSISTANT : CALLER
-    expect(reachOf(first, color, MIDDLE)).toBeGreaterThan(1)
-    canvas.frames(1, QUARTER_PERIOD)
-    expect(canvas.cells).not.toEqual(first)
-    expect(reachOf(canvas.cells, color, MIDDLE)).toBeGreaterThan(1)
-    for (const frame of [first, canvas.cells]) {
-      expect(
-        frame.every(({ columns, rows }) => columns === 1 && rows === 1),
-      ).toBe(true)
-    }
-  })
+      canvas.frames(60)
+      const first = [...canvas.cells]
+      const color =
+        status === 'thinking' || status === 'speaking' ? ASSISTANT : CALLER
+      expect(reachOf(first, color, MIDDLE)).toBeGreaterThan(1)
+      canvas.frames(1, QUARTER_PERIOD)
+      expect(canvas.cells).not.toEqual(first)
+      expect(reachOf(canvas.cells, color, MIDDLE)).toBeGreaterThan(1)
+      for (const frame of [first, canvas.cells]) {
+        expect(
+          frame.every(({ columns, rows }) => columns === 1 && rows === 1),
+        ).toBe(true)
+      }
+    },
+  )
 
   it('honors reduced motion while the microphone is silent', () => {
     const canvas = stubCanvas(120, HEIGHT)

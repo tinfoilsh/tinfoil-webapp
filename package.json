@@ -1,6 +1,6 @@
 {
   "name": "tinfoil-chat",
-  "version": "1.3.6",
+  "version": "1.3.7",
   "workspaces": [
     "apps/*",
     "packages/*"
@@ -39,6 +39,7 @@
     "@clerk/clerk-js": "6.50.4",
     "@clerk/react": "6.22.1",
     "@clerk/ui": "1.47.5",
+    "@floating-ui/react": "^0.26.28",
     "@floating-ui/react-dom": "^2.1.9",
     "@headlessui/react": "^2.1.1",
     "@heroicons/react": "^2.1.4",
@@ -56,7 +57,7 @@
     "@tinfoil/chat-client": "*",
     "@tinfoil/chat-ui": "*",
     "@tinfoilsh/passkey-kit": "0.4.0",
-    "@tinfoilsh/tinfoil-icons": "^2.11.2",
+    "@tinfoilsh/tinfoil-icons": "^2.12.1",
     "@zip.js/zip.js": "2.24.0",
     "autoprefixer": "^10.4.21",
     "barcode-detector": "3.2.6",
@@ -92,7 +93,7 @@
     "tailwind-merge": "^2.6.0",
     "tailwindcss-animate": "^1.0.7",
     "tinfoil": "2.1.0",
-    "tinfoil-voice": "file:vendor/tinfoil-voice-0.0.0-29fdae09.tgz",
+    "tinfoil-voice": "file:vendor/tinfoil-voice-0.0.0-05d0520e.tgz",
     "unified": "^11.0.5",
     "uuid": "^11.1.1",
     "yet-another-react-lightbox": "^3.32.0",

@@ -2,11 +2,12 @@ import {
   chatStorageScope,
   type AttachmentOriginal,
 } from '@/services/storage/indexed-db'
+import { uint8ArrayToBase64 } from '@/utils/binary-codec'
 import { logError } from '@/utils/error-handling'
 import { saveDownload } from '@/utils/save-download'
 import type { ZipReader } from '@zip.js/zip.js'
 import { isThread, localThreadStore, type Originals } from './local-threads'
-import { imageBlob } from './open-attachments'
+import { originalBlob } from './open-attachments'
 import {
   actionOf,
   ERROR_ACTIONS,
@@ -70,8 +71,26 @@ async function exportWarnings(archive: Blob): Promise<string[]> {
       (candidate) => candidate.filename === EXPORT_MANIFEST,
     )
     if (!entry || entry.directory) return []
-    const { warnings } = (JSON.parse(await entry.getData(new TextWriter())) ??
-      {}) as { warnings?: unknown }
+    const { warnings, omissions } = (JSON.parse(
+      await entry.getData(new TextWriter()),
+    ) ?? {}) as { warnings?: unknown; omissions?: unknown }
+    if (Array.isArray(omissions) && omissions.length) {
+      const detached = omissions.filter(
+        (item) => item?.kind === 'relationship',
+      ).length
+      const missing = omissions.length - detached
+      const notes = []
+      if (missing)
+        notes.push(
+          `The backup omitted ${missing} ${missing === 1 ? 'item' : 'items'}.`,
+        )
+      if (detached)
+        notes.push(
+          `${detached} ${detached === 1 ? 'chat was' : 'chats were'} saved without a project.`,
+        )
+      notes.push('Check manifest.json before deleting your data.')
+      return notes
+    }
     return Array.isArray(warnings)
       ? warnings.filter((warning) => typeof warning === 'string')
       : []
@@ -140,7 +159,7 @@ export async function exportArchive(
   form.append('options', JSON.stringify({ format, ...(key ? { key } : {}) }))
   const store = deviceStore(api)
   // A fork keeps the attachments of its chat, whose originals go once.
-  const sent = new Set<string>()
+  const sent = new Map<string, Blob | undefined>()
   // Old chats this device keeps that cannot be opened are left out.
   const unreadable: string[] = []
   let chats = 0
@@ -161,20 +180,43 @@ export async function exportArchive(
       continue
     }
     if (!thread) continue
-    form.append('thread', JSON.stringify(thread))
-    chats++
+    // The multipart file name is global to an export, but stored originals
+    // are scoped to a chat. Imported archives can reuse an id across chats.
     const attachmentIds = thread.messages
       .flatMap((message) => message.attachments ?? [])
       .map((attachment) => attachment.id)
-      .filter((attachmentId) => !sent.has(attachmentId))
-    for (const [attachmentId, original] of await store.originals(
-      id,
-      attachmentIds,
-    )) {
-      sent.add(attachmentId)
-      const image = imageBlob(original)
-      form.append('file', new File([image], attachmentId, { type: image.type }))
+    const originals = await store.originals(id, [...new Set(attachmentIds)])
+    const renamed = new Map<string, string>()
+    const files: File[] = []
+    for (const attachmentId of new Set(attachmentIds)) {
+      const original = originals.get(attachmentId)
+      const previous = sent.get(attachmentId)
+      if (sent.has(attachmentId)) {
+        if (!original && !previous) continue
+        if (
+          previous &&
+          original &&
+          uint8ArrayToBase64(new Uint8Array(await previous.arrayBuffer())) ===
+            original.base64
+        )
+          continue
+        // A chat without an original must not pick up another chat's file.
+        renamed.set(attachmentId, crypto.randomUUID())
+      }
+      const name = renamed.get(attachmentId) ?? attachmentId
+      const file = original && originalBlob(original)
+      sent.set(name, file)
+      if (file) files.push(new File([file], name, { type: file.type }))
     }
+    if (renamed.size) {
+      thread = structuredClone(thread)
+      for (const message of thread.messages)
+        for (const attachment of message.attachments ?? [])
+          attachment.id = renamed.get(attachment.id) ?? attachment.id
+    }
+    form.append('thread', JSON.stringify(thread))
+    chats++
+    for (const file of files) form.append('file', file)
   }
   if (
     chats === 0 &&
@@ -189,10 +231,7 @@ export async function exportArchive(
   const archive = await receive(response, onProgress)
   signal?.throwIfAborted()
   saveDownload(archive, EXPORT_FILENAMES[format])
-  const warnings = [
-    ...unreadable,
-    ...(format === 'conversations' ? await exportWarnings(archive) : []),
-  ]
+  const warnings = [...unreadable, ...(await exportWarnings(archive))]
   return key ? { warnings } : { chats, warnings }
 }
 

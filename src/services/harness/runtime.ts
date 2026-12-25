@@ -1,11 +1,13 @@
 import {
   AUTH_ACTIVE_USER_ID,
+  SECRET_PASSKEY_BACKED_UP,
   SETTINGS_CLOUD_SYNC_ENABLED,
   USER_PREFS_LOCAL_PROFILE,
   USER_PREFS_LOCAL_PROFILE_UPGRADED,
   USER_PREFS_PENDING_PROFILE_MERGE,
 } from '@/constants/storage-keys'
 import { encryptionService } from '@/services/encryption/encryption-service'
+import { deriveTinfoilKeyIdHex } from '@/services/keys/tinfoil-key-id'
 import { workspaceStorageKey } from '@/services/workspaces'
 import {
   CLOUD_SYNC_SETTING_CHANGED_EVENT,
@@ -14,7 +16,8 @@ import {
 import { logError } from '@/utils/error-handling'
 import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
 import type { ReplyReport } from '@tinfoil/chat-client/reply-reports'
-import { maxWindows } from '@tinfoil/chat-client/usage-limit'
+import { usageWindows } from '@tinfoil/chat-client/usage-limit'
+import { clearChatListCache } from './chat-list-cache'
 import { HarnessClient } from './client'
 import {
   clearCloudProfileCache,
@@ -22,6 +25,7 @@ import {
   writeCloudProfileCache,
 } from './cloud-profile-cache'
 import { prepareUpload } from './composer'
+import type { KeyCurrentResponse } from './keys'
 import {
   clearLocalProfileChanges,
   loadLocalProfile,
@@ -110,6 +114,8 @@ function applyPromptEdits(profile: Profile, edits: PromptEdits): Profile {
 type View = {
   chatRevision?: string
   projectRevision?: string
+  // Absent while the harness keeps no connectors.
+  connectorRevision?: string
   session?: Session
   profile: Profile
   error?: string
@@ -130,6 +136,10 @@ type View = {
 }
 
 const CHANGE_POLL_MS = 20_000
+// How often an open page asks whether the account's key was replaced.
+const KEY_CHECK_MS = 5 * 60_000
+// What the key registry records of a key that a start fresh registered.
+const START_FRESH_ORIGIN = 'start_fresh'
 // The kinds of quota this client shows.
 const RATE_LIMIT_KINDS: ReadonlySet<unknown> = new Set(['free_daily', 'hourly'])
 export const showsRateLimit = (rateLimit: RateLimit | undefined) =>
@@ -138,6 +148,7 @@ interface ChangeTokens {
   chats: string
   profile: string
   projects: string
+  connectors?: string
 }
 // When this browser last read what the harness stores of the account's
 // chats, and whether its latest attempt failed. Kept apart from the view,
@@ -240,6 +251,8 @@ export class HarnessAPI {
   private storedProfile: Profile = {}
   private unsavedProfile: Profile[] = []
   private changeTokens: ChangeTokens | undefined
+  private keyCheckedAt = 0
+  private keyCheck: Promise<boolean> | undefined
   readonly syncStatus = createStore<CloudSyncStatus>(UNSYNCED)
 
   reportSynced() {
@@ -280,6 +293,11 @@ export class HarnessAPI {
           { keyless: true },
         )
         if (!this.cloud) return
+        if (Date.now() - this.keyCheckedAt >= KEY_CHECK_MS) {
+          if (await this.retireReplacedKey()) return
+          this.keyCheckedAt = Date.now()
+          if (!this.cloud) return
+        }
         if (tokens.profile !== this.changeTokens?.profile) {
           await this.profileWrites.catch(() => {})
           await this.refreshProfile({ background: true })
@@ -289,11 +307,13 @@ export class HarnessAPI {
         this.changeTokens = tokens
         if (
           tokens.chats !== view.chatRevision ||
-          tokens.projects !== view.projectRevision
+          tokens.projects !== view.projectRevision ||
+          tokens.connectors !== view.connectorRevision
         ) {
           publish({
             chatRevision: tokens.chats,
             projectRevision: tokens.projects,
+            connectorRevision: tokens.connectors,
           })
         }
         this.reportSynced()
@@ -320,6 +340,44 @@ export class HarnessAPI {
       window.removeEventListener('focus', refresh)
       document.removeEventListener('visibilitychange', refresh)
     }
+  }
+  // Whether a start fresh on another device replaced the key held here, which
+  // is then retired, with what was cached of the chats and settings it opened.
+  // The harness serves an account with nothing stored to any key, so the key
+  // is asked about rather than waiting for a refusal. Chats kept only on this
+  // device stay.
+  retireReplacedKey(): Promise<boolean> {
+    this.keyCheck ??= this.checkReplacedKey().finally(() => {
+      this.keyCheck = undefined
+    })
+    return this.keyCheck
+  }
+  private async checkReplacedKey(): Promise<boolean> {
+    const held = encryptionService.getKey()
+    const bytes = encryptionService.getCurrentKeyBytes()
+    if (!this.userId || !held || !bytes) return false
+    const keyId = await deriveTinfoilKeyIdHex(bytes)
+    bytes.fill(0)
+    const current = await this.post<KeyCurrentResponse>(
+      ROUTES.keysCurrent,
+      {},
+      { keyless: true },
+    )
+    if (
+      !current.key_id ||
+      current.key_id === keyId ||
+      current.created_via !== START_FRESH_ORIGIN ||
+      localStorage.getItem(AUTH_ACTIVE_USER_ID) !== this.userId ||
+      encryptionService.getKey() !== held
+    )
+      return false
+    // Retiring the key shows the settings kept on this device again, so the
+    // cached ones go first.
+    clearCloudProfileCache(this.userId)
+    clearChatListCache(this.userId)
+    if (!encryptionService.retireHeldKeys(held)) return false
+    localStorage.removeItem(workspaceStorageKey(SECRET_PASSKEY_BACKED_UP))
+    return true
   }
   invalidateKey() {
     this.changeTokens = undefined
@@ -412,13 +470,24 @@ export class HarnessAPI {
   ): Promise<T> {
     const requestSignal = this.signal({ signal, keyless })
     const key = this.keyed(keyless)
-    if (key.key && BUNKER_DELETIONS.has(path) && this.bunkerEnabled)
-      return this.deleteWithBunker<T>(path, { ...key, ...input }, requestSignal)
-    const result = await this.client.post<T>(
-      path,
-      { ...key, ...input },
-      requestSignal,
-    )
+    const call =
+      key.key && BUNKER_DELETIONS.has(path) && this.bunkerEnabled
+        ? this.deleteWithBunker<T>(path, { ...key, ...input }, requestSignal)
+        : this.client.post<T>(path, { ...key, ...input }, requestSignal)
+    const result = await call.catch(async (cause) => {
+      if (
+        !keyless &&
+        cause instanceof HarnessError &&
+        cause.code === ERROR_CODES.keyMismatch
+      )
+        await this.retireReplacedKey().catch((failure) =>
+          logError('Failed to check for a replaced key', failure, {
+            component: 'HarnessAPI',
+            action: 'retireReplacedKey',
+          }),
+        )
+      throw cause
+    })
     requestSignal.throwIfAborted()
     return result
   }
@@ -548,7 +617,7 @@ export class HarnessAPI {
   reportRateLimit(rateLimit: RateLimit | undefined) {
     if (active !== this || this.lifetime.signal.aborted || !rateLimit?.kind)
       return
-    if (maxWindows(view.rateLimit)) return
+    if (usageWindows(view.rateLimit)) return
     const known = showsRateLimit(rateLimit)
     if (!known && view.rateLimit?.kind === 'hourly') return
     const shown = known ? rateLimit : undefined
@@ -562,7 +631,7 @@ export class HarnessAPI {
   reportUsage(usage: Json | undefined) {
     const limit = view.rateLimit
     if (active !== this || limit?.kind !== 'hourly' || !usage) return
-    if (maxWindows(limit)) return
+    if (usageWindows(limit)) return
     const spend = (budget: TokenBudget | undefined, tokens: unknown) =>
       budget && typeof tokens === 'number' && tokens > 0
         ? {

@@ -74,6 +74,35 @@ const requestSignal = (call = 0) =>
   client.multipart.mock.calls[call][2] as AbortSignal
 
 describe('NativeBackupExport', () => {
+  it('reports missing originals instead of claiming a complete backup', async () => {
+    const { BlobWriter, TextReader, ZipWriter } = await import('@zip.js/zip.js')
+    const zip = new ZipWriter(new BlobWriter('application/zip'), {
+      useWebWorkers: false,
+    })
+    await zip.add(
+      'manifest.json',
+      new TextReader(
+        JSON.stringify({
+          omissions: [
+            { kind: 'original_file' },
+            { kind: 'attachment' },
+            { kind: 'relationship' },
+          ],
+          warnings: [{ code: 'source_items_omitted', count: 2 }],
+        }),
+      ),
+    )
+    client.multipart.mockResolvedValue(new Response(await zip.close()))
+    render(<NativeBackupExport available />)
+    startBackup()
+    expect(await screen.findByText(/omitted 2 items/)).toBeVisible()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '1 chat was saved without a project.',
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('Check manifest.json')
+    expect(downloads.map(({ name }) => name)).toEqual(['tinfoil-backup.zip'])
+  })
+
   it('sends the chats on this device and the content key, and saves the backup', async () => {
     await localThreadStore('device').update(
       CHAT_ID,

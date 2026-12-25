@@ -156,10 +156,14 @@ export interface View {
     autoIntelligence?: string
     error?: string
     // The quota whose end left the task its error, as the chat service names
-    // it: the hourly limit, or the API credits that paid past it.
+    // it: the hourly limit, the API credits that paid past it, or a limit of
+    // the free plan.
     quota?: string
     // When that quota resets, where the chat service said.
     resetsAt?: string
+    // The code of that error, which says which limit of the free plan left
+    // it where one did.
+    code?: string
     // A setback the task is getting over by itself, for as long as it is.
     notice?: string
     // The browser actions whose picture of the page this device keeps, by

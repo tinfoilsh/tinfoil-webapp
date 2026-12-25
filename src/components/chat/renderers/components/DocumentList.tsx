@@ -1,7 +1,7 @@
 import { cn } from '@/components/ui/utils'
 import { useNearViewport } from '@/hooks/use-near-viewport'
 import { logError } from '@/utils/error-handling'
-import { saveDownload } from '@/utils/save-download'
+import { saveOriginalDownload } from '@/utils/save-download'
 import { TfBoxX, TfDownload, TfImageSlash } from '@tinfoilsh/tinfoil-icons'
 import { useReducedMotion } from 'framer-motion'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
@@ -234,12 +234,7 @@ export const DocumentList = memo(function DocumentList({
   // and type.
   const saveOriginal = async (attachment: Attachment) => {
     const file = await loadOriginal!(attachment)
-    saveDownload(
-      new Blob([file], {
-        type: attachment.originalMimeType ?? attachment.mimeType,
-      }),
-      attachment.originalFileName ?? attachment.fileName,
-    )
+    saveOriginalDownload(file, attachment)
   }
 
   const downloadOriginal = async (attachment: Attachment) => {

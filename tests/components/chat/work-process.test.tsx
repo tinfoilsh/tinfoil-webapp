@@ -71,6 +71,31 @@ afterEach(() => {
 })
 
 describe('WorkProcess once the run has finished', () => {
+  it('distinguishes declined connector calls from completed work', () => {
+    const call = {
+      type: 'connector_call',
+      id: 'page',
+      toolCallId: 'create',
+      connector: { id: 'docs', name: 'Docs', url: 'https://docs.test/mcp' },
+      tool: 'create_page',
+      arguments: '{}',
+      status: 'declined',
+    } satisfies WorkBlock
+    const view = renderWork([thinking('plan'), call])
+    expect(getHeader()).toHaveTextContent('Thought and tried to use Docs')
+    view.rerender(
+      <WorkProcess
+        blocks={[
+          call,
+          { ...call, id: 'next', toolCallId: 'retry', status: 'completed' },
+        ]}
+        isActive={false}
+        isDarkMode={false}
+      />,
+    )
+    expect(getHeader()).toHaveTextContent('Used Docs')
+  })
+
   it('copies just the expanded thought and leaves the steps open', async () => {
     const writeText = vi
       .spyOn(navigator.clipboard, 'writeText')

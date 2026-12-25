@@ -5,6 +5,7 @@ import { REQUEST_UPGRADE_EVENT } from '@/constants/chat-events'
 import {
   ERROR_ACTIONS,
   ERROR_CODES,
+  FREE_CHAT_KIND,
   QUOTA_KINDS,
 } from '@/services/harness/protocol'
 import type { ErrorAction } from '@/services/harness/types'
@@ -15,6 +16,12 @@ import {
   API_CREDITS_RAN_OUT_SUGGESTION,
   API_CREDITS_URL,
 } from '@tinfoil/chat-ui/api-credits'
+import {
+  FREE_DAILY_LIMIT_TITLE,
+  FREE_PLAN_LIMIT_TITLE,
+  freeDailyLimitMessage,
+  freePlanLimitMessage,
+} from '@tinfoil/chat-ui/free-plan'
 import { TfBoxX } from '@tinfoilsh/tinfoil-icons'
 import {
   TfChevronDownAnimated,
@@ -41,6 +48,8 @@ export type StreamErrorInfo = {
   compactTurn?: boolean
   // When the error happened; a retry wait counts from then.
   timestamp?: number
+  // The chat held messages before the one the error refused.
+  hasEarlierMessages?: boolean
 }
 
 interface StreamErrorBannerProps {
@@ -71,6 +80,8 @@ type ErrorKind =
   | 'storage'
   | 'revise'
   | 'refused'
+  // A limit of the free plan, which only Premium lifts.
+  | 'free-plan'
 
 type ErrorClassification = {
   kind: ErrorKind
@@ -96,7 +107,21 @@ function useIsOnline(): boolean {
   return useSyncExternalStore(subscribeToConnectivity, getIsOnline, () => true)
 }
 
-const CLASSIFICATIONS: Record<ErrorKind, ErrorClassification> = {
+function freeChatClassification(error: StreamErrorInfo): ErrorClassification {
+  return {
+    kind: 'free-plan',
+    title: FREE_PLAN_LIMIT_TITLE,
+    suggestion: freePlanLimitMessage(
+      error.code ?? '',
+      !!error.hasEarlierMessages,
+    ),
+  }
+}
+
+const CLASSIFICATIONS: Record<
+  Exclude<ErrorKind, 'free-plan'>,
+  ErrorClassification
+> = {
   revise: {
     kind: 'revise',
     title: 'This message cannot be sent as it is',
@@ -214,11 +239,11 @@ function quotaClassification(error: StreamErrorInfo): ErrorClassification {
         ? `Your limit resets at ${resetLabel}. Your message was not lost.`
         : 'Please wait for the limit to reset before trying again.',
     }
-  if (error.kind === 'free_daily')
+  if (error.kind === QUOTA_KINDS.freeDaily)
     return {
-      kind: 'rate-limit',
-      title: 'Daily limit reached',
-      suggestion: `Upgrade to Premium to keep chatting${resetLabel ? `, or try again after ${resetLabel}` : ''}.`,
+      kind: 'free-plan',
+      title: FREE_DAILY_LIMIT_TITLE,
+      suggestion: freeDailyLimitMessage(resetLabel),
     }
   return resetLabel
     ? {
@@ -236,8 +261,9 @@ function quotaClassification(error: StreamErrorInfo): ErrorClassification {
 // late to be accepted.
 // Both the copy and the retry affordance derive from the same result so they
 // can never disagree. The raw message stays available in the expandable
-// details section.
+// details section, other than for a free plan limit.
 function classifyError(error: StreamErrorInfo): ErrorClassification {
+  if (error.kind === FREE_CHAT_KIND) return freeChatClassification(error)
   // A document conversion failure carries the document service's fixed
   // explanation, which describes nothing in the file.
   if (error.upstreamCode?.startsWith('document_'))
@@ -384,7 +410,11 @@ export function StreamErrorBanner({
     kind !== 'key' &&
     kind !== 'storage' &&
     kind !== 'revise' &&
-    kind !== 'refused'
+    kind !== 'refused' &&
+    kind !== 'free-plan'
+  // A free plan limit is a notice that offers Premium, whose fixed copy
+  // says all there is to say.
+  const isFreePlanLimit = kind === 'free-plan'
   const isOffline = isResend && !isOnline
   const retryDisabled = isOffline || waitSeconds > 0
   const retryLabel = isOffline
@@ -394,7 +424,6 @@ export function StreamErrorBanner({
       : isResend
         ? 'Resend message'
         : 'Try again'
-  const showUpgrade = kind === 'rate-limit' && error.kind === 'free_daily'
   const showAddCredits =
     kind === 'rate-limit' && error.kind === QUOTA_KINDS.credits
   const showUnlock = kind === 'key' && !!onUnlock
@@ -408,20 +437,38 @@ export function StreamErrorBanner({
     <div
       className={cn(
         'mb-2 overflow-hidden rounded-2xl border shadow-sm transition-colors',
-        isDarkMode
-          ? 'border-red-500/40 bg-red-950/60 text-red-200'
-          : 'border-red-300 bg-red-50 text-red-700',
+        isFreePlanLimit
+          ? 'border-highlight/40 bg-surface-chat text-content-primary'
+          : isDarkMode
+            ? 'border-red-500/40 bg-red-950/60 text-red-200'
+            : 'border-red-300 bg-red-50 text-red-700',
       )}
     >
-      <div className="flex gap-2 px-3 py-2.5">
+      <div
+        className={cn(
+          'flex gap-2 px-3 py-2.5',
+          isFreePlanLimit && 'bg-primary/10',
+        )}
+      >
         <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center">
           {/* Only the explanation is announced, not the retry countdown. */}
           <div role="alert" className="min-w-0 flex-1">
-            <p className="text-sm font-semibold">{title}</p>
+            <p
+              className={cn(
+                'text-sm font-semibold',
+                isFreePlanLimit && 'text-highlight',
+              )}
+            >
+              {title}
+            </p>
             <p
               className={cn(
                 'mt-0.5 text-xs',
-                isDarkMode ? 'text-red-200/80' : 'text-red-700/80',
+                isFreePlanLimit
+                  ? 'text-content-secondary'
+                  : isDarkMode
+                    ? 'text-red-200/80'
+                    : 'text-red-700/80',
               )}
             >
               {suggestion}
@@ -452,19 +499,14 @@ export function StreamErrorBanner({
               {retryLabel}
             </button>
           )}
-          {showUpgrade && (
+          {isFreePlanLimit && (
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation()
                 window.dispatchEvent(new CustomEvent(REQUEST_UPGRADE_EVENT))
               }}
-              className={cn(
-                'flex h-9 shrink-0 items-center gap-1 self-start whitespace-nowrap rounded-site-control border px-3 text-xs font-medium transition-colors sm:self-center',
-                isDarkMode
-                  ? 'border-red-500/40 hover:bg-red-500/20'
-                  : 'border-red-300 hover:bg-red-500/10',
-              )}
+              className="flex h-9 shrink-0 items-center gap-1 self-start whitespace-nowrap rounded-site-control border border-highlight bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary-hover sm:self-center"
             >
               Upgrade to Premium
             </button>
@@ -510,32 +552,38 @@ export function StreamErrorBanner({
             aria-label="Dismiss error"
             className={cn(
               'rounded p-1 transition-colors',
-              isDarkMode ? 'hover:bg-red-500/20' : 'hover:bg-red-500/10',
+              isFreePlanLimit
+                ? 'text-content-secondary hover:bg-primary/10'
+                : isDarkMode
+                  ? 'hover:bg-red-500/20'
+                  : 'hover:bg-red-500/10',
             )}
           >
             <TfBoxX className="h-4 w-4" aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            onClick={() => setIsExpanded((prev) => !prev)}
-            aria-expanded={isExpanded}
-            aria-label={`${isExpanded ? 'Collapse' : 'Expand'} error details`}
-            className={cn(
-              'rounded p-1 transition-colors',
-              isDarkMode ? 'hover:bg-red-500/20' : 'hover:bg-red-500/10',
-            )}
-          >
-            <TfChevronDownAnimated
+          {!isFreePlanLimit && (
+            <button
+              type="button"
+              onClick={() => setIsExpanded((prev) => !prev)}
+              aria-expanded={isExpanded}
+              aria-label={`${isExpanded ? 'Collapse' : 'Expand'} error details`}
               className={cn(
-                'h-4 w-4 transition-transform',
-                isExpanded && 'rotate-180',
+                'rounded p-1 transition-colors',
+                isDarkMode ? 'hover:bg-red-500/20' : 'hover:bg-red-500/10',
               )}
-              aria-hidden="true"
-            />
-          </button>
+            >
+              <TfChevronDownAnimated
+                className={cn(
+                  'h-4 w-4 transition-transform',
+                  isExpanded && 'rotate-180',
+                )}
+                aria-hidden="true"
+              />
+            </button>
+          )}
         </div>
       </div>
-      {isExpanded && (
+      {isExpanded && !isFreePlanLimit && (
         <div
           className={cn(
             'border-t px-3 py-2 text-xs',

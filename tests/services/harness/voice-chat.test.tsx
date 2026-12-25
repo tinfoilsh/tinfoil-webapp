@@ -385,7 +385,9 @@ describe('a spoken conversation in a chat the harness stores', () => {
     })
     const page = await newChat()
 
-    const chat = await converse(page, { options: { webSearch: false } })
+    const chat = await converse(page, {
+      options: { webSearch: false, connectors: true, research: true },
+    })
 
     const [request] = sessionRequests()
     expect(request).toEqual({

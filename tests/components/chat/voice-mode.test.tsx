@@ -2,13 +2,26 @@ import {
   useVoiceMode,
   voiceErrorMessage,
 } from '@/components/chat/hooks/use-voice-mode'
+import { VoiceSettings } from '@/components/chat/voice-setup'
 import type { VoiceChat } from '@/services/harness/chat-turns'
 import { ERROR_ACTIONS, ERROR_CODES } from '@/services/harness/protocol'
 import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
-import { VOICE_LOUDNESS, VOICE_TURN_DETECTION } from '@/services/harness/voice'
-import { act, renderHook, waitFor } from '@testing-library/react'
 import {
+  VOICE_LOUDNESS,
+  VOICE_TURN_DETECTION,
+  voiceChoice,
+} from '@/services/harness/voice'
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  waitFor,
+} from '@testing-library/react'
+import {
+  INPUT_SAMPLE_RATE,
+  OUTPUT_SAMPLE_RATE,
   VoiceAssistant,
   type AssistantOptions,
   type Response,
@@ -82,17 +95,22 @@ async function started(chat: VoiceChat | null = voiceChat().chat) {
   return { page, onError, converse }
 }
 
-const heard = (delta: string): ServerEvent => ({
+const heard = (delta: string, itemId = 'item-1'): ServerEvent => ({
   type: 'conversation.item.input_audio_transcription.delta',
-  item_id: 'item-1',
+  item_id: itemId,
   delta,
 })
-const said = (transcript: string): ServerEvent => ({
+const said = (transcript: string, itemId = 'item-1'): ServerEvent => ({
   type: 'conversation.item.input_audio_transcription.completed',
-  item_id: 'item-1',
+  item_id: itemId,
   transcript,
 })
 const tell = (event: ServerEvent) => act(() => made.onEvent?.(event))
+const transcriptionReady = {
+  type: 'service.status',
+  service: 'transcription',
+  state: 'ready',
+} as const satisfies ServerEvent
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
 
 beforeEach(() => {
@@ -100,9 +118,29 @@ beforeEach(() => {
   localStorage.clear()
   signIn({ userId: 'alice', locked: true })
   client.verify.mockResolvedValue(voiceVerification(VOICE_KEY_SPKI))
+  assistant.startMicrophone.mockImplementation(async () => {
+    made.onEvent?.(transcriptionReady)
+    made.onActivity?.('listening')
+  })
 })
 
 describe('voice mode', () => {
+  it('keeps call audio and transcription active while hidden and restores the previous route on stop', async () => {
+    const audioSession = { type: 'playback' }
+    vi.stubGlobal('navigator', { audioSession })
+    const { chat } = voiceChat()
+    const { page } = await started(chat)
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    fireEvent(document, new Event('visibilitychange'))
+    tell(said('Still here'))
+    expect(chat.hear).toHaveBeenLastCalledWith('Still here')
+    expect(audioSession.type).toBe('play-and-record')
+    expect(assistant.close).not.toHaveBeenCalled()
+    act(() => page.result.current.stop())
+    expect(audioSession.type).toBe('playback')
+  })
+
   it.each(['connecting', 'microphone'])('stops during %s', async (phase) => {
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
     const frames = new Map<number, FrameRequestCallback>()
@@ -152,6 +190,73 @@ describe('voice mode', () => {
       phase === 'microphone' ? 1 : 0,
     )
     expect(assistant.startMicrophone).not.toHaveBeenCalled()
+  })
+
+  it('waits for the microphone even when transcription and activity arrive first', async () => {
+    const requested = Promise.withResolvers<void>()
+    const granted = Promise.withResolvers<void>()
+    assistant.startMicrophone.mockImplementationOnce(() => {
+      made.onEvent?.(transcriptionReady)
+      made.onActivity?.('listening')
+      requested.resolve()
+      return granted.promise
+    })
+    const { chat } = voiceChat()
+    const page = renderHook(() =>
+      useVoiceMode({
+        chatId: CHAT_ID,
+        converse: async () => chat,
+        onError: vi.fn(),
+      }),
+    )
+    let opening!: Promise<void>
+    await act(async () => {
+      opening = page.result.current.start()
+      await requested.promise
+    })
+    expect(page.result.current.status).toBe('microphone')
+    await act(async () => {
+      granted.resolve()
+      await opening
+    })
+    expect(page.result.current.status).toBe('listening')
+  })
+
+  it('waits for transcription after the microphone opens and keeps the latest activity', async () => {
+    assistant.startMicrophone.mockImplementationOnce(async () => {
+      made.onActivity?.('listening')
+    })
+    const { page } = await started()
+    expect(page.result.current.status).toBe('transcription')
+    tell({ ...transcriptionReady, service: 'diarization' })
+    tell({ ...transcriptionReady, state: 'error' })
+    act(() => made.onActivity?.('hearing'))
+    expect(page.result.current.status).toBe('transcription')
+    tell(transcriptionReady)
+    expect(page.result.current.status).toBe('hearing')
+    tell({ ...transcriptionReady, state: 'connecting' })
+    expect(page.result.current.status).toBe('hearing')
+    act(() => page.result.current.stop())
+    tell(transcriptionReady)
+    expect(page.result.current.status).toBe('off')
+  })
+
+  it('counts silence from microphone startup through recognition and reconnects', async () => {
+    fakeTimeouts()
+    assistant.startMicrophone.mockImplementationOnce(async () => {
+      made.onActivity?.('listening')
+    })
+    const { page } = await started()
+    expect(page.result.current.status).toBe('transcription')
+    await advance(TEN_SECONDS_MS / 2)
+    tell(transcriptionReady)
+    await advance(TEN_SECONDS_MS / 2 - 1)
+    tell({ ...transcriptionReady, state: 'connecting' })
+    tell(transcriptionReady)
+    expect(page.result.current.status).toBe('listening')
+    await advance(1)
+    expect(page.result.current.status).toBe('off')
+    expect(assistant.close).toHaveBeenCalledOnce()
   })
 
   it('allows time for microphone permission, then closes a silent call after ten seconds', async () => {
@@ -211,16 +316,102 @@ describe('voice mode', () => {
     expect(assistant.close).toHaveBeenCalledOnce()
   })
 
-  it('counts silence through an empty transcript and a reply that has not begun playing', async () => {
+  it('counts silence through an empty transcript', async () => {
     fakeTimeouts()
     const { page } = await started()
     act(() => made.onActivity?.('listening'))
     await advance(TEN_SECONDS_MS / 2)
     tell(said(''))
-    act(() => made.onActivity?.('thinking'))
     await advance(TEN_SECONDS_MS / 2)
     expect(page.result.current.status).toBe('off')
     expect(assistant.close).toHaveBeenCalledOnce()
+  })
+
+  it('waits for every committed turn before counting idle time', async () => {
+    fakeTimeouts()
+    const { page } = await started()
+    await advance(TEN_SECONDS_MS - 1)
+    tell({ type: 'input_audio_buffer.committed', item_id: 'first' })
+    tell({ type: 'input_audio_buffer.committed', item_id: 'second' })
+    tell({
+      type: 'conversation.item.input_audio_transcription.failed',
+      item_id: 'first',
+      error: {
+        type: 'server_error',
+        code: 'transcription_failed',
+        message: 'No words recognized',
+      },
+    })
+    await advance(TEN_SECONDS_MS)
+    expect(page.result.current.active).toBe(true)
+    tell(said('  ', 'second'))
+    await advance(TEN_SECONDS_MS - 1)
+    expect(page.result.current.active).toBe(true)
+    await advance(1)
+    expect(page.result.current.active).toBe(false)
+    expect(assistant.close).toHaveBeenCalledOnce()
+  })
+
+  it('waits for a reply that is slow to begin playing, then for ten seconds after it', async () => {
+    fakeTimeouts()
+    const { page } = await started()
+    await advance(TEN_SECONDS_MS - 1)
+    act(() => made.onActivity?.('thinking'))
+    await advance(TEN_SECONDS_MS * 3)
+    expect(page.result.current.status).toBe('thinking')
+    act(() => made.onActivity?.('speaking'))
+    await advance(TEN_SECONDS_MS)
+    act(() => made.onActivity?.('listening'))
+    await advance(TEN_SECONDS_MS - 1)
+    expect(page.result.current.active).toBe(true)
+    await advance(1)
+    expect(page.result.current.active).toBe(false)
+    expect(assistant.close).toHaveBeenCalledOnce()
+  })
+
+  it('waits for the reply to a turn that was heard, then for ten seconds after it', async () => {
+    fakeTimeouts()
+    const { page } = await started()
+    tell({ type: 'input_audio_buffer.committed', item_id: 'item-1' })
+    await advance(TEN_SECONDS_MS + 1)
+    expect(page.result.current.active).toBe(true)
+    // The harness holds the reply back while the caller may go on.
+    tell(said('Let me think'))
+    await advance(TEN_SECONDS_MS * 2)
+    expect(page.result.current.active).toBe(true)
+    act(() => made.onActivity?.('thinking'))
+    tell({
+      type: 'response.created',
+      response: {
+        id: 'response-1',
+        object: 'realtime.response',
+        status: 'in_progress',
+        output: [],
+        output_modalities: ['audio'],
+      },
+    })
+    act(() => made.onActivity?.('listening'))
+    await advance(TEN_SECONDS_MS - 1)
+    expect(page.result.current.active).toBe(true)
+    await advance(1)
+    expect(page.result.current.active).toBe(false)
+  })
+
+  it('waits for no reply to words the harness takes for no turn', async () => {
+    fakeTimeouts()
+    const { page } = await started()
+    tell(said('uh huh'))
+    await advance(TEN_SECONDS_MS)
+    expect(page.result.current.active).toBe(true)
+    tell({
+      type: 'response.skipped',
+      item_id: 'item-1',
+      reason: 'not_an_interruption',
+    })
+    await advance(TEN_SECONDS_MS - 1)
+    expect(page.result.current.active).toBe(true)
+    await advance(1)
+    expect(page.result.current.active).toBe(false)
   })
 
   it('hears the caller even while the assistant is thinking', async () => {
@@ -233,6 +424,8 @@ describe('voice mode', () => {
       item_id: 'item-1',
       audio_start_ms: TEN_SECONDS_MS - 1,
     })
+    // The caller's words end the reply and go on after it.
+    act(() => made.onActivity?.('listening'))
     await advance(TEN_SECONDS_MS + 1)
     expect(page.result.current.active).toBe(true)
     tell({
@@ -240,7 +433,9 @@ describe('voice mode', () => {
       item_id: 'item-1',
       audio_end_ms: TEN_SECONDS_MS * 2,
     })
-    await advance(TEN_SECONDS_MS)
+    await advance(TEN_SECONDS_MS - 1)
+    expect(page.result.current.active).toBe(true)
+    await advance(1)
     expect(page.result.current.active).toBe(false)
   })
 
@@ -278,6 +473,7 @@ describe('voice mode', () => {
     // The microphone as it is, and the replies in the chat's voice, louder.
     expect(made.echoCancellation).toBe('own')
     expect(made.session).toEqual({
+      interruptions: 'intentional',
       audio: {
         input: { turn_detection: VOICE_TURN_DETECTION },
       },
@@ -303,9 +499,14 @@ describe('voice mode', () => {
     expect(chat.hear).toHaveBeenLastCalledWith('What is it?')
 
     // The caller goes on before the reply.
-    tell(heard('And why'))
+    tell({
+      type: 'response.skipped',
+      item_id: 'item-1',
+      reason: 'turn_continued',
+    })
+    tell(heard('And why', 'item-2'))
     expect(chat.hear).toHaveBeenLastCalledWith('What is it? And why')
-    tell(said('And why?'))
+    tell(said('And why?', 'item-2'))
     expect(chat.hear).toHaveBeenLastCalledWith('What is it? And why?')
 
     // Once a reply starts, the next turn is a message of its own.
@@ -319,8 +520,37 @@ describe('voice mode', () => {
         output_modalities: ['audio'],
       },
     })
-    tell(heard('Thanks'))
+    tell(heard('Thanks', 'item-3'))
     expect(chat.hear).toHaveBeenLastCalledWith('Thanks')
+  })
+
+  it('withdraws a rejected echo without losing a short interruption that follows it', async () => {
+    const { chat } = voiceChat()
+    const { page } = await started(chat)
+    act(() => made.onActivity?.('speaking'))
+    tell(said('The second door.'))
+    expect(page.result.current.hearing).toBe(true)
+    tell({
+      type: 'response.skipped',
+      item_id: 'item-1',
+      reason: 'not_an_interruption',
+    })
+    expect(chat.hear).toHaveBeenLastCalledWith('')
+    expect(page.result.current.hearing).toBe(false)
+    expect(page.result.current.status).toBe('speaking')
+
+    tell(heard('Down the hall', 'item-2'))
+    tell(heard('Stop', 'item-3'))
+    tell(said('Down the hall.', 'item-2'))
+    tell({
+      type: 'response.skipped',
+      item_id: 'item-2',
+      reason: 'not_an_interruption',
+    })
+    expect(chat.hear).toHaveBeenLastCalledWith('Stop')
+    expect(page.result.current.hearing).toBe(true)
+    tell(said('Stop!', 'item-3'))
+    expect(chat.hear).toHaveBeenLastCalledWith('Stop!')
   })
 
   it('uses client echo cancellation on iPhone even when the browser offers it', async () => {
@@ -413,6 +643,80 @@ describe('voice mode', () => {
     act(() => page.result.current.stop())
     expect(page.result.current.spoken).toBeNull()
   })
+
+  it.each(['speed', 'voice'])(
+    'edits only the manual %s after a spoken change',
+    async (field) => {
+      publish({ session: { ...testSession, voiceCatalog: testVoiceCatalog } })
+      const { page } = await started()
+      const { model, defaultVoice, defaultSpeed } = testVoiceCatalog
+      const active = { model, voice: 'lake', speed: 1.35 }
+      const update: ServerEvent = {
+        type: 'session.updated',
+        session: {
+          type: 'realtime',
+          instructions: '',
+          model,
+          reasoning: { effort: 'low' },
+          tools: [],
+          output_modalities: ['audio'],
+          max_output_tokens: 1024,
+          include: [],
+          assistant_name: 'Tinfoil',
+          respond: 'always',
+          interruptions: 'intentional',
+          audio: {
+            input: {
+              format: { type: 'audio/pcm', rate: INPUT_SAMPLE_RATE },
+              transcription: { model },
+              turn_detection: VOICE_TURN_DETECTION,
+              gain_control: null,
+              diarization: null,
+            },
+            output: {
+              ...active,
+              format: { type: 'audio/pcm', rate: OUTPUT_SAMPLE_RATE },
+            },
+          },
+        },
+      }
+      tell(update)
+      expect(page.result.current.selection?.choice).toEqual(active)
+      expect(voiceChoice()).toBeUndefined()
+      expect(assistant.update).not.toHaveBeenCalled()
+      const settings = render(
+        <VoiceSettings
+          selection={page.result.current.selection!}
+          onChange={page.result.current.choose}
+        />,
+      )
+      const edit = field === 'speed' ? { speed: 1.25 } : { voice: 'ciel' }
+      if (field === 'speed') {
+        fireEvent.change(settings.getByRole('slider'), {
+          target: { value: '1.25' },
+        })
+      } else {
+        fireEvent.change(settings.getByRole('combobox'), {
+          target: { value: 'French' },
+        })
+      }
+      expect(assistant.update).toHaveBeenLastCalledWith({
+        audio: { output: { ...active, ...edit } },
+      })
+      const preferred = {
+        model,
+        voice: defaultVoice,
+        speed: defaultSpeed,
+        ...edit,
+      }
+      expect(voiceChoice()).toEqual(preferred)
+      act(() => page.result.current.stop())
+      tell(update)
+      expect(page.result.current.selection?.choice).toEqual(preferred)
+      await act(() => page.result.current.start())
+      expect(made.session?.audio?.output).toEqual(preferred)
+    },
+  )
 
   it('uses the selected preset immediately, including a settings change during a conversation', async () => {
     publish({ session: { ...testSession, voiceCatalog: testVoiceCatalog } })

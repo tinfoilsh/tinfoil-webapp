@@ -1,5 +1,10 @@
+import { act, fireEvent, render, waitFor } from '@testing-library/react'
+import 'fake-indexeddb/auto'
+import { createElement } from 'react'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { fakeBrowser } from 'wxt/testing/fake-browser'
+
+vi.mock('@clerk/chrome-extension', () => ({ useUser: () => ({ user: null }) }))
 
 // The settings as they are kept in a browser's storage, which is read once
 // the browser is there.
@@ -11,6 +16,41 @@ async function settings() {
 
 beforeEach(() => {
   fakeBrowser.reset()
+})
+
+test('an open panel follows the Enter preference and still sends with Ctrl+Enter', async () => {
+  const { enterToNewline } = await settings()
+  const { PanelConnection } = await import('../src/panel-connection')
+  const { ChatPanel } = await import('../src/panel/chat-panel')
+  vi.spyOn(PanelConnection.prototype, 'connect').mockReturnValue(() => {})
+  const sent = vi
+    .spyOn(PanelConnection.prototype, 'command')
+    .mockResolvedValue()
+  const panel = await act(async () =>
+    render(
+      createElement(ChatPanel, {
+        owner: 'alice',
+        windowId: 1,
+        getToken: async () => null,
+        isDarkMode: false,
+      }),
+    ),
+  )
+  const input = () => panel.getByRole('textbox', { name: 'Message' })
+  fireEvent.change(input(), { target: { value: 'First' } })
+  expect(fireEvent.keyDown(input(), { key: 'Enter' })).toBe(false)
+  await waitFor(() => expect(input()).toHaveValue(''))
+  await act(() => enterToNewline.setValue(true))
+  fireEvent.change(input(), { target: { value: 'Second' } })
+  expect(fireEvent.keyDown(input(), { key: 'Enter' })).toBe(true)
+  expect(sent).toHaveBeenCalledTimes(1)
+  fireEvent.change(input(), { target: { value: 'Second\nline' } })
+  fireEvent.keyDown(input(), { key: 'Enter', ctrlKey: true })
+  await waitFor(() => expect(input()).toHaveValue(''))
+  expect(
+    sent.mock.calls.map(([cmd]) => cmd.kind === 'send' && cmd.content),
+  ).toEqual(['First', 'Second\nline'])
+  panel.unmount()
 })
 
 test('an account keeps one prompt cache secret, which no other account shares', async () => {

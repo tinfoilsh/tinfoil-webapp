@@ -1617,6 +1617,12 @@ describe('attested harness transport', () => {
       threadId: 't',
       queueId: 'q',
     })
+    await client.post('/v1/threads/approve', {
+      threadId: 't',
+      runId: 'r',
+      approvalId: 'a',
+      approved: true,
+    })
     await client.post('/v1/threads/cancel', { threadId: 'other', runId: 'o' })
     expect(
       await typesOf(
@@ -1640,6 +1646,7 @@ describe('attested harness transport', () => {
       ['/v1/threads/notify', 'instance-1'],
       ['/v1/threads/queue/send', 'instance-1'],
       ['/v1/threads/queue/remove', 'instance-1'],
+      ['/v1/threads/approve', 'instance-1'],
       ['/v1/threads/cancel', null],
       ['/v1/threads/follow', 'instance-1'],
       ['/v1/threads/cancel', 'instance-2'],
@@ -2225,26 +2232,83 @@ describe('chat access a signed-in client mints', () => {
       { status: 401, headers: SEALED },
     )
 
-  it('publishes the shared Max windows and clears them on a plan change', async () => {
-    const windows = ['session', 'day', 'month'].map((id, index) => ({
+  it('publishes Max and standard Chat usage windows and clears them on a token-only plan', async () => {
+    const maxWindows = ['session', 'day', 'month'].map((id, index) => ({
       id,
       used_percent: [15, 30, 80][index],
       resets_at: '2030-01-01T00:00:00Z',
     }))
-    let plan = 'max'
+    const chatWindows = [
+      {
+        id: 'session',
+        window_hours: 3,
+        used_percent: 25,
+        resets_at: '2030-01-01T03:00:00Z',
+        resets_in_full: true,
+      },
+      {
+        id: 'day',
+        window_hours: 24,
+        used_percent: 12.5,
+        resets_at: '2030-01-02T00:00:00Z',
+        resets_in_full: true,
+      },
+      {
+        id: 'month',
+        used_percent: 4,
+        resets_at: '2030-02-01T00:00:00Z',
+        resets_in_full: true,
+      },
+    ]
+    let rateLimit: Record<string, unknown> = {
+      plan: 'max',
+      windows: [...maxWindows].reverse(),
+    }
     vi.stubGlobal('fetch', async () =>
       Response.json({
         key: 'chat-token',
         expires_at: expiresAt(),
-        rate_limit: { plan, windows: [...windows].reverse() },
+        rate_limit: rateLimit,
       }),
     )
     const { client, reported } = connect(transport())
     await client.refreshUsage()
-    expect(reported.at(-1)).toEqual({ kind: 'hourly', plan: 'max', windows })
-    plan = 'chat'
+    expect(reported.at(-1)).toEqual({
+      kind: 'hourly',
+      plan: 'max',
+      windows: maxWindows,
+    })
+    rateLimit = { plan: 'chat', windows: [...chatWindows].reverse() }
+    await client.refreshUsage()
+    expect(reported.at(-1)).toEqual({
+      kind: 'hourly',
+      plan: 'chat',
+      windows: chatWindows,
+    })
+    rateLimit = { plan: 'legacy', windows: chatWindows }
     await client.refreshUsage()
     expect(reported.at(-1)).toEqual({ kind: 'hourly' })
+
+    // Organization workspaces accept standard Chat windows, never Max.
+    const workspaceReported: RateLimit[] = []
+    const workspaceClient = new HarnessClient(
+      'https://harness.example',
+      async () => 'clerk',
+      async () => transport(),
+      'org_acme',
+    )
+    workspaceClient.onRateLimit = (limit) => workspaceReported.push(limit)
+    rateLimit = { plan: 'chat', windows: chatWindows }
+    await workspaceClient.refreshUsage()
+    expect(workspaceReported.at(-1)).toEqual({
+      kind: 'hourly',
+      plan: 'chat',
+      windows: chatWindows,
+    })
+    rateLimit = { plan: 'max', windows: maxWindows }
+    await workspaceClient.refreshUsage()
+    expect(workspaceReported.at(-1)).toEqual({ kind: 'hourly' })
+    workspaceClient.dispose()
   })
 
   it('reuses subscriber access until a refill needs a fresh count', async () => {

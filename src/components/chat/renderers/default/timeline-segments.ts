@@ -14,7 +14,8 @@ function isWorkBlock(block: TimelineBlock): block is WorkBlock {
     block.type === 'thinking' ||
     block.type === 'web_search' ||
     block.type === 'url_fetches' ||
-    block.type === 'bunker_step'
+    block.type === 'bunker_step' ||
+    block.type === 'connector_call'
   )
 }
 
@@ -84,6 +85,7 @@ export function isRunningStep(block: TimelineBlock): boolean {
     case 'url_fetches':
       return isAnyURLFetching(block.fetches)
     case 'bunker_step':
+    case 'connector_call':
       return block.status === 'running'
     default:
       return false
@@ -92,7 +94,7 @@ export function isRunningStep(block: TimelineBlock): boolean {
 
 /**
  * Groups consecutive trace blocks (thinking, web search, URL fetches, Bunker
- * steps) into
+ * steps and connector calls) into
  * a single "work" segment so the renderer can collapse them behind one row. Runs of a single block are left as plain blocks; answer
  * text and GenUI widgets end a run. A research's steps always show as a run,
  * even a single one, as its first is while the research starts.

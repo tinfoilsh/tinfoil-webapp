@@ -2,7 +2,7 @@ import { DEFAULT_CONTROLPLANE_URL } from './config'
 import { ERROR_ACTIONS, ERROR_CODES } from './protocol'
 import { HarnessError } from './sse'
 import type { RateLimit, TokenBudget } from './types'
-import { isUsageWindow, maxWindows, usageLimit } from './usage-limit'
+import { isUsageWindow, usageLimit, usageWindows } from './usage-limit'
 
 // Chat access is minted again once it has less than this left, so no request
 // carries access about to expire. The chat service keeps a running reply's
@@ -92,11 +92,16 @@ function budget(
 
 // The quota a control plane answer reports, in the form the harness reports
 // a free key's. A missing or zero maximum leaves that dimension unlimited.
-function rateLimitOf(value: unknown, kind: 'hourly' | 'free_daily'): RateLimit {
+function rateLimitOf(
+  value: unknown,
+  kind: 'hourly' | 'free_daily',
+  allowMax = true,
+): RateLimit {
   const raw = obj(value)
   const limit: RateLimit = { kind }
-  const windows = kind === 'hourly' && maxWindows(raw)
-  if (windows) Object.assign(limit, { plan: raw.plan, windows })
+  const parsed = kind === 'hourly' ? usageWindows(raw, { allowMax }) : undefined
+  if (parsed)
+    Object.assign(limit, { plan: parsed.plan, windows: parsed.windows })
   const maxRequests = num(raw.max_requests)
   const remaining = num(raw.remaining)
   if (maxRequests && maxRequests > 0 && remaining !== undefined)
@@ -456,7 +461,9 @@ export class ChatCredentialCache {
         message: 'Tinfoil returned invalid chat access. Please try again.',
       })
     this.onRateLimit(
-      value.rate_limit ? rateLimitOf(value.rate_limit, kind) : { kind: null },
+      value.rate_limit
+        ? rateLimitOf(value.rate_limit, kind, !this.org)
+        : { kind: null },
     )
     // Access billed to the owner's API credits lasts until the hourly limit
     // resets, or the access expires where the control plane names no reset.
@@ -505,7 +512,7 @@ export class ChatCredentialCache {
       const resetsAt =
         str(value.resets_at) || str(obj(value.rate_limit).resets_at)
       const rateLimit: RateLimit = {
-        ...rateLimitOf(value.rate_limit, 'hourly'),
+        ...rateLimitOf(value.rate_limit, 'hourly', !this.org),
         maxRequests: 0,
         remaining: 0,
         ...(resetsAt ? { resetsAt } : {}),

@@ -4,6 +4,7 @@ import {
 } from '@/components/chat/bunker-panel-context'
 import type {
   TimelineBunkerStepBlock,
+  TimelineConnectorCallBlock,
   TimelineThinkingBlock,
   TimelineURLFetchBlock,
   TimelineWebSearchBlock,
@@ -11,6 +12,7 @@ import type {
 import { TfBunker, TfWebSearch } from '@tinfoilsh/tinfoil-icons'
 import { memo, useId, useMemo, useState, type ReactNode } from 'react'
 import { BunkerStepLabel, BunkerStepProcess } from './BunkerStepProcess'
+import { connectorCallName, ConnectorCallProcess } from './ConnectorCallProcess'
 import {
   PromptInjectionNotice,
   summarizeWorkInjection,
@@ -29,6 +31,7 @@ export type WorkBlock =
   | TimelineWebSearchBlock
   | TimelineURLFetchBlock
   | TimelineBunkerStepBlock
+  | TimelineConnectorCallBlock
 
 interface WorkProcessProps {
   /** Consecutive trace blocks, in timeline order. */
@@ -48,11 +51,19 @@ const ACTION_LIST = new Intl.ListFormat('en', {
 const linksNoun = (count: number) => (count === 1 ? 'a link' : `${count} links`)
 
 // What the steps did, in the order each kind first appears, as "Thought,
-// searched the web, and read 3 links". Links read count across the steps.
+// searched the web, and read 3 links". Links read count across the steps,
+// and the connectors used are named once each.
 function describeWork(blocks: WorkBlock[]): string {
   const fetches = blocks.flatMap((block) =>
     block.type === 'url_fetches' ? block.fetches : [],
   )
+  const attempted = new Set<string>()
+  const completed = new Set<string>()
+  for (const block of blocks) {
+    if (block.type !== 'connector_call') continue
+    attempted.add(block.connector.name)
+    if (block.status === 'completed') completed.add(block.connector.name)
+  }
   const linksRead = fetches.filter(
     (fetch) => fetch.status === 'completed',
   ).length
@@ -67,9 +78,13 @@ function describeWork(blocks: WorkBlock[]): string {
           ? 'searched the web'
           : block.type === 'bunker_step'
             ? 'worked in a Tinfoil Bunker'
-            : linksRead > 0
-              ? `read ${linksNoun(linksRead)}`
-              : `tried to read ${linksNoun(fetches.length)}`,
+            : block.type === 'connector_call'
+              ? completed.size
+                ? `used ${ACTION_LIST.format(completed)}`
+                : `tried to use ${ACTION_LIST.format(attempted)}`
+              : linksRead > 0
+                ? `read ${linksNoun(linksRead)}`
+                : `tried to read ${linksNoun(fetches.length)}`,
     )
   }
   const description = ACTION_LIST.format(actions.values())
@@ -118,6 +133,18 @@ function getLiveActivity(blocks: WorkBlock[]): LiveActivity {
         label: (
           <span className="font-medium">
             {getURLFetchHeaderLabel(last.fetches)}
+          </span>
+        ),
+      }
+    case 'connector_call':
+      if (last.status !== 'running') return { kind: 'idle' }
+      return {
+        kind: 'action',
+        label: (
+          <span className="font-medium">
+            {last.approval
+              ? `Waiting for approval · ${last.connector.name}`
+              : connectorCallName(last)}
           </span>
         ),
       }
@@ -243,6 +270,8 @@ export const WorkProcess = memo(function WorkProcess({
               />
             ) : block.type === 'bunker_step' ? (
               <BunkerStepProcess step={block} />
+            ) : block.type === 'connector_call' ? (
+              <ConnectorCallProcess call={block} inGroup />
             ) : (
               <URLFetchProcess
                 urlFetches={block.fetches}

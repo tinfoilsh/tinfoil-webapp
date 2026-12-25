@@ -17,7 +17,12 @@ import {
   shareThread,
   type LocalThreadStore,
 } from './local-threads'
-import { imageBlob, uploaded, type OpenAttachments } from './open-attachments'
+import {
+  imageBlob,
+  originalBlob,
+  uploaded,
+  type OpenAttachments,
+} from './open-attachments'
 import {
   ERROR_ACTIONS,
   ERROR_CODES,
@@ -181,6 +186,13 @@ export function deviceThreads({
   // The chat as this device stores it, or an empty one.
   const transcript = async (threadId: string): Promise<StoredThread> =>
     (await store.get(threadId)) ?? newThread(threadId)
+  const viewOf = async (thread: StoredThread) =>
+    localThreadView(
+      thread,
+      thread.messages.some((message) => message.attachments?.length)
+        ? await store.originalIds(thread.id)
+        : undefined,
+    )
   // The harness applies an operation to the chat this device sends it,
   // whole unless the operation says what it sends. The chat it answers with
   // follows the messages this device left out, and keeps the images this
@@ -242,13 +254,13 @@ export function deviceThreads({
       const thread = await store.get(threadId)
       if (!thread) return null
       attachments.rememberThread(thread)
-      return localThreadView(thread)
+      return viewOf(thread)
     },
     // A run's window of a chat on this device starts later than the
     // device's copy, which holds the rest.
     async older(threadId, before) {
       const stored = await store.get(threadId)
-      const messages = stored ? localThreadView(stored).messages : []
+      const messages = stored ? (await viewOf(stored)).messages : []
       const index = messages.findIndex((message) => message.id === before)
       return {
         messages: messages.slice(0, Math.max(index, 0)),
@@ -322,7 +334,7 @@ export function deviceThreads({
         threadId,
         messageId,
       })
-      return changed && localThreadView(changed)
+      return changed && viewOf(changed)
     },
     async editReply(threadId, messageId, content) {
       const changed = await change(threadId, ROUTES.messageUpdate, {
@@ -330,7 +342,7 @@ export function deviceThreads({
         messageId,
         content,
       })
-      return changed && localThreadView(changed)
+      return changed && viewOf(changed)
     },
     async answerQuestions(threadId, messageId, toolCallId, changes) {
       const changed = await change(
@@ -339,7 +351,7 @@ export function deviceThreads({
         { threadId, messageId, toolCallId, ...changes },
         (thread) => sendable(thread, messageId),
       )
-      return changed && localThreadView(changed)
+      return changed && viewOf(changed)
     },
     // A chat kept on this device is shared from its own copy, which the
     // harness seals without storing it.
@@ -509,7 +521,14 @@ export function deviceThreads({
       return imageBlob(image)
     },
     // A chat on this device keeps no file as it was uploaded.
-    async original() {
+    // An imported archive can supply the original separately in the file store.
+    async original(threadId, attachment) {
+      if (threadId) {
+        const original = (await store.originals(threadId, [attachment.id])).get(
+          attachment.id,
+        )
+        if (original) return originalBlob(original)
+      }
       throw notOnDevice('file')
     },
   }

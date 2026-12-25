@@ -105,11 +105,7 @@ export function useStreamNotifyBanner({
 
   // The request a run's notification is set up with, which tells the chat
   // service to notify this browser alone.
-  const replyNotification = (
-    target: { threadId: string; runId: string },
-    account: string,
-  ) => ({
-    userId: account,
+  const replyNotification = (target: { threadId: string; runId: string }) => ({
     session: api.lifetime.signal,
     path: getChatPath(target.threadId, { projectId: chat.projectId }),
     notify: (tag: string, device: string) =>
@@ -130,7 +126,7 @@ export function useStreamNotifyBanner({
     if (!automatic || !run || !userId || key !== runKey || answers.has(key))
       return
     answerRun(key, 'automatic')
-    void notifyWhenReplyReadyIfPermitted(replyNotification(run, userId)).then(
+    void notifyWhenReplyReadyIfPermitted(replyNotification(run)).then(
       (result) => answerRun(key, result === 'failed' ? 'failed' : 'closed'),
     )
   })
@@ -161,7 +157,7 @@ export function useStreamNotifyBanner({
   const requestNotification = () => {
     if (!run || !runKey || !userId) return
     // Called within the click, which the permission prompt needs.
-    const outcome = notifyWhenReplyReady(replyNotification(run, userId))
+    const outcome = notifyWhenReplyReady(replyNotification(run))
     answerRun(runKey, 'enabling')
     // A run that is ending needs no notification: its reply is about to show.
     void outcome.then((result) =>

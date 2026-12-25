@@ -21,6 +21,13 @@ export const fcm = {
   unregister: vi.fn(),
 }
 
+// The Firebase installations SDK, which a test file mocks with these. They act
+// on the browser the test installed.
+export const firebaseInstallations = {
+  getInstallations: vi.fn(),
+  deleteInstallations: vi.fn(),
+}
+
 interface PushBrowserOptions {
   // The notification permission the browser holds, and what the user
   // answers when asked for it.
@@ -51,12 +58,15 @@ export function installPushBrowser({
   answer = 'granted',
   registered = false,
 }: PushBrowserOptions = {}) {
+  let nextInstallation = registered ? 1 : 0
   const state = {
     permission,
     workerRegistered: registered,
     subscribed: registered,
     // The token FCM delivers to this browser under, while it holds one.
     token: registered ? FCM_TOKEN : (null as string | null),
+    // The Firebase installation ID this browser holds until deleted.
+    installationId: registered ? FCM_TOKEN : (null as string | null),
   }
   const subscription = {
     unsubscribe: vi.fn(async () => {
@@ -102,6 +112,7 @@ export function installPushBrowser({
   })
 
   const messaging = { name: 'messaging' }
+  const installations = { name: 'installations' }
   let registeredHandler: ((fid: string) => void) | null = null
   fcm.isSupported.mockReset().mockResolvedValue(true)
   fcm.getMessaging.mockReset().mockReturnValue(messaging)
@@ -128,14 +139,22 @@ export function installPushBrowser({
         if (!registeredHandler)
           throw new Error('messaging/invalid-on-registered-handler')
         state.subscribed = true
-        state.token ??= FCM_TOKEN
+        state.installationId ??= `fcm-token-${++nextInstallation}`
+        state.token = state.installationId
         registeredHandler(state.token)
       },
     )
   fcm.unregister.mockReset().mockImplementation(async () => {
     state.token = null
-    state.subscribed = false
   })
+  firebaseInstallations.getInstallations
+    .mockReset()
+    .mockReturnValue(installations)
+  firebaseInstallations.deleteInstallations
+    .mockReset()
+    .mockImplementation(async () => {
+      state.installationId = null
+    })
 
   return {
     state,
@@ -144,6 +163,7 @@ export function installPushBrowser({
     serviceWorker,
     requestPermission,
     messaging,
+    installations,
   }
 }
 
