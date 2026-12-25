@@ -17,6 +17,7 @@ import {
 } from 'react'
 import { PiSpinner } from 'react-icons/pi'
 import Lightbox, { type Slide } from 'yet-another-react-lightbox'
+import Zoom from 'yet-another-react-lightbox/plugins/zoom'
 import 'yet-another-react-lightbox/styles.css'
 
 import type { Attachment, Message } from './types'
@@ -52,6 +53,15 @@ const loadingIcon = () => (
 const errorIcon = () => (
   <TfImageSlash className="yarl__icon yarl__slide_error" aria-hidden="true" />
 )
+
+// Allow zooming well past 1:1 native pixels so smaller images and screenshots
+// can still be inspected on mobile screens.
+const MAX_ZOOM_PIXEL_RATIO = 4
+const LIGHTBOX_PLUGINS = [Zoom]
+const LIGHTBOX_ZOOM = {
+  maxZoomPixelRatio: MAX_ZOOM_PIXEL_RATIO,
+  pinchZoomV4: true,
+}
 
 // Match the app's 20px icons in 40px buttons instead of the library's 32px
 // icons.
@@ -93,6 +103,8 @@ export function ImageLightbox({
       close={onClose}
       index={index}
       slides={slides}
+      plugins={LIGHTBOX_PLUGINS}
+      zoom={LIGHTBOX_ZOOM}
       styles={LIGHTBOX_STYLES}
       // One image does not wrap around to itself.
       carousel={{ finite: single }}
