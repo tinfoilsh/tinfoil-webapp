@@ -135,12 +135,6 @@ export const VOICE_INTERRUPTION_MODE = 'intentional'
 export const VOICE_DIARIZATION = {}
 
 /**
- * Which turns are answered once a second person is heard: those meant for
- * the assistant, and not what the people say to each other.
- */
-export const VOICE_RESPOND_IN_COMPANY = 'when_addressed'
-
-/**
  * The gain replies are played with, behind the voice client's limiter: a
  * phone's loudspeaker is quiet while its microphone is open.
  */

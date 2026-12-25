@@ -7,39 +7,15 @@ export interface SpokenPart {
   text: string
 }
 
-// How the voice harness names who said a line of a spoken turn, for the
-// model that reads it and in the chat that keeps it: "Speaker 2: words". A
-// number of more digits than a room holds people is no speaker's.
-const SPEAKER_LINE = /^Speaker (\d{1,3}): (.*)$/
+// How the voice harness labels a speaker it tells apart. A number of more
+// digits than a room holds people is no speaker's.
 const SPEAKER_LABEL = /^Speaker (\d{1,3})$/
-// What sets the words of two speakers apart in the content of a question
-// that keeps who said what beside its words.
+// What sets the words of two speakers apart in a spoken question's content.
 const SPEAKER_BREAK = '\n\n'
 // What closes a sentence, and what may follow it before the next one.
 const SENTENCE_CLOSERS = '.?!…'
 const AFTER_A_CLOSER = `${SENTENCE_CLOSERS}"')]`
 const SPACE = /\s/u
-
-/**
- * How many words a voice other than the first has to say in a row before
- * the conversation counts as one of several people: the harness tells
- * voices apart word by word, and a word or two can go to the wrong one.
- */
-const SECOND_VOICE_WORDS = 4
-
-/** A line of a spoken turn as the voice harness writes it for its speaker. */
-const speakerLine = (speaker: string | undefined, text: string) =>
-  speaker ? `${speaker}: ${text}` : text
-
-/**
- * The turns heard since the last reply as the one message they are: each on
- * a line of its own, as the harness keeps them in the chat's copy.
- */
-const heardWords = (turns: string[]): string =>
-  turns
-    .map((turn) => turn.trim())
-    .filter(Boolean)
-    .join('\n')
 
 const wordList = (text: string) => text.split(/\s+/u).filter(Boolean)
 const wordsOf = (text: string) => wordList(text).length
@@ -55,30 +31,18 @@ export function heardPart(label: string | undefined, text: string): HeardPart {
 
 /**
  * What a voice conversation heard and no run of the chat shows yet, as the
- * message it will be: its content, and its parts in a chat that keeps who
- * said what beside the words.
+ * message it will be: its content, and who said each part of it.
  */
 export interface Heard {
   content: string
-  spoken?: HeardPart[]
+  spoken: HeardPart[]
 }
 
 /**
- * What was heard, for a chat that keeps the speakers' names in the words: a
- * line for each part, which starts with who said it.
- */
-export const heardInLines = (parts: HeardPart[]): Heard => ({
-  content: heardWords(
-    parts.map(({ speaker, text }) =>
-      speakerLine(speaker ? `Speaker ${speaker}` : undefined, text),
-    ),
-  ),
-})
-
-/**
- * What was heard, for a chat that keeps who said what beside the words: what
- * one voice said in a row is one part, words whose speaker is not known yet
- * go on with the part before them, and the content is the parts' words.
+ * What was heard, as the chat keeps it: what one voice said in a row is one
+ * part, words whose speaker is not known go on with the part before them,
+ * and the content is the parts' words. A conversation that tells no speakers
+ * apart is one part, its turns a space apart.
  */
 export function heardApart(parts: HeardPart[]): Heard {
   const spoken: HeardPart[] = []
@@ -180,27 +144,9 @@ function settled(parts: SpokenPart[]): SpokenPart[] {
 }
 
 /**
- * The parts of a spoken turn that different people said, in order, or null
- * for a message whose first line names no speaker. A line without a name
- * goes on with the part before it: the words being heard have none yet.
- */
-export function spokenParts(content: string): SpokenPart[] | null {
-  const parts: SpokenPart[] = []
-  for (const line of content.split('\n')) {
-    const named = SPEAKER_LINE.exec(line)
-    const text = (named ? named[2] : line).trim()
-    if (!text) continue
-    const speaker = named ? Number(named[1]) : parts.at(-1)?.speaker
-    if (speaker === undefined) return null
-    parts.push({ speaker, text })
-  }
-  return parts.length > 0 ? settled(parts) : null
-}
-
-/**
- * The parts of a question that different people said, in order, for a chat
- * that keeps who said what beside the words, or null when it holds no words.
- * A part of no known speaker goes on with the one before it.
+ * The parts of a spoken question that different people said, in order, or
+ * null when it holds no words. A part of no known speaker goes on with the
+ * one before it.
  */
 export function keptParts(spoken: HeardPart[]): SpokenPart[] | null {
   const parts: SpokenPart[] = []
@@ -209,12 +155,6 @@ export function keptParts(spoken: HeardPart[]): SpokenPart[] | null {
       parts.push({ speaker: speaker ?? parts.at(-1)?.speaker ?? 1, text })
   return parts.length > 0 ? settled(parts) : null
 }
-
-/** Whether what was heard holds a voice other than the conversation's first. */
-export const hasSecondVoice = (parts: HeardPart[]): boolean =>
-  !!keptParts(parts)?.some(
-    (part) => part.speaker > 1 && wordsOf(part.text) >= SECOND_VOICE_WORDS,
-  )
 
 // The shades that set speakers apart, in the order they are given: blue,
 // green and gray, and no other hue. Each names a fill in the web app's

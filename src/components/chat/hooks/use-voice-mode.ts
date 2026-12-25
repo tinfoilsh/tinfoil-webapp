@@ -7,7 +7,6 @@ import {
   VOICE_DIARIZATION,
   VOICE_INTERRUPTION_MODE,
   VOICE_LOUDNESS,
-  VOICE_RESPOND_IN_COMPANY,
   VOICE_TURN_DETECTION,
   VOICE_WORKLETS,
   voiceChoice,
@@ -15,7 +14,7 @@ import {
   voiceTransport,
   type VoiceChoice,
 } from '@/services/harness/voice'
-import { hasSecondVoice, heardPart } from '@/services/harness/voice-speakers'
+import { heardPart } from '@/services/harness/voice-speakers'
 import { useReloadHold } from '@/services/reload-when-updated'
 import type { VoiceStatus } from '@tinfoil/chat-ui/voice-bar'
 import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
@@ -261,7 +260,6 @@ export function useVoiceMode({
       // The turns the harness leaves unanswered: people talking to each
       // other, whose words stay in view and wait for no reply.
       const passed = new Set<string>()
-      let company = false
       const show = () => {
         const parts = [
           ...[...said.values()].flat(),
@@ -270,10 +268,6 @@ export function useVoiceMode({
         chat.hear(parts, replies)
         setHearing(parts.some(({ text }) => text.trim() !== ''))
         replyOwed = [...said.keys()].some((item) => !passed.has(item))
-        if (!company && hasSecondVoice(parts)) {
-          company = true
-          conversation.assistant?.update({ respond: VOICE_RESPOND_IN_COMPANY })
-        }
         watchSilence()
       }
       // The reply the voice speaks: its number in the conversation, its id,
@@ -402,7 +396,7 @@ export function useVoiceMode({
           audio: {
             input: {
               turn_detection: VOICE_TURN_DETECTION,
-              diarization: VOICE_DIARIZATION,
+              ...(chat.speakers && { diarization: VOICE_DIARIZATION }),
             },
             ...(initialVoice && { output: initialVoice }),
           },

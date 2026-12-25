@@ -1,139 +1,12 @@
 import {
-  hasSecondVoice,
   heardApart,
-  heardInLines,
   heardPart,
   keptParts,
   partsAfter,
   SPEAKER_SHADES,
   speakerShade,
-  spokenParts,
 } from '@/services/harness/voice-speakers'
 import { describe, expect, it } from 'vitest'
-
-describe('spokenParts', () => {
-  it('gives each speaker their own part, joining what one said in a row', () => {
-    expect(
-      spokenParts(
-        'Speaker 2: Hey. Are you still coming for dinner tonight?\n' +
-          'Speaker 1: Yes, I will be there at 8.\n' +
-          'Speaker 1: Should I bring some wine?',
-      ),
-    ).toEqual([
-      { speaker: 2, text: 'Hey. Are you still coming for dinner tonight?' },
-      {
-        speaker: 1,
-        text: 'Yes, I will be there at 8. Should I bring some wine?',
-      },
-    ])
-  })
-
-  it('gives a sentence split between two voices to the one who said most of it', () => {
-    expect(
-      spokenParts(
-        'Speaker 2: Tinfoil.\nSpeaker 1: How far is\nSpeaker 2: Sydney from Canberra?',
-      ),
-    ).toEqual([
-      { speaker: 2, text: 'Tinfoil. How far is Sydney from Canberra?' },
-    ])
-  })
-
-  it('counts words, not letters, for who said most of a sentence', () => {
-    expect(
-      spokenParts(
-        'Speaker 1: Is it far to\nSpeaker 2: Johannesburg international?',
-      ),
-    ).toEqual([
-      { speaker: 1, text: 'Is it far to Johannesburg international?' },
-    ])
-  })
-
-  it('leaves a whole sentence with its speaker when the next one is split', () => {
-    expect(
-      spokenParts(
-        'Speaker 1: Hello there. I think\nSpeaker 2: we should really go now.\nSpeaker 2: Come on.',
-      ),
-    ).toEqual([
-      { speaker: 1, text: 'Hello there.' },
-      { speaker: 2, text: 'I think we should really go now. Come on.' },
-    ])
-  })
-
-  it('keeps a number with a point in it whole', () => {
-    expect(
-      spokenParts(
-        'Speaker 1: It costs 1.5 dollars. Is that\nSpeaker 2: fine with you now?',
-      ),
-    ).toEqual([
-      { speaker: 1, text: 'It costs 1.5 dollars.' },
-      { speaker: 2, text: 'Is that fine with you now?' },
-    ])
-  })
-
-  it('reads a long run of marks that close nothing in one pass', () => {
-    const marks = '!'.repeat(200_000)
-
-    expect(spokenParts(`Speaker 1: ${marks}a`)).toEqual([
-      { speaker: 1, text: `${marks}a` },
-    ])
-  })
-
-  it('gives an evenly split sentence to the speaker before it', () => {
-    expect(
-      spokenParts('Speaker 1: Okay.\nSpeaker 2: one\nSpeaker 1: two'),
-    ).toEqual([{ speaker: 1, text: 'Okay. one two' }])
-  })
-
-  it('keeps words that have no speaker yet with the part before them', () => {
-    expect(spokenParts('Speaker 1: Hello.\nand then')).toEqual([
-      { speaker: 1, text: 'Hello. and then' },
-    ])
-  })
-
-  it('reads no speakers into a message that does not start with one', () => {
-    expect(spokenParts('Speaker one said hi')).toBeNull()
-    expect(spokenParts(`Speaker ${'9'.repeat(400)}: hi`)).toBeNull()
-    expect(spokenParts('Notes\nSpeaker 2: hello there')).toBeNull()
-    expect(spokenParts('')).toBeNull()
-  })
-})
-
-describe('hasSecondVoice', () => {
-  it('finds a second person who said a whole line', () => {
-    expect(
-      hasSecondVoice([
-        { speaker: 1, text: 'What is the capital of Australia?' },
-        { speaker: 2, text: 'Hey. Are you still coming for dinner tonight?' },
-      ]),
-    ).toBe(true)
-  })
-
-  it('does not take a few words inside one speaker sentence for a second person', () => {
-    expect(
-      hasSecondVoice([
-        { speaker: 1, text: 'Could you' },
-        { speaker: 2, text: 'tell me what time' },
-        { speaker: 1, text: 'it is in Paris right now?' },
-      ]),
-    ).toBe(false)
-  })
-
-  it('waits for a fourth word in a row from another voice', () => {
-    const after = (text: string) => [
-      { speaker: 1, text: 'I will go.' },
-      { speaker: 2, text },
-    ]
-    expect(hasSecondVoice(after('Okay.'))).toBe(false)
-    expect(hasSecondVoice(after('See you tomorrow.'))).toBe(false)
-    expect(hasSecondVoice(after('See you there tomorrow.'))).toBe(true)
-  })
-
-  it('finds none in the words of one speaker, or of nobody yet', () => {
-    const words = 'Tell me about the weather in Paris today.'
-    expect(hasSecondVoice([{ speaker: 1, text: words }])).toBe(false)
-    expect(hasSecondVoice([{ text: words }])).toBe(false)
-  })
-})
 
 describe('speakerShade', () => {
   it('leaves the first speaker as typed words look', () => {
@@ -162,25 +35,6 @@ describe('heardPart', () => {
   })
 })
 
-describe('heardInLines', () => {
-  it('writes each part on a line that spokenParts reads back', () => {
-    const heard = heardInLines([
-      heardPart('Speaker 1', 'Good morning.'),
-      heardPart('Speaker 2', 'Good morning to you too.'),
-      { text: ' ' },
-      heardPart(undefined, ' How are '),
-    ])
-    expect(heard).toEqual({
-      content:
-        'Speaker 1: Good morning.\nSpeaker 2: Good morning to you too.\nHow are',
-    })
-    expect(spokenParts(heard.content)).toEqual([
-      { speaker: 1, text: 'Good morning.' },
-      { speaker: 2, text: 'Good morning to you too. How are' },
-    ])
-  })
-})
-
 describe('heardApart', () => {
   it('keeps what each voice said in a row as one part, and the words alone as the content', () => {
     expect(
@@ -206,6 +60,15 @@ describe('heardApart', () => {
       spoken: [{ text: 'What is' }],
     })
     expect(heardApart([])).toEqual({ content: '', spoken: [] })
+  })
+
+  it('keeps the turns of a conversation without speakers a space apart, as the harness does', () => {
+    expect(
+      heardApart([{ text: 'And the second? ' }, { text: 'Or the third' }]),
+    ).toEqual({
+      content: 'And the second? Or the third',
+      spoken: [{ text: 'And the second? Or the third' }],
+    })
   })
 })
 
@@ -237,6 +100,22 @@ describe('partsAfter', () => {
 })
 
 describe('keptParts', () => {
+  it('gives each speaker their own part, joining what one said in a row', () => {
+    expect(
+      keptParts([
+        { speaker: 2, text: 'Hey. Are you still coming for dinner tonight?' },
+        { speaker: 1, text: 'Yes, I will be there at 8.' },
+        { speaker: 1, text: 'Should I bring some wine?' },
+      ]),
+    ).toEqual([
+      { speaker: 2, text: 'Hey. Are you still coming for dinner tonight?' },
+      {
+        speaker: 1,
+        text: 'Yes, I will be there at 8. Should I bring some wine?',
+      },
+    ])
+  })
+
   it('gives a part of no known speaker to the one before it, or to the first', () => {
     expect(
       keptParts([
@@ -253,10 +132,67 @@ describe('keptParts', () => {
   it('gives a sentence split between two voices to the one who said most of it', () => {
     expect(
       keptParts([
-        { speaker: 1, text: 'Tin, how far is Sydney' },
-        { speaker: 2, text: 'from Canberra?' },
+        { speaker: 2, text: 'Tinfoil.' },
+        { speaker: 1, text: 'How far is' },
+        { speaker: 2, text: 'Sydney from Canberra?' },
       ]),
-    ).toEqual([{ speaker: 1, text: 'Tin, how far is Sydney from Canberra?' }])
+    ).toEqual([
+      { speaker: 2, text: 'Tinfoil. How far is Sydney from Canberra?' },
+    ])
+  })
+
+  it('counts words, not letters, for who said most of a sentence', () => {
+    expect(
+      keptParts([
+        { speaker: 1, text: 'Is it far to' },
+        { speaker: 2, text: 'Johannesburg international?' },
+      ]),
+    ).toEqual([
+      { speaker: 1, text: 'Is it far to Johannesburg international?' },
+    ])
+  })
+
+  it('leaves a whole sentence with its speaker when the next one is split', () => {
+    expect(
+      keptParts([
+        { speaker: 1, text: 'Hello there. I think' },
+        { speaker: 2, text: 'we should really go now.' },
+        { speaker: 2, text: 'Come on.' },
+      ]),
+    ).toEqual([
+      { speaker: 1, text: 'Hello there.' },
+      { speaker: 2, text: 'I think we should really go now. Come on.' },
+    ])
+  })
+
+  it('keeps a number with a point in it whole', () => {
+    expect(
+      keptParts([
+        { speaker: 1, text: 'It costs 1.5 dollars. Is that' },
+        { speaker: 2, text: 'fine with you now?' },
+      ]),
+    ).toEqual([
+      { speaker: 1, text: 'It costs 1.5 dollars.' },
+      { speaker: 2, text: 'Is that fine with you now?' },
+    ])
+  })
+
+  it('reads a long run of marks that close nothing in one pass', () => {
+    const marks = '!'.repeat(200_000)
+
+    expect(keptParts([{ speaker: 1, text: `${marks}a` }])).toEqual([
+      { speaker: 1, text: `${marks}a` },
+    ])
+  })
+
+  it('gives an evenly split sentence to the speaker before it', () => {
+    expect(
+      keptParts([
+        { speaker: 1, text: 'Okay.' },
+        { speaker: 2, text: 'one' },
+        { speaker: 1, text: 'two' },
+      ]),
+    ).toEqual([{ speaker: 1, text: 'Okay. one two' }])
   })
 
   it('holds nothing without words', () => {

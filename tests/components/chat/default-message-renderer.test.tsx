@@ -111,29 +111,35 @@ describe('DefaultMessageRenderer words of a user message', () => {
 })
 
 describe('DefaultMessageRenderer spoken turn with speakers', () => {
-  const spoken = (content: string): Message => ({
+  const typed = (content: string): Message => ({
     role: 'user',
     content,
     timestamp: new Date('2026-12-21T09:00:00.000Z'),
+  })
+  // A question as the chat keeps what was heard: the words, and beside them
+  // who said each part.
+  const spoken = (...parts: [speaker: number, text: string][]): Message => ({
+    ...typed(parts.map(([, text]) => text).join('\n\n')),
+    spoken: parts.map(([speaker, text]) => ({ speaker, text })),
   })
   // The bubble whose own words are these, and the shade it is given.
   const shadeOf = (words: string) =>
     screen.getByText(words).getAttribute('data-speaker-shade')
 
-  it('shows the words of the one speaker as typed ones, without the name the harness gave them', () => {
-    const view = renderMessage(spoken('Speaker 1: Which door is it?'))
+  it('shows the words of the one speaker as typed ones', () => {
+    const view = renderMessage(spoken([1, 'Which door is it?']))
 
     expect(view.container.textContent).toContain('Which door is it?')
-    expect(view.container.textContent).not.toContain('Speaker 1')
     expect(view.container.querySelector('[data-speaker-shade]')).toBeNull()
   })
 
-  it('copies and edits the words of the one speaker without that name', () => {
+  it('shows, copies and edits a typed message that reads like a named line as it was typed', () => {
     const writeText = vi.fn()
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
-    render(
+    const words = 'Speaker 2: is how the note began.\nSpeaker 1: and so on.'
+    const view = render(
       <Renderer
-        message={spoken('Speaker 1: Which door is it?')}
+        message={typed(words)}
         messageIndex={0}
         model={model}
         isDarkMode={false}
@@ -141,65 +147,39 @@ describe('DefaultMessageRenderer spoken turn with speakers', () => {
       />,
     )
 
+    expect(view.container.querySelector('[data-speaker-shade]')).toBeNull()
+    expect(view.container.textContent).toContain('Speaker 2:')
     fireEvent.click(screen.getByRole('button', { name: 'Copy message' }))
-    expect(writeText).toHaveBeenCalledExactlyOnceWith('Which door is it?')
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(words)
     fireEvent.click(screen.getByRole('button', { name: 'Edit message' }))
     expect(screen.getByRole('textbox', { name: 'Edit message' })).toHaveValue(
-      'Which door is it?',
+      words,
     )
   })
 
-  it('draws the speakers a chat keeps beside the words, and copies the words as they are', () => {
+  it('draws the speakers the chat keeps beside the words, and copies the words as they are', () => {
     const writeText = vi.fn()
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
-    const words = 'Speaker 2: is how the note began.\n\nThe blue one, I think.'
-    renderMessage({
-      ...spoken(words),
-      spoken: [
-        { speaker: 1, text: 'Speaker 2: is how the note began.' },
-        { speaker: 3, text: 'The blue one, I think.' },
-      ],
-    })
+    const talk = spoken(
+      [1, 'Speaker 2: is how the note began.'],
+      [3, 'The blue one, I think.'],
+    )
+    renderMessage(talk)
 
     // The words are nobody's name even where they read like one.
     expect(shadeOf('Speaker 2: is how the note began.')).toBeNull()
     expect(shadeOf('The blue one, I think.')).toBe('green')
     fireEvent.click(screen.getByRole('button', { name: 'Copy message' }))
-    expect(writeText).toHaveBeenCalledExactlyOnceWith(words)
-  })
-
-  it('shows the one speaker a chat keeps beside the words as typed words', () => {
-    const view = renderMessage({
-      ...spoken('Which door is it?'),
-      spoken: [{ speaker: 1, text: 'Which door is it?' }],
-    })
-
-    expect(view.container.textContent).toContain('Which door is it?')
-    expect(view.container.querySelector('[data-speaker-shade]')).toBeNull()
-  })
-
-  it('copies the words of several speakers without their names', () => {
-    const writeText = vi.fn()
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
-    renderMessage(
-      spoken('Speaker 1: Which door is it?\nSpeaker 2: The blue one, I think.'),
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }))
-    expect(writeText).toHaveBeenCalledExactlyOnceWith(
-      'Which door is it?\nThe blue one, I think.',
-    )
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(talk.content)
   })
 
   it('folds a stretch of talk only once it is taller than a typed message may be', () => {
-    const talk = spoken(
-      'Speaker 1: Which door is it?\nSpeaker 2: The blue one, I think.',
-    )
+    const talk = spoken([1, 'Which door is it?'], [2, 'The blue one, I think.'])
     const height = vi.spyOn(Element.prototype, 'scrollHeight', 'get')
     height.mockReturnValue(300)
-    const typed = renderMessage(spoken('Which door is it, do you think?'))
-    expect(typed.getByRole('button', { name: 'Show more' })).toBeVisible()
-    typed.unmount()
+    const plain = renderMessage(typed('Which door is it, do you think?'))
+    expect(plain.getByRole('button', { name: 'Show more' })).toBeVisible()
+    plain.unmount()
     const short = renderMessage(talk)
     expect(short.queryByRole('button', { name: 'Show more' })).toBeNull()
     short.unmount()
@@ -212,10 +192,9 @@ describe('DefaultMessageRenderer spoken turn with speakers', () => {
   it('gives each speaker a bubble of their own words, and every one after the first a shade', () => {
     renderMessage(
       spoken(
-        'Speaker 1: Which door is it?\n' +
-          'Speaker 2: The blue one.\n' +
-          'Speaker 2: It is on the left.\n' +
-          'Speaker 3: No, the red one is right.',
+        [1, 'Which door is it?'],
+        [2, 'The blue one. It is on the left.'],
+        [3, 'No, the red one is right.'],
       ),
     )
 
@@ -226,7 +205,7 @@ describe('DefaultMessageRenderer spoken turn with speakers', () => {
 
   it('sets another speaker apart when a turn is theirs alone, whatever the accent of the page', () => {
     act(() => publish({ profile: { accent: 'oak' } }))
-    renderMessage(spoken('Speaker 2: I can pick you up at eight.'))
+    renderMessage(spoken([2, 'I can pick you up at eight.']))
 
     expect(shadeOf('I can pick you up at eight.')).toBe('blue')
   })

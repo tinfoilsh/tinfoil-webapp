@@ -193,6 +193,12 @@ describe('a spoken conversation in a chat this device keeps', () => {
 
     act(() => chat.hear([{ text: 'And the' }], 0))
     await waitFor(() => expect(shown(page).at(-1)).toEqual(['user', 'And the']))
+    // The session offers no speakers: none are asked for, and what is heard
+    // is words alone.
+    expect(chat.speakers).toBe(false)
+    expect(page.result.current.chat.messages.at(-1)).not.toHaveProperty(
+      'spoken',
+    )
     act(() => chat.hear([{ text: 'And the second?' }], 0))
     await waitFor(() =>
       expect(shown(page)).toEqual([
@@ -286,6 +292,7 @@ describe('a spoken conversation in a chat this device keeps', () => {
     }
     client.events.mockImplementation(() => replyRun('run-9', question)())
     const chat = await converse(page)
+    expect(chat.speakers).toBe(true)
     const last = () => {
       const { role, content, spoken } =
         page.result.current.chat.messages.at(-1)!

@@ -63,7 +63,9 @@ vi.mock('tinfoil-voice', async (original) => ({
 const CHAT_ID = 'chat-1'
 const TEN_SECONDS_MS = 10_000
 
-function voiceChat() {
+// A chat's side of a spoken conversation. speakers says whether the chat
+// keeps who said each part of a spoken question.
+function voiceChat(speakers = false) {
   const left = new AbortController()
   const chat = {
     session: {
@@ -73,6 +75,7 @@ function voiceChat() {
       threadId: CHAT_ID,
       instance: 'instance-7',
     },
+    speakers,
     hear: vi.fn<VoiceChat['hear']>(),
     follow: vi.fn<VoiceChat['follow']>(
       (signal) =>
@@ -488,14 +491,10 @@ describe('voice mode', () => {
     })
     // The microphone as it is, and the replies in the chat's voice, louder.
     expect(made.echoCancellation).toBe('own')
+    // No speakers are asked for where the chat keeps none.
     expect(made.session).toEqual({
       interruptions: 'intentional',
-      audio: {
-        input: {
-          turn_detection: VOICE_TURN_DETECTION,
-          diarization: VOICE_DIARIZATION,
-        },
-      },
+      audio: { input: { turn_detection: VOICE_TURN_DETECTION } },
     })
     expect(made.loudness).toBe(VOICE_LOUDNESS)
     expect(made.ducking).toBe(false)
@@ -578,31 +577,27 @@ describe('voice mode', () => {
     )
   })
 
-  it('answers only what is meant for it once a second person has spoken', async () => {
-    await started()
+  it('asks for speakers where the chat keeps them, and leaves it to the harness whom to answer', async () => {
+    await started(voiceChat(true).chat)
 
+    expect(made.session).toEqual({
+      interruptions: 'intentional',
+      audio: {
+        input: {
+          turn_detection: VOICE_TURN_DETECTION,
+          diarization: VOICE_DIARIZATION,
+        },
+      },
+    })
+    // A second person speaks: the harness itself answers a group only when
+    // addressed, and the page changes nothing of the session.
     tell(part('Speaker 1', 'What is the capital of Australia?'))
     tell(said('What is the capital of Australia?'))
-    // A few words of one sentence that went to another voice are no person.
-    tell(part('Speaker 1', 'Could you', 'item-2'))
-    tell(part('Speaker 2', 'tell me what time', 'item-2'))
-    tell(part('Speaker 1', 'it is in Paris right now?', 'item-2'))
     tell(
-      said('Could you tell me what time it is in Paris right now?', 'item-2'),
+      part('Speaker 2', 'Are you still coming for dinner tonight?', 'item-2'),
     )
+    tell(said('Are you still coming for dinner tonight?', 'item-2'))
     expect(assistant.update).not.toHaveBeenCalled()
-
-    tell(
-      part('Speaker 2', 'Are you still coming for dinner tonight?', 'item-3'),
-    )
-    tell(said('Are you still coming for dinner tonight?', 'item-3'))
-    expect(assistant.update).toHaveBeenCalledExactlyOnceWith({
-      respond: 'when_addressed',
-    })
-
-    tell(part('Speaker 2', 'I can pick you up at eight.', 'item-4'))
-    tell(said('I can pick you up at eight.', 'item-4'))
-    expect(assistant.update).toHaveBeenCalledOnce()
   })
 
   it('keeps in view what people said to each other, and waits for no reply to it', async () => {

@@ -1,7 +1,7 @@
 import { GenUIToolCallRenderer } from '@/components/chat/genui/GenUIToolCallRenderer'
 import type { TimelineConnectorCallBlock } from '@/components/chat/types'
 import { cn } from '@/components/ui/utils'
-import { keptParts, spokenParts } from '@/services/harness/voice-speakers'
+import { keptParts } from '@/services/harness/voice-speakers'
 import {
   ArrowUturnLeftIcon,
   ForwardIcon,
@@ -93,24 +93,15 @@ const DefaultMessageComponent = ({
   const isUser = message.role === 'user'
   const hasUserAttachments = isUser && !!message.attachments?.length
   const hasUserAnswers = isUser && !!message.answers?.length
-  // A spoken turn names who said each line. One speaker's words show as
-  // typed ones do; another's, or several people's, each in their own bubble.
-  // Nobody is named: the words alone are shown, copied and edited.
-  // A chat that keeps who said what beside the words gives the parts; one
-  // that does not leaves the names in the words, which are read from there.
-  const named =
-    isUser && !message.spoken && message.content
-      ? spokenParts(message.content)
-      : null
-  const spoken = isUser && message.spoken ? keptParts(message.spoken) : named
+  // A spoken question may say who said each of its parts. One speaker's
+  // words show as typed ones do; another's, or several people's, each in
+  // their own bubble. Nobody is named.
+  const spoken = isUser && message.spoken ? keptParts(message.spoken) : null
   const speakers =
     spoken && (spoken.length > 1 || spoken[0].speaker > 1) ? spoken : null
-  const shownContent = named
-    ? named.map(({ text }) => text).join('\n')
-    : message.content
   const enterToNewline = useEnterToNewline()
   const [isEditing, setIsEditing] = React.useState(false)
-  const [editContent, setEditContent] = React.useState(shownContent || '')
+  const [editContent, setEditContent] = React.useState(message.content || '')
   const handleListKeyDown = useListEditing(editContent, setEditContent)
   const [copiedUser, setCopiedUser] = React.useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = React.useState(false)
@@ -291,7 +282,7 @@ const DefaultMessageComponent = ({
   }, [isUser, message.content, userMessageMaxHeight])
 
   const handleStartEdit = React.useCallback(() => {
-    setEditContent(shownContent || '')
+    setEditContent(message.content || '')
     setIsEditing(true)
     setTimeout(() => {
       if (editTextareaRef.current) {
@@ -302,15 +293,15 @@ const DefaultMessageComponent = ({
         )
       }
     }, 0)
-  }, [shownContent])
+  }, [message.content])
 
   const handleCancelEdit = React.useCallback(() => {
     setIsEditing(false)
-    setEditContent(shownContent || '')
+    setEditContent(message.content || '')
     setTimeout(() => {
       editButtonRef.current?.focus()
     }, 0)
-  }, [shownContent])
+  }, [message.content])
 
   const handleSubmitEdit = React.useCallback(() => {
     if (editContent.trim() && onEditMessage) {
@@ -365,12 +356,12 @@ const DefaultMessageComponent = ({
   }, [messageIndex, onRegenerateMessage])
 
   const handleCopyUser = React.useCallback(() => {
-    if (shownContent) {
-      navigator.clipboard.writeText(shownContent)
+    if (message.content) {
+      navigator.clipboard.writeText(message.content)
       setCopiedUser(true)
       setTimeout(() => setCopiedUser(false), 2000)
     }
-  }, [shownContent])
+  }, [message.content])
 
   // Format the message date (short for display, full for tooltip)
   const { formattedDate, fullDate } = React.useMemo(() => {
@@ -771,7 +762,7 @@ const DefaultMessageComponent = ({
                             {!isUser && isStreaming && isLastMessage ? (
                               <StreamingContentWrapper isStreaming={true}>
                                 <StreamingChunkedText
-                                  content={shownContent}
+                                  content={message.content}
                                   isDarkMode={isDarkMode}
                                   isUser={isUser}
                                   isStreaming={isStreaming}
@@ -780,7 +771,7 @@ const DefaultMessageComponent = ({
                               </StreamingContentWrapper>
                             ) : (
                               <StreamingChunkedText
-                                content={shownContent}
+                                content={message.content}
                                 isDarkMode={isDarkMode}
                                 isUser={isUser}
                                 // A user's message is written before it is
