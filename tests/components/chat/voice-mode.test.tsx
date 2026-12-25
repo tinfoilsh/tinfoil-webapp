@@ -941,6 +941,53 @@ describe('voice mode', () => {
     expect(assistant.close).toHaveBeenCalledTimes(2)
   })
 
+  it('stays in the conversation while the voice client opens its session again', async () => {
+    fakeTimeouts()
+    const { chat } = voiceChat()
+    const { page, onError } = await started(chat)
+    expect(made.returns).toBeGreaterThan(0)
+    tell(said('What is it?'))
+    tell({
+      type: 'response.created',
+      response: {
+        id: 'response-1',
+        object: 'realtime.response',
+        status: 'in_progress',
+        output: [],
+        output_modalities: ['audio'],
+      },
+    })
+    act(() =>
+      made.onSpoken?.({
+        response_id: 'response-1',
+        item_id: 'reply-item',
+        text: 'It is',
+      }),
+    )
+    tell(heard('And why', 'item-2'))
+    expect(chat.hear).toHaveBeenLastCalledWith('And why')
+
+    // The network takes the connection: the words under way and the reply
+    // went with the session, and the call waits for it to come back.
+    act(() => made.onReturning?.(true))
+    expect(page.result.current.status).toBe('connecting')
+    expect(chat.hear).toHaveBeenLastCalledWith('')
+    expect(page.result.current.hearing).toBe(false)
+    expect(page.result.current.spoken?.cut).toBe(true)
+    await advance(2 * TEN_SECONDS_MS)
+    expect(page.result.current.active).toBe(true)
+
+    // Back, the call listens again, and ends after ten silent seconds.
+    act(() => made.onActivity?.('listening'))
+    act(() => made.onReturning?.(false))
+    expect(page.result.current.status).toBe('listening')
+    await advance(TEN_SECONDS_MS - 1)
+    expect(page.result.current.active).toBe(true)
+    await advance(1)
+    expect(page.result.current.status).toBe('off')
+    expect(onError).not.toHaveBeenCalled()
+  })
+
   it('opens nothing where the chat can have no conversation', async () => {
     const { page, onError } = await started(null)
 
