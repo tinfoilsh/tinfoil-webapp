@@ -13,22 +13,25 @@ export function usageLimit(windowHours?: number): string {
 }
 
 export const MAX_PLAN = 'max'
+export const PRO_PLAN = 'pro'
 export const ULTRA_PLAN = 'ultra'
 export const CHAT_PLAN = 'chat'
 export const USAGE_WINDOW_IDS = ['session', 'day', 'month'] as const
 const ULTRA_WINDOW_IDS = ['day', 'month'] as const
-export type UsagePlan = typeof MAX_PLAN | typeof ULTRA_PLAN | typeof CHAT_PLAN
+export type UsagePlan =
+  typeof MAX_PLAN | typeof PRO_PLAN | typeof ULTRA_PLAN | typeof CHAT_PLAN
 export type UsageWindowID = (typeof USAGE_WINDOW_IDS)[number]
 
 const USAGE_PLANS: ReadonlySet<string> = new Set([
   MAX_PLAN,
+  PRO_PLAN,
   ULTRA_PLAN,
   CHAT_PLAN,
 ])
 const DEFAULT_MAX_SESSION_HOURS = 5
 const DEFAULT_CHAT_SESSION_HOURS = 3
 const DEFAULT_DAY_HOURS = 24
-const MAX_PLAN_TITLE = 'Tinfoil Max'
+const MAX_PLAN_TITLE = 'Tinfoil Pro'
 const ULTRA_PLAN_TITLE = 'Tinfoil Ultra'
 const CHAT_USAGE_TITLE = 'Usage'
 const FULL_PERCENT = 100
@@ -50,7 +53,9 @@ export type PlanUsageWindows = {
 
 export function usagePlanTitle(plan: UsagePlan): string {
   if (plan === ULTRA_PLAN) return ULTRA_PLAN_TITLE
-  return plan === MAX_PLAN ? MAX_PLAN_TITLE : CHAT_USAGE_TITLE
+  return plan === MAX_PLAN || plan === PRO_PLAN
+    ? MAX_PLAN_TITLE
+    : CHAT_USAGE_TITLE
 }
 
 export function usageWindowLabel(
@@ -63,7 +68,7 @@ export function usageWindowLabel(
   const hours = isUsageWindow(window.window_hours)
     ? window.window_hours
     : window.id === 'session'
-      ? plan === MAX_PLAN
+      ? plan === MAX_PLAN || plan === PRO_PLAN
         ? DEFAULT_MAX_SESSION_HOURS
         : DEFAULT_CHAT_SESSION_HOURS
       : DEFAULT_DAY_HOURS
