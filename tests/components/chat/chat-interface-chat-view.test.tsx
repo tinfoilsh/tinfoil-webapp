@@ -579,6 +579,9 @@ async function openTripChatScrolledToEnd() {
 const appShellTop = () =>
   document.documentElement.style.getPropertyValue('--app-top')
 
+const inputPaddingBottom = () =>
+  document.documentElement.style.getPropertyValue('--app-input-padding-bottom')
+
 it('keeps the latest message above the composer as the on-screen keyboard opens and closes', async () => {
   const { conversation, end, resizeViewport } =
     await openTripChatScrolledToEnd()
@@ -632,14 +635,45 @@ it('moves the app shell with the part of the page iOS shows above its keyboard',
 })
 
 it('leaves no keyboard offset behind for the next app shell when the chat goes away', async () => {
-  const { slideViewport, unmount } = await openTripChatScrolledToEnd()
+  vi.stubGlobal('innerHeight', KEYBOARD_CLOSED_HEIGHT_PX)
+  const { resizeViewport, slideViewport, unmount } =
+    await openTripChatScrolledToEnd()
   const slid = KEYBOARD_CLOSED_HEIGHT_PX - KEYBOARD_OPEN_HEIGHT_PX
+  resizeViewport({ height: KEYBOARD_OPEN_HEIGHT_PX, offsetTop: slid })
   slideViewport(slid)
   expect(appShellTop()).toBe(`${slid}px`)
+  expect(inputPaddingBottom()).toBe('0.5rem')
 
   unmount()
 
   expect(appShellTop()).toBe('')
+  expect(inputPaddingBottom()).toBe('')
+})
+
+it('drops bottom safe-area padding while the iOS keyboard is open and restores it on close or zoom', async () => {
+  vi.stubGlobal('innerHeight', KEYBOARD_CLOSED_HEIGHT_PX)
+  const { resizeViewport } = await openTripChatScrolledToEnd()
+
+  expect(inputPaddingBottom()).toBe('')
+  expect(
+    document.querySelector<HTMLElement>('[data-chat-input-area]')?.style
+      .paddingBottom,
+  ).toBe(
+    'var(--app-input-padding-bottom, max(1rem, env(safe-area-inset-bottom, 0px)))',
+  )
+
+  resizeViewport({ height: KEYBOARD_OPEN_HEIGHT_PX })
+  expect(inputPaddingBottom()).toBe('0.5rem')
+
+  // Pinch-zooming must not trigger keyboard padding.
+  resizeViewport({ height: KEYBOARD_CLOSED_HEIGHT_PX / 2, scale: 2 })
+  expect(inputPaddingBottom()).toBe('')
+
+  resizeViewport({ height: KEYBOARD_OPEN_HEIGHT_PX })
+  expect(inputPaddingBottom()).toBe('0.5rem')
+
+  resizeViewport({ height: KEYBOARD_CLOSED_HEIGHT_PX })
+  expect(inputPaddingBottom()).toBe('')
 })
 
 it('keeps the base tab title when chat titles are turned off', async () => {
