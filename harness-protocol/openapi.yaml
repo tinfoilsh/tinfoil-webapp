@@ -1790,7 +1790,10 @@ paths:
         in a paragraph of their own, and its spoken the same words part by
         part with who said each. Once a chat holds the words of more than one
         speaker its model reads each such question with who said each line,
-        and is told so. A caller has at most four sessions open. At the
+        and is told so; from the turn in which a second person spoke, the
+        voice harness asks for a reply only to what is meant for the
+        assistant, unless the client set otherwise. A caller has at most four
+        sessions open. At the
         caller's or the harness's limit, a new session can replace the
         caller's session that has been disconnected the longest. Connected
         sessions and tickets waiting for their first connection keep their
