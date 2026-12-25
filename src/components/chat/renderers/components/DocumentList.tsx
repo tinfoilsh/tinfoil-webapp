@@ -331,7 +331,7 @@ export const DocumentList = memo(function DocumentList({
             const src = shown?.src
             const failed = !src && (!shown || !!shown.failed)
             return (
-              <figure key={attachment.id} className="max-w-full">
+              <figure key={attachment.id} className="max-w-[min(16rem,100%)]">
                 <button
                   type="button"
                   onClick={() => openImage(i)}
@@ -347,10 +347,10 @@ export const DocumentList = memo(function DocumentList({
                     <img
                       src={src}
                       alt={attachment.fileName}
-                      className="block max-h-[26rem] w-auto max-w-full object-contain"
+                      className="block max-h-64 w-auto max-w-[min(16rem,100%)] object-contain"
                     />
                   ) : (
-                    <div className="flex h-48 w-72 max-w-full items-center justify-center text-content-muted">
+                    <div className="flex h-48 w-64 max-w-full items-center justify-center text-content-muted">
                       {failed ? (
                         <TfImageSlash className="h-5 w-5" aria-hidden="true" />
                       ) : (
