@@ -4035,7 +4035,7 @@ components:
       type: object
       required: [path, summary]
       properties:
-        path: {type: string, description: "The image file's path within the chat's directory."}
+        path: {type: string, description: "The image file's path within the chat's directory, or a mounted read-only project file under /workspace/project/."}
         summary: {type: string, description: "What image is being inspected, in a few plain words."}
 
     BunkerViewImageResult:
