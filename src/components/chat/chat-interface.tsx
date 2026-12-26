@@ -462,6 +462,7 @@ export function ChatInterface({
   const streamError = thread.error
     ? {
         message: thread.error,
+        display: failure?.display,
         code: failure?.code,
         kind: failure?.kind,
         windowHours: failure?.rateLimit?.windowHours,
