@@ -76,6 +76,10 @@ import Head from 'next/head'
 import { useRouter } from 'next/router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import {
+  BunkerAnnouncementModal,
+  isBunkerAnnouncementBlocking,
+} from '../modals/bunker-announcement-modal'
 import { SubscribePromptModal } from '../modals/subscribe-prompt-modal'
 import { WorkspaceChoiceScreen } from '../onboarding/workspace-choice-screen'
 import { UrlHashMessageHandler } from '../url-hash-message-handler'
@@ -204,6 +208,8 @@ import {
   watchChatService,
 } from '@/services/harness/attestation'
 import {
+  BUNKER_FEATURE,
+  BUNKER_MANAGED_KEYS_FEATURE,
   ERROR_CODES,
   QUOTA_KINDS,
   VOICE_FEATURE,
@@ -616,6 +622,8 @@ export function ChatInterface({
   const [isFirstTimePasskeySetupBusy, setIsFirstTimePasskeySetupBusy] =
     useState(false)
   const [isSubscribePromptOpen, setIsSubscribePromptOpen] = useState(false)
+  const [dismissedBunkerAnnouncementApi, setDismissedBunkerAnnouncementApi] =
+    useState<typeof api | null>(null)
   const [isAskSidebarOpen, setIsAskSidebarOpen] = useState(false)
   const [isArtifactSidebarOpen, setIsArtifactSidebarOpen] = useState(false)
   const [artifactSidebarWidth, setArtifactSidebarWidth] = useState<number>(
@@ -2466,6 +2474,40 @@ export function ChatInterface({
     enableAlwaysNotify,
     dismissNotifyBanner,
   })
+  const bunkerAvailable =
+    thread.cloud &&
+    !thread.local &&
+    !isTemporaryMode &&
+    session?.features[BUNKER_FEATURE] === true &&
+    session?.features[BUNKER_MANAGED_KEYS_FEATURE] === true
+  const announceBunker =
+    bunkerAvailable &&
+    currentChat.isBlankChat &&
+    !hasDraft &&
+    !voice.active &&
+    keyReady &&
+    isOnboardingReady &&
+    !showOnboarding &&
+    !showCloudSyncSetupModal &&
+    !passkeyFirstTimePromptAvailable &&
+    !passkeyRecoveryNeeded &&
+    !(cloudSyncReset && manualRecoveryNeeded) &&
+    !isSettingsModalOpen &&
+    !isShareModalOpen &&
+    !isPromptLibraryModalOpen &&
+    !isSearchModalOpen &&
+    !isReportBugModalOpen &&
+    !showAddToProjectModal &&
+    !isSubscribePromptOpen &&
+    !creditsOffer &&
+    !suppressIntroModals &&
+    !!isSignedIn &&
+    !!user &&
+    user.id === api.userId
+  const bunkerAnnouncementBlocking =
+    announceBunker &&
+    dismissedBunkerAnnouncementApi !== api &&
+    isBunkerAnnouncementBlocking(api, user)
   const announceConnectors =
     currentChat.isBlankChat &&
     keyReady &&
@@ -2474,6 +2516,7 @@ export function ChatInterface({
     !showCloudSyncSetupModal &&
     !passkeyFirstTimePromptAvailable &&
     !isSettingsModalOpen &&
+    !bunkerAnnouncementBlocking &&
     !suppressIntroModals
   const composerConnectors = useMemo<ComposerConnectors | undefined>(
     () =>
@@ -3856,6 +3899,15 @@ export function ChatInterface({
           />
         )}
       </AnimatePresence>
+
+      {announceBunker && (
+        <BunkerAnnouncementModal
+          key={user.id}
+          api={api}
+          user={user}
+          onDismiss={() => setDismissedBunkerAnnouncementApi(api)}
+        />
+      )}
 
       <SubscribePromptModal
         isOpen={isSubscribePromptOpen}
