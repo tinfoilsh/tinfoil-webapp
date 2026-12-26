@@ -8,7 +8,7 @@ import {
   FREE_CHAT_KIND,
   QUOTA_KINDS,
 } from '@/services/harness/protocol'
-import type { ErrorAction } from '@/services/harness/types'
+import type { ErrorAction, HarnessErrorBody } from '@/services/harness/types'
 import { usageLabel } from '@tinfoil/chat-client/usage-limit'
 import {
   ADD_API_CREDITS,
@@ -31,6 +31,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 
 export type StreamErrorInfo = {
   message: string
+  display?: HarnessErrorBody['display']
   code?: string
   // For an exhausted quota: which one (hourly or free_daily), and when it
   // resets.
@@ -384,7 +385,16 @@ export function StreamErrorBanner({
 }: StreamErrorBannerProps) {
   const [isExpanded, setIsExpanded] = useState(false)
   const isOnline = useIsOnline()
-  const { kind, title, suggestion } = classifyError(error)
+  const classification = classifyError(error)
+  const { kind } = classification
+  const display =
+    typeof error.display?.title === 'string' &&
+    typeof error.display.suggestion === 'string' &&
+    error.display.title.trim() &&
+    error.display.suggestion.trim()
+      ? error.display
+      : undefined
+  const { title, suggestion } = display ?? classification
   const [shownAt] = useState(Date.now)
   // An error that names how long to wait allows a retry once the wait has
   // passed.
@@ -415,6 +425,7 @@ export function StreamErrorBanner({
   // A free plan limit is a notice that offers Premium, whose fixed copy
   // says all there is to say.
   const isFreePlanLimit = kind === 'free-plan'
+  const showDetails = !isFreePlanLimit && !display
   const isOffline = isResend && !isOnline
   const retryDisabled = isOffline || waitSeconds > 0
   const retryLabel = isOffline
@@ -561,7 +572,7 @@ export function StreamErrorBanner({
           >
             <TfBoxX className="h-4 w-4" aria-hidden="true" />
           </button>
-          {!isFreePlanLimit && (
+          {showDetails && (
             <button
               type="button"
               onClick={() => setIsExpanded((prev) => !prev)}
@@ -583,7 +594,7 @@ export function StreamErrorBanner({
           )}
         </div>
       </div>
-      {isExpanded && !isFreePlanLimit && (
+      {isExpanded && showDetails && (
         <div
           className={cn(
             'border-t px-3 py-2 text-xs',

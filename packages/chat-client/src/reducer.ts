@@ -441,6 +441,7 @@ export function runErrorOf(
     code: event.code,
     message: event.message,
     action: actionOf(event.action),
+    ...(event.display ? { display: event.display } : {}),
     ...(event.kind ? { kind: event.kind } : {}),
     ...(event.resetsAt ? { resetsAt: event.resetsAt } : {}),
     ...(event.retryAfter ? { retryAfter: event.retryAfter } : {}),

@@ -476,6 +476,23 @@ describe('a turn the harness refuses', () => {
       false,
     ],
     [
+      'a reply limit with a harness explanation',
+      new HarnessError(
+        {
+          code: 'RATE_LIMITED',
+          message: 'diagnostic',
+          display: {
+            title: 'Replies in progress',
+            suggestion: 'Wait for a reply to finish.',
+          },
+          action: 'retry',
+        },
+        429,
+      ),
+      'Replies in progressWait for a reply to finish.',
+      false,
+    ],
+    [
       'the hourly limit',
       new HarnessError(
         {
