@@ -13,7 +13,7 @@ import { useRouter } from 'next/router'
 import { useEffect, useRef, useState } from 'react'
 import { FaApple } from 'react-icons/fa'
 import { FcGoogle } from 'react-icons/fc'
-import { PiBuildings, PiSpinner } from 'react-icons/pi'
+import { PiBuildings, PiCheckCircle, PiSpinner } from 'react-icons/pi'
 
 const POST_AUTH_REDIRECT_URL = '/'
 const SSO_CALLBACK_URL = '/sso-callback'
@@ -1022,14 +1022,43 @@ export default function SignInPage({
 
   if (isSignedIn) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-surface-chat-background font-aeonik">
-        <div role="status">
-          <PiSpinner
-            className="h-6 w-6 animate-spin text-content-secondary"
-            aria-hidden="true"
-          />
-          <span className="sr-only">Loading...</span>
-        </div>
+      <main className="flex min-h-screen items-center justify-center bg-surface-chat-background px-6 py-16 font-aeonik">
+        <section className="w-full max-w-sm font-aeonik">
+          <Link
+            href="/"
+            aria-label="Back to chat"
+            className="mx-auto mb-10 block w-fit transition-opacity hover:opacity-70"
+          >
+            <Logo dark={isDarkMode} className="h-9 w-auto" />
+          </Link>
+
+          <div
+            role="status"
+            className="rounded-lg border border-highlight/30 bg-primary/10 p-4"
+          >
+            <div className="flex items-center gap-3 text-sm font-medium text-content-primary">
+              <PiCheckCircle
+                className="h-5 w-5 shrink-0 text-highlight"
+                aria-hidden="true"
+              />
+              You’re signed in
+            </div>
+            <div className="mt-2 flex items-center gap-2 pl-8 text-sm text-content-secondary">
+              <PiSpinner
+                className="h-3.5 w-3.5 animate-spin text-highlight"
+                aria-hidden="true"
+              />
+              Taking you to Tinfoil Chat...
+            </div>
+          </div>
+
+          <Link
+            href={postAuthRedirectUrl}
+            className="mx-auto mt-6 block w-fit text-sm text-content-secondary transition-colors hover:text-content-primary"
+          >
+            Continue
+          </Link>
+        </section>
       </main>
     )
   }
