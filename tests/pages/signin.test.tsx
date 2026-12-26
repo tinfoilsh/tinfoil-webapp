@@ -1819,9 +1819,11 @@ describe('SignInPage', () => {
 
     render(<SignInPage />)
 
-    fireEvent.click(
-      await screen.findByRole('button', { name: "Can't use SSO?" }),
-    )
+    const bypassButton = await screen.findByRole('button', {
+      name: "Can't use SSO?",
+    })
+    await waitFor(() => expect(bypassButton).toBeEnabled())
+    fireEvent.click(bypassButton)
 
     expect(
       await screen.findByText(
