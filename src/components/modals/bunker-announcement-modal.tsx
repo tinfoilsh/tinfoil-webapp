@@ -63,10 +63,14 @@ export function BunkerAnnouncementModal({
   api,
   user,
   onDismiss,
+  leftOffsetPx = 0,
+  rightOffsetPx = 0,
 }: {
   api: HarnessAPI
   user: NonNullable<ReturnType<typeof useUser>['user']>
   onDismiss?: () => void
+  leftOffsetPx?: number
+  rightOffsetPx?: number
 }) {
   const seen = user.unsafeMetadata[CONSTANTS.BUNKER_ANNOUNCEMENT_KEY] === true
   const [visible, setVisible] = useState(() => !seen && !shown.has(api))
@@ -109,6 +113,11 @@ export function BunkerAnnouncementModal({
       onClose={handleDismiss}
       showCloseButton={false}
       className="max-w-lg p-0"
+      containerStyle={
+        leftOffsetPx || rightOffsetPx
+          ? { left: leftOffsetPx, right: rightOffsetPx }
+          : undefined
+      }
     >
       <div className="relative border-b border-border-subtle bg-surface-canvas">
         <img

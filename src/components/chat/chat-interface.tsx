@@ -2769,6 +2769,17 @@ export function ChatInterface({
   const isSidebarCoveringChat =
     isSidebarOpen && windowWidth < CONSTANTS.MOBILE_BREAKPOINT
 
+  // Below the mobile breakpoint the left sidebar covers the chat rather than
+  // reserving space beside it.
+  const chatLeftOffsetPx =
+    windowWidth >= CONSTANTS.MOBILE_BREAKPOINT
+      ? isSidebarOpen
+        ? SIDEBAR_OPEN_OFFSET_PX
+        : windowWidth >= CONSTANTS.SINGLE_SIDEBAR_BREAKPOINT
+          ? SIDEBAR_COLLAPSED_OFFSET_PX
+          : 0
+      : 0
+
   // Below the mobile breakpoint a right sidebar covers the chat instead.
   const chatRightOffsetPx =
     windowWidth < CONSTANTS.MOBILE_BREAKPOINT
@@ -3403,14 +3414,7 @@ export function ChatInterface({
         style={{
           right: `${chatRightOffsetPx}px`,
           bottom: 0,
-          left:
-            windowWidth >= CONSTANTS.MOBILE_BREAKPOINT
-              ? isSidebarOpen
-                ? `${SIDEBAR_OPEN_OFFSET_PX}px`
-                : windowWidth >= CONSTANTS.SINGLE_SIDEBAR_BREAKPOINT
-                  ? `${SIDEBAR_COLLAPSED_OFFSET_PX}px`
-                  : '0'
-              : '0',
+          left: chatLeftOffsetPx ? `${chatLeftOffsetPx}px` : '0',
           top: 0,
         }}
       >
@@ -3905,6 +3909,8 @@ export function ChatInterface({
           key={user.id}
           api={api}
           user={user}
+          leftOffsetPx={chatLeftOffsetPx}
+          rightOffsetPx={chatRightOffsetPx}
           onDismiss={() => setDismissedBunkerAnnouncementApi(api)}
         />
       )}
