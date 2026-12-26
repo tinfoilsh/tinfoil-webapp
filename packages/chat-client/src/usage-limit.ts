@@ -31,9 +31,6 @@ const USAGE_PLANS: ReadonlySet<string> = new Set([
 const DEFAULT_MAX_SESSION_HOURS = 5
 const DEFAULT_CHAT_SESSION_HOURS = 3
 const DEFAULT_DAY_HOURS = 24
-const MAX_PLAN_TITLE = 'Tinfoil Pro'
-const ULTRA_PLAN_TITLE = 'Tinfoil Ultra'
-const CHAT_USAGE_TITLE = 'Usage'
 const FULL_PERCENT = 100
 const MS_PER_SECOND = 1000
 
@@ -48,14 +45,8 @@ export type UsageWindow = {
 
 export type PlanUsageWindows = {
   plan: UsagePlan
+  plan_name?: string
   windows: UsageWindow[]
-}
-
-export function usagePlanTitle(plan: UsagePlan): string {
-  if (plan === ULTRA_PLAN) return ULTRA_PLAN_TITLE
-  return plan === MAX_PLAN || plan === PRO_PLAN
-    ? MAX_PLAN_TITLE
-    : CHAT_USAGE_TITLE
 }
 
 export function usageWindowLabel(
@@ -102,6 +93,12 @@ export function usageWindows(
   const windows: unknown[] = value.windows
   const ids = value.plan === ULTRA_PLAN ? ULTRA_WINDOW_IDS : USAGE_WINDOW_IDS
   if (windows.length !== ids.length) return undefined
+  const planName =
+    value.plan !== CHAT_PLAN &&
+    'plan_name' in value &&
+    typeof value.plan_name === 'string'
+      ? value.plan_name.trim()
+      : undefined
   const sorted = ids.map((id) =>
     windows.find(
       (item) =>
@@ -128,6 +125,10 @@ export function usageWindows(
       typeof item.resets_at === 'string' &&
       Number.isFinite(Date.parse(item.resets_at)),
   )
-    ? { plan: value.plan as UsagePlan, windows: sorted }
+    ? {
+        plan: value.plan as UsagePlan,
+        ...(planName && { plan_name: planName }),
+        windows: sorted,
+      }
     : undefined
 }
