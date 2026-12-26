@@ -19,22 +19,9 @@ const BANNER_WIDTH = 1280
 const BANNER_HEIGHT = 560
 
 const HIGHLIGHTS = [
-  {
-    icon: TfBunker,
-    title: 'Private workspace per chat',
-    detail:
-      'Keeps working files across turns and mounts project documents read-only.',
-  },
-  {
-    icon: TfGlobeX,
-    title: 'Isolated with no internet access',
-    detail: 'Commands run sandboxed from other users and the network.',
-  },
-  {
-    icon: TfShieldCheck,
-    title: 'Verified before every use',
-    detail: 'Hardware-attested before any keys or files reach it.',
-  },
+  { icon: TfBunker, title: 'Private workspace per chat' },
+  { icon: TfGlobeX, title: 'Isolated with no internet access' },
+  { icon: TfShieldCheck, title: 'Verified before every use' },
 ] as const
 
 // Clerk can still have the pre-write metadata when another chat opens.
@@ -158,18 +145,17 @@ export function BunkerAnnouncementModal({
           export finished deliverables without leaving your conversation.
         </ModalDescription>
 
-        <ul className="mt-5 space-y-3">
-          {HIGHLIGHTS.map(({ icon: Icon, title, detail }) => (
-            <li key={title} className="flex items-start gap-3">
-              <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border-subtle bg-surface-muted text-highlight">
-                <Icon className="h-4 w-4" aria-hidden="true" />
-              </span>
-              <div className="min-w-0 text-sm">
-                <p className="font-medium text-content-primary">{title}</p>
-                <p className="text-xs leading-relaxed text-content-secondary">
-                  {detail}
-                </p>
-              </div>
+        <ul className="mt-5 space-y-2.5">
+          {HIGHLIGHTS.map(({ icon: Icon, title }) => (
+            <li
+              key={title}
+              className="flex items-center gap-2.5 text-sm font-medium text-content-primary"
+            >
+              <Icon
+                className="h-4 w-4 shrink-0 text-highlight"
+                aria-hidden="true"
+              />
+              <span>{title}</span>
             </li>
           ))}
         </ul>
