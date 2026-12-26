@@ -12,23 +12,21 @@ export function usageLimit(windowHours?: number): string {
   return `${usageLabel(windowHours).toLowerCase()} limit`
 }
 
-export const MAX_PLAN = 'max'
+const LEGACY_PRO_PLAN = 'max'
 export const PRO_PLAN = 'pro'
 export const ULTRA_PLAN = 'ultra'
 export const CHAT_PLAN = 'chat'
+export const CHAT_PLANS = [CHAT_PLAN, PRO_PLAN, ULTRA_PLAN] as const
 export const USAGE_WINDOW_IDS = ['session', 'day', 'month'] as const
 const ULTRA_WINDOW_IDS = ['day', 'month'] as const
-export type UsagePlan =
-  typeof MAX_PLAN | typeof PRO_PLAN | typeof ULTRA_PLAN | typeof CHAT_PLAN
+export type UsagePlan = typeof LEGACY_PRO_PLAN | (typeof CHAT_PLANS)[number]
 export type UsageWindowID = (typeof USAGE_WINDOW_IDS)[number]
 
 const USAGE_PLANS: ReadonlySet<string> = new Set([
-  MAX_PLAN,
-  PRO_PLAN,
-  ULTRA_PLAN,
-  CHAT_PLAN,
+  LEGACY_PRO_PLAN,
+  ...CHAT_PLANS,
 ])
-const DEFAULT_MAX_SESSION_HOURS = 5
+const DEFAULT_PRO_SESSION_HOURS = 5
 const DEFAULT_CHAT_SESSION_HOURS = 3
 const DEFAULT_DAY_HOURS = 24
 const FULL_PERCENT = 100
@@ -59,8 +57,8 @@ export function usageWindowLabel(
   const hours = isUsageWindow(window.window_hours)
     ? window.window_hours
     : window.id === 'session'
-      ? plan === MAX_PLAN || plan === PRO_PLAN
-        ? DEFAULT_MAX_SESSION_HOURS
+      ? plan === LEGACY_PRO_PLAN || plan === PRO_PLAN
+        ? DEFAULT_PRO_SESSION_HOURS
         : DEFAULT_CHAT_SESSION_HOURS
       : DEFAULT_DAY_HOURS
   return `${hours} ${hours === 1 ? 'hour' : 'hours'}`
@@ -77,7 +75,7 @@ export function usageResetTime(resetsAt: string): Date {
 // harness protocol. Only display a complete, valid set of windows.
 export function usageWindows(
   value: unknown,
-  options?: { allowMax?: boolean },
+  options?: { allowAgentPlans?: boolean },
 ): PlanUsageWindows | undefined {
   if (
     !value ||
@@ -85,7 +83,7 @@ export function usageWindows(
     !('plan' in value) ||
     typeof value.plan !== 'string' ||
     !USAGE_PLANS.has(value.plan) ||
-    (options?.allowMax === false && value.plan !== CHAT_PLAN) ||
+    (options?.allowAgentPlans === false && value.plan !== CHAT_PLAN) ||
     !('windows' in value) ||
     !Array.isArray(value.windows)
   )

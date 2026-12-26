@@ -890,6 +890,8 @@ describe('settings billing', () => {
   it.each([
     { source: 'stripe', plan: 'chat', product_name: 'Tinfoil Chat' },
     { source: 'stripe', plan: 'chat', product_name: 'Tinfoil Pro' },
+    { source: 'stripe', plan: 'pro', product_name: 'Tinfoil Pro' },
+    { source: 'stripe', plan: 'ultra', product_name: 'Tinfoil Ultra' },
     {
       source: 'stripe',
       plan: 'chat_subscription',
