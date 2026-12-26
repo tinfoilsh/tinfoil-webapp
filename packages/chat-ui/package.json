@@ -9,6 +9,7 @@
     "./api-credits": "./src/api-credits.ts",
     "./button": "./src/button.tsx",
     "./chat-row": "./src/chat-row.ts",
+    "./color-swatches": "./src/color-swatches.ts",
     "./composer": "./src/composer.tsx",
     "./delete-confirmation": "./src/delete-confirmation.tsx",
     "./dictation-button": "./src/dictation-button.tsx",

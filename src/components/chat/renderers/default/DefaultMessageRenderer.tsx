@@ -1087,14 +1087,14 @@ const DefaultMessageComponent = ({
             {/* Whether a reply can be read aloud depends on its chat's
                 speech provider, not on whether its other actions show. */}
             {!isEditing &&
-              message.content &&
+              outputContent &&
               !isStreaming &&
               !message.isThinking &&
               !message.isError &&
               message.id && (
                 <ReadAloudButton
                   messageId={message.id}
-                  content={message.content}
+                  content={outputContent}
                 />
               )}
             {!hideActions && !isEditing && message.content && (

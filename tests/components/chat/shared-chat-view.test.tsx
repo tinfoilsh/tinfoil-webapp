@@ -388,6 +388,82 @@ it("asks the harness to read a shared reply's text aloud, without a key", async 
   )
 })
 
+it('excludes folded mid-work narration when reading a shared reply aloud', async () => {
+  signIn({ cloud: true })
+  const context = new FakeAudioContext()
+  audio.context.mockImplementation(function () {
+    return context
+  })
+  client.stream.mockResolvedValue(
+    new Response(new Uint8Array([0, 64, 0, 192]), {
+      headers: { 'Content-Type': 'audio/pcm' },
+    }),
+  )
+  render(
+    <SharedChatView
+      model={model}
+      isDarkMode={false}
+      chatData={{
+        title: 'Shared chat',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        messages: [
+          {
+            id: 'u1',
+            role: 'user',
+            content: 'Check the numbers',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            id: 'a1',
+            role: 'assistant',
+            createdAt: '2026-01-01T00:00:01.000Z',
+            content: 'Checking another source.Final verified result.',
+            timeline: [
+              {
+                id: 's1',
+                type: 'tool_call',
+                toolCallId: 's1',
+                name: 'web_search',
+                arguments: '{"query":"first"}',
+                display: { query: 'first', status: 'completed', sources: [] },
+                complete: true,
+              },
+              {
+                id: 'c1',
+                type: 'content',
+                content: 'Checking another source.',
+              },
+              {
+                id: 's2',
+                type: 'tool_call',
+                toolCallId: 's2',
+                name: 'web_search',
+                arguments: '{"query":"second"}',
+                display: { query: 'second', status: 'completed', sources: [] },
+                complete: true,
+              },
+              {
+                id: 'c2',
+                type: 'content',
+                content: 'Final verified result.',
+              },
+            ],
+          },
+        ],
+      }}
+    />,
+  )
+
+  fireEvent.click(screen.getByRole('button', { name: 'Read aloud' }))
+
+  await waitFor(() => expect(context.scheduled).toHaveLength(1))
+  expect(client.stream).toHaveBeenCalledExactlyOnceWith(
+    '/v1/speech',
+    { text: 'Final verified result.' },
+    expect.any(AbortSignal),
+  )
+})
+
 // A share whose question attaches a document, and what the share says of the
 // file the document was uploaded as.
 function sharedReport(file: {

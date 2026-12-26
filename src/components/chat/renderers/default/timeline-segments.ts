@@ -1,4 +1,5 @@
 import type {
+  Message,
   TimelineBlock,
   TimelineContentBlock,
   TimelineToolCallBlock,
@@ -176,17 +177,36 @@ export function visibleOutputContent(
       segment.kind === 'work' &&
       segment.blocks.some((block) => block.type === 'content'),
   )
-  if (!foldedNarration) return fallback
-  return segments
-    .filter(
-      (
-        segment,
-      ): segment is {
-        kind: 'block'
-        block: TimelineContentBlock
-        blockIndex: number
-      } => segment.kind === 'block' && segment.block.type === 'content',
-    )
-    .map((segment) => segment.block.content)
-    .join('')
+  const hasVisibleText = segments.some(
+    (segment) => segment.kind === 'block' && segment.block.type === 'content',
+  )
+  if (!foldedNarration && !hasVisibleText) return fallback
+  const parts: string[] = []
+  let lastWasText = false
+  for (const segment of segments) {
+    if (segment.kind === 'block' && segment.block.type === 'content') {
+      if (lastWasText && parts.length > 0) {
+        parts[parts.length - 1] += segment.block.content
+      } else {
+        parts.push(segment.block.content)
+      }
+      lastWasText = true
+    } else {
+      lastWasText = false
+    }
+  }
+  return parts.join('\n\n')
+}
+
+export function messageOutputContent(
+  message: Pick<Message, 'role' | 'content' | 'timeline' | 'research'>,
+): string {
+  if (message.role === 'user' || !message.timeline?.length) {
+    return message.content
+  }
+  const segments = segmentTimeline(
+    withoutRetriedWidgetCalls(message.timeline),
+    message.research,
+  )
+  return visibleOutputContent(segments, message.content)
 }

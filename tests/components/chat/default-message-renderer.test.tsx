@@ -1783,7 +1783,7 @@ describe('DefaultMessageRenderer work traces', () => {
     expect(screen.queryByText(/Worked/)).not.toBeInTheDocument()
   })
 
-  it('folds mid-work Bunker narration into one work chevron and copies only final output', async () => {
+  it('folds mid-work Bunker narration into one work chevron and copies only final output', () => {
     const writeText = vi
       .spyOn(navigator.clipboard, 'writeText')
       .mockResolvedValue()

@@ -11,6 +11,7 @@ import { DocumentTextProvider } from './document-text-context'
 import { ImageGalleryProvider } from './image-gallery-context'
 import { MessageRendererHost } from './message-renderer-host'
 import { priorCitationEntriesByMessage } from './renderers/components/citation-url'
+import { messageOutputContent } from './renderers/default/timeline-segments'
 import { SpeechProvider } from './speech-context'
 import type { Attachment } from './types'
 export function SharedChatView({
@@ -104,11 +105,10 @@ export function SharedChatView({
   // The harness reads a shared message's text, as it reads text a user
   // selected.
   const speak = useCallback(
-    (messageId: string, signal: AbortSignal) =>
-      speakText(
-        messages.find((message) => message.id === messageId)?.content ?? '',
-        signal,
-      ),
+    (messageId: string, signal: AbortSignal) => {
+      const target = messages.find((message) => message.id === messageId)
+      return speakText(target ? messageOutputContent(target) : '', signal)
+    },
     [messages],
   )
   return (

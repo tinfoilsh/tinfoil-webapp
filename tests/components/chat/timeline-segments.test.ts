@@ -65,6 +65,58 @@ describe('segmentTimeline', () => {
     ])
   })
 
+  it("shows a research's lone step as a run", () => {
+    const timeline = [thinking('t0'), content('c1', 'Report')]
+    expect(segmentTimeline(timeline, true)).toEqual([
+      { kind: 'work', key: 'work-t0', blocks: [timeline[0]] },
+      { kind: 'block', block: timeline[1], blockIndex: 1 },
+    ])
+  })
+
+  it('ends a run at answer text and GenUI widgets', () => {
+    const widget: TimelineBlock = {
+      type: 'tool_call',
+      id: 'w2',
+      toolCallId: 'call-1',
+      name: 'chart',
+      arguments: '{}',
+    }
+    const timeline = [
+      thinking('t0'),
+      search('s1'),
+      widget,
+      search('s3'),
+      thinking('t4'),
+      content('c5', 'Done'),
+    ]
+    expect(segmentTimeline(timeline).map((s) => s.kind)).toEqual([
+      'work',
+      'block',
+      'work',
+      'block',
+    ])
+  })
+
+  it('skips closed empty thinking blocks without breaking the run', () => {
+    const timeline = [search('s0'), thinking('t1', '   '), search('s2')]
+    expect(segmentTimeline(timeline)).toEqual([
+      { kind: 'work', key: 'work-s0', blocks: [timeline[0], timeline[2]] },
+    ])
+  })
+
+  it('keeps an empty but still-open thinking block visible', () => {
+    const open: TimelineBlock = {
+      type: 'thinking',
+      id: 't1',
+      content: '',
+      isThinking: true,
+    }
+    const timeline = [search('s0'), open]
+    expect(segmentTimeline(timeline)).toEqual([
+      { kind: 'work', key: 'work-s0', blocks: [timeline[0], open] },
+    ])
+  })
+
   it('folds intermediate narration between trace blocks into one work segment', () => {
     const timeline = [
       thinking('t0'),
@@ -124,79 +176,51 @@ describe('segmentTimeline', () => {
     ])
   })
 
-  it('extracts only visible output text when narration was folded into work', () => {
-    const timeline = [
-      bunker('b0'),
-      content('c1', 'Working on step 2.'),
-      bunker('b2'),
-      content('c3', 'Final '),
-      content('c4', 'answer.'),
-    ]
-    const segments = segmentTimeline(timeline)
-    expect(
-      visibleOutputContent(segments, 'Working on step 2.Final answer.'),
-    ).toBe('Final answer.')
-
-    const onlyFolded = segmentTimeline([
-      bunker('b0'),
-      content('c1', 'Stopped mid-work.'),
-      bunker('b2'),
-    ])
-    expect(visibleOutputContent(onlyFolded, 'Stopped mid-work.')).toBe('')
-
-    const unfolded = segmentTimeline([bunker('b0'), content('c1', 'Done.')])
-    expect(visibleOutputContent(unfolded, 'Raw fallback')).toBe('Raw fallback')
-  })
-
-  it("shows a research's lone step as a run", () => {
-    const timeline = [thinking('t0'), content('c1', 'Report')]
-    expect(segmentTimeline(timeline, true)).toEqual([
-      { kind: 'work', key: 'work-t0', blocks: [timeline[0]] },
-      { kind: 'block', block: timeline[1], blockIndex: 1 },
-    ])
-  })
-
-  it('ends a run at answer text and GenUI widgets', () => {
+  it('extracts visible output with blank-line separation across work and widget boundaries', () => {
     const widget: TimelineBlock = {
       type: 'tool_call',
-      id: 'w2',
-      toolCallId: 'call-1',
-      name: 'chart',
+      id: 'w1',
+      toolCallId: 'call-w1',
+      name: 'render_chart',
       arguments: '{}',
     }
     const timeline = [
-      thinking('t0'),
+      content('lead', 'Intro.'),
+      search('s0'),
+      content('mid', 'Working on step 2.'),
       search('s1'),
+      content('beforeWidget', 'Here is the chart:'),
       widget,
-      search('s3'),
-      thinking('t4'),
-      content('c5', 'Done'),
+      content('end1', 'Final '),
+      content('end2', 'answer.'),
     ]
-    expect(segmentTimeline(timeline).map((s) => s.kind)).toEqual([
-      'work',
-      'block',
-      'work',
-      'block',
-    ])
-  })
+    const segments = segmentTimeline(timeline)
+    expect(
+      visibleOutputContent(
+        segments,
+        'Intro.Working on step 2.Here is the chart:Final answer.',
+      ),
+    ).toBe('Intro.\n\nHere is the chart:\n\nFinal answer.')
 
-  it('skips closed empty thinking blocks without breaking the run', () => {
-    const timeline = [search('s0'), thinking('t1', '   '), search('s2')]
-    expect(segmentTimeline(timeline)).toEqual([
-      { kind: 'work', key: 'work-s0', blocks: [timeline[0], timeline[2]] },
+    const acrossWidgetOnly = segmentTimeline([
+      content('c0', 'Before widget.'),
+      widget,
+      content('c1', 'After widget.'),
     ])
-  })
+    expect(
+      visibleOutputContent(acrossWidgetOnly, 'Before widget.After widget.'),
+    ).toBe('Before widget.\n\nAfter widget.')
 
-  it('keeps an empty but still-open thinking block visible', () => {
-    const open: TimelineBlock = {
-      type: 'thinking',
-      id: 't1',
-      content: '',
-      isThinking: true,
-    }
-    const timeline = [search('s0'), open]
-    expect(segmentTimeline(timeline)).toEqual([
-      { kind: 'work', key: 'work-s0', blocks: [timeline[0], open] },
+    const onlyFolded = segmentTimeline([
+      search('s0'),
+      content('c1', 'Stopped mid-work.'),
+      search('s2'),
     ])
+    expect(visibleOutputContent(onlyFolded, 'Stopped mid-work.')).toBe('')
+
+    const noTimelineText = segmentTimeline([search('s0')])
+    expect(visibleOutputContent(noTimelineText, 'Raw fallback')).toBe(
+      'Raw fallback',
+    )
   })
 })
