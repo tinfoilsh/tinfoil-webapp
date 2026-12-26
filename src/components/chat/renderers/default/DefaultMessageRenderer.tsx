@@ -30,6 +30,7 @@ import { CONSTANTS } from '../../constants'
 import { useEnterToNewline } from '../../hooks/use-enter-to-newline'
 import { useListEditing } from '../../hooks/use-list-editing'
 import { isImeComposition, isSubmitShortcut } from '../../keyboard-utils'
+import { BunkerStepProcess } from '../components/BunkerStepProcess'
 import { addCitationSource } from '../components/citation-url'
 import { ConnectorApprovalCard } from '../components/ConnectorApprovalCard'
 import { ConnectorCallProcess } from '../components/ConnectorCallProcess'
@@ -91,6 +92,8 @@ const DefaultMessageComponent = ({
 }: MessageRenderProps) => {
   const isUser = message.role === 'user'
   const hasUserAttachments = isUser && !!message.attachments?.length
+  // A reply can hold files too, as ones its tools saved for the user.
+  const hasReplyAttachments = !isUser && !!message.attachments?.length
   const hasUserAnswers = isUser && !!message.answers?.length
   const enterToNewline = useEnterToNewline()
   const [isEditing, setIsEditing] = React.useState(false)
@@ -554,6 +557,12 @@ const DefaultMessageComponent = ({
                   />
                 </div>
               )
+            case 'bunker_step':
+              return (
+                <div key={block.id} className="no-scroll-anchoring w-full px-4">
+                  <BunkerStepProcess step={block} alone />
+                </div>
+              )
             case 'connector_call':
               return (
                 <div key={block.id} className="no-scroll-anchoring w-full px-4">
@@ -1008,6 +1017,17 @@ const DefaultMessageComponent = ({
             )}
           </>
         )}
+
+      {/* Files a reply attached, after what it says */}
+      {hasReplyAttachments && !isEditing && (
+        <div className="w-full pt-2">
+          <DocumentList
+            messageIndex={messageIndex}
+            attachments={message.attachments}
+            owner="reply"
+          />
+        </div>
+      )}
 
       {/* A reply stopped early says so. Only one the user stopped here says
           who stopped it: the service stops replies when it restarts too, and

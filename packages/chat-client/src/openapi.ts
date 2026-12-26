@@ -574,7 +574,7 @@ export interface paths {
     put?: never
     /**
      * Open a shared chat
-     * @description Shared remote_bash and bunker_export steps carry only BunkerSharedArguments in their JSON arguments. They have no result or metadata. Show the summary without opening a command panel. Exported files remain on the reply.
+     * @description Shared remote_bash, bunker_export, bunker_view_image, and bunker_publish_artifact steps carry only BunkerSharedArguments in their JSON arguments. They have no result or metadata. Show the summary without opening a command panel. Exported files and rendered artifacts remain on the reply.
      */
     post: operations['shareOpen']
     delete?: never
@@ -2602,7 +2602,7 @@ export interface components {
       promptTokens: number
       completionTokens: number
     }
-    /** @description One step of a reply, text, reasoning, or a tool call. What a tool returned is kept as it came. A remote_bash call's arguments are RemoteBashArguments, and its result RemoteBashResult, and a bunker_export call's BunkerExportArguments and BunkerExportResult; either that did not run has a BunkerToolFailure as its result. A Bunker call's metadata is BunkerCallMetadata. */
+    /** @description One step of a reply, text, reasoning, or a tool call. What a tool returned is kept as it came. A remote_bash call's arguments are RemoteBashArguments and its result RemoteBashResult, a bunker_export call's BunkerExportArguments and BunkerExportResult, a bunker_view_image call's BunkerViewImageArguments and BunkerViewImageResult, and a bunker_publish_artifact call's BunkerPublishArtifactArguments and BunkerPublishArtifactResult; any that did not run has a BunkerToolFailure as its result. A Bunker call's metadata is BunkerCallMetadata. */
     Block: {
       id: string
       /** @description A client leaves out a block of a type it does not know. */
@@ -2946,7 +2946,7 @@ export interface components {
       /** @description Asks for the file as it was uploaded: of the attachment a stored chat names by id, or, for a share, the original that id and attKey name. */
       original?: boolean
     }
-    /** @description The public arguments of a shared remote_bash or bunker_export step. */
+    /** @description The public arguments of a shared remote_bash, bunker_export, bunker_view_image, or bunker_publish_artifact step. */
     BunkerSharedArguments: {
       summary: string
     }
@@ -2973,12 +2973,12 @@ export interface components {
       /** @description The names of the chat's files the run could not copy into the chat's directory: one that could not be read from storage, one too large to copy, or one whose name holds a different file. Present once, on the first result after the run tried to copy them. */
       notCopied?: string[]
     }
-    /** @description The metadata of a remote_bash or bunker_export call's TOOL_CALL_RESULT, kept as the block's metadata, which the model never reads. bunker is present once the call's run reached a Bunker it verified: configDigest is the lowercase hex SHA-256 of the Bunker's whole configuration, which the harness verified as a sandbox release's and its attestation proved, release the tag of that sandbox release, and verifiedAt when the run's connection verified it. An export's also carries its attachment, as BunkerExportResult describes. */
+    /** @description The metadata of a remote_bash, bunker_export, bunker_view_image, or bunker_publish_artifact call's TOOL_CALL_RESULT, kept as the block's metadata, which the model never reads. bunker is present once the call's run reached a Bunker it verified: configDigest is the lowercase hex SHA-256 of the Bunker's whole configuration, which the harness verified as a sandbox release's and its attestation proved, release the tag of that sandbox release, and verifiedAt when the run's connection verified it. An export's also carries its attachment, as BunkerExportResult describes. */
     BunkerCallMetadata: {
       bunker?: components['schemas']['BunkerVerification']
       attachment?: components['schemas']['AttachmentView']
     }
-    /** @description The result of a remote_bash or bunker_export call that did not run or did not finish, as the model reads it: its arguments were missing, the Bunker was starting or could not be reached, the command ran out of time, the reply was stopped, or the file could not be read, found or stored. code is BUNKER_STARTING or BUNKER_UNAVAILABLE when that is why; BUNKER_CALL_INTERRUPTED for a command whose connection was lost while it ran, which may have partly run and is not run again; BUNKER_CALL_STOPPED for a call abandoned because the user stopped the reply; BUNKER_KEY_MISMATCH when the stored keys do not open the Bunker; and absent otherwise. A client shows the call as failed, or as stopped for BUNKER_CALL_STOPPED, and treats a code it does not know as absent. */
+    /** @description The result of a remote_bash, bunker_export, bunker_view_image, or bunker_publish_artifact call that did not run or did not finish, as the model reads it: its arguments were missing, the Bunker was starting or could not be reached, the command ran out of time, the reply was stopped, or the file could not be read, found or stored. code is BUNKER_STARTING or BUNKER_UNAVAILABLE when that is why; BUNKER_CALL_INTERRUPTED for a command whose connection was lost while it ran, which may have partly run and is not run again; BUNKER_CALL_STOPPED for a call abandoned because the user stopped the reply; BUNKER_KEY_MISMATCH when the stored keys do not open the Bunker; and absent otherwise. A client shows the call as failed, or as stopped for BUNKER_CALL_STOPPED, and treats a code it does not know as absent. */
     BunkerToolFailure: {
       error: string
       code?: string
@@ -2995,6 +2995,55 @@ export interface components {
       attachmentId: string
       fileName: string
       /** @description The file's size in bytes. */
+      size: number
+    }
+    /** @description The arguments of a bunker_view_image call, which loads an image file from the chat's directory in the Bunker for the model to inspect on the next step without attaching it to the reply or storing its bytes in history. A client shows it as remote_bash's, by its summary. */
+    BunkerViewImageArguments: {
+      /** @description The image file's path within the chat's directory, or a mounted read-only project file under /workspace/project/. */
+      path: string
+      /** @description What image is being inspected, in a few plain words. */
+      summary: string
+    }
+    /** @description The result of a bunker_view_image call that ran, as the model reads it. The converted JPEG tile(s) are passed to the vision model only for the immediately following step and are never stored in the chat or shared. */
+    BunkerViewImageResult: {
+      path: string
+      fileName: string
+      /** @description The source image file's size in bytes. */
+      size: number
+      /** @description Rendered image width in pixels when shown as one image. */
+      width?: number
+      /** @description Rendered image height in pixels when shown as one image. */
+      height?: number
+      /** @description Number of JPEG tiles sent to the model. */
+      tiles: number
+    }
+    /** @description The arguments of a bunker_publish_artifact call, which reads a UTF-8 text file from the chat's directory in the Bunker and emits a standard render_artifact_preview block so every client renders the inline artifact preview card and persists the versioned artifact. */
+    BunkerPublishArtifactArguments: {
+      /** @description The UTF-8 text file's path within the chat's directory. */
+      path: string
+      /** @description Title shown on the artifact card. */
+      title: string
+      /** @enum {string} */
+      kind: 'html' | 'markdown' | 'svg' | 'mermaid' | 'code'
+      /** @description What is being published, in a few plain words. */
+      summary: string
+      /** @description Programming language for kind code. */
+      language?: string
+      /** @description Optional display filename for kind code. */
+      filename?: string
+      description?: string
+      footer?: string
+      /** @description Existing artifact id to revise. */
+      artifactId?: string
+    }
+    /** @description The result of a bunker_publish_artifact call that published an artifact preview. */
+    BunkerPublishArtifactResult: {
+      artifactId: string
+      title: string
+      /** @enum {string} */
+      kind: 'html' | 'markdown' | 'svg' | 'mermaid' | 'code'
+      path: string
+      /** @description The source file's size in bytes. */
       size: number
     }
     /** @description The account's settings. A field a profile leaves out takes its value from the session's profileDefaults. */

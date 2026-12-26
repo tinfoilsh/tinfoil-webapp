@@ -118,6 +118,29 @@ export const PROMPT_CACHE_SECRET_FEATURE = 'promptCacheSecret'
 // answer to a question; a harness without it refuses an answer that names
 // written.
 export const WRITTEN_ANSWERS_FEATURE = 'writtenAnswers'
+// The session feature under which a signed-in account's stored chats may
+// work in the account's Bunker. A client sends nothing of the Bunker
+// while it is off.
+export const BUNKER_FEATURE = 'bunker'
+export const BUNKER_MANAGED_KEYS_FEATURE = 'bunkerManagedKeys'
+// The tools a reply that works in the Bunker calls: one runs a command in
+// the chat's directory in the Bunker, the other copies a file out of it.
+// Each names a summary the model writes for the user. The harness copies a
+// chat's attachments into the Bunker itself, before the first command.
+export const BUNKER_TOOLS = {
+  remoteBash: 'remote_bash',
+  export: 'bunker_export',
+  viewImage: 'bunker_view_image',
+  publishArtifact: 'bunker_publish_artifact',
+} as const
+// Codes a Bunker tool call's failure carries beyond those ERROR_CODES names.
+export const BUNKER_FAILURE_CODES = {
+  // The reply's stop cut the call off.
+  callStopped: 'BUNKER_CALL_STOPPED',
+  // The connection to the Bunker was lost while the command ran, which may
+  // have partly run.
+  callInterrupted: 'BUNKER_CALL_INTERRUPTED',
+} as const
 
 // The session feature under which the harness carries spoken conversations
 // through the voice harness beside it, and the one under which it carries
@@ -219,6 +242,13 @@ export const ERROR_CODES = {
   // The request needs the chat access the browser mints, which it lacked or
   // which expired.
   credentialRequired: 'CREDENTIAL_REQUIRED',
+  // The Bunker keys sent are not the ones the account stored.
+  bunkerKeyMismatch: 'BUNKER_KEY_MISMATCH',
+  // The account's Bunker is not ready yet; the request may be sent again
+  // after the error's retryAfter.
+  bunkerStarting: 'BUNKER_STARTING',
+  // The account's Bunker could not be started or reached.
+  bunkerUnavailable: 'BUNKER_UNAVAILABLE',
   // Set by this client, not the harness: a reply this device could not store.
   localSaveFailed: 'LOCAL_SAVE_FAILED',
   // Set by this client, not the harness: an old chat on this device that the

@@ -132,6 +132,7 @@ export function summarizeWorkInjection(
   for (const block of blocks) {
     if (
       block.type === 'thinking' ||
+      block.type === 'bunker_step' ||
       block.type === 'connector_call' ||
       block.type === 'content'
     )

@@ -1783,7 +1783,7 @@ describe('DefaultMessageRenderer work traces', () => {
     expect(screen.queryByText(/Worked/)).not.toBeInTheDocument()
   })
 
-  it('folds mid-work narration into one work chevron and copies only final output', () => {
+  it('folds mid-work Bunker narration into one work chevron and copies only final output', () => {
     const writeText = vi
       .spyOn(navigator.clipboard, 'writeText')
       .mockResolvedValue()
@@ -1796,37 +1796,50 @@ describe('DefaultMessageRenderer work traces', () => {
           {
             id: 't0',
             type: 'thinking',
-            content: 'Plan the searches.',
+            content: 'Plan the charts.',
             complete: true,
             duration: 2,
           },
           {
-            id: 's1',
+            id: 'b1',
             type: 'tool_call',
-            toolCallId: 's1',
-            name: 'web_search',
-            arguments: '{"query":"first"}',
-            display: { query: 'first', status: 'completed', sources: [] },
+            toolCallId: 'b1',
+            name: 'remote_bash',
+            arguments: JSON.stringify({
+              script: 'python3 plot.py',
+              summary: 'Rendering charts',
+            }),
+            result: { exitCode: 0, stdout: '', stderr: '', truncated: false },
             complete: true,
           },
           {
             id: 'c2',
             type: 'content',
-            content: 'First check done. Verifying with a second query.',
+            content: 'All six files are written. Now verifying the renders.',
           },
           {
-            id: 's3',
+            id: 'b3',
             type: 'tool_call',
-            toolCallId: 's3',
-            name: 'web_search',
-            arguments: '{"query":"second"}',
-            display: { query: 'second', status: 'completed', sources: [] },
+            toolCallId: 'b3',
+            name: 'bunker_view_image',
+            arguments: JSON.stringify({
+              path: 'chart.png',
+              summary: 'Checking chart render',
+            }),
+            result: {
+              path: 'chart.png',
+              fileName: 'chart.png',
+              size: 1024,
+              width: 800,
+              height: 600,
+              tiles: 1,
+            },
             complete: true,
           },
           {
             id: 'c4',
             type: 'content',
-            content: 'Here is the verified answer.',
+            content: 'Here are your six charts.',
           },
         ],
       },
@@ -1834,7 +1847,7 @@ describe('DefaultMessageRenderer work traces', () => {
     )
 
     const workButtons = screen.getAllByRole('button', {
-      name: 'Thought and searched the web',
+      name: 'Thought and worked in a Tinfoil Bunker',
     })
     expect(workButtons).toHaveLength(1)
     const header = workButtons[0]
@@ -1845,12 +1858,12 @@ describe('DefaultMessageRenderer work traces', () => {
     expect(details).toHaveAttribute('inert')
     expect(
       within(details).getByText(
-        'First check done. Verifying with a second query.',
+        'All six files are written. Now verifying the renders.',
       ),
     ).toBeInTheDocument()
-    expect(screen.getByText('Here is the verified answer.')).toBeVisible()
+    expect(screen.getByText('Here are your six charts.')).toBeVisible()
     expect(details).not.toContainElement(
-      screen.getByText('Here is the verified answer.'),
+      screen.getByText('Here are your six charts.'),
     )
 
     fireEvent.click(header)
@@ -1859,7 +1872,7 @@ describe('DefaultMessageRenderer work traces', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy message' }))
     expect(writeText).toHaveBeenCalledExactlyOnceWith(
-      'Here is the verified answer.',
+      'Here are your six charts.',
     )
   })
 })

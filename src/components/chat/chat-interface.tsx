@@ -82,6 +82,8 @@ import { UrlHashMessageHandler } from '../url-hash-message-handler'
 import { UrlHashSettingsHandler } from '../url-hash-settings-handler'
 import { ArtifactSidebar } from './artifact-sidebar'
 import { AskSidebar } from './ask-sidebar'
+import { BunkerPanel, useBunkerPanelState } from './bunker-panel'
+import { BunkerPanelProvider } from './bunker-panel-context'
 import { ChatAnnouncer } from './chat-announcer'
 import { ChatHeader } from './chat-header'
 import { ChatHeaderMenu } from './chat-header-menu'
@@ -1476,6 +1478,7 @@ export function ChatInterface({
       setIsSettingsModalOpen(false)
       setIsAskSidebarOpen(false)
       setIsArtifactSidebarOpen(false)
+      bunkerPanel.close()
       sidebarChat.reset()
     }
   }
@@ -1496,6 +1499,7 @@ export function ChatInterface({
     setIsVerifierSidebarOpen(false)
     setIsAskSidebarOpen(false)
     setIsArtifactSidebarOpen(false)
+    bunkerPanel.close()
     if (windowWidth < CONSTANTS.SINGLE_SIDEBAR_BREAKPOINT)
       setIsSidebarOpen(false)
   }
@@ -1630,6 +1634,22 @@ export function ChatInterface({
     }
   }
   const sidebarChat = useSidebarChat({ context: thread.askContext, options })
+  // A reply's Bunker panel shows beside the chat in place of any other
+  // right-side panel.
+  const bunkerPanel = useBunkerPanelState(
+    currentChat.id,
+    currentChat.messages,
+    () => {
+      setIsVerifierSidebarOpen(false)
+      setIsSettingsModalOpen(false)
+      setIsArtifactSidebarOpen(false)
+      setIsAskSidebarOpen(false)
+      sidebarChat.reset()
+      if (windowWidth < CONSTANTS.SINGLE_SIDEBAR_BREAKPOINT)
+        setIsSidebarOpen(false)
+    },
+  )
+  const closeBunkerPanel = bunkerPanel.close
   // An ask and its answer live only in this page, and only while the
   // sidebar shows them: the next ask replaces one it closed on.
   useReloadHold(isAskSidebarOpen && sidebarChat.messages.length > 0)
@@ -2252,8 +2272,9 @@ export function ChatInterface({
       setIsVerifierSidebarOpen(false)
       setIsAskSidebarOpen(false)
       setIsArtifactSidebarOpen(false)
+      closeBunkerPanel()
     }
-  }, [windowWidth, isSidebarOpen])
+  }, [windowWidth, isSidebarOpen, closeBunkerPanel])
 
   // Listen for `OPEN_ARTIFACT_PREVIEW_EVENT` dispatched by the
   // `render_artifact_preview` inline card. Shows the artifact in the right
@@ -2289,6 +2310,7 @@ export function ChatInterface({
       setIsVerifierSidebarOpen(false)
       setIsSettingsModalOpen(false)
       setIsAskSidebarOpen(false)
+      closeBunkerPanel()
       if (windowWidth < CONSTANTS.SINGLE_SIDEBAR_BREAKPOINT) {
         setIsSidebarOpen(false)
       }
@@ -2309,6 +2331,7 @@ export function ChatInterface({
     isArtifactSidebarOpen,
     artifactPreview,
     activeArtifactToolCallId,
+    closeBunkerPanel,
   ])
 
   // Global drag and drop handlers
@@ -2695,7 +2718,8 @@ export function ChatInterface({
       isVerifierSidebarOpen ||
       isSettingsModalOpen ||
       isAskSidebarOpen ||
-      isArtifactSidebarOpen)
+      isArtifactSidebarOpen ||
+      bunkerPanel.isOpen)
 
   // Below the mobile breakpoint the open sidebar covers the chat, so the chat
   // must be unreachable by keyboard and screen readers until it closes.
@@ -2706,13 +2730,15 @@ export function ChatInterface({
   const chatRightOffsetPx =
     windowWidth < CONSTANTS.MOBILE_BREAKPOINT
       ? 0
-      : isArtifactSidebarOpen
-        ? rightSidebarOffsetPx(artifactSidebarWidth)
-        : isAskSidebarOpen
-          ? rightSidebarOffsetPx(CONSTANTS.ASK_SIDEBAR_WIDTH_PX)
-          : isVerifierSidebarOpen
-            ? rightSidebarOffsetPx(CONSTANTS.VERIFIER_SIDEBAR_WIDTH_PX)
-            : 0
+      : bunkerPanel.isOpen
+        ? rightSidebarOffsetPx(CONSTANTS.BUNKER_PANEL_WIDTH_PX)
+        : isArtifactSidebarOpen
+          ? rightSidebarOffsetPx(artifactSidebarWidth)
+          : isAskSidebarOpen
+            ? rightSidebarOffsetPx(CONSTANTS.ASK_SIDEBAR_WIDTH_PX)
+            : isVerifierSidebarOpen
+              ? rightSidebarOffsetPx(CONSTANTS.VERIFIER_SIDEBAR_WIDTH_PX)
+              : 0
 
   const hasVisibleChatHeader = showChatHeader && !hideTopControlsOnMobile
   const sidebarToggle = windowWidth < CONSTANTS.SINGLE_SIDEBAR_BREAKPOINT &&
@@ -2721,7 +2747,8 @@ export function ChatInterface({
       isVerifierSidebarOpen ||
       isSettingsModalOpen ||
       isAskSidebarOpen ||
-      isArtifactSidebarOpen
+      isArtifactSidebarOpen ||
+      bunkerPanel.isOpen
     ) && (
       <div className="group relative">
         <button
@@ -3166,6 +3193,18 @@ export function ChatInterface({
         isDarkMode={isDarkMode}
       />
 
+      <BunkerPanel
+        isOpen={bunkerPanel.isOpen}
+        onClose={bunkerPanel.close}
+        steps={bunkerPanel.steps}
+        attachments={bunkerPanel.attachments}
+        focusStepId={bunkerPanel.focusStepId}
+        focusRequest={bunkerPanel.focusRequest}
+        isDarkMode={isDarkMode}
+        isMobile={windowWidth < CONSTANTS.MOBILE_BREAKPOINT}
+        loadOriginal={messageActions.loadOriginalFile}
+      />
+
       <ArtifactSidebar
         isOpen={isArtifactSidebarOpen}
         onClose={() => setIsArtifactSidebarOpen(false)}
@@ -3222,7 +3261,8 @@ export function ChatInterface({
             (isVerifierSidebarOpen ||
               isSettingsModalOpen ||
               isAskSidebarOpen ||
-              isArtifactSidebarOpen) &&
+              isArtifactSidebarOpen ||
+              bunkerPanel.isOpen) &&
             windowWidth >= CONSTANTS.MOBILE_BREAKPOINT
           }
           chatTitle={currentChat.title}
@@ -3250,7 +3290,8 @@ export function ChatInterface({
             (isVerifierSidebarOpen ||
               isSettingsModalOpen ||
               isAskSidebarOpen ||
-              isArtifactSidebarOpen) &&
+              isArtifactSidebarOpen ||
+              bunkerPanel.isOpen) &&
             windowWidth >= CONSTANTS.MOBILE_BREAKPOINT
           }
         />
@@ -3390,6 +3431,7 @@ export function ChatInterface({
                 setIsVerifierSidebarOpen(false)
                 setIsSettingsModalOpen(false)
                 setIsArtifactSidebarOpen(false)
+                bunkerPanel.close()
                 if (
                   windowWidth < CONSTANTS.SINGLE_SIDEBAR_BREAKPOINT &&
                   isSidebarOpen
@@ -3450,109 +3492,115 @@ export function ChatInterface({
                       <PiSpinner className="h-6 w-6 animate-spin" />
                     </div>
                   ) : (
-                    <ChatMessages
-                      messages={printed.messages}
-                      compactions={thread.compactions}
-                      isDarkMode={isDarkMode}
-                      chatId={currentChat.id}
-                      isWaitingForResponse={isWaitingForResponse}
-                      isStreamingResponse={
-                        (isReplyStreaming && !thread.compacting) ||
-                        printed.printing
-                      }
-                      activeArtifactToolCallId={
-                        isArtifactSidebarOpen ? activeArtifactToolCallId : null
-                      }
-                      readOnly={currentChatIsFlagged}
-                      isPremium={showPremiumComposerControls}
-                      models={models}
-                      onSubmit={handleSubmit}
-                      input={input}
-                      setInput={setInput}
-                      loadingState={loadingState}
-                      retryInfo={retryInfo}
-                      cancelGeneration={cancelGenerationAndResumeQueue}
-                      inputRef={inputRef}
-                      handleInputFocus={handleInputFocusWithRateLimitCheck}
-                      handleDocumentUpload={handleFileUpload}
-                      processedDocuments={processedDocuments}
-                      removeDocument={removeDocument}
-                      selectedModel={selectedModel}
-                      handleModelSelect={handleModelSelect}
-                      expandedLabel={expandedLabel}
-                      handleLabelClick={handleLabelClick}
-                      onEditMessage={messageActions.editMessage}
-                      onRegenerateMessage={messageActions.regenerateMessage}
-                      onDeleteMessage={
-                        canChangeShownMessages &&
-                        currentChat.messages.length > 1
-                          ? messageActions.deleteMessage
-                          : undefined
-                      }
-                      onEditAssistantMessage={
-                        canChangeShownMessages
-                          ? messageActions.editAssistantMessage
-                          : undefined
-                      }
-                      onContinueAssistantMessage={
-                        messageActions.continueAssistantMessage
-                      }
-                      onForkMessage={
-                        canFork && !isStreaming && !isForking
-                          ? messageActions.forkMessage
-                          : undefined
-                      }
-                      onRetryToolCall={messageActions.retryToolCall}
-                      loadImage={messageActions.loadImage}
-                      loadDocumentText={messageActions.loadDocumentText}
-                      loadOriginalFile={messageActions.loadOriginalFile}
-                      speak={voice.active ? undefined : messageActions.speak}
-                      questions={questionAnswering}
-                      approvals={connectorApprovals}
-                      artifactVersions={artifactVersions}
-                      imagesUnsaved={storageScope === 'tab' && !isTemporaryMode}
-                      earlierMessageCount={Math.max(
-                        0,
-                        (currentChat.messageCount ?? 0) -
-                          currentChat.messages.length,
-                      )}
-                      loadEarlierMessages={
-                        thread.hasOlder ? loadEarlierMessages : undefined
-                      }
-                      showScrollButton={showScrollButton}
-                      webSearchEnabled={effectiveWebSearchEnabled}
-                      onWebSearchToggle={
-                        webSearchAvailable ? handleWebSearchToggle : undefined
-                      }
-                      researchEnabled={researchEnabled}
-                      onResearchToggle={
-                        researchAvailable ? handleResearchToggle : undefined
-                      }
-                      connectors={composerConnectors}
-                      voice={composerVoice}
-                      reasoningEffort={reasoningEffort}
-                      setReasoningEffort={setReasoningEffort}
-                      thinkingEnabled={thinkingEnabled}
-                      setThinkingEnabled={setThinkingEnabled}
-                      autoIntelligence={autoIntelligence}
-                      setAutoIntelligence={setAutoIntelligence}
-                      isTemporaryMode={isTemporaryMode}
-                      activePromptPreset={activePreset}
-                      promptPresets={allPresets}
-                      onOpenPromptLibrary={handleOpenPromptLibrary}
-                      onSelectPromptPreset={handleSetActivePreset}
-                      suggestedQuestions={suggestedQuestions}
-                      onAskSuggestedQuestion={composerActions.askQuestion}
-                      hasDraft={hasDraft}
-                      composerNotice={
-                        <>
-                          {showKeyErrorOnWelcome && streamErrorBanner}
-                          {messageQueue}
-                        </>
-                      }
-                      quote={quote}
-                      onClearQuote={() => setQuote(null)}
-                    />
+                    <BunkerPanelProvider value={bunkerPanel.context}>
+                      <ChatMessages
+                        messages={printed.messages}
+                        compactions={thread.compactions}
+                        isDarkMode={isDarkMode}
+                        chatId={currentChat.id}
+                        isWaitingForResponse={isWaitingForResponse}
+                        isStreamingResponse={
+                          (isReplyStreaming && !thread.compacting) ||
+                          printed.printing
+                        }
+                        activeArtifactToolCallId={
+                          isArtifactSidebarOpen
+                            ? activeArtifactToolCallId
+                            : null
+                        }
+                        readOnly={currentChatIsFlagged}
+                        isPremium={showPremiumComposerControls}
+                        models={models}
+                        onSubmit={handleSubmit}
+                        input={input}
+                        setInput={setInput}
+                        loadingState={loadingState}
+                        retryInfo={retryInfo}
+                        cancelGeneration={cancelGenerationAndResumeQueue}
+                        inputRef={inputRef}
+                        handleInputFocus={handleInputFocusWithRateLimitCheck}
+                        handleDocumentUpload={handleFileUpload}
+                        processedDocuments={processedDocuments}
+                        removeDocument={removeDocument}
+                        selectedModel={selectedModel}
+                        handleModelSelect={handleModelSelect}
+                        expandedLabel={expandedLabel}
+                        handleLabelClick={handleLabelClick}
+                        onEditMessage={messageActions.editMessage}
+                        onRegenerateMessage={messageActions.regenerateMessage}
+                        onDeleteMessage={
+                          canChangeShownMessages &&
+                          currentChat.messages.length > 1
+                            ? messageActions.deleteMessage
+                            : undefined
+                        }
+                        onEditAssistantMessage={
+                          canChangeShownMessages
+                            ? messageActions.editAssistantMessage
+                            : undefined
+                        }
+                        onContinueAssistantMessage={
+                          messageActions.continueAssistantMessage
+                        }
+                        onForkMessage={
+                          canFork && !isStreaming && !isForking
+                            ? messageActions.forkMessage
+                            : undefined
+                        }
+                        onRetryToolCall={messageActions.retryToolCall}
+                        loadImage={messageActions.loadImage}
+                        loadDocumentText={messageActions.loadDocumentText}
+                        loadOriginalFile={messageActions.loadOriginalFile}
+                        speak={voice.active ? undefined : messageActions.speak}
+                        questions={questionAnswering}
+                        approvals={connectorApprovals}
+                        artifactVersions={artifactVersions}
+                        imagesUnsaved={
+                          storageScope === 'tab' && !isTemporaryMode
+                        }
+                        earlierMessageCount={Math.max(
+                          0,
+                          (currentChat.messageCount ?? 0) -
+                            currentChat.messages.length,
+                        )}
+                        loadEarlierMessages={
+                          thread.hasOlder ? loadEarlierMessages : undefined
+                        }
+                        showScrollButton={showScrollButton}
+                        webSearchEnabled={effectiveWebSearchEnabled}
+                        onWebSearchToggle={
+                          webSearchAvailable ? handleWebSearchToggle : undefined
+                        }
+                        researchEnabled={researchEnabled}
+                        onResearchToggle={
+                          researchAvailable ? handleResearchToggle : undefined
+                        }
+                        connectors={composerConnectors}
+                        voice={composerVoice}
+                        reasoningEffort={reasoningEffort}
+                        setReasoningEffort={setReasoningEffort}
+                        thinkingEnabled={thinkingEnabled}
+                        setThinkingEnabled={setThinkingEnabled}
+                        autoIntelligence={autoIntelligence}
+                        setAutoIntelligence={setAutoIntelligence}
+                        isTemporaryMode={isTemporaryMode}
+                        activePromptPreset={activePreset}
+                        promptPresets={allPresets}
+                        onOpenPromptLibrary={handleOpenPromptLibrary}
+                        onSelectPromptPreset={handleSetActivePreset}
+                        suggestedQuestions={suggestedQuestions}
+                        onAskSuggestedQuestion={composerActions.askQuestion}
+                        hasDraft={hasDraft}
+                        composerNotice={
+                          <>
+                            {showKeyErrorOnWelcome && streamErrorBanner}
+                            {messageQueue}
+                          </>
+                        }
+                        quote={quote}
+                        onClearQuote={() => setQuote(null)}
+                      />
+                    </BunkerPanelProvider>
                   )}
                 </div>
               </div>

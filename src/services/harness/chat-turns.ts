@@ -542,10 +542,12 @@ export function chatTurns({
     // which the harness answers with the run it may already have started.
     if (controller.pending) {
       const { input, run } = controller.pending
+      const key = threads.runKey()
+      const bunker = threads.bunkerInput()
       if (run) controller.begin(run)
       return controller.run(
         ROUTES.turn,
-        { ...input, ...threads.runKey() },
+        { ...input, ...key, ...bunker },
         { device: run },
       )
     }
