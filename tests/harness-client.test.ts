@@ -2281,9 +2281,12 @@ describe('chat access a signed-in client mints', () => {
       plan: 'chat',
       windows: chatWindows,
     })
-    rateLimit = { plan: 'pro', plan_name: 'Tinfoil Plus', windows: proWindows }
-    await workspaceClient.refreshUsage()
-    expect(workspaceReported.at(-1)).toEqual({ kind: 'hourly' })
+    for (const plan of ['max', 'pro']) {
+      rateLimit = { plan, plan_name: 'Tinfoil Plus', windows: proWindows }
+      const count = workspaceReported.length
+      await workspaceClient.refreshUsage()
+      expect(workspaceReported.slice(count)).toEqual([{ kind: 'hourly' }])
+    }
     workspaceClient.dispose()
   })
 
