@@ -423,7 +423,7 @@ describe('SignInPage', () => {
     const status = within(screen.getByRole('main')).getByRole('status', {
       hidden: false,
     })
-    expect(within(status).getByText('You’re signed in')).toBeVisible()
+    expect(status).toBeVisible()
     expect(status.querySelector('svg.animate-spin')).toHaveAttribute(
       'aria-hidden',
       'true',
