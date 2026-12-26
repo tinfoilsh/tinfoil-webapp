@@ -232,6 +232,38 @@ describe('WorkProcess once the run has finished', () => {
     expect(getHeader()).toHaveTextContent(new RegExp(`^${label}$`))
   })
 
+  it('renders folded narration inside expanded details without changing the summary label', () => {
+    renderWork([
+      search('s0'),
+      {
+        type: 'content',
+        id: 'c1',
+        content: 'Found the first report. Checking a second source.',
+      },
+      search('s2'),
+    ])
+
+    const header = screen.getByRole('button', {
+      name: 'Searched the web',
+    })
+    const details = document.getElementById(
+      header.getAttribute('aria-controls') ?? '',
+    ) as HTMLElement
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(details).toHaveAttribute('inert')
+
+    fireEvent.click(header)
+
+    expect(header).toHaveAttribute('aria-expanded', 'true')
+    expect(header).toHaveAccessibleName('Searched the web')
+    expect(details).not.toHaveAttribute('inert')
+    expect(
+      within(details).getByText(
+        'Found the first report. Checking a second source.',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('names a research by its searches and the links it read', () => {
     render(
       <WorkProcess

@@ -1782,4 +1782,84 @@ describe('DefaultMessageRenderer work traces', () => {
     expect(screen.getByText('for 4s')).toBeInTheDocument()
     expect(screen.queryByText(/Worked/)).not.toBeInTheDocument()
   })
+
+  it('folds mid-work narration into one work chevron and copies only final output', () => {
+    const writeText = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValue()
+    renderReply(
+      {
+        id: 'a1',
+        role: 'assistant',
+        createdAt: '2026-08-07T00:00:01.000Z',
+        timeline: [
+          {
+            id: 't0',
+            type: 'thinking',
+            content: 'Plan the searches.',
+            complete: true,
+            duration: 2,
+          },
+          {
+            id: 's1',
+            type: 'tool_call',
+            toolCallId: 's1',
+            name: 'web_search',
+            arguments: '{"query":"first"}',
+            display: { query: 'first', status: 'completed', sources: [] },
+            complete: true,
+          },
+          {
+            id: 'c2',
+            type: 'content',
+            content: 'First check done. Verifying with a second query.',
+          },
+          {
+            id: 's3',
+            type: 'tool_call',
+            toolCallId: 's3',
+            name: 'web_search',
+            arguments: '{"query":"second"}',
+            display: { query: 'second', status: 'completed', sources: [] },
+            complete: true,
+          },
+          {
+            id: 'c4',
+            type: 'content',
+            content: 'Here is the verified answer.',
+          },
+        ],
+      },
+      false,
+    )
+
+    const workButtons = screen.getAllByRole('button', {
+      name: 'Thought and searched the web',
+    })
+    expect(workButtons).toHaveLength(1)
+    const header = workButtons[0]
+    const details = document.getElementById(
+      header.getAttribute('aria-controls') ?? '',
+    ) as HTMLElement
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(details).toHaveAttribute('inert')
+    expect(
+      within(details).getByText(
+        'First check done. Verifying with a second query.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Here is the verified answer.')).toBeVisible()
+    expect(details).not.toContainElement(
+      screen.getByText('Here is the verified answer.'),
+    )
+
+    fireEvent.click(header)
+    expect(header).toHaveAttribute('aria-expanded', 'true')
+    expect(details).not.toHaveAttribute('inert')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(
+      'Here is the verified answer.',
+    )
+  })
 })
