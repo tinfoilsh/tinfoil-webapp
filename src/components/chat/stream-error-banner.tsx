@@ -301,7 +301,7 @@ function classifyError(error: StreamErrorInfo): ErrorClassification {
       return {
         kind: 'rate-limit',
         title: 'Deep research limit reached',
-        suggestion: `You can start one deep research an hour${resetLabel ? `, and the next at ${resetLabel}` : ''}. Turn off deep research to keep chatting.`,
+        suggestion: `You can start another Deep Research request ${resetLabel ? `at ${resetLabel}` : 'later'}. Turn off Deep Research to keep chatting.`,
       }
     }
     case ERROR_CODES.rateLimited:
