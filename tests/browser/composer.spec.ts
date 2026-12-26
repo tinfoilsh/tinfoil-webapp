@@ -5,6 +5,7 @@ import { previewPage } from './preview-page'
 // rounds to 23px for textarea scrollHeight).
 const ALIGNMENT_TOLERANCE_PX = 0.5
 const INPUT_MIN_HEIGHT_PX = 28
+const WELCOME_INPUT_MIN_HEIGHT_PX = 36
 const SMALL_TEXT_SCALE = 0.875
 
 test('centers single-line text against the compact composer controls across text sizes', async ({
@@ -19,11 +20,15 @@ test('centers single-line text against the compact composer controls across text
 
     function CompactComposer() {
       const [input, setInput] = useState('One line of text')
+      const [hasMessages, setHasMessages] = useState(false)
       const [stacked, setStacked] = useState(false)
       const composerRef = useRef<ComposerHandle>(null)
       const inputRef = useRef<HTMLTextAreaElement>(null)
       return (
         <>
+          <button type="button" onClick={() => setHasMessages(true)}>
+            Start chat
+          </button>
           <button type="button" onClick={() => composerRef.current?.resize()}>
             Resize
           </button>
@@ -39,8 +44,12 @@ test('centers single-line text against the compact composer controls across text
               busy={false}
               onCancel={() => {}}
               inputRef={inputRef}
-              inputMinHeight="${INPUT_MIN_HEIGHT_PX}px"
-              hasMessages
+              inputMinHeight={
+                hasMessages
+                  ? '${INPUT_MIN_HEIGHT_PX}px'
+                  : '${WELCOME_INPUT_MIN_HEIGHT_PX}px'
+              }
+              hasMessages={hasMessages}
               stacked={stacked}
               leadingControls={
                 <button
@@ -85,7 +94,20 @@ test('centers single-line text against the compact composer controls across text
     }
   }
 
+  // Welcome two-row layout keeps honoring its taller inputMinHeight.
+  await expect
+    .poll(async () => (await draft.boundingBox())!.height)
+    .toBeGreaterThanOrEqual(WELCOME_INPUT_MIN_HEIGHT_PX)
+
+  await page.getByRole('button', { name: 'Start chat' }).click()
+
   // Default chat text size (16px, 26px line height) must not clamp to 28px.
+  await expect
+    .poll(async () => {
+      const m = await measure()
+      return m.draftHeight === Math.round(m.lineHeight)
+    })
+    .toBe(true)
   const atDefault = await measure()
   expect(atDefault.draftHeight).toBe(Math.round(atDefault.lineHeight))
   expect(atDefault.offsetFromPlus).toBeLessThanOrEqual(ALIGNMENT_TOLERANCE_PX)
