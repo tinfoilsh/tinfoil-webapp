@@ -2206,8 +2206,8 @@ describe('chat access a signed-in client mints', () => {
       { status: 401, headers: SEALED },
     )
 
-  it('publishes Max and standard Chat usage windows and clears them on a token-only plan', async () => {
-    const maxWindows = ['session', 'day', 'month'].map((id, index) => ({
+  it('publishes legacy Pro and standard Chat usage windows and clears them on a token-only plan', async () => {
+    const proWindows = ['session', 'day', 'month'].map((id, index) => ({
       id,
       used_percent: [15, 30, 80][index],
       resets_at: '2030-01-01T00:00:00Z',
@@ -2237,7 +2237,7 @@ describe('chat access a signed-in client mints', () => {
     let rateLimit: Record<string, unknown> = {
       plan: 'max',
       plan_name: ' Tinfoil Plus ',
-      windows: [...maxWindows].reverse(),
+      windows: [...proWindows].reverse(),
     }
     vi.stubGlobal('fetch', async () =>
       Response.json({
@@ -2250,9 +2250,9 @@ describe('chat access a signed-in client mints', () => {
     await client.refreshUsage()
     expect(reported.at(-1)).toEqual({
       kind: 'hourly',
-      plan: 'max',
+      plan: 'pro',
       plan_name: 'Tinfoil Plus',
-      windows: maxWindows,
+      windows: proWindows,
     })
     rateLimit = { plan: 'chat', windows: [...chatWindows].reverse() }
     await client.refreshUsage()
@@ -2281,7 +2281,7 @@ describe('chat access a signed-in client mints', () => {
       plan: 'chat',
       windows: chatWindows,
     })
-    rateLimit = { plan: 'max', plan_name: 'Tinfoil Plus', windows: maxWindows }
+    rateLimit = { plan: 'pro', plan_name: 'Tinfoil Plus', windows: proWindows }
     await workspaceClient.refreshUsage()
     expect(workspaceReported.at(-1)).toEqual({ kind: 'hourly' })
     workspaceClient.dispose()

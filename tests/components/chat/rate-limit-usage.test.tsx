@@ -148,13 +148,13 @@ describe('RateLimitUsage', () => {
     expect(screen.getByText('100K / 2M')).toBeInTheDocument()
   })
 
-  it('shows the Max session deadline only between first use and reset', async () => {
+  it('shows the Pro session deadline only between first use and reset', async () => {
     const sessionEnd = '2026-07-24T10:16:00.000001Z'
     const dayEnd = '2026-07-25T02:00:00Z'
     const monthEnd = '2026-08-01T00:00:00Z'
     const quota = (used: number, dayUsed: number, label?: string) => ({
       kind: 'hourly' as const,
-      plan: 'max',
+      plan: 'pro',
       plan_name: 'Tinfoil Plus',
       windows: [
         {
@@ -342,7 +342,7 @@ describe('RateLimitUsage', () => {
   it('refreshes rolling usage without promising a daily reset', async () => {
     const quota = (used: number, refill: string) => ({
       kind: 'hourly' as const,
-      plan: 'max',
+      plan: 'pro',
       windows: [
         { id: 'session', used_percent: 0, resets_at: '2026-07-24T15:15:30Z' },
         { id: 'day', used_percent: used, resets_at: refill },

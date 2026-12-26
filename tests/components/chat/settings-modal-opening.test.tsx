@@ -948,9 +948,9 @@ describe('settings billing', () => {
       chat_subscription_source: 'stripe',
     }
     // The control plane attaches Max usage outside the harness protocol.
-    const maxUsage = {
+    const proUsage = {
       kind: 'hourly',
-      plan: 'max',
+      plan: 'pro',
       plan_name: 'Tinfoil Plus',
       windows: ['session', 'day', 'month'].map((id) => ({
         id,
@@ -963,7 +963,7 @@ describe('settings billing', () => {
       () =>
         new Promise<void>((resolve) => {
           answer = () => {
-            publish({ rateLimit: maxUsage })
+            publish({ rateLimit: proUsage })
             resolve()
           }
         }),
