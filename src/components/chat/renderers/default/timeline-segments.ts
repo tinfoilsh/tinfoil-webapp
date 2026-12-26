@@ -174,7 +174,10 @@ export function visibleOutputContent(
       segment.kind === 'work' &&
       segment.blocks.some((block) => block.type === 'content'),
   )
-  if (!foldedNarration) return fallback
+  const hasVisibleText = segments.some(
+    (segment) => segment.kind === 'block' && segment.block.type === 'content',
+  )
+  if (!foldedNarration && !hasVisibleText) return fallback
   const parts: string[] = []
   let lastWasText = false
   for (const segment of segments) {

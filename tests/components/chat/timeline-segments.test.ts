@@ -167,19 +167,40 @@ describe('segmentTimeline', () => {
     ])
   })
 
-  it('extracts visible output with blank-line separation across work/widget boundaries', () => {
+  it('extracts visible output with blank-line separation across work and widget boundaries', () => {
+    const widget: TimelineBlock = {
+      type: 'tool_call',
+      id: 'w1',
+      toolCallId: 'call-w1',
+      name: 'render_chart',
+      arguments: '{}',
+    }
     const timeline = [
       content('lead', 'Intro.'),
       search('s0'),
       content('mid', 'Working on step 2.'),
       search('s1'),
+      content('beforeWidget', 'Here is the chart:'),
+      widget,
       content('end1', 'Final '),
       content('end2', 'answer.'),
     ]
     const segments = segmentTimeline(timeline)
     expect(
-      visibleOutputContent(segments, 'Intro.Working on step 2.Final answer.'),
-    ).toBe('Intro.\n\nFinal answer.')
+      visibleOutputContent(
+        segments,
+        'Intro.Working on step 2.Here is the chart:Final answer.',
+      ),
+    ).toBe('Intro.\n\nHere is the chart:\n\nFinal answer.')
+
+    const acrossWidgetOnly = segmentTimeline([
+      content('c0', 'Before widget.'),
+      widget,
+      content('c1', 'After widget.'),
+    ])
+    expect(
+      visibleOutputContent(acrossWidgetOnly, 'Before widget.After widget.'),
+    ).toBe('Before widget.\n\nAfter widget.')
 
     const onlyFolded = segmentTimeline([
       search('s0'),
@@ -188,7 +209,9 @@ describe('segmentTimeline', () => {
     ])
     expect(visibleOutputContent(onlyFolded, 'Stopped mid-work.')).toBe('')
 
-    const unfolded = segmentTimeline([search('s0'), content('c1', 'Done.')])
-    expect(visibleOutputContent(unfolded, 'Raw fallback')).toBe('Raw fallback')
+    const noTimelineText = segmentTimeline([search('s0')])
+    expect(visibleOutputContent(noTimelineText, 'Raw fallback')).toBe(
+      'Raw fallback',
+    )
   })
 })
