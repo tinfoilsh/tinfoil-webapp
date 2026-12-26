@@ -10,7 +10,6 @@ import type {
 } from '@/services/harness/types'
 import {
   usageLabel,
-  usagePlanTitle,
   usageResetTime,
   usageWindowLabel,
   usageWindows,
@@ -135,7 +134,7 @@ export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
     return (
       <div className="space-y-3 px-3 py-2 text-xs text-content-primary">
         <p className="font-aeonik font-medium">
-          {usagePlanTitle(planUsage.plan)}
+          {planUsage.plan_name ?? usageLabel()}
         </p>
         {windows.map(
           ({

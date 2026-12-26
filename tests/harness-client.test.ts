@@ -2236,6 +2236,7 @@ describe('chat access a signed-in client mints', () => {
     ]
     let rateLimit: Record<string, unknown> = {
       plan: 'max',
+      plan_name: ' Tinfoil Plus ',
       windows: [...maxWindows].reverse(),
     }
     vi.stubGlobal('fetch', async () =>
@@ -2250,6 +2251,7 @@ describe('chat access a signed-in client mints', () => {
     expect(reported.at(-1)).toEqual({
       kind: 'hourly',
       plan: 'max',
+      plan_name: 'Tinfoil Plus',
       windows: maxWindows,
     })
     rateLimit = { plan: 'chat', windows: [...chatWindows].reverse() }
@@ -2279,7 +2281,7 @@ describe('chat access a signed-in client mints', () => {
       plan: 'chat',
       windows: chatWindows,
     })
-    rateLimit = { plan: 'max', windows: maxWindows }
+    rateLimit = { plan: 'max', plan_name: 'Tinfoil Plus', windows: maxWindows }
     await workspaceClient.refreshUsage()
     expect(workspaceReported.at(-1)).toEqual({ kind: 'hourly' })
     workspaceClient.dispose()

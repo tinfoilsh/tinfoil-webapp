@@ -949,6 +949,7 @@ describe('settings billing', () => {
     const maxUsage = {
       kind: 'hourly',
       plan: 'max',
+      plan_name: 'Tinfoil Plus',
       windows: ['session', 'day', 'month'].map((id) => ({
         id,
         used_percent: 10,
@@ -971,7 +972,7 @@ describe('settings billing', () => {
     act(() => answer())
 
     expect(screen.queryByText('Premium')).not.toBeInTheDocument()
-    expect(screen.getAllByText('Tinfoil Pro')).not.toHaveLength(0)
+    expect(screen.getAllByText('Tinfoil Plus')).not.toHaveLength(0)
   })
 
   it('keeps standard Chat labeled Premium while displaying its usage windows', () => {
@@ -982,6 +983,7 @@ describe('settings billing', () => {
     const chatUsage = {
       kind: 'hourly' as const,
       plan: 'chat',
+      plan_name: 'Tinfoil Chat',
       windows: [
         {
           id: 'session',

@@ -155,6 +155,7 @@ describe('RateLimitUsage', () => {
     const quota = (used: number, dayUsed: number, label?: string) => ({
       kind: 'hourly' as const,
       plan: 'max',
+      plan_name: 'Tinfoil Plus',
       windows: [
         {
           id: 'session',
@@ -181,7 +182,7 @@ describe('RateLimitUsage', () => {
       screen.getByRole('progressbar', { name }).nextElementSibling
     render(<RateLimitUsage isPremium />)
     act(() => client.onRateLimit?.(quota(0, 0)))
-    expect(screen.getByText('Tinfoil Pro')).toBeInTheDocument()
+    expect(screen.getByText('Tinfoil Plus')).toBeInTheDocument()
     expect(screen.getAllByText('0% used')).toHaveLength(3)
     expect(caption('5 hours')).toBeNull()
     expect(caption('24 hours')).toBeNull()
@@ -225,13 +226,14 @@ describe('RateLimitUsage', () => {
     const ultraUsage = {
       kind: 'hourly',
       plan: 'ultra',
+      plan_name: 'Tinfoil Premier',
       windows: [
         { id: 'month', used_percent: 12, resets_at: '2026-08-01T00:00:00Z' },
         { id: 'day', used_percent: 45, resets_at: '2026-07-25T10:00:00Z' },
       ],
     }
     act(() => client.onRateLimit?.(ultraUsage))
-    expect(screen.getByText('Tinfoil Ultra')).toBeInTheDocument()
+    expect(screen.getByText('Tinfoil Premier')).toBeInTheDocument()
     expect(screen.getAllByRole('progressbar')).toHaveLength(2)
     expect(
       screen.getByRole('progressbar', { name: '24 hours' }),
@@ -241,7 +243,7 @@ describe('RateLimitUsage', () => {
     ).toHaveAttribute('aria-valuenow', '12')
   })
 
-  it('renders Tinfoil Pro for the pro wire plan value', () => {
+  it('keeps pro windows under Usage without a usable name', () => {
     render(<RateLimitUsage isPremium />)
     const proUsage = {
       kind: 'hourly' as const,
@@ -253,7 +255,12 @@ describe('RateLimitUsage', () => {
       ],
     }
     act(() => client.onRateLimit?.(proUsage))
-    expect(screen.getByText('Tinfoil Pro')).toBeInTheDocument()
+    expect(screen.getByText('Usage')).toBeInTheDocument()
+    for (const plan_name of ['  ', 42]) {
+      const unnamed = { ...proUsage, plan_name }
+      act(() => client.onRateLimit?.(unnamed))
+      expect(screen.getByText('Usage')).toBeInTheDocument()
+    }
     expect(
       screen.getByRole('progressbar', { name: '5 hours' }),
     ).toHaveAttribute('aria-valuenow', '25')
@@ -266,6 +273,7 @@ describe('RateLimitUsage', () => {
     const chatUsage = {
       kind: 'hourly' as const,
       plan: 'chat',
+      plan_name: 'Tinfoil Chat',
       windows: [
         {
           id: 'session',
