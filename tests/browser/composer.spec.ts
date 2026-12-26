@@ -1,0 +1,112 @@
+import { expect, test } from '@playwright/test'
+import { previewPage } from './preview-page'
+
+// Half a CSS pixel accommodates fractional line-height rounding (e.g. 22.75px
+// rounds to 23px for textarea scrollHeight).
+const ALIGNMENT_TOLERANCE_PX = 0.5
+const INPUT_MIN_HEIGHT_PX = 28
+const SMALL_TEXT_SCALE = 0.875
+
+test('centers single-line text against the compact composer controls across text sizes', async ({
+  page,
+}) => {
+  await previewPage(
+    page,
+    `
+    import { createRoot } from 'react-dom/client'
+    import { useRef, useState } from 'react'
+    import { Composer, type ComposerHandle } from '@tinfoil/chat-ui/composer'
+
+    function CompactComposer() {
+      const [input, setInput] = useState('One line of text')
+      const [stacked, setStacked] = useState(false)
+      const composerRef = useRef<ComposerHandle>(null)
+      const inputRef = useRef<HTMLTextAreaElement>(null)
+      return (
+        <>
+          <button type="button" onClick={() => composerRef.current?.resize()}>
+            Resize
+          </button>
+          <button type="button" onClick={() => setStacked((value) => !value)}>
+            Toggle stacked
+          </button>
+          <div data-chat-input-area>
+            <Composer
+              ref={composerRef}
+              input={input}
+              setInput={setInput}
+              onSubmit={(e) => e.preventDefault()}
+              busy={false}
+              onCancel={() => {}}
+              inputRef={inputRef}
+              inputMinHeight="${INPUT_MIN_HEIGHT_PX}px"
+              hasMessages
+              stacked={stacked}
+              leadingControls={
+                <button
+                  type="button"
+                  aria-label="Input options"
+                  className="flex h-7 w-7 items-center justify-center"
+                >
+                  +
+                </button>
+              }
+            />
+          </div>
+        </>
+      )
+    }
+
+    createRoot(document.querySelector('main')!).render(<CompactComposer />)
+  `,
+  )
+
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  const plus = page.getByRole('button', { name: 'Input options' })
+  const send = page.getByRole('button', { name: 'Send' })
+
+  const measure = async () => {
+    const [draftBox, plusBox, sendBox, lineHeight] = await Promise.all([
+      draft.boundingBox(),
+      plus.boundingBox(),
+      send.boundingBox(),
+      draft.evaluate((el) =>
+        Number.parseFloat(getComputedStyle(el).lineHeight),
+      ),
+    ])
+    const textMid = draftBox!.y + lineHeight / 2
+    const plusMid = plusBox!.y + plusBox!.height / 2
+    const sendMid = sendBox!.y + sendBox!.height / 2
+    return {
+      draftHeight: draftBox!.height,
+      lineHeight,
+      offsetFromPlus: Math.abs(textMid - plusMid),
+      offsetFromSend: Math.abs(textMid - sendMid),
+    }
+  }
+
+  // Default chat text size (16px, 26px line height) must not clamp to 28px.
+  const atDefault = await measure()
+  expect(atDefault.draftHeight).toBe(Math.round(atDefault.lineHeight))
+  expect(atDefault.offsetFromPlus).toBeLessThanOrEqual(ALIGNMENT_TOLERANCE_PX)
+  expect(atDefault.offsetFromSend).toBeLessThanOrEqual(ALIGNMENT_TOLERANCE_PX)
+
+  // Small chat text size (14px, 22.75px line height) stays centered too.
+  await page.evaluate(
+    () => (document.documentElement.dataset.chatTextSize = 'small'),
+  )
+  await page.getByRole('button', { name: 'Resize' }).click()
+  await expect
+    .poll(async () => (await measure()).draftHeight)
+    .toBe(Math.round(atDefault.lineHeight * SMALL_TEXT_SCALE))
+
+  const atSmall = await measure()
+  expect(atSmall.offsetFromPlus).toBeLessThanOrEqual(ALIGNMENT_TOLERANCE_PX)
+  expect(atSmall.offsetFromSend).toBeLessThanOrEqual(ALIGNMENT_TOLERANCE_PX)
+
+  // Stacked two-row mode keeps honoring inputMinHeight.
+  await page.getByRole('button', { name: 'Toggle stacked' }).click()
+  await expect
+    .poll(async () => (await draft.boundingBox())!.height)
+    .toBeGreaterThanOrEqual(INPUT_MIN_HEIGHT_PX)
+})
