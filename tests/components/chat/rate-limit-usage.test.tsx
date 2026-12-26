@@ -159,6 +159,7 @@ describe('RateLimitUsage', () => {
       windows: [
         {
           id: 'session',
+          window_hours: 5,
           used_percent: used,
           used_percent_label: label,
           resets_at: used ? sessionEnd : monthEnd,
@@ -166,6 +167,7 @@ describe('RateLimitUsage', () => {
         },
         {
           id: 'day',
+          window_hours: 24,
           used_percent: dayUsed,
           resets_at: dayUsed ? dayEnd : monthEnd,
           resets_in_full: dayUsed > 0,
@@ -229,7 +231,12 @@ describe('RateLimitUsage', () => {
       plan_name: 'Tinfoil Premier',
       windows: [
         { id: 'month', used_percent: 12, resets_at: '2026-08-01T00:00:00Z' },
-        { id: 'day', used_percent: 45, resets_at: '2026-07-25T10:00:00Z' },
+        {
+          id: 'day',
+          window_hours: 24,
+          used_percent: 45,
+          resets_at: '2026-07-25T10:00:00Z',
+        },
       ],
     }
     act(() => client.onRateLimit?.(ultraUsage))
@@ -243,7 +250,7 @@ describe('RateLimitUsage', () => {
     ).toHaveAttribute('aria-valuenow', '12')
   })
 
-  it('keeps pro windows under Usage without a usable name', () => {
+  it('keeps pro usage without guessing missing names or durations', () => {
     render(<RateLimitUsage isPremium />)
     const proUsage = {
       kind: 'hourly' as const,
@@ -262,11 +269,15 @@ describe('RateLimitUsage', () => {
       expect(screen.getByText('Usage')).toBeInTheDocument()
     }
     expect(
-      screen.getByRole('progressbar', { name: '5 hours' }),
+      screen.getByRole('progressbar', { name: 'Session' }),
     ).toHaveAttribute('aria-valuenow', '25')
+    expect(screen.getByRole('progressbar', { name: 'Day' })).toHaveAttribute(
+      'aria-valuenow',
+      '15',
+    )
   })
 
-  it('renders standard Chat multi-window usage without labeling the plan Tinfoil Pro', () => {
+  it('renders the reported Chat durations without labeling the plan Tinfoil Pro', () => {
     const sessionEnd = '2026-07-24T13:00:00Z'
     const dayEnd = '2026-07-25T10:00:00Z'
     const monthEnd = '2026-08-01T00:00:00Z'
@@ -277,14 +288,14 @@ describe('RateLimitUsage', () => {
       windows: [
         {
           id: 'session',
-          window_hours: 3,
+          window_hours: 4,
           used_percent: 42.9,
           resets_at: sessionEnd,
           resets_in_full: true,
         },
         {
           id: 'day',
-          window_hours: 24,
+          window_hours: 12,
           used_percent: 21,
           resets_at: dayEnd,
           resets_in_full: true,
@@ -302,10 +313,10 @@ describe('RateLimitUsage', () => {
     expect(screen.getByText('Usage')).toBeInTheDocument()
     expect(screen.queryByText('Tinfoil Pro')).not.toBeInTheDocument()
     expect(
-      screen.getByRole('progressbar', { name: '3 hours' }),
+      screen.getByRole('progressbar', { name: '4 hours' }),
     ).toHaveAttribute('aria-valuenow', '42.9')
     expect(
-      screen.getByRole('progressbar', { name: '24 hours' }),
+      screen.getByRole('progressbar', { name: '12 hours' }),
     ).toHaveAttribute('aria-valuenow', '21')
     expect(
       screen.getByRole('progressbar', { name: 'Billing month' }),
@@ -345,7 +356,7 @@ describe('RateLimitUsage', () => {
       plan: 'pro',
       windows: [
         { id: 'session', used_percent: 0, resets_at: '2026-07-24T15:15:30Z' },
-        { id: 'day', used_percent: used, resets_at: refill },
+        { id: 'day', window_hours: 24, used_percent: used, resets_at: refill },
         { id: 'month', used_percent: 7, resets_at: '2026-08-01T00:00:00Z' },
       ],
     })

@@ -104,7 +104,7 @@ export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
   const planUsage = usageWindows(rateLimit)
   const windows = planUsage?.windows.map((entry) => ({
     ...entry,
-    label: usageWindowLabel(entry, planUsage.plan),
+    label: usageWindowLabel(entry),
     percentLabel: entry.used_percent_label || `${entry.used_percent}%`,
     refreshAt:
       entry.id === 'month' || entry.used_percent > 0
