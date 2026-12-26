@@ -21,9 +21,6 @@ const ULTRA_WINDOW_IDS = ['day', 'month'] as const
 export type UsagePlan = (typeof CHAT_PLANS)[number]
 export type UsageWindowID = (typeof USAGE_WINDOW_IDS)[number]
 
-const DEFAULT_PRO_SESSION_HOURS = 5
-const DEFAULT_CHAT_SESSION_HOURS = 3
-const DEFAULT_DAY_HOURS = 24
 const FULL_PERCENT = 100
 const MS_PER_SECOND = 1000
 
@@ -44,18 +41,12 @@ export type PlanUsageWindows = {
 
 export function usageWindowLabel(
   window: Pick<UsageWindow, 'id' | 'window_hours'>,
-  plan: UsagePlan,
 ): string {
   if (window.id === 'month') {
     return 'Billing month'
   }
-  const hours = isUsageWindow(window.window_hours)
-    ? window.window_hours
-    : window.id === 'session'
-      ? plan === PRO_PLAN
-        ? DEFAULT_PRO_SESSION_HOURS
-        : DEFAULT_CHAT_SESSION_HOURS
-      : DEFAULT_DAY_HOURS
+  const hours = window.window_hours
+  if (!isUsageWindow(hours)) return window.id === 'session' ? 'Session' : 'Day'
   return `${hours} ${hours === 1 ? 'hour' : 'hours'}`
 }
 
