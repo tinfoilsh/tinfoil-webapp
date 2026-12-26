@@ -2841,14 +2841,15 @@ components:
 
             The run searches the web whatever the chat's web search setting,
             and is refused with TOOL_UNAVAILABLE when the settings turn web
-            search off. A caller may start one research an hour: a turn sent
-            within an hour of the last research's start is refused with
-            RESEARCH_LIMIT_REACHED and the resetsAt when the next may start.
+            search off. The account's plan determines how many requests can
+            start in a rolling hour. Each counts from its first web search.
+            At the limit the turn is refused with RESEARCH_LIMIT_REACHED and
+            the resetsAt when the next request may start.
             A research's first model turn may instead ask the user what it
             needs to know with the questions widget, when the turn's widgets
-            name it, and the run then ends; such a run does not count as the
-            hour's research, and the research starts with the next send, which
-            answers them, without this option.
+            name it, and the run then ends. That run does not count toward
+            the limit. The research starts with the next send, which answers
+            the questions without this option.
 
             The turn's question is stored with research, so a client may show
             that it asked for deep research. An edit, regenerate or retry of

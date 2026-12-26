@@ -12,7 +12,6 @@ export function usageLimit(windowHours?: number): string {
   return `${usageLabel(windowHours).toLowerCase()} limit`
 }
 
-const LEGACY_PRO_PLAN = 'max'
 export const PRO_PLAN = 'pro'
 export const ULTRA_PLAN = 'ultra'
 export const CHAT_PLAN = 'chat'
@@ -81,10 +80,7 @@ export function usageWindows(
     !Array.isArray(value.windows)
   )
     return undefined
-  const plan =
-    value.plan === LEGACY_PRO_PLAN
-      ? PRO_PLAN
-      : CHAT_PLANS.find((id) => id === value.plan)
+  const plan = CHAT_PLANS.find((id) => id === value.plan)
   if (!plan || (options?.allowAgentPlans === false && plan !== CHAT_PLAN))
     return undefined
   const windows: unknown[] = value.windows
