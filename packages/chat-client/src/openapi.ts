@@ -2806,6 +2806,8 @@ export interface components {
       presetId: string | null
       pinned: boolean
       webSearchEnabled: boolean
+      reasoningEffort?: string
+      thinkingEnabled?: boolean
       messages: components['schemas']['MessageRecord'][]
       lastRequestId?: string
       /** @description What the last request's turn did, which a retry repeats. A compaction is recorded only when it failed. */

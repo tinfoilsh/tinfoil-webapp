@@ -3758,6 +3758,8 @@ components:
         presetId: {type: [string, "null"]}
         pinned: {type: boolean}
         webSearchEnabled: {type: boolean}
+        reasoningEffort: {type: string}
+        thinkingEnabled: {type: boolean}
         messages: {type: array, items: {$ref: "#/components/schemas/MessageRecord"}}
         lastRequestId: {type: string}
         lastRequestKind: {type: string, description: "What the last request's turn did, which a retry repeats. A compaction is recorded only when it failed."}
