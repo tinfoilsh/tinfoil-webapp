@@ -1,9 +1,11 @@
-import type { URLFetchState } from '@/components/chat/types'
+import type { URLFetchState, WebDownloadState } from '@/components/chat/types'
 import { Favicon } from '@/components/ui/favicon'
 import { memo, useId, useMemo, useState } from 'react'
 import { PiSpinner } from 'react-icons/pi'
 import {
+  areAllDownloadsPassed,
   areAllFetchesPassed,
+  getDownloadInjectionStatus,
   getFetchInjectionStatus,
   PromptInjectionNotice,
 } from './PromptInjectionStatus'
@@ -87,19 +89,23 @@ function URLFetchRow({
 /// Inline stack of favicons shown next to the "Read N links" header.
 /// Mirrors the overlap + overflow "+N" treatment used by the iOS web
 /// search row so the two visual groupings feel related.
-function InlineFavicons({ urlFetches }: { urlFetches: URLFetchState[] }) {
-  const visible = urlFetches.slice(0, INLINE_FAVICON_LIMIT)
-  const overflow = urlFetches.length - visible.length
+function InlineFavicons({
+  items,
+}: {
+  items: ReadonlyArray<{ id: string; url: string }>
+}) {
+  const visible = items.slice(0, INLINE_FAVICON_LIMIT)
+  const overflow = items.length - visible.length
 
   return (
     <span className="flex shrink-0 items-center">
       <span className="flex -space-x-1.5">
-        {visible.map((fetch) => (
+        {visible.map((item) => (
           <span
-            key={fetch.id}
+            key={item.id}
             className="bg-surface-secondary inline-flex h-4 w-4 items-center justify-center overflow-hidden rounded-full ring-1 ring-border-subtle"
           >
-            <Favicon url={fetch.url} className="h-3 w-3" />
+            <Favicon url={item.url} className="h-3 w-3" />
           </span>
         ))}
       </span>
@@ -145,7 +151,7 @@ export const URLFetchProcess = memo(function URLFetchProcess({
     <div>
       <StepHeader
         label={<span className="font-medium">{label}</span>}
-        extra={<InlineFavicons urlFetches={urlFetches} />}
+        extra={<InlineFavicons items={urlFetches} />}
         isRunning={anyFetching}
         startedAt={startedAt}
         isExpanded={isExpanded}
@@ -169,6 +175,134 @@ export const URLFetchProcess = memo(function URLFetchProcess({
         >
           {urlFetches.map((fetch) => (
             <URLFetchRow key={fetch.id} fetch={fetch} showBadge={!allPassed} />
+          ))}
+        </div>
+        {showFooter && (
+          <div
+            className={
+              inGroup
+                ? 'mt-1.5 border-t border-border-subtle pt-2'
+                : 'px-3 py-2'
+            }
+          >
+            <PromptInjectionNotice status="passed" />
+          </div>
+        )}
+      </StepDetails>
+    </div>
+  )
+})
+
+interface WebDownloadProcessProps {
+  downloads: WebDownloadState[]
+  startedAt?: number
+  inGroup?: boolean
+  hidePassedFooter?: boolean
+}
+
+function WebDownloadRow({
+  download,
+  showBadge,
+}: {
+  download: WebDownloadState
+  showBadge: boolean
+}) {
+  const isError = download.status === 'failed' || download.status === 'blocked'
+  const badgeStatus = showBadge ? getDownloadInjectionStatus(download) : null
+  return (
+    <div className="flex min-h-7 items-start gap-2 py-1 text-sm">
+      <span className="flex h-5 shrink-0 items-center">
+        {download.status === 'downloading' ? (
+          <FetchSpinner />
+        ) : (
+          <Favicon
+            url={download.url}
+            className="h-3.5 w-3.5 shrink-0 rounded-sm"
+          />
+        )}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span
+          className={`truncate ${
+            isError
+              ? 'text-content-primary/40 line-through'
+              : 'text-content-primary/60'
+          }`}
+        >
+          {getDisplayUrl(download.url)}
+        </span>
+        {badgeStatus && <PromptInjectionNotice status={badgeStatus} />}
+      </div>
+    </div>
+  )
+}
+
+export function isAnyFileDownloading(downloads: WebDownloadState[]): boolean {
+  return downloads.some((download) => download.status === 'downloading')
+}
+
+export function getWebDownloadHeaderLabel(
+  downloads: WebDownloadState[],
+): string {
+  const count = downloads.length
+  if (isAnyFileDownloading(downloads)) {
+    return `Downloading ${count} file${count === 1 ? '' : 's'}`
+  }
+  const completedCount = downloads.filter(
+    (download) => download.status === 'completed',
+  ).length
+  return `Downloaded ${completedCount} file${completedCount === 1 ? '' : 's'}`
+}
+
+export const WebDownloadProcess = memo(function WebDownloadProcess({
+  downloads,
+  startedAt,
+  inGroup = false,
+  hidePassedFooter = false,
+}: WebDownloadProcessProps) {
+  const [isExpanded, setIsExpanded] = useState(false)
+  const detailsId = useId()
+  const anyDownloading = useMemo(
+    () => isAnyFileDownloading(downloads),
+    [downloads],
+  )
+  const label = useMemo(() => getWebDownloadHeaderLabel(downloads), [downloads])
+  const allPassed = useMemo(() => areAllDownloadsPassed(downloads), [downloads])
+  const showFooter = allPassed && !hidePassedFooter
+  if (downloads.length === 0) return null
+
+  return (
+    <div>
+      <StepHeader
+        label={<span className="font-medium">{label}</span>}
+        extra={<InlineFavicons items={downloads} />}
+        isRunning={anyDownloading}
+        startedAt={startedAt}
+        isExpanded={isExpanded}
+        onToggle={() => setIsExpanded((v) => !v)}
+        detailsId={detailsId}
+        truncate
+      />
+
+      <StepDetails
+        id={detailsId}
+        isExpanded={isExpanded}
+        inGroup={inGroup}
+        boxClassName="divide-y divide-border-subtle"
+      >
+        <div
+          className={
+            inGroup
+              ? 'flex flex-col gap-0.5'
+              : 'flex flex-col gap-0.5 px-3 py-1.5'
+          }
+        >
+          {downloads.map((download) => (
+            <WebDownloadRow
+              key={download.id}
+              download={download}
+              showBadge={!allPassed}
+            />
           ))}
         </div>
         {showFooter && (

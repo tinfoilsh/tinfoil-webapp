@@ -6,10 +6,13 @@ import type {
   Message,
   PromptInjectionCheckStatus,
   PromptInjectionSummary,
+  ResearchSubtopicTask,
   TimelineBlock,
   TimelineBunkerStepBlock,
+  TimelineResearchSubtopicsBlock,
   TitleState,
   Annotation as UIAnnotation,
+  WebDownloadState,
   WebSearchSource,
 } from '@/components/chat/types'
 import {
@@ -23,6 +26,7 @@ import {
   BUNKER_TOOLS,
   CHAT_END,
   COMPACTION_ROLE,
+  RESEARCH_TOOLS,
   WIDGET_PREFIX,
 } from './protocol'
 import type {
@@ -43,6 +47,11 @@ const SEARCH_STATUS = {
 } as const
 const FETCH_STATUS = {
   running: 'fetching',
+  completed: 'completed',
+  failed: 'failed',
+} as const
+const DOWNLOAD_STATUS = {
+  running: 'downloading',
   completed: 'completed',
   failed: 'failed',
 } as const
@@ -110,13 +119,17 @@ const toolStatus = (status: string): ToolStatus =>
 const BUNKER_TOOL_NAMES: ReadonlySet<string> = new Set(
   Object.values(BUNKER_TOOLS),
 )
+const RESEARCH_TOOL_NAMES: ReadonlySet<string> = new Set(
+  Object.values(RESEARCH_TOOLS),
+)
 
 const isShownTool = (name = '') =>
   name === 'web_search' ||
   name === 'web_fetch' ||
   isTimerTool(name) ||
   name.startsWith(WIDGET_PREFIX) ||
-  BUNKER_TOOL_NAMES.has(name)
+  BUNKER_TOOL_NAMES.has(name) ||
+  RESEARCH_TOOL_NAMES.has(name)
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -357,23 +370,191 @@ function mergedReads(timeline: TimelineBlock[]): TimelineBlock[] {
   const merged: TimelineBlock[] = []
   for (const block of timeline) {
     const last = merged.at(-1)
-    if (block.type !== 'url_fetches' || last?.type !== 'url_fetches') {
-      merged.push(block)
+    if (block.type === 'url_fetches' && last?.type === 'url_fetches') {
+      merged[merged.length - 1] = {
+        ...last,
+        fetches: [...last.fetches, ...block.fetches],
+        startedAt: bound(Math.min, last.startedAt, block.startedAt),
+        // A read that never ended counts until it started, as it does alone.
+        endedAt: bound(
+          Math.max,
+          last.endedAt ?? last.startedAt,
+          block.endedAt ?? block.startedAt,
+        ),
+      }
       continue
     }
-    merged[merged.length - 1] = {
-      ...last,
-      fetches: [...last.fetches, ...block.fetches],
-      startedAt: bound(Math.min, last.startedAt, block.startedAt),
-      // A read that never ended counts until it started, as it does alone.
-      endedAt: bound(
-        Math.max,
-        last.endedAt ?? last.startedAt,
-        block.endedAt ?? block.startedAt,
-      ),
+    if (block.type === 'web_download' && last?.type === 'web_download') {
+      merged[merged.length - 1] = {
+        ...last,
+        downloads: [...last.downloads, ...block.downloads],
+        startedAt: bound(Math.min, last.startedAt, block.startedAt),
+        endedAt: bound(
+          Math.max,
+          last.endedAt ?? last.startedAt,
+          block.endedAt ?? block.startedAt,
+        ),
+      }
+      continue
     }
+    merged.push(block)
   }
   return merged
+}
+
+const SUBTOPIC_TITLE_LIMIT = 120
+
+function subtopicProgressNotes(block: WireBlock): string[] {
+  const raw = Array.isArray(block.progress)
+    ? block.progress
+    : isRecord(block.activity) && Array.isArray(block.activity.output)
+      ? block.activity.output
+      : []
+  return raw
+    .filter((entry): entry is string => typeof entry === 'string')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+}
+
+function subtopicTasksFromArgs(
+  args: unknown,
+): Array<{ id: string; title: string }> {
+  const tasks = isRecord(args) && Array.isArray(args.tasks) ? args.tasks : []
+  return tasks.flatMap((entry, index) => {
+    if (!isRecord(entry)) return []
+    const title =
+      (typeof entry.title === 'string' && entry.title.trim()) ||
+      (typeof entry.question === 'string' &&
+        entry.question.trim().slice(0, SUBTOPIC_TITLE_LIMIT)) ||
+      ''
+    if (!title) return []
+    const id =
+      (typeof entry.id === 'string' && entry.id.trim()) ||
+      `subtask-${index + 1}`
+    return [{ id, title }]
+  })
+}
+
+function subtopicNoteForTitle(
+  notes: readonly string[],
+  title: string,
+): { latestNote?: string; finishedStatus?: 'completed' | 'failed' } {
+  const prefix = `[${title}] `
+  let latestNote: string | undefined
+  let finishedStatus: 'completed' | 'failed' | undefined
+  for (const note of notes) {
+    if (!note.startsWith(prefix)) continue
+    const detail = note.slice(prefix.length).trim()
+    if (!detail) continue
+    latestNote = detail
+    if (/^completed\b/.test(detail)) finishedStatus = 'completed'
+    else if (/^failed\b/.test(detail)) finishedStatus = 'failed'
+  }
+  return { latestNote, finishedStatus }
+}
+
+function researchSubtopicsBlock(
+  block: WireBlock,
+  streaming: boolean,
+  cutByStop: boolean,
+  shared: boolean,
+): TimelineResearchSubtopicsBlock {
+  const args = parsed(block.arguments)
+  const argTasks = subtopicTasksFromArgs(args)
+  const progressNotes = subtopicProgressNotes(block)
+  const timing = { startedAt: block.startedAt, endedAt: block.endedAt }
+  if (block.result === undefined || block.result === null) {
+    const status: TimelineResearchSubtopicsBlock['status'] = streaming
+      ? 'running'
+      : shared && block.complete !== false && !cutByStop
+        ? 'completed'
+        : 'stopped'
+    const tasks: ResearchSubtopicTask[] = argTasks.map(({ id, title }) => {
+      const { latestNote, finishedStatus } = subtopicNoteForTitle(
+        progressNotes,
+        title,
+      )
+      return {
+        id,
+        title,
+        status: finishedStatus ?? status,
+        ...(latestNote ? { latestNote } : {}),
+      }
+    })
+    return {
+      type: 'research_subtopics',
+      id: block.id,
+      status,
+      tasks,
+      progressNotes,
+      ...timing,
+    }
+  }
+  const value =
+    typeof block.result === 'string' ? parsed(block.result) : block.result
+  if (isRecord(value) && value.error !== undefined) {
+    return {
+      type: 'research_subtopics',
+      id: block.id,
+      status: 'failed',
+      tasks: argTasks.map(({ id, title }) => ({
+        id,
+        title,
+        status: 'failed',
+      })),
+      progressNotes,
+      ...timing,
+    }
+  }
+  const resultTasks =
+    isRecord(value) && Array.isArray(value.tasks) ? value.tasks : null
+  const tasks: ResearchSubtopicTask[] = resultTasks
+    ? resultTasks.flatMap((entry, index) => {
+        if (!isRecord(entry)) return []
+        const fallback = argTasks[index]
+        const title =
+          (typeof entry.title === 'string' && entry.title.trim()) ||
+          fallback?.title ||
+          ''
+        if (!title) return []
+        const id =
+          (typeof entry.id === 'string' && entry.id.trim()) ||
+          fallback?.id ||
+          `subtask-${index + 1}`
+        const status: ResearchSubtopicTask['status'] =
+          entry.status === 'failed' ? 'failed' : 'completed'
+        const { latestNote } = subtopicNoteForTitle(progressNotes, title)
+        return [
+          {
+            id,
+            title,
+            status,
+            ...(typeof entry.searches === 'number'
+              ? { searches: entry.searches }
+              : {}),
+            ...(typeof entry.pagesRead === 'number'
+              ? { pagesRead: entry.pagesRead }
+              : {}),
+            ...(typeof entry.commandsRun === 'number'
+              ? { commandsRun: entry.commandsRun }
+              : {}),
+            ...(latestNote ? { latestNote } : {}),
+          },
+        ]
+      })
+    : argTasks.map(({ id, title }) => ({ id, title, status: 'completed' }))
+  const status: TimelineResearchSubtopicsBlock['status'] =
+    tasks.length > 0 && tasks.every((task) => task.status === 'failed')
+      ? 'failed'
+      : 'completed'
+  return {
+    type: 'research_subtopics',
+    id: block.id,
+    status,
+    tasks,
+    progressNotes,
+    ...timing,
+  }
 }
 
 // A web search or page fetch shows what the harness reports of it. A call
@@ -388,6 +569,23 @@ function toolBlock(
 ): TimelineBlock | null {
   if (BUNKER_TOOL_NAMES.has(block.name ?? ''))
     return bunkerStep(block, streaming, cutByStop, starting, shared)
+  if (block.name === RESEARCH_TOOLS.subtopics)
+    return researchSubtopicsBlock(block, streaming, cutByStop, shared)
+  if (block.name === RESEARCH_TOOLS.steer) {
+    const args = parsed(block.arguments)
+    const content =
+      isRecord(args) && typeof args.content === 'string'
+        ? args.content.trim()
+        : ''
+    if (!content) return null
+    return {
+      type: 'research_steer',
+      id: block.id,
+      content,
+      startedAt: block.startedAt,
+      endedAt: block.endedAt,
+    }
+  }
   const toolCallId = block.toolCallId ?? block.id
   const { display } = block
   const reported = display && toolStatus(display.status)
@@ -475,6 +673,76 @@ function toolBlock(
       name: block.name ?? '',
       ...(block.result !== undefined ? { result: block.result } : {}),
       ...timing,
+    }
+  }
+  if (block.name === RESEARCH_TOOLS.webDownload) {
+    const resultValue =
+      typeof block.result === 'string' ? parsed(block.result) : block.result
+    const finalUrl =
+      isRecord(resultValue) &&
+      typeof resultValue.finalUrl === 'string' &&
+      resultValue.finalUrl.trim()
+        ? resultValue.finalUrl.trim()
+        : undefined
+    const rawUrl = fetchedUrls(block)[0] ?? display?.sources?.[0]?.url
+    const url = finalUrl ?? rawUrl
+    if (!url) return null
+    const unread = unreadUrls(resultValue)
+    const sources = mapDisplaySources(display?.sources)
+    const failedEntry = display?.failed?.[0]
+    const failedCheck = failedEntry
+      ? injectionStatus(failedEntry.injectionCheck)
+      : undefined
+    const batchInjection = promptInjectionSummary(display?.promptInjection)
+    const isFailed =
+      (display?.failed?.length ?? 0) > 0 ||
+      unread.size > 0 ||
+      (isRecord(resultValue) && resultValue.error !== undefined)
+    let downloadStatus: WebDownloadState['status']
+    let check: PromptInjectionCheckStatus | undefined
+    if (status === 'running') {
+      downloadStatus = DOWNLOAD_STATUS.running
+    } else if (status === 'failed' || isFailed) {
+      if (failedCheck === 'blocked' || batchInjection?.status === 'blocked') {
+        downloadStatus = 'blocked'
+        check = 'blocked'
+      } else {
+        downloadStatus = 'failed'
+        check =
+          batchInjection?.status === 'unavailable' ? 'unavailable' : failedCheck
+      }
+    } else if (batchInjection?.status === 'blocked') {
+      downloadStatus = 'blocked'
+      check = 'blocked'
+    } else {
+      downloadStatus = 'completed'
+      check =
+        sources.find((source) => source.injectionCheck)?.injectionCheck ??
+        (batchInjection?.status === 'passed' ? 'passed' : undefined)
+    }
+    const contentType =
+      isRecord(resultValue) && typeof resultValue.contentType === 'string'
+        ? resultValue.contentType
+        : undefined
+    const sizeBytes =
+      isRecord(resultValue) && typeof resultValue.sizeBytes === 'number'
+        ? resultValue.sizeBytes
+        : undefined
+    return {
+      type: 'web_download',
+      id: block.id,
+      ...timing,
+      downloads: [
+        {
+          id: toolCallId,
+          url,
+          status: downloadStatus,
+          sources,
+          ...(check ? { injectionCheck: check } : {}),
+          ...(contentType ? { contentType } : {}),
+          ...(sizeBytes !== undefined ? { sizeBytes } : {}),
+        },
+      ],
     }
   }
   return {

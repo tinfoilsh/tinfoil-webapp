@@ -1,4 +1,8 @@
-import type { URLFetchState, WebSearchState } from '@/components/chat/types'
+import type {
+  URLFetchState,
+  WebDownloadState,
+  WebSearchState,
+} from '@/components/chat/types'
 import { TfCheckmark, TfWarning, TfXmarkCircle } from '@tinfoilsh/tinfoil-icons'
 import type { WorkBlock } from './WorkProcess'
 
@@ -113,6 +117,45 @@ export function areAllFetchesPassed(urlFetches: URLFetchState[]): boolean {
   return hasPassed
 }
 
+export function getDownloadInjectionStatus(
+  download: WebDownloadState,
+): PromptInjectionDisplayStatus | null {
+  if (download.status === 'downloading') return null
+  if (download.status === 'blocked' || download.injectionCheck === 'blocked') {
+    return 'blocked'
+  }
+  if (
+    download.status === 'failed' &&
+    download.injectionCheck === 'unavailable'
+  ) {
+    return 'unavailable'
+  }
+  if (download.status === 'completed' && download.injectionCheck === 'passed') {
+    return 'passed'
+  }
+  return null
+}
+
+export function areAllDownloadsPassed(downloads: WebDownloadState[]): boolean {
+  let hasPassed = false
+  for (const download of downloads) {
+    if (download.status === 'downloading') return false
+    if (
+      download.status === 'blocked' ||
+      download.injectionCheck === 'blocked' ||
+      download.injectionCheck === 'unavailable' ||
+      download.injectionCheck === 'disabled'
+    ) {
+      return false
+    }
+    if (download.status === 'completed') {
+      if (download.injectionCheck !== 'passed') return false
+      hasPassed = true
+    }
+  }
+  return hasPassed
+}
+
 // Summarizes prompt-injection screening for a grouped work box so one footer
 // row covers every search and page read inside it, while surfacing blocked or
 // unavailable outcomes that a collapsed step header does not already name.
@@ -134,9 +177,34 @@ export function summarizeWorkInjection(
       block.type === 'thinking' ||
       block.type === 'bunker_step' ||
       block.type === 'connector_call' ||
+      block.type === 'research_subtopics' ||
+      block.type === 'research_steer' ||
       block.type === 'content'
     )
       continue
+    if (block.type === 'web_download') {
+      for (const download of block.downloads) {
+        if (download.status === 'downloading') {
+          hasRunning = true
+          continue
+        }
+        const downloadStatus = getDownloadInjectionStatus(download)
+        if (downloadStatus === 'blocked') {
+          hasBlocked = true
+          hasHiddenBlocked = true
+        } else if (downloadStatus === 'unavailable') {
+          hasUnavailable = true
+          hasHiddenUnavailable = true
+        } else if (downloadStatus === 'passed') {
+          hasPassed = true
+        } else if (download.injectionCheck === 'disabled') {
+          hasDisabled = true
+        } else if (download.status === 'completed') {
+          hasUnscreened = true
+        }
+      }
+      continue
+    }
     if (block.type === 'web_search') {
       const search = block.state
       if (search.status === 'searching') {
