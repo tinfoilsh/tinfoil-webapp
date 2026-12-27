@@ -36,6 +36,10 @@ NEVER use raw fetch() for API requests to Tinfoil enclaves. Always use the Tinfo
 
 The harness's wire types come from `harness-protocol/openapi.yaml` through `packages/chat-client/src/openapi.ts`; `types.ts` only names them. Never hand-write a harness request, response or event type, or edit the generated file: sync the protocol from the harness (see DEVELOPMENT.md).
 
+# Harness-Owned Configuration
+
+Anything shared across chat clients that can be configured or served by the harness — such as the system prompt, models, voices, presets, the connector catalog, limits, defaults, and feature flags — must come from the harness rather than being hardcoded in this client. Do not bundle static copies of harness-managed catalogs or config in `src/`.
+
 # Voice
 
 Keep voice selection silent. Never call inference to preview a voice or bundle samples keyed to model or voice IDs. Only offer playback if the harness explicitly supplies a matching prerecorded clip for that voice. Take the available voices, defaults and speed limits from the harness.

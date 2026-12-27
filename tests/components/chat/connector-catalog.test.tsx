@@ -1,5 +1,5 @@
 import { ConnectorsSettings } from '@/components/chat/connectors-settings'
-import type { Connector } from '@/services/harness/types'
+import type { Connector, ConnectorCatalogEntry } from '@/services/harness/types'
 import {
   fireEvent,
   render,
@@ -7,13 +7,38 @@ import {
   waitFor,
   within,
 } from '@testing-library/react'
-import { expect, it, onTestFinished, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { client, signIn, testSession } from '../../harness-fixture'
+
+const CATALOG: ConnectorCatalogEntry[] = [
+  {
+    id: 'cloudflare-bindings',
+    name: 'Cloudflare',
+    url: 'https://bindings.mcp.cloudflare.com/mcp',
+    vendor: 'Cloudflare',
+    website: 'https://cloudflare.com/',
+    description: '',
+    categories: ['Developer tools'],
+  },
+  {
+    id: 'microsoft-learn',
+    name: 'Microsoft Learn',
+    url: 'https://learn.microsoft.com/api/mcp',
+    vendor: 'Microsoft',
+    website: 'https://learn.microsoft.com/',
+    description: '',
+    categories: ['Developer tools'],
+  },
+]
 
 it('retries a failed plugin catalog without closing Settings or losing the search', async () => {
   const session = {
     ...testSession,
-    features: { ...testSession.features, connectors: true },
+    features: {
+      ...testSession.features,
+      connectors: true,
+      connectorCatalog: true,
+    },
   }
   const saved: Connector = {
     id: 'saved',
@@ -30,17 +55,18 @@ it('retries a failed plugin catalog without closing Settings or losing the searc
     client.post.mock.calls
       .filter(([path]) => path === '/v1/metadata/favicon')
       .map(([, body]) => body)
+  let catalogAvailable = false
   signIn({ cloud: true, session })
   client.post.mockImplementation(async (path: string) => {
     if (path === '/v1/session') return structuredClone(session)
     if (path === '/v1/connectors/list') return { connectors: [saved] }
+    if (path === '/v1/connectors/catalog') {
+      if (!catalogAvailable) throw new Error('Catalog unavailable')
+      return { connectors: structuredClone(CATALOG) }
+    }
     if (path === '/v1/metadata/favicon') return { status: 'missing' }
     throw new Error(`Unexpected harness request: ${path}`)
   })
-  vi.doMock('@/constants/connector-catalog.json', () => {
-    throw new Error('Catalog unavailable')
-  })
-  onTestFinished(() => vi.doUnmock('@/constants/connector-catalog.json'))
 
   render(<ConnectorsSettings isDarkMode={false} />)
   const search = screen.getByRole('textbox', { name: 'Search plugins' })
@@ -54,7 +80,7 @@ it('retries a failed plugin catalog without closing Settings or losing the searc
   expect(
     screen.getByRole('button', { name: 'Add custom plugin' }),
   ).toBeEnabled()
-  vi.doUnmock('@/constants/connector-catalog.json')
+  catalogAvailable = true
   fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
 
   expect(

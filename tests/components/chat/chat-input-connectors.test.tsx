@@ -262,6 +262,11 @@ describe('the composer’s plugins', () => {
   })
 
   it('uses the catalog site for icons before Settings opens and keeps custom servers distinct', async () => {
+    const catalogSession = {
+      ...session,
+      features: { ...session.features, connectorCatalog: true },
+    }
+    signIn({ cloud: true, session: catalogSession })
     const cloudflare: Connector = {
       ...NOTION,
       name: 'Cloudflare Developer Platform',
@@ -287,9 +292,32 @@ describe('the composer’s plugins', () => {
       async (path: string, input: Record<string, string>) => {
         switch (path) {
           case '/v1/session':
-            return structuredClone(session)
+            return structuredClone(catalogSession)
           case '/v1/connectors/list':
             return { connectors: [cloudflare, excalidraw, custom] }
+          case '/v1/connectors/catalog':
+            return {
+              connectors: [
+                {
+                  id: 'cloudflare',
+                  name: 'Cloudflare Developer Platform',
+                  url: cloudflare.url,
+                  vendor: 'Cloudflare',
+                  website: 'https://cloudflare.com/',
+                  description: '',
+                  categories: ['Developer tools'],
+                },
+                {
+                  id: 'excalidraw',
+                  name: 'Excalidraw',
+                  url: excalidraw.url,
+                  vendor: 'Excalidraw',
+                  website: 'https://github.com/excalidraw',
+                  description: '',
+                  categories: ['Creative'],
+                },
+              ],
+            }
           case '/v1/metadata/favicon':
             return {
               status: 'found',

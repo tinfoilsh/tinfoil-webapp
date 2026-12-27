@@ -21,11 +21,22 @@ const IPHONE_USER_AGENT =
 const ANDROID_USER_AGENT =
   'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36'
 
+function mockMatchMedia(matches: boolean | ((query: string) => boolean)) {
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    matches: typeof matches === 'function' ? matches(query) : matches,
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }))
+}
+
 function mockPhone() {
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_USER_AGENT)
-  vi.spyOn(window, 'matchMedia').mockReturnValue({
-    matches: false,
-  } as MediaQueryList)
+  mockMatchMedia(false)
 }
 
 function renderChatInput(handleSubmit = vi.fn(), initialInput = 'hello') {
@@ -107,12 +118,7 @@ describe('ChatInput Enter key handling', () => {
 
   it('submits on plain Enter when a desktop panel spoofs a mobile user agent', () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(ANDROID_USER_AGENT)
-    vi.spyOn(window, 'matchMedia').mockImplementation(
-      (query) =>
-        ({
-          matches: query === '(hover: hover) and (pointer: fine)',
-        }) as MediaQueryList,
-    )
+    mockMatchMedia((query) => query === '(hover: hover) and (pointer: fine)')
     const { handleSubmit, textarea } = renderChatInput()
 
     const notCancelled = fireEvent.keyDown(textarea, { key: 'Enter' })
