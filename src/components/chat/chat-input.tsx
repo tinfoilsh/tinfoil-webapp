@@ -92,6 +92,9 @@ type ChatInputProps = {
   // where the session offers deep research.
   researchEnabled?: boolean
   onResearchToggle?: () => void
+  // Sends a live steering note to an active deep research run.
+  onSteerResearch?: () => void
+  isSteeringResearch?: boolean
   connectors?: ComposerConnectors
   // A spoken conversation in the chat, where the chat can have one.
   voice?: ComposerVoice
@@ -126,6 +129,7 @@ export interface ComposerVoice {
 
 // Maximum number of characters displayed in the collapsed quote preview.
 const QUOTE_PREVIEW_MAX_LENGTH = 240
+const STEER_RESEARCH_PLACEHOLDER = 'Steer research or reply...'
 
 // A file still uploading goes with the message once it has uploaded.
 const isDocumentSubmittable = (doc: ProcessedDocument) => !doc.isUnsupported
@@ -151,6 +155,8 @@ export const ChatInput = memo(function ChatInput({
   onWebSearchToggle,
   researchEnabled = false,
   onResearchToggle,
+  onSteerResearch,
+  isSteeringResearch = false,
   connectors,
   voice,
   quote,
@@ -446,6 +452,9 @@ export const ChatInput = memo(function ChatInput({
       inputRef={inputRef}
       onFocus={handleInputFocus}
       inputMinHeight={inputMinHeight}
+      placeholder={
+        !speaking && onSteerResearch ? STEER_RESEARCH_PLACEHOLDER : undefined
+      }
       hasMessages={hasMessages}
       // The deep research chip is too wide to sit beside the text, so the
       // controls keep their own row below it.
@@ -849,6 +858,22 @@ export const ChatInput = memo(function ChatInput({
               onStop={stopRecording}
             />
           )}
+          {!speaking &&
+            onSteerResearch &&
+            Boolean(input.trim()) &&
+            !quote &&
+            !hasSubmittableDocuments && (
+              <button
+                type="button"
+                onClick={onSteerResearch}
+                disabled={isSteeringResearch || isRecording || isTranscribing}
+                aria-label="Steer research"
+                className="flex h-10 shrink-0 items-center gap-1.5 rounded-site-control border border-highlight/40 bg-primary/10 px-3 text-xs font-medium text-highlight transition-colors hover:bg-primary/20 active:bg-primary/25 disabled:opacity-50 md:h-8"
+              >
+                <TfWebSearch className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Steer</span>
+              </button>
+            )}
           {!connecting && voiceBar}
         </>
       }

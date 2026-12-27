@@ -1,3 +1,4 @@
+import { HarnessError } from '@/services/harness/sse'
 import type { Frame, Session, Thread, Turn } from '@/services/harness/types'
 import { useThread } from '@/services/harness/use-thread'
 import { act, renderHook, waitFor } from '@testing-library/react'
@@ -5,10 +6,11 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   CACHE_SECRET,
   client,
+  KEY,
   signIn,
   testSession,
 } from '../../harness-fixture'
-import { resetChatStoresAroundEachTest } from './thread-fixture'
+import { resetChatStoresAroundEachTest, storedThread } from './thread-fixture'
 
 vi.mock('@/utils/error-handling', () => ({
   logError: vi.fn(),
@@ -20,6 +22,15 @@ const THREAD_ID = '8233746419000_1c4e7a52-9a2b-4f7e-8d1a-5b6c7d8e9f00'
 const researching: Session = {
   ...testSession,
   features: { ...testSession.features, research: true },
+}
+const bunkerResearching: Session = {
+  ...researching,
+  features: {
+    ...researching.features,
+    bunker: true,
+    bunkerManagedKeys: true,
+    researchSteer: true,
+  },
 }
 
 const stored: Thread = {
@@ -275,5 +286,210 @@ describe('deep research', () => {
       await hook.result.current.send({ content: 'Lighthouses?', options })
     })
     expect(turn(0).options).toEqual(sent)
+  })
+
+  it('sends bunker: true alongside options.research: true on stored chats when Bunkers are offered, and omits bunker on local chats', async () => {
+    const cloudHook = await openCloud(bunkerResearching)
+    act(() => cloudHook.result.current.setResearch(true))
+
+    client.events.mockImplementationOnce(reply('msg_bunker_report'))
+    await act(async () => {
+      await cloudHook.result.current.send({
+        content: 'Audit USCG beacon filings.',
+        options,
+      })
+    })
+    expect(turn(0)).toMatchObject({
+      key: KEY,
+      bunker: true,
+      threadId: THREAD_ID,
+      content: 'Audit USCG beacon filings.',
+      options: { ...sent, research: true },
+    })
+    cloudHook.unmount()
+
+    // Local chats still send options.research: true for subscribers without bunker: true.
+    signIn({ cloud: true, session: bunkerResearching })
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/session') return structuredClone(bunkerResearching)
+      if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+      throw new Error(`Unexpected ${path}`)
+    })
+    client.events.mockImplementationOnce(async function* (_path, input) {
+      const localThread = storedThread(input.threadId!, {
+        messages: [
+          {
+            id: (input as Turn).clientRequestId,
+            role: 'user',
+            createdAt: '2026-04-01T09:05:00Z',
+            content: 'Local research',
+          },
+        ],
+      })
+      yield {
+        id: 0,
+        event: {
+          type: 'RUN_STARTED',
+          threadId: input.threadId!,
+          runId: 'run-local',
+          instance: 'instance-1',
+        },
+      }
+      yield {
+        id: 1,
+        event: {
+          type: 'RUN_FINISHED',
+          threadId: input.threadId!,
+          runId: 'run-local',
+          metadata: { thread: { ...localThread, recordVersion: 1 } },
+        },
+      }
+    })
+    const localHook = renderHook(() =>
+      useThread(null, null, { newChatLocal: true }),
+    )
+    await waitFor(() =>
+      expect(localHook.result.current.loadingChats).toBe(false),
+    )
+    act(() => localHook.result.current.setResearch(true))
+    await act(async () => {
+      await localHook.result.current.send({
+        content: 'Local research',
+        options,
+      })
+    })
+    expect(turn(0)).toMatchObject({
+      local: true,
+      options: { ...sent, research: true },
+    })
+    expect(turn(0)).not.toHaveProperty('bunker')
+  })
+
+  it('allows steering only during an active research exploration phase when researchSteer is enabled', async () => {
+    const hook = await openCloud(bunkerResearching)
+    expect(hook.result.current.canSteerResearch).toBe(false)
+    await expect(
+      hook.result.current.steer('Premature steer'),
+    ).rejects.toBeInstanceOf(HarnessError)
+
+    let releaseReportPhase!: () => void
+    const reportPhaseGate = new Promise<void>((resolve) => {
+      releaseReportPhase = resolve
+    })
+    let releaseFinish!: () => void
+    const finishGate = new Promise<void>((resolve) => {
+      releaseFinish = resolve
+    })
+
+    client.events.mockImplementationOnce(async function* () {
+      yield {
+        id: 0,
+        event: {
+          type: 'RUN_STARTED',
+          threadId: THREAD_ID,
+          runId: 'run-steer-1',
+          instance: 'instance-7',
+        },
+      }
+      yield {
+        id: 1,
+        event: {
+          type: 'MESSAGES_SNAPSHOT',
+          messages: [
+            ...stored.messages,
+            {
+              id: 'u_res',
+              role: 'user',
+              createdAt: '2026-04-01T09:10:00Z',
+              content: 'Compare New England lighthouse automation.',
+              research: { version: 3 },
+            },
+          ],
+          hasOlder: false,
+        },
+      }
+      yield {
+        id: 2,
+        event: {
+          type: 'REASONING_MESSAGE_CHUNK',
+          messageId: 'msg_res-reasoning',
+          delta: 'Planning subtopics.',
+        },
+      }
+      await reportPhaseGate
+      yield {
+        id: 3,
+        event: {
+          type: 'TEXT_MESSAGE_CHUNK',
+          messageId: 'msg_res',
+          role: 'assistant',
+          delta: '# Final Report\nAll stations automated by 1998.',
+        },
+      }
+      await finishGate
+      yield {
+        id: 4,
+        event: {
+          type: 'RUN_FINISHED',
+          threadId: THREAD_ID,
+          runId: 'run-steer-1',
+          metadata: {
+            messages: [{ id: 'msg_res', research: { version: 3 } }],
+          },
+        },
+      }
+    })
+
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/session') return structuredClone(bunkerResearching)
+      if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+      if (path === '/v1/threads/steer') return { accepted: true }
+      throw new Error(`Unexpected ${path}`)
+    })
+
+    let running!: Promise<boolean> | undefined
+    act(() => {
+      hook.result.current.setResearch(true)
+      running = hook.result.current.send({
+        content: 'Compare New England lighthouse automation.',
+        options,
+      })
+    })
+
+    await waitFor(() => expect(hook.result.current.canSteerResearch).toBe(true))
+
+    const requestId = '00000000-0000-4000-8000-000000000042'
+    await act(async () => {
+      await expect(
+        hook.result.current.steer(
+          '  Include Boston Light exception  ',
+          requestId,
+        ),
+      ).resolves.toBe(true)
+    })
+    expect(client.steerResearch).toHaveBeenCalledExactlyOnceWith(
+      {
+        key: KEY,
+        threadId: THREAD_ID,
+        runId: 'run-steer-1',
+        clientRequestId: requestId,
+        content: 'Include Boston Light exception',
+      },
+      expect.any(AbortSignal),
+    )
+
+    // Once the final report begins streaming outside the trace, steering closes in the UI.
+    await act(async () => {
+      releaseReportPhase()
+    })
+    await waitFor(() =>
+      expect(hook.result.current.canSteerResearch).toBe(false),
+    )
+
+    await act(async () => {
+      releaseFinish()
+      await running
+    })
+    expect(hook.result.current.canSteerResearch).toBe(false)
   })
 })

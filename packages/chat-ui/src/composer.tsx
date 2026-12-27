@@ -109,6 +109,7 @@ export type ComposerProps = {
   inputRef: RefObject<HTMLTextAreaElement | null>
   onFocus?: () => void
   inputMinHeight: string
+  placeholder?: string
   // Once a conversation is underway the composer collapses into a single row
   // with the controls flanking the textarea; before it the composer keeps the
   // taller two-row layout.
@@ -167,6 +168,7 @@ export function Composer({
   inputRef,
   onFocus,
   inputMinHeight,
+  placeholder,
   hasMessages,
   stacked = false,
   enterToNewline = false,
@@ -514,11 +516,12 @@ export function Composer({
                   }
                 }}
                 placeholder={
-                  voiceActive
+                  placeholder ??
+                  (voiceActive
                     ? VOICE_PLACEHOLDER
                     : hasMessages
                       ? REPLY_PLACEHOLDER
-                      : INPUT_PLACEHOLDER
+                      : INPUT_PLACEHOLDER)
                 }
                 rows={1}
                 className={cn(

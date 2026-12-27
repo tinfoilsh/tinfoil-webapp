@@ -23,6 +23,7 @@ import type {
   HarnessErrorBody,
   HarnessEvent,
   NotifyInput,
+  SteerInput,
   TerminalEvent,
   ThreadSummary,
   Turn,
@@ -734,6 +735,11 @@ export class RunController {
   // Answers a call of the run that waits for the user's approval.
   approve(input: ApprovalInput) {
     return this.api.post(ROUTES.approve, input, { keyless: true })
+  }
+
+  // Sends a live steering instruction to an active deep research run.
+  steer(input: SteerInput) {
+    return this.api.steerResearch(input, { keyless: !input.key })
   }
 
   receipt(): Receipt | null {

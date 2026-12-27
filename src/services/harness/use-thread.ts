@@ -1,4 +1,8 @@
 import { isPresetModelAvailable } from '@/components/chat/prompts/preset-settings'
+import {
+  segmentTimeline,
+  withoutRetriedWidgetCalls,
+} from '@/components/chat/renderers/default/timeline-segments'
 import type {
   Chat,
   Message,
@@ -42,6 +46,7 @@ import {
   ARTIFACT_VERSIONS_FEATURE,
   ERROR_ACTIONS,
   ERROR_CODES,
+  RESEARCH_STEER_FEATURE,
   ROUTES,
 } from './protocol'
 import { useHarness } from './provider'
@@ -849,6 +854,30 @@ export function useThread(
     withHeldImages.set(view, { held, shown })
     return shown
   })
+  const lastShown = shownList.at(-1)
+  const activeResearchRun =
+    !!id &&
+    !!state.runId &&
+    state.status === 'streaming' &&
+    !state.stopping &&
+    !compacting &&
+    ((lastShown?.role === 'user' && !!lastShown.research) ||
+      !!researching ||
+      (lastShown?.role === 'assistant' && !!lastShown.research))
+  const streamingReplyView =
+    activeResearchRun && messages.at(-1)?.role === 'assistant'
+      ? messages.at(-1)
+      : undefined
+  const reportShowing = streamingReplyView
+    ? segmentTimeline(
+        withoutRetriedWidgetCalls(streamingReplyView.timeline ?? []),
+        true,
+      ).some((segment) => segment.kind === 'block')
+    : false
+  const canSteerResearch =
+    activeResearchRun &&
+    !reportShowing &&
+    session?.features[RESEARCH_STEER_FEATURE] === true
   // The open chat is as recent as the latest message it shows, as one just
   // sent, before the list reports it.
   let shownActivity = 0
@@ -1070,6 +1099,7 @@ export function useThread(
       !compacting
         ? { threadId: id, runId: state.runId }
         : null,
+    canSteerResearch,
     // The harness stores the open chat as it shows: it opened from the
     // harness, or its last run ended once the harness saved it.
     synced:
