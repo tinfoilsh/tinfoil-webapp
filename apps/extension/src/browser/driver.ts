@@ -2200,6 +2200,30 @@ export class BrowserDriver {
       )
     let x = (q[0] + q[2] + q[4] + q[6]) / 4
     let y = (q[1] + q[3] + q[5] + q[7]) / 4
+    const frameViewport = (
+      await this.send(target.session, 'Page.getLayoutMetrics')
+    ).cssLayoutViewport
+    if (
+      x < 0 ||
+      x >= frameViewport.clientWidth ||
+      y < 0 ||
+      y >= frameViewport.clientHeight
+    ) {
+      const left = Math.max(0, Math.min(q[0], q[2], q[4], q[6]))
+      const right = Math.min(
+        frameViewport.clientWidth,
+        Math.max(q[0], q[2], q[4], q[6]),
+      )
+      const top = Math.max(0, Math.min(q[1], q[3], q[5], q[7]))
+      const bottom = Math.min(
+        frameViewport.clientHeight,
+        Math.max(q[1], q[3], q[5], q[7]),
+      )
+      if (right > left && bottom > top) {
+        x = (left + right) / 2
+        y = (top + bottom) / 2
+      }
+    }
     await this.assertHit(entry, x, y)
     let current = target
     while (current.parent) {
@@ -2827,6 +2851,7 @@ export class BrowserDriver {
                   {
                     objectId: target.objectId,
                     functionDeclaration: selectText.toString(),
+                    awaitPromise: true,
                     returnByValue: true,
                   },
                   false,
@@ -2852,12 +2877,32 @@ export class BrowserDriver {
                 await this.dispatched(async () => {
                   let expected = text
                   if (typed) {
-                    await this.send(
-                      session,
-                      'Input.insertText',
-                      { text },
-                      false,
-                    )
+                    if (text === '') {
+                      const backspace = {
+                        key: 'Backspace',
+                        code: 'Backspace',
+                        windowsVirtualKeyCode: KEY_CODES.Backspace,
+                      }
+                      await this.send(
+                        session,
+                        'Input.dispatchKeyEvent',
+                        { type: 'keyDown', ...backspace },
+                        false,
+                      )
+                      await this.send(
+                        session,
+                        'Input.dispatchKeyEvent',
+                        { type: 'keyUp', ...backspace },
+                        false,
+                      )
+                    } else {
+                      await this.send(
+                        session,
+                        'Input.insertText',
+                        { text },
+                        false,
+                      )
+                    }
                   } else {
                     const set = await this.send(
                       session,
