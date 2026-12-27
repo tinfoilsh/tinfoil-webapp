@@ -6,7 +6,7 @@ import postcss from 'postcss'
 import tailwindcss from 'tailwindcss'
 import { headers } from '../../vercel.json'
 
-const ORIGIN = 'http://localhost'
+const ORIGIN = 'https://localhost'
 
 export async function previewPage(page: Page, contents: string) {
   const from = resolve('src/styles/tailwind.css')

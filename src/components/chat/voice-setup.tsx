@@ -81,7 +81,7 @@ function VoiceOptions({
           className={cn(
             'min-w-0',
             inline
-              ? 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,6.5rem),1fr))] gap-2'
+              ? 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,10em),1fr))] gap-2 text-2xs leading-4'
               : 'divide-y divide-border-subtle',
           )}
         >
@@ -90,10 +90,10 @@ function VoiceOptions({
             <label
               key={preset.id}
               className={cn(
-                'flex min-w-0 cursor-pointer items-center text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+                'flex min-w-0 cursor-pointer items-center has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
                 inline
-                  ? 'flex-col justify-center gap-1 rounded-lg border p-2 text-center transition-colors'
-                  : 'gap-2.5 px-4 py-3 hover:bg-surface-muted has-[:checked]:bg-primary/10 has-[:focus-visible]:ring-inset',
+                  ? 'flex-col justify-center gap-1 rounded-lg border px-1 py-3 text-center transition-colors'
+                  : 'gap-2.5 px-4 py-3 text-sm hover:bg-surface-muted has-[:checked]:bg-primary/10 has-[:focus-visible]:ring-inset',
                 inline &&
                   (choice.voice === preset.id
                     ? 'border-highlight bg-primary/20'
@@ -114,20 +114,19 @@ function VoiceOptions({
                   aria-hidden
                 />
               )}
-              <span className="flex items-center gap-1 font-medium text-content-primary [overflow-wrap:anywhere]">
-                {inline && choice.voice === preset.id && (
-                  <TfCheckmark
-                    aria-hidden
-                    className="size-3.5 shrink-0 text-highlight"
-                  />
+              <span
+                className={cn(
+                  'text-content-primary [overflow-wrap:anywhere]',
+                  inline ? 'text-sm font-bold' : 'font-medium',
                 )}
+              >
                 {preset.name}
               </span>
               {(preset.style || preset.gender) && (
                 <span
                   className={cn(
                     'text-content-secondary [overflow-wrap:anywhere]',
-                    inline ? 'text-[11px]' : 'ml-auto text-xs',
+                    inline ? 'font-aeonik-fono' : 'ml-auto text-xs',
                   )}
                 >
                   {preset.style}
