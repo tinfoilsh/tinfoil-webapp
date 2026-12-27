@@ -2209,19 +2209,62 @@ export class BrowserDriver {
       y < 0 ||
       y >= frameViewport.clientHeight
     ) {
-      const left = Math.max(0, Math.min(q[0], q[2], q[4], q[6]))
-      const right = Math.min(
+      // Clip the content quad against the viewport so transformed quads still
+      // yield a point inside both the element and the visible viewport.
+      let polygon: Point[] = [
+        { x: q[0], y: q[1] },
+        { x: q[2], y: q[3] },
+        { x: q[4], y: q[5] },
+        { x: q[6], y: q[7] },
+      ]
+      const clip = (
+        points: Point[],
+        inside: (point: Point) => boolean,
+        intersect: (a: Point, b: Point) => Point,
+      ) => {
+        const result: Point[] = []
+        for (let i = 0; i < points.length; i++) {
+          const current = points[i]
+          const previous = points[(i + points.length - 1) % points.length]
+          const currentIn = inside(current)
+          const previousIn = inside(previous)
+          if (currentIn !== previousIn)
+            result.push(intersect(previous, current))
+          if (currentIn) result.push(current)
+        }
+        return result
+      }
+      const clipX = (edge: number, keep: (value: number) => boolean) =>
+        clip(
+          polygon,
+          (point) => keep(point.x),
+          (a, b) => ({
+            x: edge,
+            y: a.y + ((edge - a.x) / (b.x - a.x)) * (b.y - a.y),
+          }),
+        )
+      const clipY = (edge: number, keep: (value: number) => boolean) =>
+        clip(
+          polygon,
+          (point) => keep(point.y),
+          (a, b) => ({
+            x: a.x + ((edge - a.y) / (b.y - a.y)) * (b.x - a.x),
+            y: edge,
+          }),
+        )
+      polygon = clipX(0, (value) => value >= 0)
+      polygon = clipX(
         frameViewport.clientWidth,
-        Math.max(q[0], q[2], q[4], q[6]),
+        (value) => value <= frameViewport.clientWidth,
       )
-      const top = Math.max(0, Math.min(q[1], q[3], q[5], q[7]))
-      const bottom = Math.min(
+      polygon = clipY(0, (value) => value >= 0)
+      polygon = clipY(
         frameViewport.clientHeight,
-        Math.max(q[1], q[3], q[5], q[7]),
+        (value) => value <= frameViewport.clientHeight,
       )
-      if (right > left && bottom > top) {
-        x = (left + right) / 2
-        y = (top + bottom) / 2
+      if (polygon.length > 0) {
+        x = polygon.reduce((sum, point) => sum + point.x, 0) / polygon.length
+        y = polygon.reduce((sum, point) => sum + point.y, 0) / polygon.length
       }
     }
     await this.assertHit(entry, x, y)

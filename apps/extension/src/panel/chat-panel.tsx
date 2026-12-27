@@ -669,7 +669,7 @@ export function ChatPanel({
         : {}),
     })
     if (!taken) return
-    setInput('')
+    if (connection.draftSnapshot() === draft) setInput('')
     setPromptChoice(undefined)
     tabs.clear()
     drafted.take(attached)

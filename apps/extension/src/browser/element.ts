@@ -104,21 +104,26 @@ export async function holdsText(this: Element, text: string) {
 
   // Chrome can represent a blank line as a block containing a br. Both
   // contribute a line break to innerText, and spaces may be nonbreaking.
-  const rendered = this.innerText.replaceAll('\u00a0', ' ')
-  const plain = expected.replaceAll('\u00a0', ' ')
-  const normalizeBlocks = (value: string) =>
-    value
-      .replaceAll('\u200b', '')
-      .replace(/^\n+|\n+$/g, '')
-      .replace(/\n+/g, '\n')
+  const rendered = this.innerText
+    .replaceAll('\u200b', '')
+    .replaceAll('\u00a0', ' ')
+  const plain = expected.replaceAll('\u200b', '').replaceAll('\u00a0', ' ')
+  const trimmed = rendered.replace(/\n$/, '')
+  if (plain === '') return trimmed === ''
   return (
     rendered === plain ||
+    trimmed === plain ||
     rendered ===
       plain
         .split('\n')
         .map((line) => line || '\n')
         .join('\n') ||
-    normalizeBlocks(rendered) === normalizeBlocks(plain)
+    trimmed === plain.split('\n').join('\n\n') ||
+    trimmed ===
+      plain
+        .split('\n')
+        .map((line) => line || '\n')
+        .join('\n\n')
   )
 }
 
@@ -790,11 +795,10 @@ export function topmostModal(this: Document): Element | null {
 export function nodeText(this: HTMLElement) {
   if (this instanceof HTMLTextAreaElement || this instanceof HTMLInputElement) {
     const sensitive =
-      this instanceof HTMLInputElement &&
-      (this.type === 'password' ||
-        /(?:^|\s)(?:cc-|one-time-code|current-password|new-password)/i.test(
-          this.getAttribute('autocomplete') || '',
-        ))
+      (this instanceof HTMLInputElement && this.type === 'password') ||
+      /(?:^|\s)(?:cc-|one-time-code|current-password|new-password)/i.test(
+        this.getAttribute('autocomplete') || '',
+      )
     return sensitive ? '' : this.value
   }
   const doc = this.ownerDocument

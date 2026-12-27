@@ -80,6 +80,8 @@ interface OpenedChat {
   // The unsent composer text for this chat, shared across all panels showing
   // it so opening or switching tabs mid-task never wipes what the user typed.
   draft: string
+  // Whether any panel has set or cleared this chat's draft in this worker.
+  draftSet: boolean
 }
 
 // An account's chats, open in the worker.
@@ -192,11 +194,13 @@ export class PanelHost {
       for (const showing of chat.panels.keys())
         showing.send({ type: 'state', view })
     }
+    const savedDraft = shown ? account.drafts.get(shown) : undefined
     const chat: OpenedChat = {
       panels: new Map(),
       windowId,
       opening: shown,
-      draft: shown ? (account.drafts.get(shown) ?? '') : '',
+      draft: savedDraft ?? '',
+      draftSet: savedDraft !== undefined,
       controller: account.open(
         async (options) => {
           for (;;) {
@@ -268,6 +272,7 @@ export class PanelHost {
     except?: Panel,
   ) {
     chat.draft = text
+    chat.draftSet = true
     const id = chat.view?.task?.id ?? chat.opening
     if (id) {
       if (text) account.drafts.set(id, text)
@@ -439,7 +444,11 @@ export class PanelHost {
         chat.panels.set(panel, message.windowId)
         joined = { account, chat, windowId: message.windowId }
         if (chat.view) send({ type: 'state', view: chat.view })
-        send({ type: 'draft', text: chat.draft })
+        send({
+          type: 'draft',
+          text: chat.draft,
+          ...(chat.draftSet ? {} : { fresh: true }),
+        })
       } else if (message.type === 'draft') {
         if (joined)
           this.setDraft(joined.account, joined.chat, message.text, panel)

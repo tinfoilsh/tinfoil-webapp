@@ -963,6 +963,7 @@ test('a connection that lasted is made again at once, however often the worker i
 })
 
 test('a draft survives panel handoff, early keystrokes before hello, and worker reconnects', async () => {
+  vi.useFakeTimers()
   const { connection, close } = connected()
   // User starts typing in the newly opened panel before the worker answers hello.
   connection.setDraft('world')
@@ -971,18 +972,38 @@ test('a draft survives panel handoff, early keystrokes before hello, and worker 
   expect(connection.draftSnapshot()).toBe('hello world')
   expect(sent).toContainEqual({ type: 'draft', text: 'hello world' })
 
-  // A worker restart while the user holds an unsent draft keeps it without
-  // duplicating it when the worker answers hello.
+  // A worker restart with no in-memory draft (fresh: true) restores this
+  // panel's draft without duplicating it.
+  await vi.advanceTimersByTimeAsync(PANEL_SETTLED_MS)
   disconnect()
-  await vi.waitFor(() => expect(connections).toBe(2))
-  expect(sent).toContainEqual({ type: 'draft', text: 'hello world' })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(connections).toBe(2)
   answer({ type: 'state', view: STATE })
-  answer({ type: 'draft', text: 'hello ' })
+  answer({ type: 'draft', text: '', fresh: true })
   expect(connection.draftSnapshot()).toBe('hello world')
+  expect(sent).toContainEqual({ type: 'draft', text: 'hello world' })
 
-  // Later edits from another panel on the same chat replace the draft cleanly.
+  // Reconnecting to a worker whose draft was updated by another panel adopts
+  // the newer draft rather than clobbering it.
+  await vi.advanceTimersByTimeAsync(PANEL_SETTLED_MS)
+  disconnect()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(connections).toBe(3)
+  answer({ type: 'state', view: STATE })
   answer({ type: 'draft', text: 'from sibling panel' })
   expect(connection.draftSnapshot()).toBe('from sibling panel')
+
+  // Clearing the composer while disconnected replays the empty draft on
+  // reconnect so the old text does not reappear.
+  await vi.advanceTimersByTimeAsync(PANEL_SETTLED_MS)
+  disconnect()
+  connection.setDraft('')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(connections).toBe(4)
+  expect(sent).toContainEqual({ type: 'draft', text: '' })
+  answer({ type: 'state', view: STATE })
+  answer({ type: 'draft', text: 'from sibling panel' })
+  expect(connection.draftSnapshot()).toBe('')
   close()
 })
 

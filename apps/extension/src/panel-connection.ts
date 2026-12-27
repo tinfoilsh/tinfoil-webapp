@@ -1,6 +1,7 @@
 import { HarnessError } from '@tinfoil/chat-client/sse'
 import type { AttachmentDescriptor } from '@tinfoil/chat-client/types'
 import {
+  MAX_DOCUMENT_CHARS,
   PANEL_HEARTBEAT_MS,
   PANEL_PORT,
   PANEL_RECONNECT_DELAYS_MS,
@@ -36,7 +37,9 @@ export class PanelConnection {
   private view: View = { tasks: [], verified: false }
   private draft = ''
   private draftSynced = false
-  private draftDirty = false
+  // Local draft edit (including clearing to '') not yet delivered to a live
+  // worker port.
+  private pendingDraft = false
   private preservingOnReconnect = false
   private readonly listeners = new Set<() => void>()
   private readonly pending = new Map<
@@ -76,10 +79,18 @@ export class PanelConnection {
   snapshot = () => this.view
   draftSnapshot = () => this.draft
   setDraft(text: string) {
-    this.draft = text
-    this.draftDirty = Boolean(text)
+    const clamped =
+      text.length > MAX_DOCUMENT_CHARS
+        ? text.slice(0, MAX_DOCUMENT_CHARS)
+        : text
+    this.draft = clamped
     this.notify()
-    this.port?.postMessage({ type: 'draft', text })
+    if (this.port && this.draftSynced) {
+      this.pendingDraft = false
+      this.port.postMessage({ type: 'draft', text: clamped })
+    } else {
+      this.pendingDraft = true
+    }
   }
   private notify() {
     for (const listener of this.listeners) listener()
@@ -131,24 +142,33 @@ export class PanelConnection {
         if (message.type === 'draft') {
           if (this.preservingOnReconnect) {
             this.preservingOnReconnect = false
+            this.draftSynced = true
+            this.pendingDraft = false
           } else if (!this.draftSynced) {
             this.draftSynced = true
-            if (this.draftDirty && this.draft) {
+            if (this.pendingDraft) {
+              this.pendingDraft = false
               // Keep keystrokes typed before the worker answered hello,
               // prepending any draft already held by the chat it joined.
-              if (message.text && message.text !== this.draft) {
-                this.draft = message.text + this.draft
+              if (message.text && this.draft && message.text !== this.draft) {
+                const combined = message.text + this.draft
+                this.draft =
+                  combined.length > MAX_DOCUMENT_CHARS
+                    ? combined.slice(0, MAX_DOCUMENT_CHARS)
+                    : combined
                 this.notify()
               }
               port.postMessage({ type: 'draft', text: this.draft })
             } else {
               this.draft = message.text
-              this.draftDirty = Boolean(message.text)
               this.notify()
             }
+          } else if (message.fresh && this.draft) {
+            // The worker restarted with no in-memory draft; restore this
+            // panel's current draft instead of clearing it.
+            port.postMessage({ type: 'draft', text: this.draft })
           } else {
             this.draft = message.text
-            this.draftDirty = Boolean(message.text)
             this.notify()
           }
         }
@@ -231,8 +251,9 @@ export class PanelConnection {
         windowId: this.windowId,
         ...(shown ? { shown } : {}),
       })
-      if (reconnecting && this.draftDirty && this.draft) {
+      if (reconnecting && this.pendingDraft) {
         this.preservingOnReconnect = true
+        this.pendingDraft = false
         port.postMessage({ type: 'draft', text: this.draft })
       }
     }

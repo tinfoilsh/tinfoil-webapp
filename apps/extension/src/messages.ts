@@ -197,7 +197,7 @@ export interface Failure {
 
 export type ToPanel =
   | { type: 'state'; view: View }
-  | { type: 'draft'; text: string }
+  | { type: 'draft'; text: string; fresh?: boolean }
   | { type: 'token'; id: string; skipCache?: boolean }
   | { type: 'result'; id: string; error?: string }
   // Another account's panel has taken this one's place with the worker.
