@@ -63,6 +63,7 @@ export function PromptLibraryModal({
     builtInPresets,
     userPresets,
     allPresets,
+    canOverrideReasoning,
     createUserPreset,
     updateUserPreset,
     deleteUserPreset,
@@ -144,6 +145,12 @@ export function PromptLibraryModal({
     ...(preset.webSearchEnabled !== undefined && {
       webSearchEnabled: preset.webSearchEnabled,
     }),
+    ...(preset.thinkingEnabled !== undefined && {
+      thinkingEnabled: preset.thinkingEnabled,
+    }),
+    ...(preset.reasoningEffort !== undefined && {
+      reasoningEffort: preset.reasoningEffort,
+    }),
   })
 
   const openEditor = (preset: PromptPreset) => {
@@ -201,6 +208,12 @@ export function PromptLibraryModal({
       systemPrompt: promptWithTags,
       model: editor.model,
       webSearchEnabled: editor.webSearchEnabled,
+      ...(canOverrideReasoning
+        ? {
+            thinkingEnabled: editor.thinkingEnabled,
+            reasoningEffort: editor.reasoningEffort,
+          }
+        : {}),
     }
     if (editor.mode === 'create') {
       const created = createUserPreset(input)
@@ -216,6 +229,12 @@ export function PromptLibraryModal({
       if (editor.model !== opened?.model) changes.model = editor.model
       if (editor.webSearchEnabled !== opened?.webSearchEnabled)
         changes.webSearchEnabled = editor.webSearchEnabled
+      if (canOverrideReasoning) {
+        if (editor.thinkingEnabled !== opened?.thinkingEnabled)
+          changes.thinkingEnabled = editor.thinkingEnabled
+        if (editor.reasoningEffort !== opened?.reasoningEffort)
+          changes.reasoningEffort = editor.reasoningEffort
+      }
       if (Object.keys(changes).length)
         updateUserPreset(editor.presetId, changes)
       setSelectedId(editor.presetId)
@@ -415,6 +434,7 @@ export function PromptLibraryModal({
                     <PresetEditor
                       editor={editor}
                       models={models}
+                      showReasoningOverrides={canOverrideReasoning}
                       onChange={setEditor}
                       onCancel={() => {
                         setEditor(null)
@@ -432,7 +452,11 @@ export function PromptLibraryModal({
                       settingsSummary={
                         selectedPreset.isBuiltIn
                           ? null
-                          : describePresetSettings(selectedPreset, models)
+                          : describePresetSettings(
+                              selectedPreset,
+                              models,
+                              canOverrideReasoning,
+                            )
                       }
                       isActive={activePresetId === selectedPreset.id}
                       isFavorite={isFavorite(selectedPreset.id)}
@@ -742,6 +766,26 @@ function PresetDetail({
               <dd className="text-content-secondary">
                 {settingsSummary.webSearch}
               </dd>
+              {settingsSummary.thinking !== undefined && (
+                <>
+                  <dt className="font-semibold text-content-primary">
+                    Thinking
+                  </dt>
+                  <dd className="text-content-secondary">
+                    {settingsSummary.thinking}
+                  </dd>
+                </>
+              )}
+              {settingsSummary.reasoningEffort !== undefined && (
+                <>
+                  <dt className="font-semibold text-content-primary">
+                    Reasoning effort
+                  </dt>
+                  <dd className="text-content-secondary">
+                    {settingsSummary.reasoningEffort}
+                  </dd>
+                </>
+              )}
             </dl>
           </div>
         )}

@@ -3,6 +3,8 @@ import { ConfirmedDeleteButton } from '@/components/chat/confirmed-delete-button
 import { cn } from '@/components/ui/utils'
 import { PROJECT_COLORS } from '@/constants/project-colors'
 import { toast } from '@/hooks/use-toast'
+import { exportProjectArchive } from '@/services/harness/archives'
+import { useHarness } from '@/services/harness/provider'
 import type { Project, UpdateProjectData } from '@/types/project'
 import { Dialog } from '@headlessui/react'
 import { NoSymbolIcon } from '@heroicons/react/24/outline'
@@ -10,6 +12,7 @@ import {
   TfBoxCheckmark,
   TfBoxX,
   TfDocumentWithCode,
+  TfDownload,
   TfSetting,
 } from '@tinfoilsh/tinfoil-icons'
 import { useState } from 'react'
@@ -97,10 +100,12 @@ function ProjectSettingsDialog({
   onNewChat,
 }: ProjectCallbacks & { project: Project; onClose: () => void }) {
   const { updateProject, deleteProject } = useProject()
+  const { session, keyReady } = useHarness()
   const [edits, setEdits] = useState<UpdateProjectData>({})
-  const [pending, setPending] = useState<'save' | 'clear' | 'delete' | null>(
-    null,
-  )
+  const [pending, setPending] = useState<
+    'save' | 'clear' | 'delete' | 'export' | null
+  >(null)
+  const canExportProject = Boolean(session?.features.projectExport && keyReady)
   const { description, systemInstructions, color } = { ...project, ...edits }
   const changed = Object.keys(edits).length > 0
 
@@ -141,6 +146,27 @@ function ProjectSettingsDialog({
         description: 'The project could not be deleted. Please try again.',
         variant: 'destructive',
       })
+      setPending(null)
+    }
+  }
+
+  async function exportProject() {
+    setPending('export')
+    try {
+      const { warnings } = await exportProjectArchive(project.id, project.name)
+      if (warnings.length > 0) {
+        toast({
+          title: 'Project exported with notes',
+          description: warnings.join(' '),
+        })
+      }
+    } catch {
+      toast({
+        title: 'Failed to export project',
+        description: 'The project could not be exported. Please try again.',
+        variant: 'destructive',
+      })
+    } finally {
       setPending(null)
     }
   }
@@ -259,6 +285,27 @@ function ProjectSettingsDialog({
                 </button>
               </div>
             </fieldset>
+            {canExportProject && (
+              <div className="flex flex-col gap-3 border-t border-border-subtle pt-4 sm:flex-row sm:items-center sm:justify-between sm:pt-5">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-content-primary">
+                    Export project
+                  </div>
+                  <p className="mt-0.5 text-xs font-normal text-content-muted">
+                    Download chats, documents, and artifacts as a ZIP archive.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={exportProject}
+                  disabled={!!pending}
+                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border border-border-subtle bg-surface-raised px-3.5 py-2 text-sm font-medium text-content-primary transition-colors hover:bg-surface-chat focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <TfDownload className="h-4 w-4" aria-hidden="true" />
+                  {pending === 'export' ? 'Exporting…' : 'Export'}
+                </button>
+              </div>
+            )}
             {/* Danger zone */}
             <div className="grid gap-2 border-t border-border-subtle pt-4 sm:grid-cols-2 sm:gap-3 sm:pt-5 [&>button]:w-full">
               {onDeleteProjectChats && (

@@ -1691,7 +1691,7 @@ export interface components {
       composer: components['schemas']['Composer']
       presets: components['schemas']['Preset'][]
       voiceCatalog?: components['schemas']['VoiceCatalog']
-      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key. connectorCatalog is true while /v1/connectors/catalog lists the directory of connectors clients offer for discovery. githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App. */
+      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key. connectorCatalog is true while /v1/connectors/catalog lists the directory of connectors clients offer for discovery. githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App. promptPresetReasoning is true while saved prompts keep thinkingEnabled and reasoningEffort overrides, which apply to a chat when selected. projectExport is true while /v1/export accepts format project with a projectId for a signed-in caller. */
       features: {
         [key: string]: boolean
       }
@@ -2493,6 +2493,8 @@ export interface components {
       projectId: string | null
       model: string
       webSearchEnabled: boolean
+      reasoningEffort?: string
+      thinkingEnabled?: boolean
       pinned: boolean
       /** @description How much of the model's window the chat's last prompt filled. */
       contextUsage: {
@@ -2523,6 +2525,8 @@ export interface components {
       projectId: string | null
       model: string
       webSearchEnabled: boolean
+      reasoningEffort?: string
+      thinkingEnabled?: boolean
       pinned: boolean
       /** @description How much of the model's window the chat's last prompt filled. */
       contextUsage: {
@@ -2832,6 +2836,8 @@ export interface components {
       presetId: string | null
       pinned: boolean
       webSearchEnabled: boolean
+      reasoningEffort?: string
+      thinkingEnabled?: boolean
       messages: components['schemas']['MessageRecord'][]
       lastRequestId?: string
       /** @description What the last request's turn did, which a retry repeats. A compaction is recorded only when it failed. */
@@ -3208,10 +3214,12 @@ export interface components {
       systemPrompt?: string
       model?: string
       webSearchEnabled?: boolean
+      thinkingEnabled?: boolean
+      reasoningEffort?: string
       createdAt?: components['schemas']['Json']
       updatedAt?: components['schemas']['Json']
     }
-    /** @description A change to a saved prompt, which sets only the members it names. A null model or webSearchEnabled clears that setting. */
+    /** @description A change to a saved prompt, which sets only the members it names. A null model, webSearchEnabled, thinkingEnabled or reasoningEffort setting clears it. */
     PresetUpdate: {
       id: string
       name?: string
@@ -3219,6 +3227,8 @@ export interface components {
       systemPrompt?: string
       model?: string | null
       webSearchEnabled?: boolean | null
+      thinkingEnabled?: boolean | null
+      reasoningEffort?: string | null
       updatedAt?: components['schemas']['Json']
     }
     Project: {
@@ -3912,6 +3922,8 @@ export interface operations {
           title?: string
           model?: string
           webSearchEnabled?: boolean
+          reasoningEffort?: string | null
+          thinkingEnabled?: boolean | null
           /** @description Cloud chats only. */
           pinned?: boolean
           /** @description Cloud chats only. Null takes the chat out of its project. */
