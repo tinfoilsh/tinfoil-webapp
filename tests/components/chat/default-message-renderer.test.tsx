@@ -1344,13 +1344,9 @@ describe('DefaultMessageRenderer work traces', () => {
       false,
     )
 
-    expect(screen.getByRole('link', { name: 'tinfoil' })).toHaveAttribute(
-      'href',
-      'https://tinfoil.sh/',
-    )
-    expect(
-      screen.queryByRole('link', { name: 'Tinfoil' }),
-    ).not.toBeInTheDocument()
+    const citation = screen.getByRole('link', { name: 'Tinfoil' })
+    expect(citation).toHaveAttribute('href', 'https://tinfoil.sh/')
+    expect(citation).toHaveClass('align-middle', 'rounded-full')
   })
 
   it('does not treat an earlier run as active when answer text follows it', () => {
