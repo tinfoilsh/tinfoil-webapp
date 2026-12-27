@@ -372,8 +372,15 @@ export function ChatPanel({
     [owner, windowId, getToken, opens],
   )
   const view = useSyncExternalStore(connection.subscribe, connection.snapshot)
+  const input = useSyncExternalStore(
+    connection.subscribe,
+    connection.draftSnapshot,
+  )
+  const setInput = useCallback(
+    (value: string) => connection.setDraft(value),
+    [connection],
+  )
   const { user } = useUser()
-  const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const [model, setModel] = useSetting(chosenModel)

@@ -34,6 +34,10 @@ const failureOf = ({ error, refusal }: Failure) =>
 export class PanelConnection {
   private port?: chrome.runtime.Port
   private view: View = { tasks: [], verified: false }
+  private draft = ''
+  private draftSynced = false
+  private draftDirty = false
+  private preservingOnReconnect = false
   private readonly listeners = new Set<() => void>()
   private readonly pending = new Map<
     string,
@@ -70,9 +74,19 @@ export class PanelConnection {
     }
   }
   snapshot = () => this.view
+  draftSnapshot = () => this.draft
+  setDraft(text: string) {
+    this.draft = text
+    this.draftDirty = Boolean(text)
+    this.notify()
+    this.port?.postMessage({ type: 'draft', text })
+  }
+  private notify() {
+    for (const listener of this.listeners) listener()
+  }
   private update(view: View) {
     this.view = view
-    for (const listener of this.listeners) listener()
+    this.notify()
   }
   // Connects the panel to the worker until the function returned is called.
   // The browser stops a worker that has nothing to do, and one it has
@@ -113,6 +127,30 @@ export class PanelConnection {
         if (message.type === 'state') {
           this.told = true
           this.update(message.view)
+        }
+        if (message.type === 'draft') {
+          if (this.preservingOnReconnect) {
+            this.preservingOnReconnect = false
+          } else if (!this.draftSynced) {
+            this.draftSynced = true
+            if (this.draftDirty && this.draft) {
+              // Keep keystrokes typed before the worker answered hello,
+              // prepending any draft already held by the chat it joined.
+              if (message.text && message.text !== this.draft) {
+                this.draft = message.text + this.draft
+                this.notify()
+              }
+              port.postMessage({ type: 'draft', text: this.draft })
+            } else {
+              this.draft = message.text
+              this.draftDirty = Boolean(message.text)
+              this.notify()
+            }
+          } else {
+            this.draft = message.text
+            this.draftDirty = Boolean(message.text)
+            this.notify()
+          }
         }
         if (message.type === 'replaced') replaced = true
         if (message.type === 'result') {
@@ -186,12 +224,17 @@ export class PanelConnection {
       })
       // A panel that lost its connection goes on in the chat it shows.
       const shown = this.told ? this.view.task?.id : this.opens
+      const reconnecting = this.told
       port.postMessage({
         type: 'hello',
         owner: this.owner,
         windowId: this.windowId,
         ...(shown ? { shown } : {}),
       })
+      if (reconnecting && this.draftDirty && this.draft) {
+        this.preservingOnReconnect = true
+        port.postMessage({ type: 'draft', text: this.draft })
+      }
     }
     open()
     return () => {

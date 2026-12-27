@@ -962,6 +962,30 @@ test('a connection that lasted is made again at once, however often the worker i
   close()
 })
 
+test('a draft survives panel handoff, early keystrokes before hello, and worker reconnects', async () => {
+  const { connection, close } = connected()
+  // User starts typing in the newly opened panel before the worker answers hello.
+  connection.setDraft('world')
+  answer({ type: 'state', view: STATE })
+  answer({ type: 'draft', text: 'hello ' })
+  expect(connection.draftSnapshot()).toBe('hello world')
+  expect(sent).toContainEqual({ type: 'draft', text: 'hello world' })
+
+  // A worker restart while the user holds an unsent draft keeps it without
+  // duplicating it when the worker answers hello.
+  disconnect()
+  await vi.waitFor(() => expect(connections).toBe(2))
+  expect(sent).toContainEqual({ type: 'draft', text: 'hello world' })
+  answer({ type: 'state', view: STATE })
+  answer({ type: 'draft', text: 'hello ' })
+  expect(connection.draftSnapshot()).toBe('hello world')
+
+  // Later edits from another panel on the same chat replace the draft cleanly.
+  answer({ type: 'draft', text: 'from sibling panel' })
+  expect(connection.draftSnapshot()).toBe('from sibling panel')
+  close()
+})
+
 test('a panel whose place another account took leaves it the worker, and says so', async () => {
   vi.useFakeTimers()
   const { connection, close } = connected()
