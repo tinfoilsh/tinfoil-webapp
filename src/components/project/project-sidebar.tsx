@@ -228,8 +228,12 @@ export const ProjectSidebar = memo(function ProjectSidebar({
   const replacementInputRef = useRef<HTMLInputElement>(null)
   // The document the next file picked replaces.
   const replacedDocumentIdRef = useRef<string | null>(null)
-  const [downloadingDocId, setDownloadingDocId] = useState<string | null>(null)
-  const [replacingDocId, setReplacingDocId] = useState<string | null>(null)
+  const [downloadingDocIds, setDownloadingDocIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set())
+  const [replacingDocIds, setReplacingDocIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  )
   const favoritesSectionRef = useRef<HTMLElement>(null)
   const exitHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [isExitButtonDragHover, setIsExitButtonDragHover] = useState(false)
@@ -338,7 +342,13 @@ export const ProjectSidebar = memo(function ProjectSidebar({
         })
       })
 
-      if (replacedDocumentId) setReplacingDocId(replacedDocumentId)
+      if (replacedDocumentId) {
+        setReplacingDocIds((current) => {
+          const next = new Set(current)
+          next.add(replacedDocumentId)
+          return next
+        })
+      }
 
       await Promise.all(
         fileArray.map(async (file, index) => {
@@ -358,9 +368,12 @@ export const ProjectSidebar = memo(function ProjectSidebar({
           } finally {
             removeUploadingFile(uploadIds[index])
             if (replacedDocumentId) {
-              setReplacingDocId((current) =>
-                current === replacedDocumentId ? null : current,
-              )
+              setReplacingDocIds((current) => {
+                if (!current.has(replacedDocumentId)) return current
+                const next = new Set(current)
+                next.delete(replacedDocumentId)
+                return next
+              })
             }
           }
         }),
@@ -437,8 +450,12 @@ export const ProjectSidebar = memo(function ProjectSidebar({
 
   const handleDownloadDocument = useCallback(
     async (doc: ProjectDocument) => {
-      if (downloadingDocId === doc.id) return
-      setDownloadingDocId(doc.id)
+      if (downloadingDocIds.has(doc.id)) return
+      setDownloadingDocIds((current) => {
+        const next = new Set(current)
+        next.add(doc.id)
+        return next
+      })
       try {
         const file = await downloadDocument(doc)
         saveDownload(file, file.name)
@@ -450,10 +467,15 @@ export const ProjectSidebar = memo(function ProjectSidebar({
           variant: 'destructive',
         })
       } finally {
-        setDownloadingDocId((current) => (current === doc.id ? null : current))
+        setDownloadingDocIds((current) => {
+          if (!current.has(doc.id)) return current
+          const next = new Set(current)
+          next.delete(doc.id)
+          return next
+        })
       }
     },
-    [downloadDocument, downloadingDocId],
+    [downloadDocument, downloadingDocIds],
   )
 
   const handleDeleteChat = useCallback(
@@ -1063,8 +1085,8 @@ export const ProjectSidebar = memo(function ProjectSidebar({
                         ))}
                         {/* Existing documents - newest at top */}
                         {[...projectDocuments].reverse().map((doc) => {
-                          const isDownloading = downloadingDocId === doc.id
-                          const isReplacing = replacingDocId === doc.id
+                          const isDownloading = downloadingDocIds.has(doc.id)
+                          const isReplacing = replacingDocIds.has(doc.id)
                           const isBusy = isDownloading || isReplacing
                           const docStatus = isReplacing
                             ? 'Updating…'

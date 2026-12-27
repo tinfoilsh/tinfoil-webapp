@@ -237,7 +237,10 @@ export function PresetEditor({
                 onChange={(e) =>
                   handleEffortChange(e.target.value as PresetEffortOption)
                 }
-                disabled={editor.thinkingEnabled === false}
+                disabled={
+                  reasoningVisibility.showThinking &&
+                  editor.thinkingEnabled === false
+                }
                 className={FIELD_CLASS_NAME}
               >
                 <option value={PRESET_SETTING_UNSET}>

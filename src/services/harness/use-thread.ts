@@ -301,6 +301,8 @@ export function useThread(
       (candidate) => candidate?.id === presetIdOf(current, profile),
     )
     if (!preset) return {}
+    const canOverrideReasoning =
+      !cloud || session?.features.promptPresetReasoning === true
     return {
       ...(!current.modelChosen &&
       typeof preset.model === 'string' &&
@@ -311,10 +313,13 @@ export function useThread(
       typeof preset.webSearchEnabled === 'boolean'
         ? { webSearchEnabled: preset.webSearchEnabled }
         : {}),
-      ...(!current.thinkingChosen && typeof preset.thinkingEnabled === 'boolean'
+      ...(canOverrideReasoning &&
+      !current.thinkingChosen &&
+      typeof preset.thinkingEnabled === 'boolean'
         ? { thinkingEnabled: preset.thinkingEnabled }
         : {}),
-      ...(!current.reasoningEffortChosen &&
+      ...(canOverrideReasoning &&
+      !current.reasoningEffortChosen &&
       isValidReasoningEffort(preset.reasoningEffort)
         ? { reasoningEffort: preset.reasoningEffort }
         : {}),

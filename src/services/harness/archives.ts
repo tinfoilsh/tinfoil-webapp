@@ -62,17 +62,7 @@ const EXPORT_MANIFEST = 'manifest.json'
 const PROJECT_EXPORT_FALLBACK_FILENAME = 'tinfoil-project-export.zip'
 const MAX_PROJECT_FILENAME_SLUG = 64
 
-function archiveFilenameFromHeader(
-  header: string | null,
-  fallback: string,
-): string {
-  if (!header) return fallback
-  const match = /filename="([^"]+)"|filename=([^;\s]+)/i.exec(header)
-  const raw = (match?.[1] ?? match?.[2] ?? '').trim()
-  return raw || fallback
-}
-
-function fallbackProjectExportFilename(projectName: string): string {
+function projectExportFilename(projectName: string): string {
   const slug = projectName
     .trim()
     .toLowerCase()
@@ -325,11 +315,7 @@ export async function exportProjectArchive(
   const response = await api.multipart(ROUTES.export, form, { signal })
   const archive = await receive(response, onProgress)
   signal?.throwIfAborted()
-  const filename = archiveFilenameFromHeader(
-    response.headers.get('Content-Disposition'),
-    fallbackProjectExportFilename(projectName),
-  )
-  saveDownload(archive, filename)
+  saveDownload(archive, projectExportFilename(projectName))
   const warnings = await exportWarnings(archive, 'export')
   return { warnings }
 }

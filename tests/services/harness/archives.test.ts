@@ -596,7 +596,7 @@ describe('runImports', () => {
 })
 
 describe('exportProjectArchive', () => {
-  it('posts format project with projectId and key, uses Content-Disposition filename, and reads manifest omissions', async () => {
+  it('posts format project with projectId and key, derives local filename from project name, and reads manifest omissions', async () => {
     const { BlobWriter, TextReader, ZipWriter } = await import('@zip.js/zip.js')
     const writer = new ZipWriter(new BlobWriter('application/zip'), {
       useWebWorkers: false,
@@ -641,7 +641,7 @@ describe('exportProjectArchive', () => {
           headers: {
             'Content-Type': 'application/zip',
             'Content-Disposition':
-              'attachment; filename="atmos-research-export.zip"',
+              'attachment; filename="tinfoil-project-export.zip"',
           },
         }),
       )
@@ -668,7 +668,7 @@ describe('exportProjectArchive', () => {
     }
   })
 
-  it('falls back to a slugified project filename when Content-Disposition is absent', async () => {
+  it('falls back to the generic filename when project name has no ASCII slug', async () => {
     let downloadedName = ''
     const createObjectURL = vi
       .spyOn(URL, 'createObjectURL')
@@ -689,8 +689,8 @@ describe('exportProjectArchive', () => {
         }),
       )
 
-      await exportProjectArchive('proj-2', 'Tax Notes 2026!')
-      expect(downloadedName).toBe('tax-notes-2026-export.zip')
+      await exportProjectArchive('proj-2', '!!!')
+      expect(downloadedName).toBe('tinfoil-project-export.zip')
     } finally {
       createObjectURL.mockRestore()
       revokeObjectURL.mockRestore()

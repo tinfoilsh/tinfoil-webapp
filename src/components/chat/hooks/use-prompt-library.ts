@@ -144,7 +144,13 @@ export function usePromptLibrary() {
     deleteUserPreset: (id: string) => edit({ deletePromptPresetIds: [id] }),
     duplicatePreset: (id: string) => {
       const p = allPresets.find((p) => p.id === id)
-      return p ? createUserPreset({ ...p, name: `${p.name} (copy)` }) : null
+      if (!p) return null
+      const { thinkingEnabled, reasoningEffort, ...base } = p
+      return createUserPreset({
+        ...base,
+        ...(canOverrideReasoning ? { thinkingEnabled, reasoningEffort } : {}),
+        name: `${p.name} (copy)`,
+      })
     },
     isFavorite: (id: string) => favoritePresetIds.includes(id),
     // Only favorites that are still prompts take a slot, so one deleted on

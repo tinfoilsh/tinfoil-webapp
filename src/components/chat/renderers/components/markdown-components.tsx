@@ -60,6 +60,35 @@ function resolveCitationPillLabel(
   return { mode: 'pill', label: trimmed }
 }
 
+function CitationTooltip({
+  url,
+  sanitizedHref,
+  title,
+  children,
+}: {
+  url: string
+  sanitizedHref: string
+  title?: string
+  children: React.ReactElement
+}) {
+  return (
+    <Tooltip delayDuration={300}>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side="top" className="max-w-xs">
+        {title && <p className="text-sm font-medium leading-tight">{title}</p>}
+        <a
+          href={sanitizedHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="block truncate text-xs text-link hover:underline"
+        >
+          {url}
+        </a>
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
 function CitationPill({
   url,
   title,
@@ -73,35 +102,22 @@ function CitationPill({
   const displayLabel = label || getDomainName(url)
 
   return (
-    <Tooltip delayDuration={300}>
-      <TooltipTrigger asChild>
-        <a
-          href={sanitizedHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="not-prose mx-0.5 inline-flex max-w-full items-center gap-1.5 rounded-full bg-content-primary/[0.06] py-0.5 pl-1 pr-2 align-middle text-sm font-medium leading-none text-content-secondary no-underline transition-colors hover:bg-content-primary/10 hover:text-link focus-visible:ring-2 focus-visible:ring-ring"
+    <CitationTooltip url={url} sanitizedHref={sanitizedHref} title={title}>
+      <a
+        href={sanitizedHref}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="not-prose mx-0.5 inline-flex max-w-full items-center gap-1.5 rounded-full bg-content-primary/[0.06] py-0.5 pl-1 pr-2 align-middle text-sm font-medium leading-none text-content-secondary no-underline transition-colors hover:bg-content-primary/10 hover:text-link focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span
+          className="inline-flex h-[1.15em] w-[1.15em] shrink-0 items-center justify-center rounded-full bg-white"
+          aria-hidden="true"
         >
-          <span
-            className="inline-flex h-[1.15em] w-[1.15em] shrink-0 items-center justify-center rounded-full bg-white"
-            aria-hidden="true"
-          >
-            <Favicon url={url} className="h-full w-full rounded-full p-[1px]" />
-          </span>
-          <span className="min-w-0 truncate">{displayLabel}</span>
-        </a>
-      </TooltipTrigger>
-      <TooltipContent side="top" className="max-w-xs">
-        {title && <p className="text-sm font-medium leading-tight">{title}</p>}
-        <a
-          href={sanitizedHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="block truncate text-xs text-link hover:underline"
-        >
-          {url}
-        </a>
-      </TooltipContent>
-    </Tooltip>
+          <Favicon url={url} className="h-full w-full rounded-full p-[1px]" />
+        </span>
+        <span className="min-w-0 truncate">{displayLabel}</span>
+      </a>
+    </CitationTooltip>
   )
 }
 
@@ -285,6 +301,18 @@ function createMarkdownComponents(columnMaxWidth?: number): Components {
       // Render as a citation pill when the markdown link points at a URL the
       // router annotated as a web-search source. Falls back to a regular
       // hyperlink for any other external link.
+      const sanitizedHref = sanitizeUrl(href)
+      const regularLink = (
+        <a
+          {...props}
+          href={sanitizedHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline align-baseline text-link underline hover:underline-offset-2"
+        >
+          {children}
+        </a>
+      )
       const citation = lookupCitationTitle(citationUrlTitles, href)
       if (href && citation.matched) {
         const resolved = resolveCitationPillLabel(children, href)
@@ -297,50 +325,19 @@ function createMarkdownComponents(columnMaxWidth?: number): Components {
             />
           )
         }
-        const sanitizedCitationHref = sanitizeUrl(href)
-        const linkEl = (
-          <a
-            {...props}
-            href={sanitizedCitationHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline align-baseline text-link underline hover:underline-offset-2"
+        return citation.title ? (
+          <CitationTooltip
+            url={href}
+            sanitizedHref={sanitizedHref}
+            title={citation.title}
           >
-            {children}
-          </a>
-        )
-        if (!citation.title) return linkEl
-        return (
-          <Tooltip delayDuration={300}>
-            <TooltipTrigger asChild>{linkEl}</TooltipTrigger>
-            <TooltipContent side="top" className="max-w-xs">
-              <p className="text-sm font-medium leading-tight">
-                {citation.title}
-              </p>
-              <a
-                href={sanitizedCitationHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="block truncate text-xs text-link hover:underline"
-              >
-                {href}
-              </a>
-            </TooltipContent>
-          </Tooltip>
+            {regularLink}
+          </CitationTooltip>
+        ) : (
+          regularLink
         )
       }
-      const sanitizedHref = sanitizeUrl(href)
-      return (
-        <a
-          {...props}
-          href={sanitizedHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline align-baseline text-link underline hover:underline-offset-2"
-        >
-          {children}
-        </a>
-      )
+      return regularLink
     },
 
     // Text formatting

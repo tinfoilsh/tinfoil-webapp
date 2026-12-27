@@ -64,6 +64,7 @@ function signIn({
   profileDefaults = {},
   edits = true,
   updates = false,
+  reasoning = false,
 }: {
   cloud: boolean
   profile?: Record<string, unknown>
@@ -72,6 +73,8 @@ function signIn({
   edits?: boolean
   // The harness changes a saved prompt by the members an update names.
   updates?: boolean
+  // The harness supports reasoning overrides on saved prompts.
+  reasoning?: boolean
 }) {
   const api = signInTo({
     cloud,
@@ -82,6 +85,7 @@ function signIn({
         ...session.features,
         promptPresetEdits: edits,
         promptPresetUpdates: updates,
+        promptPresetReasoning: reasoning,
       },
     },
     profile: { customPromptPresets: [RESEARCH, QUIET], ...profile },
@@ -683,8 +687,9 @@ describe('the prompt library', () => {
     signIn({
       cloud: true,
       updates: true,
+      reasoning: true,
       profile: {
-        customPromptPresets: [DEEP_REASONER],
+        customPromptPresets: [DEEP_REASONER, QUIET],
         defaultPromptPresetId: DEEP_REASONER.id,
       },
     })
@@ -709,12 +714,13 @@ describe('the prompt library', () => {
     expect(turn().options?.thinking).toBeUndefined()
     expect(turn().options?.reasoningEffort).toBeUndefined()
 
-    // Switching presets on an open chat adopts the returned summary's overrides.
+    // Switching to a different preset on an open chat adopts the returned summary's overrides.
     client.post.mockImplementation(
       async (path: string, input: Record<string, unknown>) => {
         if (path === '/v1/threads/list')
           return { threads: [], nextCursor: null }
         if (path === '/v1/threads/update') {
+          expect(input.presetId).toBe(QUIET.id)
           return {
             id: input.id,
             title: 'Chat',
@@ -739,7 +745,7 @@ describe('the prompt library', () => {
       },
     )
     await act(async () => {
-      await result.current.selectPreset(DEEP_REASONER.id)
+      await result.current.selectPreset(QUIET.id)
     })
     expect(result.current.thinkingEnabled).toBe(true)
     expect(result.current.reasoningEffort).toBe('low')
