@@ -1139,7 +1139,7 @@ export const ProjectSidebar = memo(function ProjectSidebar({
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveDocument(doc.id)}
-                                  disabled={contextLoading || isBusy}
+                                  disabled={contextLoading}
                                   title="Remove"
                                   aria-label={`Remove ${doc.filename || 'unavailable document'}`}
                                   className={cn(
@@ -1147,7 +1147,7 @@ export const ProjectSidebar = memo(function ProjectSidebar({
                                     isDarkMode
                                       ? 'text-content-muted hover:bg-surface-muted hover:text-red-400'
                                       : 'text-content-muted hover:bg-surface-muted hover:text-red-600',
-                                    (contextLoading || isBusy) &&
+                                    contextLoading &&
                                       'cursor-not-allowed opacity-50',
                                   )}
                                 >
