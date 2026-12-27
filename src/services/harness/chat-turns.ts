@@ -713,7 +713,7 @@ export function chatTurns({
       threadId,
       ...chat,
       presetId: first && presetChosen ? presetId : undefined,
-      options: leaveToPreset(options, choice),
+      options: leaveToPreset(options, choice, current.thinkingChosen),
     }
     // The opening ends as the conversation would: with its signal, or with
     // a turn the chat takes meanwhile.
