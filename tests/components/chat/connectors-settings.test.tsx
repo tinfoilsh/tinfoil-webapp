@@ -1,7 +1,6 @@
 import { ConnectorsSettings } from '@/components/chat/connectors-settings'
 import { ConnectorList } from '@/hooks/use-connectors'
 import { unconfirmed, unverified } from '@/services/harness/protocol'
-import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import type { Connector, ConnectorCatalogEntry } from '@/services/harness/types'
 import {
@@ -104,12 +103,6 @@ describe('the Plugins settings', () => {
   it('connects GitHub when the harness lists it and asks before changes', async () => {
     const url = githubEntry.url
     catalogEntries = [listed, githubEntry]
-    publish({
-      session: {
-        ...session,
-        features: { ...session.features, githubConnector: true },
-      },
-    })
     answer = async (path) => {
       if (path === '/v1/metadata/favicon') return { status: 'missing' }
       if (path !== '/v1/connectors/add')

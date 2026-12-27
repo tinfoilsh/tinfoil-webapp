@@ -724,8 +724,8 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
   }, [list, cloud, keyLocked])
 
   // The catalog loads lazily from the harness when this tab opens.
-  const { catalog, retry } = useConnectorCatalog()
-  const entries = catalog?.entries
+  const { catalog, offered: catalogOffered, retry } = useConnectorCatalog()
+  const entries = catalogOffered ? (catalog?.entries ?? null) : []
 
   if (!cloud)
     return (
@@ -829,7 +829,7 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
       </div>
 
       <Discover
-        catalog={entries ?? null}
+        catalog={entries}
         retry={retry}
         connectors={connectors}
         list={list}

@@ -2,12 +2,17 @@ import {
   CONNECTOR_CATALOG_FEATURE,
   listConnectorCatalog,
 } from '@/services/harness/connectors'
-import { useHarness, useSessionFeature } from '@/services/harness/provider'
-import type { HarnessAPI } from '@/services/harness/runtime'
+import {
+  activeHarnessAPI,
+  getServerView,
+  getView,
+  subscribe,
+  type HarnessAPI,
+} from '@/services/harness/runtime'
 import { createStore, useStore } from '@/services/harness/store'
 import type { ConnectorCatalogEntry } from '@/services/harness/types'
 import { logError } from '@/utils/error-handling'
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useSyncExternalStore } from 'react'
 
 export interface ConnectorCatalog {
   entries: ConnectorCatalogEntry[]
@@ -18,17 +23,14 @@ type CatalogState =
   | { status: 'idle' | 'loading' | 'failed'; catalog: null }
   | { status: 'ready'; catalog: ConnectorCatalog }
 
-const EMPTY_CATALOG: ConnectorCatalog = {
-  entries: [],
-  websites: new Map(),
-}
-
+const IDLE_STORE = createStore<CatalogState>({ status: 'idle', catalog: null })
 const stores = new WeakMap<
   HarnessAPI,
   ReturnType<typeof createStore<CatalogState>>
 >()
 
-function storeFor(api: HarnessAPI) {
+function storeFor(api: HarnessAPI | undefined) {
+  if (!api) return IDLE_STORE
   let store = stores.get(api)
   if (!store) {
     store = createStore<CatalogState>({ status: 'idle', catalog: null })
@@ -61,14 +63,28 @@ function loadCatalog(api: HarnessAPI) {
 }
 
 export function useConnectorCatalog() {
-  const { api } = useHarness()
-  const offered = useSessionFeature(CONNECTOR_CATALOG_FEATURE)
+  const view = useSyncExternalStore(subscribe, getView, getServerView)
+  const api = activeHarnessAPI()
+  const session = view.session
+  const offered = session?.features[CONNECTOR_CATALOG_FEATURE] === true
   const store = storeFor(api)
   const { status, catalog } = useStore(store)
   useEffect(() => {
-    if (offered && store.get().status === 'idle') loadCatalog(api)
+    if (api && offered && store.get().status === 'idle') loadCatalog(api)
   }, [api, offered, store])
-  const retry = useCallback(() => loadCatalog(api), [api])
-  if (!offered) return { catalog: EMPTY_CATALOG, retry: undefined }
-  return { catalog, retry: status === 'failed' ? retry : undefined }
+  const retry = useCallback(() => {
+    if (api) loadCatalog(api)
+  }, [api])
+  if (!api || !offered) {
+    return {
+      catalog: null,
+      offered: session ? offered : true,
+      retry: undefined,
+    }
+  }
+  return {
+    catalog,
+    offered: true,
+    retry: status === 'failed' ? retry : undefined,
+  }
 }
