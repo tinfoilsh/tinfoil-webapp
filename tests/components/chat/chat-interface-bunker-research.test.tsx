@@ -816,50 +816,58 @@ describe('Bunker deep research in ChatInterface', () => {
     const streamGate = new Promise<void>((resolve) => {
       releaseStream = resolve
     })
+    let markStreamDrained!: () => void
+    const streamDrained = new Promise<void>((resolve) => {
+      markStreamDrained = resolve
+    })
     client.events.mockImplementationOnce(async function* () {
-      yield {
-        id: 0,
-        event: {
-          type: 'RUN_STARTED',
-          threadId: CHAT_ID,
-          runId: 'run-nav-1',
-          instance: 'instance-1',
-        },
-      }
-      yield {
-        id: 1,
-        event: {
-          type: 'MESSAGES_SNAPSHOT',
-          messages: [
-            ...firstChat.messages,
-            {
-              id: 'u_res',
-              role: 'user',
-              createdAt: '2026-10-22T12:01:00Z',
-              content: 'Research beacons.',
-              research: { version: 3 },
-            },
-          ],
-          hasOlder: false,
-        },
-      }
-      yield {
-        id: 2,
-        event: {
-          type: 'REASONING_MESSAGE_CHUNK',
-          messageId: 'msg_nav-reasoning',
-          delta: 'Investigating.',
-        },
-      }
-      await streamGate
-      yield {
-        id: 3,
-        event: {
-          type: 'RUN_FINISHED',
-          threadId: CHAT_ID,
-          runId: 'run-nav-1',
-          metadata: { messages: [{ id: 'msg_nav' }] },
-        },
+      try {
+        yield {
+          id: 0,
+          event: {
+            type: 'RUN_STARTED',
+            threadId: CHAT_ID,
+            runId: 'run-nav-1',
+            instance: 'instance-1',
+          },
+        }
+        yield {
+          id: 1,
+          event: {
+            type: 'MESSAGES_SNAPSHOT',
+            messages: [
+              ...firstChat.messages,
+              {
+                id: 'u_res',
+                role: 'user',
+                createdAt: '2026-10-22T12:01:00Z',
+                content: 'Research beacons.',
+                research: { version: 3 },
+              },
+            ],
+            hasOlder: false,
+          },
+        }
+        yield {
+          id: 2,
+          event: {
+            type: 'REASONING_MESSAGE_CHUNK',
+            messageId: 'msg_nav-reasoning',
+            delta: 'Investigating.',
+          },
+        }
+        await streamGate
+        yield {
+          id: 3,
+          event: {
+            type: 'RUN_FINISHED',
+            threadId: CHAT_ID,
+            runId: 'run-nav-1',
+            metadata: { messages: [{ id: 'msg_nav' }] },
+          },
+        }
+      } finally {
+        markStreamDrained()
       }
     })
 
@@ -911,6 +919,9 @@ describe('Bunker deep research in ChatInterface', () => {
     })
     expect(activeComposer()).toHaveValue(SHARED_TEXT)
 
-    releaseStream()
+    await act(async () => {
+      releaseStream()
+      await streamDrained
+    })
   })
 })
