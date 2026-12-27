@@ -440,6 +440,7 @@ export function runErrorOf(
   return {
     code: event.code,
     message: event.message,
+    ...(event.display ? { display: event.display } : {}),
     action: actionOf(event.action),
     ...(event.kind ? { kind: event.kind } : {}),
     ...(event.resetsAt ? { resetsAt: event.resetsAt } : {}),

@@ -4,6 +4,7 @@ import {
   SETTINGS_CLOUD_SYNC_ENABLED,
 } from '@/constants/storage-keys'
 import type { HarnessClient } from '@/services/harness/client'
+import { ROUTES } from '@/services/harness/protocol'
 import { REJOIN_DELAYS_MS } from '@/services/harness/run-controller'
 import { activateAPI, HarnessAPI, publish } from '@/services/harness/runtime'
 import type { RateLimit, Session, VoiceCatalog } from '@/services/harness/types'
@@ -178,6 +179,7 @@ export interface FakeClient {
   workspace: string | null
   events: Mock
   post: Mock
+  steerResearch: Mock
   upload: Mock
   download: Mock
   stream: Mock
@@ -284,6 +286,9 @@ export function signIn({
     }),
     post: vi.fn(async (path: string) =>
       path === '/v1/session' ? structuredClone(session) : unexpected(path),
+    ),
+    steerResearch: vi.fn((input: unknown, signal?: AbortSignal) =>
+      client.post(ROUTES.steer, input, signal),
     ),
     upload: vi.fn(async (path: string) => unexpected(path)),
     download: vi.fn(async (path: string) => unexpected(path)),
