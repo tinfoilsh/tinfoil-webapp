@@ -54,6 +54,8 @@ import type {
   PromptEdits,
   RateLimit,
   Session,
+  SteerInput,
+  SteerResponse,
   TokenBudget,
 } from './types'
 import { UploadQueue } from './upload-queue'
@@ -660,6 +662,19 @@ export class HarnessAPI {
   // with this API, so it is never sent once the account has changed.
   reportReply(report: ReplyReport) {
     return this.client.reportReply(report, this.lifetime.signal)
+  }
+
+  async steerResearch(
+    input: SteerInput,
+    { signal, keyless = false }: RequestOptions = {},
+  ): Promise<SteerResponse> {
+    const requestSignal = this.signal({ signal, keyless })
+    const result = await this.client.steerResearch(
+      { ...this.keyed(keyless), ...input },
+      requestSignal,
+    )
+    requestSignal.throwIfAborted()
+    return result
   }
 
   async refresh({ credentials = false }: { credentials?: boolean } = {}) {

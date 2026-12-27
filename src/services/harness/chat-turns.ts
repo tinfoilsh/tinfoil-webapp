@@ -16,6 +16,7 @@ import {
 import {
   ERROR_ACTIONS,
   ERROR_CODES,
+  RESEARCH_STEER_FEATURE,
   ROUTES,
   TIMERS_FEATURE,
   VOICE_STORED_FEATURE,
@@ -691,6 +692,38 @@ export function chatTurns({
       approved,
     })
   }
+  // Sends a live steering instruction to the open chat's active deep research
+  // run, without stopping it or starting another turn.
+  async function steer(
+    content: string,
+    clientRequestId: string = crypto.randomUUID(),
+  ) {
+    const trimmed = content.trim()
+    if (!trimmed) return false
+    const state = controller.view.get()
+    const threadId = open.get().id
+    const runId = state.runId ?? state.snapshot.thread?.activeRun?.runId
+    if (
+      !threadId ||
+      !runId ||
+      state.status !== 'streaming' ||
+      isStopping(state) ||
+      !session?.features[RESEARCH_STEER_FEATURE]
+    )
+      throw new HarnessError({
+        code: ERROR_CODES.runNotFound,
+        action: ERROR_ACTIONS.reload,
+        message: 'This research is no longer accepting steering.',
+      })
+    await controller.steer({
+      ...openStore().runKey(),
+      threadId,
+      runId,
+      clientRequestId,
+      content: trimmed,
+    })
+    return true
+  }
   // Opens a spoken conversation in the open chat, as a turn would start it:
   // a new chat takes its id and its prompt's settings. The harness answers
   // what is heard on a chat this device keeps as the device sends it here,
@@ -824,6 +857,7 @@ export function chatTurns({
     compact,
     retryToolCall,
     approve,
+    steer,
     sendQueued: async (queueId: string) =>
       controller.sendQueued(queueInput(queueId)),
     removeQueued: async (queueId: string) =>

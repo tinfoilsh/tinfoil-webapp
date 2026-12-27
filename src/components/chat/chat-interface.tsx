@@ -1103,6 +1103,33 @@ export function ChatInterface({
     if (generationBlocked) return
     void thread.compact({ options })?.catch(thread.report)
   }
+  const [isSteeringResearch, setIsSteeringResearch] = useState(false)
+  const steerActiveResearch = async () => {
+    if (currentChatIsFlagged || isSteeringResearch) return
+    const text = input.trim()
+    if (!text) return
+    setIsSteeringResearch(true)
+    try {
+      const steered = await thread.steer(text)
+      if (steered)
+        setInput((current) => (current.trim() === text ? '' : current))
+    } catch (cause) {
+      if (isAbort(cause)) return
+      logError('Failed to steer research', cause, {
+        component: 'ChatInterface',
+        action: 'steerResearch',
+        metadata: { chatId: currentChat.id },
+      })
+      toast({
+        title: 'Could not steer research',
+        description:
+          cause instanceof HarnessError ? cause.message : 'Please try again.',
+        variant: 'destructive',
+      })
+    } finally {
+      setIsSteeringResearch(false)
+    }
+  }
   // The open chat's questions widgets take answers while the chat is idle
   // and can change, and their button sends a question of the answers alone.
   const questionActions = useRef({
@@ -2545,6 +2572,7 @@ export function ChatInterface({
     selectPromptPreset: handleSetActivePreset,
     toggleWebSearch: handleWebSearchToggle,
     toggleResearch: handleResearchToggle,
+    steerResearch: () => void steerActiveResearch(),
     manageConnectors: () => handleOpenSettingsModal(PLUGINS_TAB),
     selectModel: handleModelSelect,
     clickLabel: handleLabelClick,
@@ -3869,6 +3897,12 @@ export function ChatInterface({
                             ? composerActions.toggleResearch
                             : undefined
                         }
+                        onSteerResearch={
+                          thread.canSteerResearch && !generationBlocked
+                            ? composerActions.steerResearch
+                            : undefined
+                        }
+                        isSteeringResearch={isSteeringResearch}
                         connectors={composerConnectors}
                         voice={composerVoice}
                       />
