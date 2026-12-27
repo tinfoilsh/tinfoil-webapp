@@ -53,6 +53,49 @@ test('an open panel follows the Enter preference and still sends with Ctrl+Enter
   panel.unmount()
 })
 
+test('a chrome-extension panel submits on plain Enter even with a mobile user agent', async () => {
+  await settings()
+  const { PanelConnection } = await import('../src/panel-connection')
+  const { ChatPanel } = await import('../src/panel/chat-panel')
+  vi.spyOn(PanelConnection.prototype, 'connect').mockReturnValue(() => {})
+  const sent = vi
+    .spyOn(PanelConnection.prototype, 'command')
+    .mockResolvedValue()
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+    'Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36',
+  )
+  const originalLocation = window.location
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: new URL('chrome-extension://abcdefghijklmnop/sidepanel.html'),
+  })
+  try {
+    const panel = await act(async () =>
+      render(
+        createElement(ChatPanel, {
+          owner: 'alice',
+          windowId: 1,
+          getToken: async () => null,
+          isDarkMode: false,
+        }),
+      ),
+    )
+    const input = panel.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(input, { target: { value: 'From Vivaldi panel' } })
+    expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(false)
+    await waitFor(() => expect(input).toHaveValue(''))
+    expect(
+      sent.mock.calls.map(([cmd]) => cmd.kind === 'send' && cmd.content),
+    ).toEqual(['From Vivaldi panel'])
+    panel.unmount()
+  } finally {
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: originalLocation,
+    })
+  }
+})
+
 test('an account keeps one prompt cache secret, which no other account shares', async () => {
   const { keptCacheSecret } = await settings()
   const secret = await keptCacheSecret('alice')

@@ -740,6 +740,9 @@ describe('DefaultMessageRenderer edit keyboard shortcuts', () => {
 
     it('inserts a new line on plain Enter on phones', () => {
       vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_USER_AGENT)
+      vi.spyOn(window, 'matchMedia').mockReturnValue({
+        matches: false,
+      } as MediaQueryList)
       const { onSave, textbox } = openEditorWithRevision()
 
       const notCancelled = fireEvent.keyDown(textbox, { key: 'Enter' })
@@ -752,6 +755,9 @@ describe('DefaultMessageRenderer edit keyboard shortcuts', () => {
 
     it('saves on Cmd+Enter on phones', () => {
       vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_USER_AGENT)
+      vi.spyOn(window, 'matchMedia').mockReturnValue({
+        matches: false,
+      } as MediaQueryList)
       const { onSave, textbox } = openEditorWithRevision()
 
       fireEvent.keyDown(textbox, { key: 'Enter', metaKey: true })
@@ -794,6 +800,9 @@ describe('DefaultMessageRenderer edit keyboard shortcuts', () => {
           vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
             IPHONE_USER_AGENT,
           )
+          vi.spyOn(window, 'matchMedia').mockReturnValue({
+            matches: false,
+          } as MediaQueryList)
         } else if (mode === 'Enter for new lines') {
           publish({ profile: { enterToNewlineEnabled: true } })
         }
