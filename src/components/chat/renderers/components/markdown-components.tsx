@@ -49,7 +49,7 @@ function resolveCitationPillLabel(
   if (
     !trimmed ||
     NUMERIC_CITATION_LABEL.test(trimmed) ||
-    RAW_URL_PREFIX.test(trimmed) ||
+    (!/\s/.test(trimmed) && RAW_URL_PREFIX.test(trimmed)) ||
     normalizeCitationUrl(trimmed) === normalizeCitationUrl(url)
   ) {
     return { mode: 'pill', label: getDomainName(url) }

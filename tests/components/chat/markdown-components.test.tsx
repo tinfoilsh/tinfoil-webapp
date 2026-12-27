@@ -122,6 +122,30 @@ describe('Markdown citations', () => {
     expect(longLink).not.toHaveClass('align-middle')
   })
 
+  it('keeps URL-prefixed prose as a regular wrapping link instead of a domain pill', async () => {
+    const url = 'https://github.com/org/truehdd'
+    const prose =
+      'https://github.com/org/truehdd is an experimental Atmos decoder'
+    const citationUrlTitles = new Map<string, string>()
+    addCitationSource(citationUrlTitles, url, 'truehdd')
+    fetchFavicon.mockResolvedValue({ status: 'missing' })
+
+    await act(async () => {
+      render(
+        <MessageContent
+          content={`Read [${prose}](${url}).`}
+          isDarkMode={false}
+          isStreaming={false}
+          citationUrlTitles={citationUrlTitles}
+        />,
+      )
+    })
+
+    const link = screen.getByRole('link', { name: prose })
+    expect(link).toHaveAttribute('href', url)
+    expect(link).not.toHaveClass('align-middle')
+  })
+
   it('matches citation URLs across cosmetic URL differences and encoded paths', async () => {
     const citationUrlTitles = new Map<string, string>()
     addCitationSource(citationUrlTitles, 'https://root.test', 'Root')
