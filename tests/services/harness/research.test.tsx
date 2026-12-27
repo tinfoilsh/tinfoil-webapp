@@ -492,4 +492,139 @@ describe('deep research', () => {
     })
     expect(hook.result.current.canSteerResearch).toBe(false)
   })
+
+  it('reuses clientRequestId when retrying a failed steer with the same text, and mints a new UUID once changed or accepted', async () => {
+    const hook = await openCloud(bunkerResearching)
+    let releaseFinish!: () => void
+    const finishGate = new Promise<void>((resolve) => {
+      releaseFinish = resolve
+    })
+
+    client.events.mockImplementationOnce(async function* () {
+      yield {
+        id: 0,
+        event: {
+          type: 'RUN_STARTED',
+          threadId: THREAD_ID,
+          runId: 'run-idempotent-1',
+          instance: 'instance-3',
+        },
+      }
+      yield {
+        id: 1,
+        event: {
+          type: 'MESSAGES_SNAPSHOT',
+          messages: [
+            ...stored.messages,
+            {
+              id: 'u_idem',
+              role: 'user',
+              createdAt: '2026-04-01T09:20:00Z',
+              content: 'Audit beacons.',
+              research: { version: 3 },
+            },
+          ],
+          hasOlder: false,
+        },
+      }
+      yield {
+        id: 2,
+        event: {
+          type: 'REASONING_MESSAGE_CHUNK',
+          messageId: 'msg_idem-reasoning',
+          delta: 'Searching.',
+        },
+      }
+      await finishGate
+      yield {
+        id: 3,
+        event: {
+          type: 'RUN_FINISHED',
+          threadId: THREAD_ID,
+          runId: 'run-idempotent-1',
+          metadata: { messages: [{ id: 'msg_idem' }] },
+        },
+      }
+    })
+
+    let failSteer = true
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/session') return structuredClone(bunkerResearching)
+      if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+      if (path === '/v1/threads/steer') {
+        if (failSteer) {
+          throw new HarnessError({
+            code: 'CONNECTION',
+            action: 'retry',
+            message: 'Network dropped',
+          })
+        }
+        return { accepted: true }
+      }
+      throw new Error(`Unexpected ${path}`)
+    })
+
+    let running!: Promise<boolean> | undefined
+    act(() => {
+      hook.result.current.setResearch(true)
+      running = hook.result.current.send({ content: 'Audit beacons.', options })
+    })
+    await waitFor(() => expect(hook.result.current.canSteerResearch).toBe(true))
+
+    // Attempt 1 fails with a network drop.
+    await expect(
+      hook.result.current.steer('  Focus on Maine  '),
+    ).rejects.toMatchObject({ code: 'CONNECTION' })
+    const firstId = (
+      client.steerResearch.mock.calls[0][0] as { clientRequestId: string }
+    ).clientRequestId
+
+    // Attempt 2 retries the exact same trimmed text and reuses the same clientRequestId.
+    failSteer = false
+    await act(async () => {
+      await expect(hook.result.current.steer('Focus on Maine')).resolves.toBe(
+        true,
+      )
+    })
+    const retryId = (
+      client.steerResearch.mock.calls[1][0] as { clientRequestId: string }
+    ).clientRequestId
+    expect(retryId).toBe(firstId)
+
+    // Once accepted, sending the same text again later mints a fresh UUID.
+    await act(async () => {
+      await expect(hook.result.current.steer('Focus on Maine')).resolves.toBe(
+        true,
+      )
+    })
+    const postAcceptId = (
+      client.steerResearch.mock.calls[2][0] as { clientRequestId: string }
+    ).clientRequestId
+    expect(postAcceptId).not.toBe(firstId)
+
+    // When a failed steer's text is edited before retrying, a new UUID is minted.
+    failSteer = true
+    await expect(
+      hook.result.current.steer('Check New Hampshire'),
+    ).rejects.toMatchObject({ code: 'CONNECTION' })
+    const nhId = (
+      client.steerResearch.mock.calls[3][0] as { clientRequestId: string }
+    ).clientRequestId
+
+    failSteer = false
+    await act(async () => {
+      await expect(
+        hook.result.current.steer('Check New Hampshire and Vermont'),
+      ).resolves.toBe(true)
+    })
+    const editedId = (
+      client.steerResearch.mock.calls[4][0] as { clientRequestId: string }
+    ).clientRequestId
+    expect(editedId).not.toBe(nhId)
+
+    await act(async () => {
+      releaseFinish()
+      await running
+    })
+  })
 })

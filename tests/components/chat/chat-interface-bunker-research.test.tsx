@@ -678,13 +678,239 @@ describe('Bunker deep research in ChatInterface', () => {
       ),
     ).toBeInTheDocument()
 
-    // Clicking "View work" opens the Bunker side panel with all 4 Bunker steps.
+    // Clicking "View work" opens the Bunker side panel with all 4 Bunker steps and their distinct outcomes.
     fireEvent.click(
       screen.getByRole('button', {
         name: 'View the work in the Tinfoil Bunker',
       }),
     )
     const bunkerRegion = screen.getByRole('region', { name: 'Tinfoil Bunker' })
+    // 1. remote_bash step
+    expect(
+      within(bunkerRegion).getByRole('heading', {
+        name: 'Tabulating Maine stations from USCG Light List PDF',
+      }),
+    ).toBeInTheDocument()
+    expect(within(bunkerRegion).getByText(SECRET_SCRIPT)).toBeInTheDocument()
     expect(within(bunkerRegion).getByText(SECRET_STDOUT)).toBeInTheDocument()
+    // 2. bunker_view_image step
+    expect(
+      within(bunkerRegion).getByRole('heading', {
+        name: 'Checking rendered coastal map',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(bunkerRegion).getByText('Inspected coast.png'),
+    ).toBeInTheDocument()
+    expect(
+      within(bunkerRegion).getByText('1200×800 · 4.0 KB'),
+    ).toBeInTheDocument()
+    // 3. bunker_publish_artifact step
+    expect(
+      within(bunkerRegion).getByRole('heading', {
+        name: 'Publishing verified Markdown report',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(bunkerRegion).getByText('Published Maine Lighthouses Audit'),
+    ).toBeInTheDocument()
+    expect(
+      within(bunkerRegion).getByText('markdown · 5.0 KB'),
+    ).toBeInTheDocument()
+    // 4. bunker_export step
+    expect(
+      within(bunkerRegion).getByRole('heading', {
+        name: 'Exporting station ledger CSV',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(bunkerRegion).getByText('Saved maine-stations.csv'),
+    ).toBeInTheDocument()
+    expect(within(bunkerRegion).getByText('1.0 KB')).toBeInTheDocument()
+  })
+
+  it('does not erase a draft in a newly opened chat when an in-flight steer from the previous chat resolves', async () => {
+    const OTHER_CHAT_ID = '8233746419001_2d5f8b63-1b3c-4a8f-9e2b-6c7d8e9f0a11'
+    signIn({ cloud: true, session: BUNKER_RESEARCH_SESSION })
+
+    let resolveSteer!: (value: { accepted: true }) => void
+    const heldSteer = new Promise<{ accepted: true }>((resolve) => {
+      resolveSteer = resolve
+    })
+
+    const firstChat = {
+      ...storedThread(CHAT_ID, {
+        title: 'First research',
+        messages: [
+          {
+            id: 'u0',
+            role: 'user',
+            createdAt: '2026-10-22T12:00:00Z',
+            content: 'Start.',
+          },
+          {
+            id: 'a0',
+            role: 'assistant',
+            createdAt: '2026-10-22T12:00:05Z',
+            content: 'Ready.',
+            timeline: [{ id: 'c0', type: 'content', content: 'Ready.' }],
+          },
+        ],
+      }),
+      titleState: 'generated' as const,
+      messageCount: 2,
+      hasOlder: false,
+    }
+    const secondChat = {
+      ...storedThread(OTHER_CHAT_ID, {
+        title: 'Second chat',
+        messages: [
+          {
+            id: 'u_other',
+            role: 'user',
+            createdAt: '2026-10-22T12:05:00Z',
+            content: 'Earlier question.',
+          },
+          {
+            id: 'a_other',
+            role: 'assistant',
+            createdAt: '2026-10-22T12:05:05Z',
+            content: 'Second chat ready.',
+            timeline: [
+              {
+                id: 'c_other',
+                type: 'content',
+                content: 'Second chat ready.',
+              },
+            ],
+          },
+        ],
+      }),
+      titleState: 'generated' as const,
+      messageCount: 2,
+      hasOlder: false,
+    }
+
+    client.post.mockImplementation(async (path: string, body: unknown) => {
+      if (path === '/v1/session')
+        return structuredClone(BUNKER_RESEARCH_SESSION)
+      if (path === '/v1/projects/list')
+        return { projects: [], nextCursor: null }
+      if (path === '/v1/artifacts/thread') return { artifacts: [] }
+      if (path === '/v1/threads/steer') return heldSteer
+      if (path === '/v1/threads/list') {
+        return {
+          threads: [firstChat, secondChat],
+          nextCursor: null,
+        }
+      }
+      if (path === '/v1/threads/get') {
+        const id = (body as { id?: string })?.id
+        if (id === CHAT_ID) return structuredClone(firstChat)
+        if (id === OTHER_CHAT_ID) return structuredClone(secondChat)
+      }
+      throw new Error(`Unexpected ${path}`)
+    })
+
+    let releaseStream!: () => void
+    const streamGate = new Promise<void>((resolve) => {
+      releaseStream = resolve
+    })
+    client.events.mockImplementationOnce(async function* () {
+      yield {
+        id: 0,
+        event: {
+          type: 'RUN_STARTED',
+          threadId: CHAT_ID,
+          runId: 'run-nav-1',
+          instance: 'instance-1',
+        },
+      }
+      yield {
+        id: 1,
+        event: {
+          type: 'MESSAGES_SNAPSHOT',
+          messages: [
+            ...firstChat.messages,
+            {
+              id: 'u_res',
+              role: 'user',
+              createdAt: '2026-10-22T12:01:00Z',
+              content: 'Research beacons.',
+              research: { version: 3 },
+            },
+          ],
+          hasOlder: false,
+        },
+      }
+      yield {
+        id: 2,
+        event: {
+          type: 'REASONING_MESSAGE_CHUNK',
+          messageId: 'msg_nav-reasoning',
+          delta: 'Investigating.',
+        },
+      }
+      await streamGate
+      yield {
+        id: 3,
+        event: {
+          type: 'RUN_FINISHED',
+          threadId: CHAT_ID,
+          runId: 'run-nav-1',
+          metadata: { messages: [{ id: 'msg_nav' }] },
+        },
+      }
+    })
+
+    render(
+      <ProjectProvider>
+        <ChatInterface suppressIntroModals initialChatId={CHAT_ID} />
+      </ProjectProvider>,
+    )
+
+    await screen.findByText('Ready.')
+    fireEvent.click(screen.getByRole('button', { name: 'Input options' }))
+    fireEvent.click(
+      screen.getByRole('menuitemcheckbox', { name: /Deep research/i }),
+    )
+    const activeComposer = () =>
+      screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(activeComposer(), {
+      target: { value: 'Research beacons.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    await waitFor(() =>
+      expect(activeComposer()).toHaveAttribute(
+        'placeholder',
+        'Steer research or reply...',
+      ),
+    )
+
+    // Submit a steer that stays in flight while the user switches to Second chat.
+    const SHARED_TEXT = 'Focus on offshore stations'
+    fireEvent.change(activeComposer(), { target: { value: SHARED_TEXT } })
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Steer research' }),
+    )
+    await waitFor(() => expect(client.steerResearch).toHaveBeenCalledOnce())
+
+    // Expand the sidebar and navigate to Second chat while steer is still in flight.
+    fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }))
+    fireEvent.click(await screen.findByText('Second chat'))
+    await screen.findByText('Second chat ready.')
+
+    // Even when the user types the exact same text in Second chat, resolving the
+    // earlier chat's steer must not clear Second chat's composer draft.
+    fireEvent.change(activeComposer(), { target: { value: SHARED_TEXT } })
+    expect(activeComposer()).toHaveValue(SHARED_TEXT)
+
+    await act(async () => {
+      resolveSteer({ accepted: true })
+    })
+    expect(activeComposer()).toHaveValue(SHARED_TEXT)
+
+    releaseStream()
   })
 })

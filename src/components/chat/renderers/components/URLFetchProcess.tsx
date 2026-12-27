@@ -22,6 +22,15 @@ interface URLFetchProcessProps {
   hidePassedFooter?: boolean
 }
 
+interface WebDownloadProcessProps {
+  downloads: WebDownloadState[]
+  startedAt?: number
+  inGroup?: boolean
+  hidePassedFooter?: boolean
+}
+
+type PromptInjectionBadgeStatus = ReturnType<typeof getFetchInjectionStatus>
+
 // Max favicons shown inline next to the "Read N links" label before
 // the remainder collapses into a "+N" badge.
 const INLINE_FAVICON_LIMIT = 4
@@ -46,28 +55,27 @@ function FetchSpinner() {
   )
 }
 
-/// Single row rendering one fetched URL inside the expanded list.
-/// Always compact: the verb ("Read"/"Reading") is conveyed by the
-/// collapsible header, so rows just show favicon + host/path.
-function URLFetchRow({
-  fetch,
-  showBadge,
+/// Single row rendering one fetched or downloaded URL inside the expanded list.
+/// Always compact: the verb ("Read"/"Reading" or "Downloaded"/"Downloading") is
+/// conveyed by the collapsible header, so rows just show favicon + host/path.
+function URLItemRow({
+  url,
+  isPending,
+  isError,
+  badgeStatus,
 }: {
-  fetch: URLFetchState
-  showBadge: boolean
+  url: string
+  isPending: boolean
+  isError: boolean
+  badgeStatus: PromptInjectionBadgeStatus
 }) {
-  const isError = fetch.status === 'failed' || fetch.status === 'blocked'
-  const badgeStatus = showBadge ? getFetchInjectionStatus(fetch) : null
   return (
     <div className="flex min-h-7 items-start gap-2 py-1 text-sm">
       <span className="flex h-5 shrink-0 items-center">
-        {fetch.status === 'fetching' ? (
+        {isPending ? (
           <FetchSpinner />
         ) : (
-          <Favicon
-            url={fetch.url}
-            className="h-3.5 w-3.5 shrink-0 rounded-sm"
-          />
+          <Favicon url={url} className="h-3.5 w-3.5 shrink-0 rounded-sm" />
         )}
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -78,7 +86,7 @@ function URLFetchRow({
               : 'text-content-primary/60'
           }`}
         >
-          {getDisplayUrl(fetch.url)}
+          {getDisplayUrl(url)}
         </span>
         {badgeStatus && <PromptInjectionNotice status={badgeStatus} />}
       </div>
@@ -118,6 +126,86 @@ function InlineFavicons({
   )
 }
 
+function URLItemsProcess<T extends { id: string; url: string }>({
+  items,
+  label,
+  isRunning,
+  allPassed,
+  startedAt,
+  inGroup = false,
+  hidePassedFooter = false,
+  isItemPending,
+  isItemError,
+  getItemBadge,
+}: {
+  items: readonly T[]
+  label: string
+  isRunning: boolean
+  allPassed: boolean
+  startedAt?: number
+  inGroup?: boolean
+  hidePassedFooter?: boolean
+  isItemPending: (item: T) => boolean
+  isItemError: (item: T) => boolean
+  getItemBadge: (item: T) => PromptInjectionBadgeStatus
+}) {
+  const [isExpanded, setIsExpanded] = useState(false)
+  const detailsId = useId()
+  const showFooter = allPassed && !hidePassedFooter
+  if (items.length === 0) return null
+
+  return (
+    <div>
+      <StepHeader
+        label={<span className="font-medium">{label}</span>}
+        extra={<InlineFavicons items={items} />}
+        isRunning={isRunning}
+        startedAt={startedAt}
+        isExpanded={isExpanded}
+        onToggle={() => setIsExpanded((v) => !v)}
+        detailsId={detailsId}
+        truncate
+      />
+
+      <StepDetails
+        id={detailsId}
+        isExpanded={isExpanded}
+        inGroup={inGroup}
+        boxClassName="divide-y divide-border-subtle"
+      >
+        <div
+          className={
+            inGroup
+              ? 'flex flex-col gap-0.5'
+              : 'flex flex-col gap-0.5 px-3 py-1.5'
+          }
+        >
+          {items.map((item) => (
+            <URLItemRow
+              key={item.id}
+              url={item.url}
+              isPending={isItemPending(item)}
+              isError={isItemError(item)}
+              badgeStatus={!allPassed ? getItemBadge(item) : null}
+            />
+          ))}
+        </div>
+        {showFooter && (
+          <div
+            className={
+              inGroup
+                ? 'mt-1.5 border-t border-border-subtle pt-2'
+                : 'px-3 py-2'
+            }
+          >
+            <PromptInjectionNotice status="passed" />
+          </div>
+        )}
+      </StepDetails>
+    </div>
+  )
+}
+
 export function isAnyURLFetching(urlFetches: URLFetchState[]): boolean {
   return urlFetches.some((f) => f.status === 'fetching')
 }
@@ -139,103 +227,26 @@ export const URLFetchProcess = memo(function URLFetchProcess({
   inGroup = false,
   hidePassedFooter = false,
 }: URLFetchProcessProps) {
-  const [isExpanded, setIsExpanded] = useState(false)
-  const detailsId = useId()
   const anyFetching = useMemo(() => isAnyURLFetching(urlFetches), [urlFetches])
   const label = useMemo(() => getURLFetchHeaderLabel(urlFetches), [urlFetches])
   const allPassed = useMemo(() => areAllFetchesPassed(urlFetches), [urlFetches])
-  const showFooter = allPassed && !hidePassedFooter
-  if (urlFetches.length === 0) return null
-
   return (
-    <div>
-      <StepHeader
-        label={<span className="font-medium">{label}</span>}
-        extra={<InlineFavicons items={urlFetches} />}
-        isRunning={anyFetching}
-        startedAt={startedAt}
-        isExpanded={isExpanded}
-        onToggle={() => setIsExpanded((v) => !v)}
-        detailsId={detailsId}
-        truncate
-      />
-
-      <StepDetails
-        id={detailsId}
-        isExpanded={isExpanded}
-        inGroup={inGroup}
-        boxClassName="divide-y divide-border-subtle"
-      >
-        <div
-          className={
-            inGroup
-              ? 'flex flex-col gap-0.5'
-              : 'flex flex-col gap-0.5 px-3 py-1.5'
-          }
-        >
-          {urlFetches.map((fetch) => (
-            <URLFetchRow key={fetch.id} fetch={fetch} showBadge={!allPassed} />
-          ))}
-        </div>
-        {showFooter && (
-          <div
-            className={
-              inGroup
-                ? 'mt-1.5 border-t border-border-subtle pt-2'
-                : 'px-3 py-2'
-            }
-          >
-            <PromptInjectionNotice status="passed" />
-          </div>
-        )}
-      </StepDetails>
-    </div>
+    <URLItemsProcess
+      items={urlFetches}
+      label={label}
+      isRunning={anyFetching}
+      allPassed={allPassed}
+      startedAt={startedAt}
+      inGroup={inGroup}
+      hidePassedFooter={hidePassedFooter}
+      isItemPending={(fetch) => fetch.status === 'fetching'}
+      isItemError={(fetch) =>
+        fetch.status === 'failed' || fetch.status === 'blocked'
+      }
+      getItemBadge={getFetchInjectionStatus}
+    />
   )
 })
-
-interface WebDownloadProcessProps {
-  downloads: WebDownloadState[]
-  startedAt?: number
-  inGroup?: boolean
-  hidePassedFooter?: boolean
-}
-
-function WebDownloadRow({
-  download,
-  showBadge,
-}: {
-  download: WebDownloadState
-  showBadge: boolean
-}) {
-  const isError = download.status === 'failed' || download.status === 'blocked'
-  const badgeStatus = showBadge ? getDownloadInjectionStatus(download) : null
-  return (
-    <div className="flex min-h-7 items-start gap-2 py-1 text-sm">
-      <span className="flex h-5 shrink-0 items-center">
-        {download.status === 'downloading' ? (
-          <FetchSpinner />
-        ) : (
-          <Favicon
-            url={download.url}
-            className="h-3.5 w-3.5 shrink-0 rounded-sm"
-          />
-        )}
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span
-          className={`truncate ${
-            isError
-              ? 'text-content-primary/40 line-through'
-              : 'text-content-primary/60'
-          }`}
-        >
-          {getDisplayUrl(download.url)}
-        </span>
-        {badgeStatus && <PromptInjectionNotice status={badgeStatus} />}
-      </div>
-    </div>
-  )
-}
 
 export function isAnyFileDownloading(downloads: WebDownloadState[]): boolean {
   return downloads.some((download) => download.status === 'downloading')
@@ -251,6 +262,16 @@ export function getWebDownloadHeaderLabel(
   const completedCount = downloads.filter(
     (download) => download.status === 'completed',
   ).length
+  if (completedCount === 0) {
+    const allBlocked =
+      count > 0 &&
+      downloads.every(
+        (download) =>
+          download.status === 'blocked' ||
+          download.injectionCheck === 'blocked',
+      )
+    return allBlocked ? 'Download blocked' : 'Download failed'
+  }
   return `Downloaded ${completedCount} file${completedCount === 1 ? '' : 's'}`
 }
 
@@ -260,63 +281,26 @@ export const WebDownloadProcess = memo(function WebDownloadProcess({
   inGroup = false,
   hidePassedFooter = false,
 }: WebDownloadProcessProps) {
-  const [isExpanded, setIsExpanded] = useState(false)
-  const detailsId = useId()
   const anyDownloading = useMemo(
     () => isAnyFileDownloading(downloads),
     [downloads],
   )
   const label = useMemo(() => getWebDownloadHeaderLabel(downloads), [downloads])
   const allPassed = useMemo(() => areAllDownloadsPassed(downloads), [downloads])
-  const showFooter = allPassed && !hidePassedFooter
-  if (downloads.length === 0) return null
-
   return (
-    <div>
-      <StepHeader
-        label={<span className="font-medium">{label}</span>}
-        extra={<InlineFavicons items={downloads} />}
-        isRunning={anyDownloading}
-        startedAt={startedAt}
-        isExpanded={isExpanded}
-        onToggle={() => setIsExpanded((v) => !v)}
-        detailsId={detailsId}
-        truncate
-      />
-
-      <StepDetails
-        id={detailsId}
-        isExpanded={isExpanded}
-        inGroup={inGroup}
-        boxClassName="divide-y divide-border-subtle"
-      >
-        <div
-          className={
-            inGroup
-              ? 'flex flex-col gap-0.5'
-              : 'flex flex-col gap-0.5 px-3 py-1.5'
-          }
-        >
-          {downloads.map((download) => (
-            <WebDownloadRow
-              key={download.id}
-              download={download}
-              showBadge={!allPassed}
-            />
-          ))}
-        </div>
-        {showFooter && (
-          <div
-            className={
-              inGroup
-                ? 'mt-1.5 border-t border-border-subtle pt-2'
-                : 'px-3 py-2'
-            }
-          >
-            <PromptInjectionNotice status="passed" />
-          </div>
-        )}
-      </StepDetails>
-    </div>
+    <URLItemsProcess
+      items={downloads}
+      label={label}
+      isRunning={anyDownloading}
+      allPassed={allPassed}
+      startedAt={startedAt}
+      inGroup={inGroup}
+      hidePassedFooter={hidePassedFooter}
+      isItemPending={(download) => download.status === 'downloading'}
+      isItemError={(download) =>
+        download.status === 'failed' || download.status === 'blocked'
+      }
+      getItemBadge={getDownloadInjectionStatus}
+    />
   )
 })
