@@ -8,10 +8,14 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { sanitizeUrl } from '@braintree/sanitize-url'
-import { createContext, useContext } from 'react'
+import { createContext, isValidElement, useContext } from 'react'
 import type { Components } from 'react-markdown'
-import { lookupCitationTitle } from './citation-url'
+import { lookupCitationTitle, normalizeCitationUrl } from './citation-url'
 import { ExpandableTable } from './ExpandableTable'
+
+const MAX_CITATION_PILL_LABEL_LENGTH = 40
+const NUMERIC_CITATION_LABEL = /^\[?\d+\]?$/
+const RAW_URL_PREFIX = /^(?:https?:\/\/|www\.)/i
 
 function getDomainName(url: string): string {
   try {
@@ -24,9 +28,49 @@ function getDomainName(url: string): string {
   }
 }
 
-function CitationPill({ url, title }: { url: string; title?: string }) {
+function extractLinkText(node: React.ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') {
+    return String(node)
+  }
+  if (Array.isArray(node)) {
+    return node.map(extractLinkText).join('')
+  }
+  if (isValidElement<{ children?: React.ReactNode }>(node)) {
+    return extractLinkText(node.props.children)
+  }
+  return ''
+}
+
+function resolveCitationPillLabel(
+  children: React.ReactNode,
+  url: string,
+): { mode: 'pill'; label: string } | { mode: 'link' } {
+  const trimmed = extractLinkText(children).trim()
+  if (
+    !trimmed ||
+    NUMERIC_CITATION_LABEL.test(trimmed) ||
+    RAW_URL_PREFIX.test(trimmed) ||
+    normalizeCitationUrl(trimmed) === normalizeCitationUrl(url)
+  ) {
+    return { mode: 'pill', label: getDomainName(url) }
+  }
+  if (trimmed.length > MAX_CITATION_PILL_LABEL_LENGTH) {
+    return { mode: 'link' }
+  }
+  return { mode: 'pill', label: trimmed }
+}
+
+function CitationPill({
+  url,
+  title,
+  label,
+}: {
+  url: string
+  title?: string
+  label?: string
+}) {
   const sanitizedHref = sanitizeUrl(url)
-  const domain = getDomainName(url)
+  const displayLabel = label || getDomainName(url)
 
   return (
     <Tooltip delayDuration={300}>
@@ -35,15 +79,15 @@ function CitationPill({ url, title }: { url: string; title?: string }) {
           href={sanitizedHref}
           target="_blank"
           rel="noopener noreferrer"
-          className="not-prose mx-0.5 inline-flex max-w-full items-center gap-1.5 rounded-full bg-content-primary/[0.06] py-0.5 pl-1 pr-2 align-middle font-mono text-sm leading-none text-content-secondary no-underline transition-colors hover:bg-content-primary/10 hover:text-link focus-visible:ring-2 focus-visible:ring-ring"
+          className="not-prose mx-0.5 inline-flex max-w-full items-center gap-1.5 rounded-full bg-content-primary/[0.06] py-0.5 pl-1 pr-2 align-middle text-sm font-medium leading-none text-content-secondary no-underline transition-colors hover:bg-content-primary/10 hover:text-link focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span
-            className="inline-flex h-[1.1em] w-[1.1em] shrink-0 items-center justify-center rounded-full bg-white"
+            className="inline-flex h-[1.15em] w-[1.15em] shrink-0 items-center justify-center rounded-full bg-white"
             aria-hidden="true"
           >
             <Favicon url={url} className="h-full w-full rounded-full p-[1px]" />
           </span>
-          <span className="min-w-0 [overflow-wrap:anywhere]">{domain}</span>
+          <span className="min-w-0 truncate">{displayLabel}</span>
         </a>
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-xs">
@@ -243,7 +287,47 @@ function createMarkdownComponents(columnMaxWidth?: number): Components {
       // hyperlink for any other external link.
       const citation = lookupCitationTitle(citationUrlTitles, href)
       if (href && citation.matched) {
-        return <CitationPill url={href} title={citation.title} />
+        const resolved = resolveCitationPillLabel(children, href)
+        if (resolved.mode === 'pill') {
+          return (
+            <CitationPill
+              url={href}
+              title={citation.title}
+              label={resolved.label}
+            />
+          )
+        }
+        const sanitizedCitationHref = sanitizeUrl(href)
+        const linkEl = (
+          <a
+            {...props}
+            href={sanitizedCitationHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline align-baseline text-link underline hover:underline-offset-2"
+          >
+            {children}
+          </a>
+        )
+        if (!citation.title) return linkEl
+        return (
+          <Tooltip delayDuration={300}>
+            <TooltipTrigger asChild>{linkEl}</TooltipTrigger>
+            <TooltipContent side="top" className="max-w-xs">
+              <p className="text-sm font-medium leading-tight">
+                {citation.title}
+              </p>
+              <a
+                href={sanitizedCitationHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block truncate text-xs text-link hover:underline"
+              >
+                {href}
+              </a>
+            </TooltipContent>
+          </Tooltip>
+        )
       }
       const sanitizedHref = sanitizeUrl(href)
       return (
