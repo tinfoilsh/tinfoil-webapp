@@ -59,10 +59,36 @@ const deviceStore = (api: HarnessAPI) =>
 // The manifest a conversations export lists what it left out in.
 const EXPORT_MANIFEST = 'manifest.json'
 
+const PROJECT_EXPORT_FALLBACK_FILENAME = 'tinfoil-project-export.zip'
+const MAX_PROJECT_FILENAME_SLUG = 64
+
+function archiveFilenameFromHeader(
+  header: string | null,
+  fallback: string,
+): string {
+  if (!header) return fallback
+  const match = /filename="([^"]+)"|filename=([^;\s]+)/i.exec(header)
+  const raw = (match?.[1] ?? match?.[2] ?? '').trim()
+  return raw || fallback
+}
+
+function fallbackProjectExportFilename(projectName: string): string {
+  const slug = projectName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, MAX_PROJECT_FILENAME_SLUG)
+  return slug ? `${slug}-export.zip` : PROJECT_EXPORT_FALLBACK_FILENAME
+}
+
 // What a conversations export could not include, as its manifest lists it.
 // An archive whose manifest cannot be read was still saved, so it lists
 // nothing.
-async function exportWarnings(archive: Blob): Promise<string[]> {
+async function exportWarnings(
+  archive: Blob,
+  archiveNoun: 'backup' | 'export' = 'backup',
+): Promise<string[]> {
   let reader: ZipReader<Blob> | undefined
   try {
     const { BlobReader, TextWriter, ZipReader } = await import('@zip.js/zip.js')
@@ -82,7 +108,7 @@ async function exportWarnings(archive: Blob): Promise<string[]> {
       const notes = []
       if (missing)
         notes.push(
-          `The backup omitted ${missing} ${missing === 1 ? 'item' : 'items'}.`,
+          `The ${archiveNoun} omitted ${missing} ${missing === 1 ? 'item' : 'items'}.`,
         )
       if (detached)
         notes.push(
@@ -280,6 +306,32 @@ export async function exportClaudeProjects(
   const exported = countClaudeProjects(await blob.text())
   if (exported.projects > 0) saveDownload(blob, 'projects.json')
   return exported
+}
+
+export async function exportProjectArchive(
+  projectId: string,
+  projectName: string,
+  {
+    signal,
+    onProgress,
+  }: { signal?: AbortSignal; onProgress?: (received: number) => void } = {},
+): Promise<{ warnings: string[] }> {
+  const api = harnessAPI()
+  const form = new FormData()
+  form.append(
+    'options',
+    JSON.stringify({ format: 'project', projectId, key: api.key() }),
+  )
+  const response = await api.multipart(ROUTES.export, form, { signal })
+  const archive = await receive(response, onProgress)
+  signal?.throwIfAborted()
+  const filename = archiveFilenameFromHeader(
+    response.headers.get('Content-Disposition'),
+    fallbackProjectExportFilename(projectName),
+  )
+  saveDownload(archive, filename)
+  const warnings = await exportWarnings(archive, 'export')
+  return { warnings }
 }
 
 export type ImportTarget = 'cloud' | 'device'

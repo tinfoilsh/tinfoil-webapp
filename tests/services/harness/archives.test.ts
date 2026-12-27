@@ -1,5 +1,6 @@
 import {
   exportArchive,
+  exportProjectArchive,
   ImportSequenceError,
   runImports,
   type ImportStatusResponse,
@@ -591,5 +592,109 @@ describe('runImports', () => {
     expect((error as ImportSequenceError).cause).toMatchObject({
       detail: { code: 'INVALID_STREAM', action: 'stop' },
     })
+  })
+})
+
+describe('exportProjectArchive', () => {
+  it('posts format project with projectId and key, uses Content-Disposition filename, and reads manifest omissions', async () => {
+    const { BlobWriter, TextReader, ZipWriter } = await import('@zip.js/zip.js')
+    const writer = new ZipWriter(new BlobWriter('application/zip'), {
+      useWebWorkers: false,
+    })
+    await writer.add(
+      'manifest.json',
+      new TextReader(
+        JSON.stringify({
+          format: 'tinfoil-project-export',
+          version: 1,
+          complete: false,
+          omissions: [
+            {
+              kind: 'original_file',
+              source_id: 'doc-1',
+              category: 'unavailable',
+              reason: 'attachment_unreadable',
+            },
+          ],
+        }),
+      ),
+    )
+    const zipBlob = await writer.close()
+    const zipBytes = new Uint8Array(await zipBlob.arrayBuffer())
+
+    let downloadedName = ''
+    const createObjectURL = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:project-export')
+    const revokeObjectURL = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => {})
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        downloadedName = this.download
+      })
+
+    try {
+      client.multipart.mockResolvedValueOnce(
+        new Response(zipBytes, {
+          headers: {
+            'Content-Type': 'application/zip',
+            'Content-Disposition':
+              'attachment; filename="atmos-research-export.zip"',
+          },
+        }),
+      )
+
+      const result = await exportProjectArchive('proj-1', 'Atmos Research')
+
+      expect(client.multipart).toHaveBeenCalledOnce()
+      const [path, form] = client.multipart.mock.calls[0] as [string, FormData]
+      expect(path).toBe('/v1/export')
+      expect(JSON.parse(form.get('options') as string)).toEqual({
+        format: 'project',
+        projectId: 'proj-1',
+        key: KEY,
+      })
+      expect(downloadedName).toBe('atmos-research-export.zip')
+      expect(result.warnings).toEqual([
+        'The export omitted 1 item.',
+        'Check manifest.json before deleting your data.',
+      ])
+    } finally {
+      createObjectURL.mockRestore()
+      revokeObjectURL.mockRestore()
+      click.mockRestore()
+    }
+  })
+
+  it('falls back to a slugified project filename when Content-Disposition is absent', async () => {
+    let downloadedName = ''
+    const createObjectURL = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:project-export-fallback')
+    const revokeObjectURL = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => {})
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        downloadedName = this.download
+      })
+
+    try {
+      client.multipart.mockResolvedValueOnce(
+        new Response(new Uint8Array([0x50, 0x4b, 0x05, 0x06]), {
+          headers: { 'Content-Type': 'application/zip' },
+        }),
+      )
+
+      await exportProjectArchive('proj-2', 'Tax Notes 2026!')
+      expect(downloadedName).toBe('tax-notes-2026-export.zip')
+    } finally {
+      createObjectURL.mockRestore()
+      revokeObjectURL.mockRestore()
+      click.mockRestore()
+    }
   })
 })
