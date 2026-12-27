@@ -59,6 +59,7 @@ export const ROUTES = {
   artifactsList: '/v1/artifacts/list',
   artifactGet: '/v1/artifacts/get',
   artifactsThread: '/v1/artifacts/thread',
+  connectorsCatalog: '/v1/connectors/catalog',
   connectorsList: '/v1/connectors/list',
   connectorsAdd: '/v1/connectors/add',
   connectorsAuthorize: '/v1/connectors/authorize',

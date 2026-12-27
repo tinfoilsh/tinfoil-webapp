@@ -8,7 +8,6 @@ import {
 import { useConnectors, type ConnectorList } from '@/hooks/use-connectors'
 import {
   describeConnectorError,
-  GITHUB_CONNECTOR,
   GITHUB_CONNECTOR_FEATURE,
   GITHUB_REPOSITORIES,
   isConnected,
@@ -42,8 +41,7 @@ import { PiSpinner } from 'react-icons/pi'
 import { ConfirmDialog } from './components/confirm-dialog'
 import { ConnectorIcon } from './components/connector-icon'
 
-// A server the catalog lists, as src/constants/connector-catalog.json holds
-// it.
+// A server the harness's connector catalog lists.
 type CatalogEntry = ConnectorCatalog['entries'][number]
 
 // How many catalog servers show at first, and how many more each "Show
@@ -725,16 +723,9 @@ export function ConnectorsSettings({ isDarkMode }: { isDarkMode: boolean }) {
     return () => window.removeEventListener('focus', refresh)
   }, [list, cloud, keyLocked])
 
-  // The catalog loads with this tab, apart from the rest of the app.
+  // The catalog loads lazily from the harness when this tab opens.
   const { catalog, retry } = useConnectorCatalog()
-  const githubOffered = useSessionFeature(GITHUB_CONNECTOR_FEATURE)
-  const entries = useMemo(
-    () =>
-      catalog?.entries.filter(
-        (entry) => entry.url !== GITHUB_CONNECTOR || githubOffered,
-      ),
-    [catalog, githubOffered],
-  )
+  const entries = catalog?.entries
 
   if (!cloud)
     return (
