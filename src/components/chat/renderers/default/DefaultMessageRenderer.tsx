@@ -76,6 +76,18 @@ const ReportReplyModalLazy = dynamic(
   { ssr: false },
 )
 
+const blockFetchedSources = (
+  block: NonNullable<MessageRenderProps['message']['timeline']>[number],
+) => {
+  if (block.type === 'url_fetches') {
+    return block.fetches.flatMap((fetch) => fetch.sources ?? [])
+  }
+  if (block.type === 'web_download') {
+    return block.downloads.flatMap((download) => download.sources ?? [])
+  }
+  return []
+}
+
 const hasVisibleAssistantMessage = (message: MessageRenderProps['message']) =>
   !!message.content || !!message.timeline?.length
 
@@ -167,11 +179,7 @@ const DefaultMessageComponent = ({
         ...displayTimeline.flatMap((block) =>
           block.type === 'web_search'
             ? (block.state.sources ?? [])
-            : block.type === 'url_fetches'
-              ? block.fetches.flatMap((fetch) => fetch.sources ?? [])
-              : block.type === 'web_download'
-                ? block.downloads.flatMap((download) => download.sources ?? [])
-                : [],
+            : blockFetchedSources(block),
         ),
       ]
     const lastSearch = displayTimeline.findLast(
@@ -192,13 +200,7 @@ const DefaultMessageComponent = ({
       ...displayTimeline.flatMap((block) =>
         block.type === 'web_search' ? (block.state.sources ?? []) : [],
       ),
-      ...displayTimeline.flatMap((block) =>
-        block.type === 'url_fetches'
-          ? block.fetches.flatMap((fetch) => fetch.sources ?? [])
-          : block.type === 'web_download'
-            ? block.downloads.flatMap((download) => download.sources ?? [])
-            : [],
-      ),
+      ...displayTimeline.flatMap(blockFetchedSources),
     ])
       addCitationSource(titles, url, title)
     if (priorCitationEntries) {
