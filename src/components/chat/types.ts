@@ -48,6 +48,16 @@ export type URLFetchState = {
   injectionCheck?: PromptInjectionCheckStatus
 }
 
+export type WebDownloadState = {
+  id: string
+  url: string
+  status: 'downloading' | 'completed' | 'failed' | 'blocked'
+  sources?: WebSearchSource[]
+  injectionCheck?: PromptInjectionCheckStatus
+  contentType?: string
+  sizeBytes?: number
+}
+
 // Wall-clock stamps (epoch ms) recorded while streaming so a running step
 // can show how long it has run. Absent on legacy messages and on builders
 // constructed without a clock.
@@ -76,6 +86,36 @@ export type TimelineURLFetchBlock = TimelineTiming & {
   type: 'url_fetches'
   id: string
   fetches: URLFetchState[]
+}
+
+export type TimelineWebDownloadBlock = TimelineTiming & {
+  type: 'web_download'
+  id: string
+  downloads: WebDownloadState[]
+}
+
+export type ResearchSubtopicTask = {
+  id: string
+  title: string
+  status: 'running' | 'completed' | 'failed' | 'stopped'
+  searches?: number
+  pagesRead?: number
+  commandsRun?: number
+  latestNote?: string
+}
+
+export type TimelineResearchSubtopicsBlock = TimelineTiming & {
+  type: 'research_subtopics'
+  id: string
+  status: 'running' | 'completed' | 'failed' | 'stopped'
+  tasks: ResearchSubtopicTask[]
+  progressNotes: string[]
+}
+
+export type TimelineResearchSteerBlock = TimelineTiming & {
+  type: 'research_steer'
+  id: string
+  content: string
 }
 
 // What a command printed, as the Bunker returned it.
@@ -199,6 +239,9 @@ export type TimelineBlock =
   | TimelineThinkingBlock
   | TimelineWebSearchBlock
   | TimelineURLFetchBlock
+  | TimelineWebDownloadBlock
+  | TimelineResearchSubtopicsBlock
+  | TimelineResearchSteerBlock
   | TimelineBunkerStepBlock
   | TimelineContentBlock
   | TimelineToolCallBlock

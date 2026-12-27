@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { messageOutputContent } from './renderers/default/timeline-segments'
 import type { Message } from './types'
 
 const RESPONDING_ANNOUNCEMENT = 'Al is responding'
@@ -44,7 +45,7 @@ export function ChatAnnouncer({
     if (!isGenerating && wasGenerating) {
       const lastMessage = messages[messages.length - 1]
       if (lastMessage?.role === 'assistant') {
-        const text = lastMessage.content?.trim()
+        const text = messageOutputContent(lastMessage).trim()
         if (text) region.textContent = text
       }
     }
