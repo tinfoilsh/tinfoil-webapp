@@ -60,7 +60,7 @@ tabs or devices.
 Keep an in-session display map keyed by `HarnessAPI` so navigating before Clerk
 refreshes does not show the announcement twice. Wait until the tab is visible
 (`!document.hidden`, listening for `visibilitychange`) before marking it seen,
-and retry a failed save on dismiss or the next eligible chat without re-showing
+and retry a failed save on the next eligible chat without re-showing
 the popup.
 
 Gate announcements on the feature being enabled for the active session, a
