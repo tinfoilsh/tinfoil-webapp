@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from '@tinfoil/chat-client/models'
 import type { IconType } from '@tinfoilsh/tinfoil-icons'
 
 // Optional per-preset chat settings applied once when the preset is
@@ -8,6 +9,8 @@ export type PromptPresetSettings = {
   // Model picker id (a real model name or the Auto id).
   model?: string
   webSearchEnabled?: boolean
+  thinkingEnabled?: boolean
+  reasoningEffort?: ReasoningEffort
 }
 
 export type PromptPreset = PromptPresetSettings & {

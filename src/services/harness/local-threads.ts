@@ -177,6 +177,12 @@ function summaryOf(
     projectId: null,
     pinned: thread.pinned === true,
     webSearchEnabled: thread.webSearchEnabled ?? true,
+    ...(typeof thread.reasoningEffort === 'string'
+      ? { reasoningEffort: thread.reasoningEffort }
+      : {}),
+    ...(typeof thread.thinkingEnabled === 'boolean'
+      ? { thinkingEnabled: thread.thinkingEnabled }
+      : {}),
     messageCount,
     activeRun: null,
     contextUsage: thread.contextUsage ?? null,
