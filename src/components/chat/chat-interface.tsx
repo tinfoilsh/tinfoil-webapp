@@ -1046,22 +1046,28 @@ export function ChatInterface({
     if (generationBlocked) return
     void thread.compact({ options })?.catch(thread.report)
   }
-  const [isSteeringResearch, setIsSteeringResearch] = useState(false)
+  const [steeringChatId, setSteeringChatId] = useState<string | null>(null)
+  const openChatIdRef = useRef(currentChat.id)
+  openChatIdRef.current = currentChat.id
+  const isSteeringResearch =
+    !!currentChat.id && steeringChatId === currentChat.id
   const steerActiveResearch = async () => {
-    if (currentChatIsFlagged || isSteeringResearch) return
+    const steeredChatId = currentChat.id
+    if (!steeredChatId || currentChatIsFlagged || isSteeringResearch) return
     const text = input.trim()
     if (!text) return
-    setIsSteeringResearch(true)
+    const inChat = thread.track()
+    setSteeringChatId(steeredChatId)
     try {
       const steered = await thread.steer(text)
-      if (steered)
+      if (steered && inChat() && openChatIdRef.current === steeredChatId)
         setInput((current) => (current.trim() === text ? '' : current))
     } catch (cause) {
       if (isAbort(cause)) return
       logError('Failed to steer research', cause, {
         component: 'ChatInterface',
         action: 'steerResearch',
-        metadata: { chatId: currentChat.id },
+        metadata: { chatId: steeredChatId },
       })
       toast({
         title: 'Could not steer research',
@@ -1070,7 +1076,7 @@ export function ChatInterface({
         variant: 'destructive',
       })
     } finally {
-      setIsSteeringResearch(false)
+      setSteeringChatId((active) => (active === steeredChatId ? null : active))
     }
   }
   // The open chat's questions widgets take answers while the chat is idle

@@ -660,10 +660,7 @@ export function chatTurns({
   }
   // Sends a live steering instruction to the open chat's active deep research
   // run, without stopping it or starting another turn.
-  async function steer(
-    content: string,
-    clientRequestId: string = crypto.randomUUID(),
-  ) {
+  async function steer(content: string, explicitRequestId?: string) {
     const trimmed = content.trim()
     if (!trimmed) return false
     const state = controller.view.get()
@@ -681,6 +678,26 @@ export function chatTurns({
         action: ERROR_ACTIONS.reload,
         message: 'This research is no longer accepting steering.',
       })
+    let clientRequestId = explicitRequestId
+    if (!clientRequestId) {
+      const pending = controller.pendingSteer
+      if (
+        pending &&
+        pending.threadId === threadId &&
+        pending.runId === runId &&
+        pending.content === trimmed
+      ) {
+        clientRequestId = pending.clientRequestId
+      } else {
+        clientRequestId = crypto.randomUUID()
+        controller.pendingSteer = {
+          threadId,
+          runId,
+          content: trimmed,
+          clientRequestId,
+        }
+      }
+    }
     await controller.steer({
       ...openStore().runKey(),
       threadId,
@@ -688,6 +705,8 @@ export function chatTurns({
       clientRequestId,
       content: trimmed,
     })
+    if (controller.pendingSteer?.clientRequestId === clientRequestId)
+      controller.pendingSteer = null
     return true
   }
   // Opens a spoken conversation in the open chat, as a turn would start it:

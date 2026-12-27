@@ -436,8 +436,8 @@ describe('WorkProcess once the run has finished', () => {
     ).toBeInTheDocument()
   })
 
-  it('surfaces prompt-injection blocking from a web_download step in the work footer', async () => {
-    render(
+  it('surfaces prompt-injection blocking from a web_download step in the work footer and shows Download blocked / Download failed headers', async () => {
+    const { rerender } = render(
       <WorkProcess
         blocks={[
           thinking('t0'),
@@ -462,6 +462,65 @@ describe('WorkProcess once the run has finished', () => {
     fireEvent.click(getHeader())
     await waitFor(() =>
       expect(screen.getAllByText('Prompt injection detected')).toHaveLength(2),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Download blocked' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Downloaded 0 files/)).toBeNull()
+
+    rerender(
+      <WorkProcess
+        blocks={[
+          thinking('t0'),
+          {
+            type: 'web_download',
+            id: 'd_failed',
+            downloads: [
+              {
+                id: 'd_failed',
+                url: 'https://sec.test/missing.pdf',
+                status: 'failed',
+              },
+            ],
+          },
+        ]}
+        isActive={false}
+        isDarkMode={false}
+        research
+      />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Download failed' }),
+      ).toBeInTheDocument(),
+    )
+    expect(screen.queryByText(/Downloaded 0 files/)).toBeNull()
+
+    // A completed download whose injection check reported unavailable still surfaces Check unavailable.
+    rerender(
+      <WorkProcess
+        blocks={[
+          thinking('t0'),
+          {
+            type: 'web_download',
+            id: 'd_unavail',
+            downloads: [
+              {
+                id: 'd_unavail',
+                url: 'https://sec.test/unscreened.pdf',
+                status: 'completed',
+                injectionCheck: 'unavailable',
+              },
+            ],
+          },
+        ]}
+        isActive={false}
+        isDarkMode={false}
+        research
+      />,
+    )
+    await waitFor(() =>
+      expect(screen.getAllByText('Check unavailable')).toHaveLength(2),
     )
   })
 })

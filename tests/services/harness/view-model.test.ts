@@ -968,4 +968,99 @@ describe('Bunker deep research timeline steps', () => {
       },
     ])
   })
+
+  it('recognizes completed and failed web_download steps from result when display is absent', () => {
+    const view = messageView(
+      reply([
+        {
+          id: 'dl_pages',
+          type: 'tool_call',
+          toolCallId: 'dl_pages',
+          name: 'web_download',
+          arguments: '{"url":"https://uscg.test/redirect"}',
+          result: {
+            url: 'https://uscg.test/redirect',
+            finalUrl: 'https://uscg.test/beacons.pdf',
+            contentType: 'application/pdf',
+            sizeBytes: 8192,
+            pages: [
+              {
+                url: 'https://uscg.test/beacons.pdf',
+                title: 'Downloaded file',
+                injectionCheck: 'passed',
+              },
+            ],
+            failed: [],
+            promptInjection: { status: 'passed', passed: 1 },
+          },
+          startedAt: 10,
+          endedAt: 20,
+        },
+        {
+          id: 'dl_minimal',
+          type: 'tool_call',
+          toolCallId: 'dl_minimal',
+          name: 'web_download',
+          arguments: '{"url":"https://sec.test/data.csv"}',
+          result: {
+            url: 'https://sec.test/data.csv',
+            contentType: 'text/csv',
+            sizeBytes: 512,
+          },
+          startedAt: 25,
+          endedAt: 35,
+        },
+        {
+          id: 'dl_err',
+          type: 'tool_call',
+          toolCallId: 'dl_err',
+          name: 'web_download',
+          arguments: '{"url":"https://sec.test/missing.pdf"}',
+          result: { error: '404 Not Found' },
+          startedAt: 40,
+          endedAt: 50,
+        },
+      ]),
+    )
+
+    expect(view.timeline).toEqual([
+      {
+        type: 'web_download',
+        id: 'dl_pages',
+        startedAt: 10,
+        endedAt: 50,
+        downloads: [
+          {
+            id: 'dl_pages',
+            url: 'https://uscg.test/beacons.pdf',
+            status: 'completed',
+            injectionCheck: 'passed',
+            contentType: 'application/pdf',
+            sizeBytes: 8192,
+            sources: [
+              {
+                url: 'https://uscg.test/beacons.pdf',
+                title: 'Downloaded file',
+                injectionCheck: 'passed',
+              },
+            ],
+          },
+          {
+            id: 'dl_minimal',
+            url: 'https://sec.test/data.csv',
+            status: 'completed',
+            contentType: 'text/csv',
+            sizeBytes: 512,
+            sources: [],
+          },
+          {
+            id: 'dl_err',
+            url: 'https://sec.test/missing.pdf',
+            status: 'failed',
+            sources: [],
+          },
+        ],
+      },
+    ])
+  })
 })

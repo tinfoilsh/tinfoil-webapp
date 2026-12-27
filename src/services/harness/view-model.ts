@@ -672,25 +672,84 @@ function toolBlock(
       resultValue.finalUrl.trim()
         ? resultValue.finalUrl.trim()
         : undefined
-    const rawUrl = fetchedUrls(block)[0] ?? display?.sources?.[0]?.url
+    const resultUrl =
+      isRecord(resultValue) &&
+      typeof resultValue.url === 'string' &&
+      resultValue.url.trim()
+        ? resultValue.url.trim()
+        : undefined
+    const rawUrl =
+      fetchedUrls(block)[0] ?? resultUrl ?? display?.sources?.[0]?.url
     const url = finalUrl ?? rawUrl
     if (!url) return null
     const unread = unreadUrls(resultValue)
-    const sources = mapDisplaySources(display?.sources)
-    const failedEntry = display?.failed?.[0]
-    const failedCheck = failedEntry
-      ? injectionStatus(failedEntry.injectionCheck)
-      : undefined
-    const batchInjection = promptInjectionSummary(display?.promptInjection)
+    const resultPages =
+      isRecord(resultValue) && Array.isArray(resultValue.pages)
+        ? resultValue.pages.flatMap((page) =>
+            isRecord(page) && typeof page.url === 'string' && page.url
+              ? [
+                  {
+                    url: page.url,
+                    title:
+                      typeof page.title === 'string'
+                        ? page.title
+                        : 'Downloaded file',
+                    ...(typeof page.injectionCheck === 'string'
+                      ? { injectionCheck: page.injectionCheck }
+                      : {}),
+                  },
+                ]
+              : [],
+          )
+        : []
+    const sources = display
+      ? mapDisplaySources(display.sources)
+      : mapDisplaySources(resultPages)
+    const resultFailedEntries =
+      isRecord(resultValue) && Array.isArray(resultValue.failed)
+        ? resultValue.failed
+        : undefined
+    const failedEntry =
+      display?.failed?.[0] ??
+      (isRecord(resultFailedEntries?.[0]) ? resultFailedEntries[0] : undefined)
+    const failedCheck =
+      failedEntry && typeof failedEntry.injectionCheck === 'string'
+        ? injectionStatus(failedEntry.injectionCheck)
+        : undefined
+    const rawPromptInjection =
+      display?.promptInjection ??
+      (isRecord(resultValue) && isRecord(resultValue.promptInjection)
+        ? (resultValue.promptInjection as NonNullable<
+            WireBlock['display']
+          >['promptInjection'])
+        : undefined)
+    const batchInjection = promptInjectionSummary(rawPromptInjection)
+    const hasResultPages = resultPages.length > 0
+    const hasNoResultFailed =
+      !resultFailedEntries || resultFailedEntries.length === 0
+    const completedFromResult =
+      isRecord(resultValue) &&
+      resultValue.error === undefined &&
+      (hasResultPages || hasNoResultFailed)
+    const downloadToolStatus: ToolStatus = reported
+      ? status
+      : block.result === undefined || block.result === null
+        ? streaming
+          ? 'running'
+          : 'failed'
+        : completedFromResult
+          ? 'completed'
+          : 'failed'
     const isFailed =
       (display?.failed?.length ?? 0) > 0 ||
       unread.size > 0 ||
-      (isRecord(resultValue) && resultValue.error !== undefined)
+      (isRecord(resultValue) && resultValue.error !== undefined) ||
+      (!hasResultPages && !hasNoResultFailed)
     let downloadStatus: WebDownloadState['status']
     let check: PromptInjectionCheckStatus | undefined
-    if (status === 'running') {
+    if (downloadToolStatus === 'running') {
       downloadStatus = DOWNLOAD_STATUS.running
-    } else if (status === 'failed' || isFailed) {
+    } else if (downloadToolStatus === 'failed' || isFailed) {
       if (failedCheck === 'blocked' || batchInjection?.status === 'blocked') {
         downloadStatus = 'blocked'
         check = 'blocked'
@@ -706,7 +765,7 @@ function toolBlock(
       downloadStatus = 'completed'
       check =
         sources.find((source) => source.injectionCheck)?.injectionCheck ??
-        (batchInjection?.status === 'passed' ? 'passed' : undefined)
+        batchInjection?.status
     }
     const contentType =
       isRecord(resultValue) && typeof resultValue.contentType === 'string'

@@ -213,6 +213,14 @@ export class RunController {
   // The turn sent whose run has not started. It is sent again, with its
   // nonce, to reconnect.
   pending: { input: Turn; run?: DeviceRun } | null = null
+  // The live research steering note awaiting confirmation, kept so a retry of
+  // the same note reuses its idempotency nonce until accepted.
+  pendingSteer: {
+    threadId: string
+    runId: string
+    content: string
+    clientRequestId: string
+  } | null = null
   submission: Submission | null = null
   // A turn sent while the open chat's reply stops waits for it to stop.
   holding = false
@@ -265,6 +273,7 @@ export class RunController {
     this.followers.clear()
     this.starting = null
     this.pending = null
+    this.pendingSteer = null
     this.submission = null
     this.retryPreparation = null
     this.spoken?.abort()
