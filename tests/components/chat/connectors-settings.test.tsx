@@ -235,6 +235,35 @@ describe('the Plugins settings', () => {
     expect(within(catalog).getByText('Added')).toBeInTheDocument()
   })
 
+  it.each(['PubMed', 'Clinical Trials'])(
+    'finds BioMCP when searching for %s and connects to the Tinfoil enclave',
+    async (query) => {
+      const url = 'https://biomcp.tinfoil.sh/mcp'
+      const name = 'BioMCP (PubMed & Clinical Trials)'
+      answer = async (path) => {
+        if (path === '/v1/metadata/favicon') return { status: 'missing' }
+        if (path !== '/v1/connectors/add')
+          throw new Error(`Unexpected harness request: ${path}`)
+        return { connector: connector({ name, url }) }
+      }
+      render(<ConnectorsSettings isDarkMode={false} />)
+      const search = await screen.findByRole('textbox', {
+        name: 'Search plugins',
+      })
+      fireEvent.change(search, { target: { value: query } })
+      fireEvent.click(
+        await screen.findByRole('button', { name: `Connect ${name}` }),
+      )
+      expect(requests('/v1/connectors/add')).toEqual([
+        [
+          '/v1/connectors/add',
+          { key: KEY, name, url },
+          expect.any(AbortSignal),
+        ],
+      ])
+    },
+  )
+
   it("shows a tool's permission at once, and takes it back when refused", async () => {
     connectors = [
       connector({

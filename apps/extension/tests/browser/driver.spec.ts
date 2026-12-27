@@ -2777,3 +2777,86 @@ test('a hidden reference fails before input rather than reporting an uncertain a
   expect(await page.locator('#save').getAttribute('data-clicks')).toBeNull()
   await expect(page.locator('output').first()).toHaveText('')
 })
+
+test('a paragraph-based rich-text editor fills multi-line text and clears cleanly', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent(`<!doctype html><title>Rich Editor</title>
+    <div id="rich" role="textbox" aria-label="Note" contenteditable="true" style="min-height:80px"><p>Old draft</p></div>
+    <script>
+      const rich = document.querySelector('#rich')
+      let selectedAll = false
+      document.addEventListener('selectionchange', () => {
+        const sel = document.getSelection()
+        selectedAll = Boolean(sel && sel.toString().trim() === rich.innerText.trim())
+      })
+      rich.addEventListener('beforeinput', (event) => {
+        if (event.inputType === 'insertText') {
+          event.preventDefault()
+          const lines = (event.data || '').split('\\n')
+          const next = selectedAll ? lines : [rich.innerText, ...lines]
+          rich.innerHTML = next.map((line) => '<p>' + (line || '<br>') + '</p>').join('')
+        } else if (event.inputType === 'deleteContentBackward') {
+          event.preventDefault()
+          rich.innerHTML = '<p><br></p>'
+        }
+      })
+    </script>`)
+  const read = await execute({ action: 'read', tabId, interactive: true })
+  const note = ref(read.text, 'Note')
+  await execute({
+    action: 'fill',
+    tabId,
+    ref: note,
+    text: 'First paragraph\nSecond paragraph',
+  })
+  await expect(page.locator('#rich p')).toHaveText([
+    'First paragraph',
+    'Second paragraph',
+  ])
+  await execute({ action: 'fill', tabId, ref: note, text: '' })
+  expect((await page.locator('#rich').innerText()).trim()).toBe('')
+})
+
+test('a tall editor larger than the viewport can still be filled', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent(`<!doctype html><title>Tall Editor</title>
+    <label>Document<textarea id="tall" style="display:block;width:600px;height:2400px">Before</textarea></label>`)
+  const read = await execute({ action: 'read', tabId, interactive: true })
+  const doc = ref(read.text, 'Document')
+  await execute({ action: 'fill', tabId, ref: doc, text: 'Updated document' })
+  await expect(page.locator('#tall')).toHaveValue('Updated document')
+})
+
+test('a long document editor keeps its ref in read, exposes its full text, and accepts long edits', async () => {
+  const { page, tabId } = await startFixture()
+  const initial = `${'Clinical note line. '.repeat(900)}TAIL-MARKER`
+  const updated = `${'Revised clinical note. '.repeat(900)}END-MARKER`
+  await page.setContent(`<!doctype html><title>Long Note</title>
+    <label>Chart<textarea id="chart" style="width:600px;height:200px"></textarea></label>
+    <label>Secret<input id="secret" type="password" value="never-leak"></label>`)
+  await page.locator('#chart').fill(initial)
+  const read = await execute({ action: 'read', tabId, interactive: true })
+  const chart = ref(read.text, 'Chart')
+  const secret = ref(read.text, 'Secret')
+  expect(read.text).not.toContain('TAIL-MARKER')
+  const firstChunk = await execute({
+    action: 'text',
+    tabId,
+    selector: chart,
+    maxChars: 12_000,
+  })
+  const nextRef = firstChunk.text.match(/ref="([^"]+)"/)?.[1]
+  expect(nextRef).toBeTruthy()
+  const secondChunk = await execute({
+    action: 'text',
+    tabId,
+    selector: chart,
+    maxChars: 12_000,
+    ref: nextRef,
+  })
+  expect(firstChunk.text + secondChunk.text).toContain('TAIL-MARKER')
+  const secretText = await execute({ action: 'text', tabId, selector: secret })
+  expect(secretText.text).not.toContain('never-leak')
+  await execute({ action: 'fill', tabId, ref: chart, text: updated })
+  await expect(page.locator('#chart')).toHaveValue(updated)
+})

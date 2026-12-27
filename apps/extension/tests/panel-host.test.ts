@@ -842,3 +842,50 @@ test.each([
   await vi.waitFor(() => expect(saves).toHaveLength(1))
   expect(saves[0]).toMatchObject({ answers: { speed: most } })
 })
+
+test('a draft typed while a task works carries onto another tab panel and stays per chat', async () => {
+  const { host, first, run, chat } = await replying()
+  first.say({ type: 'draft', text: 'also check the dosage' })
+
+  // The task brings another tab forward, whose panel joins the same chat.
+  const second = openedOn(host, chat)
+  expect(second.received).toContainEqual({
+    type: 'draft',
+    text: 'also check the dosage',
+  })
+
+  // Continuing to type in the second panel updates the first without echoing
+  // back to the second.
+  const secondCount = second.received.length
+  second.say({ type: 'draft', text: 'also check the dosage and interactions' })
+  expect(first.received.at(-1)).toEqual({
+    type: 'draft',
+    text: 'also check the dosage and interactions',
+  })
+  expect(second.received).toHaveLength(secondCount)
+
+  // Moving to a new chat clears that panel's composer, and returning restores
+  // the chat's draft.
+  run.finish()
+  await first.until((view) => view.task?.phase === 'completed')
+  second.leave()
+  const drafts = (panel: typeof first) =>
+    panel.received.filter(
+      (message): message is Extract<ToPanel, { type: 'draft' }> =>
+        message.type === 'draft',
+    )
+  first.say({ type: 'command', id: 'new', command: { kind: 'new' } })
+  expect(await answered(first, 'new')).toEqual({ type: 'result', id: 'new' })
+  expect(drafts(first).at(-1)).toEqual({ type: 'draft', text: '' })
+
+  first.say({
+    type: 'command',
+    id: 'back',
+    command: { kind: 'select', id: chat },
+  })
+  expect(await answered(first, 'back')).toEqual({ type: 'result', id: 'back' })
+  expect(drafts(first).at(-1)).toEqual({
+    type: 'draft',
+    text: 'also check the dosage and interactions',
+  })
+})

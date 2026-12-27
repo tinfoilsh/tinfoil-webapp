@@ -248,6 +248,15 @@
     "categories": ["Developer tools"]
   },
   {
+    "id": "biomcp",
+    "name": "BioMCP (PubMed & Clinical Trials)",
+    "url": "https://biomcp.tinfoil.sh/mcp",
+    "vendor": "Tinfoil",
+    "website": "https://biomcp.org/",
+    "description": "Search PubMed, Europe PMC, ClinicalTrials.gov, openFDA, and ClinVar inside a Tinfoil enclave.",
+    "categories": ["Health & life sciences"]
+  },
+  {
     "id": "consensus",
     "name": "Consensus",
     "url": "https://mcp.consensus.app/mcp",

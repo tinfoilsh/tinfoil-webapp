@@ -18,6 +18,15 @@ vi.mock('@/hooks/use-toast', () => ({
 
 const IPHONE_USER_AGENT =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'
+const ANDROID_USER_AGENT =
+  'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36'
+
+function mockPhone() {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_USER_AGENT)
+  vi.spyOn(window, 'matchMedia').mockReturnValue({
+    matches: false,
+  } as MediaQueryList)
+}
 
 function renderChatInput(handleSubmit = vi.fn(), initialInput = 'hello') {
   function Input() {
@@ -78,7 +87,7 @@ describe('ChatInput Enter key handling', () => {
   })
 
   it('inserts a new line on plain Enter on phones', () => {
-    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_USER_AGENT)
+    mockPhone()
     const { handleSubmit, textarea } = renderChatInput()
 
     const notCancelled = fireEvent.keyDown(textarea, { key: 'Enter' })
@@ -88,7 +97,7 @@ describe('ChatInput Enter key handling', () => {
   })
 
   it('submits on Cmd+Enter on phones', () => {
-    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_USER_AGENT)
+    mockPhone()
     const { handleSubmit, textarea } = renderChatInput()
 
     fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true })
@@ -96,8 +105,24 @@ describe('ChatInput Enter key handling', () => {
     expect(handleSubmit).toHaveBeenCalledOnce()
   })
 
+  it('submits on plain Enter when a desktop panel spoofs a mobile user agent', () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(ANDROID_USER_AGENT)
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query) =>
+        ({
+          matches: query === '(hover: hover) and (pointer: fine)',
+        }) as MediaQueryList,
+    )
+    const { handleSubmit, textarea } = renderChatInput()
+
+    const notCancelled = fireEvent.keyDown(textarea, { key: 'Enter' })
+
+    expect(notCancelled).toBe(false)
+    expect(handleSubmit).toHaveBeenCalledOnce()
+  })
+
   it('keeps the text box focused after sending with the button on phones', () => {
-    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_USER_AGENT)
+    mockPhone()
     const { handleSubmit, textarea } = renderChatInput()
     expect(textarea).toHaveFocus()
 
@@ -140,7 +165,7 @@ describe('ChatInput Enter key handling', () => {
   })
 
   it('continues numbered lists on Enter on phones', () => {
-    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_USER_AGENT)
+    mockPhone()
     const { handleSubmit, textarea } = renderChatInput(vi.fn(), '9. Draft')
     textarea.setSelectionRange(textarea.value.length, textarea.value.length)
 
