@@ -23,6 +23,7 @@ export const ROUTES = {
   follow: '/v1/threads/follow',
   cancel: '/v1/threads/cancel',
   approve: '/v1/threads/approve',
+  steer: '/v1/threads/steer',
   notify: '/v1/threads/notify',
   browserResult: '/v1/threads/browser/result',
   queueSend: '/v1/threads/queue/send',
@@ -140,6 +141,15 @@ export const BUNKER_TOOLS = {
   export: 'bunker_export',
   viewImage: 'bunker_view_image',
   publishArtifact: 'bunker_publish_artifact',
+} as const
+// The session feature under which an active deep research run accepts live
+// steering instructions, and the tools a research's timeline records beyond
+// web_search, web_fetch and the Bunker tools.
+export const RESEARCH_STEER_FEATURE = 'researchSteer'
+export const RESEARCH_TOOLS = {
+  webDownload: 'web_download',
+  subtopics: 'research_subtopics',
+  steer: 'research_steer',
 } as const
 // Codes a Bunker tool call's failure carries beyond those ERROR_CODES names.
 export const BUNKER_FAILURE_CODES = {

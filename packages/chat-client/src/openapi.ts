@@ -151,6 +151,33 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/v1/threads/steer': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Steer a live deep research run
+     * @description Delivers a live steering instruction to an active deep research run
+     *     before it begins writing its final report, without cancelling the run
+     *     or consuming another hourly research slot. The instruction is applied at
+     *     the next research turn boundary and recorded as a research_steer step on
+     *     the reply's timeline. An identical retry with the same clientRequestId
+     *     is accepted; a different instruction under the same clientRequestId is
+     *     refused with REVISION_CONFLICT, and steering a run that is not
+     *     accepting research steering is refused with RUN_IN_FLIGHT.
+     */
+    post: operations['steerResearch']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/v1/threads/follow': {
     parameters: {
       query?: never
@@ -776,7 +803,7 @@ export interface paths {
     put?: never
     /**
      * Add a document to a project, or replace one
-     * @description Reads a file's text into a document of the project, and keeps the file itself, which /v1/projects/documents/download returns. A HEIC or HEIF photo is kept as the JPEG it converts to, named with the extension .jpg. With documentId, the upload is a new version of that document: it keeps the document's id and createdAt, and takes the new file's name, type, size and text. The key, projectId and documentId come before the file.
+     * @description Reads a file's text into a document of the project, and keeps the file itself, which /v1/projects/documents/download returns. Binary data files require Bunkers to be enabled and are kept verbatim with empty extracted text for read-only mounting in the Bunker. A HEIC or HEIF photo is kept as the JPEG it converts to, named with the extension .jpg. With documentId, the upload is a new version of that document: it keeps the document's id and createdAt, and takes the new file's name, type, size and text. The key, projectId and documentId come before the file.
      */
     post: operations['projectDocumentUpload']
     delete?: never
@@ -1186,7 +1213,7 @@ export interface paths {
     put?: never
     /**
      * Convert a file into an attachment
-     * @description Converts a file into the attachment a turn sends. For a stored chat, the client sends the content key, and the harness keeps the file as it was uploaded, which the attachment's original names. A HEIC or HEIF photo is kept as the JPEG it converts to, which the attachment names with the extension .jpg. The turn that attaches it sends the original back, and its chat keeps the file while it names the attachment. Staged files become eligible for cleanup after one hour; if the original is no longer available, attach the file again. Without the key, as for a device chat or a signed-out caller, the harness keeps nothing of the file. Free chat limits both file size and extracted content. A file over either limit returns ATTACHMENT_TOO_LARGE with kind free_chat.
+     * @description Converts a file into the attachment a turn sends. For a stored chat, the client sends the content key, and the harness keeps the file as it was uploaded, which the attachment's original names. A HEIC or HEIF photo is kept as the JPEG it converts to, which the attachment names with the extension .jpg. The turn that attaches it sends the original back, and its chat keeps the file while it names the attachment. Staged files become eligible for cleanup after one hour; if the original is no longer available, attach the file again. Without the key, as for a device chat or a signed-out caller, the harness keeps nothing of the file, and binary data files (which require cloud sync and a Tinfoil Bunker) are refused with ATTACHMENT_UNSUPPORTED. Free chat limits both file size and extracted content. A file over either limit returns ATTACHMENT_TOO_LARGE with kind free_chat.
      */
     post: operations['attachmentUpload']
     delete?: never
@@ -1692,7 +1719,7 @@ export interface components {
       presets: components['schemas']['Preset'][]
       voiceCatalog?: components['schemas']['VoiceCatalog']
       bunker?: components['schemas']['BunkerConfig']
-      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key. connectorCatalog is true while /v1/connectors/catalog lists the directory of connectors clients offer for discovery. githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App. promptPresetReasoning is true while saved prompts keep thinkingEnabled and reasoningEffort overrides, which apply to a chat when selected. projectExport is true while /v1/export accepts format project with a projectId for a signed-in caller. timers is true while a turn with options.timers offers set_timer and cancel_timer so web and browser extension clients can schedule follow-up wake-up turns locally. */
+      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key. connectorCatalog is true while /v1/connectors/catalog lists the directory of connectors clients offer for discovery. githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App. promptPresetReasoning is true while saved prompts keep thinkingEnabled and reasoningEffort overrides, which apply to a chat when selected. projectExport is true while /v1/export accepts format project with a projectId for a signed-in caller. timers is true while a turn with options.timers offers set_timer and cancel_timer so web and browser extension clients can schedule follow-up wake-up turns locally. researchSteer is true while /v1/threads/steer accepts live steering updates for an active deep research run. */
       features: {
         [key: string]: boolean
       }
@@ -1953,7 +1980,6 @@ export interface components {
         | 'click'
         | 'hover'
         | 'fill'
-        | 'type'
         | 'select'
         | 'press'
         | 'scroll'
@@ -1979,9 +2005,6 @@ export interface components {
         | 'ArrowLeft'
         | 'ArrowRight'
         | 'Backspace'
-        | 'Space'
-        | 'Home'
-        | 'End'
       /** @enum {string} */
       direction?: 'up' | 'down'
       /** @description The fresh screenshot whose pixels a coordinate action uses. */
@@ -2047,17 +2070,20 @@ export interface components {
       webFetchMaxChars?: number
       genUI?: boolean
       /**
-       * @description The turn researches its question on the web at length, for up to
-       *     about half an hour, before it answers with a report. A client
-       *     sends it only while the session's features.research is true, and
-       *     only on a send, edit, regenerate or retry.
+       * @description The turn researches its question on the web at length before it
+       *     answers with a report, for up to the exploration duration of the
+       *     account's plan (15 minutes on Chat, 30 minutes on Pro, or 1 hour
+       *     on Ultra) plus a report phase. A client sends it only on a stored
+       *     chat while the session's features.research is true, and only on a
+       *     send, edit, regenerate or retry; a local turn is refused with
+       *     TOOL_UNAVAILABLE.
        *
        *     The run searches the web whatever the chat's web search setting,
        *     and is refused with TOOL_UNAVAILABLE when the settings turn web
-       *     search off. The account's plan determines how many requests can
-       *     start in a rolling hour. Each counts from its first web search.
-       *     At the limit the turn is refused with RESEARCH_LIMIT_REACHED and
-       *     the resetsAt when the next request may start.
+       *     search off. A caller may start one research in a rolling hour,
+       *     counted from its first web search; within that hour a new research
+       *     is refused with RESEARCH_LIMIT_REACHED and the resetsAt when the
+       *     next request may start.
        *     A research's first model turn may instead ask the user what it
        *     needs to know with the questions widget, when the turn's widgets
        *     name it, and the run then ends. That run does not count toward
@@ -2069,13 +2095,19 @@ export interface components {
        *     such a question researches it again without this option, and a
        *     continue goes on with its report without researching.
        *
-       *     While it researches, what the model writes between its tool calls
-       *     streams as reasoning, beside its web_search and web_fetch calls.
-       *     When the turn's widgets name render_artifact_preview, the model
-       *     then writes its report in that widget as Markdown, and the reply's
-       *     text says what it found; otherwise only its report streams as the
-       *     reply's text. The reply is committed with research, and later turns
-       *     read it as its report alone.
+       *     On a stored chat when the harness offers Bunkers, the research
+       *     also archives retrieved search results, full pages, and
+       *     web_download primary files read-only in the account's Tinfoil
+       *     Bunker and may run web_download, research_subtopics, remote_bash,
+       *     bunker_view_image (on multimodal models), bunker_publish_artifact,
+       *     and bunker_export. While it researches, what the model writes
+       *     between its tool calls streams as reasoning, beside its search,
+       *     fetch, download, subtopic, steering, and Bunker steps. When the
+       *     turn's widgets name render_artifact_preview, the model publishes
+       *     its report in that widget as Markdown (via bunker_publish_artifact
+       *     or directly), and the reply's text says what it found; otherwise
+       *     only its report streams as the reply's text. The reply is committed
+       *     with research, and later turns read it as its report alone.
        */
       research?: boolean
       /**
@@ -2604,11 +2636,12 @@ export interface components {
      * @description Set on a question that asks for deep research, and on a reply that
      *     researched its question, as TurnOptions.research describes. A
      *     client may show that such a question asked for deep research. Such a
-     *     reply's timeline holds the research's reasoning and its web_search
-     *     and web_fetch calls, then either the render_artifact_preview call that
-     *     holds the report and the text that says what it found, or the report
-     *     as its text. A client may show the research's steps apart from the
-     *     report. The model reads the reply back as its report alone.
+     *     reply's timeline holds the research's reasoning and its web_search,
+     *     web_fetch, web_download, research_subtopics, research_steer, and
+     *     Bunker calls, then either the render_artifact_preview call that holds
+     *     the report and the text that says what it found, or the report as its
+     *     text. A client may show the research's steps apart from the report. The
+     *     model reads the reply back as its report alone.
      */
     Research: {
       /** @description The version of the instructions it researched under. */
@@ -2709,7 +2742,7 @@ export interface components {
       url: string
       injectionCheck?: components['schemas']['PromptInjectionStatus']
     }
-    /** @description What a web search, page fetch or call to a connector's tool shows, kept current while it runs. An ACTIVITY_DELTA's display replaces the call's. */
+    /** @description What a web search, page fetch, file download or call to a connector's tool shows, kept current while it runs. An ACTIVITY_DELTA's display replaces the call's. */
     ToolDisplay: {
       query?: string
       url?: string
@@ -2784,6 +2817,15 @@ export interface components {
       runId: string
       approvalId: string
       approved: boolean
+    }
+    SteerInput: {
+      /** @description The account's content key, base64. */
+      key?: string
+      threadId: components['schemas']['Identifier']
+      runId: string
+      /** Format: uuid */
+      clientRequestId: string
+      content: string
     }
     /** @description Where a web search or page fetch stands. A client shows a status it does not know as completed. */
     ToolStatus: ('running' | 'completed' | 'failed') | string
@@ -3714,6 +3756,37 @@ export interface operations {
     }
     responses: {
       /** @description The answer was accepted. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': {
+            /** @constant */
+            accepted: true
+          }
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  steerResearch: {
+    parameters: {
+      query?: never
+      header?: {
+        /** @description The instance a run's RUN_STARTED named. A deployment of several harnesses routes a request about the run to it by this header, which says nothing about the caller. */
+        'X-Tinfoil-Harness-Instance'?: components['parameters']['HarnessInstance']
+      }
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SteerInput']
+      }
+    }
+    responses: {
+      /** @description The steering instruction was accepted. */
       200: {
         headers: {
           [name: string]: unknown

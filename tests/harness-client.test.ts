@@ -1623,6 +1623,13 @@ describe('attested harness transport', () => {
       approvalId: 'a',
       approved: true,
     })
+    await client.steerResearch({
+      key: 'cek',
+      threadId: 't',
+      runId: 'r',
+      clientRequestId: '00000000-0000-4000-8000-000000000099',
+      content: 'Focus on European filings',
+    })
     await client.post('/v1/threads/cancel', { threadId: 'other', runId: 'o' })
     expect(
       await typesOf(
@@ -1631,6 +1638,12 @@ describe('attested harness transport', () => {
     ).toEqual(['RUN_STARTED', 'RUN_FINISHED'])
     // A run another instance holds now names that one.
     await client.post('/v1/threads/cancel', { threadId: 't', runId: 'r' })
+    await client.steerResearch({
+      threadId: 't',
+      runId: 'r',
+      clientRequestId: '00000000-0000-4000-8000-000000000100',
+      content: 'Include 2025 tables',
+    })
     // A chat's running hint names the instance of a run this client did not
     // see start.
     client.locate('other', 'instance-3')
@@ -1647,11 +1660,20 @@ describe('attested harness transport', () => {
       ['/v1/threads/queue/send', 'instance-1'],
       ['/v1/threads/queue/remove', 'instance-1'],
       ['/v1/threads/approve', 'instance-1'],
+      ['/v1/threads/steer', 'instance-1'],
       ['/v1/threads/cancel', null],
       ['/v1/threads/follow', 'instance-1'],
       ['/v1/threads/cancel', 'instance-2'],
+      ['/v1/threads/steer', 'instance-2'],
       ['/v1/threads/cancel', 'instance-3'],
     ])
+    expect(JSON.parse(secure.fetch.mock.calls[6][1].body)).toEqual({
+      key: 'cek',
+      threadId: 't',
+      runId: 'r',
+      clientRequestId: '00000000-0000-4000-8000-000000000099',
+      content: 'Focus on European filings',
+    })
   })
   it("sends requests about a voice session's runs to the instance that holds it", async () => {
     const secure = transport()
@@ -2042,6 +2064,7 @@ describe('attested harness transport', () => {
       { path: '/v1/voice/runs', input: { ticket: 'ticket-1' } },
       { path: '/v1/threads/delete', input: { id: 't' } },
       { path: '/v1/threads/search', input: { query: 'peroxide', limit: 20 } },
+      { path: '/v1/threads/steer', input: { threadId: 't', runId: 'r' } },
       { path: '/v1/metadata/image', input: { url: 'https://a.example/p' } },
     ] as const)(
       'fails a request to $path it does not answer in time as a lost connection',

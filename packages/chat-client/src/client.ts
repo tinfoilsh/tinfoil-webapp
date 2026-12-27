@@ -41,6 +41,8 @@ import type {
   HarnessErrorBody,
   RateLimit,
   Session,
+  SteerInput,
+  SteerResponse,
   Turn,
 } from './types'
 
@@ -109,6 +111,7 @@ const RUN_ROUTES: ReadonlySet<HarnessRoute> = new Set([
   ROUTES.follow,
   ROUTES.cancel,
   ROUTES.approve,
+  ROUTES.steer,
   ROUTES.notify,
   ROUTES.queueSend,
   ROUTES.queueRemove,
@@ -135,6 +138,7 @@ const PROMPT_ROUTES: ReadonlySet<HarnessRoute> = new Set([
   ROUTES.messageDelete,
   ROUTES.messageUpdate,
   ROUTES.messageAnswer,
+  ROUTES.steer,
   ROUTES.browserResult,
 ])
 
@@ -741,6 +745,14 @@ export class HarnessClient {
           send,
         )
       : send(signal)
+  }
+  // Sends a live steering instruction to an active deep research run on the
+  // instance holding it.
+  steerResearch(
+    input: SteerInput,
+    signal?: AbortSignal,
+  ): Promise<SteerResponse> {
+    return this.post<SteerResponse>(ROUTES.steer, input, signal)
   }
   // Routes requests about a chat's run to the instance a hint names, for a
   // run this client did not see start, and requests about a voice session,
