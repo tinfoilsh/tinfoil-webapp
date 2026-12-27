@@ -36,6 +36,13 @@ export type PresetChanges = Partial<
 > &
   PromptPresetSettings
 
+const PRESET_SETTING_KEYS = [
+  'model',
+  'webSearchEnabled',
+  'thinkingEnabled',
+  'reasoningEffort',
+] as const
+
 // Applies the settings a change names. A setting set to undefined is
 // removed rather than stored as undefined; one the change leaves out stays.
 function withSettings<T extends object>(
@@ -43,7 +50,7 @@ function withSettings<T extends object>(
   settings: PromptPresetSettings,
 ): T & PromptPresetSettings {
   const next: T & PromptPresetSettings = { ...preset }
-  for (const key of ['model', 'webSearchEnabled'] as const) {
+  for (const key of PRESET_SETTING_KEYS) {
     if (!(key in settings)) continue
     if (settings[key] === undefined) delete next[key]
     else Object.assign(next, { [key]: settings[key] })
@@ -111,11 +118,14 @@ export function usePromptLibrary() {
     edit({ savePromptPresets: [p] })
     return { ...p, Icon: TfWritingAnimated, isBuiltIn: false }
   }
+  const canOverrideReasoning =
+    !api.cloud || session?.features.promptPresetReasoning === true
   return {
     builtInPresets,
     userPresets,
     allPresets,
     favoritePresetIds,
+    canOverrideReasoning,
     getPresetById,
     createUserPreset,
     // Only what changed is sent, so what another device saved since this
@@ -125,7 +135,7 @@ export function usePromptLibrary() {
       const update: PresetUpdate = { id, updatedAt: Date.now() }
       for (const key of ['name', 'description', 'systemPrompt'] as const)
         if (changes[key] !== undefined) update[key] = changes[key]
-      for (const key of ['model', 'webSearchEnabled'] as const)
+      for (const key of PRESET_SETTING_KEYS)
         if (key in changes)
           Object.assign(update, { [key]: changes[key] ?? null })
       edit({ updatePromptPresets: [update] })

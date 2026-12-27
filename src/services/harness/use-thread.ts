@@ -1,10 +1,14 @@
-import { isPresetModelAvailable } from '@/components/chat/prompts/preset-settings'
+import {
+  isPresetModelAvailable,
+  isValidReasoningEffort,
+} from '@/components/chat/prompts/preset-settings'
 import type {
   Chat,
   Message,
   QueuedMessage,
   Attachment as UIAttachment,
 } from '@/components/chat/types'
+import type { ReasoningEffort } from '@/config/models'
 import { DEFAULT_CHAT_TITLE, TEMPORARY_CHAT_TITLE } from '@/constants/chat'
 import {
   ENCRYPTION_KEY_CHANGED_EVENT,
@@ -126,6 +130,8 @@ export function useThread(
         presetChosen: false,
         chosenPresetId: null,
         modelChosen: false,
+        reasoningEffortChosen: false,
+        thinkingChosen: false,
         research: false,
       }),
       controller: new RunController(
@@ -274,6 +280,10 @@ export function useThread(
       chosenPresetId: null,
       modelChosen: false,
       webSearch: undefined,
+      reasoningEffort: undefined,
+      reasoningEffortChosen: false,
+      thinkingEnabled: undefined,
+      thinkingChosen: false,
       research: false,
     }))
   }, [controller, attachments, open])
@@ -300,6 +310,13 @@ export function useThread(
       ...(current.webSearch === undefined &&
       typeof preset.webSearchEnabled === 'boolean'
         ? { webSearchEnabled: preset.webSearchEnabled }
+        : {}),
+      ...(!current.thinkingChosen && typeof preset.thinkingEnabled === 'boolean'
+        ? { thinkingEnabled: preset.thinkingEnabled }
+        : {}),
+      ...(!current.reasoningEffortChosen &&
+      isValidReasoningEffort(preset.reasoningEffort)
+        ? { reasoningEffort: preset.reasoningEffort }
         : {}),
     }
   }
@@ -445,6 +462,15 @@ export function useThread(
         presetChosen: true,
         chosenPresetId: thread.presetId ?? null,
         webSearch: undefined,
+        reasoningEffort: isValidReasoningEffort(thread.reasoningEffort)
+          ? thread.reasoningEffort
+          : undefined,
+        reasoningEffortChosen: false,
+        thinkingEnabled:
+          typeof thread.thinkingEnabled === 'boolean'
+            ? thread.thinkingEnabled
+            : undefined,
+        thinkingChosen: false,
       })
       // A run of the chat may still be live: one this page started, one a
       // reloaded page left behind, or one the harness names.
@@ -578,6 +604,15 @@ export function useThread(
         chosenPresetId: thread.presetId ?? null,
         presetChosen: true,
         webSearch: undefined,
+        reasoningEffort: isValidReasoningEffort(thread.reasoningEffort)
+          ? thread.reasoningEffort
+          : undefined,
+        reasoningEffortChosen: false,
+        thinkingEnabled:
+          typeof thread.thinkingEnabled === 'boolean'
+            ? thread.thinkingEnabled
+            : undefined,
+        thinkingChosen: false,
       })
     })().catch((cause) => {
       if (cancelled || !shown()) return
@@ -723,13 +758,29 @@ export function useThread(
         chosenPresetId: next,
         modelChosen: false,
         webSearch: undefined,
+        reasoningEffort: undefined,
+        reasoningEffortChosen: false,
+        thinkingEnabled: undefined,
+        thinkingChosen: false,
       })
       return
     }
     patch({ presetChosen: true, chosenPresetId: next })
     const summary = await actions.update(threadId, { presetId: next })
     if (summary && open.get().id === threadId)
-      patch({ model: summary.model, webSearch: undefined })
+      patch({
+        model: summary.model,
+        webSearch: undefined,
+        reasoningEffort: isValidReasoningEffort(summary.reasoningEffort)
+          ? summary.reasoningEffort
+          : undefined,
+        reasoningEffortChosen: false,
+        thinkingEnabled:
+          typeof summary.thinkingEnabled === 'boolean'
+            ? summary.thinkingEnabled
+            : undefined,
+        thinkingChosen: false,
+      })
   }
   function newChat(options: { local?: boolean } = {}) {
     opened.current = null
@@ -743,6 +794,8 @@ export function useThread(
   const choice = presetChoice()
   const model = choice.model ?? (openState.model || pickedModel)
   const webSearch = openState.webSearch ?? choice.webSearchEnabled
+  const reasoningEffort = openState.reasoningEffort ?? choice.reasoningEffort
+  const thinkingEnabled = openState.thinkingEnabled ?? choice.thinkingEnabled
   const presetId = presetIdOf(openState, profile)
   const running =
     state.status === 'submitting' ||
@@ -1035,6 +1088,12 @@ export function useThread(
     favoriteIds,
     model,
     setModel: (next: string) => patch({ model: next, modelChosen: true }),
+    reasoningEffort,
+    setReasoningEffort: (next: ReasoningEffort) =>
+      patch({ reasoningEffort: next, reasoningEffortChosen: true }),
+    thinkingEnabled,
+    setThinkingEnabled: (next: boolean) =>
+      patch({ thinkingEnabled: next, thinkingChosen: true }),
     presetId,
     selectPreset,
     // Deep research searches the web, so turning web search off turns it off.

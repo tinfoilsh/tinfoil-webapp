@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from '@/config/models'
 import type { Profile } from './runtime'
 import type { HarnessErrorBody, Thread } from './types'
 
@@ -33,6 +34,12 @@ export interface OpenChat {
   // The open chat's web search setting, where the toggle set it before the
   // chat stores it.
   webSearch?: boolean
+  // Per-chat thinking and reasoning effort overrides set by a prompt preset or
+  // adjusted in the composer on a chat with a preset override.
+  reasoningEffort?: ReasoningEffort
+  reasoningEffortChosen: boolean
+  thinkingEnabled?: boolean
+  thinkingChosen: boolean
   // The open chat's next question is researched in depth. The choice is not
   // stored with the chat.
   research: boolean
@@ -42,6 +49,8 @@ export interface OpenChat {
 export interface PresetChoice {
   model?: string
   webSearchEnabled?: boolean
+  thinkingEnabled?: boolean
+  reasoningEffort?: ReasoningEffort
 }
 
 // The browser holds the chat and sends it with each request: a chat it

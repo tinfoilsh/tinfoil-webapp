@@ -1,4 +1,8 @@
-import { findSelectableModel } from '@/config/models'
+import {
+  findSelectableModel,
+  supportsReasoningEffort,
+  type ReasoningEffort,
+} from '@/config/models'
 import {
   DEFAULT_WEB_FETCH_MAX_CHARS,
   PLACEHOLDER_CHAT_TITLE,
@@ -636,8 +640,24 @@ export function ChatInterface({
   } | null>(null)
   const [isGlobalDragActive, setIsGlobalDragActive] = useState(false)
   const dragCounterRef = useRef(0)
-  const { reasoningEffort, setReasoningEffort } = useReasoningEffort()
-  const { thinkingEnabled, setThinkingEnabled } = useThinkingEnabled()
+  const {
+    reasoningEffort: profileReasoningEffort,
+    setReasoningEffort: setProfileReasoningEffort,
+  } = useReasoningEffort()
+  const {
+    thinkingEnabled: profileThinkingEnabled,
+    setThinkingEnabled: setProfileThinkingEnabled,
+  } = useThinkingEnabled()
+  const hasChatReasoningOverride =
+    thread.reasoningEffort !== undefined || thread.thinkingEnabled !== undefined
+  const selectedModelDefinition = findSelectableModel(selectedModel, models)
+  const reasoningEffort = thread.reasoningEffort ?? profileReasoningEffort
+  const thinkingEnabled =
+    thread.thinkingEnabled ??
+    (thread.reasoningEffort !== undefined &&
+    supportsReasoningEffort(selectedModelDefinition)
+      ? true
+      : profileThinkingEnabled)
   const { autoIntelligence, setAutoIntelligence } = useAutoIntelligence()
   const { allPresets, getPresetById } = usePromptLibrary()
 
@@ -831,6 +851,28 @@ export function ChatInterface({
         .update(currentChat.id, { model })
         .catch(logSettingError('Failed to save the chat model'))
     void api.updateProfile({ selectedModel: model }).catch(reportProfileError)
+  }
+  const setReasoningEffort = (next: ReasoningEffort) => {
+    if (hasChatReasoningOverride) {
+      thread.setReasoningEffort(next)
+      if (currentChat.id)
+        void thread
+          .update(currentChat.id, { reasoningEffort: next })
+          .catch(logSettingError('Failed to save the chat reasoning effort'))
+      return
+    }
+    setProfileReasoningEffort(next)
+  }
+  const setThinkingEnabled = (next: boolean) => {
+    if (hasChatReasoningOverride) {
+      thread.setThinkingEnabled(next)
+      if (currentChat.id)
+        void thread
+          .update(currentChat.id, { thinkingEnabled: next })
+          .catch(logSettingError('Failed to save the chat thinking setting'))
+      return
+    }
+    setProfileThinkingEnabled(next)
   }
   // Choosing a prompt also applies its model and web search setting.
   const handleSetActivePreset = (presetId: string | null) => {

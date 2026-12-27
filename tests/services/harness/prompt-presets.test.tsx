@@ -668,4 +668,99 @@ describe('the prompt library', () => {
     ])
     expect(update.savePromptPresets[0]).not.toHaveProperty('model')
   })
+
+  it('previews preset thinking and effort overrides, leaves them to the harness on first turn, and clears them via null updates', async () => {
+    const DEEP_REASONER = {
+      id: 'user:reasoner',
+      name: 'Reasoner',
+      description: '',
+      systemPrompt: '<system>Think deeply.</system>',
+      createdAt: 1,
+      updatedAt: 1,
+      thinkingEnabled: false,
+      reasoningEffort: 'high' as const,
+    }
+    signIn({
+      cloud: true,
+      updates: true,
+      profile: {
+        customPromptPresets: [DEEP_REASONER],
+        defaultPromptPresetId: DEEP_REASONER.id,
+      },
+    })
+    finishEachTurn()
+
+    const { result } = renderHook(() => useThread())
+    expect(result.current.thinkingEnabled).toBe(false)
+    expect(result.current.reasoningEffort).toBe('high')
+
+    // First turn leaves unchanged preset reasoning overrides to the harness.
+    await act(() =>
+      result.current.send({
+        content: 'Hello',
+        options: {
+          model: 'auto',
+          thinking: false,
+          reasoningEffort: 'high',
+          webSearch: true,
+        },
+      }),
+    )
+    expect(turn().options?.thinking).toBeUndefined()
+    expect(turn().options?.reasoningEffort).toBeUndefined()
+
+    // Switching presets on an open chat adopts the returned summary's overrides.
+    client.post.mockImplementation(
+      async (path: string, input: Record<string, unknown>) => {
+        if (path === '/v1/threads/list')
+          return { threads: [], nextCursor: null }
+        if (path === '/v1/threads/update') {
+          return {
+            id: input.id,
+            title: 'Chat',
+            titleState: 'manual',
+            createdAt: '2026-10-01T00:00:00Z',
+            updatedAt: '2026-10-01T00:00:00Z',
+            activityAt: '2026-10-01T00:00:00Z',
+            projectId: null,
+            model: 'deep-model',
+            webSearchEnabled: true,
+            thinkingEnabled: true,
+            reasoningEffort: 'low',
+            pinned: false,
+            contextUsage: null,
+            activeRun: null,
+            messageCount: 2,
+          }
+        }
+        if (path === '/v1/profile/update')
+          return { ...getView().profile, ...(input.patch as object) }
+        throw new Error(`Unexpected harness request: ${path}`)
+      },
+    )
+    await act(async () => {
+      await result.current.selectPreset(DEEP_REASONER.id)
+    })
+    expect(result.current.thinkingEnabled).toBe(true)
+    expect(result.current.reasoningEffort).toBe('low')
+
+    // Clearing thinking/effort in prompt library sends null in updatePromptPresets.
+    const { result: library } = renderHook(() => usePromptLibrary())
+    act(() =>
+      library.current.updateUserPreset(DEEP_REASONER.id, {
+        thinkingEnabled: undefined,
+        reasoningEffort: undefined,
+      }),
+    )
+    await waitFor(() =>
+      expect(
+        profileUpdates().some(
+          (u) =>
+            Array.isArray(u.updatePromptPresets) &&
+            u.updatePromptPresets[0]?.thinkingEnabled === null &&
+            u.updatePromptPresets[0]?.reasoningEffort === null,
+        ),
+      ).toBe(true),
+    )
+  })
 })
