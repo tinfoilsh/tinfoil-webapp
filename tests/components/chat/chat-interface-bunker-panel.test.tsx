@@ -1,6 +1,8 @@
 import { useBunkerPanelState } from '@/components/chat/bunker-panel'
 import { ChatInterface } from '@/components/chat/chat-interface'
 import { ProjectProvider } from '@/components/project/project-provider'
+import { useToast } from '@/hooks/use-toast'
+import { HarnessError } from '@/services/harness/sse'
 import type {
   MessageAttachment as AttachmentDescriptor,
   Frame,
@@ -782,4 +784,156 @@ it('shows running Bunker step count and steers an active Bunker run until answer
     await screen.findByText('Switched to a simple cartoon hat.'),
   ).toBeInTheDocument()
   await waitFor(() => expect(screen.queryByText(/2 steps/)).toBeNull())
+})
+
+it('shows an inline Bunker error notice without a toast when a late steer fails after answer text starts', async () => {
+  const { result: toastState } = renderHook(() => useToast())
+  act(() => {
+    toastState.current.dismiss()
+  })
+  openChat([], undefined, {
+    ...testSession,
+    features: {
+      ...testSession.features,
+      bunker: true,
+      bunkerManagedKeys: true,
+      bunkerSteer: true,
+    },
+  })
+  await screen.findByText('There are 41 rows.')
+  let releaseAnswer!: () => void
+  const holdAnswer = new Promise<void>((resolve) => {
+    releaseAnswer = resolve
+  })
+  let releaseEnd!: () => void
+  const holdEnd = new Promise<void>((resolve) => {
+    releaseEnd = resolve
+  })
+  let rejectSteer!: (cause: unknown) => void
+  const steerPromise = new Promise<never>((_, reject) => {
+    rejectSteer = reject
+  })
+  const basePost = client.post.getMockImplementation()
+  client.post.mockImplementation(
+    async (path: string, body: unknown, signal?: AbortSignal) => {
+      if (path === '/v1/threads/steer') return steerPromise
+      if (basePost) return basePost(path, body, signal)
+      throw new Error(`Unexpected POST ${path}`)
+    },
+  )
+  client.events.mockImplementationOnce(async function* () {
+    const opening: Frame['event'][] = [
+      {
+        type: 'RUN_STARTED',
+        threadId: CHAT_ID,
+        runId: 'run-steer-fail',
+        instance: 'instance-1',
+      },
+      {
+        type: 'MESSAGES_SNAPSHOT',
+        messages: [
+          {
+            id: 'u2',
+            role: 'user',
+            createdAt: '2026-10-22T12:01:00Z',
+            content: 'Edit image',
+          },
+        ],
+        hasOlder: false,
+      },
+      {
+        type: 'TOOL_CALL_START',
+        toolCallId: 'step-1',
+        toolCallName: 'remote_bash',
+        parentMessageId: 'a2',
+      },
+      {
+        type: 'TOOL_CALL_ARGS',
+        toolCallId: 'step-1',
+        delta: JSON.stringify({ script: 'echo 1', summary: 'Running' }),
+      },
+      { type: 'TOOL_CALL_END', toolCallId: 'step-1' },
+    ]
+    let seq = 0
+    for (const event of opening) yield { id: seq++, event }
+    await holdAnswer
+    yield {
+      id: seq++,
+      event: {
+        type: 'TOOL_CALL_RESULT',
+        messageId: 'res-1',
+        toolCallId: 'step-1',
+        role: 'tool',
+        content: JSON.stringify({ exitCode: 0, stdout: '1\n', stderr: '' }),
+      },
+    }
+    yield {
+      id: seq++,
+      event: {
+        type: 'TEXT_MESSAGE_CHUNK',
+        messageId: 'a2',
+        role: 'assistant',
+        delta: 'All done.',
+      },
+    }
+    await holdEnd
+    yield {
+      id: seq++,
+      event: {
+        type: 'RUN_FINISHED',
+        threadId: CHAT_ID,
+        runId: 'run-steer-fail',
+        metadata: { messages: [{ id: 'a2' }] },
+      },
+    }
+  })
+
+  const input = screen.getByRole('textbox', { name: /message/i })
+  fireEvent.change(input, { target: { value: 'Edit image' } })
+  fireEvent.submit(input.closest('form')!)
+
+  await waitFor(() =>
+    expect(input).toHaveAttribute('placeholder', 'Steer Bunker or reply...'),
+  )
+  fireEvent.change(input, { target: { value: 'Make it blue' } })
+  fireEvent.click(await screen.findByRole('button', { name: 'Steer Bunker' }))
+
+  // Transition the run into trailing answer text so steerKind becomes null before steer rejects.
+  await act(async () => {
+    releaseAnswer()
+  })
+  await waitFor(() =>
+    expect(input).not.toHaveAttribute(
+      'placeholder',
+      'Steer Bunker or reply...',
+    ),
+  )
+
+  await act(async () => {
+    rejectSteer(
+      new HarnessError(
+        {
+          code: 'RUN_IN_FLIGHT',
+          action: 'stop',
+          message: 'This reply is already finishing',
+        },
+        409,
+      ),
+    )
+  })
+
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('Could not steer Bunker')
+  expect(alert).toHaveTextContent('This reply is already finishing')
+  expect(input).toHaveValue('Make it blue')
+  expect(toastState.current.toasts.filter((item) => item.open)).toEqual([])
+
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Dismiss steering error' }),
+  )
+  expect(screen.queryByText('Could not steer Bunker')).toBeNull()
+
+  await act(async () => {
+    releaseEnd()
+  })
 })
