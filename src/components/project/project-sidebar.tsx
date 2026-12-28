@@ -507,7 +507,12 @@ export const ProjectSidebar = memo(function ProjectSidebar({
     ? projectsByActivity([project], chatsProp ?? [])[0].activityAt
     : undefined
 
-  const resolvedFavoriteChats = favoriteChats.filter(isResolvedFavoriteChat)
+  const resolvedFavoriteChats = favoriteChats.filter(
+    (chat) =>
+      isResolvedFavoriteChat(chat) &&
+      Boolean(resolvedProjectId) &&
+      chat.projectId === resolvedProjectId,
+  )
 
   const favoriteDropChats = [...projectChats, ...resolvedFavoriteChats]
   const { isFavoriteDropTarget, favoriteDropTargetProps } =
