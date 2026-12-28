@@ -9,30 +9,31 @@ interface SvgPreviewProps {
 
 /**
  * Charts place each letter and marker with <use>. A <use> inside something that
- * is itself copied multiplies at every level, so a short SVG could freeze the
- * page. Matching every element with a copied id, not only the first, leaves no
- * duplicate id to hide behind.
+ * is itself copied multiplies at every level, and a long chain of them is slow
+ * too, so a short SVG could freeze the page. This checks every element with a
+ * copied id, not only the first, so a duplicate id hides nothing.
  */
-function dropMultiplyingCopies(svg: Element) {
-  const copiedIds = new Set<string>()
-  const placed: Element[] = []
-  for (const use of svg.querySelectorAll('use')) {
+function dropRunawayCopies(svg: Element) {
+  const copies = [...svg.querySelectorAll('use')].flatMap((use) => {
     const links = [
       use.getAttribute('href'),
       use.getAttribute('xlink:href'),
     ].filter((link) => link !== null)
     // A browser would decode escapes and trim spaces before matching an id.
     if (links.every((link) => /^#[\w.:-]+$/.test(link))) {
-      links.forEach((link) => copiedIds.add(link.slice(1)))
-      placed.push(use)
-    } else {
-      use.remove()
+      return [{ use, linkedIds: links.map((link) => link.slice(1)) }]
     }
-  }
-  for (const use of placed) {
+    use.remove()
+    return []
+  })
+  const copiedIds = new Set(copies.flatMap(({ linkedIds }) => linkedIds))
+  const copyIds = new Set(copies.map(({ use }) => use.id))
+  for (const { use, linkedIds } of copies) {
+    const linksChain =
+      copiedIds.has(use.id) && linkedIds.some((id) => copyIds.has(id))
     let parent = use.parentElement
     while (parent && !copiedIds.has(parent.id)) parent = parent.parentElement
-    if (parent) use.remove()
+    if (linksChain || parent) use.remove()
   }
 }
 
@@ -49,7 +50,7 @@ export function SvgPreview({
   })?.querySelector('svg')
 
   if (!svg) return null
-  dropMultiplyingCopies(svg)
+  dropRunawayCopies(svg)
   const svgDocument = svg.ownerDocument.implementation.createDocument(null, '')
   svgDocument.appendChild(svgDocument.importNode(svg, true))
 

@@ -249,24 +249,51 @@ describe('code previews', () => {
     expect(document.querySelector('script')).toBeNull()
   })
 
+  // In each, the browser would draw the first <use> again for the second one.
   it.each([
-    ['nested groups', '', '#l0', '#l1'],
+    ['a group', '<g id="l1"><use href="#l0"/></g><use href="#l1"/>'],
     [
-      'a harmless element with the same id first',
-      '<use href="#l0"><path id="l1" d="M0 0"/></use>',
-      '#l0',
-      '#l1',
+      'a deeper group',
+      '<g id="l1"><g><use href="#l0"/></g></g><use href="#l1"/>',
     ],
-    ['an escaped link', '<path id="%6c1" d="M0 0"/>', '#l0', '#%6c1'],
-    ['a second link', '', '#l0" xlink:href="#l0', '#l1" xlink:href="#l0'],
-  ])('drops SVG copies that multiply through %s', (_, decoy, inner, outer) => {
+    [
+      'older links',
+      '<g id="l1"><use xlink:href="#l0"/></g><use xlink:href="#l1"/>',
+    ],
+    [
+      'two links on one copy',
+      '<g id="l1"><use href="#l0"/></g><use href="#l1" xlink:href="#l0"/>',
+    ],
+    [
+      'an escaped link',
+      '<path id="%6c1"/><g id="l1"><use href="#l0"/></g><use href="#%6c1"/>',
+    ],
+    [
+      'a repeated id',
+      '<use href="#none 1"><path id="l1"/></use><g id="l1"><use href="#l0"/></g><use href="#l1"/>',
+    ],
+    ['a cycle', '<use id="a" href="#b"/><use id="b" href="#a"/>'],
+  ])('breaks up SVG copies that run away through %s', (_, body) => {
     const document = previewedSvg(
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path id="l0" d="M0 0L1 1"/>${decoy}<g id="l1"><use class="inner" href="${inner}"/></g><use class="outer" href="${outer}"/></svg>`,
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path id="l0" d="M0 0L1 1"/>${body}</svg>`,
     )
-    // Either end of the chain may go, but never may both stay.
-    expect(
-      document.querySelectorAll('use.inner, use.outer').length,
-    ).toBeLessThan(2)
+    expect(document.getElementById('l0')).not.toBeNull()
+    expect(document.querySelectorAll('use').length).toBeLessThan(2)
+  })
+
+  it('shortens a long chain of SVG copies', () => {
+    const chain = Array.from(
+      { length: 400 },
+      (_, index) => `<use id="c${index + 1}" href="#c${index}"/>`,
+    )
+    const document = previewedSvg(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path id="c0" d="M0 0L1 1"/>${chain.join('')}</svg>`,
+    )
+    // The first copy is of a plain path. The last is copied by nothing.
+    expect([...document.querySelectorAll('use')].map((use) => use.id)).toEqual([
+      'c1',
+      'c400',
+    ])
   })
 
   it('keeps a marker that a chart defines as a copy of another marker', () => {
