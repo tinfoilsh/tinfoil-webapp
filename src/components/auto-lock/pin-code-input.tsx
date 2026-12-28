@@ -8,6 +8,13 @@ import { useEffect, useRef, useState } from 'react'
 const SLIDE_OFFSET_PX = 28
 const SLIDE_DURATION_S = 0.2
 
+function moveCaretToEnd(input: HTMLInputElement) {
+  const end = input.value.length
+  if (input.selectionStart !== end || input.selectionEnd !== end) {
+    input.setSelectionRange(end, end)
+  }
+}
+
 interface PinCodeInputProps {
   value: string
   onChange: (value: string) => void
@@ -44,27 +51,24 @@ export function PinCodeInput({
     if (autoFocus && !disabled) {
       inputRef.current?.focus()
     }
-  }, [autoFocus, disabled])
+  }, [autoFocus, disabled, stepKey])
 
   const activeIndex = Math.min(value.length, AUTO_LOCK_PIN_LENGTH - 1)
 
   return (
-    <div className="relative mx-auto w-full overflow-hidden py-1">
-      <AnimatePresence mode="popLayout" initial={false} custom={slideDirection}>
+    <div
+      className="relative mx-auto w-full overflow-hidden py-1"
+      aria-live="polite"
+    >
+      <AnimatePresence initial={false}>
         <motion.div
           key={stepKey}
-          custom={slideDirection}
           initial={
             prefersReducedMotion
-              ? { opacity: 0 }
+              ? false
               : { opacity: 0, x: slideDirection * SLIDE_OFFSET_PX }
           }
           animate={{ opacity: 1, x: 0 }}
-          exit={
-            prefersReducedMotion
-              ? { opacity: 0 }
-              : { opacity: 0, x: -slideDirection * SLIDE_OFFSET_PX }
-          }
           transition={{ duration: SLIDE_DURATION_S, ease: 'easeOut' }}
           className="flex flex-col items-center gap-3"
         >
@@ -112,18 +116,27 @@ export function PinCodeInput({
           iOS Safari numeric keypad open seamlessly across every digit and step. */}
       <input
         ref={inputRef}
-        type="text"
+        type="password"
         inputMode="numeric"
         pattern="[0-9]*"
         autoComplete="off"
+        data-1p-ignore
+        data-lpignore="true"
+        data-bwignore="true"
         autoCorrect="off"
         autoCapitalize="off"
         spellCheck={false}
         maxLength={AUTO_LOCK_PIN_LENGTH}
         aria-label={label}
+        aria-invalid={error}
         disabled={disabled}
         value={value}
-        onFocus={() => setFocused(true)}
+        onFocus={(event) => {
+          moveCaretToEnd(event.currentTarget)
+          setFocused(true)
+        }}
+        onClick={(event) => moveCaretToEnd(event.currentTarget)}
+        onSelect={(event) => moveCaretToEnd(event.currentTarget)}
         onBlur={() => setFocused(false)}
         onChange={(event) => {
           const digits = event.target.value

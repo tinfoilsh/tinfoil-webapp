@@ -55,8 +55,9 @@ export function AutoLockScreen({
 
   const hasRecovery = Boolean(config.pin_bundle.recovery)
 
-  const finishUnlock = () => {
-    recordActivity(userId, { force: true })
+  const finishUnlock = (mode: 'enabled' | 'disabled') => {
+    if (mode === 'enabled') recordActivity(userId, { force: true })
+    else clearLastActivity()
     broadcastAutoLockEvent({ type: 'unlocked', userId })
     onUnlocked()
   }
@@ -70,7 +71,7 @@ export function AutoLockScreen({
         kind: 'pin',
         pin: enteredPin,
       })
-      finishUnlock()
+      finishUnlock('enabled')
     } catch {
       setPin('')
       setError('Incorrect PIN. Please try again.')
@@ -189,7 +190,7 @@ export function AutoLockScreen({
       recoveredDek?.fill(0)
       setRecoveredDek(null)
       await user?.reload()
-      finishUnlock()
+      finishUnlock('enabled')
     } catch (cause) {
       logError('Failed to save reset PIN', cause, {
         component: 'AutoLockScreen',
@@ -229,11 +230,10 @@ export function AutoLockScreen({
     setError(null)
     try {
       await clearChatAutoLock()
-      clearLastActivity()
       recoveredDek?.fill(0)
       setRecoveredDek(null)
       await user?.reload()
-      finishUnlock()
+      finishUnlock('disabled')
     } catch (cause) {
       logError('Failed to disable auto-lock after recovery', cause, {
         component: 'AutoLockScreen',

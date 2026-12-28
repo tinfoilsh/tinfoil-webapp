@@ -2,6 +2,10 @@ import { AutoLockScreen } from '@/components/auto-lock/auto-lock-screen'
 import { USER_ENCRYPTION_KEY } from '@/constants/storage-keys'
 import { authTokenManager } from '@/services/auth'
 import {
+  readLastActivityAt,
+  recordActivity,
+} from '@/services/auto-lock/coordinator'
+import {
   lockAccountStorage,
   readAutoLockState,
   stopLazyIndexedDBSweep,
@@ -79,6 +83,47 @@ describe('AutoLockScreen', () => {
     await waitFor(() => expect(onUnlocked).toHaveBeenCalledOnce())
     expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBe(dek)
     expect(readAutoLockState(USER_ID)).toBeNull()
+    expect(readLastActivityAt(USER_ID)).not.toBeNull()
+  })
+
+  it('clears existing activity when turning off auto-lock after recovery', async () => {
+    const dek = await encryptionService.generateKey()
+    await encryptionService.setKey(dek)
+    const bundle = await createPinLockBundle('4321', {
+      recoveryKey: encryptionService.getCurrentKeyBytes()!,
+      kdfIterations: PIN_LOCK_MIN_KDF_ITERATIONS,
+    })
+    await lockAccountStorage(USER_ID, bundle)
+    recordActivity(USER_ID, { force: true })
+    expect(readLastActivityAt(USER_ID)).not.toBeNull()
+    const request = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', request)
+    const onUnlocked = vi.fn()
+    render(
+      <AutoLockScreen
+        userId={USER_ID}
+        config={{ timeout_minutes: 5, pin_bundle: bundle }}
+        onUnlocked={onUnlocked}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot PIN?' }))
+    fireEvent.change(screen.getByPlaceholderText('key_...'), {
+      target: { value: dek },
+    })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Verify encryption key' }),
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Turn off auto-lock instead' }),
+    )
+    await waitFor(() => expect(onUnlocked).toHaveBeenCalledOnce())
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({ pathname: '/api/app/auto-lock' }),
+      expect.objectContaining({ method: 'DELETE' }),
+    )
+    expect(readLastActivityAt(USER_ID)).toBeNull()
   })
 
   it('recovers via encryption key (DEK), advances to confirm PIN after 4 digits, saves to controlplane, and unlocks without logout', async () => {

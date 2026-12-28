@@ -58,9 +58,11 @@ describe('AutoLockSettings two-step PIN flow', () => {
     ).not.toBeInTheDocument()
 
     // Enter 4 digits one by one; input keeps the same DOM node into confirm.
-    fireEvent.change(input, { target: { value: '2' } })
-    fireEvent.change(input, { target: { value: '25' } })
-    fireEvent.change(input, { target: { value: '258' } })
+    for (const value of ['2', '25', '258']) {
+      fireEvent.change(input, { target: { value } })
+      expect(input).toHaveValue(value)
+      expect(screen.queryByLabelText('Confirm PIN')).not.toBeInTheDocument()
+    }
     fireEvent.change(input, { target: { value: '2580' } })
 
     const confirmInput = await screen.findByLabelText('Confirm PIN')
@@ -68,8 +70,11 @@ describe('AutoLockSettings two-step PIN flow', () => {
     expect(confirmInput).toHaveValue('')
 
     // Going Back returns to Choose PIN.
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    const back = screen.getByRole('button', { name: 'Back' })
+    back.focus()
+    fireEvent.click(back)
     expect(await screen.findByLabelText('New PIN')).toBe(input)
+    expect(input).toHaveFocus()
 
     // Complete both steps with matching PIN.
     fireEvent.change(input, { target: { value: '1357' } })
