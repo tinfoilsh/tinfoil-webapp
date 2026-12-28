@@ -816,6 +816,23 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/v1/projects/documents/get': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /** Read one project document with its extracted text */
+    post: operations['projectDocumentGet']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/v1/projects/documents/download': {
     parameters: {
       query?: never
@@ -1723,7 +1740,7 @@ export interface components {
       presets: components['schemas']['Preset'][]
       voiceCatalog?: components['schemas']['VoiceCatalog']
       bunker?: components['schemas']['BunkerConfig']
-      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key. connectorCatalog is true while /v1/connectors/catalog lists the directory of connectors clients offer for discovery. githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App. promptPresetReasoning is true while saved prompts keep thinkingEnabled and reasoningEffort overrides, which apply to a chat when selected. projectExport is true while /v1/export accepts format project with a projectId for a signed-in caller. timers is true while a turn with options.timers offers set_timer and cancel_timer so web and browser extension clients can schedule follow-up wake-up turns locally. researchSteer is true while /v1/threads/steer accepts live steering updates for an active deep research run. bunkerSteer is true while /v1/threads/steer accepts live steering updates for an active Bunker run. */
+      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key. connectorCatalog is true while /v1/connectors/catalog lists the directory of connectors clients offer for discovery. githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App. promptPresetReasoning is true while saved prompts keep thinkingEnabled and reasoningEffort overrides, which apply to a chat when selected. projectExport is true while /v1/export accepts format project with a projectId for a signed-in caller. projectDocumentMetadata enables metadataOnly on /v1/projects/get and individual reads at /v1/projects/documents/get. timers is true while a turn with options.timers offers set_timer and cancel_timer so web and browser extension clients can schedule follow-up wake-up turns locally. researchSteer is true while /v1/threads/steer accepts live steering updates for an active deep research run. bunkerSteer is true while /v1/threads/steer accepts live steering updates for an active Bunker run. */
       features: {
         [key: string]: boolean
       }
@@ -3346,6 +3363,8 @@ export interface components {
       thumbnailBase64?: string
       /** @description Whether the uploaded file is kept, which /v1/projects/documents/download returns. A document stored or backed up without its file has only its text. */
       hasFile?: boolean
+      /** @description True on metadata-only listings when extracted text is available through /v1/projects/documents/get. */
+      hasText?: boolean
       createdAt?: components['schemas']['Timestamp']
       updatedAt?: components['schemas']['Timestamp']
     }
@@ -4616,7 +4635,13 @@ export interface operations {
     }
     requestBody: {
       content: {
-        'application/json': components['schemas']['KeyedId']
+        'application/json': {
+          /** @description The account's content key, base64. */
+          key?: string
+          id: components['schemas']['Identifier']
+          /** @description When features.projectDocumentMetadata is true, request document metadata without content or thumbnails. Defaults to false. */
+          metadataOnly?: boolean
+        }
       }
     }
     responses: {
@@ -4748,6 +4773,36 @@ export interface operations {
     }
     responses: {
       /** @description The stored document. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ProjectDocument']
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  projectDocumentGet: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description The account's content key, base64. */
+          key: string
+          projectId: components['schemas']['Identifier']
+          documentId: components['schemas']['Identifier']
+        }
+      }
+    }
+    responses: {
+      /** @description The current version of the document. */
       200: {
         headers: {
           [name: string]: unknown

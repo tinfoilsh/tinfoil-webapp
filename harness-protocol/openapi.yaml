@@ -1056,7 +1056,13 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/KeyedId"}
+            schema:
+              type: object
+              required: [id]
+              properties:
+                key: {type: string, description: "The account's content key, base64."}
+                id: {$ref: "#/components/schemas/Identifier"}
+                metadataOnly: {type: boolean, description: "When features.projectDocumentMetadata is true, request document metadata without content or thumbnails. Defaults to false."}
       responses:
         "200":
           description: The project and its documents.
@@ -1181,6 +1187,30 @@ paths:
       responses:
         "200":
           description: The stored document.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectDocument"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/projects/documents/get:
+    post:
+      operationId: projectDocumentGet
+      summary: Read one project document with its extracted text
+      tags: [projects]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, projectId, documentId]
+              properties:
+                key: {type: string, description: "The account's content key, base64."}
+                projectId: {$ref: "#/components/schemas/Identifier"}
+                documentId: {$ref: "#/components/schemas/Identifier"}
+      responses:
+        "200":
+          description: The current version of the document.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/ProjectDocument"}
@@ -2565,6 +2595,7 @@ components:
             githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App.
             promptPresetReasoning is true while saved prompts keep thinkingEnabled and reasoningEffort overrides, which apply to a chat when selected.
             projectExport is true while /v1/export accepts format project with a projectId for a signed-in caller.
+            projectDocumentMetadata enables metadataOnly on /v1/projects/get and individual reads at /v1/projects/documents/get.
             timers is true while a turn with options.timers offers set_timer and cancel_timer so web and browser extension clients can schedule follow-up wake-up turns locally.
             researchSteer is true while /v1/threads/steer accepts live steering updates for an active deep research run.
             bunkerSteer is true while /v1/threads/steer accepts live steering updates for an active Bunker run.
@@ -4418,6 +4449,7 @@ components:
         content: {type: string}
         thumbnailBase64: {type: string}
         hasFile: {type: boolean, description: "Whether the uploaded file is kept, which /v1/projects/documents/download returns. A document stored or backed up without its file has only its text."}
+        hasText: {type: boolean, description: "True on metadata-only listings when extracted text is available through /v1/projects/documents/get."}
         createdAt: {$ref: "#/components/schemas/Timestamp"}
         updatedAt: {$ref: "#/components/schemas/Timestamp"}
 

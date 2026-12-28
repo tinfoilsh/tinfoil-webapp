@@ -55,6 +55,7 @@ export const ROUTES = {
   projectsDelete: '/v1/projects/delete',
   projectsDeleteAll: '/v1/projects/delete-all',
   projectDocumentUpload: '/v1/projects/documents/upload',
+  projectDocumentGet: '/v1/projects/documents/get',
   projectDocumentDownload: '/v1/projects/documents/download',
   projectDocumentDelete: '/v1/projects/documents/delete',
   artifactsList: '/v1/artifacts/list',
@@ -107,6 +108,8 @@ export const CHAT_END = ''
 // The session feature under which the harness takes a chat kept on this
 // device from its latest compaction marker on.
 export const PARTIAL_THREAD_FEATURE = 'partialThread'
+
+export const PROJECT_DOCUMENT_METADATA_FEATURE = 'projectDocumentMetadata'
 // The session feature under which a signed-in account may connect servers,
 // whose tools its stored chats' replies call.
 export const CONNECTORS_FEATURE = 'connectors'
