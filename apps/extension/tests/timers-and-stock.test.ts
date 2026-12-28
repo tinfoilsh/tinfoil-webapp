@@ -400,7 +400,12 @@ test('extension MessageView renders a compact muted label for timer wake-up turn
       isDarkMode: false,
     }),
   )
-  expect(screen.getByText(/^Timer · /)).toBeInTheDocument()
+  const formattedWakeup = new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+  }).format(new Date(wakeup.createdAt))
+  expect(screen.getByText(`Timer · ${formattedWakeup}`)).toBeInTheDocument()
   expect(
     screen.queryByText('[Scheduled timer] Say "hello" to the user.'),
   ).not.toBeInTheDocument()

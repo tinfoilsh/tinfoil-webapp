@@ -299,7 +299,13 @@ describe('TimerBanner and TimerCallStep', () => {
     )
     expect(screen.getByText('Timer cancelled')).toBeInTheDocument()
 
-    rerender(<TimerWakeupLabel timestamp="2026-12-27T12:05:00Z" />)
-    expect(screen.getByText(/^Timer · /)).toBeInTheDocument()
+    const wakeupAt = '2026-12-27T12:05:00Z'
+    const formattedWakeup = new Intl.DateTimeFormat(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+    }).format(new Date(wakeupAt))
+    rerender(<TimerWakeupLabel timestamp={wakeupAt} />)
+    expect(screen.getByText(`Timer · ${formattedWakeup}`)).toBeInTheDocument()
   })
 })
