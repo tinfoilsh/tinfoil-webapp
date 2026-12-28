@@ -251,16 +251,17 @@ export function cloudThreads(
     bunkerInput,
     async prepareTurn(threadId, { defaults, fields, key }, settings) {
       const { first, presetChosen, presetId, projectId } = settings
+      const { bunker: _fieldBunker, ...turnFields } = fields
       const input: Turn = {
         ...defaults,
         ...key,
         ...bunkerInput(),
         threadId,
-        projectId: first ? projectId : undefined,
+        projectId: first && api.cloud ? projectId : undefined,
         // The harness starts a stored chat with the default prompt when its
         // first turn names none, and keeps a first turn's choice, null too.
         presetId: first && presetChosen ? presetId : undefined,
-        ...fields,
+        ...turnFields,
       }
       const { bunker: _bunker, ...resend } = input
       return { input, resend: { ...resend, key: undefined } }

@@ -731,7 +731,9 @@ export function useThread(
     // A blank chat follows the storage mode; a stored chat of the harness
     // cannot stay open once cloud sync is off.
     const current = open.get()
-    if (!current.id) patch({ local: !cloud || !!route.newChatLocal })
+    const nextLocal = !cloud || !!route.newChatLocal
+    if (!current.id)
+      patch({ local: nextLocal, ...(nextLocal ? { research: false } : {}) })
     else if (!cloud && !onDevice(current)) {
       reset()
       patch({ local: true })
@@ -1050,6 +1052,8 @@ export function useThread(
       ).some((segment) => segment.kind === 'block')
     : false
   const canSteerResearch =
+    cloud &&
+    !onDevice(openState) &&
     activeResearchRun &&
     !reportShowing &&
     session?.features[RESEARCH_STEER_FEATURE] === true
@@ -1251,10 +1255,12 @@ export function useThread(
     // Deep research searches the web, so turning web search off turns it off.
     setWebSearch: (next: boolean) =>
       patch({ webSearch: next, ...(next ? {} : { research: false }) }),
-    research: openState.research,
-    setResearch: (next: boolean) => patch({ research: next }),
+    research: cloud && !onDevice(openState) && openState.research,
+    setResearch: (next: boolean) =>
+      patch({ research: next && cloud && !onDevice(open.get()) }),
     temporary,
-    setTemporary: (next: boolean) => patch({ temporary: next }),
+    setTemporary: (next: boolean) =>
+      patch({ temporary: next, ...(next ? { research: false } : {}) }),
     local: isLocalChat,
     cloud,
     loading,

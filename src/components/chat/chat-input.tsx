@@ -97,6 +97,7 @@ type ChatInputProps = {
   // Whether the next question is researched in depth, and what toggles it
   // where the session offers deep research.
   researchEnabled?: boolean
+  researchAvailable?: boolean
   onResearchToggle?: () => void
   // Sends a live steering note to an active deep research run.
   onSteerResearch?: () => void
@@ -136,6 +137,8 @@ export interface ComposerVoice {
 // Maximum number of characters displayed in the collapsed quote preview.
 const QUOTE_PREVIEW_MAX_LENGTH = 240
 const STEER_RESEARCH_PLACEHOLDER = 'Steer research or reply...'
+const DEEP_RESEARCH_CLOUD_ONLY_HINT =
+  'Deep research works only in chats saved to the cloud'
 
 // A file still uploading goes with the message once it has uploaded.
 const isDocumentSubmittable = (doc: ProcessedDocument) => !doc.isUnsupported
@@ -162,6 +165,7 @@ export const ChatInput = memo(function ChatInput({
   webSearchEnabled = false,
   onWebSearchToggle,
   researchEnabled = false,
+  researchAvailable = true,
   onResearchToggle,
   onSteerResearch,
   isSteeringResearch = false,
@@ -439,7 +443,8 @@ export const ChatInput = memo(function ChatInput({
     processedDocuments?.some((doc) => isDocumentSubmittable(doc)),
   )
 
-  const showResearchChip = Boolean(researchEnabled && onResearchToggle)
+  const effectiveResearchEnabled = researchAvailable && researchEnabled
+  const showResearchChip = Boolean(effectiveResearchEnabled && onResearchToggle)
   const voiceBar = speaking && (
     <VoiceBar
       status={voice.status}
@@ -791,19 +796,31 @@ export const ChatInput = memo(function ChatInput({
                     <button
                       type="button"
                       role="menuitemcheckbox"
-                      aria-checked={researchEnabled}
+                      aria-checked={effectiveResearchEnabled}
+                      aria-disabled={!researchAvailable}
+                      title={
+                        researchAvailable
+                          ? undefined
+                          : DEEP_RESEARCH_CLOUD_ONLY_HINT
+                      }
                       onClick={() => {
+                        if (!researchAvailable) return
                         onResearchToggle()
                         closeInputMenu(true)
                       }}
-                      className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary hover:bg-surface-chat-background"
+                      className={cn(
+                        'flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary',
+                        researchAvailable
+                          ? 'hover:bg-surface-chat-background'
+                          : 'cursor-default opacity-50',
+                      )}
                     >
                       <TfWebSearch
                         className="h-5 w-5 text-content-secondary"
                         aria-hidden="true"
                       />
                       <span className="flex-1">Deep research</span>
-                      <SwitchTrack checked={researchEnabled} />
+                      <SwitchTrack checked={effectiveResearchEnabled} />
                     </button>
                   )}
                   {connectors && plugins.offered && (

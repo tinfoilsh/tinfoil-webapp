@@ -8,6 +8,7 @@ import { now } from './local-threads'
 import type { OpenAttachments } from './open-attachments'
 import { uploaded, withoutOriginals } from './open-attachments'
 import {
+  onDevice,
   presetIdOf,
   type OpenChat,
   type OpenChatResult,
@@ -209,7 +210,22 @@ export function chatTurns({
   const researched = (
     options: Turn['options'],
     research: boolean,
-  ): Turn['options'] => (research ? { ...options, research: true } : options)
+  ): Turn['options'] => {
+    if (research) return { ...options, research: true }
+    if (!options || options.research === undefined) return options
+    const { research: _research, ...rest } = options
+    return rest
+  }
+  const storedOnly = (
+    options: Turn['options'],
+    stored: boolean,
+  ): Turn['options'] => {
+    if (stored || !options) return options
+    if (options.research === undefined && options.connectors === undefined)
+      return options
+    const { research: _research, connectors: _connectors, ...rest } = options
+    return rest
+  }
   const withTimers = (
     options: Turn['options'],
     allowTimers: boolean,
@@ -347,10 +363,17 @@ export function chatTurns({
       report(cause)
       return
     }
+    const stored = api.cloud && !threads.local && !onDevice(current)
+    if (!stored && current.research) patch({ research: false })
+    if (!stored && fields.bunker !== undefined) {
+      const { bunker: _bunker, ...withoutBunker } = fields
+      fields = withoutBunker
+    }
     const settings = turnSettings(current)
     const choice = presetChoice()
     const thinkingChosen = current.thinkingChosen
     const research =
+      stored &&
       current.research &&
       !!session?.features.research &&
       (profile.webSearchAvailable ?? true) &&
@@ -425,24 +448,30 @@ export function chatTurns({
           {
             defaults: {
               ...defaults,
-              options: withTimers(
-                researched(
-                  leaveToPreset(defaults.options, choice, thinkingChosen),
-                  research,
+              options: storedOnly(
+                withTimers(
+                  researched(
+                    leaveToPreset(defaults.options, choice, thinkingChosen),
+                    research,
+                  ),
+                  allowTimers,
                 ),
-                allowTimers,
+                stored,
               ),
             },
             fields: {
               ...fields,
               ...(fields.options
                 ? {
-                    options: withTimers(
-                      researched(
-                        leaveToPreset(fields.options, choice, thinkingChosen),
-                        research,
+                    options: storedOnly(
+                      withTimers(
+                        researched(
+                          leaveToPreset(fields.options, choice, thinkingChosen),
+                          research,
+                        ),
+                        allowTimers,
                       ),
-                      allowTimers,
+                      stored,
                     ),
                   }
                 : {}),
@@ -697,10 +726,15 @@ export function chatTurns({
   async function steer(content: string, explicitRequestId?: string) {
     const trimmed = content.trim()
     if (!trimmed) return false
+    const threads = openStore()
+    const current = open.get()
     const state = controller.view.get()
-    const threadId = open.get().id
+    const threadId = current.id
     const runId = state.runId ?? state.snapshot.thread?.activeRun?.runId
     if (
+      !api.cloud ||
+      threads.local ||
+      onDevice(current) ||
       !threadId ||
       !runId ||
       state.status !== 'streaming' ||

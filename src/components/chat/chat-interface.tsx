@@ -695,9 +695,11 @@ export function ChatInterface({
   const chatWebSearchEnabled = currentChat.webSearchEnabled ?? true
   // Deep research, which a subscriber's session offers, searches the web, so
   // Settings turning web search off turns it off too.
-  const researchAvailable =
+  const researchOffered =
     (session?.features.research ?? false) &&
     (profile.webSearchAvailable ?? true)
+  const researchAvailable =
+    researchOffered && thread.cloud && !thread.local && !isTemporaryMode
   const researchEnabled = researchAvailable && thread.research
   const { offered: connectorsOffered, list: connectorList } = useConnectors()
   // Connectors run in the chats the harness stores: not in one kept on this
@@ -1569,7 +1571,10 @@ export function ChatInterface({
         })
         .catch(logSettingError('Failed to save the chat web search setting'))
   }
-  const handleResearchToggle = () => thread.setResearch(!researchEnabled)
+  const handleResearchToggle = () => {
+    if (!researchAvailable) return
+    thread.setResearch(!researchEnabled)
+  }
   const handleOpenVerifierSidebar = () => {
     handleSetVerifierSidebarOpen(!isVerifierSidebarOpen)
     if (!isVerifierSidebarOpen) {
@@ -3735,8 +3740,9 @@ export function ChatInterface({
                           webSearchAvailable ? handleWebSearchToggle : undefined
                         }
                         researchEnabled={researchEnabled}
+                        researchAvailable={researchAvailable}
                         onResearchToggle={
-                          researchAvailable ? handleResearchToggle : undefined
+                          researchOffered ? handleResearchToggle : undefined
                         }
                         connectors={composerConnectors}
                         voice={composerVoice}
@@ -3898,8 +3904,9 @@ export function ChatInterface({
                             : undefined
                         }
                         researchEnabled={researchEnabled}
+                        researchAvailable={researchAvailable}
                         onResearchToggle={
-                          researchAvailable
+                          researchOffered
                             ? composerActions.toggleResearch
                             : undefined
                         }

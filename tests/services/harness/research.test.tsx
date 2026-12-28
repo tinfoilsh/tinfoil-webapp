@@ -1,6 +1,7 @@
 import { HarnessError } from '@/services/harness/sse'
 import type { Frame, Session, Thread, Turn } from '@/services/harness/types'
 import { useThread } from '@/services/harness/use-thread'
+import { setCloudSyncEnabled } from '@/utils/cloud-sync-settings'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -288,7 +289,7 @@ describe('deep research', () => {
     expect(turn(0).options).toEqual(sent)
   })
 
-  it('sends bunker: true alongside options.research: true on stored chats when Bunkers are offered, and omits bunker on local chats', async () => {
+  it('sends bunker: true alongside options.research: true on stored chats, and sends neither without Cloud Sync or on local or temporary chats', async () => {
     const cloudHook = await openCloud(bunkerResearching)
     act(() => cloudHook.result.current.setResearch(true))
 
@@ -308,61 +309,114 @@ describe('deep research', () => {
     })
     cloudHook.unmount()
 
-    // Local chats still send options.research: true for subscribers without bunker: true.
+    for (const kind of ['local', 'temporary', 'cloud-sync-disabled'] as const) {
+      client.events.mockClear()
+      signIn({
+        cloud: kind !== 'cloud-sync-disabled',
+        session: bunkerResearching,
+      })
+      client.post.mockImplementation(async (path: string) => {
+        if (path === '/v1/session') return structuredClone(bunkerResearching)
+        if (path === '/v1/threads/list')
+          return { threads: [], nextCursor: null }
+        if (path === '/v1/threads/delete') return {}
+        throw new Error(`Unexpected ${path}`)
+      })
+      client.events.mockImplementationOnce(async function* (_path, input) {
+        const localThread = storedThread(input.threadId!, {
+          messages: [
+            {
+              id: (input as Turn).clientRequestId,
+              role: 'user',
+              createdAt: '2026-04-01T09:05:00Z',
+              content: `Turn (${kind})`,
+            },
+          ],
+        })
+        yield {
+          id: 0,
+          event: {
+            type: 'RUN_STARTED',
+            threadId: input.threadId!,
+            runId: `run-${kind}`,
+            instance: 'instance-1',
+          },
+        }
+        yield {
+          id: 1,
+          event: {
+            type: 'RUN_FINISHED',
+            threadId: input.threadId!,
+            runId: `run-${kind}`,
+            metadata: { thread: { ...localThread, recordVersion: 1 } },
+          },
+        }
+      })
+      const nonCloudHook = renderHook(() =>
+        useThread(null, null, { newChatLocal: kind === 'local' }),
+      )
+      await waitFor(() =>
+        expect(nonCloudHook.result.current.loadingChats).toBe(false),
+      )
+      if (kind === 'temporary')
+        act(() => nonCloudHook.result.current.setTemporary(true))
+
+      act(() => nonCloudHook.result.current.setResearch(true))
+      expect(nonCloudHook.result.current.research).toBe(false)
+
+      await act(async () => {
+        await nonCloudHook.result.current.send({
+          content: `Turn (${kind})`,
+          bunker: true,
+          options: { ...options, research: true, connectors: true },
+        })
+      })
+      expect(turn(0)).toMatchObject({
+        local: true,
+        options: sent,
+      })
+      expect(turn(0).options).not.toHaveProperty('research')
+      expect(turn(0).options).not.toHaveProperty('connectors')
+      expect(turn(0)).not.toHaveProperty('bunker')
+      nonCloudHook.unmount()
+    }
+  })
+
+  it('resets research when switching a blank cloud chat to temporary mode or disabling Cloud Sync', async () => {
     signIn({ cloud: true, session: bunkerResearching })
     client.post.mockImplementation(async (path: string) => {
       if (path === '/v1/session') return structuredClone(bunkerResearching)
       if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+      if (path === '/v1/profile/merge') return {}
+      if (path === '/v1/profile/get') return {}
+      if (path === '/v1/profile/upgrade') return { profile: {} }
       throw new Error(`Unexpected ${path}`)
     })
-    client.events.mockImplementationOnce(async function* (_path, input) {
-      const localThread = storedThread(input.threadId!, {
-        messages: [
-          {
-            id: (input as Turn).clientRequestId,
-            role: 'user',
-            createdAt: '2026-04-01T09:05:00Z',
-            content: 'Local research',
-          },
-        ],
-      })
-      yield {
-        id: 0,
-        event: {
-          type: 'RUN_STARTED',
-          threadId: input.threadId!,
-          runId: 'run-local',
-          instance: 'instance-1',
-        },
-      }
-      yield {
-        id: 1,
-        event: {
-          type: 'RUN_FINISHED',
-          threadId: input.threadId!,
-          runId: 'run-local',
-          metadata: { thread: { ...localThread, recordVersion: 1 } },
-        },
-      }
-    })
-    const localHook = renderHook(() =>
-      useThread(null, null, { newChatLocal: true }),
-    )
-    await waitFor(() =>
-      expect(localHook.result.current.loadingChats).toBe(false),
-    )
-    act(() => localHook.result.current.setResearch(true))
+    const hook = renderHook(() => useThread())
+    await waitFor(() => expect(hook.result.current.loadingChats).toBe(false))
+
+    act(() => hook.result.current.setResearch(true))
+    expect(hook.result.current.research).toBe(true)
+
+    act(() => hook.result.current.setTemporary(true))
+    expect(hook.result.current.research).toBe(false)
+    act(() => hook.result.current.setTemporary(false))
+    expect(hook.result.current.research).toBe(false)
+
+    act(() => hook.result.current.setResearch(true))
+    expect(hook.result.current.research).toBe(true)
+
     await act(async () => {
-      await localHook.result.current.send({
-        content: 'Local research',
-        options,
-      })
+      setCloudSyncEnabled(false)
     })
-    expect(turn(0)).toMatchObject({
-      local: true,
-      options: { ...sent, research: true },
+    await waitFor(() => expect(hook.result.current.cloud).toBe(false))
+    expect(hook.result.current.research).toBe(false)
+
+    await act(async () => {
+      setCloudSyncEnabled(true)
     })
-    expect(turn(0)).not.toHaveProperty('bunker')
+    await waitFor(() => expect(hook.result.current.cloud).toBe(true))
+    expect(hook.result.current.research).toBe(false)
   })
 
   it('allows steering only during an active research exploration phase when researchSteer is enabled', async () => {
