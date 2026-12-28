@@ -1,3 +1,4 @@
+import { AutoLockSettings } from '@/components/auto-lock/auto-lock-settings'
 import { TextureGrid } from '@/components/texture-grid'
 import { cn } from '@/components/ui/utils'
 import { UserAvatar } from '@/components/user-avatar'
@@ -2456,14 +2457,19 @@ ${encryptionKey.replace('key_', '')}
               </p>
             )}
             <fieldset
-              disabled={profileLocked && activeTab !== 'chat'}
+              disabled={
+                profileLocked && activeTab !== 'chat' && activeTab !== 'general'
+              }
               className="relative z-10 min-w-0 space-y-6 disabled:opacity-60"
             >
               {/* General Tab */}
               {activeTab === 'general' && (
                 <>
                   {/* Appearance */}
-                  <div className="space-y-3">
+                  <fieldset
+                    disabled={profileLocked}
+                    className="min-w-0 space-y-3 disabled:opacity-60"
+                  >
                     <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                       Appearance
                     </h3>
@@ -2590,7 +2596,11 @@ ${encryptionKey.replace('key_', '')}
                         />
                       </div>
                     </div>
-                  </div>
+                  </fieldset>
+                  <AutoLockSettings
+                    isDarkMode={isDarkMode}
+                    isSignedIn={Boolean(isSignedIn)}
+                  />
                 </>
               )}
 

@@ -1,7 +1,21 @@
+import { AutoLockScreen } from '@/components/auto-lock/auto-lock-screen'
 import { LogoLoading } from '@/components/ui/logo-loading'
 import { AUTH_ACTIVE_USER_CHANGED_EVENT } from '@/constants/auth-events'
 import { toast } from '@/hooks/use-toast'
 import { authTokenManager, AuthTokenUnavailableError } from '@/services/auth'
+import { parseChatAutoLockMetadata } from '@/services/auto-lock/config'
+import {
+  broadcastAutoLockEvent,
+  hasAutoLockActivityHold,
+  readLastActivityAt,
+  recordActivity,
+  subscribeAutoLockEvents,
+} from '@/services/auto-lock/coordinator'
+import {
+  lockAccountStorage,
+  readAutoLockState,
+  startLazyIndexedDBSweep,
+} from '@/services/auto-lock/vault'
 import {
   ENCRYPTION_KEY_CHANGED_EVENT,
   encryptionService,
@@ -14,12 +28,14 @@ import {
   takeSeatLossNotice,
   type OrgWorkspace,
 } from '@/services/workspaces'
+import { requestExplicitSignout } from '@/utils/auth-signout-intent'
 import { enableCloudSyncForExistingKey } from '@/utils/cloud-sync-settings'
 import { logError } from '@/utils/error-handling'
 import { useAuth, useUser } from '@clerk/react'
 import { creditsAllowed } from '@tinfoil/chat-client/api-credits-consent'
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -86,6 +102,25 @@ async function loadSession(api: HarnessAPI, current: () => boolean) {
 }
 
 const HarnessContext = createContext<HarnessAPI | null>(null)
+const AutoLockControlContext = createContext<{
+  lockNow: () => Promise<void>
+  isLocking: boolean
+} | null>(null)
+
+export function useAutoLockControl() {
+  return useContext(AutoLockControlContext)
+}
+
+const IDLE_CHECK_INTERVAL_MS = 5_000
+const MS_PER_MINUTE = 60_000
+const ACTIVITY_EVENTS = [
+  'pointerdown',
+  'keydown',
+  'wheel',
+  'touchstart',
+  'input',
+] as const
+
 // Whose session the harness serves: an account, a signed-out account, or a
 // visitor whose account is not asked for. A visitor's session shares nothing
 // with a signed-out account's.
@@ -125,6 +160,131 @@ export function HarnessProvider({
   const [sessionAPI, setSessionAPI] = useState<HarnessAPI | null>(null)
   const [error, setError] = useState('')
   const { user } = useUser()
+  const autoLockConfig = useMemo(
+    () =>
+      !anonymous && userId
+        ? parseChatAutoLockMetadata(
+            user?.publicMetadata as Record<string, unknown> | undefined,
+          )
+        : null,
+    [anonymous, userId, user?.publicMetadata],
+  )
+  const persistedLockState =
+    !anonymous && userId ? readAutoLockState(userId) : null
+  const [lockedUserId, setLockedUserId] = useState<string | null>(() =>
+    persistedLockState ? persistedLockState.userId : null,
+  )
+  const [isLocking, setIsLocking] = useState(false)
+  const isAutoLocked = Boolean(
+    !anonymous && userId && (lockedUserId === userId || persistedLockState),
+  )
+  const lockingRef = useRef(false)
+  const lastActivityRef = useRef(Date.now())
+
+  const lockNow = useCallback(async () => {
+    if (anonymous || !userId || !autoLockConfig || lockingRef.current) return
+    lockingRef.current = true
+    setIsLocking(true)
+    try {
+      const state = await lockAccountStorage(userId, autoLockConfig.pin_bundle)
+      broadcastAutoLockEvent({ type: 'locked', userId })
+      setLockedUserId(userId)
+      void startLazyIndexedDBSweep(userId, state.publicKeyHex)
+    } catch (cause) {
+      logError('Failed to auto-lock chat session', cause, {
+        component: 'HarnessProvider',
+        action: 'autoLock',
+      })
+    } finally {
+      lockingRef.current = false
+      setIsLocking(false)
+    }
+  }, [anonymous, userId, autoLockConfig])
+
+  // Resume lazy post-lock IndexedDB encryption if the page booted locked.
+  useEffect(() => {
+    if (anonymous || !userId || !isAutoLocked) return
+    const state = readAutoLockState(userId)
+    if (state) {
+      void startLazyIndexedDBSweep(userId, state.publicKeyHex)
+    }
+  }, [anonymous, userId, isAutoLocked])
+
+  // Coordinate idle auto-lock and cross-tab lock/unlock state.
+  useEffect(() => {
+    if (anonymous || !userId) return
+
+    const unsubscribe = subscribeAutoLockEvents(userId, {
+      onLocked: () => {
+        encryptionService.clearKey({ persist: false })
+        setLockedUserId(userId)
+      },
+      onUnlocked: () => {
+        setLockedUserId(null)
+      },
+      onActivity: (at) => {
+        if (at > lastActivityRef.current) lastActivityRef.current = at
+      },
+    })
+
+    if (isAutoLocked || !autoLockConfig) {
+      return unsubscribe
+    }
+
+    const timeoutMs = autoLockConfig.timeout_minutes * MS_PER_MINUTE
+    const existingActivity = readLastActivityAt(userId)
+    if (existingActivity !== null) {
+      lastActivityRef.current = existingActivity
+      if (
+        !hasAutoLockActivityHold() &&
+        Date.now() - existingActivity >= timeoutMs
+      ) {
+        void lockNow()
+      }
+    } else {
+      lastActivityRef.current = recordActivity(userId, { force: true })
+    }
+
+    const onUserActivity = () => {
+      lastActivityRef.current = recordActivity(userId)
+    }
+
+    const checkIdle = () => {
+      if (hasAutoLockActivityHold()) {
+        lastActivityRef.current = recordActivity(userId)
+        return
+      }
+      const shared = readLastActivityAt(userId)
+      if (shared !== null && shared > lastActivityRef.current) {
+        lastActivityRef.current = shared
+      }
+      if (Date.now() - lastActivityRef.current >= timeoutMs) {
+        void lockNow()
+      }
+    }
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkIdle()
+      }
+    }
+
+    for (const eventName of ACTIVITY_EVENTS) {
+      window.addEventListener(eventName, onUserActivity, { passive: true })
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    const interval = window.setInterval(checkIdle, IDLE_CHECK_INTERVAL_MS)
+
+    return () => {
+      unsubscribe()
+      for (const eventName of ACTIVITY_EVENTS) {
+        window.removeEventListener(eventName, onUserActivity)
+      }
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      window.clearInterval(interval)
+    }
+  }, [anonymous, userId, isAutoLocked, autoLockConfig, lockNow])
+
   // The account keeps whether the API credits of the workspace the session
   // serves pay past the hourly limit. A client starts with it, before it
   // asks for chat access, and follows it as it changes.
@@ -155,6 +315,15 @@ export function HarnessProvider({
       // A null getter records a confirmed signed-out session for account
       // APIs, which a visitor's page does not know.
       if (!anonymous) authTokenManager.initialize(userId ? getter : null)
+
+      // Keep the chat session and encryption keys uninitialized while locked;
+      // authTokenManager stays ready for passkey/DEK PIN reset flows.
+      if (isAutoLocked) {
+        setSessionAPI(null)
+        return () => {
+          authTokenManager.reset()
+        }
+      }
       // An organization's workspace the device cannot record stays closed:
       // signing out would not find its data.
       let opened: OrgWorkspace | null = null
@@ -244,7 +413,13 @@ export function HarnessProvider({
       )
       release?.()
     }
-  }, [isLoaded, userId, anonymous, owner, workspace])
+  }, [isLoaded, userId, anonymous, owner, workspace, isAutoLocked])
+
+  const autoLockControlValue = useMemo(
+    () => ({ lockNow, isLocking }),
+    [lockNow, isLocking],
+  )
+
   if (error)
     return (
       <main
@@ -254,16 +429,62 @@ export function HarnessProvider({
         {error}
       </main>
     )
-  if (!isLoaded || account !== owner)
+  if (!isLoaded)
+    return (
+      <div role="status" aria-label="Loading your session">
+        <LogoLoading />
+      </div>
+    )
+  if (isAutoLocked && userId) {
+    const activeLockBundle =
+      persistedLockState?.bundle ?? autoLockConfig?.pin_bundle
+    if (!activeLockBundle) {
+      return (
+        <div role="status" aria-label="Loading your session">
+          <LogoLoading />
+        </div>
+      )
+    }
+    const effectiveConfig = {
+      timeout_minutes: autoLockConfig?.timeout_minutes ?? 5,
+      pin_bundle: activeLockBundle,
+    }
+    return (
+      <AutoLockScreen
+        userId={userId}
+        config={effectiveConfig}
+        onUnlocked={() => setLockedUserId(null)}
+        onSignOut={
+          auth.signOut
+            ? () => {
+                requestExplicitSignout()
+                void import('@/utils/signout-cleanup')
+                  .then(({ performSignoutCleanup }) =>
+                    performSignoutCleanup({
+                      preserveEncryptionKey: false,
+                    }),
+                  )
+                  .finally(() => {
+                    void auth.signOut?.()
+                  })
+              }
+            : undefined
+        }
+      />
+    )
+  }
+  if (account !== owner || !sessionAPI)
     return (
       <div role="status" aria-label="Loading your session">
         <LogoLoading />
       </div>
     )
   return (
-    <HarnessContext.Provider key={account} value={sessionAPI}>
-      {children}
-    </HarnessContext.Provider>
+    <AutoLockControlContext.Provider value={autoLockControlValue}>
+      <HarnessContext.Provider key={account} value={sessionAPI}>
+        {children}
+      </HarnessContext.Provider>
+    </AutoLockControlContext.Provider>
   )
 }
 // The harness's view, with the profile's unset fields shown at the
