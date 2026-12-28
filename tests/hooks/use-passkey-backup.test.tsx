@@ -690,6 +690,13 @@ describe('usePasskeyBackup', () => {
   })
 
   it('re-initializes and clears passkeyCheckPending after a no-key user switch', async () => {
+    let resolveSecondPrf!: (supported: boolean) => void
+    const secondPrf = new Promise<boolean>((resolve) => {
+      resolveSecondPrf = resolve
+    })
+    mocks.isPrfSupported
+      .mockResolvedValueOnce(true)
+      .mockReturnValueOnce(secondPrf)
     const { result, rerender } = renderHook(
       ({ userId }) =>
         usePasskeyBackup({
@@ -703,6 +710,12 @@ describe('usePasskeyBackup', () => {
 
     rerender({ userId: 'user_2' })
     await waitFor(() => expect(mocks.isPrfSupported).toHaveBeenCalledTimes(2))
+    expect(result.current.passkeyCheckPending).toBe(true)
+
+    await act(async () => {
+      resolveSecondPrf(true)
+      await secondPrf
+    })
     await waitFor(() => expect(result.current.passkeyCheckPending).toBe(false))
   })
 })
