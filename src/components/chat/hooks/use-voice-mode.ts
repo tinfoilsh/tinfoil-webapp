@@ -5,9 +5,7 @@ import type { HeardPart } from '@/services/harness/types'
 import {
   keepVoiceChoice,
   VOICE_DIARIZATION,
-  VOICE_INTERRUPTION_MODE,
   VOICE_LOUDNESS,
-  VOICE_TURN_DETECTION,
   VOICE_WORKLETS,
   voiceChoice,
   voiceSelection,
@@ -391,13 +389,11 @@ export function useVoiceMode({
       configureCallAudio(signal)
       const assistant = await VoiceAssistant.create({
         ...transport,
+        // How turns are taken, what stops a reply and whom a group's
+        // talk is answered for are the chat harness's settings.
         session: {
-          interruptions: VOICE_INTERRUPTION_MODE,
           audio: {
-            input: {
-              turn_detection: VOICE_TURN_DETECTION,
-              ...(chat.speakers && { diarization: VOICE_DIARIZATION }),
-            },
+            ...(chat.speakers && { input: { diarization: VOICE_DIARIZATION } }),
             ...(initialVoice && { output: initialVoice }),
           },
         },

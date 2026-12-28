@@ -10,7 +10,6 @@ import { HarnessError } from '@/services/harness/sse'
 import {
   VOICE_DIARIZATION,
   VOICE_LOUDNESS,
-  VOICE_TURN_DETECTION,
   voiceChoice,
 } from '@/services/harness/voice'
 import {
@@ -491,11 +490,12 @@ describe('voice mode', () => {
     })
     // The microphone as it is, and the replies in the chat's voice, louder.
     expect(made.echoCancellation).toBe('own')
-    // No speakers are asked for where the chat keeps none.
-    expect(made.session).toEqual({
-      interruptions: 'intentional',
-      audio: { input: { turn_detection: VOICE_TURN_DETECTION } },
-    })
+    // The page sets neither how turns are taken nor what stops a reply:
+    // the chat harness starts its sessions with both. No speakers are asked
+    // for where the chat keeps none.
+    expect(made.session).toEqual({ audio: {} })
+    expect(made.session).not.toHaveProperty('interruptions')
+    expect(made.session).not.toHaveProperty('audio.input')
     expect(made.loudness).toBe(VOICE_LOUDNESS)
     expect(made.ducking).toBe(false)
     expect(assistant.startMicrophone).toHaveBeenCalledOnce()
@@ -581,13 +581,7 @@ describe('voice mode', () => {
     await started(voiceChat(true).chat)
 
     expect(made.session).toEqual({
-      interruptions: 'intentional',
-      audio: {
-        input: {
-          turn_detection: VOICE_TURN_DETECTION,
-          diarization: VOICE_DIARIZATION,
-        },
-      },
+      audio: { input: { diarization: VOICE_DIARIZATION } },
     })
     // A second person speaks: the harness itself answers a group only when
     // addressed, and the page changes nothing of the session.
@@ -787,7 +781,7 @@ describe('voice mode', () => {
             input: {
               format: { type: 'audio/pcm', rate: INPUT_SAMPLE_RATE },
               transcription: { model },
-              turn_detection: VOICE_TURN_DETECTION,
+              turn_detection: { type: 'semantic_vad', eagerness: 'low' },
               gain_control: null,
               diarization: null,
             },
