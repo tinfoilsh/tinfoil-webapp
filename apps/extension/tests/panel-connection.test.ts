@@ -1041,6 +1041,28 @@ test('a panel out of sight connects again only once it is looked at', async () =
   close()
 })
 
+test('a hidden panel reconnects for a recurring check without waiting for visibility', async () => {
+  vi.useFakeTimers()
+  const { close } = connected()
+  const view = askedView({})
+  view.task!.timer = {
+    id: 'timer',
+    reason: 'Check delivery',
+    fireAt: new Date(Date.now() + 60_000).toISOString(),
+    repeat: true,
+    delaySeconds: 60,
+  }
+  answer({ type: 'state', view })
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  disconnect()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(connections).toBe(2)
+  expect(sent).toEqual([
+    { type: 'hello', owner: 'alice', windowId: WINDOW, shown: view.task!.id },
+  ])
+  close()
+})
+
 test('a sign-in that could not be asked about is told apart from one that has ended', async () => {
   let token: () => Promise<string | null> = async () => null
   const { close } = connected(() => token())

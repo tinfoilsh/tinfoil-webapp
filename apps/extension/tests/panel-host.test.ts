@@ -16,6 +16,11 @@ import { TaskController } from '../src/controller'
 import type { ToPanel, View } from '../src/messages'
 import { PanelHost } from '../src/panel-host'
 import { TaskStore, type Task } from '../src/storage'
+import {
+  chromeTimerScheduler,
+  timerAlarmName,
+  type TimerScheduler,
+} from '../src/timers'
 
 const MODEL = 'gpt-oss-120b'
 // Two windows of the browser.
@@ -39,7 +44,10 @@ afterEach(async () => {
 // took, each with the window and the tab it starts in and the chat its panels
 // open on.
 // The store is that of the worker before it, where one is given.
-function setup(store = new TaskStore(crypto.randomUUID())) {
+function setup(
+  store = new TaskStore(crypto.randomUUID()),
+  timers?: TimerScheduler,
+) {
   const opened: {
     owner: string
     service: FakeClient & { dispose: ReturnType<typeof vi.fn> }
@@ -91,6 +99,7 @@ function setup(store = new TaskStore(crypto.randomUUID())) {
             }
           },
           async () => shownIn(window()),
+          timers,
         )
         opened.push({ owner, service, getToken, browsers })
         controllers.push(controller)
@@ -611,6 +620,65 @@ test('a panel that picks a chat no panel shows opens it for itself, leaving the 
   expect(opened).toHaveLength(2)
   const left = await first.until((view) => view.task?.phase === 'interrupted')
   expect(left.task?.id).toBe(later.turn!.threadId)
+})
+
+test('an alarm that wakes the worker before its panel returns runs once in the original tab', async () => {
+  const store = new TaskStore(crypto.randomUUID())
+  const owner = 'alice'
+  const id = 'watch'
+  const tab = 42
+  await store.put({
+    id,
+    owner,
+    tab,
+    timer: {
+      id: 'timer',
+      reason: 'Check build',
+      repeat: true,
+      delaySeconds: 60,
+      fireAt: new Date(Date.now() - 180_000).toISOString(),
+    },
+    title: 'Build',
+    updatedAt: 1,
+    state: initialChat(),
+    phase: 'completed',
+    lastPrompt: 'Watch this build',
+    model: MODEL,
+    effort: 'low',
+  })
+  const alarms = new Map<string, number>()
+  vi.stubGlobal('chrome', {
+    alarms: {
+      clear: async (name: string) => alarms.delete(name),
+      create: async (name: string, { when }: { when: number }) =>
+        alarms.set(name, when),
+    },
+  })
+  const scheduler = chromeTimerScheduler(
+    owner,
+    (taskId) => void host.fireTimer(owner, taskId),
+  )
+  const { host, opened } = setup(store, scheduler)
+  await host.fireTimer(owner, id)
+  const panel = openedOn(host, id)
+  const run = heldRun(opened[0].service)
+  await panel.until((view) => view.task?.phase === 'running' && !!run.turn)
+  expect(run.turn?.content).toBe('[Scheduled timer] Check build')
+  expect(opened[0].browsers).toEqual([{ windowId: WINDOW, tab, chat: id }])
+  run.finish()
+  const done = await panel.until((view) => view.task?.phase === 'completed')
+  const next = done.task!.timer!
+  expect(Date.parse(next.fireAt)).toBeGreaterThan(Date.now())
+  expect(alarms).toEqual(
+    new Map([[timerAlarmName(owner, id), Date.parse(next.fireAt)]]),
+  )
+  await host.fireTimer(owner, id)
+  expect(opened[0].browsers).toHaveLength(1)
+  expect((await store.get(owner, id))?.timer).toEqual(next)
+  panel.say({ type: 'command', id: 'leave', command: { kind: 'new' } })
+  await answered(panel, 'leave')
+  expect(alarms.size).toBe(0)
+  expect((await store.get(owner, id))?.timer).toBeUndefined()
 })
 
 test('each chat a stopped worker cut off is taken up again for the panels that show it', async () => {

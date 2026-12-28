@@ -234,7 +234,10 @@ export class PanelConnection {
         }
         // A panel out of sight waits to be looked at, as it would only wake
         // a worker that is stopped again before anyone sees it.
-        if (document.visibilityState === 'hidden')
+        if (
+          document.visibilityState === 'hidden' &&
+          !this.view.task?.timer?.repeat
+        )
           document.addEventListener('visibilitychange', open)
         else
           waiting = setTimeout(

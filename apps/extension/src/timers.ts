@@ -82,19 +82,3 @@ export function chromeTimerScheduler(
     },
   }
 }
-
-export async function clearAllTimerAlarms(): Promise<void> {
-  const tokens = new Map<string, number>()
-  for (const name of [...shortTokens.keys()]) {
-    tokens.set(name, clearShortTimer(name))
-  }
-  const alarms = await chrome.alarms.getAll()
-  await Promise.all(
-    alarms
-      .filter(({ name }) => name.startsWith(TIMER_ALARM_PREFIX))
-      .map(({ name }) => chrome.alarms.clear(name)),
-  )
-  for (const [name, token] of tokens) {
-    if (shortTokens.get(name) === token) shortTokens.delete(name)
-  }
-}

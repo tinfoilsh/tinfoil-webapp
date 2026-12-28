@@ -283,6 +283,10 @@ export class TaskController {
       shown && this.chats.open(shown, this)
         ? await this.store.get(this.owner, shown)
         : undefined
+    if (this.task?.timer && !this.disposed) {
+      this.tab = this.task.tab
+      await this.restoreTaskTimer(this.task)
+    }
     // The panel is still open on the task, so the task goes on in it.
     const left = cutOff ? this.task : undefined
     if (left) {
@@ -630,8 +634,10 @@ export class TaskController {
         const opened = command.kind === 'new' ? undefined : command.id
         if (opened !== undefined && !this.chats.open(opened, this))
           throw new Error(OPEN_ELSEWHERE)
-        if (this.task && this.task.id !== opened)
+        if (this.task && this.task.id !== opened) {
+          await this.cancelLeavingTimer(this.task)
           this.chats.close(this.task.id, this)
+        }
         if (command.kind === 'delete') {
           await this.timers.clear(command.id)
           await this.store.delete(this.owner, command.id)
@@ -1522,67 +1528,57 @@ export class TaskController {
     if (task.phase !== 'completed') return
     const directive = extractLatestTimerDirective(task.state.messages)
     if (!directive) return
-    if (directive.kind === 'cancel') {
-      task.timer = undefined
-      await this.timers.clear(task.id)
-      return
-    }
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      task.timer = undefined
-      await this.timers.clear(task.id)
-      return
-    }
-    task.timer = directive.timer
-    await this.timers.schedule(task.id, Date.parse(directive.timer.fireAt))
+    task.timer = directive.kind === 'set' ? directive.timer : undefined
+    await this.scheduleTaskTimer(task)
   }
 
-  fireTimer(taskId: string): Promise<boolean> {
+  private async scheduleTaskTimer(task: Task) {
+    if (task.timer && navigator.onLine !== false) {
+      await this.timers.schedule(task.id, Date.parse(task.timer.fireAt))
+      return
+    }
+    if (!task.timer?.repeat) task.timer = undefined
+    await this.timers.clear(task.id)
+  }
+
+  private async restoreTaskTimer(task: Task) {
+    if (!task.timer) return
+    await this.scheduleTaskTimer(task)
+    if (!task.timer) await this.save(task)
+  }
+
+  private async cancelLeavingTimer(task: Task) {
+    if (!task.timer) return
+    task.timer = undefined
+    await this.timers.clear(task.id)
+    await this.store.put(task)
+  }
+
+  fireTimer(taskId: string): Promise<void> {
     const generation = this.generation
     const pending = this.transitions.then(async () => {
-      if (this.disposed || this.task?.id !== taskId) {
-        await this.timers.clear(taskId)
-        return false
-      }
+      if (this.disposed || this.task?.id !== taskId) return
       const task = this.task
       const timer = task.timer
-      if (!timer) {
-        await this.timers.clear(taskId)
-        return true
-      }
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        task.timer = undefined
-        await this.timers.clear(task.id)
-        await this.save(task)
-        return true
-      }
-      if (this.active) {
-        if (timer.repeat) {
-          const next = { ...timer, fireAt: nextTimerFireAt(timer, Date.now()) }
-          task.timer = next
-          await this.timers.schedule(task.id, Date.parse(next.fireAt))
-          await this.save(task)
-        } else {
-          task.timer = undefined
-          await this.timers.clear(task.id)
-          await this.save(task)
-        }
-        return true
-      }
-      if (timer.repeat) {
-        const next = { ...timer, fireAt: nextTimerFireAt(timer, Date.now()) }
-        task.timer = next
-        await this.timers.schedule(task.id, Date.parse(next.fireAt))
-      } else {
-        task.timer = undefined
-        await this.timers.clear(task.id)
-      }
+      if (!timer) return
+      // A Chrome alarm and the restored timer can both arrive for the same
+      // tick. The first advances fireAt before the second checks it.
+      const now = Date.now()
+      if (navigator.onLine === false || Date.parse(timer.fireAt) > now)
+        return this.restoreTaskTimer(task)
+      const busy = !!this.active
+      task.timer = timer.repeat
+        ? { ...timer, fireAt: nextTimerFireAt(timer, now) }
+        : undefined
+      await this.scheduleTaskTimer(task)
       await this.save(task)
       if (
+        busy ||
         this.disposed ||
         generation !== this.generation ||
         this.task?.id !== taskId
       )
-        return true
+        return
       await this.handle(
         {
           kind: 'send',
@@ -1595,21 +1591,14 @@ export class TaskController {
         },
         generation,
       )
-      return true
     })
-    this.transitions = pending.then(
-      () => undefined,
-      () => undefined,
-    )
+    this.transitions = pending.catch(() => undefined)
     return pending
   }
 
-  clearTimer(): Promise<void> {
+  refreshTimer(): Promise<void> {
     const pending = this.transitions.then(async () => {
-      if (!this.task?.timer) return
-      this.task.timer = undefined
-      await this.timers.clear(this.task.id)
-      if (!this.disposed) await this.save(this.task)
+      if (!this.disposed && this.task) await this.restoreTaskTimer(this.task)
     })
     this.transitions = pending.catch(() => undefined)
     return pending
@@ -1619,12 +1608,7 @@ export class TaskController {
     this.disposed = true
     try {
       await this.stop()
-      if (this.task?.timer) {
-        const task = this.task
-        task.timer = undefined
-        await this.timers.clear(task.id)
-        await this.store.put(task)
-      }
+      if (this.task) await this.cancelLeavingTimer(this.task)
     } finally {
       this.chats.leave(this)
     }

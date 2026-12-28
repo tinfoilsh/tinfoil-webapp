@@ -150,18 +150,16 @@ export class PanelHost {
       .catch((cause) => logError('Unable to stop task', cause))
   }
 
-  async fireTimer(owner: string, taskId: string): Promise<boolean> {
-    if (!this.current || this.current.owner !== owner) return false
-    const chat = this.showing(this.current, taskId)
-    if (!chat) return false
-    return chat.controller.fireTimer(taskId)
+  async fireTimer(owner: string, taskId: string) {
+    if (this.current?.owner !== owner) return
+    await this.showing(this.current, taskId)?.controller.fireTimer(taskId)
   }
 
-  clearTimers() {
+  refreshTimers() {
     for (const chat of this.current?.chats ?? []) {
       void chat.controller
-        .clearTimer()
-        .catch((cause) => logError('Unable to clear timer', cause))
+        .refreshTimer()
+        .catch((cause) => logError('Unable to refresh timer', cause))
     }
   }
 
