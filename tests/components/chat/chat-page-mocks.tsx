@@ -80,6 +80,7 @@ export const passkeyBackup = {
     passkeySetupFailed: false,
     passkeyRecoveryFailure: null,
     passkeyFirstTimePromptAvailable: false,
+    passkeyCheckPending: false,
     setupPasskey: vi.fn(),
     setupFirstTimePasskey: vi.fn(),
     dismissFirstTimePasskeyPrompt: vi.fn(),

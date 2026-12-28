@@ -1,6 +1,7 @@
 import { AuthCleanupHandler } from '@/components/auth-cleanup-handler'
 import {
   ACCOUNT_RESET_FAILED_EVENT,
+  AUTH_ACTIVE_USER_CHANGED_EVENT,
   AUTH_SIGNOUT_CLEARED_EVENT,
   AUTH_SIGNOUT_REQUESTED_EVENT,
 } from '@/constants/auth-events'
@@ -333,5 +334,27 @@ describe('AuthCleanupHandler', () => {
         name: 'Unable to clear local data',
       }),
     ).toBeTruthy()
+  })
+
+  it('dispatches active-user-changed only when storing a newly active user ID', () => {
+    const onActiveUserChanged = vi.fn()
+    window.addEventListener(AUTH_ACTIVE_USER_CHANGED_EVENT, onActiveUserChanged)
+    try {
+      authState = { isSignedIn: true, isLoaded: true }
+      userState = { user: { id: 'user_123' } }
+
+      const first = render(createElement(AuthCleanupHandler))
+      expect(localStorage.getItem(AUTH_ACTIVE_USER_ID)).toBe('user_123')
+      expect(onActiveUserChanged).toHaveBeenCalledTimes(1)
+
+      first.unmount()
+      render(createElement(AuthCleanupHandler))
+      expect(onActiveUserChanged).toHaveBeenCalledTimes(1)
+    } finally {
+      window.removeEventListener(
+        AUTH_ACTIVE_USER_CHANGED_EVENT,
+        onActiveUserChanged,
+      )
+    }
   })
 })

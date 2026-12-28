@@ -311,6 +311,8 @@ export function usePasskeyBackup({
   onEncryptionKeyRecoveredRef.current = onEncryptionKeyRecovered
   const initializedPasskeySnapshotRef =
     useRef<PasskeyInitializationSnapshot | null>(null)
+  const [settledSnapshot, setSettledSnapshot] =
+    useState<PasskeyInitializationSnapshot | null>(null)
   const previousUserIdRef = useRef<string | null | undefined>(undefined)
   // The passkey the next backup wraps its key with, chosen while the user
   // can start one: choosing reads the key registries, and the passkey prompt
@@ -1139,7 +1141,15 @@ export function usePasskeyBackup({
       }
     }
 
-    initializePasskey()
+    void initializePasskey().finally(() => {
+      if (isCurrentInitialization()) {
+        setSettledSnapshot(initializationSnapshot)
+      } else if (
+        initializedPasskeySnapshotRef.current === initializationSnapshot
+      ) {
+        initializedPasskeySnapshotRef.current = null
+      }
+    })
   }, [initialized, isSignedIn, encryptionKey, user?.id])
 
   // Clear the persistent "recovery dismissed" flag and the session
@@ -1763,8 +1773,16 @@ export function usePasskeyBackup({
     }
   }, [refreshBundleState])
 
+  const passkeyCheckPending =
+    initialized &&
+    !!isSignedIn &&
+    !!user?.id &&
+    (settledSnapshot === null ||
+      settledSnapshot.encryptionKey !== encryptionKey)
+
   return {
     ...state,
+    passkeyCheckPending,
     setupPasskey,
     setupFirstTimePasskey,
     showFirstTimePasskeyPrompt,

@@ -40,7 +40,11 @@ const account = vi.hoisted(() => ({
   updateMetadata: vi.fn(),
 }))
 // Whether the page last let the passkey hook start.
-const passkeyStart = vi.hoisted(() => ({ initialized: undefined as unknown }))
+const passkeyStart = vi.hoisted(() => ({
+  initialized: undefined as unknown,
+  passkeyCheckPending: false,
+  passkeyRecoveryNeeded: false,
+}))
 
 vi.mock('@clerk/react', async () => {
   const { chatPage } = await import('./chat-page-mocks')
@@ -95,7 +99,11 @@ vi.mock('@/hooks/use-passkey-backup', async () => {
   return {
     usePasskeyBackup: (options: { initialized: boolean }) => {
       passkeyStart.initialized = options.initialized
-      return passkeyBackup.usePasskeyBackup()
+      return {
+        ...passkeyBackup.usePasskeyBackup(),
+        passkeyCheckPending: passkeyStart.passkeyCheckPending,
+        passkeyRecoveryNeeded: passkeyStart.passkeyRecoveryNeeded,
+      }
     },
   }
 })
@@ -133,6 +141,8 @@ beforeEach(async () => {
   account.unsafeMetadata = {}
   account.updateMetadata.mockReset().mockResolvedValue(undefined)
   passkeyStart.initialized = undefined
+  passkeyStart.passkeyCheckPending = false
+  passkeyStart.passkeyRecoveryNeeded = false
   refuseFetch()
   // The onboarding chunk is loaded, so it shows as soon as the page asks.
   await import('@/components/onboarding/onboarding-view')
@@ -425,6 +435,55 @@ describe('Bunker announcement', () => {
     render(view())
     await screen.findByRole('textbox', { name: 'Message' })
     expect(screen.queryByRole('dialog', title)).not.toBeInTheDocument()
+    expect(account.updateMetadata).not.toHaveBeenCalled()
+  })
+
+  it('waits for passkey checks to settle before showing and stays open across a transient keyReady refresh', async () => {
+    openBunkerChat({ features: { connectors: true } })
+    passkeyStart.passkeyCheckPending = true
+    const chat = render(view())
+
+    await screen.findByRole('textbox', { name: 'Message' })
+    expect(screen.queryByRole('dialog', title)).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Plugins are here/ }),
+    ).not.toBeInTheDocument()
+    expect(account.updateMetadata).not.toHaveBeenCalled()
+
+    passkeyStart.passkeyCheckPending = false
+    chat.rerender(view())
+    await screen.findByRole('dialog', title)
+    expect(account.updateMetadata).toHaveBeenCalledOnce()
+
+    act(() => publish({ keyReady: false, keyLocked: false }))
+    expect(screen.getByRole('dialog', title)).toBeInTheDocument()
+
+    act(() => publish({ keyReady: true, keyLocked: false }))
+    expect(screen.getByRole('dialog', title)).toBeInTheDocument()
+
+    act(() => publish({ keyReady: false, keyLocked: true }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', title)).not.toBeInTheDocument(),
+    )
+  })
+
+  it('stays hidden and unburned when passkey checks settle into recovery', async () => {
+    openBunkerChat({ features: { connectors: true } })
+    passkeyStart.passkeyCheckPending = true
+    const chat = render(view())
+
+    await screen.findByRole('textbox', { name: 'Message' })
+    expect(screen.queryByRole('dialog', title)).not.toBeInTheDocument()
+    expect(account.updateMetadata).not.toHaveBeenCalled()
+
+    passkeyStart.passkeyCheckPending = false
+    passkeyStart.passkeyRecoveryNeeded = true
+    chat.rerender(view())
+    await settle()
+    expect(screen.queryByRole('dialog', title)).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Plugins are here/ }),
+    ).not.toBeInTheDocument()
     expect(account.updateMetadata).not.toHaveBeenCalled()
   })
 })
