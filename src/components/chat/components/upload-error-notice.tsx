@@ -10,10 +10,12 @@ export type UploadError = {
 export function UploadErrorNotice({
   error,
   onDismiss,
+  dismissLabel = 'Dismiss upload error',
   className,
 }: {
   error: UploadError | null
   onDismiss: () => void
+  dismissLabel?: string
   className?: string
 }) {
   if (!error) return null
@@ -37,7 +39,7 @@ export function UploadErrorNotice({
       <button
         type="button"
         onClick={onDismiss}
-        aria-label="Dismiss upload error"
+        aria-label={dismissLabel}
         className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-content-secondary transition-colors hover:bg-surface-chat hover:text-content-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <TfXmark className="h-3 w-3" aria-hidden="true" />

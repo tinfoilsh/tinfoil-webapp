@@ -539,6 +539,7 @@ export function ChatInterface({
   const dismissUploadError = useCallback(() => setUploadError(null), [])
   useEffect(() => {
     setUploadError(null)
+    setSteerError(null)
   }, [currentChat.id])
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const [expandedLabel, setExpandedLabel] = useState<
@@ -1003,6 +1004,7 @@ export function ChatInterface({
     if (isChatHydrating || (!text && !quote?.trim() && !documents.length))
       return
     setUploadError(null)
+    setSteerError(null)
     // A message whose files still upload waits for them, and one sent while
     // a message waits goes after it; the composer clears at once either way.
     if (documents.some((d) => d.isUploading) || heldStore.get().length) {
@@ -1108,8 +1110,16 @@ export function ChatInterface({
     void thread.compact({ options })?.catch(thread.report)
   }
   const [steeringChatId, setSteeringChatId] = useState<string | null>(null)
+  const [steerError, setSteerError] = useState<{
+    chatId: string
+    title: string
+    description: string
+  } | null>(null)
   const openChatIdRef = useRef(currentChat.id)
   openChatIdRef.current = currentChat.id
+  const activeSteerError =
+    steerError?.chatId === currentChat.id ? steerError : null
+  const dismissSteerError = useCallback(() => setSteerError(null), [])
   const isSteeringResearch =
     !!currentChat.id && steeringChatId === currentChat.id
   const steerActiveResearch = async () => {
@@ -1117,7 +1127,11 @@ export function ChatInterface({
     if (!steeredChatId || currentChatIsFlagged || isSteeringResearch) return
     const text = input.trim()
     if (!text) return
+    const kind = thread.steerKind
     const inChat = thread.track()
+    setSteerError((current) =>
+      current?.chatId === steeredChatId ? null : current,
+    )
     setSteeringChatId(steeredChatId)
     try {
       const steered = await thread.steer(text)
@@ -1125,20 +1139,22 @@ export function ChatInterface({
         setInput((current) => (current.trim() === text ? '' : current))
     } catch (cause) {
       if (isAbort(cause)) return
-      logError('Failed to steer research', cause, {
+      logError('Failed to steer active run', cause, {
         component: 'ChatInterface',
         action: 'steerResearch',
-        metadata: { chatId: steeredChatId },
+        metadata: { chatId: steeredChatId, steerKind: kind },
       })
-      toast({
-        title:
-          thread.steerKind === 'bunker'
-            ? 'Could not steer Bunker'
-            : 'Could not steer research',
-        description:
-          cause instanceof HarnessError ? cause.message : 'Please try again.',
-        variant: 'destructive',
-      })
+      if (inChat() && openChatIdRef.current === steeredChatId) {
+        setSteerError({
+          chatId: steeredChatId,
+          title:
+            kind === 'bunker'
+              ? 'Could not steer Bunker'
+              : 'Could not steer research',
+          description:
+            cause instanceof HarnessError ? cause.message : 'Please try again.',
+        })
+      }
     } finally {
       setSteeringChatId((active) => (active === steeredChatId ? null : active))
     }
@@ -3929,6 +3945,8 @@ export function ChatInterface({
                         }
                         steerKind={thread.steerKind}
                         isSteeringResearch={isSteeringResearch}
+                        steerError={activeSteerError}
+                        onDismissSteerError={dismissSteerError}
                         connectors={composerConnectors}
                         voice={composerVoice}
                       />

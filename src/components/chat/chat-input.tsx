@@ -104,6 +104,8 @@ type ChatInputProps = {
   onSteerResearch?: () => void
   steerKind?: 'research' | 'bunker' | null
   isSteeringResearch?: boolean
+  steerError?: UploadError | null
+  onDismissSteerError?: () => void
   connectors?: ComposerConnectors
   // A spoken conversation in the chat, where the chat can have one.
   voice?: ComposerVoice
@@ -173,6 +175,8 @@ export const ChatInput = memo(function ChatInput({
   onSteerResearch,
   steerKind = null,
   isSteeringResearch = false,
+  steerError,
+  onDismissSteerError,
   connectors,
   voice,
   quote,
@@ -690,6 +694,14 @@ export const ChatInput = memo(function ChatInput({
             <UploadErrorNotice
               error={uploadError}
               onDismiss={onDismissUploadError}
+              className="mb-3"
+            />
+          )}
+          {steerError && onDismissSteerError && (
+            <UploadErrorNotice
+              error={steerError}
+              onDismiss={onDismissSteerError}
+              dismissLabel="Dismiss steering error"
               className="mb-3"
             />
           )}
