@@ -113,6 +113,7 @@ import {
   resizeChatViewport,
 } from './chat-scroll'
 import { ChatSidebar } from './chat-sidebar'
+import { CloudSyncPrompt } from './cloud-sync-prompt'
 import { CompactedNotice, CompactionStatus } from './compaction-status'
 import { SuggestedQuestions } from './components/suggested-questions'
 import type { UploadError } from './components/upload-error-notice'
@@ -2169,23 +2170,13 @@ export function ChatInterface({
     },
   })
   const promptForManualRecovery = !encryptionKey && manualRecoveryNeeded
-  useEffect(() => {
-    if (suppressIntroModals) return
-    // Passkey recovery opens because remote chats need unlocking, and a
-    // first passkey setup starts here so the cloud sync intro shows first.
-    // Without cloud sync every chat stays on this device.
-    if (
-      passkeyRecoveryNeeded ||
-      passkeyFirstTimePromptAvailable ||
-      promptForManualRecovery
-    )
-      setShowCloudSyncSetupModal(true)
-  }, [
-    promptForManualRecovery,
-    passkeyFirstTimePromptAvailable,
-    passkeyRecoveryNeeded,
-    suppressIntroModals,
-  ])
+  // Passkey recovery opens because remote chats need unlocking, and a
+  // first passkey setup starts here so the cloud sync intro shows first.
+  // Without cloud sync every chat stays on this device.
+  const cloudSyncPromptAvailable =
+    passkeyRecoveryNeeded ||
+    passkeyFirstTimePromptAvailable ||
+    promptForManualRecovery
   // The chat service's chats close once cloud sync is off, and the page
   // leaves the link of the one that was open.
   const previousCloudSync = useRef(cloudSyncEnabled)
@@ -2623,17 +2614,13 @@ export function ChatInterface({
     !isTemporaryMode &&
     session?.features[BUNKER_FEATURE] === true &&
     session?.features[BUNKER_MANAGED_KEYS_FEATURE] === true
-  const bunkerAnnouncementBaseEligible =
-    bunkerAvailable &&
+  const canShowWelcomePrompt =
     currentChat.isBlankChat &&
     !hasDraft &&
     !voice.active &&
     isOnboardingReady &&
     !showOnboarding &&
     !showCloudSyncSetupModal &&
-    !passkeyFirstTimePromptAvailable &&
-    !passkeyRecoveryNeeded &&
-    !promptForManualRecovery &&
     !isSettingsModalOpen &&
     !isShareModalOpen &&
     !isPromptLibraryModalOpen &&
@@ -2646,8 +2633,32 @@ export function ChatInterface({
     !!isSignedIn &&
     !!user &&
     user.id === api.userId
+  const cloudSyncPrompt = canShowWelcomePrompt &&
+    cloudSyncPromptAvailable &&
+    !passkeyCheckPending &&
+    showEmptyChatGrid &&
+    !isTemporaryMode &&
+    !streamError && (
+      <CloudSyncPrompt
+        recovery={
+          passkeyRecoveryNeeded
+            ? 'passkey'
+            : promptForManualRecovery
+              ? 'key'
+              : null
+        }
+        onOpen={handleOpenCloudSyncSetup}
+        onDismiss={
+          passkeyFirstTimePromptAvailable
+            ? dismissFirstTimePasskeyPrompt
+            : skipPasskeyRecovery
+        }
+      />
+    )
   const announceBunker =
-    bunkerAnnouncementBaseEligible &&
+    bunkerAvailable &&
+    canShowWelcomePrompt &&
+    !cloudSyncPromptAvailable &&
     ((!keyLocked && isBunkerAnnouncementActive(api)) ||
       (keyReady && !passkeyCheckPending))
   const bunkerAnnouncementBlocking =
@@ -2660,9 +2671,7 @@ export function ChatInterface({
     isOnboardingReady &&
     !showOnboarding &&
     !showCloudSyncSetupModal &&
-    !passkeyFirstTimePromptAvailable &&
-    !passkeyRecoveryNeeded &&
-    !promptForManualRecovery &&
+    !cloudSyncPromptAvailable &&
     !passkeyCheckPending &&
     !isSettingsModalOpen &&
     !bunkerAnnouncementBlocking &&
@@ -3790,6 +3799,8 @@ export function ChatInterface({
                         hasDraft={hasDraft}
                         composerNotice={
                           <>
+                            {windowWidth >= CONSTANTS.MOBILE_BREAKPOINT &&
+                              cloudSyncPrompt}
                             {showKeyErrorOnWelcome && streamErrorBanner}
                             {messageQueue}
                           </>
@@ -3871,6 +3882,7 @@ export function ChatInterface({
                         'rounded-full border',
                       )}
                       {streamErrorBanner}
+                      {cloudSyncPrompt}
                       {isCompacting ? (
                         <CompactionStatus />
                       ) : (

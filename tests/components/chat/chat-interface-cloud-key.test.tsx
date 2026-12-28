@@ -182,7 +182,38 @@ function view() {
   )
 }
 
-it('prompts on sign-in for a backup without a passkey and lets the user skip safely', async () => {
+it.each([
+  [1440, { manualRecoveryNeeded: true }, 'Encryption Key'],
+  [390, { passkeyRecoveryNeeded: true }, 'Unlock Your Chats'],
+  [1440, { passkeyFirstTimePromptAvailable: true }, 'Encrypted Backups & Sync'],
+] as const)(
+  'waits for a welcome card click at %i before opening %s',
+  async (width, state, title) => {
+    vi.stubGlobal('innerWidth', width)
+    signIn({ profile: { hasSeenOnboarding: true } })
+    passkey.state = state
+    passkey.showCloudSyncPrompt.mockResolvedValue(undefined)
+    render(
+      <ProjectProvider>
+        <ChatInterface />
+      </ProjectProvider>,
+    )
+    const card = await screen.findByRole('button', {
+      name: /^(Enable|Unlock) Cloud Sync .+/,
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(passkey.showCloudSyncPrompt).not.toHaveBeenCalled()
+    fireEvent.click(card)
+    expect(
+      await screen.findByRole('heading', { name: title }),
+    ).toBeInTheDocument()
+    expect(passkey.setupNewKeySplit).not.toHaveBeenCalled()
+    expect(encryptionService.getKey()).toBeNull()
+  },
+)
+
+it('hides the sync card while drafting and dismisses it without starting recovery', async () => {
+  signIn({ profile: { hasSeenOnboarding: true } })
   const skip = vi.fn()
   passkey.state = { manualRecoveryNeeded: true, skipPasskeyRecovery: skip }
   render(
@@ -190,14 +221,16 @@ it('prompts on sign-in for a backup without a passkey and lets the user skip saf
       <ChatInterface />
     </ProjectProvider>,
   )
-  expect(
-    await screen.findByRole('button', { name: 'Restore Encryption Key' }),
-  ).toBeEnabled()
-  fireEvent.click(screen.getByRole('button', { name: 'Skip for Now' }))
+  const dismiss = { name: 'Dismiss Cloud Sync suggestion' }
+  await screen.findByRole('button', dismiss)
+  const input = screen.getByRole('textbox', { name: 'Message' })
+  fireEvent.change(input, { target: { value: 'Hello' } })
+  expect(screen.queryByRole('button', dismiss)).toBeNull()
+  fireEvent.change(input, { target: { value: '' } })
+  fireEvent.click(await screen.findByRole('button', dismiss))
   expect(skip).toHaveBeenCalledOnce()
-  expect(screen.queryByRole('button', { name: 'Start Fresh' })).toBeNull()
-  expect(passkey.setupNewKeySplit).not.toHaveBeenCalled()
-  expect(encryptionService.getKey()).toBeNull()
+  expect(passkey.showCloudSyncPrompt).not.toHaveBeenCalled()
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 it('waits for the backup check before setup continues', async () => {
