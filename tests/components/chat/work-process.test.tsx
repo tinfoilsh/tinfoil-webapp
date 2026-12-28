@@ -234,17 +234,29 @@ describe('WorkProcess once the run has finished', () => {
 
   it('renders folded narration inside expanded details without changing the summary label', () => {
     renderWork([
-      search('s0'),
+      {
+        type: 'bunker_step',
+        id: 'b0',
+        tool: 'remote_bash',
+        summary: 'Rendering charts',
+        status: 'completed',
+      },
       {
         type: 'content',
         id: 'c1',
-        content: 'Found the first report. Checking a second source.',
+        content: 'All six files are written. Now checking the renders.',
       },
-      search('s2'),
+      {
+        type: 'bunker_step',
+        id: 'b2',
+        tool: 'bunker_view_image',
+        summary: 'Checking rendered charts',
+        status: 'completed',
+      },
     ])
 
     const header = screen.getByRole('button', {
-      name: 'Searched the web',
+      name: 'Worked in a Tinfoil Bunker',
     })
     const details = document.getElementById(
       header.getAttribute('aria-controls') ?? '',
@@ -255,11 +267,11 @@ describe('WorkProcess once the run has finished', () => {
     fireEvent.click(header)
 
     expect(header).toHaveAttribute('aria-expanded', 'true')
-    expect(header).toHaveAccessibleName('Searched the web')
+    expect(header).toHaveAccessibleName('Worked in a Tinfoil Bunker')
     expect(details).not.toHaveAttribute('inert')
     expect(
       within(details).getByText(
-        'Found the first report. Checking a second source.',
+        'All six files are written. Now checking the renders.',
       ),
     ).toBeInTheDocument()
   })

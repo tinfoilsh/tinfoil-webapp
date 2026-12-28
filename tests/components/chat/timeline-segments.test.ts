@@ -17,6 +17,13 @@ const search = (id: string): TimelineBlock => ({
   id,
   state: { query: id, status: 'completed', sources: [] },
 })
+const bunker = (id: string, summary = 'Running script'): TimelineBlock => ({
+  type: 'bunker_step',
+  id,
+  tool: 'remote_bash',
+  summary,
+  status: 'completed',
+})
 const content = (id: string, text: string): TimelineBlock => ({
   type: 'content',
   id,
@@ -113,19 +120,21 @@ describe('segmentTimeline', () => {
   it('folds intermediate narration between trace blocks into one work segment', () => {
     const timeline = [
       thinking('t0'),
-      search('s1'),
-      content('c2', 'Let me check another source.'),
+      bunker('b1', 'Rendering charts'),
+      content('c2', 'That crop caught only the bottom.'),
       thinking('t3'),
-      search('s4'),
-      content('c5', 'Final answer.'),
+      bunker('b4', 'Fixing layout'),
+      content('c5', 'All six files are written.'),
+      bunker('b6', 'Exporting charts'),
+      content('c7', 'Here are your six charts.'),
     ]
     expect(segmentTimeline(timeline)).toEqual([
       {
         kind: 'work',
         key: 'work-t0',
-        blocks: timeline.slice(0, 5),
+        blocks: timeline.slice(0, 7),
       },
-      { kind: 'block', block: timeline[5], blockIndex: 5 },
+      { kind: 'block', block: timeline[7], blockIndex: 7 },
     ])
 
     // Text before any trace block has started (such as a continued reply) stays visible.
@@ -148,9 +157,9 @@ describe('segmentTimeline', () => {
       arguments: '{}',
     }
     const timeline = [
-      search('s0'),
+      bunker('b0', 'Generating page'),
       content('c1', 'Drafting layout.'),
-      search('s2'),
+      bunker('b2', 'Publishing page'),
       content('c3', 'Here is the interactive preview:'),
       widget,
       content('c4', 'Let me know if you want edits.'),
@@ -158,7 +167,7 @@ describe('segmentTimeline', () => {
     expect(segmentTimeline(timeline)).toEqual([
       {
         kind: 'work',
-        key: 'work-s0',
+        key: 'work-b0',
         blocks: [timeline[0], timeline[1], timeline[2]],
       },
       { kind: 'block', block: timeline[3], blockIndex: 3 },

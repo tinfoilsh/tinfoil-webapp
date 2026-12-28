@@ -1,5 +1,9 @@
 import { API_BASE_URL, APP_VERSION } from '@/config'
-import { HarnessClient, REQUEST_TIMEOUT_MS } from '@/services/harness/client'
+import {
+  BUNKER_DELETE_TIMEOUT_MS,
+  HarnessClient,
+  REQUEST_TIMEOUT_MS,
+} from '@/services/harness/client'
 import {
   APP_HEADER,
   CHAT_END,
@@ -2054,6 +2058,28 @@ describe('attested harness transport', () => {
         expect(request.failure).toBeInstanceOf(HarnessError)
         expect(request.failure).toMatchObject({
           status: undefined,
+          detail: { code: 'CONNECTION', action: 'retry' },
+        })
+        expect(signalOf(0)?.aborted).toBe(true)
+      },
+    )
+
+    it.each([
+      { path: '/v1/threads/delete', input: { id: 't', bunker: true } },
+      { path: '/v1/threads/delete-all', input: { bunker: true } },
+    ] as const)(
+      'allows a cold start for Bunker cleanup but still bounds a stalled $path',
+      async ({ path, input }) => {
+        fakeTimeouts()
+        const { client, signalOf } = stalled()
+        const request = track(client.post(path, input))
+        await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS)
+        expect(request.settled).toBe(false)
+        expect(signalOf(0)?.aborted).toBe(false)
+        await vi.advanceTimersByTimeAsync(
+          BUNKER_DELETE_TIMEOUT_MS - REQUEST_TIMEOUT_MS,
+        )
+        expect(request.failure).toMatchObject({
           detail: { code: 'CONNECTION', action: 'retry' },
         })
         expect(signalOf(0)?.aborted).toBe(true)

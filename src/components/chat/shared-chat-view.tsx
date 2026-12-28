@@ -32,13 +32,18 @@ export function SharedChatView({
     >[number]
     const sharedFiles = new Map<Attachment, SharedFile>()
     const messages = shownMessages(chatData.messages).map((m) => {
-      const view = messageView({
-        ...m,
-        attachments: m.attachments?.map((attachment) => ({
-          ...attachment,
-          hasOriginal: !!attachment.original,
-        })),
-      })
+      const view = messageView(
+        {
+          ...m,
+          attachments: m.attachments?.map((attachment) => ({
+            ...attachment,
+            hasOriginal: !!attachment.original,
+          })),
+        },
+        false,
+        {},
+        true,
+      )
       view.attachments?.forEach((attachment, index) => {
         const file = m.attachments?.[index]
         if (file) sharedFiles.set(attachment, file)

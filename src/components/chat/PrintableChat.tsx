@@ -209,6 +209,18 @@ const PrintableMessage = memo(function PrintableMessage({
 
   const isUser = message.role === 'user'
   const modelDisplayName = message.modelDisplayName?.trim()
+  // The files of a message are printed by name: a user's above what they
+  // wrote, and a reply's after what it says, as the chat shows them.
+  const attachmentNames = !!message.attachments?.length && (
+    <div className="printable-documents">
+      <span className="printable-documents-label">Attachments:</span>
+      <ul>
+        {message.attachments.map((a) => (
+          <li key={a.id}>{a.fileName}</li>
+        ))}
+      </ul>
+    </div>
+  )
 
   return (
     <div className="printable-message">
@@ -219,16 +231,7 @@ const PrintableMessage = memo(function PrintableMessage({
         </span>
       </div>
 
-      {!!message.attachments?.length && (
-        <div className="printable-documents">
-          <span className="printable-documents-label">Attachments:</span>
-          <ul>
-            {message.attachments.map((a) => (
-              <li key={a.id}>{a.fileName}</li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {isUser && attachmentNames}
 
       {message.timeline
         ?.filter((b) => b.type === 'thinking')
@@ -246,6 +249,7 @@ const PrintableMessage = memo(function PrintableMessage({
           {renderContent(message.content, isUser)}
         </div>
       )}
+      {!isUser && attachmentNames}
       <div className="flex items-center gap-1 text-xs text-gray-500">
         {!isUser && modelDisplayName ? `${modelDisplayName} · ` : ''}
         <TfLockLocked className="h-3 w-3" aria-hidden="true" />

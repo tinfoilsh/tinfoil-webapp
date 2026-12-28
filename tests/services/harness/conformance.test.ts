@@ -62,6 +62,9 @@ describe('recorded harness runs', () => {
             ),
           ),
         ),
+        ...(message.attachments?.length
+          ? { attachments: message.attachments }
+          : {}),
         ...(message.research ? { research: message.research } : {}),
         ...(message.attachments?.length
           ? { attachments: message.attachments }

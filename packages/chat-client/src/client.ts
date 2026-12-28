@@ -60,6 +60,8 @@ const ATTESTATION_TIMEOUT_MS = 20_000
 // holding it. It also has the time its body takes to send at this many
 // bytes a millisecond, as over a slow connection.
 export const REQUEST_TIMEOUT_MS = 30_000
+// Cleanup can wait for the Bunker to boot, attest and unlock its volume.
+export const BUNKER_DELETE_TIMEOUT_MS = 120_000
 const SLOW_UPLOAD_BYTES_PER_MS = 32
 export type GetToken = (options?: {
   skipCache?: boolean
@@ -118,7 +120,8 @@ const RUN_ROUTES: ReadonlySet<HarnessRoute> = new Set([
 const SUBSCRIBER_ROUTES: ReadonlySet<HarnessRoute> = new Set([ROUTES.import])
 
 // Non-streaming routes that must answer by a deadline. A search whose index
-// is not ready answers so; the harness rebuilds it in the background.
+// is not ready answers so; the harness rebuilds it in the background. The
+// Bunker's `ensure` starts it without waiting for it to be ready.
 const PROMPT_ROUTES: ReadonlySet<HarnessRoute> = new Set([
   ROUTES.voiceSession,
   ROUTES.voiceRuns,
@@ -721,9 +724,15 @@ export class HarnessClient {
         throw cause
       }
     }
-    return PROMPT_ROUTES.has(path)
+    const bunkerDelete =
+      (path === ROUTES.delete || path === ROUTES.deleteAll) &&
+      typeof input === 'object' &&
+      input !== null &&
+      'bunker' in input &&
+      input.bunker === true
+    return bunkerDelete || PROMPT_ROUTES.has(path)
       ? withDeadline(
-          REQUEST_TIMEOUT_MS +
+          (bunkerDelete ? BUNKER_DELETE_TIMEOUT_MS : REQUEST_TIMEOUT_MS) +
             Math.floor(
               new TextEncoder().encode(body).byteLength /
                 SLOW_UPLOAD_BYTES_PER_MS,

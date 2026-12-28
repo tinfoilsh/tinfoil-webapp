@@ -1,6 +1,6 @@
 import { Dialog, Transition } from '@headlessui/react'
 import { TfBoxX } from '@tinfoilsh/tinfoil-icons'
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, type CSSProperties, type ReactNode } from 'react'
 import { Button } from './button'
 import { cn } from './utils'
 
@@ -12,6 +12,8 @@ interface ModalProps {
   className?: string
   /** Extra classes merged into the backdrop overlay */
   overlayClassName?: string
+  /** Extra styles merged into the fixed centering container around the panel */
+  containerStyle?: CSSProperties
   showCloseButton?: boolean
   /** When false, clicking the overlay or pressing Escape does not close the modal */
   dismissible?: boolean
@@ -27,6 +29,7 @@ export function Modal({
   children,
   className,
   overlayClassName,
+  containerStyle,
   showCloseButton = true,
   dismissible = true,
   closeDisabled = false,
@@ -50,7 +53,7 @@ export function Modal({
           <div className={cn('fixed inset-0 bg-black/50', overlayClassName)} />
         </Transition.Child>
 
-        <div className="fixed inset-0 overflow-y-auto">
+        <div className="fixed inset-0 overflow-y-auto" style={containerStyle}>
           <div className="flex min-h-full items-center justify-center p-4 text-center">
             <Transition.Child
               as={Fragment}

@@ -18,6 +18,7 @@ function isTraceBlock(block: TimelineBlock): block is TraceBlock {
     block.type === 'thinking' ||
     block.type === 'web_search' ||
     block.type === 'url_fetches' ||
+    block.type === 'bunker_step' ||
     block.type === 'connector_call'
   )
 }
@@ -87,6 +88,7 @@ export function isRunningStep(block: TimelineBlock): boolean {
       return block.state.status === 'searching'
     case 'url_fetches':
       return isAnyURLFetching(block.fetches)
+    case 'bunker_step':
     case 'connector_call':
       return block.status === 'running'
     default:
@@ -95,8 +97,9 @@ export function isRunningStep(block: TimelineBlock): boolean {
 }
 
 /**
- * Groups consecutive trace blocks (thinking, web search, URL fetches and
- * connector calls) into a single "work" segment so the renderer can collapse them behind one row.
+ * Groups consecutive trace blocks (thinking, web search, URL fetches, Bunker
+ * steps and connector calls) into
+ * a single "work" segment so the renderer can collapse them behind one row.
  * Text blocks between trace blocks (with no GenUI widget in between) fold into
  * the same work segment as intermediate commentary, leaving leading text,
  * final answer text and GenUI widgets outside. Runs of a single block are left
