@@ -2058,7 +2058,14 @@ it.each([
   },
 )
 
-it.each([
+it.each<
+  [
+    string,
+    string,
+    { premium?: boolean; bunker?: boolean; cloud?: boolean },
+    boolean,
+  ]
+>([
   ['a data file in a chat with a Bunker', 'sales.csv', {}, true],
   ['a document', 'report.pdf', {}, false],
   ['a data file on the free plan', 'sales.csv', { premium: false }, false],
