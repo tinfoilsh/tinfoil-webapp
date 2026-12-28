@@ -134,7 +134,10 @@ export function chatTurns({
   reopen,
 }: TurnContext) {
   // The fields every turn of the open chat has.
-  const turnDefaults = (threadId: string): Turn => ({
+  const turnDefaults = (
+    threadId: string,
+    { allowTimers = false }: { allowTimers?: boolean } = {},
+  ): Turn => ({
     clientRequestId: crypto.randomUUID(),
     threadId,
     kind: 'send',
@@ -144,7 +147,9 @@ export function chatTurns({
     options: {
       model: open.get().model,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      ...(session?.features?.[TIMERS_FEATURE] ? { timers: true } : {}),
+      ...(allowTimers && session?.features?.[TIMERS_FEATURE]
+        ? { timers: true }
+        : {}),
     },
   })
   const turnSettings = (current: OpenChat): TurnSettings => ({
@@ -353,7 +358,13 @@ export function chatTurns({
     // first and through an edit or regeneration of the question.
     if (research) patch({ research: false })
     const threadId = startChat(choice)
-    const defaults = turnDefaults(threadId)
+    const kind = fields.kind ?? 'send'
+    const allowTimers =
+      !research &&
+      kind !== 'compact' &&
+      kind !== 'ask' &&
+      kind !== 'retryToolCall'
+    const defaults = turnDefaults(threadId, { allowTimers })
     const shown = controller.track()
     const before = controller.view.get().messages
     const message = sentMessage({ ...defaults, ...fields })

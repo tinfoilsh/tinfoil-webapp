@@ -1,5 +1,5 @@
 import { WebTimerManager } from '@/services/harness/web-timers'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import {
   extractLatestTimerDirective,
   nextTimerFireAt,
@@ -22,8 +22,24 @@ function sampleTimer(overrides: Partial<ScheduledTimer> = {}): ScheduledTimer {
 
 describe('timer helpers', () => {
   it('picks the latest timer directive in the most recent assistant message', () => {
+    const earlierTimer = sampleTimer({
+      id: 'tmr_old',
+      reason: 'Older check',
+    })
     const timer = sampleTimer()
     const directive = extractLatestTimerDirective([
+      {
+        role: 'assistant',
+        timeline: [
+          {
+            id: 't0',
+            type: 'tool_call',
+            toolCallId: 'c0',
+            name: 'set_timer',
+            result: { status: 'scheduled', timer: earlierTimer },
+          },
+        ],
+      },
       {
         role: 'user',
       },
@@ -106,9 +122,9 @@ describe('WebTimerManager', () => {
 
   it('fires a one-shot timer once and removes it', () => {
     const fired: Array<{ threadId: string; timer: ScheduledTimer }> = []
-    const manager = new WebTimerManager((threadId, timer) =>
-      fired.push({ threadId, timer }),
-    )
+    const manager = new WebTimerManager((threadId, timer) => {
+      fired.push({ threadId, timer })
+    })
     const timer = sampleTimer({
       fireAt: '2026-12-27T12:01:00Z',
       delaySeconds: 60,
@@ -126,7 +142,9 @@ describe('WebTimerManager', () => {
 
   it('re-arms repeating timers after each fire until cancelled', () => {
     const fired: ScheduledTimer[] = []
-    const manager = new WebTimerManager((_threadId, timer) => fired.push(timer))
+    const manager = new WebTimerManager((_threadId, timer) => {
+      fired.push(timer)
+    })
     const timer = sampleTimer({
       fireAt: '2026-12-27T12:00:30Z',
       delaySeconds: 30,
@@ -148,9 +166,36 @@ describe('WebTimerManager', () => {
     manager.dispose()
   })
 
+  it('retains a due timer when deferred and fires it on flushDue', () => {
+    let canDispatch = false
+    const fired: ScheduledTimer[] = []
+    const manager = new WebTimerManager((_threadId, timer) => {
+      if (!canDispatch) return false
+      fired.push(timer)
+      return true
+    })
+    const timer = sampleTimer({
+      fireAt: '2026-12-27T12:01:00Z',
+      repeat: false,
+    })
+
+    manager.set('chat-1', timer)
+    vi.advanceTimersByTime(60_000)
+    expect(fired).toHaveLength(0)
+    expect(manager.get('chat-1')).toEqual(timer)
+
+    canDispatch = true
+    manager.flushDue()
+    expect(fired).toEqual([timer])
+    expect(manager.get('chat-1')).toBeUndefined()
+    manager.dispose()
+  })
+
   it('automatically stops active timers when the browser goes offline', () => {
     const fired: ScheduledTimer[] = []
-    const manager = new WebTimerManager((_threadId, timer) => fired.push(timer))
+    const manager = new WebTimerManager((_threadId, timer) => {
+      fired.push(timer)
+    })
     manager.set(
       'chat-1',
       sampleTimer({ fireAt: '2026-12-27T12:01:00Z', repeat: true }),
@@ -192,6 +237,11 @@ describe('TimerBanner and TimerCallStep', () => {
     expect(screen.getByText('Wakes in 5m 00s')).toBeInTheDocument()
     expect(screen.getByText('Every 5m')).toBeInTheDocument()
     expect(screen.getByText('Check NVDA price')).toBeInTheDocument()
+
+    act(() => {
+      vi.advanceTimersByTime(10_000)
+    })
+    expect(screen.getByText('Wakes in 4m 50s')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel timer' }))
     expect(onCancel).toHaveBeenCalledTimes(1)

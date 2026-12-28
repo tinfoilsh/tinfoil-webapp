@@ -166,18 +166,25 @@ export default defineBackground(() => {
   chrome.alarms.onAlarm.addListener((alarm) => {
     const target = parseTimerAlarmName(alarm.name)
     if (!target) return
+    const clearStale = async () => {
+      await chrome.alarms.clear(alarm.name)
+      const stored = await store.get(target.owner, target.taskId)
+      if (stored?.timer) {
+        stored.timer = undefined
+        await store.put(stored)
+      }
+    }
     void panels
       .fireTimer(target.owner, target.taskId)
       .then(async (handled) => {
-        if (handled) return
-        await chrome.alarms.clear(alarm.name)
-        const stored = await store.get(target.owner, target.taskId)
-        if (stored?.timer) {
-          stored.timer = undefined
-          await store.put(stored)
-        }
+        if (!handled) await clearStale()
       })
-      .catch((cause) => logError('Unable to fire scheduled timer', cause))
+      .catch(async (cause) => {
+        logError('Unable to fire scheduled timer', cause)
+        await clearStale().catch((cleanupErr) =>
+          logError('Unable to clear failed timer state', cleanupErr),
+        )
+      })
   })
   self.addEventListener('offline', () => {
     panels.clearTimers()

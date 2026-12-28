@@ -7,7 +7,10 @@ import {
 // Cap any single setTimeout below the 32-bit signed int limit.
 const MAX_TIMEOUT_MS = 2_147_483_647
 
-export type TimerFireHandler = (threadId: string, timer: ScheduledTimer) => void
+export type TimerFireHandler = (
+  threadId: string,
+  timer: ScheduledTimer,
+) => boolean | void
 
 export class WebTimerManager {
   readonly active: Store<Readonly<Record<string, ScheduledTimer>>> =
@@ -104,7 +107,7 @@ export class WebTimerManager {
     this.handles.set(threadId, handle)
   }
 
-  private flushDue(): void {
+  flushDue(): void {
     if (this.disposed) return
     const now = Date.now()
     for (const [threadId, timer] of Object.entries(this.active.get())) {
@@ -120,6 +123,10 @@ export class WebTimerManager {
       this.clearAll()
       return
     }
+    const dispatched = this.onFire(threadId, timer)
+    if (dispatched === false) return
+    const current = this.active.get()[threadId]
+    if (!current || current.id !== timer.id) return
     if (timer.repeat) {
       const next: ScheduledTimer = {
         ...timer,
@@ -130,6 +137,5 @@ export class WebTimerManager {
     } else {
       this.cancel(threadId)
     }
-    this.onFire(threadId, timer)
   }
 }

@@ -32,8 +32,8 @@ export function TimerBanner({
   return (
     <div
       className="mb-2 flex items-center justify-between gap-2.5 rounded-xl border border-highlight/30 bg-surface-raised px-3 py-2 text-xs shadow-sm"
-      role="status"
-      aria-live="polite"
+      role="region"
+      aria-label="Scheduled timer"
     >
       <div className="flex min-w-0 items-center gap-2">
         <TfClock className="h-4 w-4 shrink-0 text-highlight" aria-hidden />

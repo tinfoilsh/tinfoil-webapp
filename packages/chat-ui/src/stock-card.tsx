@@ -272,9 +272,9 @@ export function StockCard(props: StockCardProps) {
         : '#64748b'
   const deltaTextClass =
     direction === 'up'
-      ? 'text-emerald-600 dark:text-emerald-400'
+      ? 'text-emerald-700 dark:text-emerald-300'
       : direction === 'down'
-        ? 'text-rose-600 dark:text-rose-400'
+        ? 'text-rose-700 dark:text-rose-300'
         : 'text-content-muted'
   const deltaBadgeClass =
     direction === 'up'

@@ -187,7 +187,8 @@ test('extension controller schedules, fires, repeats, cancels, and clears timers
   }
 
   const sentTurns: Turn[] = []
-  let turnIndex = 0
+  let runSeq = 0
+  let scheduleNext = true
   const fireAt = new Date(Date.now() + 60_000).toISOString()
 
   client.events.mockImplementation(async function* (
@@ -196,38 +197,39 @@ test('extension controller schedules, fires, repeats, cancels, and clears timers
   ) {
     const turn = body as Turn
     sentTurns.push(turn)
-    turnIndex += 1
-    const frames =
-      turnIndex === 1
-        ? framesFor(
-            turn.threadId,
-            'run-1',
-            [
-              {
-                id: 'call_1',
-                type: 'tool_call',
-                toolCallId: 'call_1',
-                name: 'set_timer',
-                arguments: JSON.stringify({
+    runSeq += 1
+    const shouldSchedule = scheduleNext
+    scheduleNext = false
+    const frames = shouldSchedule
+      ? framesFor(
+          turn.threadId,
+          `run-${runSeq}`,
+          [
+            {
+              id: `call_${runSeq}`,
+              type: 'tool_call',
+              toolCallId: `call_${runSeq}`,
+              name: 'set_timer',
+              arguments: JSON.stringify({
+                delaySeconds: 60,
+                repeat: true,
+                reason: 'Check NVDA price',
+              }),
+              result: {
+                status: 'scheduled',
+                timer: {
+                  id: `tmr_${runSeq}`,
+                  fireAt,
                   delaySeconds: 60,
                   repeat: true,
                   reason: 'Check NVDA price',
-                }),
-                result: {
-                  status: 'scheduled',
-                  timer: {
-                    id: 'tmr_1',
-                    fireAt,
-                    delaySeconds: 60,
-                    repeat: true,
-                    reason: 'Check NVDA price',
-                  },
                 },
               },
-            ],
-            'Watching NVDA every minute.',
-          )
-        : framesFor(turn.threadId, `run-${turnIndex}`, [], 'NVDA is $141.00.')
+            },
+          ],
+          'Watching NVDA every minute.',
+        )
+      : framesFor(turn.threadId, `run-${runSeq}`, [], 'NVDA is $141.00.')
     for (const frame of frames) yield frame
   })
 
@@ -303,6 +305,21 @@ test('extension controller schedules, fires, repeats, cancels, and clears timers
   await controller.command({ kind: 'cancelTimer' })
   expect(cleared).toContain(taskId)
   expect(views.at(-1)?.task?.timer).toBeUndefined()
+
+  // Re-scheduling and disposing clears the active timer and persisted alarm state.
+  scheduleNext = true
+  await controller.command({
+    kind: 'send',
+    content: 'Watch NVDA again',
+    model: MODEL,
+    effort: 'medium',
+  })
+  await until((view) => view.task?.phase === 'completed' && !!view.task.timer)
+  cleared.length = 0
+  await controller.dispose()
+  expect(cleared).toContain(taskId)
+  const storedAfterDispose = await store.get('alice', taskId)
+  expect(storedAfterDispose?.timer).toBeUndefined()
 })
 
 test('extension MessageView renders render_stock and timer tool steps', () => {

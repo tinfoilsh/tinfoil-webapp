@@ -547,8 +547,8 @@ export function useThread(
   const state = useStore(controller.view)
   const deviceRuns = useStore(controller.deviceRuns)
   const fireTimerRef = useRef<
-    (threadId: string, timer: ScheduledTimer) => void
-  >(() => {})
+    (threadId: string, timer: ScheduledTimer) => boolean
+  >(() => false)
   const timers = useMemo(
     () =>
       new WebTimerManager((threadId, timer) =>
@@ -561,9 +561,17 @@ export function useThread(
   const appliedTimerMessage = useRef<string | null>(null)
   const wasRunning = useRef(false)
   fireTimerRef.current = (threadId, timer) => {
-    if (open.get().id !== threadId) return
-    if (isRunning(controller.view.get())) return
-    void turns.send({ content: timerWakeupPrompt(timer.reason) })?.catch(report)
+    if (open.get().id !== threadId) return false
+    const view = controller.view.get()
+    if (view.flagged) {
+      timers.cancel(threadId)
+      return false
+    }
+    if (isRunning(view)) return false
+    const sent = turns.send({ content: timerWakeupPrompt(timer.reason) })
+    if (!sent) return false
+    void sent.catch(report)
+    return true
   }
   useGuestHistory(
     api,
@@ -853,6 +861,16 @@ export function useThread(
       timers.cancel(threadId)
     }
   }, [running, state.status, state.stopping, state.messages, open, timers])
+  useEffect(() => {
+    if (state.flagged && id) {
+      timers.cancel(id)
+    }
+  }, [state.flagged, id, timers])
+  useEffect(() => {
+    if (!running && id && !state.flagged) {
+      timers.flushDue()
+    }
+  }, [id, running, state.flagged, timers])
   // A compaction the user asked for runs without a reply of its own.
   const compacting = running && !!state.compactTurn
   const isLocalChat = local && !temporary
@@ -1271,9 +1289,21 @@ export function useThread(
       return turns.converse(fields, signal)
     },
     ...actions,
-    remove(threadId: string) {
+    async remove(threadId: string) {
+      await actions.remove(threadId)
       timers.cancel(threadId)
-      return actions.remove(threadId)
+    },
+    async removeAll(options?: Parameters<typeof actions.removeAll>[0]) {
+      const result = await actions.removeAll(options)
+      if (options?.keepFavorites) {
+        const keep = new Set(favoriteIds)
+        for (const tid of Object.keys(timers.active.get())) {
+          if (!keep.has(tid)) timers.cancel(tid)
+        }
+      } else {
+        timers.clearAll()
+      }
+      return result
     },
     // A temporary chat saved while its reply streams is kept once no run of
     // it is left, so the reply is stored with it, unless it was left first.
@@ -1362,7 +1392,13 @@ export function useThread(
     newChat,
     // Deletes the chats of a project the harness stores.
     async removeProjectChats(projectId: string) {
+      const projectThreadIds = new Set(
+        [...list.cloudListed, ...list.pinnedListed]
+          .filter((thread) => thread.projectId === projectId)
+          .map((thread) => thread.id),
+      )
       await api.post(ROUTES.deleteAll, { projectId })
+      for (const tid of projectThreadIds) timers.cancel(tid)
       newChat()
       await list.refresh()
     },

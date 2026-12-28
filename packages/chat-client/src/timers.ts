@@ -36,14 +36,15 @@ export function parseScheduledTimer(
   value: unknown,
 ): ScheduledTimer | undefined {
   if (!isRecord(value)) return undefined
+  const reason = typeof value.reason === 'string' ? value.reason.trim() : ''
   if (
     typeof value.id !== 'string' ||
     !value.id ||
     typeof value.fireAt !== 'string' ||
     !Number.isFinite(Date.parse(value.fireAt)) ||
     typeof value.repeat !== 'boolean' ||
-    typeof value.reason !== 'string' ||
-    !value.reason.trim()
+    !reason ||
+    [...reason].length > MAX_TIMER_REASON_LENGTH
   )
     return undefined
   const delaySeconds =
@@ -65,7 +66,7 @@ export function parseScheduledTimer(
     ...(delaySeconds !== undefined ? { delaySeconds } : {}),
     ...(timeOfDay !== undefined ? { timeOfDay } : {}),
     repeat: value.repeat,
-    reason: value.reason.trim(),
+    reason,
   }
 }
 

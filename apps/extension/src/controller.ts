@@ -1536,57 +1536,79 @@ export class TaskController {
     await this.timers.schedule(task.id, Date.parse(directive.timer.fireAt))
   }
 
-  async fireTimer(taskId: string): Promise<void> {
-    if (this.disposed || this.task?.id !== taskId || !this.task.timer) {
-      await this.timers.clear(taskId)
-      return
-    }
-    const task = this.task
-    const timer = task.timer
-    if (!timer) {
-      await this.timers.clear(taskId)
-      return
-    }
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      task.timer = undefined
-      await this.timers.clear(task.id)
-      await this.save(task)
-      return
-    }
-    if (this.active) {
+  fireTimer(taskId: string): Promise<void> {
+    const generation = this.generation
+    const pending = this.transitions.then(async () => {
+      if (this.disposed || this.task?.id !== taskId) {
+        await this.timers.clear(taskId)
+        return
+      }
+      const task = this.task
+      const timer = task.timer
+      if (!timer) {
+        await this.timers.clear(taskId)
+        return
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        task.timer = undefined
+        await this.timers.clear(task.id)
+        await this.save(task)
+        return
+      }
+      if (this.active) {
+        if (timer.repeat) {
+          const next = { ...timer, fireAt: nextTimerFireAt(timer, Date.now()) }
+          task.timer = next
+          await this.timers.schedule(task.id, Date.parse(next.fireAt))
+          await this.save(task)
+        } else {
+          task.timer = undefined
+          await this.timers.clear(task.id)
+          await this.save(task)
+        }
+        return
+      }
       if (timer.repeat) {
         const next = { ...timer, fireAt: nextTimerFireAt(timer, Date.now()) }
         task.timer = next
         await this.timers.schedule(task.id, Date.parse(next.fireAt))
-        await this.save(task)
+      } else {
+        task.timer = undefined
+        await this.timers.clear(task.id)
       }
-      return
-    }
-    if (timer.repeat) {
-      const next = { ...timer, fireAt: nextTimerFireAt(timer, Date.now()) }
-      task.timer = next
-      await this.timers.schedule(task.id, Date.parse(next.fireAt))
-    } else {
-      task.timer = undefined
-      await this.timers.clear(task.id)
-    }
-    await this.save(task)
-    await this.command({
-      kind: 'send',
-      content: timerWakeupPrompt(timer.reason),
-      model: task.model,
-      effort: task.effort,
-      ...(task.autoIntelligence
-        ? { autoIntelligence: task.autoIntelligence }
-        : {}),
+      await this.save(task)
+      if (
+        this.disposed ||
+        generation !== this.generation ||
+        this.task?.id !== taskId
+      )
+        return
+      await this.handle(
+        {
+          kind: 'send',
+          content: timerWakeupPrompt(timer.reason),
+          model: task.model,
+          effort: task.effort,
+          ...(task.autoIntelligence
+            ? { autoIntelligence: task.autoIntelligence }
+            : {}),
+        },
+        generation,
+      )
     })
+    this.transitions = pending.catch(() => undefined)
+    return pending
   }
 
-  async clearTimer(): Promise<void> {
-    if (!this.task?.timer) return
-    this.task.timer = undefined
-    await this.timers.clear(this.task.id)
-    if (!this.disposed) await this.save(this.task)
+  clearTimer(): Promise<void> {
+    const pending = this.transitions.then(async () => {
+      if (!this.task?.timer) return
+      this.task.timer = undefined
+      await this.timers.clear(this.task.id)
+      if (!this.disposed) await this.save(this.task)
+    })
+    this.transitions = pending.catch(() => undefined)
+    return pending
   }
 
   async dispose() {
