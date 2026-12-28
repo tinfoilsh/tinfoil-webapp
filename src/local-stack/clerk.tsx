@@ -76,7 +76,7 @@ export function useUser() {
       emailAddresses: [{ emailAddress: 'developer@localhost' }],
       hasImage: false,
       imageUrl: '',
-      publicMetadata: {},
+      publicMetadata: { chat_subscription_status: 'active' },
       unsafeMetadata,
       update: save,
       updateMetadata: save,

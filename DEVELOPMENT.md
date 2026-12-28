@@ -34,7 +34,7 @@ npm install
 npm run dev:local
 ```
 
-http://localhost:3000 is signed in as a local account on the free plan, without a `.env.local`. Signing out works, and `/signin` signs back in. The local harness is not attested, so verification stays pending. `nix develop` provides Node.js.
+http://localhost:3000 is signed in as a local subscriber, without a `.env.local`. Signing out works, and `/signin` signs back in. The local harness is not attested, so verification stays pending. `nix develop` provides Node.js.
 
 ## Testing
 
