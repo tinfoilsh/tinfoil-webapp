@@ -29,6 +29,7 @@ import {
   chromeTimerScheduler,
   clearAllTimerAlarms,
   parseTimerAlarmName,
+  timerAlarmName,
 } from '../timers'
 
 // The chat service's client, which names the extension and its version to
@@ -46,6 +47,28 @@ function harnessClient(getToken: GetToken) {
 
 export default defineBackground(() => {
   const store = new TaskStore()
+  const dispatchTimer = (owner: string, taskId: string) => {
+    const alarmName = timerAlarmName(owner, taskId)
+    const clearStale = async () => {
+      await chrome.alarms.clear(alarmName)
+      const stored = await store.get(owner, taskId)
+      if (stored?.timer) {
+        stored.timer = undefined
+        await store.put(stored)
+      }
+    }
+    void panels
+      .fireTimer(owner, taskId)
+      .then(async (handled) => {
+        if (!handled) await clearStale()
+      })
+      .catch(async (cause) => {
+        logError('Unable to fire scheduled timer', cause)
+        await clearStale().catch((cleanupErr) =>
+          logError('Unable to clear failed timer state', cleanupErr),
+        )
+      })
+  }
   const panels = new PanelHost(
     (owner) => {
       const chats = new AccountChats(store, owner)
@@ -86,7 +109,7 @@ export default defineBackground(() => {
           async () =>
             (await chrome.tabs.query({ active: true, windowId: window() }))[0]
               ?.id,
-          chromeTimerScheduler(owner),
+          chromeTimerScheduler(owner, (taskId) => dispatchTimer(owner, taskId)),
         )
     },
     ({ session, verified }) =>
@@ -166,25 +189,7 @@ export default defineBackground(() => {
   chrome.alarms.onAlarm.addListener((alarm) => {
     const target = parseTimerAlarmName(alarm.name)
     if (!target) return
-    const clearStale = async () => {
-      await chrome.alarms.clear(alarm.name)
-      const stored = await store.get(target.owner, target.taskId)
-      if (stored?.timer) {
-        stored.timer = undefined
-        await store.put(stored)
-      }
-    }
-    void panels
-      .fireTimer(target.owner, target.taskId)
-      .then(async (handled) => {
-        if (!handled) await clearStale()
-      })
-      .catch(async (cause) => {
-        logError('Unable to fire scheduled timer', cause)
-        await clearStale().catch((cleanupErr) =>
-          logError('Unable to clear failed timer state', cleanupErr),
-        )
-      })
+    dispatchTimer(target.owner, target.taskId)
   })
   self.addEventListener('offline', () => {
     panels.clearTimers()

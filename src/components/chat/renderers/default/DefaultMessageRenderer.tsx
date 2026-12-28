@@ -6,12 +6,13 @@ import {
   ForwardIcon,
   InformationCircleIcon,
 } from '@heroicons/react/24/outline'
+import { isTimerWakeupMessage } from '@tinfoil/chat-client/timers'
 import {
   MESSAGE_PROSE_CLASS_NAME,
   MessageMetadata,
   USER_MESSAGE_BUBBLE_CLASS_NAME,
 } from '@tinfoil/chat-ui/message'
-import { TimerCallStep } from '@tinfoil/chat-ui/timer-banner'
+import { TimerCallStep, TimerWakeupLabel } from '@tinfoil/chat-ui/timer-banner'
 import {
   TfBoxCheckmark,
   TfFlag,
@@ -448,6 +449,10 @@ const DefaultMessageComponent = ({
     handleFork,
     handleDelete,
   ])
+
+  if (isTimerWakeupMessage(message)) {
+    return <TimerWakeupLabel timestamp={message.timestamp} />
+  }
 
   return (
     <div

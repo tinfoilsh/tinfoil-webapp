@@ -385,3 +385,28 @@ test('extension MessageView renders render_stock and timer tool steps', () => {
   expect(screen.getByText('Every 15m')).toBeInTheDocument()
   expect(screen.getByText('Refresh NVDA')).toBeInTheDocument()
 })
+
+test('extension MessageView renders a compact muted label for timer wake-up turns', () => {
+  const wakeup: Message = {
+    id: 'wakeup-1',
+    role: 'user',
+    content: '[Scheduled timer] Say "hello" to the user.',
+    createdAt: '2026-12-27T12:05:00Z',
+  }
+  render(
+    createElement(MessageView, {
+      message: wakeup,
+      streaming: false,
+      isDarkMode: false,
+    }),
+  )
+  const formattedWakeup = new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+  }).format(new Date(wakeup.createdAt))
+  expect(screen.getByText(`Timer · ${formattedWakeup}`)).toBeInTheDocument()
+  expect(
+    screen.queryByText('[Scheduled timer] Say "hello" to the user.'),
+  ).not.toBeInTheDocument()
+})

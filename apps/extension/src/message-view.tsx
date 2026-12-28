@@ -1,4 +1,4 @@
-import { isTimerTool } from '@tinfoil/chat-client/timers'
+import { isTimerTool, isTimerWakeupMessage } from '@tinfoil/chat-client/timers'
 import type { Message, TimelineBlock } from '@tinfoil/chat-client/types'
 import {
   MESSAGE_PROSE_CLASS_NAME,
@@ -14,7 +14,7 @@ import {
 } from '@tinfoil/chat-ui/StreamingMarkdown'
 import { StreamingTracerDot } from '@tinfoil/chat-ui/StreamingTracerDot'
 import { ThoughtProcess } from '@tinfoil/chat-ui/ThoughtProcess'
-import { TimerCallStep } from '@tinfoil/chat-ui/timer-banner'
+import { TimerCallStep, TimerWakeupLabel } from '@tinfoil/chat-ui/timer-banner'
 import { TfAttachment } from '@tinfoilsh/tinfoil-icons'
 import remarkGfm from 'remark-gfm'
 import {
@@ -158,6 +158,9 @@ export function MessageView({
   isDarkMode: boolean
 }) {
   if (message.role === 'user') {
+    if (isTimerWakeupMessage(message)) {
+      return <TimerWakeupLabel timestamp={message.createdAt} />
+    }
     // The chat service draws an image's thumbnail as a JPEG.
     const attachments = message.attachments ?? []
     return (

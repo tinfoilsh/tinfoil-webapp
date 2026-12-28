@@ -1,7 +1,7 @@
 import { CANCEL_TIMER_TOOL, SET_TIMER_TOOL } from './protocol'
 import type { Message, TimelineBlock } from './types'
 
-export const MIN_TIMER_DELAY_SECONDS = 30
+export const MIN_TIMER_DELAY_SECONDS = 1
 export const MAX_TIMER_DELAY_SECONDS = 86_400
 export const MAX_TIMER_REASON_LENGTH = 500
 export const TIMER_STATUS_SCHEDULED = 'scheduled'
@@ -138,6 +138,23 @@ export function nextTimerFireAt(
 
 export function timerWakeupPrompt(reason: string): string {
   return `${TIMER_PROMPT_PREFIX}${reason.trim()}`
+}
+
+export function isTimerWakeupMessage(message: {
+  role?: string
+  content?: string
+  attachments?: readonly unknown[]
+  quote?: string | null
+  answers?: readonly unknown[]
+}): boolean {
+  return (
+    message.role === 'user' &&
+    typeof message.content === 'string' &&
+    message.content.startsWith(TIMER_PROMPT_PREFIX) &&
+    !message.attachments?.length &&
+    !message.quote &&
+    !message.answers?.length
+  )
 }
 
 export function formatTimerInterval(delaySeconds: number): string {

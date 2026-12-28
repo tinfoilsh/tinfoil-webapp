@@ -2,11 +2,17 @@ import { WebTimerManager } from '@/services/harness/web-timers'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import {
   extractLatestTimerDirective,
+  isTimerWakeupMessage,
   nextTimerFireAt,
+  parseScheduledTimer,
   timerWakeupPrompt,
   type ScheduledTimer,
 } from '@tinfoil/chat-client/timers'
-import { TimerBanner, TimerCallStep } from '@tinfoil/chat-ui/timer-banner'
+import {
+  TimerBanner,
+  TimerCallStep,
+  TimerWakeupLabel,
+} from '@tinfoil/chat-ui/timer-banner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 function sampleTimer(overrides: Partial<ScheduledTimer> = {}): ScheduledTimer {
@@ -103,10 +109,34 @@ describe('timer helpers', () => {
     expect(tomorrowDate.getMinutes()).toBe(0)
   })
 
-  it('prefixes wake-up prompts clearly', () => {
+  it('prefixes wake-up prompts clearly and detects synthetic wake-up messages', () => {
     expect(timerWakeupPrompt('  Check daily news  ')).toBe(
       '[Scheduled timer] Check daily news',
     )
+    expect(
+      isTimerWakeupMessage({
+        role: 'user',
+        content: '[Scheduled timer] Check daily news',
+      }),
+    ).toBe(true)
+    expect(
+      isTimerWakeupMessage({
+        role: 'user',
+        content: 'Can you check the news?',
+      }),
+    ).toBe(false)
+    expect(
+      isTimerWakeupMessage({
+        role: 'assistant',
+        content: '[Scheduled timer] Check daily news',
+      }),
+    ).toBe(false)
+    expect(
+      parseScheduledTimer(sampleTimer({ delaySeconds: 1 }))?.delaySeconds,
+    ).toBe(1)
+    expect(
+      parseScheduledTimer(sampleTimer({ delaySeconds: 0 })),
+    ).toBeUndefined()
   })
 })
 
@@ -268,5 +298,14 @@ describe('TimerBanner and TimerCallStep', () => {
       <TimerCallStep name="cancel_timer" result={{ status: 'cancelled' }} />,
     )
     expect(screen.getByText('Timer cancelled')).toBeInTheDocument()
+
+    const wakeupAt = '2026-12-27T12:05:00Z'
+    const formattedWakeup = new Intl.DateTimeFormat(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+    }).format(new Date(wakeupAt))
+    rerender(<TimerWakeupLabel timestamp={wakeupAt} />)
+    expect(screen.getByText(`Timer · ${formattedWakeup}`)).toBeInTheDocument()
   })
 })
