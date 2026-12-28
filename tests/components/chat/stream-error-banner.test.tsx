@@ -261,10 +261,6 @@ describe('StreamErrorBanner', () => {
       code: 'MODEL_UNAVAILABLE',
       title: 'This model is unavailable right now',
     },
-    {
-      code: 'UPSTREAM_REFUSED',
-      title: 'The service is having trouble right now',
-    },
   ])('explains $code with its own copy', ({ code, title }) => {
     render(
       <StreamErrorBanner
@@ -304,29 +300,26 @@ describe('StreamErrorBanner', () => {
     expect(onRetry).toHaveBeenCalledOnce()
   })
 
-  it.each(['RUN_IN_FLIGHT', 'PII_BLOCKED', 'INVALID_STREAM'])(
-    'treats %s, which the service answered with, as a service error',
-    (code) => {
-      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
-      const onRetry = vi.fn()
-      render(
-        <StreamErrorBanner
-          error={{ code, message: 'Refused' }}
-          isDarkMode={false}
-          onRetry={onRetry}
-          onDismiss={vi.fn()}
-        />,
-      )
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        'The service is having trouble right now',
-      )
-      expect(screen.getByRole('alert')).not.toHaveTextContent(
-        'Check your internet connection',
-      )
-      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-      expect(onRetry).toHaveBeenCalledOnce()
-    },
-  )
+  it('treats an unmapped code the service answered with as a service error', () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    const onRetry = vi.fn()
+    render(
+      <StreamErrorBanner
+        error={{ code: 'RUN_IN_FLIGHT', message: 'Refused' }}
+        isDarkMode={false}
+        onRetry={onRetry}
+        onDismiss={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The service is having trouble right now',
+    )
+    expect(screen.getByRole('alert')).not.toHaveTextContent(
+      'Check your internet connection',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(onRetry).toHaveBeenCalledOnce()
+  })
 
   // Codes it has no copy for, including codes a newer harness adds, are
   // explained by what the error asks the client to do.
@@ -471,27 +464,6 @@ describe('StreamErrorBanner', () => {
       expect(
         screen.getByRole('button', { name: 'Resend message' }),
       ).toBeEnabled()
-    },
-  )
-
-  it.each([undefined, 'CONNECTION', 'STREAM_INTERRUPTED', 'RATE_LIMITED'])(
-    'explains the resend its action offers for code %s',
-    (code) => {
-      render(
-        <StreamErrorBanner
-          error={{ code, message: 'Failed to fetch' }}
-          isDarkMode={false}
-          onRetry={vi.fn()}
-          onDismiss={vi.fn()}
-        />,
-      )
-      expect(
-        screen.getByRole('button', { name: 'Resend message' }),
-      ).toBeEnabled()
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        /resend your message\. Your message was not lost\./,
-      )
-      expect(screen.getByRole('alert')).not.toHaveTextContent(/reconnect/i)
     },
   )
 

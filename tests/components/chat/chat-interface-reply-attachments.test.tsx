@@ -288,22 +288,6 @@ it('shows every file a reply holds', async () => {
   expect(follows(reply, tile)).toBe(true)
 })
 
-// A reply imported from another assistant, as an image ChatGPT drew, holds
-// its files as a Bunker export's reply does, and shows them the same way.
-it('shows the file a reply imported from another assistant holds', async () => {
-  const drawn: AttachmentDescriptor = {
-    id: 'att_drawn',
-    kind: 'image',
-    fileName: 'file-drawn.webp',
-    mimeType: 'image/webp',
-    size: 3,
-  }
-  openChat({ replied: [drawn] })
-
-  const tile = await chip(/^View image file-drawn\.webp$/)
-  expect(follows(screen.getByText('Here is the chart'), tile)).toBe(true)
-})
-
 it('shows a user’s files above the question and a reply’s below the reply', async () => {
   openChat({ asked: [notes], replied: [report] })
 

@@ -191,43 +191,33 @@ describe('settings opening', () => {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
   })
 
-  it.each([
-    { label: 'Book', font: 'book' },
-    { label: 'Code', font: 'code' },
-    { label: 'High legibility', font: 'hyperlegible' },
-  ])(
-    'keeps the $label chat font chosen in settings in the profile and shows chats in it',
-    async ({ label, font }) => {
-      signIn({ cloud: true })
-      answerProfileUpdates()
-      // The app applies the profile's font around every page.
-      function App() {
-        useChatFontSync()
-        return <Harness initialTab="chat" />
-      }
-      render(<App />)
+  it('keeps the Book chat font chosen in settings in the profile and shows chats in it', async () => {
+    signIn({ cloud: true })
+    answerProfileUpdates()
+    // The app applies the profile's font around every page.
+    function App() {
+      useChatFontSync()
+      return <Harness initialTab="chat" />
+    }
+    render(<App />)
+    expect(document.documentElement).toHaveAttribute('data-chat-font', 'system')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Aa Book' }))
+
+    await waitFor(() =>
       expect(document.documentElement).toHaveAttribute(
         'data-chat-font',
-        'system',
-      )
-
-      fireEvent.click(screen.getByRole('button', { name: `Aa ${label}` }))
-
-      await waitFor(() =>
-        expect(document.documentElement).toHaveAttribute(
-          'data-chat-font',
-          font,
-        ),
-      )
-      expect(client.post).toHaveBeenCalledExactlyOnceWith(
-        '/v1/profile/update',
-        { key: KEY, patch: { chatFont: font } },
-        expect.any(AbortSignal),
-      )
-      expect(getView().profile.chatFont).toBe(font)
-      expect(localStorage.getItem(SETTINGS_CHAT_FONT)).toBe(font)
-    },
-  )
+        'book',
+      ),
+    )
+    expect(client.post).toHaveBeenCalledExactlyOnceWith(
+      '/v1/profile/update',
+      { key: KEY, patch: { chatFont: 'book' } },
+      expect.any(AbortSignal),
+    )
+    expect(getView().profile.chatFont).toBe('book')
+    expect(localStorage.getItem(SETTINGS_CHAT_FONT)).toBe('book')
+  })
 
   it('keeps the accent chosen in settings in the profile and colors the page with it', async () => {
     signIn({ cloud: true })

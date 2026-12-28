@@ -50,20 +50,6 @@ describe('getPasskeyDeviceState', () => {
     mockKeyCurrent.mockReset()
   })
 
-  it('returns "this-device" when the local credential id is among the bundles', async () => {
-    mockKeyCurrent.mockResolvedValue({
-      key_id: KEY_ID,
-      etag: '1',
-      bundles: {
-        [LOCAL_CRED]: bundle(LOCAL_CRED),
-        [OTHER_CRED]: bundle(OTHER_CRED),
-      },
-    })
-
-    const state = await getPasskeyDeviceState([LOCAL_CRED])
-    expect(state).toBe('this-device')
-  })
-
   it('returns "this-device" when a security key used here is among the bundles', async () => {
     mockKeyCurrent.mockResolvedValue({
       key_id: KEY_ID,

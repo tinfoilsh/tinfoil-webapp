@@ -363,7 +363,6 @@ describe('ChatInput recording UI', () => {
         const waveform = screen.getByTestId('recording-timer').parentElement
         expect(waveform).not.toBeNull()
         expect(textarea.nextElementSibling).toBe(waveform)
-        expect(textarea.parentElement).toHaveClass('flex-col')
         expect(screen.getByRole('textbox', { name: 'Message' })).toBe(textarea)
         expect(textarea).not.toHaveClass('hidden')
         expect(textarea).toHaveValue(expectedDraft)

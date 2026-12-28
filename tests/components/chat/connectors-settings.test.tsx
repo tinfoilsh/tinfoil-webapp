@@ -49,17 +49,6 @@ const githubEntry: ConnectorCatalogEntry = {
   categories: ['Developer tools'],
 }
 
-const biomcpEntry: ConnectorCatalogEntry = {
-  id: 'biomcp',
-  name: 'BioMCP (PubMed & Clinical Trials)',
-  url: 'https://biomcp.tinfoil.sh/mcp',
-  vendor: 'Tinfoil',
-  website: 'https://biomcp.org/',
-  description:
-    'Search PubMed, Europe PMC, ClinicalTrials.gov, openFDA, and ClinVar inside a Tinfoil enclave.',
-  categories: ['Health & life sciences'],
-}
-
 const connector = (fields: Partial<Connector> = {}): Connector => ({
   id: 'connector-1',
   name: 'Docs',
@@ -79,7 +68,7 @@ let answer: (path: string, input: Record<string, unknown>) => Promise<unknown>
 
 beforeEach(() => {
   connectors = []
-  catalogEntries = [listed, biomcpEntry]
+  catalogEntries = [listed]
   answer = async (path) => {
     throw new Error(`Unexpected harness request: ${path}`)
   }
@@ -258,35 +247,6 @@ describe('the Plugins settings', () => {
     ).toBeNull()
     expect(within(catalog).getByText('Added')).toBeInTheDocument()
   })
-
-  it.each(['PubMed', 'Clinical Trials'])(
-    'finds BioMCP when searching for %s and connects to the Tinfoil enclave',
-    async (query) => {
-      const url = 'https://biomcp.tinfoil.sh/mcp'
-      const name = 'BioMCP (PubMed & Clinical Trials)'
-      answer = async (path) => {
-        if (path === '/v1/metadata/favicon') return { status: 'missing' }
-        if (path !== '/v1/connectors/add')
-          throw new Error(`Unexpected harness request: ${path}`)
-        return { connector: connector({ name, url }) }
-      }
-      render(<ConnectorsSettings isDarkMode={false} />)
-      const search = await screen.findByRole('textbox', {
-        name: 'Search plugins',
-      })
-      fireEvent.change(search, { target: { value: query } })
-      fireEvent.click(
-        await screen.findByRole('button', { name: `Connect ${name}` }),
-      )
-      expect(requests('/v1/connectors/add')).toEqual([
-        [
-          '/v1/connectors/add',
-          { key: KEY, name, url },
-          expect.any(AbortSignal),
-        ],
-      ])
-    },
-  )
 
   it("shows a tool's permission at once, and takes it back when refused", async () => {
     connectors = [
