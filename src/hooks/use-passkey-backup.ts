@@ -43,7 +43,10 @@ import {
   wrapTinfoilKeyBundle,
   type PasskeyChoice,
 } from '@/services/passkey'
-import { isPrfSupported } from '@/services/passkey/prf-support'
+import {
+  canRequestPasskey,
+  isPrfSupported,
+} from '@/services/passkey/prf-support'
 import { workspaceStorageKey } from '@/services/workspaces'
 import { setCloudSyncEnabled } from '@/utils/cloud-sync-settings'
 import { logError, logInfo } from '@/utils/error-handling'
@@ -59,6 +62,7 @@ export interface PasskeyBackupState {
   passkeyRecoveryNeeded: boolean
   /** Remote encrypted data exists but this device needs a manual recovery key */
   manualRecoveryNeeded: boolean
+  cloudSyncCheckFailed: boolean
   /** PRF supported + keys exist locally; user can register a passkey backup from settings */
   passkeySetupAvailable: boolean
   /**
@@ -293,6 +297,7 @@ export function usePasskeyBackup({
     passkeyActive: false,
     passkeyRecoveryNeeded: false,
     manualRecoveryNeeded: false,
+    cloudSyncCheckFailed: false,
     passkeySetupAvailable: false,
     passkeyAddDeviceAvailable: false,
     passkeySetupFailed: false,
@@ -311,6 +316,7 @@ export function usePasskeyBackup({
   onEncryptionKeyRecoveredRef.current = onEncryptionKeyRecovered
   const initializedPasskeySnapshotRef =
     useRef<PasskeyInitializationSnapshot | null>(null)
+  const promptCheckRef = useRef(0)
   const [settledSnapshot, setSettledSnapshot] =
     useState<PasskeyInitializationSnapshot | null>(null)
   const previousUserIdRef = useRef<string | null | undefined>(undefined)
@@ -360,6 +366,7 @@ export function usePasskeyBackup({
           passkeyActive: false,
           passkeyRecoveryNeeded: false,
           manualRecoveryNeeded: false,
+          cloudSyncCheckFailed: false,
           passkeySetupAvailable: false,
           passkeyAddDeviceAvailable: false,
           passkeySetupFailed: false,
@@ -910,9 +917,6 @@ export function usePasskeyBackup({
       encryptionKeyRef.current === initializationSnapshot.encryptionKey
 
     const initializePasskey = async () => {
-      const prfSupported = await isPrfSupported()
-      if (!isCurrentInitialization()) return
-
       if (initializationEncryptionKey) {
         // A local key that derives a different key id than the
         // enclave's registered one can never write or migrate — this
@@ -924,16 +928,9 @@ export function usePasskeyBackup({
         const validation = await validateCurrentPrimaryKey()
         if (!isCurrentInitialization()) return
         if (!validation.canWrite && validation.remoteState === 'exists') {
-          let hasRemoteBundles = false
-          try {
-            const current = await enclaveKeyCurrent()
-            hasRemoteBundles = Object.keys(current.bundles).length > 0
-          } catch {
-            // Transient enclave failure: fall through to the manual
-            // prompt, which is dismissible and retried next visit.
-          }
-          if (!isCurrentInitialization()) return
-          if (hasRemoteBundles && prfSupported) {
+          const hasRemoteBundles =
+            Object.keys(validation.current.bundles).length > 0
+          if (hasRemoteBundles && canRequestPasskey()) {
             if (!passkeyRecoveryDismissedFlag.isSet()) {
               setState((prev) => ({
                 ...prev,
@@ -941,6 +938,8 @@ export function usePasskeyBackup({
               }))
             }
           } else if (!manualRecoveryDismissedFlag.isSet()) {
+            // Transient enclave failure: fall through to the manual
+            // prompt, which is dismissible and retried next visit.
             setState((prev) => ({
               ...prev,
               manualRecoveryNeeded: true,
@@ -952,7 +951,6 @@ export function usePasskeyBackup({
           }
           return
         }
-        if (!isCurrentInitialization()) return
       }
 
       // Retiring the key leaves this device without one, so a passkey backup
@@ -964,56 +962,57 @@ export function usePasskeyBackup({
           passkeySetupAvailable: false,
           passkeyAddDeviceAvailable: false,
         }))
+        // A check requested from Settings supersedes the sign-in check.
+        const check = ++promptCheckRef.current
+        const prompt = await readCloudSyncPrompt()
+        if (!isCurrentInitialization() || check !== promptCheckRef.current)
+          return
+
+        // No localStorage keys — check backend state but do not auto-prompt
+        // the user with a native passkey dialog. We surface the appropriate
+        // UI state flag instead and let the user trigger the WebAuthn call
+        // explicitly from a confirmation or recovery modal.
+        if (prompt.passkeyRecoveryNeeded) {
+          // If the user explicitly dismissed the recovery prompt on a
+          // previous visit, stay silent on reload — they can re-trigger
+          // recovery from Settings when they're ready.
+          if (passkeyRecoveryDismissedFlag.isSet()) return
+        } else if (prompt.passkeyFirstTimePromptAvailable) {
+          if (firstTimePromptDismissedFlag.isSet()) return
+        } else if (prompt.manualRecoveryNeeded) {
+          // Remote encrypted data exists but the server has no passkey
+          // credential registered for this user, so we can't offer a
+          // passkey-driven unlock on this device. Surface both:
+          //  - manualRecoveryNeeded (existing): the recovery modal still
+          //    opens when the user enables cloud sync from settings.
+          //  - passkeySetupFailed (warning): tell the user their chats
+          //    aren't being backed up, with manual-backup as the primary
+          //    fallback. Hide the "Try Again with Passkey" button since
+          //    there's no passkey to retry against.
+          // Respect the session warning-dismiss flag and the persistent
+          // manual-recovery dismiss flag.
+          // Remote data exists but PRF is unavailable on this device.
+          // Surface both the recovery-needed flag (so the unlock modal
+          // can open when sync is enabled) and the warning (so the user
+          // knows their chats aren't being backed up right now). Hide
+          // the retry button since there's nothing to retry with.
+          // Skip entirely if the user previously opted out of the manual
+          // recovery prompt — they can re-trigger it from Settings.
+          if (manualRecoveryDismissedFlag.isSet()) return
+          if (setupWarningDismissedFlag.isSet())
+            prompt.passkeySetupFailed = false
+        } else if (backupWarningDismissedFlag.isSet()) return
+        setState((prev) => ({ ...prev, ...prompt }))
+        return
       }
 
-      if (!prfSupported) {
+      if (!(await isPrfSupported()) || !isCurrentInitialization()) {
         // The device/provider can't do PRF, so passkey-backed cloud sync is
         // unavailable here. If the user has no local key and no remote data
         // we warn them that their chats will only exist on this device and
         // offer the manual-backup fallback. If remote data exists, they need
         // the manual recovery flow to decrypt it. Users who already have a
         // local key stay silent — local storage works fine even without PRF.
-        if (!initializationEncryptionKey) {
-          const remoteState = await inspectRemoteEncryptedState()
-          if (!isCurrentInitialization()) return
-          if (remoteState === 'empty') {
-            if (!backupWarningDismissedFlag.isSet()) {
-              setState((prev) => ({
-                ...prev,
-                passkeySetupFailed: true,
-                passkeyRetryAvailable: false,
-              }))
-            }
-          } else if (
-            remoteState === 'exists' &&
-            !manualRecoveryDismissedFlag.isSet()
-          ) {
-            // Remote data exists but PRF is unavailable on this device.
-            // Surface both the recovery-needed flag (so the unlock modal
-            // can open when sync is enabled) and the warning (so the user
-            // knows their chats aren't being backed up right now). Hide
-            // the retry button since there's nothing to retry with.
-            // Skip entirely if the user previously opted out of the manual
-            // recovery prompt — they can re-trigger it from Settings.
-            setState((prev) => ({
-              ...prev,
-              manualRecoveryNeeded: true,
-              passkeySetupFailed: setupWarningDismissedFlag.isSet()
-                ? prev.passkeySetupFailed
-                : true,
-              passkeyRetryAvailable: false,
-            }))
-          } else if (
-            remoteState === 'unknown' &&
-            !backupWarningDismissedFlag.isSet()
-          ) {
-            setState((prev) => ({
-              ...prev,
-              passkeySetupFailed: true,
-              passkeyRetryAvailable: false,
-            }))
-          }
-        }
         return
       }
 
@@ -1065,84 +1064,6 @@ export function usePasskeyBackup({
             passkeyActive: false,
           }))
         }
-      } else {
-        // No localStorage keys — check backend state but do not auto-prompt
-        // the user with a native passkey dialog. We surface the appropriate
-        // UI state flag instead and let the user trigger the WebAuthn call
-        // explicitly from a confirmation or recovery modal.
-        const credentialState = await getPasskeyCredentialState()
-        if (!isCurrentInitialization()) return
-
-        if (credentialState === 'exists') {
-          // If the user explicitly dismissed the recovery prompt on a
-          // previous visit, stay silent on reload — they can re-trigger
-          // recovery from Settings when they're ready.
-          if (passkeyRecoveryDismissedFlag.isSet()) {
-            return
-          }
-          if (isMountedRef.current) {
-            setState((prev) => ({
-              ...prev,
-              passkeyRecoveryNeeded: true,
-            }))
-          }
-        } else if (credentialState === 'empty') {
-          const remoteState = await inspectRemoteEncryptedState()
-          if (!isCurrentInitialization()) return
-
-          if (remoteState === 'empty') {
-            if (isMountedRef.current && !firstTimePromptDismissedFlag.isSet()) {
-              setState((prev) => ({
-                ...prev,
-                passkeyFirstTimePromptAvailable: true,
-              }))
-            }
-          } else if (
-            remoteState === 'exists' &&
-            isMountedRef.current &&
-            !manualRecoveryDismissedFlag.isSet()
-          ) {
-            // Remote encrypted data exists but the server has no passkey
-            // credential registered for this user, so we can't offer a
-            // passkey-driven unlock on this device. Surface both:
-            //  - manualRecoveryNeeded (existing): the recovery modal still
-            //    opens when the user enables cloud sync from settings.
-            //  - passkeySetupFailed (warning): tell the user their chats
-            //    aren't being backed up, with manual-backup as the primary
-            //    fallback. Hide the "Try Again with Passkey" button since
-            //    there's no passkey to retry against.
-            // Respect the session warning-dismiss flag and the persistent
-            // manual-recovery dismiss flag.
-            setState((prev) => ({
-              ...prev,
-              manualRecoveryNeeded: true,
-              passkeySetupFailed: setupWarningDismissedFlag.isSet()
-                ? prev.passkeySetupFailed
-                : true,
-              passkeyRetryAvailable: false,
-            }))
-          } else if (
-            remoteState === 'unknown' &&
-            isMountedRef.current &&
-            !setupWarningDismissedFlag.isSet()
-          ) {
-            setState((prev) => ({
-              ...prev,
-              manualRecoveryNeeded: false,
-              passkeyFirstTimePromptAvailable: false,
-              passkeySetupFailed: true,
-              passkeyRetryAvailable: true,
-            }))
-          }
-        } else if (
-          isMountedRef.current &&
-          !manualRecoveryDismissedFlag.isSet()
-        ) {
-          setState((prev) => ({
-            ...prev,
-            manualRecoveryNeeded: true,
-          }))
-        }
       }
     }
 
@@ -1176,6 +1097,7 @@ export function usePasskeyBackup({
         setState((prev) => {
           if (
             !prev.manualRecoveryNeeded &&
+            !prev.cloudSyncCheckFailed &&
             !prev.passkeySetupFailed &&
             !prev.passkeyRecoveryNeeded &&
             prev.passkeyRecoveryFailure === null
@@ -1185,6 +1107,7 @@ export function usePasskeyBackup({
           return {
             ...prev,
             manualRecoveryNeeded: false,
+            cloudSyncCheckFailed: false,
             passkeySetupFailed: false,
             passkeyRecoveryNeeded: false,
             passkeyRecoveryFailure: null,
@@ -1197,6 +1120,7 @@ export function usePasskeyBackup({
   // The passkey a backup would use is chosen once the user can start one.
   const backupOffered =
     !!isSignedIn &&
+    !state.cloudSyncCheckFailed &&
     (state.passkeySetupAvailable ||
       state.passkeyAddDeviceAvailable ||
       state.passkeyFirstTimePromptAvailable ||
@@ -1510,95 +1434,25 @@ export function usePasskeyBackup({
     }))
   }, [])
 
-  // Ask the hook to re-surface the passkey-recovery modal. Used when the
-  // user clicks "Enable Cloud Sync" from the sidebar/settings after
-  // previously dismissing the recovery prompt. Only succeeds when PRF is
-  // supported, there is no local encryption key, and the backend has a
-  // registered passkey credential for this user. Clears the persistent
-  // dismiss flag so the recovery modal reopens, and flips
-  // `passkeyRecoveryNeeded` back to true so `chat-interface` routes the
-  // modal to the passkey-recovery step. Returns true if the recovery
-  // prompt was made available; false if the caller should fall through to
-  // another flow (first-time setup or manual key).
-  const showPasskeyRecoveryPrompt = useCallback(async (): Promise<boolean> => {
-    if (encryptionService.getKey()) return false
-    const prfSupported = await isPrfSupported()
-    if (!prfSupported) return false
-    try {
-      const credentialState = await getPasskeyCredentialState()
-      if (credentialState !== 'exists') return false
-    } catch {
-      return false
-    }
-    passkeyRecoveryDismissedFlag.clear()
-    setupWarningDismissedFlag.clear()
-    if (isMountedRef.current) {
-      setState((prev) => ({
-        ...prev,
-        passkeyRecoveryNeeded: true,
-        passkeySetupFailed: false,
-        passkeyRetryAvailable: true,
-      }))
-    }
-    return true
-  }, [])
+  const showCloudSyncPrompt = useCallback(async () => {
+    const userId = userRef.current?.id
+    if (!userId || encryptionService.getKey()) return
+    const check = ++promptCheckRef.current
+    const prompt = await readCloudSyncPrompt()
+    if (
+      !isMountedRef.current ||
+      check !== promptCheckRef.current ||
+      userRef.current?.id !== userId ||
+      encryptionService.getKey()
+    )
+      return
 
-  // Ask the hook to re-show the first-time setup prompt modal. Used when
-  // the user clicks "Enable Cloud Sync" from the sidebar/settings after
-  // previously dismissing the prompt. Only succeeds when PRF is supported
-  // AND the backend has no remote passkey credential or encrypted data —
-  // first-time setup would otherwise generate a new key that couldn't
-  // decrypt anything already stored remotely. Returns true if the prompt
-  // was made available; false if the caller should route through the
-  // manual-key flow instead.
-  const showFirstTimePasskeyPrompt = useCallback(async (): Promise<boolean> => {
-    manualRecoveryDismissedFlag.clear()
-    const prfSupported = await isPrfSupported()
-    if (!prfSupported) return false
-    try {
-      const [credentialState, remoteState] = await Promise.all([
-        getPasskeyCredentialState(),
-        inspectRemoteEncryptedState(),
-      ])
-      if (credentialState !== 'empty') {
-        return false
-      }
-      if (remoteState === 'exists') {
-        if (isMountedRef.current) {
-          setState((prev) => ({
-            ...prev,
-            manualRecoveryNeeded: true,
-            passkeyFirstTimePromptAvailable: false,
-            passkeySetupFailed: true,
-            passkeyRetryAvailable: false,
-          }))
-        }
-        return false
-      }
-      if (remoteState === 'unknown') {
-        setupWarningDismissedFlag.clear()
-        if (isMountedRef.current) {
-          setState((prev) => ({
-            ...prev,
-            manualRecoveryNeeded: false,
-            passkeyFirstTimePromptAvailable: false,
-            passkeySetupFailed: true,
-            passkeyRetryAvailable: true,
-          }))
-        }
-        return false
-      }
-    } catch {
-      return false
-    }
-    firstTimePromptDismissedFlag.clear()
-    if (isMountedRef.current) {
-      setState((prev) => ({
-        ...prev,
-        passkeyFirstTimePromptAvailable: true,
-      }))
-    }
-    return true
+    if (prompt.passkeyRecoveryNeeded) passkeyRecoveryDismissedFlag.clear()
+    if (prompt.passkeyFirstTimePromptAvailable)
+      firstTimePromptDismissedFlag.clear()
+    if (prompt.manualRecoveryNeeded) manualRecoveryDismissedFlag.clear()
+    setupWarningDismissedFlag.clear()
+    setState((prev) => ({ ...prev, ...prompt }))
   }, [])
 
   // User explicitly opted out of passkey recovery (e.g. "Skip for Now" on
@@ -1607,7 +1461,7 @@ export function usePasskeyBackup({
   // chat-interface closes the currently open modal. Cleared automatically
   // once the user regains an encryption key via any path.
   const skipPasskeyRecovery = useCallback((): void => {
-    passkeyRecoveryDismissedFlag.set()
+    if (state.passkeyRecoveryNeeded) passkeyRecoveryDismissedFlag.set()
     if (!isMountedRef.current) return
     setState((prev) => {
       // If the user is skipping the manual-recovery flow (no passkey to
@@ -1628,10 +1482,47 @@ export function usePasskeyBackup({
           : true,
         // A passkey credential is registered on the server, so retrying
         // passkey recovery is a valid next step.
-        passkeyRetryAvailable: true,
+        passkeyRetryAvailable: state.passkeyRecoveryNeeded,
       }
     })
-  }, [])
+  }, [state.passkeyRecoveryNeeded])
+
+  async function readCloudSyncPrompt() {
+    const credentialState = await getPasskeyCredentialState()
+
+    // Ask the hook to re-surface the passkey-recovery modal. Used when the
+    // user clicks "Enable Cloud Sync" from the sidebar/settings after
+    // previously dismissing the recovery prompt. Only succeeds when PRF is
+    // supported, there is no local encryption key, and the backend has a
+    // registered passkey credential for this user. Clears the persistent
+    // dismiss flag so the recovery modal reopens, and flips
+    // `passkeyRecoveryNeeded` back to true so `chat-interface` routes the
+    // modal to the passkey-recovery step. Returns true if the recovery
+    // prompt was made available; false if the caller should fall through to
+    // another flow (first-time setup or manual key).
+    const recover = credentialState === 'exists' && canRequestPasskey()
+
+    // Ask the hook to re-show the first-time setup prompt modal. Used when
+    // the user clicks "Enable Cloud Sync" from the sidebar/settings after
+    // previously dismissing the prompt. Only succeeds when PRF is supported
+    // AND the backend has no remote passkey credential or encrypted data —
+    // first-time setup would otherwise generate a new key that couldn't
+    // decrypt anything already stored remotely. Returns true if the prompt
+    // was made available; false if the caller should route through the
+    // manual-key flow instead.
+    const canEnroll = credentialState === 'empty' && (await isPrfSupported())
+    const manual =
+      credentialState === 'manual' || (credentialState === 'exists' && !recover)
+    return {
+      cloudSyncCheckFailed: credentialState === 'unknown',
+      passkeyRecoveryNeeded: recover,
+      manualRecoveryNeeded: manual,
+      passkeyFirstTimePromptAvailable: canEnroll,
+      passkeySetupFailed: !recover && !canEnroll,
+      passkeyRetryAvailable:
+        recover || canEnroll || credentialState === 'unknown',
+    }
+  }
 
   /**
    * Re-evaluate per-device bundle state. Safe to call any time the
@@ -1790,8 +1681,7 @@ export function usePasskeyBackup({
     passkeyCheckPending,
     setupPasskey,
     setupFirstTimePasskey,
-    showFirstTimePasskeyPrompt,
-    showPasskeyRecoveryPrompt,
+    showCloudSyncPrompt,
     dismissFirstTimePasskeyPrompt,
     recoverWithPasskey,
     setupNewKeySplit,

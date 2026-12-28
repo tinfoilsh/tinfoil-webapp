@@ -305,6 +305,17 @@ describe('passkey-key-storage load + delete (enclave wire)', () => {
       expect(await getPasskeyCredentialState()).toBe('empty')
     })
 
+    it.each([
+      { key_id: null, has_data: true, bundles: {} },
+      { key_id: 'abc', has_data: false, bundles: {} },
+    ])(
+      'requires an existing key for cloud data without a passkey: %o',
+      async (current) => {
+        mockKeyCurrent.mockResolvedValue(current)
+        expect(await getPasskeyCredentialState()).toBe('manual')
+      },
+    )
+
     it('reports exists when at least one bundle is registered', async () => {
       mockKeyCurrent.mockResolvedValue({
         key_id: 'abc',

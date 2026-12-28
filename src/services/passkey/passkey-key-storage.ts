@@ -98,7 +98,7 @@ export interface PasskeyCredentialEntry {
   bundle_version?: number
 }
 
-export type PasskeyCredentialState = 'exists' | 'empty' | 'unknown'
+export type PasskeyCredentialState = 'exists' | 'manual' | 'empty' | 'unknown'
 
 /**
  * Per-device classification of the user's passkey bundle state.
@@ -318,8 +318,10 @@ export async function deletePasskeyCredential(
 
 export async function getPasskeyCredentialState(): Promise<PasskeyCredentialState> {
   try {
-    const entries = await loadPasskeyCredentials()
-    return entries.length > 0 ? 'exists' : 'empty'
+    const current = await enclaveKeyCurrent()
+    if (current.key_id && Object.keys(current.bundles).length > 0)
+      return 'exists'
+    return current.key_id || current.has_data ? 'manual' : 'empty'
   } catch {
     return 'unknown'
   }

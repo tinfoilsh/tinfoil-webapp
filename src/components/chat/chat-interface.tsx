@@ -1660,8 +1660,7 @@ export function ChatInterface({
     if (encryptionService.getKey()) return
     setIsCloudSyncRoutePending(true)
     try {
-      if (await showPasskeyRecoveryPrompt()) return
-      await showFirstTimePasskeyPrompt()
+      await showCloudSyncPrompt()
     } finally {
       setIsCloudSyncRoutePending(false)
     }
@@ -2097,6 +2096,7 @@ export function ChatInterface({
     passkeyActive,
     passkeyRecoveryNeeded,
     manualRecoveryNeeded,
+    cloudSyncCheckFailed,
     passkeySetupAvailable,
     passkeyAddDeviceAvailable,
     passkeySetupFailed,
@@ -2105,8 +2105,7 @@ export function ChatInterface({
     passkeyCheckPending,
     setupPasskey,
     setupFirstTimePasskey,
-    showFirstTimePasskeyPrompt,
-    showPasskeyRecoveryPrompt,
+    showCloudSyncPrompt,
     dismissFirstTimePasskeyPrompt,
     recoverWithPasskey,
     setupNewKeySplit,
@@ -2169,6 +2168,7 @@ export function ChatInterface({
       if (activeProject) await handleMoveChatToProject(chatId, activeProject.id)
     },
   })
+  const promptForManualRecovery = !encryptionKey && manualRecoveryNeeded
   useEffect(() => {
     if (suppressIntroModals) return
     // Passkey recovery opens because remote chats need unlocking, and a
@@ -2177,12 +2177,11 @@ export function ChatInterface({
     if (
       passkeyRecoveryNeeded ||
       passkeyFirstTimePromptAvailable ||
-      (cloudSyncReset && manualRecoveryNeeded)
+      promptForManualRecovery
     )
       setShowCloudSyncSetupModal(true)
   }, [
-    cloudSyncReset,
-    manualRecoveryNeeded,
+    promptForManualRecovery,
     passkeyFirstTimePromptAvailable,
     passkeyRecoveryNeeded,
     suppressIntroModals,
@@ -2634,7 +2633,7 @@ export function ChatInterface({
     !showCloudSyncSetupModal &&
     !passkeyFirstTimePromptAvailable &&
     !passkeyRecoveryNeeded &&
-    !(cloudSyncReset && manualRecoveryNeeded) &&
+    !promptForManualRecovery &&
     !isSettingsModalOpen &&
     !isShareModalOpen &&
     !isPromptLibraryModalOpen &&
@@ -2663,7 +2662,7 @@ export function ChatInterface({
     !showCloudSyncSetupModal &&
     !passkeyFirstTimePromptAvailable &&
     !passkeyRecoveryNeeded &&
-    !(cloudSyncReset && manualRecoveryNeeded) &&
+    !promptForManualRecovery &&
     !passkeyCheckPending &&
     !isSettingsModalOpen &&
     !bunkerAnnouncementBlocking &&
@@ -3969,7 +3968,7 @@ export function ChatInterface({
               dismissFirstTimePasskeyPrompt()
             }
             // The reset is told once, not on every visit.
-            if (cloudSyncReset && manualRecoveryNeeded) skipPasskeyRecovery()
+            if (promptForManualRecovery) skipPasskeyRecovery()
             if (!encryptionService.getKey() && isCloudSyncEnabled()) {
               setCloudSyncEnabled(false)
             }
@@ -3992,6 +3991,9 @@ export function ChatInterface({
           resetElsewhere={cloudSyncReset}
           passkeyRecoveryFailure={passkeyRecoveryFailure}
           isContinuePending={isCloudSyncRoutePending}
+          onRetryCheck={
+            cloudSyncCheckFailed ? handleOpenCloudSyncSetup : undefined
+          }
           onSetupWithPasskey={
             passkeyFirstTimePromptAvailable
               ? async () => {

@@ -82,6 +82,7 @@ interface CloudSyncSetupModalBaseProps {
   onSkipRecovery?: () => void
   onSetupWithPasskey?: () => Promise<boolean>
   isContinuePending?: boolean
+  onRetryCheck?: () => void
   isPasskeySetupBusy?: boolean
 }
 type CloudSyncSetupModalProps = CloudSyncSetupModalBaseProps &
@@ -126,6 +127,7 @@ export function CloudSyncSetupModal({
   onSkipRecovery,
   onSetupWithPasskey,
   isContinuePending = false,
+  onRetryCheck,
   isPasskeySetupBusy = false,
   onRecoverWithPasskey,
   onSetupNewKey,
@@ -585,7 +587,7 @@ ${generatedKey.replace('key_', '')}
           {resetElsewhere
             ? RESET_ELSEWHERE_DESCRIPTION
             : manualRecoveryNeeded
-              ? 'Restore your existing encryption key to unlock cloud data, or explicitly start fresh with a new key.'
+              ? 'Use the encryption key saved in your password manager or copy it from Cloud Sync settings on a device where your chats are unlocked. Starting fresh permanently deletes your cloud data.'
               : 'This device does not have a passkey. You can generate a new personal encryption key or restore an existing one from another device. Your chats will be encrypted and synced with this personal key.'}
         </p>
       </div>
@@ -597,7 +599,7 @@ ${generatedKey.replace('key_', '')}
             size="landing"
             chevron
             onClick={() => setCurrentStep('restore-key')}
-            disabled={isProcessing}
+            disabled={isProcessing || isContinuePending}
           >
             Enter New Key
           </Button>
@@ -605,7 +607,7 @@ ${generatedKey.replace('key_', '')}
             variant="ghost"
             size="landingSm"
             onClick={handleGenerateKey}
-            disabled={isProcessing}
+            disabled={isProcessing || isContinuePending}
             className="text-content-muted hover:bg-transparent hover:text-content-secondary"
           >
             I don&apos;t have the new key
@@ -622,7 +624,7 @@ ${generatedKey.replace('key_', '')}
               size="landing"
               chevron
               onClick={() => setCurrentStep('restore-key')}
-              disabled={isProcessing}
+              disabled={isProcessing || isContinuePending}
               className="w-full"
             >
               Restore Encryption Key
@@ -637,7 +639,7 @@ ${generatedKey.replace('key_', '')}
               size="landing"
               chevron
               onClick={handleGenerateKey}
-              disabled={isProcessing}
+              disabled={isProcessing || isContinuePending}
               className="w-full"
             >
               {isProcessing && (
@@ -655,6 +657,17 @@ ${generatedKey.replace('key_', '')}
             </Button>
           </div>
         </div>
+      )}
+      {(manualRecoveryNeeded || resetElsewhere) && (
+        <Button
+          variant="ghost"
+          size="landingSm"
+          onClick={onSkipRecovery ?? onClose}
+          disabled={isProcessing || isContinuePending}
+          className="self-center text-content-muted"
+        >
+          Skip for Now
+        </Button>
       )}
     </div>
   )
@@ -1264,6 +1277,26 @@ ${generatedKey.replace('key_', '')}
   )
 
   const renderCurrentStep = () => {
+    if (onRetryCheck) {
+      return (
+        <div className="flex h-full flex-col items-center justify-center gap-5">
+          <ModalTitle as="h2">Couldn’t check Cloud Sync</ModalTitle>
+          <p className="text-center text-sm text-content-secondary">
+            Check your connection and try again to find your backup.
+          </p>
+          <Button onClick={onRetryCheck} disabled={isContinuePending}>
+            {isContinuePending ? 'Checking...' : 'Try Again'}
+          </Button>
+          <Button
+            variant="ghost"
+            onClick={onClose}
+            disabled={isContinuePending}
+          >
+            Close
+          </Button>
+        </div>
+      )
+    }
     switch (currentStep) {
       case 'intro':
         return renderIntroStep()
