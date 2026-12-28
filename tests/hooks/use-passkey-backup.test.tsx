@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   authorizeCurrentPrimaryKeyOrThrow: vi.fn(),
   getCurrentCloudKeyAuthorizationMode: vi.fn(),
   isPrfSupported: vi.fn(),
+  canRequestPasskey: vi.fn(),
   addWrappedKeyForCurrentKey: vi.fn(),
   choosePasskey: vi.fn(),
   createAndWrapTinfoilKey: vi.fn(),
@@ -51,6 +52,7 @@ vi.mock('@/services/keys/cloud-key-authorization', () => ({
 
 vi.mock('@/services/passkey/prf-support', () => ({
   isPrfSupported: mocks.isPrfSupported,
+  canRequestPasskey: mocks.canRequestPasskey,
 }))
 
 vi.mock('@/services/passkey', () => {
@@ -114,6 +116,7 @@ describe('usePasskeyBackup', () => {
     mocks.validateCurrentPrimaryKey.mockResolvedValue({ canWrite: true })
     mocks.getCurrentCloudKeyAuthorizationMode.mockResolvedValue(null)
     mocks.isPrfSupported.mockResolvedValue(true)
+    mocks.canRequestPasskey.mockReturnValue(true)
     mocks.choosePasskey.mockResolvedValue({ create: true })
     mocks.getPasskeyCredentialState.mockResolvedValue('empty')
     mocks.getPasskeyDeviceState.mockResolvedValue('empty')
@@ -128,35 +131,91 @@ describe('usePasskeyBackup', () => {
   })
 
   it('keeps transient remote-state failures retriable during initialization', async () => {
-    mocks.inspectRemoteEncryptedState.mockResolvedValue('unknown')
+    mocks.getPasskeyCredentialState.mockResolvedValue('unknown')
 
     const { result } = renderHook(() => usePasskeyBackup(baseOptions))
 
-    await waitFor(() =>
-      expect(mocks.inspectRemoteEncryptedState).toHaveBeenCalled(),
-    )
-    await waitFor(() => expect(result.current.passkeySetupFailed).toBe(true))
+    await waitFor(() => expect(result.current.cloudSyncCheckFailed).toBe(true))
 
     expect(result.current.manualRecoveryNeeded).toBe(false)
     expect(result.current.passkeyFirstTimePromptAvailable).toBe(false)
     expect(result.current.passkeyRetryAvailable).toBe(true)
+    act(() => result.current.dismissBackupWarning())
+    expect(result.current.cloudSyncCheckFailed).toBe(false)
+    expect(result.current.passkeySetupFailed).toBe(false)
   })
 
-  it('keeps manual first-time prompt retries available on unknown remote state', async () => {
-    mocks.inspectRemoteEncryptedState.mockResolvedValue('unknown')
+  it('recovers a saved passkey after a failed lookup without requiring enrollment support', async () => {
+    mocks.getPasskeyCredentialState
+      .mockResolvedValueOnce('unknown')
+      .mockResolvedValue('exists')
+    mocks.isPrfSupported.mockResolvedValue(false)
     const { result } = renderHook(() =>
       usePasskeyBackup({ ...baseOptions, initialized: false }),
     )
 
-    let prompted = true
-    await act(async () => {
-      prompted = await result.current.showFirstTimePasskeyPrompt()
-    })
-
-    expect(prompted).toBe(false)
+    await act(() => result.current.showCloudSyncPrompt())
+    expect(result.current.cloudSyncCheckFailed).toBe(true)
     expect(result.current.manualRecoveryNeeded).toBe(false)
     expect(result.current.passkeySetupFailed).toBe(true)
     expect(result.current.passkeyRetryAvailable).toBe(true)
+    await act(() => result.current.showCloudSyncPrompt())
+    expect(result.current.cloudSyncCheckFailed).toBe(false)
+    expect(result.current.passkeyRecoveryNeeded).toBe(true)
+    expect(result.current.passkeyFirstTimePromptAvailable).toBe(false)
+    expect(result.current.manualRecoveryNeeded).toBe(false)
+  })
+
+  it('offers recovery on sign-in and on demand after skipping, even when the browser reports no PRF', async () => {
+    mocks.isPrfSupported.mockResolvedValue(false)
+    mocks.getPasskeyCredentialState.mockResolvedValue('exists')
+    const { result, unmount } = renderHook(() => usePasskeyBackup(baseOptions))
+    await waitFor(() => expect(result.current.passkeyRecoveryNeeded).toBe(true))
+    expect(result.current.manualRecoveryNeeded).toBe(false)
+    expect(mocks.recoverPasskeyKeyBundle).not.toHaveBeenCalled()
+    act(() => result.current.skipPasskeyRecovery())
+    unmount()
+
+    const reloaded = renderHook(() => usePasskeyBackup(baseOptions))
+    await waitFor(() =>
+      expect(reloaded.result.current.passkeyCheckPending).toBe(false),
+    )
+    expect(reloaded.result.current.passkeyRecoveryNeeded).toBe(false)
+    await act(() => reloaded.result.current.showCloudSyncPrompt())
+    expect(reloaded.result.current.passkeyRecoveryNeeded).toBe(true)
+    expect(mocks.generateKey).not.toHaveBeenCalled()
+  })
+
+  it('keeps manual recovery available without a WebAuthn request API', async () => {
+    mocks.canRequestPasskey.mockReturnValue(false)
+    mocks.getPasskeyCredentialState.mockResolvedValue('exists')
+    const { result } = renderHook(() => usePasskeyBackup(baseOptions))
+    await waitFor(() => expect(result.current.manualRecoveryNeeded).toBe(true))
+    expect(result.current.passkeyRecoveryNeeded).toBe(false)
+    expect(result.current.passkeyFirstTimePromptAvailable).toBe(false)
+  })
+
+  it('ignores a late sign-in result after Settings finds a passkey', async () => {
+    let finish!: (state: 'manual') => void
+    const pending = new Promise<'manual'>((resolve) => {
+      finish = resolve
+    })
+    mocks.getPasskeyCredentialState
+      .mockReturnValueOnce(pending)
+      .mockResolvedValue('exists')
+    const { result } = renderHook(() => usePasskeyBackup(baseOptions))
+    await waitFor(() =>
+      expect(mocks.getPasskeyCredentialState).toHaveBeenCalledOnce(),
+    )
+    await act(() => result.current.showCloudSyncPrompt())
+    expect(result.current.passkeyRecoveryNeeded).toBe(true)
+    await act(async () => {
+      finish('manual')
+      await pending
+    })
+    expect(result.current.passkeyCheckPending).toBe(false)
+    expect(result.current.manualRecoveryNeeded).toBe(false)
+    expect(result.current.passkeyRecoveryNeeded).toBe(true)
   })
 
   it('surfaces unsupported passkey providers during first-time setup', async () => {
@@ -178,17 +237,12 @@ describe('usePasskeyBackup', () => {
 
   it('keeps explicit manual recovery available after a reload', async () => {
     localStorage.setItem(SETTINGS_MANUAL_RECOVERY_DISMISSED, 'true')
-    mocks.inspectRemoteEncryptedState.mockResolvedValue('exists')
+    mocks.getPasskeyCredentialState.mockResolvedValue('manual')
     const { result, unmount } = renderHook(() =>
       usePasskeyBackup({ ...baseOptions, initialized: false }),
     )
 
-    let prompted = true
-    await act(async () => {
-      prompted = await result.current.showFirstTimePasskeyPrompt()
-    })
-
-    expect(prompted).toBe(false)
+    await act(() => result.current.showCloudSyncPrompt())
     expect(result.current.manualRecoveryNeeded).toBe(true)
     expect(result.current.passkeyFirstTimePromptAvailable).toBe(false)
     expect(result.current.passkeyRetryAvailable).toBe(false)
@@ -212,11 +266,14 @@ describe('usePasskeyBackup', () => {
     }
 
     it('prompts passkey recovery when the registered key has bundles', async () => {
-      mocks.validateCurrentPrimaryKey.mockResolvedValue(blockedValidation)
-      mocks.keyCurrent.mockResolvedValue({
-        key_id: 'kid-remote',
-        has_data: true,
-        bundles: { 'cred-1': { credential_id: 'cred-1' } },
+      mocks.isPrfSupported.mockResolvedValue(false)
+      mocks.validateCurrentPrimaryKey.mockResolvedValue({
+        ...blockedValidation,
+        current: {
+          key_id: 'kid-remote',
+          has_data: true,
+          bundles: { 'cred-1': { credential_id: 'cred-1' } },
+        },
       })
 
       const { result } = renderHook(() =>
@@ -231,11 +288,13 @@ describe('usePasskeyBackup', () => {
     })
 
     it('prompts manual recovery when the registered key has no bundles', async () => {
-      mocks.validateCurrentPrimaryKey.mockResolvedValue(blockedValidation)
-      mocks.keyCurrent.mockResolvedValue({
-        key_id: 'kid-remote',
-        has_data: true,
-        bundles: {},
+      mocks.validateCurrentPrimaryKey.mockResolvedValue({
+        ...blockedValidation,
+        current: {
+          key_id: 'kid-remote',
+          has_data: true,
+          bundles: {},
+        },
       })
 
       const { result } = renderHook(() =>

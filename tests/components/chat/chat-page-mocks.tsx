@@ -90,8 +90,7 @@ export const passkeyBackup = {
     skipPasskeyRecovery: vi.fn(),
     addPasskeyToThisDevice: vi.fn(),
     refreshBundleState: vi.fn(),
-    showPasskeyRecoveryPrompt: vi.fn(async () => false),
-    showFirstTimePasskeyPrompt: vi.fn(async () => false),
+    showCloudSyncPrompt: vi.fn(async () => {}),
     updatePasskeyBackup: vi.fn(async () => {}),
   }),
 }

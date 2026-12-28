@@ -8,6 +8,16 @@
 
 import { getPasskeyCapability } from './kit'
 
+// A browser's PRF report doesn't cover every password manager that can
+// handle a WebAuthn request. Only the selected passkey can prove it works.
+export function canRequestPasskey(): boolean {
+  return (
+    typeof PublicKeyCredential !== 'undefined' &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.credentials?.get === 'function'
+  )
+}
+
 /**
  * Returns true if the browser/platform likely supports WebAuthn PRF.
  * Result is cached after the first call.
