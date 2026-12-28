@@ -44,6 +44,10 @@ Keep voice selection silent. Never call inference to preview a voice or bundle s
 
 NEVER string match on error messages to drive control flow (retries, fallbacks, recovery). Messages vary across browsers, SDK versions, and locales. Classify errors with structured signals instead: error classes (instanceof, e.g. the OpenAI SDK's APIConnectionError), spec-defined error names (DOMException "AbortError"), error codes, and HTTP status codes. A harness error with a code this client has no handling for is handled by its `action`; every error this client creates names one too.
 
+# Inline Feedback
+
+Prefer inline errors, notices, and status indicators near the message or control that caused them instead of toast notifications. Do not add new toasts when inline feedback fits.
+
 # Testing
 
 - A test must reject a plausible wrong implementation. Call the live production entry point; do not copy its logic into a local proxy, or retain unused production helpers solely for tests.
