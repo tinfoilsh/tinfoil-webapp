@@ -34,6 +34,7 @@ import {
   REPLY_REPORTS_PATH,
   type ReplyReport,
 } from './reply-reports'
+import { serviceOrigin } from './service-origin'
 import { HarnessError, readEvents } from './sse'
 import type {
   FollowInput,
@@ -242,21 +243,7 @@ export class HarnessClient {
       workspace,
       (credits) => this.onCredits?.(credits),
     )
-    const parsed = new URL(url)
-    if (
-      parsed.protocol !== 'https:' ||
-      parsed.username ||
-      parsed.password ||
-      parsed.pathname !== '/' ||
-      parsed.search ||
-      parsed.hash
-    ) {
-      throw new HarnessError({
-        code: ERROR_CODES.configuration,
-        action: ERROR_ACTIONS.stop,
-        message: 'Configure an HTTPS origin for the chat service.',
-      })
-    }
+    const parsed = serviceOrigin(url, 'chat service')
     this.origin = parsed.origin
     this.enclave = parsed.host
   }
@@ -360,20 +347,7 @@ export class HarnessClient {
     signal = signal
       ? AbortSignal.any([signal, this.lifetime.signal])
       : this.lifetime.signal
-    const base = new URL(this.controlplaneURL)
-    if (
-      base.protocol !== 'https:' ||
-      base.username ||
-      base.password ||
-      base.pathname !== '/' ||
-      base.search ||
-      base.hash
-    )
-      throw new HarnessError({
-        code: ERROR_CODES.configuration,
-        action: ERROR_ACTIONS.stop,
-        message: 'Configure an HTTPS origin for the controlplane.',
-      })
+    const base = serviceOrigin(this.controlplaneURL, 'controlplane')
     let token = await this.getToken()
     const anonymous = !token
     const freeKey = async () => {

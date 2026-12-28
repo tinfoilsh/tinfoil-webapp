@@ -1,5 +1,6 @@
 import { DEFAULT_CONTROLPLANE_URL } from './config'
 import { ERROR_ACTIONS, ERROR_CODES } from './protocol'
+import { serviceOrigin } from './service-origin'
 import { HarnessError } from './sse'
 
 interface Credential {
@@ -51,20 +52,7 @@ export class AnonymousCredentialCache {
   }
 
   private async issue(): Promise<Credential> {
-    const base = new URL(this.controlplaneURL)
-    if (
-      base.protocol !== 'https:' ||
-      base.username ||
-      base.password ||
-      base.pathname !== '/' ||
-      base.search ||
-      base.hash
-    )
-      throw new HarnessError({
-        code: ERROR_CODES.configuration,
-        action: ERROR_ACTIONS.stop,
-        message: 'Configure an HTTPS origin for the controlplane.',
-      })
+    const base = serviceOrigin(this.controlplaneURL, 'controlplane')
     // Controlplane is public HTTPS, not an enclave. Calling it from the
     // browser preserves its existing IP-based anonymous key issuance.
     const response = await fetch(new URL('/api/keys/chat', base), {
