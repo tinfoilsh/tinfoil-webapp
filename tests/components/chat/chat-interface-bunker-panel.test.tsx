@@ -615,7 +615,7 @@ it('falls back to the inline Bunker step-limit notice for unkinded MAX_TURNS on 
   expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
 })
 
-it('shows running Bunker step count and steers an active Bunker run until answer text begins', async () => {
+it('sends a live note without replacing the running Bunker reply or its earlier steps', async () => {
   openChat([], undefined, {
     ...testSession,
     features: {
@@ -626,6 +626,11 @@ it('shows running Bunker step count and steers an active Bunker run until answer
     },
   })
   await screen.findByText('There are 41 rows.')
+  const note = 'Just use a simple cartoon hat and export'
+  let finishStep!: () => void
+  const stepRunning = new Promise<void>((resolve) => {
+    finishStep = resolve
+  })
   let releaseAnswer!: () => void
   const holdAnswer = new Promise<void>((resolve) => {
     releaseAnswer = resolve
@@ -667,6 +672,11 @@ it('shows running Bunker step count and steers an active Bunker run until answer
         messageId: 'a2',
         role: 'assistant',
         delta: 'Opening the photo to add a hat.',
+      },
+      {
+        type: 'REASONING_MESSAGE_CHUNK',
+        messageId: 'a2-reasoning',
+        delta: 'Original work summary.',
       },
       {
         type: 'TOOL_CALL_START',
@@ -713,6 +723,54 @@ it('shows running Bunker step count and steers an active Bunker run until answer
         content: JSON.stringify({ exitCode: 0, stdout: '2\n', stderr: '' }),
       },
     }
+    const continued: Frame['event'][] = [
+      {
+        type: 'TOOL_CALL_START',
+        toolCallId: 'steer-1',
+        toolCallName: 'research_steer',
+        parentMessageId: 'a2',
+      },
+      {
+        type: 'TOOL_CALL_ARGS',
+        toolCallId: 'steer-1',
+        delta: JSON.stringify({ content: note }),
+      },
+      { type: 'TOOL_CALL_END', toolCallId: 'steer-1' },
+      {
+        type: 'TOOL_CALL_RESULT',
+        messageId: 'steered',
+        toolCallId: 'steer-1',
+        role: 'tool',
+        content: JSON.stringify({ status: 'applied' }),
+      },
+      {
+        type: 'TOOL_CALL_START',
+        toolCallId: 'step-3',
+        toolCallName: 'remote_bash',
+        parentMessageId: 'a2',
+      },
+      {
+        type: 'TOOL_CALL_ARGS',
+        toolCallId: 'step-3',
+        delta: JSON.stringify({
+          script: 'echo 3',
+          summary: 'Drawing cartoon hat',
+        }),
+      },
+      { type: 'TOOL_CALL_END', toolCallId: 'step-3' },
+      {
+        type: 'TOOL_CALL_RESULT',
+        messageId: 'res-3',
+        toolCallId: 'step-3',
+        role: 'tool',
+        content: JSON.stringify({ exitCode: 0, stdout: '3\n', stderr: '' }),
+      },
+    ]
+    for (const event of continued) {
+      if (event.type === 'TOOL_CALL_RESULT' && event.toolCallId === 'step-3')
+        await stepRunning
+      yield { id: seq++, event }
+    }
     yield {
       id: seq++,
       event: {
@@ -735,19 +793,26 @@ it('shows running Bunker step count and steers an active Bunker run until answer
   })
 
   const input = screen.getByRole('textbox', { name: /message/i })
+  const placeholder = input.getAttribute('placeholder')
   fireEvent.change(input, { target: { value: 'Add a hat to the photo' } })
   fireEvent.submit(input.closest('form')!)
 
   expect(await screen.findByText(/2 steps/)).toBeInTheDocument()
-  expect(input).toHaveAttribute('placeholder', 'Steer Bunker or reply...')
+  expect(input.getAttribute('placeholder')).toBe(placeholder)
+  fireEvent.click(screen.getByText(/2 steps/))
+  const thought = screen.getByRole('button', { name: /^Thought$/ })
+  fireEvent.click(thought)
+  expect(await screen.findByText('Original work summary.')).toBeInTheDocument()
+  fireEvent.click(
+    screen.getByRole('button', { name: 'View the work in the Tinfoil Bunker' }),
+  )
+  expect(
+    await within(panel()).findByRole('heading', { name: 'Drawing outline' }),
+  ).toBeInTheDocument()
 
-  fireEvent.change(input, {
-    target: { value: 'Just use a simple cartoon hat and export' },
-  })
-  const steerButton = await screen.findByRole('button', {
-    name: 'Steer Bunker',
-  })
-  fireEvent.click(steerButton)
+  fireEvent.change(input, { target: { value: note } })
+  expect(screen.queryByRole('button', { name: 'Steer Bunker' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
   const steerCalls = () =>
     client.post.mock.calls.filter(([path]) => path === '/v1/threads/steer')
@@ -764,26 +829,49 @@ it('shows running Bunker step count and steers an active Bunker run until answer
     expect.any(AbortSignal),
   ])
   await waitFor(() => expect(input).toHaveValue(''))
+  expect(screen.getByText(note)).toBeVisible()
+  expect(screen.getByText(/Waiting for next step/)).toBeVisible()
+  expect(thought).toHaveAttribute('aria-expanded', 'true')
+  expect(
+    within(panel()).getByRole('heading', { name: 'Refining curves' }),
+  ).toBeInTheDocument()
 
   await act(async () => {
     releaseAnswer()
   })
-  await waitFor(() =>
-    expect(input).not.toHaveAttribute(
-      'placeholder',
-      'Steer Bunker or reply...',
-    ),
-  )
-  fireEvent.change(input, { target: { value: 'Too late to steer' } })
-  expect(screen.queryByRole('button', { name: 'Steer Bunker' })).toBeNull()
-
+  expect(await screen.findByText(/3 steps/)).toBeVisible()
+  expect(await screen.findByText('Steering')).toBeVisible()
+  expect(screen.getAllByText(note)).toHaveLength(1)
+  expect(screen.queryByText(/Waiting for next step/)).toBeNull()
+  expect(screen.getByText('Original work summary.')).toBeInTheDocument()
+  expect(thought).toHaveAttribute('aria-expanded', 'true')
+  expect(
+    within(panel()).getByRole('heading', { name: 'Drawing outline' }),
+  ).toBeInTheDocument()
+  expect(
+    within(panel()).getByRole('heading', { name: 'Drawing cartoon hat' }),
+  ).toBeInTheDocument()
   await act(async () => {
+    finishStep()
     releaseEnd()
   })
   expect(
     await screen.findByText('Switched to a simple cartoon hat.'),
   ).toBeInTheDocument()
-  await waitFor(() => expect(screen.queryByText(/2 steps/)).toBeNull())
+  await waitFor(() => expect(screen.queryByText(/3 steps/)).toBeNull())
+  expect(screen.getAllByText(note)).toHaveLength(1)
+  const bubble = screen.getByRole('group', { name: 'Your steering message' })
+  expect(within(bubble).getByText(note)).toBeVisible()
+  expect(within(bubble).queryByRole('button')).toBeNull()
+  expect(client.events.mock.calls.map(([route]) => route)).toEqual([
+    '/v1/threads/turn',
+  ])
+  expect(
+    client.post.mock.calls.some(
+      ([path]) =>
+        path === '/v1/threads/cancel' || path === '/v1/threads/queue/send',
+    ),
+  ).toBe(false)
 })
 
 it('shows an inline Bunker error notice without a toast when a late steer fails after answer text starts', async () => {
@@ -892,21 +980,23 @@ it('shows an inline Bunker error notice without a toast when a late steer fails 
   fireEvent.change(input, { target: { value: 'Edit image' } })
   fireEvent.submit(input.closest('form')!)
 
-  await waitFor(() =>
-    expect(input).toHaveAttribute('placeholder', 'Steer Bunker or reply...'),
-  )
+  await screen.findByText('Running')
   fireEvent.change(input, { target: { value: 'Make it blue' } })
-  fireEvent.click(await screen.findByRole('button', { name: 'Steer Bunker' }))
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await screen.findByText('Sending steering message…')
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(
+    client.post.mock.calls.filter(([path]) => path === '/v1/threads/steer'),
+  ).toHaveLength(1)
 
   // Transition the run into trailing answer text so steerKind becomes null before steer rejects.
   await act(async () => {
     releaseAnswer()
   })
   await waitFor(() =>
-    expect(input).not.toHaveAttribute(
-      'placeholder',
-      'Steer Bunker or reply...',
-    ),
+    expect(
+      screen.getByRole('main', { name: 'Conversation' }),
+    ).toHaveTextContent('All done.'),
   )
 
   await act(async () => {

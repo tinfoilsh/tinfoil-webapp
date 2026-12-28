@@ -22,7 +22,6 @@ import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
 import {
   TfAttachment,
   TfBoxX,
-  TfBunker,
   TfGlobe,
   TfGlobeX,
   TfQuote,
@@ -102,8 +101,7 @@ type ChatInputProps = {
   onResearchToggle?: () => void
   // Sends a live steering note to an active deep research or Bunker run.
   onSteerResearch?: () => void
-  steerKind?: 'research' | 'bunker' | null
-  isSteeringResearch?: boolean
+  isSteering?: boolean
   steerError?: UploadError | null
   onDismissSteerError?: () => void
   connectors?: ComposerConnectors
@@ -141,7 +139,6 @@ export interface ComposerVoice {
 // Maximum number of characters displayed in the collapsed quote preview.
 const QUOTE_PREVIEW_MAX_LENGTH = 240
 const STEER_RESEARCH_PLACEHOLDER = 'Steer research or reply...'
-const STEER_BUNKER_PLACEHOLDER = 'Steer Bunker or reply...'
 const DEEP_RESEARCH_CLOUD_ONLY_HINT =
   'Deep research works only in chats saved to the cloud'
 
@@ -173,8 +170,7 @@ export const ChatInput = memo(function ChatInput({
   researchAvailable = true,
   onResearchToggle,
   onSteerResearch,
-  steerKind = null,
-  isSteeringResearch = false,
+  isSteering = false,
   steerError,
   onDismissSteerError,
   connectors,
@@ -474,11 +470,7 @@ export const ChatInput = memo(function ChatInput({
       onFocus={handleInputFocus}
       inputMinHeight={inputMinHeight}
       placeholder={
-        !speaking && onSteerResearch
-          ? steerKind === 'bunker'
-            ? STEER_BUNKER_PLACEHOLDER
-            : STEER_RESEARCH_PLACEHOLDER
-          : undefined
+        !speaking && onSteerResearch ? STEER_RESEARCH_PLACEHOLDER : undefined
       }
       hasMessages={hasMessages}
       // The deep research chip is too wide to sit beside the text, so the
@@ -696,6 +688,11 @@ export const ChatInput = memo(function ChatInput({
               onDismiss={onDismissUploadError}
               className="mb-3"
             />
+          )}
+          {isSteering && (
+            <div role="status" className="mb-2 text-xs text-content-secondary">
+              Sending steering message…
+            </div>
           )}
           {steerError && onDismissSteerError && (
             <UploadErrorNotice
@@ -918,17 +915,11 @@ export const ChatInput = memo(function ChatInput({
               <button
                 type="button"
                 onClick={onSteerResearch}
-                disabled={isSteeringResearch || isRecording || isTranscribing}
-                aria-label={
-                  steerKind === 'bunker' ? 'Steer Bunker' : 'Steer research'
-                }
+                disabled={isSteering || isRecording || isTranscribing}
+                aria-label="Steer research"
                 className="flex h-10 shrink-0 items-center gap-1.5 rounded-site-control border border-highlight/40 bg-primary/10 px-3 text-xs font-medium text-highlight transition-colors hover:bg-primary/20 active:bg-primary/25 disabled:opacity-50 md:h-8"
               >
-                {steerKind === 'bunker' ? (
-                  <TfBunker className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <TfWebSearch className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
+                <TfWebSearch className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Steer</span>
               </button>
             )}

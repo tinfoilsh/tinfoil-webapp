@@ -15,7 +15,11 @@ import type {
 } from '@/components/chat/types'
 import { TfBunker, TfWebSearch } from '@tinfoilsh/tinfoil-icons'
 import { memo, useId, useMemo, useState, type ReactNode } from 'react'
-import { BunkerStepLabel, BunkerStepProcess } from './BunkerStepProcess'
+import {
+  bunkerStepBadge,
+  BunkerStepLabel,
+  BunkerStepProcess,
+} from './BunkerStepProcess'
 import { connectorCallName, ConnectorCallProcess } from './ConnectorCallProcess'
 import {
   PromptInjectionNotice,
@@ -58,6 +62,7 @@ interface WorkProcessProps {
   blocks: WorkBlock[]
   /** True while the stream is still inside this run (no answer text yet). */
   isActive: boolean
+  runningSteps?: number
   isDarkMode: boolean
   /** The steps are a research, whose report follows them. */
   research?: boolean
@@ -233,6 +238,7 @@ function getLiveActivity(blocks: WorkBlock[]): LiveActivity {
 export const WorkProcess = memo(function WorkProcess({
   blocks,
   isActive,
+  runningSteps = 0,
   isDarkMode,
   research = false,
 }: WorkProcessProps) {
@@ -267,18 +273,6 @@ export const WorkProcess = memo(function WorkProcess({
   // all of it; work that also thought or searched expands as before, and
   // offers the panel beside its row.
   const panel = useBunkerPanel()
-  const bunkerStepCount = useMemo(
-    () => blocks.filter((block) => block.type === 'bunker_step').length,
-    [blocks],
-  )
-  const bunkerStepBadge =
-    isActive && !research && bunkerStepCount > 1 ? (
-      <span className="tabular-nums text-content-muted">
-        {' '}
-        <span aria-hidden="true">· </span>
-        {bunkerStepCount} steps
-      </span>
-    ) : undefined
   const bunkerStep = blocks.find((block) => block.type === 'bunker_step')
   const bunkerOnly =
     !research &&
@@ -304,7 +298,7 @@ export const WorkProcess = memo(function WorkProcess({
         )
       }
       detail={activity?.kind === 'action' ? activity.detail : undefined}
-      extra={bunkerStepBadge}
+      extra={isActive && bunkerStep && bunkerStepBadge(runningSteps)}
       isRunning={isActive}
       runningIcon={
         research ? (

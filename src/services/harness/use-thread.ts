@@ -12,6 +12,7 @@ import type {
   Chat,
   Message,
   QueuedMessage,
+  TimelineResearchSteerBlock,
   Attachment as UIAttachment,
 } from '@/components/chat/types'
 import type { ReasoningEffort } from '@/config/models'
@@ -595,6 +596,15 @@ export function useThread(
   })
   const openState = useStore(open)
   const state = useStore(controller.view)
+  const [steering, setSteering] = useState<{
+    runId: string
+    notes: (TimelineResearchSteerBlock & { occurrence: number })[]
+  } | null>(null)
+  if (
+    steering &&
+    (steering.runId !== state.runId || state.status !== 'streaming')
+  )
+    setSteering(null)
   const deviceRuns = useStore(controller.deviceRuns)
   const fireTimerRef = useRef<
     (threadId: string, timer: ScheduledTimer) => boolean
@@ -1112,7 +1122,60 @@ export function useThread(
           ? 'bunker'
           : null
       : null
-  const canSteerResearch = steerKind !== null
+  const canSteerResearch = steerKind === 'research'
+  // The server records each accepted note at the next tool boundary. Until
+  // then show it on the same reply, without changing the stream or its cursor.
+  const appliedCount = (text: string) =>
+    streamingTimeline.filter(
+      (block) => block.type === 'research_steer' && block.content === text,
+    ).length
+  if (streamingReplyView && steering && steering.runId === state.runId) {
+    const waiting = steering.notes.filter(
+      (note) => appliedCount(note.content) < note.occurrence,
+    )
+    if (waiting.length) {
+      messages[messages.length - 1] = {
+        ...streamingReplyView,
+        timeline: [...(streamingReplyView.timeline ?? []), ...waiting],
+      }
+    }
+  }
+  async function steer(content: string, explicitRequestId?: string) {
+    const runId = state.runId
+    const text = content.trim()
+    const applied = appliedCount(text)
+    const shown = controller.track()
+    const accepted = await turns.steer(content, explicitRequestId)
+    if (
+      accepted &&
+      steerKind === 'bunker' &&
+      runId &&
+      shown() &&
+      controller.view.get().runId === runId &&
+      controller.view.get().status === 'streaming'
+    ) {
+      const id = crypto.randomUUID()
+      setSteering((current) => {
+        const notes = current?.runId === runId ? current.notes : []
+        const previous = notes.findLast((note) => note.content === text)
+        const occurrence = Math.max(applied, previous?.occurrence ?? 0) + 1
+        return {
+          runId,
+          notes: [
+            ...notes,
+            {
+              type: 'research_steer',
+              id,
+              content: text,
+              occurrence,
+              awaitingStep: true,
+            },
+          ],
+        }
+      })
+    }
+    return accepted
+  }
   // The open chat is as recent as the latest message it shows, as one just
   // sent, before the list reports it.
   let shownActivity = 0
@@ -1423,6 +1486,7 @@ export function useThread(
       }
     },
     ...turns,
+    steer,
     send(fields?: Partial<Turn>) {
       const current = open.get()
       if (!current.id && !current.model) patch({ model: pickedModel })

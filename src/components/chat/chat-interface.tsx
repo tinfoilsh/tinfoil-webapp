@@ -997,7 +997,7 @@ export function ChatInterface({
     submitComposer(input)
   }
   const submitComposer = (draft: string) => {
-    if (currentChatIsFlagged) return
+    if (currentChatIsFlagged || isSteering) return
     // Files the harness cannot read are cleared with the message.
     const documents = composerDocuments.get().filter((d) => !d.isUnsupported)
     const text = draft.trim()
@@ -1005,6 +1005,12 @@ export function ChatInterface({
       return
     setUploadError(null)
     setSteerError(null)
+    // The live endpoint accepts text only. Keep uploads and quotes intact
+    // on the ordinary queue, which waits for the running reply to finish.
+    if (thread.steerKind === 'bunker' && text && !quote && !documents.length) {
+      void steerActiveRun(text)
+      return
+    }
     // A message whose files still upload waits for them, and one sent while
     // a message waits goes after it; the composer clears at once either way.
     if (documents.some((d) => d.isUploading) || heldStore.get().length) {
@@ -1121,12 +1127,10 @@ export function ChatInterface({
   const activeSteerError =
     steerError?.chatId === currentChat.id ? steerError : null
   const dismissSteerError = useCallback(() => setSteerError(null), [])
-  const isSteeringResearch =
-    !!currentChat.id && steeringChatId === currentChat.id
-  const steerActiveResearch = async () => {
+  const isSteering = !!currentChat.id && steeringChatId === currentChat.id
+  const steerActiveRun = async (text: string) => {
     const steeredChatId = currentChat.id
-    if (!steeredChatId || currentChatIsFlagged || isSteeringResearch) return
-    const text = input.trim()
+    if (!steeredChatId || currentChatIsFlagged || isSteering) return
     if (!text) return
     const kind = thread.steerKind
     const inChat = thread.track()
@@ -2606,7 +2610,7 @@ export function ChatInterface({
     selectPromptPreset: handleSetActivePreset,
     toggleWebSearch: handleWebSearchToggle,
     toggleResearch: handleResearchToggle,
-    steerResearch: () => void steerActiveResearch(),
+    steerResearch: () => void steerActiveRun(input.trim()),
     manageConnectors: () => handleOpenSettingsModal(PLUGINS_TAB),
     selectModel: handleModelSelect,
     clickLabel: handleLabelClick,
@@ -3944,8 +3948,7 @@ export function ChatInterface({
                             ? composerActions.steerResearch
                             : undefined
                         }
-                        steerKind={thread.steerKind}
-                        isSteeringResearch={isSteeringResearch}
+                        isSteering={isSteering}
                         steerError={activeSteerError}
                         onDismissSteerError={dismissSteerError}
                         connectors={composerConnectors}
