@@ -12,6 +12,7 @@ import {
   MessageMetadata,
   USER_MESSAGE_BUBBLE_CLASS_NAME,
 } from '@tinfoil/chat-ui/message'
+import { TimerCallStep } from '@tinfoil/chat-ui/timer-banner'
 import {
   TfBoxCheckmark,
   TfFlag,
@@ -57,6 +58,7 @@ import {
   isInvisibleBlock,
   isRunningStep,
   segmentTimeline,
+  visibleOutputContent,
   withoutRetriedWidgetCalls,
 } from './timeline-segments'
 
@@ -131,6 +133,13 @@ const DefaultMessageComponent = ({
   const timelineSegments = React.useMemo(
     () => segmentTimeline(displayTimeline, message.research),
     [displayTimeline, message.research],
+  )
+  const outputContent = React.useMemo(
+    () =>
+      isUser
+        ? message.content
+        : visibleOutputContent(timelineSegments, message.content),
+    [isUser, timelineSegments, message.content],
   )
   // The calls the reply waits on the user to approve, whose cards follow
   // its steps.
@@ -563,6 +572,12 @@ const DefaultMessageComponent = ({
               return (
                 <div key={block.id} className="no-scroll-anchoring w-full px-4">
                   <ConnectorCallProcess call={block} />
+                </div>
+              )
+            case 'timer_call':
+              return (
+                <div key={block.id} className="w-full px-4">
+                  <TimerCallStep name={block.name} result={block.result} />
                 </div>
               )
             case 'tool_call': {
@@ -1081,20 +1096,20 @@ const DefaultMessageComponent = ({
                 {!(isStreaming && isLastMessage) && (
                   <SourcesButton sources={sources} />
                 )}
-                <MessageActions content={message.content} />
+                {outputContent && <MessageActions content={outputContent} />}
               </>
             )}
             {/* Whether a reply can be read aloud depends on its chat's
                 speech provider, not on whether its other actions show. */}
             {!isEditing &&
-              message.content &&
+              outputContent &&
               !isStreaming &&
               !message.isThinking &&
               !message.isError &&
               message.id && (
                 <ReadAloudButton
                   messageId={message.id}
-                  content={message.content}
+                  content={outputContent}
                 />
               )}
             {!hideActions && !isEditing && message.content && (

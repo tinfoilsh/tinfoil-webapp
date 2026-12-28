@@ -190,6 +190,7 @@ export type ThreadArtifact = ThreadArtifacts['artifacts'][number]
 
 // A server the account connected, the tools it offers, and what each may do
 // in a chat.
+export type ConnectorCatalogEntry = Schemas['ConnectorCatalogEntry']
 export type Connector = Schemas['Connector']
 export type ConnectorTool = Connector['tools'][number]
 export type ToolPermission = Schemas['ToolPermission']

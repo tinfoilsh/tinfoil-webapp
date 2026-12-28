@@ -8,6 +8,7 @@ import { CONSTANTS } from './constants'
 import type { SidebarChatState } from './hooks/use-sidebar-chat'
 import { MessageRendererHost } from './message-renderer-host'
 import { QuoteSelectionPopover } from './quote-selection-popover'
+import { messageOutputContent } from './renderers/default/timeline-segments'
 import { RightSidebarPanel } from './sidebar-layout'
 import { SpeechProvider } from './speech-context'
 import type { AIModel, Message } from './types'
@@ -73,11 +74,10 @@ export function AskSidebar({
   // An ask's thread is not kept, so the harness reads an answer's text as it
   // reads text a user selected.
   const speak = useCallback(
-    (messageId: string, signal: AbortSignal) =>
-      speakText(
-        messages.find((message) => message.id === messageId)?.content ?? '',
-        signal,
-      ),
+    (messageId: string, signal: AbortSignal) => {
+      const target = messages.find((message) => message.id === messageId)
+      return speakText(target ? messageOutputContent(target) : '', signal)
+    },
     [messages],
   )
 

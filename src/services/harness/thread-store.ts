@@ -23,6 +23,8 @@ export interface ThreadPatch {
   model?: string
   presetId?: string | null
   webSearchEnabled?: boolean
+  reasoningEffort?: string | null
+  thinkingEnabled?: boolean | null
   pinned?: boolean
   projectId?: string | null
 }

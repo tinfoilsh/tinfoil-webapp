@@ -10,7 +10,6 @@ import type {
 } from '@/services/harness/types'
 import {
   usageLabel,
-  usagePlanTitle,
   usageResetTime,
   usageWindowLabel,
   usageWindows,
@@ -105,7 +104,7 @@ export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
   const planUsage = usageWindows(rateLimit)
   const windows = planUsage?.windows.map((entry) => ({
     ...entry,
-    label: usageWindowLabel(entry, planUsage.plan),
+    label: usageWindowLabel(entry),
     percentLabel: entry.used_percent_label || `${entry.used_percent}%`,
     refreshAt:
       entry.id === 'month' || entry.used_percent > 0
@@ -135,7 +134,7 @@ export function RateLimitUsage({ isPremium }: RateLimitUsageProps) {
     return (
       <div className="space-y-3 px-3 py-2 text-xs text-content-primary">
         <p className="font-aeonik font-medium">
-          {usagePlanTitle(planUsage.plan)}
+          {planUsage.plan_name ?? usageLabel()}
         </p>
         {windows.map(
           ({

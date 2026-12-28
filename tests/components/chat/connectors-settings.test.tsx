@@ -1,9 +1,8 @@
 import { ConnectorsSettings } from '@/components/chat/connectors-settings'
 import { ConnectorList } from '@/hooks/use-connectors'
 import { unconfirmed, unverified } from '@/services/harness/protocol'
-import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
-import type { Connector } from '@/services/harness/types'
+import type { Connector, ConnectorCatalogEntry } from '@/services/harness/types'
 import {
   act,
   fireEvent,
@@ -12,7 +11,6 @@ import {
   waitFor,
   within,
 } from '@testing-library/react'
-import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { client, KEY, signIn, testSession } from '../../harness-fixture'
 
@@ -24,13 +22,43 @@ vi.mock('@/utils/error-handling', () => ({
 
 const session = {
   ...testSession,
-  features: { ...testSession.features, connectors: true },
+  features: {
+    ...testSession.features,
+    connectors: true,
+    connectorCatalog: true,
+  },
 }
 
-// The first server the catalog lists, whatever it holds.
-const [listed] = JSON.parse(
-  readFileSync('src/constants/connector-catalog.json', 'utf8'),
-) as { name: string; url: string }[]
+const listed: ConnectorCatalogEntry = {
+  id: 'canva',
+  name: 'Canva',
+  url: 'https://mcp.canva.com/mcp',
+  vendor: 'Canva',
+  website: 'https://canva.com/',
+  description: '',
+  categories: ['Creative', 'Education'],
+}
+
+const githubEntry: ConnectorCatalogEntry = {
+  id: 'github',
+  name: 'GitHub',
+  url: 'https://api.githubcopilot.com/mcp/',
+  vendor: 'GitHub',
+  website: 'https://github.com/',
+  description: '',
+  categories: ['Developer tools'],
+}
+
+const biomcpEntry: ConnectorCatalogEntry = {
+  id: 'biomcp',
+  name: 'BioMCP (PubMed & Clinical Trials)',
+  url: 'https://biomcp.tinfoil.sh/mcp',
+  vendor: 'Tinfoil',
+  website: 'https://biomcp.org/',
+  description:
+    'Search PubMed, Europe PMC, ClinicalTrials.gov, openFDA, and ClinVar inside a Tinfoil enclave.',
+  categories: ['Health & life sciences'],
+}
 
 const connector = (fields: Partial<Connector> = {}): Connector => ({
   id: 'connector-1',
@@ -46,10 +74,12 @@ const connector = (fields: Partial<Connector> = {}): Connector => ({
 })
 
 let connectors: Connector[]
+let catalogEntries: ConnectorCatalogEntry[]
 let answer: (path: string, input: Record<string, unknown>) => Promise<unknown>
 
 beforeEach(() => {
   connectors = []
+  catalogEntries = [listed, biomcpEntry]
   answer = async (path) => {
     throw new Error(`Unexpected harness request: ${path}`)
   }
@@ -60,7 +90,9 @@ beforeEach(() => {
         ? structuredClone(session)
         : path === '/v1/connectors/list'
           ? { connectors: structuredClone(connectors) }
-          : answer(path, input),
+          : path === '/v1/connectors/catalog'
+            ? { connectors: structuredClone(catalogEntries) }
+            : answer(path, input),
   )
 })
 
@@ -68,8 +100,9 @@ const requests = (path: string) =>
   client.post.mock.calls.filter(([called]) => called === path)
 
 describe('the Plugins settings', () => {
-  it('offers GitHub only when configured and asks before changes', async () => {
-    const url = 'https://api.githubcopilot.com/mcp/'
+  it('connects GitHub when the harness lists it and asks before changes', async () => {
+    const url = githubEntry.url
+    catalogEntries = [listed, githubEntry]
     answer = async (path) => {
       if (path === '/v1/metadata/favicon') return { status: 'missing' }
       if (path !== '/v1/connectors/add')
@@ -90,15 +123,6 @@ describe('the Plugins settings', () => {
     await screen.findByRole('button', { name: `Connect ${listed.name}` })
     const search = screen.getByRole('textbox', { name: 'Search plugins' })
     fireEvent.change(search, { target: { value: 'GitHub' } })
-    expect(screen.queryByRole('button', { name: 'Connect GitHub' })).toBeNull()
-    act(() =>
-      publish({
-        session: {
-          ...session,
-          features: { ...session.features, githubConnector: true },
-        },
-      }),
-    )
     const add = await screen.findByRole('button', { name: 'Connect GitHub' })
     const card = within(add.closest('li')!)
     expect(card.getByText('GitHub')).toBeInTheDocument()
@@ -234,6 +258,35 @@ describe('the Plugins settings', () => {
     ).toBeNull()
     expect(within(catalog).getByText('Added')).toBeInTheDocument()
   })
+
+  it.each(['PubMed', 'Clinical Trials'])(
+    'finds BioMCP when searching for %s and connects to the Tinfoil enclave',
+    async (query) => {
+      const url = 'https://biomcp.tinfoil.sh/mcp'
+      const name = 'BioMCP (PubMed & Clinical Trials)'
+      answer = async (path) => {
+        if (path === '/v1/metadata/favicon') return { status: 'missing' }
+        if (path !== '/v1/connectors/add')
+          throw new Error(`Unexpected harness request: ${path}`)
+        return { connector: connector({ name, url }) }
+      }
+      render(<ConnectorsSettings isDarkMode={false} />)
+      const search = await screen.findByRole('textbox', {
+        name: 'Search plugins',
+      })
+      fireEvent.change(search, { target: { value: query } })
+      fireEvent.click(
+        await screen.findByRole('button', { name: `Connect ${name}` }),
+      )
+      expect(requests('/v1/connectors/add')).toEqual([
+        [
+          '/v1/connectors/add',
+          { key: KEY, name, url },
+          expect.any(AbortSignal),
+        ],
+      ])
+    },
+  )
 
   it("shows a tool's permission at once, and takes it back when refused", async () => {
     connectors = [

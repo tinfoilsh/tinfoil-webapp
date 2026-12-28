@@ -130,7 +130,12 @@ export function summarizeWorkInjection(
   let hasUnscreened = false
 
   for (const block of blocks) {
-    if (block.type === 'thinking' || block.type === 'connector_call') continue
+    if (
+      block.type === 'thinking' ||
+      block.type === 'connector_call' ||
+      block.type === 'content'
+    )
+      continue
     if (block.type === 'web_search') {
       const search = block.state
       if (search.status === 'searching') {

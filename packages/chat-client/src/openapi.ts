@@ -89,7 +89,7 @@ export interface paths {
     put?: never
     /**
      * Run a turn
-     * @description Starts a run that carries out one user action on a chat, and streams it. A run lasts at most thirty minutes; one whose time runs out ends with RUN_TIMEOUT, keeping what it replied. While the enclave is low on memory, a new turn is refused with SERVICE_BUSY and a retryAfter, so the replies already running can finish; a request sent again for a turn already started still follows its run.
+     * @description Starts a run that carries out one user action on a chat, and streams it. A run lasts at most thirty minutes; one whose time runs out ends with RUN_TIMEOUT, keeping what it replied. While the enclave is low on memory, a new turn is refused with SERVICE_BUSY and a retryAfter, so the replies already running can finish; a request sent again for a turn already started still follows its run. First-party Chat allows four active replies per user across devices and workspaces. Once reported uncached input and output reach 512,000 tokens in a clock minute across models, new replies wait until the next minute. Either limit refuses a new start with HTTP 429, RATE_LIMITED and retryAfter. Queued turns are checked when they start and report a refusal through RUN_ERROR.
      */
     post: operations['turn']
     delete?: never
@@ -882,6 +882,26 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/v1/connectors/catalog': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * List the connectors clients can discover and add
+     * @description Returns the directory of remote MCP servers this harness offers for discovery, filtered to what the harness has configured (for example, omitting GitHub while the GitHub App is not configured). Requires a signed-in account and no content key.
+     */
+    post: operations['connectorsCatalog']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/v1/connectors/list': {
     parameters: {
       query?: never
@@ -1506,6 +1526,11 @@ export interface components {
     ErrorResponse: {
       error: components['schemas']['ErrorBody']
     }
+    /** @description Plain text written by the harness for the error card. When present, show this title and suggestion instead of generic copy and omit duplicate diagnostic details. Code, action and retryAfter still determine behavior. */
+    ErrorDisplay: {
+      title: string
+      suggestion: string
+    }
     /**
      * @description Why a request or a run failed. A client may handle a code it knows in
      *     its own way, and handles every other code by its action, so a code
@@ -1515,6 +1540,7 @@ export interface components {
       code: components['schemas']['ErrorCode']
       /** @description A description for logs and developers, in English. Clients choose what to show from the code and action. */
       message: string
+      display?: components['schemas']['ErrorDisplay']
       action: components['schemas']['ErrorAction']
       /** @description For QUOTA_EXHAUSTED, the kind of quota: free_daily, hourly, or credits for a chat paid with API credits that can no longer pay. For CONTEXT_TOO_LARGE, ATTACHMENT_TOO_LARGE, MODEL_UNAVAILABLE or SUBSCRIPTION_REQUIRED, free_chat identifies a free plan restriction. Shorten the full prompt (including history, attachments and tools), choose a model the session offers, or start a new chat instead of compacting. */
       kind?: string
@@ -1665,7 +1691,7 @@ export interface components {
       composer: components['schemas']['Composer']
       presets: components['schemas']['Preset'][]
       voiceCatalog?: components['schemas']['VoiceCatalog']
-      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key. voiceSpeakers is true while a spoken conversation whose client has the voice harness tell speakers apart keeps who said what in each question's spoken. githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App. */
+      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key. connectorCatalog is true while /v1/connectors/catalog lists the directory of connectors clients offer for discovery. voiceSpeakers is true while a spoken conversation whose client has the voice harness tell speakers apart keeps who said what in each question's spoken. githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App. promptPresetReasoning is true while saved prompts keep thinkingEnabled and reasoningEffort overrides, which apply to a chat when selected. projectExport is true while /v1/export accepts format project with a projectId for a signed-in caller. timers is true while a turn with options.timers offers set_timer and cancel_timer so web and browser extension clients can schedule follow-up wake-up turns locally. */
       features: {
         [key: string]: boolean
       }
@@ -1674,6 +1700,7 @@ export interface components {
       id: string
       label: string
       shortLabel: string
+      compactLabel: string
       icon: string
       description: string
       badges: {
@@ -2007,14 +2034,15 @@ export interface components {
        *
        *     The run searches the web whatever the chat's web search setting,
        *     and is refused with TOOL_UNAVAILABLE when the settings turn web
-       *     search off. A caller may start one research an hour: a turn sent
-       *     within an hour of the last research's start is refused with
-       *     RESEARCH_LIMIT_REACHED and the resetsAt when the next may start.
+       *     search off. The account's plan determines how many requests can
+       *     start in a rolling hour. Each counts from its first web search.
+       *     At the limit the turn is refused with RESEARCH_LIMIT_REACHED and
+       *     the resetsAt when the next request may start.
        *     A research's first model turn may instead ask the user what it
        *     needs to know with the questions widget, when the turn's widgets
-       *     name it, and the run then ends; such a run does not count as the
-       *     hour's research, and the research starts with the next send, which
-       *     answers them, without this option.
+       *     name it, and the run then ends. That run does not count toward
+       *     the limit. The research starts with the next send, which answers
+       *     the questions without this option.
        *
        *     The turn's question is stored with research, so a client may show
        *     that it asked for deep research. An edit, regenerate or retry of
@@ -2040,6 +2068,14 @@ export interface components {
        *     continue or retry, and not to a research or browser turn.
        */
       connectors?: boolean
+      /**
+       * @description The turn offers set_timer and cancel_timer so the model can schedule
+       *     or cancel a client-side wake-up turn on this chat. A client sends it
+       *     only while the session's features.timers is true and only on
+       *     surfaces that execute local timers (web and Chrome extension).
+       *     Applies to non-free, non-research turns other than ask and compact.
+       */
+      timers?: boolean
       /** @description 256 random bits the client keeps, hex encoded, which scope the model enclaves' prompt cache to the client. Turns without one share a cache only within their chat. A signed-in client that reads the account's profile sends the profile's promptCacheSecret, which the account's other clients send too. */
       cacheSecret?: string
     }
@@ -2407,6 +2443,7 @@ export interface components {
       runId?: string
       code: components['schemas']['ErrorCode']
       message: string
+      display?: components['schemas']['ErrorDisplay']
       action: components['schemas']['ErrorAction']
       /** @description As on a refusal, free_chat identifies a free plan restriction. */
       kind?: string
@@ -2465,6 +2502,8 @@ export interface components {
       projectId: string | null
       model: string
       webSearchEnabled: boolean
+      reasoningEffort?: string
+      thinkingEnabled?: boolean
       pinned: boolean
       /** @description How much of the model's window the chat's last prompt filled. */
       contextUsage: {
@@ -2495,6 +2534,8 @@ export interface components {
       projectId: string | null
       model: string
       webSearchEnabled: boolean
+      reasoningEffort?: string
+      thinkingEnabled?: boolean
       pinned: boolean
       /** @description How much of the model's window the chat's last prompt filled. */
       contextUsage: {
@@ -2695,6 +2736,16 @@ export interface components {
     ToolPermission: ('allow' | 'ask' | 'off') | string
     /** @description Whether a connector's tools can be called, or the user must sign in first. A client shows a status it does not know as signedOut. */
     ConnectorStatus: ('connected' | 'signedOut') | string
+    /** @description A remote MCP server listed in the harness's connector directory. */
+    ConnectorCatalogEntry: {
+      id: string
+      name: string
+      url: string
+      vendor: string
+      website: string
+      description: string
+      categories: string[]
+    }
     /** @description A server the account connected, without anything it signs in with, which never leaves the enclave. */
     Connector: {
       id: string
@@ -2804,6 +2855,8 @@ export interface components {
       presetId: string | null
       pinned: boolean
       webSearchEnabled: boolean
+      reasoningEffort?: string
+      thinkingEnabled?: boolean
       messages: components['schemas']['MessageRecord'][]
       lastRequestId?: string
       /** @description What the last request's turn did, which a retry repeats. A compaction is recorded only when it failed. */
@@ -3181,10 +3234,12 @@ export interface components {
       systemPrompt?: string
       model?: string
       webSearchEnabled?: boolean
+      thinkingEnabled?: boolean
+      reasoningEffort?: string
       createdAt?: components['schemas']['Json']
       updatedAt?: components['schemas']['Json']
     }
-    /** @description A change to a saved prompt, which sets only the members it names. A null model or webSearchEnabled clears that setting. */
+    /** @description A change to a saved prompt, which sets only the members it names. A null model, webSearchEnabled, thinkingEnabled or reasoningEffort setting clears it. */
     PresetUpdate: {
       id: string
       name?: string
@@ -3192,6 +3247,8 @@ export interface components {
       systemPrompt?: string
       model?: string | null
       webSearchEnabled?: boolean | null
+      thinkingEnabled?: boolean | null
+      reasoningEffort?: string | null
       updatedAt?: components['schemas']['Json']
     }
     Project: {
@@ -3885,6 +3942,8 @@ export interface operations {
           title?: string
           model?: string
           webSearchEnabled?: boolean
+          reasoningEffort?: string | null
+          thinkingEnabled?: boolean | null
           /** @description Cloud chats only. */
           pinned?: boolean
           /** @description Cloud chats only. Null takes the chat out of its project. */
@@ -4765,6 +4824,33 @@ export interface operations {
               /** @description The artifact's latest version, when it is not this one. */
               latest?: components['schemas']['Artifact']
             }[]
+          }
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  connectorsCatalog: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: {
+      content: {
+        'application/json': Record<string, never>
+      }
+    }
+    responses: {
+      /** @description The directory of connectors this harness offers. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': {
+            connectors: components['schemas']['ConnectorCatalogEntry'][]
           }
         }
       }

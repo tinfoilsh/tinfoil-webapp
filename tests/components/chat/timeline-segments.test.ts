@@ -1,4 +1,7 @@
-import { segmentTimeline } from '@/components/chat/renderers/default/timeline-segments'
+import {
+  segmentTimeline,
+  visibleOutputContent,
+} from '@/components/chat/renderers/default/timeline-segments'
 import type { TimelineBlock } from '@/components/chat/types'
 import { describe, expect, it } from 'vitest'
 
@@ -105,5 +108,110 @@ describe('segmentTimeline', () => {
     expect(segmentTimeline(timeline)).toEqual([
       { kind: 'work', key: 'work-s0', blocks: [timeline[0], open] },
     ])
+  })
+
+  it('folds intermediate narration between trace blocks into one work segment', () => {
+    const timeline = [
+      thinking('t0'),
+      search('s1'),
+      content('c2', 'Let me check another source.'),
+      thinking('t3'),
+      search('s4'),
+      content('c5', 'Final answer.'),
+    ]
+    expect(segmentTimeline(timeline)).toEqual([
+      {
+        kind: 'work',
+        key: 'work-t0',
+        blocks: timeline.slice(0, 5),
+      },
+      { kind: 'block', block: timeline[5], blockIndex: 5 },
+    ])
+
+    // Text before any trace block has started (such as a continued reply) stays visible.
+    const leading = [
+      content('c0', 'Earlier answer.'),
+      thinking('t1', 'Weighing whether to add more'),
+    ]
+    expect(segmentTimeline(leading)).toEqual([
+      { kind: 'block', block: leading[0], blockIndex: 0 },
+      { kind: 'block', block: leading[1], blockIndex: 1 },
+    ])
+  })
+
+  it('keeps text before a GenUI widget outside the work segment', () => {
+    const widget: TimelineBlock = {
+      type: 'tool_call',
+      id: 'w3',
+      toolCallId: 'call-3',
+      name: 'render_artifact_preview',
+      arguments: '{}',
+    }
+    const timeline = [
+      search('s0'),
+      content('c1', 'Drafting layout.'),
+      search('s2'),
+      content('c3', 'Here is the interactive preview:'),
+      widget,
+      content('c4', 'Let me know if you want edits.'),
+    ]
+    expect(segmentTimeline(timeline)).toEqual([
+      {
+        kind: 'work',
+        key: 'work-s0',
+        blocks: [timeline[0], timeline[1], timeline[2]],
+      },
+      { kind: 'block', block: timeline[3], blockIndex: 3 },
+      { kind: 'block', block: timeline[4], blockIndex: 4 },
+      { kind: 'block', block: timeline[5], blockIndex: 5 },
+    ])
+  })
+
+  it('extracts visible output with blank-line separation across work and widget boundaries', () => {
+    const widget: TimelineBlock = {
+      type: 'tool_call',
+      id: 'w1',
+      toolCallId: 'call-w1',
+      name: 'render_chart',
+      arguments: '{}',
+    }
+    const timeline = [
+      content('lead', 'Intro.'),
+      search('s0'),
+      content('mid', 'Working on step 2.'),
+      search('s1'),
+      content('beforeWidget', 'Here is the chart:'),
+      widget,
+      content('end1', 'Final '),
+      content('end2', 'answer.'),
+    ]
+    const segments = segmentTimeline(timeline)
+    expect(
+      visibleOutputContent(
+        segments,
+        'Intro.Working on step 2.Here is the chart:Final answer.',
+      ),
+    ).toBe('Intro.\n\nHere is the chart:\n\nFinal answer.')
+
+    const acrossWidgetOnly = segmentTimeline([
+      content('c0', 'Before widget.'),
+      widget,
+      content('c1', 'After widget.'),
+    ])
+    expect(
+      visibleOutputContent(acrossWidgetOnly, 'Before widget.After widget.'),
+    ).toBe('Before widget.\n\nAfter widget.')
+
+    const onlyFolded = segmentTimeline([
+      search('s0'),
+      content('c1', 'Stopped mid-work.'),
+      search('s2'),
+    ])
+    expect(visibleOutputContent(onlyFolded, 'Stopped mid-work.')).toBe('')
+
+    const noTimelineText = segmentTimeline([search('s0')])
+    expect(visibleOutputContent(noTimelineText, 'Raw fallback')).toBe(
+      'Raw fallback',
+    )
   })
 })

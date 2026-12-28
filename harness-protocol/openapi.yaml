@@ -248,7 +248,7 @@ paths:
       operationId: turn
       summary: Run a turn
       tags: [runs]
-      description: Starts a run that carries out one user action on a chat, and streams it. A run lasts at most thirty minutes; one whose time runs out ends with RUN_TIMEOUT, keeping what it replied. While the enclave is low on memory, a new turn is refused with SERVICE_BUSY and a retryAfter, so the replies already running can finish; a request sent again for a turn already started still follows its run.
+      description: Starts a run that carries out one user action on a chat, and streams it. A run lasts at most thirty minutes; one whose time runs out ends with RUN_TIMEOUT, keeping what it replied. While the enclave is low on memory, a new turn is refused with SERVICE_BUSY and a retryAfter, so the replies already running can finish; a request sent again for a turn already started still follows its run. First-party Chat allows four active replies per user across devices and workspaces. Once reported uncached input and output reach 512,000 tokens in a clock minute across models, new replies wait until the next minute. Either limit refuses a new start with HTTP 429, RATE_LIMITED and retryAfter. Queued turns are checked when they start and report a refusal through RUN_ERROR.
       requestBody:
         required: true
         content:
@@ -507,6 +507,8 @@ paths:
                 title: {type: string, maxLength: 256}
                 model: {type: string}
                 webSearchEnabled: {type: boolean}
+                reasoningEffort: {type: [string, "null"]}
+                thinkingEnabled: {type: [boolean, "null"]}
                 pinned: {type: boolean, description: "Cloud chats only."}
                 projectId: {type: [string, "null"], description: "Cloud chats only. Null takes the chat out of its project."}
                 presetId: {type: [string, "null"], description: "Choosing another prompt takes the settings it chooses, except those this request sets."}
@@ -1320,6 +1322,28 @@ paths:
                         latest: {$ref: "#/components/schemas/Artifact", description: "The artifact's latest version, when it is not this one."}
         default: {$ref: "#/components/responses/Error"}
 
+  /v1/connectors/catalog:
+    post:
+      operationId: connectorsCatalog
+      summary: List the connectors clients can discover and add
+      tags: [connectors]
+      description: Returns the directory of remote MCP servers this harness offers for discovery, filtered to what the harness has configured (for example, omitting GitHub while the GitHub App is not configured). Requires a signed-in account and no content key.
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        "200":
+          description: The directory of connectors this harness offers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connectors]
+                properties:
+                  connectors: {type: array, items: {$ref: "#/components/schemas/ConnectorCatalogEntry"}}
+        default: {$ref: "#/components/responses/Error"}
+
   /v1/connectors/list:
     post:
       operationId: connectorsList
@@ -2059,7 +2083,8 @@ paths:
                     type: object
                     properties:
                       key: {type: string, description: "The account's content key, base64. Absent for device chats and signed-out callers."}
-                      format: {type: string, enum: [native, conversations]}
+                      format: {type: string, enum: [native, conversations, claude-projects, project]}
+                      projectId: {type: string, description: "The project to export when format is project."}
                 thread: {type: array, items: {type: string, contentMediaType: application/json}, description: "Device chats, one per part."}
                 file: {type: array, items: {type: string, contentMediaType: application/octet-stream}, description: "Original files of device attachments, named by attachment id."}
       responses:
@@ -2337,6 +2362,14 @@ components:
       properties:
         error: {$ref: "#/components/schemas/ErrorBody"}
 
+    ErrorDisplay:
+      description: Plain text written by the harness for the error card. When present, show this title and suggestion instead of generic copy and omit duplicate diagnostic details. Code, action and retryAfter still determine behavior.
+      type: object
+      required: [title, suggestion]
+      properties:
+        title: {type: string, minLength: 1}
+        suggestion: {type: string, minLength: 1}
+
     ErrorBody:
       description: |
         Why a request or a run failed. A client may handle a code it knows in
@@ -2347,6 +2380,7 @@ components:
       properties:
         code: {$ref: "#/components/schemas/ErrorCode"}
         message: {type: string, description: "A description for logs and developers, in English. Clients choose what to show from the code and action."}
+        display: {$ref: "#/components/schemas/ErrorDisplay"}
         action: {$ref: "#/components/schemas/ErrorAction"}
         kind: {type: string, description: "For QUOTA_EXHAUSTED, the kind of quota: free_daily, hourly, or credits for a chat paid with API credits that can no longer pay. For CONTEXT_TOO_LARGE, ATTACHMENT_TOO_LARGE, MODEL_UNAVAILABLE or SUBSCRIPTION_REQUIRED, free_chat identifies a free plan restriction. Shorten the full prompt (including history, attachments and tools), choose a model the session offers, or start a new chat instead of compacting."}
         retryAfter: {type: integer, description: "Seconds to wait before retrying."}
@@ -2497,18 +2531,23 @@ components:
         presets: {type: array, items: {$ref: "#/components/schemas/Preset"}}
         voiceCatalog: {$ref: "#/components/schemas/VoiceCatalog"}
         features:
-          description: Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key. voiceSpeakers is true while a spoken conversation whose client has the voice harness tell speakers apart keeps who said what in each question's spoken.
+          description: Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key.
+            connectorCatalog is true while /v1/connectors/catalog lists the directory of connectors clients offer for discovery. voiceSpeakers is true while a spoken conversation whose client has the voice harness tell speakers apart keeps who said what in each question's spoken.
             githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App.
+            promptPresetReasoning is true while saved prompts keep thinkingEnabled and reasoningEffort overrides, which apply to a chat when selected.
+            projectExport is true while /v1/export accepts format project with a projectId for a signed-in caller.
+            timers is true while a turn with options.timers offers set_timer and cancel_timer so web and browser extension clients can schedule follow-up wake-up turns locally.
           type: object
           additionalProperties: {type: boolean}
 
     SessionModel:
       type: object
-      required: [id, label, shortLabel, icon, description, badges, reasoning, deprecated, multimodal]
+      required: [id, label, shortLabel, compactLabel, icon, description, badges, reasoning, deprecated, multimodal]
       properties:
         id: {type: string}
         label: {type: string}
         shortLabel: {type: string}
+        compactLabel: {type: string}
         icon: {type: string}
         description: {type: string}
         badges:
@@ -2843,14 +2882,15 @@ components:
 
             The run searches the web whatever the chat's web search setting,
             and is refused with TOOL_UNAVAILABLE when the settings turn web
-            search off. A caller may start one research an hour: a turn sent
-            within an hour of the last research's start is refused with
-            RESEARCH_LIMIT_REACHED and the resetsAt when the next may start.
+            search off. The account's plan determines how many requests can
+            start in a rolling hour. Each counts from its first web search.
+            At the limit the turn is refused with RESEARCH_LIMIT_REACHED and
+            the resetsAt when the next request may start.
             A research's first model turn may instead ask the user what it
             needs to know with the questions widget, when the turn's widgets
-            name it, and the run then ends; such a run does not count as the
-            hour's research, and the research starts with the next send, which
-            answers them, without this option.
+            name it, and the run then ends. That run does not count toward
+            the limit. The research starts with the next send, which answers
+            the questions without this option.
 
             The turn's question is stored with research, so a client may show
             that it asked for deep research. An edit, regenerate or retry of
@@ -2874,6 +2914,14 @@ components:
             connector is called, so no call waits on an approval the client
             cannot show. It applies to a stored chat's send, edit, regenerate,
             continue or retry, and not to a research or browser turn.
+        timers:
+          type: boolean
+          description: |
+            The turn offers set_timer and cancel_timer so the model can schedule
+            or cancel a client-side wake-up turn on this chat. A client sends it
+            only while the session's features.timers is true and only on
+            surfaces that execute local timers (web and Chrome extension).
+            Applies to non-free, non-research turns other than ask and compact.
         cacheSecret:
           type: string
           pattern: "^[0-9a-f]{64}$"
@@ -3265,6 +3313,7 @@ components:
         runId: {type: string}
         code: {$ref: "#/components/schemas/ErrorCode"}
         message: {type: string}
+        display: {$ref: "#/components/schemas/ErrorDisplay"}
         action: {$ref: "#/components/schemas/ErrorAction"}
         kind: {type: string, description: "As on a refusal, free_chat identifies a free plan restriction."}
         retryAfter: {type: integer}
@@ -3338,6 +3387,8 @@ components:
         projectId: {type: [string, "null"]}
         model: {type: string}
         webSearchEnabled: {type: boolean}
+        reasoningEffort: {type: string}
+        thinkingEnabled: {type: boolean}
         pinned: {type: boolean}
         contextUsage:
           description: "How much of the model's window the chat's last prompt filled."
@@ -3372,6 +3423,8 @@ components:
         projectId: {type: [string, "null"]}
         model: {type: string}
         webSearchEnabled: {type: boolean}
+        reasoningEffort: {type: string}
+        thinkingEnabled: {type: boolean}
         pinned: {type: boolean}
         contextUsage:
           description: "How much of the model's window the chat's last prompt filled."
@@ -3623,6 +3676,21 @@ components:
         - {type: string, enum: [connected, signedOut]}
         - {type: string}
 
+    ConnectorCatalogEntry:
+      description: A remote MCP server listed in the harness's connector directory.
+      type: object
+      required: [id, name, url, vendor, website, description, categories]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        url: {type: string}
+        vendor: {type: string}
+        website: {type: string}
+        description: {type: string}
+        categories:
+          type: array
+          items: {type: string}
+
     Connector:
       description: A server the account connected, without anything it signs in with, which never leaves the enclave.
       type: object
@@ -3759,6 +3827,8 @@ components:
         presetId: {type: [string, "null"]}
         pinned: {type: boolean}
         webSearchEnabled: {type: boolean}
+        reasoningEffort: {type: string}
+        thinkingEnabled: {type: boolean}
         messages: {type: array, items: {$ref: "#/components/schemas/MessageRecord"}}
         lastRequestId: {type: string}
         lastRequestKind: {type: string, description: "What the last request's turn did, which a retry repeats. A compaction is recorded only when it failed."}
@@ -4223,11 +4293,13 @@ components:
         systemPrompt: {type: string}
         model: {type: string}
         webSearchEnabled: {type: boolean}
+        thinkingEnabled: {type: boolean}
+        reasoningEffort: {type: string}
         createdAt: {$ref: "#/components/schemas/Json"}
         updatedAt: {$ref: "#/components/schemas/Json"}
 
     PresetUpdate:
-      description: A change to a saved prompt, which sets only the members it names. A null model or webSearchEnabled clears that setting.
+      description: A change to a saved prompt, which sets only the members it names. A null model, webSearchEnabled, thinkingEnabled or reasoningEffort setting clears it.
       type: object
       required: [id]
       properties:
@@ -4237,6 +4309,8 @@ components:
         systemPrompt: {type: string}
         model: {type: [string, "null"]}
         webSearchEnabled: {type: [boolean, "null"]}
+        thinkingEnabled: {type: [boolean, "null"]}
+        reasoningEffort: {type: [string, "null"]}
         updatedAt: {$ref: "#/components/schemas/Json"}
 
     # --- Projects -------------------------------------------------------------

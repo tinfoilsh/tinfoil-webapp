@@ -1039,7 +1039,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                         className="h-4 w-4 flex-shrink-0 !text-content-muted"
                         aria-hidden="true"
                       />
-                      <span>No daily request limits</span>
+                      <span>Higher usage limits</span>
                     </div>
 
                     <div className="flex items-center gap-3 text-xs text-content-secondary">

@@ -239,6 +239,12 @@ export function Composer({
     [inputRef],
   )
 
+  const isCompact = Boolean(hasMessages) && !stacked
+  // In compact mode the flanking button groups already set the row height,
+  // so clamping the textarea taller than a single line leaves empty space at
+  // the bottom of its box and pushes the text above vertical center.
+  const textareaMinHeight = isCompact ? undefined : inputMinHeight
+
   const useIsomorphicLayoutEffect =
     typeof window !== 'undefined' ? useLayoutEffect : useEffect
 
@@ -246,7 +252,9 @@ export function Composer({
     (el: HTMLTextAreaElement | null) => {
       if (!el) return
 
-      const min = Number.parseInt(inputMinHeight, 10) || 0
+      const min = textareaMinHeight
+        ? Number.parseInt(textareaMinHeight, 10) || 0
+        : 0
       // Cap the textarea to the visual viewport (which shrinks when the
       // on-screen keyboard opens) so the toolbar row with the send button
       // always stays visible below it. Measure everything else rendered in
@@ -279,7 +287,7 @@ export function Composer({
 
       const raw = el.scrollHeight
       const next = Math.max(min, Math.min(raw, max))
-      el.style.height = `${next}px`
+      el.style.height = next > 0 ? `${next}px` : ''
       el.style.overflowY = raw > max ? 'auto' : 'hidden'
 
       // Once capped, a line typed at the end lands below the visible area,
@@ -293,7 +301,7 @@ export function Composer({
         el.scrollTop = el.scrollHeight
       }
     },
-    [inputMinHeight],
+    [textareaMinHeight],
   )
 
   // Coalesce resize requests to at most one layout read/write per frame.
@@ -416,7 +424,6 @@ export function Composer({
     }
   }, [])
 
-  const isCompact = Boolean(hasMessages) && !stacked
   const hasSubmittableContent = Boolean(input.trim()) || hasAttachedContent
   const showStopAction = busy && !hasSubmittableContent
   const voiceIsPrimary =
@@ -527,7 +534,7 @@ export function Composer({
                   textareaHidden && 'hidden',
                 )}
                 style={{
-                  minHeight: inputMinHeight,
+                  minHeight: textareaMinHeight,
                   maxHeight: `${INPUT_MAX_HEIGHT_PX}px`,
                 }}
               />

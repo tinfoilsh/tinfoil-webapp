@@ -3,7 +3,6 @@ import type { useSignIn } from '@clerk/react'
 import {
   act,
   fireEvent,
-  isInaccessible,
   render,
   screen,
   waitFor,
@@ -424,12 +423,17 @@ describe('SignInPage', () => {
     const status = within(screen.getByRole('main')).getByRole('status', {
       hidden: false,
     })
-    const loadingText = within(status).getByText('Loading...')
-    expect(loadingText).toHaveClass('sr-only')
-    expect(isInaccessible(loadingText)).toBe(false)
+    expect(status).toBeVisible()
     expect(status.querySelector('svg.animate-spin')).toHaveAttribute(
       'aria-hidden',
       'true',
+    )
+    expect(
+      screen.getByRole('link', { name: 'Back to chat' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Continue' })).toHaveAttribute(
+      'href',
+      '/project/example',
     )
 
     await waitFor(() => {
@@ -1815,9 +1819,11 @@ describe('SignInPage', () => {
 
     render(<SignInPage />)
 
-    fireEvent.click(
-      await screen.findByRole('button', { name: "Can't use SSO?" }),
-    )
+    const bypassButton = await screen.findByRole('button', {
+      name: "Can't use SSO?",
+    })
+    await waitFor(() => expect(bypassButton).toBeEnabled())
+    fireEvent.click(bypassButton)
 
     expect(
       await screen.findByText(

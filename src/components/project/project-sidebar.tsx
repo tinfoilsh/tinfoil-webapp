@@ -76,7 +76,7 @@ const FAVORITES_PANEL_ID = 'project-sidebar-favorites-panel'
 const SECTION_HEADER_CLASS_NAME =
   'relative z-10 mx-2 flex w-[calc(100%-1rem)] items-center justify-between rounded-lg border bg-surface-sidebar px-4 py-3 text-sm text-content-secondary transition-colors hover:border-border-subtle hover:text-content-primary'
 const DOCUMENT_ACTION_CLASS_NAME =
-  'rounded p-0.5 text-content-muted transition-colors hover:text-content-primary disabled:cursor-not-allowed disabled:opacity-50'
+  'rounded p-1 text-content-muted transition-colors hover:bg-surface-muted hover:text-content-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50'
 
 interface ProjectChat {
   id: string
@@ -228,6 +228,12 @@ export const ProjectSidebar = memo(function ProjectSidebar({
   const replacementInputRef = useRef<HTMLInputElement>(null)
   // The document the next file picked replaces.
   const replacedDocumentIdRef = useRef<string | null>(null)
+  const [downloadingDocIds, setDownloadingDocIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set())
+  const [replacingDocIds, setReplacingDocIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  )
   const favoritesSectionRef = useRef<HTMLElement>(null)
   const exitHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [isExitButtonDragHover, setIsExitButtonDragHover] = useState(false)
@@ -336,6 +342,14 @@ export const ProjectSidebar = memo(function ProjectSidebar({
         })
       })
 
+      if (replacedDocumentId) {
+        setReplacingDocIds((current) => {
+          const next = new Set(current)
+          next.add(replacedDocumentId)
+          return next
+        })
+      }
+
       await Promise.all(
         fileArray.map(async (file, index) => {
           try {
@@ -353,6 +367,14 @@ export const ProjectSidebar = memo(function ProjectSidebar({
             })
           } finally {
             removeUploadingFile(uploadIds[index])
+            if (replacedDocumentId) {
+              setReplacingDocIds((current) => {
+                if (!current.has(replacedDocumentId)) return current
+                const next = new Set(current)
+                next.delete(replacedDocumentId)
+                return next
+              })
+            }
           }
         }),
       )
@@ -428,6 +450,12 @@ export const ProjectSidebar = memo(function ProjectSidebar({
 
   const handleDownloadDocument = useCallback(
     async (doc: ProjectDocument) => {
+      if (downloadingDocIds.has(doc.id)) return
+      setDownloadingDocIds((current) => {
+        const next = new Set(current)
+        next.add(doc.id)
+        return next
+      })
       try {
         const file = await downloadDocument(doc)
         saveDownload(file, file.name)
@@ -438,9 +466,16 @@ export const ProjectSidebar = memo(function ProjectSidebar({
             'The document could not be downloaded. Please try again.',
           variant: 'destructive',
         })
+      } finally {
+        setDownloadingDocIds((current) => {
+          if (!current.has(doc.id)) return current
+          const next = new Set(current)
+          next.delete(doc.id)
+          return next
+        })
       }
     },
-    [downloadDocument],
+    [downloadDocument, downloadingDocIds],
   )
 
   const handleDeleteChat = useCallback(
@@ -1049,79 +1084,104 @@ export const ProjectSidebar = memo(function ProjectSidebar({
                           </div>
                         ))}
                         {/* Existing documents - newest at top */}
-                        {[...projectDocuments].reverse().map((doc) => (
-                          <div
-                            key={doc.id}
-                            className={cn(
-                              'flex items-center gap-2 rounded-md px-2 py-1.5',
-                              isDarkMode
-                                ? 'bg-surface-chat'
-                                : 'bg-surface-sidebar',
-                            )}
-                          >
-                            <FilePreview
-                              filename={doc.filename}
-                              imageSrc={imageDataUrl(
-                                doc.thumbnailBase64,
-                                'image/jpeg',
+                        {[...projectDocuments].reverse().map((doc) => {
+                          const isDownloading = downloadingDocIds.has(doc.id)
+                          const isReplacing = replacingDocIds.has(doc.id)
+                          const isBusy = isDownloading || isReplacing
+                          const docStatus = isReplacing
+                            ? 'Updating…'
+                            : isDownloading
+                              ? 'Downloading…'
+                              : !doc.content?.trim()
+                                ? 'No readable content'
+                                : formatFileSize(doc.sizeBytes)
+                          return (
+                            <div
+                              key={doc.id}
+                              aria-busy={isBusy || undefined}
+                              className={cn(
+                                'flex items-center gap-2 rounded-md px-2 py-1.5',
+                                isDarkMode
+                                  ? 'bg-surface-chat'
+                                  : 'bg-surface-sidebar',
+                                isBusy && 'opacity-75',
                               )}
-                              textContent={doc.content}
-                              size="sm"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate font-aeonik-fono text-xs text-content-primary">
-                                {doc.filename}
+                            >
+                              <FilePreview
+                                filename={doc.filename}
+                                imageSrc={imageDataUrl(
+                                  doc.thumbnailBase64,
+                                  'image/jpeg',
+                                )}
+                                textContent={doc.content}
+                                size="sm"
+                                isBusy={isBusy}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-aeonik-fono text-xs text-content-primary">
+                                  {doc.filename}
+                                </div>
+                                <div className="font-aeonik-fono text-[10px] text-content-muted">
+                                  {docStatus}
+                                </div>
                               </div>
-                              <div className="font-aeonik-fono text-[10px] text-content-muted">
-                                {!doc.content?.trim()
-                                  ? 'No readable content'
-                                  : formatFileSize(doc.sizeBytes)}
+                              <div className="flex shrink-0 items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadDocument(doc)}
+                                  disabled={
+                                    isBusy || (!doc.hasFile && !doc.content)
+                                  }
+                                  title="Download"
+                                  aria-label={`Download ${doc.filename || 'unavailable document'}`}
+                                  className={DOCUMENT_ACTION_CLASS_NAME}
+                                >
+                                  <TfDownload
+                                    className="h-3.5 w-3.5"
+                                    aria-hidden="true"
+                                  />
+                                </button>
+                                {session?.features.documentVersions && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleReplaceDocument(doc.id)
+                                    }
+                                    disabled={contextLoading || isBusy}
+                                    title="Update with new version"
+                                    aria-label={`Replace ${doc.filename || 'unavailable document'}`}
+                                    className={DOCUMENT_ACTION_CLASS_NAME}
+                                  >
+                                    <TfRefreshTwoArrows
+                                      className="h-3.5 w-3.5"
+                                      aria-hidden="true"
+                                    />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveDocument(doc.id)}
+                                  disabled={contextLoading}
+                                  title="Remove"
+                                  aria-label={`Remove ${doc.filename || 'unavailable document'}`}
+                                  className={cn(
+                                    'rounded p-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                                    isDarkMode
+                                      ? 'text-content-muted hover:bg-surface-muted hover:text-red-400'
+                                      : 'text-content-muted hover:bg-surface-muted hover:text-red-600',
+                                    contextLoading &&
+                                      'cursor-not-allowed opacity-50',
+                                  )}
+                                >
+                                  <TfTrash
+                                    className="h-3.5 w-3.5"
+                                    aria-hidden="true"
+                                  />
+                                </button>
                               </div>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => handleDownloadDocument(doc)}
-                              disabled={!doc.hasFile && !doc.content}
-                              aria-label={`Download ${doc.filename || 'unavailable document'}`}
-                              className={DOCUMENT_ACTION_CLASS_NAME}
-                            >
-                              <TfDownload
-                                className="h-3 w-3"
-                                aria-hidden="true"
-                              />
-                            </button>
-                            {session?.features.documentVersions && (
-                              <button
-                                type="button"
-                                onClick={() => handleReplaceDocument(doc.id)}
-                                disabled={contextLoading}
-                                aria-label={`Replace ${doc.filename || 'unavailable document'}`}
-                                className={DOCUMENT_ACTION_CLASS_NAME}
-                              >
-                                <TfRefreshTwoArrows
-                                  className="h-3 w-3"
-                                  aria-hidden="true"
-                                />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveDocument(doc.id)}
-                              disabled={contextLoading}
-                              aria-label={`Remove ${doc.filename || 'unavailable document'}`}
-                              className={cn(
-                                'rounded p-0.5 transition-colors',
-                                isDarkMode
-                                  ? 'text-content-muted hover:text-red-400'
-                                  : 'text-content-muted hover:text-red-600',
-                                contextLoading &&
-                                  'cursor-not-allowed opacity-50',
-                              )}
-                            >
-                              <TfTrash className="h-3 w-3" aria-hidden="true" />
-                            </button>
-                          </div>
-                        ))}
+                          )
+                        })}
                       </div>
                     )}
                   </div>
