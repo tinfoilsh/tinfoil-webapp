@@ -175,7 +175,7 @@ function SingleImage({
   )
 
   return (
-    <figure className="my-3 max-w-xl">
+    <figure className="my-3 w-full">
       {safeLink ? (
         <a href={safeLink} target="_blank" rel="noopener noreferrer">
           {content}
