@@ -48,6 +48,10 @@ function groupOf(file: File, groups: readonly FileGroup[]) {
 export const uploadsAsImage = (file: File, groups: readonly FileGroup[] = []) =>
   !!groupOf(file, groups)?.imageMaxSide
 
+// Whether a file uploads as text, as data files such as CSV do.
+export const uploadsAsText = (file: File, groups: readonly FileGroup[] = []) =>
+  !!groupOf(file, groups)?.accept.includes(TEXT_EXTENSION)
+
 // Refuses a picked file before it uploads: one larger than its group takes,
 // or one of a type no group names when no group takes text.
 export function checkUpload(file: File, groups: readonly FileGroup[]) {

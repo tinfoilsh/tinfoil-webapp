@@ -2057,6 +2057,61 @@ it.each([
   },
 )
 
+it.each([
+  ['a data file in a chat with a Bunker', 'sales.csv', {}, true],
+  ['a document', 'report.pdf', {}, false],
+  ['a data file on the free plan', 'sales.csv', { premium: false }, false],
+  ['a data file without a Bunker', 'sales.csv', { bunker: false }, false],
+  ['a data file in a local chat', 'sales.csv', { cloud: false }, false],
+])(
+  'points to a Bunker of your own only for a large data file one could hold: %s',
+  async (_, name, { premium = true, bunker = true, cloud = true }, points) => {
+    chatPage.premium = premium
+    signIn({
+      cloud,
+      session: {
+        ...testSession,
+        features: {
+          ...testSession.features,
+          bunker,
+          bunkerManagedKeys: bunker,
+        },
+        composer: {
+          ...testSession.composer,
+          attachments: [
+            { accept: ['.txt', '.csv'], maxBytes: 50 * MB },
+            { accept: ['.pdf'], maxBytes: 33 * MB },
+          ],
+        },
+      },
+    })
+    answerCloudRequests()
+    render(
+      <>
+        {view()}
+        <Toaster />
+      </>,
+    )
+    await screen.findByRole('textbox', { name: 'Message' })
+    const file = new File(['too large'], name)
+    Object.defineProperty(file, 'size', { value: 50 * MB + 1 })
+
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [file] },
+    })
+
+    await screen.findByText('Processing failed')
+    const link = screen.queryByRole('link', { name: 'a Bunker of your own' })
+    if (points) {
+      expect(link).toHaveAttribute('href', 'https://tinfoil.sh/bunkers')
+      expect(link!.parentElement).toHaveTextContent(
+        'Text file exceeds the limit of 50MB. For larger files, use a Bunker of your own.',
+      )
+    } else expect(link).not.toBeInTheDocument()
+    expect(client.upload).not.toHaveBeenCalled()
+  },
+)
+
 // The questions the new chat screen suggests, in order.
 async function suggestedQuestions() {
   const list = await screen.findByRole('list', { name: 'Suggested questions' })

@@ -2,7 +2,6 @@
 
 import { cn } from '@/components/ui/utils'
 import { REQUEST_UPGRADE_EVENT } from '@/constants/chat-events'
-import { BUNKERS_URL } from '@/constants/external-links'
 import {
   ERROR_ACTIONS,
   ERROR_CODES,
@@ -34,6 +33,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react'
+import { OwnBunkerLink } from './own-bunker-link'
 
 export type StreamErrorInfo = {
   message: string
@@ -148,17 +148,7 @@ const CLASSIFICATIONS: Record<
     suggestion: (
       <>
         Files made so far are still in this chat, so you can ask Chat to
-        continue. For longer jobs, use{' '}
-        <a
-          href={BUNKERS_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          className="underline underline-offset-2"
-        >
-          a Bunker of your own
-        </a>
-        .
+        continue. For longer jobs, use <OwnBunkerLink />.
       </>
     ),
   },
