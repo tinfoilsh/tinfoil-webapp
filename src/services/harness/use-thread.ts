@@ -1,3 +1,4 @@
+import { safeHttpsUrl } from '@/components/chat/own-bunker-link'
 import {
   isPresetModelAvailable,
   isValidReasoningEffort,
@@ -972,8 +973,8 @@ export function useThread(
               suggestion:
                 bunkerTimeout.suggestion ||
                 'Files made so far are still in this chat, so you can ask Chat to continue.',
-              ...(bunkerConfig?.dedicatedUrl
-                ? { dedicatedUrl: bunkerConfig.dedicatedUrl }
+              ...(safeHttpsUrl(bunkerConfig?.dedicatedUrl)
+                ? { dedicatedUrl: safeHttpsUrl(bunkerConfig?.dedicatedUrl) }
                 : {}),
             },
           }

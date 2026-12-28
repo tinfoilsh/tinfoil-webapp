@@ -467,9 +467,8 @@ it('shows inspected image and published artifact steps in the Bunker panel', asy
 // Sends a message whose reply works in the Bunker until its time runs out.
 async function runOutOfTime({
   research = false,
-  structured = true,
   session,
-}: { research?: boolean; structured?: boolean; session?: Session } = {}) {
+}: { research?: boolean; session?: Session } = {}) {
   openChat([], undefined, session)
   await screen.findByText('There are 41 rows.')
   client.events.mockImplementationOnce(async function* () {
@@ -513,7 +512,7 @@ async function runOutOfTime({
         threadId: CHAT_ID,
         runId: 'run-long',
         code: 'RUN_TIMEOUT',
-        ...(structured && !research
+        ...(!research
           ? {
               kind: 'bunker',
               action: 'stop',

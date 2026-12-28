@@ -143,7 +143,7 @@ import { useStableHandlers } from './hooks/use-stable-handlers'
 import { useSuggestedQuestions } from './hooks/use-suggested-questions'
 import { useVoiceMode, voiceErrorMessage } from './hooks/use-voice-mode'
 import { MessageQueue } from './message-queue'
-import { OwnBunkerLink } from './own-bunker-link'
+import { OwnBunkerLink, safeHttpsUrl } from './own-bunker-link'
 import { PageNotice } from './page-notice'
 import { openProjectChat } from './project-navigation'
 import { QuoteSelectionPopover } from './quote-selection-popover'
@@ -1849,7 +1849,7 @@ export function ChatInterface({
     groups: readonly FileGroup[] | undefined,
     fallback?: string,
   ) => {
-    const dedicatedUrl = session?.bunker?.dedicatedUrl
+    const dedicatedUrl = safeHttpsUrl(session?.bunker?.dedicatedUrl)
     const pointsToOwnBunker =
       bunkerAvailable &&
       isPremium &&
