@@ -1,7 +1,8 @@
 import { Dialog, Transition } from '@headlessui/react'
 import { TfBoxX } from '@tinfoilsh/tinfoil-icons'
-import { Fragment, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useState, type CSSProperties, type ReactNode } from 'react'
 import { Button } from './button'
+import { useDialogEnterToConfirm } from './use-dialog-enter'
 import { cn } from './utils'
 
 interface ModalProps {
@@ -19,6 +20,8 @@ interface ModalProps {
   dismissible?: boolean
   /** When true, nothing closes the modal and its close button is disabled, as while it waits on an answer */
   closeDisabled?: boolean
+  /** When false, pressing Enter does not automatically trigger the primary action */
+  enterToConfirm?: boolean
 }
 
 const noop = () => {}
@@ -33,7 +36,11 @@ export function Modal({
   showCloseButton = true,
   dismissible = true,
   closeDisabled = false,
+  enterToConfirm = true,
 }: ModalProps) {
+  const [panelElement, setPanelElement] = useState<HTMLElement | null>(null)
+  useDialogEnterToConfirm(panelElement, isOpen && enterToConfirm)
+
   return (
     <Transition appear show={isOpen} as={Fragment}>
       <Dialog
@@ -65,11 +72,13 @@ export function Modal({
               leaveTo="opacity-0 scale-95"
             >
               <Dialog.Panel
+                ref={setPanelElement}
                 className={cn(
                   'relative w-full max-w-md transform overflow-hidden rounded-site-lg border border-border-subtle bg-surface-card p-6 text-left align-middle shadow-xl transition-all',
                   className,
                 )}
               >
+                {children}
                 {showCloseButton && (
                   <Button
                     variant="ghost"
@@ -82,7 +91,6 @@ export function Modal({
                     <TfBoxX aria-hidden="true" />
                   </Button>
                 )}
-                {children}
               </Dialog.Panel>
             </Transition.Child>
           </div>
