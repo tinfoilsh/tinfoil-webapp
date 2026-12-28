@@ -84,6 +84,7 @@ const MAX_ACTION_WAIT_MS = 5 * 60_000
 const RESUME_PROMPT =
   'Continue my previous task. First observe the current browser state. Reconcile any action that may already have completed before taking another action.'
 const MS_PER_SECOND = 1000
+const OFFLINE_TIMER_RETRY_MS = 60 * MS_PER_SECOND
 // An action the chat service stopped waiting for before it was carried out.
 const ACTION_EXPIRED = 'ACTION_EXPIRED'
 // What cuts a task short through nothing the user did or has to see to. The
@@ -1533,12 +1534,16 @@ export class TaskController {
   }
 
   private async scheduleTaskTimer(task: Task) {
-    if (task.timer && navigator.onLine !== false) {
-      await this.timers.schedule(task.id, Date.parse(task.timer.fireAt))
-      return
-    }
-    if (!task.timer?.repeat) task.timer = undefined
-    await this.timers.clear(task.id)
+    const offline = navigator.onLine === false
+    if (offline && !task.timer?.repeat) task.timer = undefined
+    if (!task.timer) return this.timers.clear(task.id)
+    const due = Date.parse(task.timer.fireAt)
+    // Chrome may miss the worker's online event. Keep an alarm without
+    // moving the saved deadline, so reconnecting can still catch up.
+    const wake = offline
+      ? Math.max(due, Date.now() + OFFLINE_TIMER_RETRY_MS)
+      : due
+    await this.timers.schedule(task.id, wake)
   }
 
   private async restoreTaskTimer(task: Task) {
