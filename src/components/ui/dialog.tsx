@@ -39,8 +39,8 @@ const DialogContent = React.forwardRef<
   const setRef = React.useCallback(
     (node: HTMLDivElement | null) => {
       setDialogElement(node)
-      if (typeof ref === 'function') ref(node)
-      else if (ref) ref.current = node
+      if (typeof ref === 'function') return ref(node)
+      if (ref) ref.current = node
     },
     [ref],
   )

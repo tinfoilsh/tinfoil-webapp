@@ -6,6 +6,7 @@ const INTERACTIVE_ENTER_SELECTOR = [
   'textarea',
   '[contenteditable="true"]',
   '[contenteditable=""]',
+  '[contenteditable="plaintext-only"]',
   'a[href]',
   'button',
   'select',
@@ -24,7 +25,9 @@ const INTERACTIVE_ENTER_SELECTOR = [
 
 const NATIVE_ENTER_INPUT_TYPES = new Set([
   'button',
+  'checkbox',
   'submit',
+  'radio',
   'reset',
   'file',
   'image',
@@ -46,7 +49,10 @@ function isElementVisible(element: HTMLElement): boolean {
   if (!element.isConnected) return false
   if (element.closest('[hidden], [aria-hidden="true"]')) return false
   if (typeof element.checkVisibility === 'function') {
-    return element.checkVisibility()
+    return element.checkVisibility({
+      opacityProperty: true,
+      visibilityProperty: true,
+    })
   }
   let current: HTMLElement | null = element
   while (current) {
@@ -130,7 +136,12 @@ export function useDialogEnterToConfirm(
       if (!withinDialog && !fallbackTarget) return
 
       if (withinDialog && target) {
-        if (target.closest(INTERACTIVE_ENTER_SELECTOR)) return
+        if (
+          (target instanceof HTMLElement && target.isContentEditable) ||
+          target.closest(INTERACTIVE_ENTER_SELECTOR)
+        ) {
+          return
+        }
         if (target instanceof HTMLInputElement) {
           if (NATIVE_ENTER_INPUT_TYPES.has(target.type)) return
           if (target.hasAttribute('aria-autocomplete')) return
