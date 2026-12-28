@@ -241,7 +241,9 @@ export const URLFetchProcess = memo(function URLFetchProcess({
       hidePassedFooter={hidePassedFooter}
       isItemPending={(fetch) => fetch.status === 'fetching'}
       isItemError={(fetch) =>
-        fetch.status === 'failed' || fetch.status === 'blocked'
+        fetch.status === 'failed' ||
+        fetch.status === 'blocked' ||
+        fetch.injectionCheck === 'blocked'
       }
       getItemBadge={getFetchInjectionStatus}
     />
@@ -260,7 +262,8 @@ export function getWebDownloadHeaderLabel(
     return `Downloading ${count} file${count === 1 ? '' : 's'}`
   }
   const completedCount = downloads.filter(
-    (download) => download.status === 'completed',
+    (download) =>
+      download.status === 'completed' && download.injectionCheck !== 'blocked',
   ).length
   if (completedCount === 0) {
     const allBlocked =
@@ -298,7 +301,9 @@ export const WebDownloadProcess = memo(function WebDownloadProcess({
       hidePassedFooter={hidePassedFooter}
       isItemPending={(download) => download.status === 'downloading'}
       isItemError={(download) =>
-        download.status === 'failed' || download.status === 'blocked'
+        download.status === 'failed' ||
+        download.status === 'blocked' ||
+        download.injectionCheck === 'blocked'
       }
       getItemBadge={getDownloadInjectionStatus}
     />

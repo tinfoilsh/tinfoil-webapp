@@ -770,9 +770,18 @@ function toolBlock(
         check =
           batchInjection?.status === 'unavailable' ? 'unavailable' : failedCheck
       }
-    } else if (batchInjection?.status === 'blocked') {
+    } else if (
+      batchInjection?.status === 'blocked' ||
+      sources.some((source) => source.injectionCheck === 'blocked')
+    ) {
       downloadStatus = 'blocked'
       check = 'blocked'
+    } else if (
+      batchInjection?.status === 'unavailable' ||
+      sources.some((source) => source.injectionCheck === 'unavailable')
+    ) {
+      downloadStatus = 'failed'
+      check = 'unavailable'
     } else {
       downloadStatus = 'completed'
       check =

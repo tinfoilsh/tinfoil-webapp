@@ -135,7 +135,10 @@ export function getDownloadInjectionStatus(
   if (download.status === 'blocked' || download.injectionCheck === 'blocked') {
     return 'blocked'
   }
-  if (download.injectionCheck === 'unavailable') {
+  if (
+    download.status === 'failed' &&
+    download.injectionCheck === 'unavailable'
+  ) {
     return 'unavailable'
   }
   if (download.status === 'completed' && download.injectionCheck === 'passed') {

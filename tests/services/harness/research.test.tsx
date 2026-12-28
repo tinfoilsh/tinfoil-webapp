@@ -521,7 +521,8 @@ describe('deep research', () => {
         ),
       ).resolves.toBe(true)
     })
-    expect(client.steerResearch).toHaveBeenCalledExactlyOnceWith(
+    expect(client.post).toHaveBeenCalledWith(
+      '/v1/threads/steer',
       {
         key: KEY,
         threadId: THREAD_ID,
@@ -625,13 +626,15 @@ describe('deep research', () => {
     })
     await waitFor(() => expect(hook.result.current.canSteerResearch).toBe(true))
 
+    const steerPosts = () =>
+      client.post.mock.calls.filter(([path]) => path === '/v1/threads/steer')
+
     // Attempt 1 fails with a network drop.
     await expect(
       hook.result.current.steer('  Focus on Maine  '),
     ).rejects.toMatchObject({ code: 'CONNECTION' })
-    const firstId = (
-      client.steerResearch.mock.calls[0][0] as { clientRequestId: string }
-    ).clientRequestId
+    const firstId = (steerPosts()[0][1] as { clientRequestId: string })
+      .clientRequestId
 
     // Attempt 2 retries the exact same trimmed text and reuses the same clientRequestId.
     failSteer = false
@@ -640,9 +643,8 @@ describe('deep research', () => {
         true,
       )
     })
-    const retryId = (
-      client.steerResearch.mock.calls[1][0] as { clientRequestId: string }
-    ).clientRequestId
+    const retryId = (steerPosts()[1][1] as { clientRequestId: string })
+      .clientRequestId
     expect(retryId).toBe(firstId)
 
     // Once accepted, sending the same text again later mints a fresh UUID.
@@ -651,9 +653,8 @@ describe('deep research', () => {
         true,
       )
     })
-    const postAcceptId = (
-      client.steerResearch.mock.calls[2][0] as { clientRequestId: string }
-    ).clientRequestId
+    const postAcceptId = (steerPosts()[2][1] as { clientRequestId: string })
+      .clientRequestId
     expect(postAcceptId).not.toBe(firstId)
 
     // When a failed steer's text is edited before retrying, a new UUID is minted.
@@ -661,9 +662,8 @@ describe('deep research', () => {
     await expect(
       hook.result.current.steer('Check New Hampshire'),
     ).rejects.toMatchObject({ code: 'CONNECTION' })
-    const nhId = (
-      client.steerResearch.mock.calls[3][0] as { clientRequestId: string }
-    ).clientRequestId
+    const nhId = (steerPosts()[3][1] as { clientRequestId: string })
+      .clientRequestId
 
     failSteer = false
     await act(async () => {
@@ -671,13 +671,372 @@ describe('deep research', () => {
         hook.result.current.steer('Check New Hampshire and Vermont'),
       ).resolves.toBe(true)
     })
-    const editedId = (
-      client.steerResearch.mock.calls[4][0] as { clientRequestId: string }
-    ).clientRequestId
+    const editedId = (steerPosts()[4][1] as { clientRequestId: string })
+      .clientRequestId
     expect(editedId).not.toBe(nhId)
 
     await act(async () => {
       releaseFinish()
+      await running
+    })
+  })
+
+  it('does not offer steering while continuing an interrupted research reply, and offers it when answering clarifying research questions', async () => {
+    const interruptedThread: Thread = {
+      ...stored,
+      messages: [
+        {
+          id: 'u_orig',
+          role: 'user',
+          createdAt: '2026-04-01T09:00:00Z',
+          content: 'Audit beacons.',
+          research: { version: 3 },
+        },
+        {
+          id: 'a_interrupted',
+          role: 'assistant',
+          createdAt: '2026-04-01T09:01:00Z',
+          isInterrupted: true,
+          research: { version: 3 },
+          timeline: [
+            {
+              id: 'th_1',
+              type: 'reasoning',
+              content: 'Searched Maine stations.',
+            },
+          ],
+        },
+      ],
+    }
+
+    signIn({ cloud: true, session: bunkerResearching })
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/session') return structuredClone(bunkerResearching)
+      if (path === '/v1/threads/get') return structuredClone(interruptedThread)
+      if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+      if (path === '/v1/keys/current') return { key_id: null }
+      if (path === '/v1/threads/steer') {
+        throw new HarnessError({
+          code: 'KEY_MISMATCH',
+          action: 'unlock',
+          message: 'Wrong key',
+        })
+      }
+      throw new Error(`Unexpected ${path}`)
+    })
+    const hook = renderHook(() => useThread(THREAD_ID, null))
+    await waitFor(() =>
+      expect(hook.result.current.chat.messages).toHaveLength(2),
+    )
+
+    let releaseContinue!: () => void
+    const continueGate = new Promise<void>((resolve) => {
+      releaseContinue = resolve
+    })
+    client.events.mockImplementationOnce(async function* () {
+      yield {
+        id: 0,
+        event: {
+          type: 'RUN_STARTED',
+          threadId: THREAD_ID,
+          runId: 'run-continue-1',
+          instance: 'instance-1',
+        },
+      }
+      yield {
+        id: 1,
+        event: {
+          type: 'MESSAGES_SNAPSHOT',
+          messages: interruptedThread.messages,
+          hasOlder: false,
+        },
+      }
+      await continueGate
+      yield {
+        id: 2,
+        event: {
+          type: 'RUN_FINISHED',
+          threadId: THREAD_ID,
+          runId: 'run-continue-1',
+          metadata: {},
+        },
+      }
+    })
+
+    let continuing!: Promise<boolean> | undefined
+    act(() => {
+      continuing = hook.result.current.continueReply(1, { options })
+    })
+    await waitFor(() => expect(hook.result.current.status).toBe('streaming'))
+    expect(hook.result.current.canSteerResearch).toBe(false)
+    await act(async () => {
+      releaseContinue()
+      await continuing
+    })
+    hook.unmount()
+
+    // Clarifying-questions research flow + KEY_MISMATCH handling on steerResearch.
+    const clarifyingThread: Thread = {
+      ...stored,
+      messages: [
+        {
+          id: 'u_ask',
+          role: 'user',
+          createdAt: '2026-04-01T09:00:00Z',
+          content: 'Research coastal stations.',
+          research: { version: 3 },
+        },
+        {
+          id: 'a_questions',
+          role: 'assistant',
+          createdAt: '2026-04-01T09:00:02Z',
+          timeline: [
+            {
+              id: 'tc_q',
+              type: 'tool_call',
+              toolCallId: 'tc_q',
+              name: 'render_questions',
+              arguments: '{"questions":[]}',
+              result: '{"ok":true}',
+            },
+          ],
+        },
+      ],
+    }
+
+    const { encryptionService } =
+      await import('@/services/encryption/encryption-service')
+    vi.spyOn(encryptionService, 'getKey').mockReturnValue('held-key')
+    vi.spyOn(encryptionService, 'getCurrentKeyBytes').mockReturnValue(
+      new Uint8Array(32).fill(7),
+    )
+
+    signIn({ cloud: true, session: bunkerResearching })
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/session') return structuredClone(bunkerResearching)
+      if (path === '/v1/threads/get') return structuredClone(clarifyingThread)
+      if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+      if (path === '/v1/keys/current') return { key_id: null }
+      if (path === '/v1/threads/steer') {
+        throw new HarnessError({
+          code: 'KEY_MISMATCH',
+          action: 'unlock',
+          message: 'Wrong key',
+        })
+      }
+      throw new Error(`Unexpected ${path}`)
+    })
+
+    const clarifiedHook = renderHook(() => useThread(THREAD_ID, null))
+    await waitFor(() =>
+      expect(clarifiedHook.result.current.chat.messages).toHaveLength(2),
+    )
+
+    let releaseSnapshot!: () => void
+    const snapshotGate = new Promise<void>((resolve) => {
+      releaseSnapshot = resolve
+    })
+    let releaseDone!: () => void
+    const doneGate = new Promise<void>((resolve) => {
+      releaseDone = resolve
+    })
+
+    client.events.mockImplementationOnce(async function* () {
+      yield {
+        id: 0,
+        event: {
+          type: 'RUN_STARTED',
+          threadId: THREAD_ID,
+          runId: 'run-clarified-1',
+          instance: 'instance-9',
+        },
+      }
+      await snapshotGate
+      yield {
+        id: 1,
+        event: {
+          type: 'MESSAGES_SNAPSHOT',
+          messages: [
+            ...clarifyingThread.messages,
+            {
+              id: 'u_ans',
+              role: 'user',
+              createdAt: '2026-04-01T09:02:00Z',
+              content: 'Maine and New Hampshire.',
+              research: { version: 3 },
+            },
+          ],
+          hasOlder: false,
+        },
+      }
+      await doneGate
+      yield {
+        id: 2,
+        event: {
+          type: 'RUN_FINISHED',
+          threadId: THREAD_ID,
+          runId: 'run-clarified-1',
+          metadata: {},
+        },
+      }
+    })
+
+    let answering!: Promise<boolean> | undefined
+    act(() => {
+      answering = clarifiedHook.result.current.send({
+        content: 'Maine and New Hampshire.',
+        options,
+      })
+    })
+    await waitFor(() =>
+      expect(clarifiedHook.result.current.canSteerResearch).toBe(true),
+    )
+
+    await expect(
+      clarifiedHook.result.current.steer('Include active stations'),
+    ).rejects.toMatchObject({ code: 'KEY_MISMATCH' })
+    expect(
+      client.post.mock.calls.some(([path]) => path === '/v1/keys/current'),
+    ).toBe(true)
+
+    await act(async () => {
+      releaseSnapshot()
+    })
+    expect(clarifiedHook.result.current.canSteerResearch).toBe(true)
+
+    await act(async () => {
+      releaseDone()
+      await answering
+    })
+  })
+
+  it('keeps fake client steerResearch bound to its own client instance across sign-ins, and ignores non-report blocks when gating steering', async () => {
+    signIn({ userId: 'alice', cloud: true, session: bunkerResearching })
+    const aliceClient = client
+    aliceClient.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/threads/steer') return { accepted: true }
+      return structuredClone(bunkerResearching)
+    })
+    signIn({ userId: 'bob', cloud: true, session: bunkerResearching })
+    const bobClient = client
+
+    await aliceClient.steerResearch({
+      threadId: THREAD_ID,
+      runId: 'run-alice',
+      clientRequestId: '00000000-0000-4000-8000-000000000099',
+      content: 'Alice steer',
+    })
+    expect(
+      aliceClient.post.mock.calls.some(
+        ([path]) => path === '/v1/threads/steer',
+      ),
+    ).toBe(true)
+    expect(
+      bobClient.post.mock.calls.some(([path]) => path === '/v1/threads/steer'),
+    ).toBe(false)
+
+    const hook = await openCloud(bunkerResearching)
+    let releaseArtifact!: () => void
+    const artifactGate = new Promise<void>((resolve) => {
+      releaseArtifact = resolve
+    })
+    let releaseEnd!: () => void
+    const endGate = new Promise<void>((resolve) => {
+      releaseEnd = resolve
+    })
+
+    client.events.mockImplementationOnce(async function* () {
+      yield {
+        id: 0,
+        event: {
+          type: 'RUN_STARTED',
+          threadId: THREAD_ID,
+          runId: 'run-nonreport',
+          instance: 'instance-5',
+        },
+      }
+      yield {
+        id: 1,
+        event: {
+          type: 'MESSAGES_SNAPSHOT',
+          messages: [
+            ...stored.messages,
+            {
+              id: 'u_nr',
+              role: 'user',
+              createdAt: '2026-04-01T09:15:00Z',
+              content: 'Analyze coastal weather stations.',
+              research: { version: 3 },
+            },
+          ],
+          hasOlder: false,
+        },
+      }
+      yield {
+        id: 2,
+        event: {
+          type: 'TOOL_CALL_START',
+          parentMessageId: 'msg_nr',
+          toolCallId: 'chart_1',
+          toolCallName: 'render_stock_chart',
+        },
+      }
+      yield {
+        id: 3,
+        event: {
+          type: 'TOOL_CALL_ARGS',
+          toolCallId: 'chart_1',
+          delta: '{"symbol":"TINF"}',
+        },
+      }
+      yield { id: 4, event: { type: 'TOOL_CALL_END', toolCallId: 'chart_1' } }
+      await artifactGate
+      yield {
+        id: 5,
+        event: {
+          type: 'TOOL_CALL_START',
+          parentMessageId: 'msg_nr',
+          toolCallId: 'art_1',
+          toolCallName: 'render_artifact_preview',
+        },
+      }
+      await endGate
+      yield {
+        id: 6,
+        event: {
+          type: 'RUN_FINISHED',
+          threadId: THREAD_ID,
+          runId: 'run-nonreport',
+          metadata: {},
+        },
+      }
+    })
+
+    let running!: Promise<boolean> | undefined
+    act(() => {
+      hook.result.current.setResearch(true)
+      running = hook.result.current.send({
+        content: 'Analyze coastal weather stations.',
+        options,
+      })
+    })
+    await waitFor(() => expect(hook.result.current.canSteerResearch).toBe(true))
+    await waitFor(() =>
+      expect(hook.result.current.chat.messages.at(-1)?.timeline).toHaveLength(
+        1,
+      ),
+    )
+    expect(hook.result.current.canSteerResearch).toBe(true)
+
+    await act(async () => {
+      releaseArtifact()
+    })
+    await waitFor(() =>
+      expect(hook.result.current.canSteerResearch).toBe(false),
+    )
+
+    await act(async () => {
+      releaseEnd()
       await running
     })
   })

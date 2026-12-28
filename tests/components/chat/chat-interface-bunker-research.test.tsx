@@ -598,7 +598,9 @@ describe('Bunker deep research in ChatInterface', () => {
     fireEvent.click(
       await screen.findByRole('button', { name: 'Steer research' }),
     )
-    await waitFor(() => expect(client.steerResearch).toHaveBeenCalledOnce())
+    const steerCalls = () =>
+      client.post.mock.calls.filter(([path]) => path === '/v1/threads/steer')
+    await waitFor(() => expect(steerCalls()).toHaveLength(1))
     expect(activeComposer()).toHaveValue(
       'Include post-2024 decommissioning records',
     )
@@ -606,8 +608,9 @@ describe('Bunker deep research in ChatInterface', () => {
     // Now allow the live steer and verify payload + draft clear.
     steerOutcome = () => ({ accepted: true })
     fireEvent.click(screen.getByRole('button', { name: 'Steer research' }))
-    await waitFor(() => expect(client.steerResearch).toHaveBeenCalledTimes(2))
-    expect(client.steerResearch).toHaveBeenLastCalledWith(
+    await waitFor(() => expect(steerCalls()).toHaveLength(2))
+    expect(steerCalls()[1]).toEqual([
+      '/v1/threads/steer',
       {
         key: KEY,
         threadId: CHAT_ID,
@@ -616,7 +619,7 @@ describe('Bunker deep research in ChatInterface', () => {
         content: 'Include post-2024 decommissioning records',
       },
       expect.any(AbortSignal),
-    )
+    ])
     await waitFor(() => expect(activeComposer()).toHaveValue(''))
 
     // Release the rest of the research run through report publication and export.
@@ -902,7 +905,11 @@ describe('Bunker deep research in ChatInterface', () => {
     fireEvent.click(
       await screen.findByRole('button', { name: 'Steer research' }),
     )
-    await waitFor(() => expect(client.steerResearch).toHaveBeenCalledOnce())
+    await waitFor(() =>
+      expect(
+        client.post.mock.calls.filter(([path]) => path === '/v1/threads/steer'),
+      ).toHaveLength(1),
+    )
 
     // Expand the sidebar and navigate to Second chat while steer is still in flight.
     fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }))

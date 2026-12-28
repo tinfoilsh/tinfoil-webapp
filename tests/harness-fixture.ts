@@ -275,7 +275,7 @@ export function signIn({
     CACHE_SECRET,
   )
   verificationWatchers.clear()
-  client = {
+  const fakeClient: FakeClient = {
     enclave: 'harness.example',
     workspace: null,
     verify: vi.fn(async () => VERIFICATION),
@@ -290,7 +290,7 @@ export function signIn({
       path === '/v1/session' ? structuredClone(session) : unexpected(path),
     ),
     steerResearch: vi.fn((input: unknown, signal?: AbortSignal) =>
-      client.post(ROUTES.steer, input, signal),
+      fakeClient.post(ROUTES.steer, input, signal),
     ),
     upload: vi.fn(async (path: string) => unexpected(path)),
     download: vi.fn(async (path: string) => unexpected(path)),
@@ -306,7 +306,8 @@ export function signIn({
     ),
     reportReply: vi.fn(async () => unexpected('reply report')),
   }
-  const api = new HarnessAPI(client as unknown as HarnessClient, userId)
+  client = fakeClient
+  const api = new HarnessAPI(fakeClient as unknown as HarnessClient, userId)
   const unlocked = !!userId && !locked
   if (unlocked) vi.spyOn(api, 'key').mockReturnValue(KEY)
   activateAPI(api)

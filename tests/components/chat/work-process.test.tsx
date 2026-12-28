@@ -468,6 +468,36 @@ describe('WorkProcess once the run has finished', () => {
     ).toBeInTheDocument()
     expect(screen.queryByText(/Downloaded 0 files/)).toBeNull()
 
+    fireEvent.click(screen.getByRole('button', { name: 'Download blocked' }))
+    expect(screen.getByText('evil.test/report.pdf')).toHaveClass('line-through')
+
+    rerender(
+      <WorkProcess
+        blocks={[
+          thinking('t0'),
+          {
+            type: 'web_download',
+            id: 'd_check_blocked',
+            downloads: [
+              {
+                id: 'd_check_blocked',
+                url: 'https://evil.test/sneaky.pdf',
+                status: 'completed',
+                injectionCheck: 'blocked',
+              },
+            ],
+          },
+        ]}
+        isActive={false}
+        isDarkMode={false}
+        research
+      />,
+    )
+    expect(
+      screen.getByRole('button', { name: 'Download blocked' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('evil.test/sneaky.pdf')).toHaveClass('line-through')
+
     rerender(
       <WorkProcess
         blocks={[
@@ -496,7 +526,6 @@ describe('WorkProcess once the run has finished', () => {
     )
     expect(screen.queryByText(/Downloaded 0 files/)).toBeNull()
 
-    // A completed download whose injection check reported unavailable still surfaces Check unavailable.
     rerender(
       <WorkProcess
         blocks={[
@@ -508,7 +537,7 @@ describe('WorkProcess once the run has finished', () => {
               {
                 id: 'd_unavail',
                 url: 'https://sec.test/unscreened.pdf',
-                status: 'completed',
+                status: 'failed',
                 injectionCheck: 'unavailable',
               },
             ],
@@ -522,6 +551,9 @@ describe('WorkProcess once the run has finished', () => {
     await waitFor(() =>
       expect(screen.getAllByText('Check unavailable')).toHaveLength(2),
     )
+    expect(
+      screen.getByRole('button', { name: 'Download failed' }),
+    ).toBeInTheDocument()
   })
 })
 

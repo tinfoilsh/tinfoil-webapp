@@ -664,17 +664,11 @@ export class HarnessAPI {
     return this.client.reportReply(report, this.lifetime.signal)
   }
 
-  async steerResearch(
+  steerResearch(
     input: SteerInput,
-    { signal, keyless = false }: RequestOptions = {},
+    options: RequestOptions = {},
   ): Promise<SteerResponse> {
-    const requestSignal = this.signal({ signal, keyless })
-    const result = await this.client.steerResearch(
-      { ...this.keyed(keyless), ...input },
-      requestSignal,
-    )
-    requestSignal.throwIfAborted()
-    return result
+    return this.post<SteerResponse>(ROUTES.steer, input, options)
   }
 
   async refresh({ credentials = false }: { credentials?: boolean } = {}) {
