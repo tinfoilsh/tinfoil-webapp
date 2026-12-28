@@ -11,10 +11,7 @@ export * from '@tinfoil/chat-client/client'
 // The local stack's harness runs in no enclave, so there is nothing to attest.
 const localConnect: Connect = async () => ({
   fetch: (input, init) => fetch(input, init),
-  ensureVerified: async () =>
-    ({
-      toJSON: () => ({ steps: [], metadata: {} }),
-    }) as unknown as Verification,
+  ensureVerified: async () => ({}) as Verification,
 })
 
 export class HarnessClient extends SharedHarnessClient {

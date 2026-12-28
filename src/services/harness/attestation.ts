@@ -1,3 +1,4 @@
+import { LOCAL_STACK } from '@/config'
 import {
   verifyAndDocument,
   type VerificationDocument,
@@ -5,10 +6,13 @@ import {
 import type { Verification } from './client'
 import { harnessAPI } from './runtime'
 
+// The local stack has no enclave to verify, so its verification stays pending.
+const unattested = new Promise<never>(() => {})
+
 // Verifies the chat service's enclave, which every request does before it
 // is sent; the first verification is shared.
 export function verifyChatService(): Promise<Verification> {
-  return harnessAPI().client.verify()
+  return LOCAL_STACK ? unattested : harnessAPI().client.verify()
 }
 
 // Tells the listener whether each later attempt to verify the chat service's
@@ -26,5 +30,6 @@ export function watchChatService(listener: (verified: boolean) => void) {
 // where one that the verifier rejected failed. Any other failure, such as a
 // connection that dropped, rejects, so that the caller can try again.
 export async function verificationDocument(): Promise<VerificationDocument> {
+  if (LOCAL_STACK) return unattested
   return (await verifyAndDocument(harnessAPI().client)).document
 }

@@ -21,14 +21,20 @@ http://localhost:3000/dev lists pages that preview the onboarding and cloud sync
 
 ### Without Clerk or a deployed harness
 
-Start `cmd/localstack` from the [harness repository](https://github.com/tinfoilsh/confidential-tinfoil-harness), then:
+In the [harness repository](https://github.com/tinfoilsh/confidential-tinfoil-harness), with your Tinfoil API key:
+
+```bash
+TINFOIL_API_KEY=... GOWORK=off go run ./cmd/localstack
+```
+
+Then here:
 
 ```bash
 npm install
 npm run dev:local
 ```
 
-https://localhost:3000 is signed in as a local account on the free plan, without a `.env.local`. Signing out works, and `/signin` signs back in. The first run asks for your password to trust a local certificate. Nothing is attested, so the app's verification indicators mean nothing here. `nix develop` provides Node.js and `certutil`.
+http://localhost:3000 is signed in as a local account on the free plan, without a `.env.local`. Signing out works, and `/signin` signs back in. The local harness is not attested, so verification stays pending. `nix develop` provides Node.js.
 
 ## Testing
 

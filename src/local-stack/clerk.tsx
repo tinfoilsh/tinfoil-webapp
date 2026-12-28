@@ -1,4 +1,5 @@
 // Stands in for @clerk/react under `npm run dev:local`, with one local account.
+import { API_BASE_URL } from '@/config'
 import { useRouter } from 'next/router'
 import { useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react'
 
@@ -7,78 +8,89 @@ const SIGN_IN_PAGES = ['/signin', '/signup']
 const SIGNED_OUT_COOKIE = 'local-stack-signed-out=1'
 const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365
 const METADATA_KEY = 'local-stack-metadata'
+const CHANGES_CHANNEL = 'local-stack-account'
+const TOTP = { uri: 'otpauth://totp/local?secret=LOCAL', secret: 'LOCAL' }
 
-interface Account {
-  signedOut: boolean
-  unsafeMetadata: Record<string, unknown>
-}
-
-const listeners = new Set<() => void>()
-let cached: Account | undefined
+type Metadata = Record<string, unknown>
 
 // A cookie, as Clerk's session is: the app's sign-out clears local storage.
-const read = (): Account =>
-  (cached ??= {
-    signedOut: document.cookie.includes(SIGNED_OUT_COOKIE),
-    unsafeMetadata: JSON.parse(localStorage.getItem(METADATA_KEY) ?? '{}'),
-  })
+const readSignedOut = () => document.cookie.includes(SIGNED_OUT_COOKIE)
+const readMetadata = () => localStorage.getItem(METADATA_KEY) ?? '{}'
 
-function write(change: Partial<Account>) {
-  cached = { ...read(), ...change }
-  const maxAge = cached.signedOut ? COOKIE_MAX_AGE_SECONDS : 0
-  document.cookie = `${SIGNED_OUT_COOKIE}; path=/; max-age=${maxAge}`
-  localStorage.setItem(METADATA_KEY, JSON.stringify(cached.unsafeMetadata))
-  listeners.forEach((listener) => listener())
-}
-
+// The channel reaches this tab's subscribers and every other tab's.
 function subscribe(listener: () => void) {
-  listeners.add(listener)
-  return () => void listeners.delete(listener)
+  const channel = new BroadcastChannel(CHANGES_CHANNEL)
+  channel.onmessage = listener
+  return () => channel.close()
 }
 
-const useAccount = () => useSyncExternalStore(subscribe, read, () => undefined)
+function announce() {
+  const channel = new BroadcastChannel(CHANGES_CHANNEL)
+  channel.postMessage(null)
+  channel.close()
+}
+
+function setSignedOut(signedOut: boolean) {
+  const maxAge = signedOut ? COOKIE_MAX_AGE_SECONDS : 0
+  document.cookie = `${SIGNED_OUT_COOKIE}; path=/; max-age=${maxAge}`
+  announce()
+}
+
+async function save({ unsafeMetadata }: { unsafeMetadata?: Metadata }) {
+  const merged = { ...JSON.parse(readMetadata()), ...unsafeMetadata }
+  localStorage.setItem(METADATA_KEY, JSON.stringify(merged))
+  announce()
+}
 
 const getToken = async () =>
-  read().signedOut ? null : (await fetch('/api/local/session-token')).text()
-const signOut = async () => write({ signedOut: true })
-const save = async ({ unsafeMetadata }: Partial<Account>) =>
-  write({ unsafeMetadata: { ...read().unsafeMetadata, ...unsafeMetadata } })
+  readSignedOut()
+    ? null
+    : (await fetch(`${API_BASE_URL}/api/local/session-token`)).text()
+const signOut = async () => setSignedOut(true)
+
+const useSignedOut = () =>
+  useSyncExternalStore(subscribe, readSignedOut, () => undefined)
 
 export function useAuth() {
-  const account = useAccount()
-  const isSignedIn = account && !account.signedOut
+  const signedOut = useSignedOut()
+  const isLoaded = signedOut !== undefined
   return {
-    isLoaded: !!account,
-    isSignedIn,
-    userId: account && (isSignedIn ? USER_ID : null),
+    isLoaded,
+    isSignedIn: isLoaded ? !signedOut : undefined,
+    userId: isLoaded ? (signedOut ? null : USER_ID) : undefined,
     getToken,
     signOut,
   }
 }
 
 export function useUser() {
-  const account = useAccount()
-  const user = useMemo(
-    () =>
-      account && !account.signedOut
-        ? {
-            id: USER_ID,
-            firstName: 'Local',
-            lastName: 'Developer',
-            emailAddresses: [{ emailAddress: 'developer@localhost' }],
-            hasImage: false,
-            imageUrl: '',
-            publicMetadata: {},
-            unsafeMetadata: account.unsafeMetadata,
-            totpEnabled: false,
-            update: save,
-            updateMetadata: save,
-            reload: async () => {},
-          }
-        : null,
-    [account],
-  )
-  return { isLoaded: !!account, isSignedIn: !!user, user }
+  const signedOut = useSignedOut()
+  const metadata = useSyncExternalStore(subscribe, readMetadata, () => '{}')
+  const user = useMemo(() => {
+    if (signedOut !== false) return null
+    const unsafeMetadata = JSON.parse(metadata) as Metadata
+    return {
+      id: USER_ID,
+      firstName: 'Local',
+      lastName: 'Developer',
+      emailAddresses: [{ emailAddress: 'developer@localhost' }],
+      hasImage: false,
+      imageUrl: '',
+      publicMetadata: {},
+      unsafeMetadata,
+      update: save,
+      updateMetadata: save,
+      reload: async () => {},
+      totpEnabled: unsafeMetadata.totpEnabled === true,
+      createTOTP: async () => TOTP,
+      verifyTOTP: async () => {
+        await save({ unsafeMetadata: { totpEnabled: true } })
+        return { verified: true, backupCodes: [] }
+      },
+      disableTOTP: () => save({ unsafeMetadata: { totpEnabled: false } }),
+    }
+  }, [signedOut, metadata])
+  return { isLoaded: signedOut !== undefined, isSignedIn: !!user, user }
 }
 
 // The sign-in pages drive Clerk's own flow, so they are replaced by signing in.
@@ -87,7 +99,7 @@ export function ClerkProvider({ children }: { children: ReactNode }) {
   const isSignInPage = SIGN_IN_PAGES.includes(router.pathname)
   useEffect(() => {
     if (!isSignInPage) return
-    write({ signedOut: false })
+    setSignedOut(false)
     void router.replace('/')
   }, [isSignInPage, router])
   return isSignInPage ? null : children
