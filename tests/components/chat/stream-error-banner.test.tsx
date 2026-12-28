@@ -276,6 +276,51 @@ describe('StreamErrorBanner', () => {
     )
   })
 
+  it('points a Bunker job that ran out of time to a longer-running Bunker instead of starting it over', () => {
+    render(
+      <StreamErrorBanner
+        error={{
+          code: 'RUN_TIMEOUT',
+          action: 'retry',
+          message: 'The reply ran out of time',
+          usedBunker: true,
+        }}
+        isDarkMode={false}
+        onRetry={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'This job reached the 30-minute limit',
+    )
+    expect(
+      screen.getByRole('link', { name: 'a Bunker of your own' }),
+    ).toHaveAttribute('href', 'https://tinfoil.sh/bunkers')
+    expect(
+      screen.queryByRole('button', { name: /Resend|Try again/ }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('does not mention files or Bunkers when the reply that ran out of time used none', () => {
+    const onRetry = vi.fn()
+    render(
+      <StreamErrorBanner
+        error={{
+          code: 'RUN_TIMEOUT',
+          action: 'retry',
+          message: 'The reply ran out of time',
+          usedBunker: false,
+        }}
+        isDarkMode={false}
+        onRetry={onRetry}
+        onDismiss={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/files|Bunker/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(onRetry).toHaveBeenCalledOnce()
+  })
+
   it('explains a chat that could not be compacted, and offers to try again', () => {
     const onRetry = vi.fn()
     render(

@@ -178,6 +178,8 @@ export const ERROR_CODES = {
   // A run's browser did not answer an action in the time the harness waits.
   browserTimeout: 'BROWSER_TIMEOUT',
   runInFlight: 'RUN_IN_FLIGHT',
+  // A run whose time ran out, which keeps what it replied.
+  runTimeout: 'RUN_TIMEOUT',
   quotaExhausted: 'QUOTA_EXHAUSTED',
   // A deep research started within the hour of the last one. Only another
   // research waits; the chat is not limited.
