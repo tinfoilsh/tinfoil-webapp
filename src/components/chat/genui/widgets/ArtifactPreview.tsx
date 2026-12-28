@@ -676,8 +676,8 @@ function CardPicture({ svg }: { svg: string }) {
   return (
     <SvgPreview
       code={svg}
-      className="flex w-full justify-center border-b border-border-subtle bg-white p-3"
-      imageClassName="h-auto max-h-80 w-full object-contain"
+      className="w-full border-b border-border-subtle bg-white @container"
+      imageClassName="h-auto max-h-[100cqw] w-full object-contain"
     />
   )
 }
@@ -762,6 +762,7 @@ function ArtifactPreviewInlineCard({
   useEffect(() => {
     if (
       !shouldAutoOpen ||
+      isPicture(detail.source) ||
       detail.source.type === 'mermaid' ||
       hasAutoOpenedRef.current ||
       window.innerWidth < CONSTANTS.MOBILE_BREAKPOINT
