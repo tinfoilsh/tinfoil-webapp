@@ -83,6 +83,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { TimerBanner } from '@tinfoil/chat-ui/timer-banner'
 import {
   BunkerAnnouncementModal,
+  isBunkerAnnouncementActive,
   isBunkerAnnouncementBlocking,
 } from '../modals/bunker-announcement-modal'
 import { SubscribePromptModal } from '../modals/subscribe-prompt-modal'
@@ -2080,6 +2081,7 @@ export function ChatInterface({
     passkeySetupFailed,
     passkeyRecoveryFailure,
     passkeyFirstTimePromptAvailable,
+    passkeyCheckPending,
     setupPasskey,
     setupFirstTimePasskey,
     showFirstTimePasskeyPrompt,
@@ -2601,12 +2603,11 @@ export function ChatInterface({
     !isTemporaryMode &&
     session?.features[BUNKER_FEATURE] === true &&
     session?.features[BUNKER_MANAGED_KEYS_FEATURE] === true
-  const announceBunker =
+  const bunkerAnnouncementBaseEligible =
     bunkerAvailable &&
     currentChat.isBlankChat &&
     !hasDraft &&
     !voice.active &&
-    keyReady &&
     isOnboardingReady &&
     !showOnboarding &&
     !showCloudSyncSetupModal &&
@@ -2625,6 +2626,10 @@ export function ChatInterface({
     !!isSignedIn &&
     !!user &&
     user.id === api.userId
+  const announceBunker =
+    bunkerAnnouncementBaseEligible &&
+    ((!keyLocked && isBunkerAnnouncementActive(api)) ||
+      (keyReady && !passkeyCheckPending))
   const bunkerAnnouncementBlocking =
     announceBunker &&
     dismissedBunkerAnnouncementApi !== api &&
@@ -2636,6 +2641,9 @@ export function ChatInterface({
     !showOnboarding &&
     !showCloudSyncSetupModal &&
     !passkeyFirstTimePromptAvailable &&
+    !passkeyRecoveryNeeded &&
+    !(cloudSyncReset && manualRecoveryNeeded) &&
+    !passkeyCheckPending &&
     !isSettingsModalOpen &&
     !bunkerAnnouncementBlocking &&
     !suppressIntroModals

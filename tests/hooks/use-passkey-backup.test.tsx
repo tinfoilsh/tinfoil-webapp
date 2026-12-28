@@ -645,4 +645,77 @@ describe('usePasskeyBackup', () => {
       })
     })
   })
+
+  it('reports passkeyCheckPending until passkey initialization settles', async () => {
+    let resolvePrf!: (supported: boolean) => void
+    let resolveDeviceState!: (
+      state: 'this-device' | 'other-device-only' | 'empty',
+    ) => void
+    mocks.isPrfSupported.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        resolvePrf = resolve
+      }),
+    )
+    mocks.validateCurrentPrimaryKey.mockResolvedValueOnce({
+      canWrite: true,
+      remoteState: 'exists',
+    })
+    mocks.getPasskeyDeviceState.mockReturnValueOnce(
+      new Promise<'this-device' | 'other-device-only' | 'empty'>((resolve) => {
+        resolveDeviceState = resolve
+      }),
+    )
+
+    const { result } = renderHook(() =>
+      usePasskeyBackup({ ...baseOptions, encryptionKey: 'key_existing' }),
+    )
+    expect(result.current.passkeyCheckPending).toBe(true)
+
+    await act(async () => {
+      resolvePrf(true)
+    })
+    await waitFor(() =>
+      expect(mocks.getPasskeyDeviceState).toHaveBeenCalledOnce(),
+    )
+    expect(result.current.passkeyCheckPending).toBe(true)
+
+    await act(async () => {
+      resolveDeviceState('this-device')
+    })
+
+    await waitFor(() => {
+      expect(result.current.passkeyCheckPending).toBe(false)
+      expect(result.current.passkeyActive).toBe(true)
+    })
+  })
+
+  it('re-initializes and clears passkeyCheckPending after a no-key user switch', async () => {
+    let resolveSecondPrf!: (supported: boolean) => void
+    const secondPrf = new Promise<boolean>((resolve) => {
+      resolveSecondPrf = resolve
+    })
+    mocks.isPrfSupported
+      .mockResolvedValueOnce(true)
+      .mockReturnValueOnce(secondPrf)
+    const { result, rerender } = renderHook(
+      ({ userId }) =>
+        usePasskeyBackup({
+          ...baseOptions,
+          user: { id: userId } as any,
+        }),
+      { initialProps: { userId: 'user_1' } },
+    )
+    await waitFor(() => expect(result.current.passkeyCheckPending).toBe(false))
+    expect(mocks.isPrfSupported).toHaveBeenCalledTimes(1)
+
+    rerender({ userId: 'user_2' })
+    await waitFor(() => expect(mocks.isPrfSupported).toHaveBeenCalledTimes(2))
+    expect(result.current.passkeyCheckPending).toBe(true)
+
+    await act(async () => {
+      resolveSecondPrf(true)
+      await secondPrf
+    })
+    await waitFor(() => expect(result.current.passkeyCheckPending).toBe(false))
+  })
 })

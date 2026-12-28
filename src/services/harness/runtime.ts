@@ -815,8 +815,10 @@ export class HarnessAPI {
       if (writes === this.profileWrites) break
     }
     this.lifetime.signal.throwIfAborted()
+    const next = isCloudSyncEnabled()
+    if (next === this.cloudSync) return
     this.changeTokens = undefined
-    if (!this.cloud && this.userId && isCloudSyncEnabled()) {
+    if (!this.cloud && this.userId && next) {
       try {
         localStorage.setItem(
           workspaceStorageKey(USER_PREFS_PENDING_PROFILE_MERGE),
@@ -830,7 +832,7 @@ export class HarnessAPI {
         throw cause
       }
     }
-    this.cloudSync = isCloudSyncEnabled()
+    this.cloudSync = next
     publish({ cloud: this.cloud })
     if (!this.cloud && this.profileSource === 'cloud' && view.profileReady) {
       saveLocalProfile(view.profile, true)

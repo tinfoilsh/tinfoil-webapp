@@ -29,6 +29,10 @@ const HIGHLIGHTS = [
 const shown = new WeakMap<HarnessAPI, 'saving' | 'saved' | 'retry'>()
 const active = new WeakSet<HarnessAPI>()
 
+export function isBunkerAnnouncementActive(api: HarnessAPI): boolean {
+  return active.has(api)
+}
+
 export function isBunkerAnnouncementBlocking(
   api: HarnessAPI,
   user: NonNullable<ReturnType<typeof useUser>['user']>,
