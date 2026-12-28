@@ -325,17 +325,18 @@ paths:
   /v1/threads/steer:
     post:
       operationId: steerResearch
-      summary: Steer a live deep research run
+      summary: Steer a live deep research or Bunker run
       tags: [runs]
       description: |
         Delivers a live steering instruction to an active deep research run
-        before it begins writing its final report, without cancelling the run
-        or consuming another hourly research slot. The instruction is applied at
-        the next research turn boundary and recorded as a research_steer step on
-        the reply's timeline. An identical retry with the same clientRequestId
-        is accepted; a different instruction under the same clientRequestId is
+        before it begins writing its final report, or to an active Bunker run
+        before it begins its final answer, without cancelling the run or
+        consuming another hourly research slot. The instruction is applied at
+        the next turn boundary and recorded as a research_steer step on the
+        reply's timeline. An identical retry with the same clientRequestId is
+        accepted; a different instruction under the same clientRequestId is
         refused with REVISION_CONFLICT, and steering a run that is not
-        accepting research steering is refused with RUN_IN_FLIGHT.
+        accepting live steering is refused with RUN_IN_FLIGHT.
       parameters: [{$ref: "#/components/parameters/HarnessInstance"}]
       requestBody:
         required: true
@@ -676,11 +677,13 @@ paths:
       operationId: delete
       summary: Delete a chat
       description: >-
-        The harness handles workspace cleanup for all stored chats. Keep the
+        The harness handles workspace cleanup for all stored chats. Deleting
+        a chat can queue its encrypted working files for removal when the
+        harness next connects to the Bunker, before it uses the workspace. Keep the
         chat until the request succeeds. When moving to a device, save the
         transcript first and send its revision. On REVISION_CONFLICT fetch a
-        new transcript. While cleanup runs, the copied revision is temporarily
-        read-only. Retry an interrupted move with that revision. Abandoned
+        new transcript. The copied revision may be temporarily read-only
+        during the move. Retry an interrupted move with that revision. Abandoned
         reservations expire automatically.
       tags: [threads]
       requestBody:
@@ -704,6 +707,9 @@ paths:
     post:
       operationId: deleteAll
       summary: Delete every chat
+      description: >-
+        Workspace cleanup for each deleted chat follows the same rules as
+        /v1/threads/delete. Chats kept by the request retain their files.
       tags: [threads]
       requestBody:
         required: true
@@ -2407,7 +2413,7 @@ components:
         message: {type: string, description: "A description for logs and developers, in English. Clients choose what to show from the code and action."}
         display: {$ref: "#/components/schemas/ErrorDisplay"}
         action: {$ref: "#/components/schemas/ErrorAction"}
-        kind: {type: string, description: "For QUOTA_EXHAUSTED, the kind of quota: free_daily, hourly, or credits for a chat paid with API credits that can no longer pay. For CONTEXT_TOO_LARGE, ATTACHMENT_TOO_LARGE, MODEL_UNAVAILABLE or SUBSCRIPTION_REQUIRED, free_chat identifies a free plan restriction. For RUN_TIMEOUT, bunker identifies a non-research run that used the chat's Bunker, whose partial files remain in the chat. Shorten the full prompt (including history, attachments and tools), choose a model the session offers, or start a new chat instead of compacting."}
+        kind: {type: string, description: "For QUOTA_EXHAUSTED, the kind of quota: free_daily, hourly, or credits for a chat paid with API credits that can no longer pay. For CONTEXT_TOO_LARGE, ATTACHMENT_TOO_LARGE, MODEL_UNAVAILABLE or SUBSCRIPTION_REQUIRED, free_chat identifies a free plan restriction. For RUN_TIMEOUT or MAX_TURNS, bunker identifies a non-research run that used the chat's Bunker, whose partial files remain in the chat. Shorten the full prompt (including history, attachments and tools), choose a model the session offers, or start a new chat instead of compacting."}
         retryAfter: {type: integer, description: "Seconds to wait before retrying."}
         resetsAt: {$ref: "#/components/schemas/Timestamp"}
         status: {type: integer, description: "The status a downstream service answered with."}
@@ -2564,6 +2570,7 @@ components:
             projectExport is true while /v1/export accepts format project with a projectId for a signed-in caller.
             timers is true while a turn with options.timers offers set_timer and cancel_timer so web and browser extension clients can schedule follow-up wake-up turns locally.
             researchSteer is true while /v1/threads/steer accepts live steering updates for an active deep research run.
+            bunkerSteer is true while /v1/threads/steer accepts live steering updates for an active Bunker run.
           type: object
           additionalProperties: {type: boolean}
 
@@ -3363,7 +3370,7 @@ components:
         message: {type: string}
         display: {$ref: "#/components/schemas/ErrorDisplay"}
         action: {$ref: "#/components/schemas/ErrorAction"}
-        kind: {type: string, description: "As on a refusal, free_chat identifies a free plan restriction, and bunker identifies a RUN_TIMEOUT on a non-research run that used the chat's Bunker."}
+        kind: {type: string, description: "As on a refusal, free_chat identifies a free plan restriction, and bunker identifies a RUN_TIMEOUT or MAX_TURNS on a non-research run that used the chat's Bunker."}
         retryAfter: {type: integer}
         resetsAt: {$ref: "#/components/schemas/Timestamp"}
         status: {type: integer}
@@ -4080,6 +4087,11 @@ components:
       required: [script, summary]
       properties:
         script: {type: string, description: "The bash script the command runs."}
+        projectFiles:
+          type: array
+          maxItems: 64
+          items: {type: string}
+          description: "Project files requested read-only for this command under /workspace/project. The .files.jsonl catalog lists available filenames and extracted text copies."
         summary: {type: string, description: "What the command does, in a few plain words for the user."}
 
     RemoteBashResult:

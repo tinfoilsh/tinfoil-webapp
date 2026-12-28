@@ -769,11 +769,19 @@ export class RunController {
       !isContinue && (askedResearch || !!lastQuestion?.research)
     const byId = new Map(state.messages.map((message) => [message.id, message]))
     const isBunkerTimeout = (id: string) => {
-      if (event.type !== 'RUN_ERROR' || event.code !== ERROR_CODES.runTimeout)
+      if (event.type !== 'RUN_ERROR') return false
+      if (
+        event.code !== ERROR_CODES.runTimeout &&
+        event.code !== ERROR_CODES.maxTurns
+      )
         return false
       if (event.kind === BUNKER_TIMEOUT_KIND) return true
       if (event.kind) return false
-      return !isResearchRun && hasBunkerToolCall(byId.get(id))
+      return (
+        event.code === ERROR_CODES.runTimeout &&
+        !isResearchRun &&
+        hasBunkerToolCall(byId.get(id))
+      )
     }
     this.bunkerTimeouts.update((current) => {
       let changed = false
@@ -781,7 +789,11 @@ export class RunController {
       for (const id of replies) {
         if (isBunkerTimeout(id) && event.type === 'RUN_ERROR') {
           next.set(id, {
-            title: event.display?.title,
+            title:
+              event.display?.title ||
+              (event.code === ERROR_CODES.maxTurns
+                ? 'This job reached the step limit'
+                : undefined),
             suggestion: event.display?.suggestion,
           })
           changed = true

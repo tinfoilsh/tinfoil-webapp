@@ -22,6 +22,7 @@ import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
 import {
   TfAttachment,
   TfBoxX,
+  TfBunker,
   TfGlobe,
   TfGlobeX,
   TfQuote,
@@ -99,8 +100,9 @@ type ChatInputProps = {
   researchEnabled?: boolean
   researchAvailable?: boolean
   onResearchToggle?: () => void
-  // Sends a live steering note to an active deep research run.
+  // Sends a live steering note to an active deep research or Bunker run.
   onSteerResearch?: () => void
+  steerKind?: 'research' | 'bunker' | null
   isSteeringResearch?: boolean
   connectors?: ComposerConnectors
   // A spoken conversation in the chat, where the chat can have one.
@@ -137,6 +139,7 @@ export interface ComposerVoice {
 // Maximum number of characters displayed in the collapsed quote preview.
 const QUOTE_PREVIEW_MAX_LENGTH = 240
 const STEER_RESEARCH_PLACEHOLDER = 'Steer research or reply...'
+const STEER_BUNKER_PLACEHOLDER = 'Steer Bunker or reply...'
 const DEEP_RESEARCH_CLOUD_ONLY_HINT =
   'Deep research works only in chats saved to the cloud'
 
@@ -168,6 +171,7 @@ export const ChatInput = memo(function ChatInput({
   researchAvailable = true,
   onResearchToggle,
   onSteerResearch,
+  steerKind = null,
   isSteeringResearch = false,
   connectors,
   voice,
@@ -466,7 +470,11 @@ export const ChatInput = memo(function ChatInput({
       onFocus={handleInputFocus}
       inputMinHeight={inputMinHeight}
       placeholder={
-        !speaking && onSteerResearch ? STEER_RESEARCH_PLACEHOLDER : undefined
+        !speaking && onSteerResearch
+          ? steerKind === 'bunker'
+            ? STEER_BUNKER_PLACEHOLDER
+            : STEER_RESEARCH_PLACEHOLDER
+          : undefined
       }
       hasMessages={hasMessages}
       // The deep research chip is too wide to sit beside the text, so the
@@ -899,10 +907,16 @@ export const ChatInput = memo(function ChatInput({
                 type="button"
                 onClick={onSteerResearch}
                 disabled={isSteeringResearch || isRecording || isTranscribing}
-                aria-label="Steer research"
+                aria-label={
+                  steerKind === 'bunker' ? 'Steer Bunker' : 'Steer research'
+                }
                 className="flex h-10 shrink-0 items-center gap-1.5 rounded-site-control border border-highlight/40 bg-primary/10 px-3 text-xs font-medium text-highlight transition-colors hover:bg-primary/20 active:bg-primary/25 disabled:opacity-50 md:h-8"
               >
-                <TfWebSearch className="h-3.5 w-3.5" aria-hidden="true" />
+                {steerKind === 'bunker' ? (
+                  <TfBunker className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <TfWebSearch className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
                 <span>Steer</span>
               </button>
             )}

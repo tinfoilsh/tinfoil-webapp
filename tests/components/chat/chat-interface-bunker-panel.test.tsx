@@ -467,8 +467,15 @@ it('shows inspected image and published artifact steps in the Bunker panel', asy
 // Sends a message whose reply works in the Bunker until its time runs out.
 async function runOutOfTime({
   research = false,
+  code = 'RUN_TIMEOUT',
+  title = 'This job reached the 45-minute limit',
   session,
-}: { research?: boolean; session?: Session } = {}) {
+}: {
+  research?: boolean
+  code?: 'RUN_TIMEOUT' | 'MAX_TURNS'
+  title?: string
+  session?: Session
+} = {}) {
   openChat([], undefined, session)
   await screen.findByText('There are 41 rows.')
   client.events.mockImplementationOnce(async function* () {
@@ -511,14 +518,14 @@ async function runOutOfTime({
         type: 'RUN_ERROR',
         threadId: CHAT_ID,
         runId: 'run-long',
-        code: 'RUN_TIMEOUT',
+        code,
         ...(!research
           ? {
               kind: 'bunker',
               action: 'stop',
-              message: 'This job reached the 45-minute limit',
+              message: title,
               display: {
-                title: 'This job reached the 45-minute limit',
+                title,
                 suggestion:
                   'Files made so far are still in this chat, so you can ask Chat to continue.',
               },
@@ -567,4 +574,195 @@ it('leaves the Bunker timeout notice off a deep research that ran out of time', 
   expect(alert).not.toHaveTextContent('45-minute limit')
   expect(alert).not.toHaveTextContent('a Bunker of your own')
   expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+})
+
+it('shows the Bunker step-limit MAX_TURNS notice inline under the reply without a retry button', async () => {
+  const alert = await runOutOfTime({
+    code: 'MAX_TURNS',
+    title: 'This job reached the step limit',
+    session: {
+      ...testSession,
+      bunker: {
+        runTimeoutSeconds: 1800,
+        commandTimeoutSeconds: 300,
+        maxFileBytes: 50 * 1024 * 1024,
+        maxExportBytes: 50 * 1024 * 1024,
+        dedicatedUrl: 'https://tinfoil.sh/bunkers',
+      },
+    },
+  })
+  expect(alert).toHaveTextContent('This job reached the step limit.')
+  expect(alert).toHaveTextContent('you can ask Chat to continue')
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+})
+
+it('shows running Bunker step count and steers an active Bunker run until answer text begins', async () => {
+  openChat([], undefined, {
+    ...testSession,
+    features: {
+      ...testSession.features,
+      bunker: true,
+      bunkerManagedKeys: true,
+      bunkerSteer: true,
+    },
+  })
+  await screen.findByText('There are 41 rows.')
+  let releaseAnswer!: () => void
+  const holdAnswer = new Promise<void>((resolve) => {
+    releaseAnswer = resolve
+  })
+  let releaseEnd!: () => void
+  const holdEnd = new Promise<void>((resolve) => {
+    releaseEnd = resolve
+  })
+  const basePost = client.post.getMockImplementation()
+  client.post.mockImplementation(
+    async (path: string, body: unknown, signal?: AbortSignal) => {
+      if (path === '/v1/threads/steer') return { accepted: true }
+      if (basePost) return basePost(path, body, signal)
+      throw new Error(`Unexpected POST ${path}`)
+    },
+  )
+  client.events.mockImplementationOnce(async function* () {
+    const opening: Frame['event'][] = [
+      {
+        type: 'RUN_STARTED',
+        threadId: CHAT_ID,
+        runId: 'run-steer-bunker',
+        instance: 'instance-1',
+      },
+      {
+        type: 'MESSAGES_SNAPSHOT',
+        messages: [
+          {
+            id: 'u2',
+            role: 'user',
+            createdAt: '2026-10-22T12:01:00Z',
+            content: 'Add a hat to the photo',
+          },
+        ],
+        hasOlder: false,
+      },
+      {
+        type: 'TEXT_MESSAGE_CHUNK',
+        messageId: 'a2',
+        role: 'assistant',
+        delta: 'Opening the photo to add a hat.',
+      },
+      {
+        type: 'TOOL_CALL_START',
+        toolCallId: 'step-1',
+        toolCallName: 'remote_bash',
+        parentMessageId: 'a2',
+      },
+      {
+        type: 'TOOL_CALL_ARGS',
+        toolCallId: 'step-1',
+        delta: JSON.stringify({ script: 'echo 1', summary: 'Drawing outline' }),
+      },
+      { type: 'TOOL_CALL_END', toolCallId: 'step-1' },
+      {
+        type: 'TOOL_CALL_RESULT',
+        messageId: 'res-1',
+        toolCallId: 'step-1',
+        role: 'tool',
+        content: JSON.stringify({ exitCode: 0, stdout: '1\n', stderr: '' }),
+      },
+      {
+        type: 'TOOL_CALL_START',
+        toolCallId: 'step-2',
+        toolCallName: 'remote_bash',
+        parentMessageId: 'a2',
+      },
+      {
+        type: 'TOOL_CALL_ARGS',
+        toolCallId: 'step-2',
+        delta: JSON.stringify({ script: 'echo 2', summary: 'Refining curves' }),
+      },
+      { type: 'TOOL_CALL_END', toolCallId: 'step-2' },
+    ]
+    let seq = 0
+    for (const event of opening) yield { id: seq++, event }
+    await holdAnswer
+    yield {
+      id: seq++,
+      event: {
+        type: 'TOOL_CALL_RESULT',
+        messageId: 'res-2',
+        toolCallId: 'step-2',
+        role: 'tool',
+        content: JSON.stringify({ exitCode: 0, stdout: '2\n', stderr: '' }),
+      },
+    }
+    yield {
+      id: seq++,
+      event: {
+        type: 'TEXT_MESSAGE_CHUNK',
+        messageId: 'a2',
+        role: 'assistant',
+        delta: 'Switched to a simple cartoon hat.',
+      },
+    }
+    await holdEnd
+    yield {
+      id: seq++,
+      event: {
+        type: 'RUN_FINISHED',
+        threadId: CHAT_ID,
+        runId: 'run-steer-bunker',
+        metadata: { messages: [{ id: 'a2' }] },
+      },
+    }
+  })
+
+  const input = screen.getByRole('textbox', { name: /message/i })
+  fireEvent.change(input, { target: { value: 'Add a hat to the photo' } })
+  fireEvent.submit(input.closest('form')!)
+
+  expect(await screen.findByText(/2 steps/)).toBeInTheDocument()
+  expect(input).toHaveAttribute('placeholder', 'Steer Bunker or reply...')
+
+  fireEvent.change(input, {
+    target: { value: 'Just use a simple cartoon hat and export' },
+  })
+  const steerButton = await screen.findByRole('button', {
+    name: 'Steer Bunker',
+  })
+  fireEvent.click(steerButton)
+
+  const steerCalls = () =>
+    client.post.mock.calls.filter(([path]) => path === '/v1/threads/steer')
+  await waitFor(() => expect(steerCalls()).toHaveLength(1))
+  expect(steerCalls()[0]).toEqual([
+    '/v1/threads/steer',
+    {
+      key: KEY,
+      threadId: CHAT_ID,
+      runId: 'run-steer-bunker',
+      clientRequestId: expect.any(String),
+      content: 'Just use a simple cartoon hat and export',
+    },
+    expect.any(AbortSignal),
+  ])
+  await waitFor(() => expect(input).toHaveValue(''))
+
+  await act(async () => {
+    releaseAnswer()
+  })
+  await waitFor(() =>
+    expect(input).not.toHaveAttribute(
+      'placeholder',
+      'Steer Bunker or reply...',
+    ),
+  )
+  fireEvent.change(input, { target: { value: 'Too late to steer' } })
+  expect(screen.queryByRole('button', { name: 'Steer Bunker' })).toBeNull()
+
+  await act(async () => {
+    releaseEnd()
+  })
+  expect(
+    await screen.findByText('Switched to a simple cartoon hat.'),
+  ).toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByText(/2 steps/)).toBeNull())
 })

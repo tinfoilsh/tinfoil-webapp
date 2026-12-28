@@ -128,7 +128,7 @@ function describeWork(blocks: WorkBlock[]): string {
                     : `tried to read ${linksNoun(fetches.length)}`,
     )
   }
-  if (actions.size === 0) return 'Steered research'
+  if (actions.size === 0) return 'Steered'
   const description = ACTION_LIST.format(actions.values())
   return description.charAt(0).toUpperCase() + description.slice(1)
 }
@@ -267,6 +267,18 @@ export const WorkProcess = memo(function WorkProcess({
   // all of it; work that also thought or searched expands as before, and
   // offers the panel beside its row.
   const panel = useBunkerPanel()
+  const bunkerStepCount = useMemo(
+    () => blocks.filter((block) => block.type === 'bunker_step').length,
+    [blocks],
+  )
+  const bunkerStepBadge =
+    isActive && !research && bunkerStepCount > 1 ? (
+      <span className="tabular-nums text-content-muted">
+        {' '}
+        <span aria-hidden="true">· </span>
+        {bunkerStepCount} steps
+      </span>
+    ) : undefined
   const bunkerStep = blocks.find((block) => block.type === 'bunker_step')
   const bunkerOnly =
     !research &&
@@ -292,6 +304,7 @@ export const WorkProcess = memo(function WorkProcess({
         )
       }
       detail={activity?.kind === 'action' ? activity.detail : undefined}
+      extra={bunkerStepBadge}
       isRunning={isActive}
       runningIcon={
         research ? (

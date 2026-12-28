@@ -4,6 +4,7 @@ import {
   isValidReasoningEffort,
 } from '@/components/chat/prompts/preset-settings'
 import {
+  isInvisibleBlock,
   segmentTimeline,
   withoutRetriedWidgetCalls,
 } from '@/components/chat/renderers/default/timeline-segments'
@@ -54,6 +55,7 @@ import {
 } from './open-chat'
 import {
   ARTIFACT_VERSIONS_FEATURE,
+  BUNKER_STEER_FEATURE,
   ERROR_ACTIONS,
   ERROR_CODES,
   RESEARCH_STEER_FEATURE,
@@ -1058,38 +1060,59 @@ export function useThread(
     researching && !researching.research && !researching.isInterrupted
       ? researching
       : undefined
-  const activeResearchRun =
+  const activeStreamingRun =
     !!id &&
     !!state.runId &&
     state.status === 'streaming' &&
     !state.stopping &&
-    !compacting &&
+    !compacting
+  const activeResearchRun =
+    activeStreamingRun &&
     ((lastShown?.role === 'user' &&
       (!!lastShown.research || answersResearchQuestions(shownList))) ||
       !!steerableReply)
   const streamingReplyView =
-    activeResearchRun && messages.at(-1)?.role === 'assistant'
+    activeStreamingRun && messages.at(-1)?.role === 'assistant'
       ? messages.at(-1)
       : undefined
-  const reportShowing = streamingReplyView
-    ? segmentTimeline(
-        withoutRetriedWidgetCalls(streamingReplyView.timeline ?? []),
-        true,
-      ).some(
-        (segment) =>
-          segment.kind === 'block' &&
-          (segment.block.type === 'content' ||
-            (segment.block.type === 'tool_call' &&
-              (segment.block.name === ARTIFACT_PREVIEW_WIDGET ||
-                segment.block.name === QUESTIONS_WIDGET))),
-      )
-    : false
-  const canSteerResearch =
-    cloud &&
-    !onDevice(openState) &&
-    activeResearchRun &&
-    !reportShowing &&
-    session?.features[RESEARCH_STEER_FEATURE] === true
+  const streamingTimeline = streamingReplyView
+    ? withoutRetriedWidgetCalls(streamingReplyView.timeline ?? [])
+    : []
+  const activeBunkerRun =
+    activeStreamingRun &&
+    !activeResearchRun &&
+    streamingTimeline.some((block) => block.type === 'bunker_step')
+  const reportShowing =
+    activeResearchRun && streamingReplyView
+      ? segmentTimeline(streamingTimeline, true).some(
+          (segment) =>
+            segment.kind === 'block' &&
+            (segment.block.type === 'content' ||
+              (segment.block.type === 'tool_call' &&
+                (segment.block.name === ARTIFACT_PREVIEW_WIDGET ||
+                  segment.block.name === QUESTIONS_WIDGET))),
+        )
+      : false
+  const lastVisibleBlock = activeBunkerRun
+    ? streamingTimeline.findLast((block) => !isInvisibleBlock(block))
+    : undefined
+  const bunkerAnswering =
+    lastVisibleBlock?.type === 'content' ||
+    (lastVisibleBlock?.type === 'tool_call' &&
+      lastVisibleBlock.name === QUESTIONS_WIDGET)
+  const steerKind: 'research' | 'bunker' | null =
+    cloud && !onDevice(openState)
+      ? activeResearchRun &&
+        !reportShowing &&
+        session?.features[RESEARCH_STEER_FEATURE] === true
+        ? 'research'
+        : activeBunkerRun &&
+            !bunkerAnswering &&
+            session?.features[BUNKER_STEER_FEATURE] === true
+          ? 'bunker'
+          : null
+      : null
+  const canSteerResearch = steerKind !== null
   // The open chat is as recent as the latest message it shows, as one just
   // sent, before the list reports it.
   let shownActivity = 0
@@ -1321,6 +1344,7 @@ export function useThread(
         ? { threadId: id, runId: state.runId }
         : null,
     canSteerResearch,
+    steerKind,
     // The harness stores the open chat as it shows: it opened from the
     // harness, or its last run ended once the harness saved it.
     synced:
