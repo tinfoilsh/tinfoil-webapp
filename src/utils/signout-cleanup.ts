@@ -76,7 +76,9 @@ async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
   speechPlayer.stop()
   dictation.reset()
   try {
-    clearAutoLockStateSync()
+    clearAutoLockStateSync({
+      releaseWriteFence: !hasActiveAutoLockSweep(),
+    })
   } catch {
     // best-effort — don't let storage failures skip remaining cleanup
   }
@@ -180,6 +182,7 @@ async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
   try {
     if (hasActiveAutoLockSweep()) {
       await stopLazyIndexedDBSweep()
+      indexedDBStorage.setWritesLocked(false)
     }
     await indexedDBStorage.resetForAccountChange()
     await new IndexedDBStorage(DB_NAME).resetForAccountChange(false)

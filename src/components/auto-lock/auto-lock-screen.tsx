@@ -178,8 +178,9 @@ export function AutoLockScreen({
     }
     setBusy(true)
     setError(null)
-    const currentDek = encryptionService.getCurrentKeyBytes()
+    let currentDek: Uint8Array | null = null
     try {
+      currentDek = encryptionService.getCurrentKeyBytes()
       const recoveryKey = currentDek ?? recoveredDek ?? undefined
       const pinBundle = await createPinLockBundle(newPin, {
         recoveryKey,

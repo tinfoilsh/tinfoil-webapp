@@ -689,11 +689,16 @@ export async function unlockAccountStorage(
   }
 }
 
-export function clearAutoLockStateSync(): void {
+export function clearAutoLockStateSync(
+  options: { releaseWriteFence?: boolean } = {},
+): void {
+  const { releaseWriteFence = true } = options
   if (activeSweepController) {
     activeSweepController.abort()
   }
-  indexedDBStorage.setWritesLocked(false)
+  if (releaseWriteFence) {
+    indexedDBStorage.setWritesLocked(false)
+  }
   if (typeof localStorage === 'undefined') return
   localStorage.removeItem(AUTO_LOCK_VAULT)
   localStorage.removeItem(AUTO_LOCK_STATE)
@@ -701,8 +706,9 @@ export function clearAutoLockStateSync(): void {
 }
 
 export async function clearAutoLockStateForSignOut(): Promise<void> {
-  clearAutoLockStateSync()
+  clearAutoLockStateSync({ releaseWriteFence: false })
   await stopLazyIndexedDBSweep()
+  indexedDBStorage.setWritesLocked(false)
 }
 
 export async function verifyCurrentPinForAccount(

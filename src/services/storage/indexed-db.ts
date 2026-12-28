@@ -630,9 +630,6 @@ export class IndexedDBStorage {
         if (saveGeneration !== this.saveGeneration) {
           throw new Error(ACCOUNT_CHANGE_WRITE_ERROR)
         }
-        if (this.writesLocked) {
-          throw new Error(AUTO_LOCK_WRITE_ERROR)
-        }
         this.activeSaveGeneration = saveGeneration
         try {
           return await operation()
