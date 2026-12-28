@@ -166,7 +166,12 @@ function SavedFile({
     }
   }
   const promote = async () => {
-    if (!attachment || !onPromoteToProject || promoteState.status === 'loading')
+    if (
+      !attachment ||
+      !onPromoteToProject ||
+      promoteState.status === 'loading' ||
+      promoteState.status === 'saved'
+    )
       return
     setPromoteState({ status: 'loading' })
     try {
@@ -205,7 +210,10 @@ function SavedFile({
           <button
             type="button"
             onClick={() => void promote()}
-            disabled={promoteState.status === 'loading'}
+            disabled={
+              promoteState.status === 'loading' ||
+              promoteState.status === 'saved'
+            }
             aria-label={
               promoteState.status === 'saved'
                 ? `Added ${saved.fileName} to project files`

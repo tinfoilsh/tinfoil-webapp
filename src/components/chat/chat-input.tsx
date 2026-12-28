@@ -219,7 +219,10 @@ function InputOptionsMenuNode({
     delay: { open: 0, close: INPUT_MENU_HOVER_CLOSE_DELAY_MS },
     handleClose: safePolygon(),
   })
-  const dismiss = useDismiss(context, { escapeKey: false })
+  const dismiss = useDismiss(context, {
+    escapeKey: true,
+    bubbles: { escapeKey: false },
+  })
   const { getReferenceProps, getFloatingProps } = useInteractions([
     hover,
     dismiss,
@@ -411,9 +414,10 @@ export const ChatInput = memo(function ChatInput({
       return
     }
     if (reason === 'hover' && !inputMenuOpenedByHover) return
-    shouldFocusInputMenuRef.current = false
-    setIsInputMenuOpen(false)
-    setInputMenuOpenedByHover(false)
+    const focusInsideMenu = Boolean(
+      inputMenuRef.current?.contains(document.activeElement),
+    )
+    closeInputMenu(reason === 'escape-key' && focusInsideMenu)
   }
 
   const handleInputMenuTriggerClick = (

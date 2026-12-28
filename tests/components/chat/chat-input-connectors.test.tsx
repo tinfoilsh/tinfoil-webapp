@@ -494,12 +494,23 @@ describe('the composer’s plugins', () => {
     ).toBeInTheDocument()
     expect(document.activeElement).toBe(inputRef.current)
 
-    // Clicking the trigger after hover-opening keeps the menu open rather than
-    // immediately toggling it shut.
+    // Escape dismisses a hover-opened menu even while focus stays in the textarea.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(
+      screen.queryByRole('menu', { name: 'Input options' }),
+    ).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(inputRef.current)
+
+    // Hover again, then click the trigger to confirm open and transfer focus.
+    fireEvent.pointerEnter(trigger, { pointerType: 'mouse' })
+    fireEvent.mouseEnter(trigger)
+    expect(
+      await screen.findByRole('menu', { name: 'Input options' }),
+    ).toBeInTheDocument()
     fireEvent.click(trigger, { detail: 1 })
     expect(
-      screen.getByRole('menu', { name: 'Input options' }),
-    ).toBeInTheDocument()
+      screen.getByRole('menuitem', { name: 'Add files or photos' }),
+    ).toHaveFocus()
 
     // Pressing Escape dismisses and returns focus to the trigger.
     fireEvent.keyDown(screen.getByRole('menu', { name: 'Input options' }), {

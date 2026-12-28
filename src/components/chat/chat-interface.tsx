@@ -217,6 +217,7 @@ import {
   watchChatService,
 } from '@/services/harness/attestation'
 import { uploadsForBunker } from '@/services/harness/composer'
+import { drawingKey } from '@/services/harness/followed-artifacts'
 import {
   BUNKER_FEATURE,
   BUNKER_MANAGED_KEYS_FEATURE,
@@ -2814,7 +2815,7 @@ export function ChatInterface({
     session?.features[PROJECT_DOCUMENT_PROMOTE_FEATURE],
   )
   const canPromoteInProject = Boolean(
-    isProjectMode && activeProject && promoteOffered,
+    isProjectMode && activeProject && promoteOffered && !currentChat.flagged,
   )
   const promoteAttachment =
     canPromoteInProject &&
@@ -2828,9 +2829,32 @@ export function ChatInterface({
           })
         }
       : undefined
+  const fallbackArtifactPromoteSource = (() => {
+    if (
+      !activeArtifactToolCallId ||
+      !currentChat.id ||
+      currentChat.isLocalOnly ||
+      currentChat.isTemporary ||
+      isStreaming
+    )
+      return undefined
+    const owner = currentChat.messages.find((message) =>
+      message.toolCalls?.some((call) => call.id === activeArtifactToolCallId),
+    )
+    if (!owner?.id) return undefined
+    const drawing =
+      artifactVersions?.drawings[drawingKey(owner.id, activeArtifactToolCallId)]
+    return drawing?.artifactId
+      ? { artifactId: drawing.artifactId }
+      : {
+          threadId: currentChat.id,
+          messageId: owner.id,
+          toolCallId: activeArtifactToolCallId,
+        }
+  })()
   const openedArtifactPromoteSource = artifactPreview?.latestArtifactId
     ? { artifactId: artifactPreview.latestArtifactId }
-    : artifactPreview?.promoteSource
+    : (artifactPreview?.promoteSource ?? fallbackArtifactPromoteSource)
   const promoteOpenedArtifact =
     canPromoteInProject && openedArtifactPromoteSource
       ? async () => {

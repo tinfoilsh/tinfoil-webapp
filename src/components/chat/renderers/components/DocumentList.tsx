@@ -110,7 +110,12 @@ export const DocumentList = memo(function DocumentList({
   } | null>(null)
 
   const handlePromote = async (attachment: Attachment) => {
-    if (!promoteAttachment || promotingId === attachment.id) return
+    if (
+      !promoteAttachment ||
+      promotingId === attachment.id ||
+      promotedIds.has(attachment.id)
+    )
+      return
     setPromotingId(attachment.id)
     setPromoteError(null)
     try {
@@ -491,6 +496,15 @@ export const DocumentList = memo(function DocumentList({
             const table = tables.get(attachment.id)
             if (!table) return []
             const canDownload = !!attachment.hasOriginal && !!loadOriginal
+            const canPromoteTable = fromReply && Boolean(promoteAttachment)
+            const tablePromoteStatus =
+              promotingId === attachment.id
+                ? 'loading'
+                : promotedIds.has(attachment.id)
+                  ? 'saved'
+                  : promoteError?.id === attachment.id
+                    ? 'failed'
+                    : null
             return (
               <TablePreview
                 key={attachment.id}
@@ -505,6 +519,17 @@ export const DocumentList = memo(function DocumentList({
                   chipDownload?.id === attachment.id
                     ? chipDownload.status
                     : null
+                }
+                onPromote={
+                  canPromoteTable
+                    ? () => void handlePromote(attachment)
+                    : undefined
+                }
+                promoting={tablePromoteStatus}
+                promoteError={
+                  promoteError?.id === attachment.id
+                    ? promoteError.message
+                    : undefined
                 }
               />
             )
@@ -598,7 +623,7 @@ export const DocumentList = memo(function DocumentList({
                     <button
                       type="button"
                       onClick={() => void handlePromote(attachment)}
-                      disabled={chipPromoting}
+                      disabled={chipPromoting || chipPromoted}
                       aria-busy={chipPromoting || undefined}
                       aria-label={
                         chipPromoted
@@ -746,7 +771,10 @@ export const DocumentList = memo(function DocumentList({
                       onClick={() =>
                         void handlePromote(modalContent.attachment)
                       }
-                      disabled={promotingId === modalContent.attachment.id}
+                      disabled={
+                        promotingId === modalContent.attachment.id ||
+                        promotedIds.has(modalContent.attachment.id)
+                      }
                       className={cn(
                         'flex items-center gap-2 rounded-lg border border-border-subtle bg-surface-chat px-4 py-2 text-sm font-medium transition-colors hover:bg-surface-chat/80 disabled:cursor-default disabled:opacity-60',
                         promotedIds.has(modalContent.attachment.id)

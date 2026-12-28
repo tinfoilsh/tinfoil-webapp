@@ -37,6 +37,7 @@ import {
   artifactPreviewFromArguments,
   artifactSourceLabel,
   openArtifactPreviewSidebar,
+  PROMOTABLE_ARTIFACT_TYPES,
 } from './genui/widgets/ArtifactPreview'
 
 const UNTITLED_ARTIFACT = 'Untitled artifact'
@@ -116,7 +117,7 @@ export function ArtifactList({
   const promote = async (artifact: Artifact) => {
     if (!projectId) return
     const key = artifactKey(artifact, versions)
-    if (promoting === key) return
+    if (promoting === key || promotedKeys.has(key)) return
     setPromoting(key)
     setPromoteError(null)
     try {
@@ -250,11 +251,11 @@ export function ArtifactList({
                   </button>
                   {projectId &&
                     promoteOffered &&
-                    artifact.sourceType !== 'url' && (
+                    PROMOTABLE_ARTIFACT_TYPES.has(artifact.sourceType) && (
                       <button
                         type="button"
                         onClick={() => void promote(artifact)}
-                        disabled={promoting === key}
+                        disabled={promoting === key || promotedKeys.has(key)}
                         aria-busy={promoting === key || undefined}
                         aria-label={
                           promotedKeys.has(key)

@@ -662,7 +662,7 @@ export function ChatMessages({
       <DocumentTextProvider
         load={loadDocumentText}
         loadOriginal={loadOriginalFile}
-        promote={promoteAttachment}
+        promote={readOnly ? undefined : promoteAttachment}
       >
         <SpeechProvider speak={readOnly ? undefined : speak}>
           {/* Not a live region: ChatAnnouncer reads each finished response once.
