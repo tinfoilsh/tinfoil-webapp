@@ -477,7 +477,8 @@ export function ChatInterface({
     ({ role }) => role === 'user',
   )
   const inlineBunkerTimeout =
-    failure?.code === ERROR_CODES.runTimeout &&
+    (failure?.code === ERROR_CODES.runTimeout ||
+      failure?.code === ERROR_CODES.maxTurns) &&
     !!currentChat.messages.at(-1)?.bunkerTimeout
   const streamError =
     thread.error && !inlineBunkerTimeout
@@ -1130,7 +1131,10 @@ export function ChatInterface({
         metadata: { chatId: steeredChatId },
       })
       toast({
-        title: 'Could not steer research',
+        title:
+          thread.steerKind === 'bunker'
+            ? 'Could not steer Bunker'
+            : 'Could not steer research',
         description:
           cause instanceof HarnessError ? cause.message : 'Please try again.',
         variant: 'destructive',
@@ -3923,6 +3927,7 @@ export function ChatInterface({
                             ? composerActions.steerResearch
                             : undefined
                         }
+                        steerKind={thread.steerKind}
                         isSteeringResearch={isSteeringResearch}
                         connectors={composerConnectors}
                         voice={composerVoice}

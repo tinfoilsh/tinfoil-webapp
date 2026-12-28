@@ -15,6 +15,7 @@ import {
   type PresetChoice,
 } from './open-chat'
 import {
+  BUNKER_STEER_FEATURE,
   ERROR_ACTIONS,
   ERROR_CODES,
   RESEARCH_STEER_FEATURE,
@@ -739,12 +740,13 @@ export function chatTurns({
       !runId ||
       state.status !== 'streaming' ||
       isStopping(state) ||
-      !session?.features[RESEARCH_STEER_FEATURE]
+      (!session?.features[RESEARCH_STEER_FEATURE] &&
+        !session?.features[BUNKER_STEER_FEATURE])
     )
       throw new HarnessError({
         code: ERROR_CODES.runNotFound,
         action: ERROR_ACTIONS.reload,
-        message: 'This research is no longer accepting steering.',
+        message: 'This reply is no longer accepting steering.',
       })
     let clientRequestId = explicitRequestId
     if (!clientRequestId) {

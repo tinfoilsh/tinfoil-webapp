@@ -132,6 +132,7 @@ export const WRITTEN_ANSWERS_FEATURE = 'writtenAnswers'
 // while it is off.
 export const BUNKER_FEATURE = 'bunker'
 export const BUNKER_MANAGED_KEYS_FEATURE = 'bunkerManagedKeys'
+export const BUNKER_STEER_FEATURE = 'bunkerSteer'
 // The tools a reply that works in the Bunker calls: one runs a command in
 // the chat's directory in the Bunker, the other copies a file out of it.
 // Each names a summary the model writes for the user. The harness copies a
@@ -190,6 +191,8 @@ export const ERROR_CODES = {
   runInFlight: 'RUN_IN_FLIGHT',
   // A run whose time ran out, which keeps what it replied.
   runTimeout: 'RUN_TIMEOUT',
+  // A run whose model kept calling tools past the step limit.
+  maxTurns: 'MAX_TURNS',
   quotaExhausted: 'QUOTA_EXHAUSTED',
   // A deep research started within the hour of the last one. Only another
   // research waits; the chat is not limited.

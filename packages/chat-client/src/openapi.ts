@@ -161,15 +161,16 @@ export interface paths {
     get?: never
     put?: never
     /**
-     * Steer a live deep research run
+     * Steer a live deep research or Bunker run
      * @description Delivers a live steering instruction to an active deep research run
-     *     before it begins writing its final report, without cancelling the run
-     *     or consuming another hourly research slot. The instruction is applied at
-     *     the next research turn boundary and recorded as a research_steer step on
-     *     the reply's timeline. An identical retry with the same clientRequestId
-     *     is accepted; a different instruction under the same clientRequestId is
+     *     before it begins writing its final report, or to an active Bunker run
+     *     before it begins its final answer, without cancelling the run or
+     *     consuming another hourly research slot. The instruction is applied at
+     *     the next turn boundary and recorded as a research_steer step on the
+     *     reply's timeline. An identical retry with the same clientRequestId is
+     *     accepted; a different instruction under the same clientRequestId is
      *     refused with REVISION_CONFLICT, and steering a run that is not
-     *     accepting research steering is refused with RUN_IN_FLIGHT.
+     *     accepting live steering is refused with RUN_IN_FLIGHT.
      */
     post: operations['steerResearch']
     delete?: never
@@ -453,7 +454,7 @@ export interface paths {
     put?: never
     /**
      * Delete a chat
-     * @description The harness handles workspace cleanup for all stored chats. Keep the chat until the request succeeds. When moving to a device, save the transcript first and send its revision. On REVISION_CONFLICT fetch a new transcript. While cleanup runs, the copied revision is temporarily read-only. Retry an interrupted move with that revision. Abandoned reservations expire automatically.
+     * @description The harness handles workspace cleanup for all stored chats. Deleting a chat can queue its encrypted working files for removal when the harness next connects to the Bunker, before it uses the workspace. Keep the chat until the request succeeds. When moving to a device, save the transcript first and send its revision. On REVISION_CONFLICT fetch a new transcript. The copied revision may be temporarily read-only during the move. Retry an interrupted move with that revision. Abandoned reservations expire automatically.
      */
     post: operations['delete']
     delete?: never
@@ -471,7 +472,10 @@ export interface paths {
     }
     get?: never
     put?: never
-    /** Delete every chat */
+    /**
+     * Delete every chat
+     * @description Workspace cleanup for each deleted chat follows the same rules as /v1/threads/delete. Chats kept by the request retain their files.
+     */
     post: operations['deleteAll']
     delete?: never
     options?: never
@@ -1569,7 +1573,7 @@ export interface components {
       message: string
       display?: components['schemas']['ErrorDisplay']
       action: components['schemas']['ErrorAction']
-      /** @description For QUOTA_EXHAUSTED, the kind of quota: free_daily, hourly, or credits for a chat paid with API credits that can no longer pay. For CONTEXT_TOO_LARGE, ATTACHMENT_TOO_LARGE, MODEL_UNAVAILABLE or SUBSCRIPTION_REQUIRED, free_chat identifies a free plan restriction. For RUN_TIMEOUT, bunker identifies a non-research run that used the chat's Bunker, whose partial files remain in the chat. Shorten the full prompt (including history, attachments and tools), choose a model the session offers, or start a new chat instead of compacting. */
+      /** @description For QUOTA_EXHAUSTED, the kind of quota: free_daily, hourly, or credits for a chat paid with API credits that can no longer pay. For CONTEXT_TOO_LARGE, ATTACHMENT_TOO_LARGE, MODEL_UNAVAILABLE or SUBSCRIPTION_REQUIRED, free_chat identifies a free plan restriction. For RUN_TIMEOUT or MAX_TURNS, bunker identifies a non-research run that used the chat's Bunker, whose partial files remain in the chat. Shorten the full prompt (including history, attachments and tools), choose a model the session offers, or start a new chat instead of compacting. */
       kind?: string
       /** @description Seconds to wait before retrying. */
       retryAfter?: number
@@ -1719,7 +1723,7 @@ export interface components {
       presets: components['schemas']['Preset'][]
       voiceCatalog?: components['schemas']['VoiceCatalog']
       bunker?: components['schemas']['BunkerConfig']
-      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key. connectorCatalog is true while /v1/connectors/catalog lists the directory of connectors clients offer for discovery. githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App. promptPresetReasoning is true while saved prompts keep thinkingEnabled and reasoningEffort overrides, which apply to a chat when selected. projectExport is true while /v1/export accepts format project with a projectId for a signed-in caller. timers is true while a turn with options.timers offers set_timer and cancel_timer so web and browser extension clients can schedule follow-up wake-up turns locally. researchSteer is true while /v1/threads/steer accepts live steering updates for an active deep research run. */
+      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key. connectorCatalog is true while /v1/connectors/catalog lists the directory of connectors clients offer for discovery. githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App. promptPresetReasoning is true while saved prompts keep thinkingEnabled and reasoningEffort overrides, which apply to a chat when selected. projectExport is true while /v1/export accepts format project with a projectId for a signed-in caller. timers is true while a turn with options.timers offers set_timer and cancel_timer so web and browser extension clients can schedule follow-up wake-up turns locally. researchSteer is true while /v1/threads/steer accepts live steering updates for an active deep research run. bunkerSteer is true while /v1/threads/steer accepts live steering updates for an active Bunker run. */
       features: {
         [key: string]: boolean
       }
@@ -2501,7 +2505,7 @@ export interface components {
       message: string
       display?: components['schemas']['ErrorDisplay']
       action: components['schemas']['ErrorAction']
-      /** @description As on a refusal, free_chat identifies a free plan restriction, and bunker identifies a RUN_TIMEOUT on a non-research run that used the chat's Bunker. */
+      /** @description As on a refusal, free_chat identifies a free plan restriction, and bunker identifies a RUN_TIMEOUT or MAX_TURNS on a non-research run that used the chat's Bunker. */
       kind?: string
       retryAfter?: number
       resetsAt?: components['schemas']['Timestamp']
@@ -3079,6 +3083,8 @@ export interface components {
     RemoteBashArguments: {
       /** @description The bash script the command runs. */
       script: string
+      /** @description Project files requested read-only for this command under /workspace/project. The .files.jsonl catalog lists available filenames and extracted text copies. */
+      projectFiles?: string[]
       /** @description What the command does, in a few plain words for the user. */
       summary: string
     }
