@@ -41,7 +41,7 @@ describe('AutoLockScreen', () => {
     authTokenManager.reset()
   })
 
-  it('rejects a wrong PIN and unlocks with the right PIN', async () => {
+  it('rejects a wrong PIN and unlocks on sequential single-input entry with the right PIN', async () => {
     const dek = await encryptionService.generateKey()
     await encryptionService.setKey(dek)
     const dekBytes = encryptionService.getCurrentKeyBytes()!
@@ -61,19 +61,27 @@ describe('AutoLockScreen', () => {
       />,
     )
 
-    const digit1 = screen.getByLabelText('Unlock PIN digit 1')
-    fireEvent.change(digit1, { target: { value: '9999' } })
+    const pinInput = screen.getByLabelText('Unlock PIN')
+    fireEvent.change(pinInput, { target: { value: '9999' } })
     expect(await screen.findByRole('alert')).toHaveTextContent('Incorrect PIN')
     expect(onUnlocked).not.toHaveBeenCalled()
     expect(readAutoLockState(USER_ID)).not.toBeNull()
 
-    fireEvent.change(digit1, { target: { value: '1234' } })
+    // Type one digit at a time and verify each character registers immediately.
+    fireEvent.change(pinInput, { target: { value: '1' } })
+    expect(pinInput).toHaveValue('1')
+    fireEvent.change(pinInput, { target: { value: '12' } })
+    expect(pinInput).toHaveValue('12')
+    fireEvent.change(pinInput, { target: { value: '123' } })
+    expect(pinInput).toHaveValue('123')
+    fireEvent.change(pinInput, { target: { value: '1234' } })
+
     await waitFor(() => expect(onUnlocked).toHaveBeenCalledOnce())
     expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBe(dek)
     expect(readAutoLockState(USER_ID)).toBeNull()
   })
 
-  it('recovers via encryption key (DEK), saves a new PIN to controlplane, and unlocks without logout', async () => {
+  it('recovers via encryption key (DEK), advances to confirm PIN after 4 digits, saves to controlplane, and unlocks without logout', async () => {
     const dek = await encryptionService.generateKey()
     await encryptionService.setKey(dek)
     const dekBytes = encryptionService.getCurrentKeyBytes()!
@@ -125,13 +133,26 @@ describe('AutoLockScreen', () => {
       screen.getByRole('button', { name: 'Verify encryption key' }),
     )
 
-    const newPinInput = await screen.findByLabelText('New PIN digit 1')
-    const confirmPinInput = screen.getByLabelText('Confirm new PIN digit 1')
-    fireEvent.change(newPinInput, { target: { value: '8888' } })
-    fireEvent.change(confirmPinInput, { target: { value: '8888' } })
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Save new PIN & unlock' }),
+    // Step 1 shows only the initial New PIN entry, not Confirm yet.
+    const pinInput = await screen.findByLabelText('New PIN')
+    expect(screen.queryByLabelText('Confirm new PIN')).not.toBeInTheDocument()
+
+    fireEvent.change(pinInput, { target: { value: '8888' } })
+
+    // After 4 digits, the same input transitions into Confirm new PIN.
+    const confirmInput = await screen.findByLabelText('Confirm new PIN')
+    expect(confirmInput).toBe(pinInput)
+    expect(confirmInput).toHaveValue('')
+
+    // Mismatch keeps the user on Confirm and clears the value.
+    fireEvent.change(confirmInput, { target: { value: '0000' } })
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'PINs do not match',
     )
+    expect(confirmInput).toHaveValue('')
+
+    // Matching confirm PIN saves and unlocks automatically.
+    fireEvent.change(confirmInput, { target: { value: '8888' } })
 
     await waitFor(() => expect(onUnlocked).toHaveBeenCalledOnce())
     expect(reloadMock).toHaveBeenCalledOnce()

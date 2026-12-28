@@ -680,7 +680,7 @@ function StepNumber({ step }: { step: keyof typeof STEP_ICONS }) {
   )
 }
 
-type ImportSection = 'chatgpt' | 'claude' | 'tinfoil'
+type ImportSection = 'chatgpt' | 'claude' | 'tinfoil' | 'tinfoil-archive'
 type StagedImportKind = 'chatgpt' | 'claude-conversations' | 'claude-projects'
 type ImportSourceKey = 'chatgpt' | 'claude'
 
@@ -2590,7 +2590,43 @@ ${encryptionKey.replace('key_', '')}
                         {/* Web Search sub-settings - indented to show they belong to Web Search */}
                         {webSearchAvailable && (
                           <div className="ml-3 mt-4 space-y-4 border-l-2 border-border-subtle pl-4">
-                            <div className="flex items-start justify-between">
+                            {webFetchMaxCharsOffered && (
+                              <div className="space-y-2">
+                                <div>
+                                  <label
+                                    htmlFor={webFetchMaxCharsId}
+                                    className="block font-aeonik text-sm font-medium text-content-primary"
+                                  >
+                                    Page truncation limit
+                                  </label>
+                                  <div className="font-aeonik-fono text-xs text-content-muted">
+                                    Maximum text read from each fetched web
+                                    page.
+                                  </div>
+                                </div>
+                                <SettingsPicker
+                                  id={webFetchMaxCharsId}
+                                  label="Page truncation limit"
+                                  value={webFetchMaxChars}
+                                  onChange={setWebFetchMaxChars}
+                                  options={includingCurrent(
+                                    WEB_FETCH_MAX_CHAR_OPTIONS,
+                                    webFetchMaxChars,
+                                  ).map((limit) => ({
+                                    value: limit,
+                                    label: formatWebFetchMaxChars(limit),
+                                  }))}
+                                />
+                              </div>
+                            )}
+
+                            <div
+                              className={cn(
+                                'flex items-start justify-between',
+                                webFetchMaxCharsOffered &&
+                                  'border-t border-border-subtle pt-4',
+                              )}
+                            >
                               <div className="mr-3 flex-1">
                                 <div className="font-aeonik text-sm font-medium text-content-primary">
                                   Automatic PII Blocking
@@ -2624,36 +2660,6 @@ ${encryptionKey.replace('key_', '')}
                                   aria-label="Prompt Injection Protection"
                                   checked={promptInjectionCheckEnabled}
                                   onChange={setPromptInjectionCheckEnabled}
-                                />
-                              </div>
-                            )}
-
-                            {webFetchMaxCharsOffered && (
-                              <div className="space-y-2 border-t border-border-subtle pt-4">
-                                <div>
-                                  <label
-                                    htmlFor={webFetchMaxCharsId}
-                                    className="block font-aeonik text-sm font-medium text-content-primary"
-                                  >
-                                    Page truncation limit
-                                  </label>
-                                  <div className="font-aeonik-fono text-xs text-content-muted">
-                                    Maximum text read from each fetched web
-                                    page.
-                                  </div>
-                                </div>
-                                <SettingsPicker
-                                  id={webFetchMaxCharsId}
-                                  label="Page truncation limit"
-                                  value={webFetchMaxChars}
-                                  onChange={setWebFetchMaxChars}
-                                  options={includingCurrent(
-                                    WEB_FETCH_MAX_CHAR_OPTIONS,
-                                    webFetchMaxChars,
-                                  ).map((limit) => ({
-                                    value: limit,
-                                    label: formatWebFetchMaxChars(limit),
-                                  }))}
                                 />
                               </div>
                             )}
@@ -3946,17 +3952,39 @@ ${encryptionKey.replace('key_', '')}
                     <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                       Import
                     </h3>
-                    <NativeBackupRestore
-                      available={Boolean(
-                        isSignedIn &&
-                        canTransferProjectData(Boolean(isPremium)) &&
-                        user?.id &&
-                        encryptionKey,
+                    {isSignedIn &&
+                      canTransferProjectData(Boolean(isPremium)) &&
+                      user?.id &&
+                      encryptionKey && (
+                        <div
+                          className={cn(
+                            'rounded-lg border border-border-subtle',
+                            isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                          )}
+                        >
+                          <ImportAccordionHeader
+                            title="Import from Tinfoil archive"
+                            panelId={`${importSectionId}-tinfoil-archive`}
+                            expanded={openImportSection === 'tinfoil-archive'}
+                            onToggle={() =>
+                              toggleImportSection('tinfoil-archive')
+                            }
+                          />
+                          <div
+                            id={`${importSectionId}-tinfoil-archive`}
+                            hidden={openImportSection !== 'tinfoil-archive'}
+                            className="border-t border-border-subtle p-4"
+                          >
+                            <NativeBackupRestore
+                              available
+                              ownerId={user.id}
+                              isDarkMode={isDarkMode}
+                              onChatsUpdated={onChatsUpdated}
+                              onProjectsUpdated={refreshProjects}
+                            />
+                          </div>
+                        </div>
                       )}
-                      ownerId={user?.id}
-                      onChatsUpdated={onChatsUpdated}
-                      onProjectsUpdated={refreshProjects}
-                    />
                     {!importsOffered && (
                       <div className="font-aeonik-fono text-xs text-content-muted">
                         Importing chats from ChatGPT, Claude or Tinfoil requires

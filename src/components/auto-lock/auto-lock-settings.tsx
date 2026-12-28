@@ -29,6 +29,7 @@ import { PinCodeInput } from './pin-code-input'
 const DEFAULT_TIMEOUT_MINUTES: AutoLockTimeoutMinutes = 5
 
 type SettingsFlow = 'idle' | 'setup' | 'change-pin' | 'disable'
+type PinStep = 'current' | 'enter' | 'confirm'
 
 interface AutoLockSettingsProps {
   isDarkMode: boolean
@@ -50,13 +51,14 @@ export function AutoLockSettings({
     : null
 
   const [flow, setFlow] = useState<SettingsFlow>('idle')
+  const [pinStep, setPinStep] = useState<PinStep>('enter')
+  const [slideDirection, setSlideDirection] = useState<1 | -1>(1)
   const [selectedTimeout, setSelectedTimeout] =
     useState<AutoLockTimeoutMinutes>(
       config?.timeout_minutes ?? DEFAULT_TIMEOUT_MINUTES,
     )
-  const [currentPin, setCurrentPin] = useState('')
-  const [newPin, setNewPin] = useState('')
-  const [confirmPin, setConfirmPin] = useState('')
+  const [pinInput, setPinInput] = useState('')
+  const [firstPin, setFirstPin] = useState('')
   const [verifiedViaRecovery, setVerifiedViaRecovery] = useState(false)
   const [manualKey, setManualKey] = useState('')
   const [showRecoveryOptions, setShowRecoveryOptions] = useState(false)
@@ -75,13 +77,27 @@ export function AutoLockSettings({
 
   const resetForm = () => {
     setFlow('idle')
-    setCurrentPin('')
-    setNewPin('')
-    setConfirmPin('')
+    setPinStep('enter')
+    setSlideDirection(1)
+    setPinInput('')
+    setFirstPin('')
     setManualKey('')
     setVerifiedViaRecovery(false)
     setShowRecoveryOptions(false)
     setError(null)
+  }
+
+  const startFlow = (nextFlow: Exclude<SettingsFlow, 'idle'>) => {
+    setNotice(null)
+    setError(null)
+    setPinInput('')
+    setFirstPin('')
+    setManualKey('')
+    setVerifiedViaRecovery(false)
+    setShowRecoveryOptions(false)
+    setSlideDirection(1)
+    setFlow(nextFlow)
+    setPinStep(nextFlow === 'setup' ? 'enter' : 'current')
   }
 
   const verifyRecoveryDek = async (dekBytes: Uint8Array) => {
@@ -95,8 +111,19 @@ export function AutoLockSettings({
     privateKey.fill(0)
   }
 
+  const onRecoveryVerified = () => {
+    setVerifiedViaRecovery(true)
+    setShowRecoveryOptions(false)
+    setPinInput('')
+    setError(null)
+    if (flow === 'change-pin') {
+      setSlideDirection(1)
+      setPinStep('enter')
+    }
+  }
+
   const handlePasskeyVerify = async () => {
-    if (busy || !config) return
+    if (controlsDisabled || !config) return
     setBusy(true)
     setError(null)
     try {
@@ -124,8 +151,7 @@ export function AutoLockSettings({
       } finally {
         dekBytes.fill(0)
       }
-      setVerifiedViaRecovery(true)
-      setShowRecoveryOptions(false)
+      onRecoveryVerified()
     } catch {
       setError('Passkey could not verify this PIN lock.')
     } finally {
@@ -134,7 +160,7 @@ export function AutoLockSettings({
   }
 
   const handleManualKeyVerify = async () => {
-    if (busy || !config || !manualKey.trim()) return
+    if (controlsDisabled || !config || !manualKey.trim()) return
     setBusy(true)
     setError(null)
     let dekBytes: Uint8Array | null = null
@@ -145,9 +171,8 @@ export function AutoLockSettings({
         return
       }
       await verifyRecoveryDek(dekBytes)
-      setVerifiedViaRecovery(true)
-      setShowRecoveryOptions(false)
       setManualKey('')
+      onRecoveryVerified()
     } catch {
       setError('That encryption key did not match this account.')
     } finally {
@@ -156,41 +181,45 @@ export function AutoLockSettings({
     }
   }
 
-  const handleSetupSubmit = async (event: React.FormEvent) => {
-    event.preventDefault()
-    if (busy) return
-    if (!isValidFourDigitPin(newPin)) {
-      setError('Enter a 4-digit PIN.')
-      return
-    }
-    if (newPin !== confirmPin) {
-      setConfirmPin('')
-      setError('PINs do not match.')
-      return
-    }
+  const persistNewPin = async (
+    confirmedPin: string,
+    timeoutMinutes: AutoLockTimeoutMinutes,
+    successNotice: string,
+    action: 'enable' | 'changePin',
+  ) => {
     setBusy(true)
     setError(null)
     setNotice(null)
-    const dekBytes = encryptionService.getCurrentKeyBytes()
+    let dekBytes: Uint8Array | null = null
     try {
-      const pinBundle = await createPinLockBundle(newPin, {
+      dekBytes = encryptionService.getCurrentKeyBytes()
+      const pinBundle = await createPinLockBundle(confirmedPin, {
         recoveryKey: dekBytes ?? undefined,
       })
       await saveChatAutoLock({
-        timeout_minutes: selectedTimeout,
+        timeout_minutes: timeoutMinutes,
         pin_bundle: pinBundle,
       })
-      if (user?.id) recordActivity(user.id, { force: true })
+      if (action === 'enable' && user?.id) {
+        recordActivity(user.id, { force: true })
+      }
       await user?.reload()
       resetForm()
-      setNotice('Auto-lock enabled.')
+      setNotice(successNotice)
     } catch (cause) {
-      logError('Failed to enable auto-lock', cause, {
-        component: 'AutoLockSettings',
-        action: 'enable',
-      })
+      logError(
+        action === 'enable'
+          ? 'Failed to enable auto-lock'
+          : 'Failed to change auto-lock PIN',
+        cause,
+        {
+          component: 'AutoLockSettings',
+          action,
+        },
+      )
+      setPinInput('')
       setError(
-        cause instanceof Error ? cause.message : 'Failed to enable auto-lock.',
+        cause instanceof Error ? cause.message : 'Failed to save PIN settings.',
       )
     } finally {
       dekBytes?.fill(0)
@@ -198,9 +227,97 @@ export function AutoLockSettings({
     }
   }
 
+  const performDisable = async () => {
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await clearChatAutoLock()
+      clearLastActivity()
+      await user?.reload()
+      resetForm()
+      setNotice('Auto-lock disabled.')
+    } catch (cause) {
+      logError('Failed to disable auto-lock', cause, {
+        component: 'AutoLockSettings',
+        action: 'disable',
+      })
+      setPinInput('')
+      setError(
+        cause instanceof Error ? cause.message : 'Failed to disable auto-lock.',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handlePinComplete = async (digits: string) => {
+    if (controlsDisabled || !isValidFourDigitPin(digits)) return
+
+    if (pinStep === 'current') {
+      if (!config) return
+      setBusy(true)
+      setError(null)
+      try {
+        const valid = await verifyCurrentPinForAccount(
+          config.pin_bundle,
+          digits,
+        )
+        if (!valid) {
+          setPinInput('')
+          setError('Current PIN is incorrect.')
+          return
+        }
+      } finally {
+        setBusy(false)
+      }
+      if (flow === 'disable') {
+        await performDisable()
+      } else if (flow === 'change-pin') {
+        setPinInput('')
+        setShowRecoveryOptions(false)
+        setSlideDirection(1)
+        setPinStep('enter')
+      }
+      return
+    }
+
+    if (pinStep === 'enter') {
+      setFirstPin(digits)
+      setPinInput('')
+      setError(null)
+      setSlideDirection(1)
+      setPinStep('confirm')
+      return
+    }
+
+    if (pinStep === 'confirm') {
+      if (digits !== firstPin) {
+        setPinInput('')
+        setError('PINs do not match. Try again.')
+        return
+      }
+      if (flow === 'setup') {
+        await persistNewPin(
+          digits,
+          selectedTimeout,
+          'Auto-lock enabled.',
+          'enable',
+        )
+      } else if (flow === 'change-pin' && config) {
+        await persistNewPin(
+          digits,
+          config.timeout_minutes,
+          'PIN updated.',
+          'changePin',
+        )
+      }
+    }
+  }
+
   const handleTimeoutChange = async (minutes: AutoLockTimeoutMinutes) => {
     setSelectedTimeout(minutes)
-    if (!config || busy) return
+    if (!config || controlsDisabled) return
     setBusy(true)
     setError(null)
     setNotice(null)
@@ -224,101 +341,25 @@ export function AutoLockSettings({
     }
   }
 
-  const handleChangePinSubmit = async (event: React.FormEvent) => {
-    event.preventDefault()
-    if (busy || !config) return
-    if (!verifiedViaRecovery && !isValidFourDigitPin(currentPin)) {
-      setError('Enter your current 4-digit PIN.')
-      return
-    }
-    if (!isValidFourDigitPin(newPin)) {
-      setError('Enter a new 4-digit PIN.')
-      return
-    }
-    if (newPin !== confirmPin) {
-      setConfirmPin('')
-      setError('New PINs do not match.')
-      return
-    }
-    setBusy(true)
-    setError(null)
-    setNotice(null)
-    const dekBytes = encryptionService.getCurrentKeyBytes()
-    try {
-      if (!verifiedViaRecovery) {
-        const valid = await verifyCurrentPinForAccount(
-          config.pin_bundle,
-          currentPin,
-        )
-        if (!valid) {
-          setCurrentPin('')
-          setError('Current PIN is incorrect.')
-          return
-        }
-      }
-      const pinBundle = await createPinLockBundle(newPin, {
-        recoveryKey: dekBytes ?? undefined,
-      })
-      await saveChatAutoLock({
-        timeout_minutes: config.timeout_minutes,
-        pin_bundle: pinBundle,
-      })
-      await user?.reload()
-      resetForm()
-      setNotice('PIN updated.')
-    } catch (cause) {
-      logError('Failed to change auto-lock PIN', cause, {
-        component: 'AutoLockSettings',
-        action: 'changePin',
-      })
-      setError(cause instanceof Error ? cause.message : 'Failed to update PIN.')
-    } finally {
-      dekBytes?.fill(0)
-      setBusy(false)
-    }
-  }
-
-  const handleDisableSubmit = async (event: React.FormEvent) => {
-    event.preventDefault()
-    if (busy || !config) return
-    if (!verifiedViaRecovery && !isValidFourDigitPin(currentPin)) {
-      setError('Enter your current 4-digit PIN.')
-      return
-    }
-    setBusy(true)
-    setError(null)
-    setNotice(null)
-    try {
-      if (!verifiedViaRecovery) {
-        const valid = await verifyCurrentPinForAccount(
-          config.pin_bundle,
-          currentPin,
-        )
-        if (!valid) {
-          setCurrentPin('')
-          setError('Current PIN is incorrect.')
-          return
-        }
-      }
-      await clearChatAutoLock()
-      clearLastActivity()
-      await user?.reload()
-      resetForm()
-      setNotice('Auto-lock disabled.')
-    } catch (cause) {
-      logError('Failed to disable auto-lock', cause, {
-        component: 'AutoLockSettings',
-        action: 'disable',
-      })
-      setError(
-        cause instanceof Error ? cause.message : 'Failed to disable auto-lock.',
-      )
-    } finally {
-      setBusy(false)
-    }
-  }
-
   const currentTimeout = config?.timeout_minutes ?? selectedTimeout
+
+  const stepPrompt =
+    pinStep === 'current'
+      ? flow === 'disable'
+        ? 'Enter your current PIN to turn off auto-lock'
+        : 'Enter your current 4-digit PIN'
+      : pinStep === 'enter'
+        ? flow === 'change-pin'
+          ? 'Choose a new 4-digit PIN'
+          : 'Choose a 4-digit PIN'
+        : 'Confirm your 4-digit PIN'
+
+  const stepLabel =
+    pinStep === 'current'
+      ? 'Current PIN'
+      : pinStep === 'enter'
+        ? 'New PIN'
+        : 'Confirm PIN'
 
   return (
     <div className={cardClass}>
@@ -356,11 +397,7 @@ export function AutoLockSettings({
           <button
             type="button"
             disabled={controlsDisabled}
-            onClick={() => {
-              setNotice(null)
-              setError(null)
-              setFlow('setup')
-            }}
+            onClick={() => startFlow('setup')}
             className="rounded-lg bg-primary px-3.5 py-2 font-aeonik text-xs font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:opacity-50"
           >
             Set up auto-lock PIN
@@ -409,11 +446,7 @@ export function AutoLockSettings({
               <button
                 type="button"
                 disabled={controlsDisabled}
-                onClick={() => {
-                  setNotice(null)
-                  setError(null)
-                  setFlow('change-pin')
-                }}
+                onClick={() => startFlow('change-pin')}
                 className="rounded-lg border border-border-subtle px-3 py-1.5 font-aeonik text-xs font-medium text-content-primary transition-colors hover:bg-surface-chat disabled:opacity-50"
               >
                 Change PIN
@@ -421,11 +454,7 @@ export function AutoLockSettings({
               <button
                 type="button"
                 disabled={controlsDisabled}
-                onClick={() => {
-                  setNotice(null)
-                  setError(null)
-                  setFlow('disable')
-                }}
+                onClick={() => startFlow('disable')}
                 className="rounded-lg border border-border-subtle px-3 py-1.5 font-aeonik text-xs font-medium text-red-500 transition-colors hover:bg-surface-chat disabled:opacity-50"
               >
                 Turn off auto-lock
@@ -434,261 +463,187 @@ export function AutoLockSettings({
           </div>
         )}
 
-        {flow === 'setup' && (
-          <form
-            onSubmit={(e) => void handleSetupSubmit(e)}
-            className="space-y-4 border-t border-border-subtle pt-4"
-          >
-            <div className="space-y-2">
-              <div className="font-aeonik text-xs font-medium text-content-secondary">
-                Lock after inactivity
+        {flow !== 'idle' && (
+          <div className="space-y-4 border-t border-border-subtle pt-4">
+            {flow === 'setup' && (
+              <div className="space-y-2">
+                <div className="font-aeonik text-xs font-medium text-content-secondary">
+                  Lock after inactivity
+                </div>
+                <div
+                  role="radiogroup"
+                  aria-label="Auto-lock timeout"
+                  className="grid grid-cols-4 gap-2"
+                >
+                  {AUTO_LOCK_TIMEOUT_OPTIONS.map((minutes) => (
+                    <button
+                      key={minutes}
+                      type="button"
+                      role="radio"
+                      aria-checked={selectedTimeout === minutes}
+                      disabled={controlsDisabled}
+                      onClick={() => setSelectedTimeout(minutes)}
+                      className={cn(
+                        'rounded-lg border px-2 py-2 text-center font-aeonik text-xs font-medium transition-colors',
+                        selectedTimeout === minutes
+                          ? 'border-highlight bg-primary/20 text-content-primary'
+                          : 'border-border-subtle text-content-secondary hover:border-border-strong',
+                      )}
+                    >
+                      {minutes} min
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div
-                role="radiogroup"
-                aria-label="Auto-lock timeout"
-                className="grid grid-cols-4 gap-2"
-              >
-                {AUTO_LOCK_TIMEOUT_OPTIONS.map((minutes) => (
-                  <button
-                    key={minutes}
-                    type="button"
-                    role="radio"
-                    aria-checked={selectedTimeout === minutes}
-                    disabled={busy}
-                    onClick={() => setSelectedTimeout(minutes)}
-                    className={cn(
-                      'rounded-lg border px-2 py-2 text-center font-aeonik text-xs font-medium transition-colors',
-                      selectedTimeout === minutes
-                        ? 'border-highlight bg-primary/20 text-content-primary'
-                        : 'border-border-subtle text-content-secondary hover:border-border-strong',
-                    )}
-                  >
-                    {minutes} min
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-2 text-center">
-              <div className="font-aeonik text-xs text-content-secondary">
-                Choose a 4-digit PIN
-              </div>
-              <PinCodeInput
-                label="New PIN"
-                value={newPin}
-                onChange={(next) => {
-                  setError(null)
-                  setNewPin(next)
-                }}
-                disabled={busy}
-                autoFocus
-              />
-            </div>
-
-            <div className="space-y-2 text-center">
-              <div className="font-aeonik text-xs text-content-secondary">
-                Confirm 4-digit PIN
-              </div>
-              <PinCodeInput
-                label="Confirm PIN"
-                value={confirmPin}
-                onChange={(next) => {
-                  setError(null)
-                  setConfirmPin(next)
-                }}
-                disabled={busy}
-                error={Boolean(error)}
-              />
-            </div>
-
-            {error && (
-              <p
-                role="alert"
-                className="text-center font-aeonik text-xs text-red-500"
-              >
-                {error}
-              </p>
             )}
 
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={resetForm}
-                className="rounded-lg border border-border-subtle px-3 py-1.5 font-aeonik text-xs text-content-secondary hover:bg-surface-chat"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={
-                  controlsDisabled ||
-                  !isValidFourDigitPin(newPin) ||
-                  !isValidFourDigitPin(confirmPin)
-                }
-                className="rounded-lg bg-primary px-3.5 py-1.5 font-aeonik text-xs font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
-              >
-                {busy ? 'Saving...' : 'Enable auto-lock'}
-              </button>
-            </div>
-          </form>
-        )}
-
-        {(flow === 'change-pin' || flow === 'disable') && config && (
-          <form
-            onSubmit={(e) =>
-              void (flow === 'change-pin'
-                ? handleChangePinSubmit(e)
-                : handleDisableSubmit(e))
-            }
-            className="space-y-4 border-t border-border-subtle pt-4"
-          >
-            {!verifiedViaRecovery ? (
+            {flow === 'disable' && verifiedViaRecovery ? (
               <div className="space-y-3 text-center">
-                <div className="font-aeonik text-xs text-content-secondary">
-                  Enter your current 4-digit PIN
+                <p className="font-aeonik-fono text-xs text-highlight">
+                  Verified via account recovery key.
+                </p>
+                <div className="flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    disabled={controlsDisabled}
+                    onClick={resetForm}
+                    className="rounded-lg border border-border-subtle px-3 py-1.5 font-aeonik text-xs text-content-secondary hover:bg-surface-chat"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={controlsDisabled}
+                    onClick={() => void performDisable()}
+                    className="rounded-lg bg-red-600 px-3.5 py-1.5 font-aeonik text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                  >
+                    {busy ? 'Turning off...' : 'Turn off auto-lock'}
+                  </button>
                 </div>
+              </div>
+            ) : (
+              <div className="space-y-3 text-center">
+                {verifiedViaRecovery && (
+                  <p className="font-aeonik-fono text-xs text-highlight">
+                    Verified via account recovery key.
+                  </p>
+                )}
+
                 <PinCodeInput
-                  label="Current PIN"
-                  value={currentPin}
+                  label={stepLabel}
+                  prompt={stepPrompt}
+                  stepKey={`${flow}-${pinStep}`}
+                  slideDirection={slideDirection}
+                  value={pinInput}
                   onChange={(next) => {
                     setError(null)
-                    setCurrentPin(next)
+                    setPinInput(next)
                   }}
-                  disabled={busy}
+                  onComplete={(completed) => void handlePinComplete(completed)}
+                  disabled={controlsDisabled}
                   autoFocus
                   error={Boolean(error)}
                 />
-                {config.pin_bundle.recovery && (
-                  <div>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setShowRecoveryOptions((prev) => !prev)}
-                      className="font-aeonik text-xs text-content-secondary underline-offset-4 hover:text-content-primary hover:underline"
-                    >
-                      Forgot PIN? Verify with passkey or encryption key
-                    </button>
-                  </div>
+
+                {busy && (
+                  <p
+                    role="status"
+                    className="font-aeonik-fono text-xs text-content-muted"
+                  >
+                    {pinStep === 'current' ? 'Verifying...' : 'Saving...'}
+                  </p>
                 )}
-                {showRecoveryOptions && (
-                  <div className="space-y-2 rounded-lg border border-border-subtle p-3 text-left">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handlePasskeyVerify()}
-                      className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2 font-aeonik text-xs font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
-                    >
-                      <TfPersonKey className="h-3.5 w-3.5" aria-hidden="true" />
-                      Verify with passkey
-                    </button>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        autoComplete="off"
-                        autoCorrect="off"
-                        autoCapitalize="off"
-                        spellCheck={false}
-                        value={manualKey}
-                        onChange={(event) => setManualKey(event.target.value)}
-                        placeholder="Personal encryption key (key_...)"
-                        disabled={controlsDisabled}
-                        className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-surface-raised px-2.5 py-1.5 font-aeonik-fono text-xs text-content-primary placeholder:text-content-muted focus:border-highlight focus:outline-none"
-                      />
+
+                {error && (
+                  <p role="alert" className="font-aeonik text-xs text-red-500">
+                    {error}
+                  </p>
+                )}
+
+                {pinStep === 'current' &&
+                  config?.pin_bundle.recovery &&
+                  !verifiedViaRecovery && (
+                    <div className="space-y-2 pt-1">
                       <button
                         type="button"
-                        disabled={busy || !manualKey.trim()}
-                        onClick={() => void handleManualKeyVerify()}
-                        className="rounded-lg border border-border-subtle px-3 py-1.5 font-aeonik text-xs font-medium text-content-primary hover:bg-surface-chat disabled:opacity-50"
+                        disabled={controlsDisabled}
+                        onClick={() => setShowRecoveryOptions((prev) => !prev)}
+                        className="font-aeonik text-xs text-content-secondary underline-offset-4 hover:text-content-primary hover:underline"
                       >
-                        Verify
+                        Forgot PIN? Verify with passkey or encryption key
                       </button>
+                      {showRecoveryOptions && (
+                        <div className="space-y-2 rounded-lg border border-border-subtle p-3 text-left">
+                          <button
+                            type="button"
+                            disabled={controlsDisabled}
+                            onClick={() => void handlePasskeyVerify()}
+                            className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 py-2 font-aeonik text-xs font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
+                          >
+                            <TfPersonKey
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                            Verify with passkey
+                          </button>
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              autoComplete="off"
+                              autoCorrect="off"
+                              autoCapitalize="off"
+                              spellCheck={false}
+                              value={manualKey}
+                              onChange={(event) =>
+                                setManualKey(event.target.value)
+                              }
+                              placeholder="Personal encryption key (key_...)"
+                              disabled={controlsDisabled}
+                              className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-surface-raised px-2.5 py-1.5 font-aeonik-fono text-xs text-content-primary placeholder:text-content-muted focus:border-highlight focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={controlsDisabled || !manualKey.trim()}
+                              onClick={() => void handleManualKeyVerify()}
+                              className="rounded-lg border border-border-subtle px-3 py-1.5 font-aeonik text-xs font-medium text-content-primary hover:bg-surface-chat disabled:opacity-50"
+                            >
+                              Verify
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                )}
+                  )}
+
+                <div className="flex items-center justify-center gap-3 pt-1">
+                  {pinStep === 'confirm' && (
+                    <button
+                      type="button"
+                      disabled={controlsDisabled}
+                      onClick={() => {
+                        setError(null)
+                        setPinInput('')
+                        setFirstPin('')
+                        setSlideDirection(-1)
+                        setPinStep('enter')
+                      }}
+                      className="font-aeonik text-xs text-content-secondary underline-offset-4 hover:text-content-primary hover:underline disabled:opacity-50"
+                    >
+                      Back
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={controlsDisabled}
+                    onClick={resetForm}
+                    className="font-aeonik text-xs text-content-muted underline-offset-4 hover:text-content-primary hover:underline disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                </div>
               </div>
-            ) : (
-              <p className="text-center font-aeonik-fono text-xs text-highlight">
-                Verified via account recovery key.
-              </p>
             )}
-
-            {flow === 'change-pin' && (
-              <>
-                <div className="space-y-2 text-center">
-                  <div className="font-aeonik text-xs text-content-secondary">
-                    New 4-digit PIN
-                  </div>
-                  <PinCodeInput
-                    label="New PIN"
-                    value={newPin}
-                    onChange={(next) => {
-                      setError(null)
-                      setNewPin(next)
-                    }}
-                    disabled={busy}
-                  />
-                </div>
-                <div className="space-y-2 text-center">
-                  <div className="font-aeonik text-xs text-content-secondary">
-                    Confirm new 4-digit PIN
-                  </div>
-                  <PinCodeInput
-                    label="Confirm new PIN"
-                    value={confirmPin}
-                    onChange={(next) => {
-                      setError(null)
-                      setConfirmPin(next)
-                    }}
-                    disabled={busy}
-                    error={Boolean(error)}
-                  />
-                </div>
-              </>
-            )}
-
-            {error && (
-              <p
-                role="alert"
-                className="text-center font-aeonik text-xs text-red-500"
-              >
-                {error}
-              </p>
-            )}
-
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={resetForm}
-                className="rounded-lg border border-border-subtle px-3 py-1.5 font-aeonik text-xs text-content-secondary hover:bg-surface-chat"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={
-                  controlsDisabled ||
-                  (!verifiedViaRecovery && !isValidFourDigitPin(currentPin)) ||
-                  (flow === 'change-pin' &&
-                    (!isValidFourDigitPin(newPin) ||
-                      !isValidFourDigitPin(confirmPin)))
-                }
-                className={cn(
-                  'rounded-lg px-3.5 py-1.5 font-aeonik text-xs font-medium disabled:opacity-50',
-                  flow === 'disable'
-                    ? 'bg-red-600 text-white hover:bg-red-700'
-                    : 'bg-primary text-primary-foreground hover:bg-primary-hover',
-                )}
-              >
-                {busy
-                  ? 'Saving...'
-                  : flow === 'disable'
-                    ? 'Turn off auto-lock'
-                    : 'Update PIN'}
-              </button>
-            </div>
-          </form>
+          </div>
         )}
       </div>
     </div>

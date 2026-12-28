@@ -556,9 +556,17 @@ describe('settings opening', () => {
       ).toBe(isPremium)
       expect(
         Boolean(
-          screen.queryByRole('button', { name: 'Restore Tinfoil Backup' }),
+          screen.queryByRole('button', { name: 'Import from Tinfoil archive' }),
         ),
       ).toBe(isPremium)
+      if (isPremium) {
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Import from Tinfoil archive' }),
+        )
+        expect(
+          screen.getByRole('button', { name: 'Restore Tinfoil Backup' }),
+        ).toBeVisible()
+      }
       const importHeading = screen.getByRole('heading', { name: 'Import' })
       const exportHeading = screen.getByRole('heading', { name: 'Export' })
       const deleteHeading = screen.getByRole('heading', { name: 'Delete' })
@@ -732,16 +740,33 @@ describe('settings opening', () => {
             encryptionKey={key ? `key_${'ab'.repeat(32)}` : null}
           />,
         )
-        for (const name of ['Create Tinfoil Backup', 'Restore Tinfoil Backup'])
-          expect(Boolean(screen.queryByRole('button', { name }))).toBe(
-            available,
+        expect(
+          Boolean(
+            screen.queryByRole('button', { name: 'Create Tinfoil Backup' }),
+          ),
+        ).toBe(available)
+        expect(
+          Boolean(
+            screen.queryByRole('button', {
+              name: 'Import from Tinfoil archive',
+            }),
+          ),
+        ).toBe(available)
+        if (available) {
+          fireEvent.click(
+            screen.getByRole('button', {
+              name: 'Import from Tinfoil archive',
+            }),
           )
-        if (available)
+          expect(
+            screen.getByRole('button', { name: 'Restore Tinfoil Backup' }),
+          ).toBeVisible()
           expect(
             screen.getByText(
               'Export your cloud and local data as a portable ZIP archive.',
             ),
           ).toBeInTheDocument()
+        }
       },
     )
 

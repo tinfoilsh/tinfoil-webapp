@@ -106,7 +106,7 @@ const listed = () =>
   screen.getAllByRole('listitem').map((item) => item.textContent)
 
 describe('NativeBackupRestore', () => {
-  it('honors its availability gate and displays the plaintext warning', () => {
+  it('honors its availability gate without displaying a plaintext warning', () => {
     signIn()
     const { rerender } = render(
       <NativeBackupRestore available={false} ownerId="alice" />,
@@ -115,7 +115,10 @@ describe('NativeBackupRestore', () => {
       screen.queryByRole('button', { name: 'Restore Tinfoil Backup' }),
     ).not.toBeInTheDocument()
     rerender(<NativeBackupRestore available ownerId="alice" />)
-    expect(screen.getByText(/plaintext backup/)).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Restore Tinfoil Backup' }),
+    ).toBeVisible()
+    expect(screen.queryByText(/plaintext backup/i)).not.toBeInTheDocument()
   })
 
   it("restores to the cloud with cloud sync and stores the backup's device chats", async () => {
