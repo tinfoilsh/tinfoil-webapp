@@ -51,9 +51,31 @@ test('pictures fill the chat column at their own aspect ratio as it resizes', as
       expect(box.width).toBe(column.width - 2)
       expect(Math.abs(box.height - box.width / ratio)).toBeLessThan(1)
     }
-    expect((await pictures.nth(2).boundingBox())!.height).toBeLessThanOrEqual(
-      column.width,
-    )
+    // The portrait sits inside a square image element. Measure the painted
+    // rectangle to catch stretching, cropping and off-center placement.
+    const portrait = pictures.nth(2)
+    const edge = column.width - 2
+    expect((await portrait.boundingBox())!.height).toBeCloseTo(edge, 1)
+    const png = await portrait.screenshot({ scale: 'css' })
+    const margins = await page.evaluate(async (data) => {
+      const image = new Image()
+      image.src = `data:image/png;base64,${data}`
+      await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = image.naturalWidth
+      const ctx = canvas.getContext('2d')!
+      ctx.drawImage(image, 0, -Math.floor(image.naturalHeight / 2))
+      const row = ctx.getImageData(0, 0, canvas.width, 1).data
+      const navy = (value: number, i: number) => i % 4 === 0 && value < 128
+      return [
+        row.findIndex(navy) / 4,
+        canvas.width - 1 - row.findLastIndex(navy) / 4,
+      ]
+    }, png.toString('base64'))
+    const expectedMargin = (edge - edge / 10) / 2
+    for (const margin of margins) {
+      expect(Math.abs(margin - expectedMargin)).toBeLessThan(1)
+    }
   }
   expect(await page.title()).toBe('')
   await page.getByRole('button', { name: 'Open Landscape' }).click()
