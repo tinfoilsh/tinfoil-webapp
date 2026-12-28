@@ -1,3 +1,4 @@
+import { isTimerTool, isTimerWakeupMessage } from '@tinfoil/chat-client/timers'
 import type { Message, TimelineBlock } from '@tinfoil/chat-client/types'
 import {
   MESSAGE_PROSE_CLASS_NAME,
@@ -6,12 +7,14 @@ import {
 } from '@tinfoil/chat-ui/message'
 import type { QuestionsArgs } from '@tinfoil/chat-ui/questions-card'
 import { SentAnswers } from '@tinfoil/chat-ui/sent-answers'
+import { StockCard, type StockCardProps } from '@tinfoil/chat-ui/stock-card'
 import {
   StreamingMarkdown,
   type MarkdownComponents,
 } from '@tinfoil/chat-ui/StreamingMarkdown'
 import { StreamingTracerDot } from '@tinfoil/chat-ui/StreamingTracerDot'
 import { ThoughtProcess } from '@tinfoil/chat-ui/ThoughtProcess'
+import { TimerCallStep, TimerWakeupLabel } from '@tinfoil/chat-ui/timer-banner'
 import { TfAttachment } from '@tinfoilsh/tinfoil-icons'
 import remarkGfm from 'remark-gfm'
 import {
@@ -25,6 +28,7 @@ import { webURL } from './browser/schema'
 import { JPEG_SOURCE_PREFIX } from './captures'
 import { isQuestionsCall, questionsOf } from './questions'
 import { Questions, QuestionsUnshown } from './questions-view'
+import { isStockCall, stockOf } from './stock'
 
 const REMARK_PLUGINS = [remarkGfm]
 const REHYPE_PLUGINS: [] = []
@@ -61,6 +65,8 @@ type Segment =
   | { kind: 'work'; key: string; blocks: WorkBlock[] }
   | { kind: 'content'; block: TimelineBlock }
   | { kind: 'questions'; block: TimelineBlock; asked: QuestionsArgs }
+  | { kind: 'stock'; block: TimelineBlock; stock: StockCardProps }
+  | { kind: 'timer'; block: TimelineBlock }
   | { kind: 'unshown'; block: TimelineBlock }
 
 const isWork = (block: TimelineBlock) =>
@@ -98,6 +104,15 @@ function segments(timeline: TimelineBlock[], streaming: boolean): Segment[] {
       // complete it, or ask again as the chat service tells a model whose
       // call it refused. A reply that ended without asking says so.
       else if (!streaming && !asks) shown.push({ kind: 'unshown', block })
+      return
+    }
+    if (isStockCall(block)) {
+      const stock = stockOf(block)
+      if (stock) shown.push({ kind: 'stock', block, stock })
+      return
+    }
+    if (block.type === 'tool_call' && isTimerTool(block.name)) {
+      shown.push({ kind: 'timer', block })
       return
     }
     // A block of a type or a tool this client does not know has no view.
@@ -143,6 +158,9 @@ export function MessageView({
   isDarkMode: boolean
 }) {
   if (message.role === 'user') {
+    if (isTimerWakeupMessage(message)) {
+      return <TimerWakeupLabel timestamp={message.createdAt} />
+    }
     // The chat service draws an image's thumbnail as a JPEG.
     const attachments = message.attachments ?? []
     return (
@@ -225,6 +243,21 @@ export function MessageView({
               messageId={message.id}
               streaming={streaming}
             />
+          )
+        if (segment.kind === 'stock')
+          return (
+            <div key={segment.block.id} className="w-full px-4">
+              <StockCard {...segment.stock} />
+            </div>
+          )
+        if (segment.kind === 'timer')
+          return (
+            <div key={segment.block.id} className="w-full px-4">
+              <TimerCallStep
+                name={segment.block.name}
+                result={segment.block.result}
+              />
+            </div>
           )
         if (segment.kind === 'unshown')
           return <QuestionsUnshown key={segment.block.id} />

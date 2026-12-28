@@ -1,5 +1,5 @@
 import SsoCallbackPage from '@/pages/sso-callback'
-import { render } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const callback = vi.hoisted(() => ({
@@ -33,6 +33,18 @@ describe('SsoCallbackPage', () => {
     render(<SsoCallbackPage />)
 
     expect(callback.props).toBeNull()
+    expect(
+      within(screen.getByRole('main')).getByRole('status', { hidden: false }),
+    ).toBeVisible()
+  })
+
+  it('shows the sign-in card while the callback is processed', () => {
+    render(<SsoCallbackPage />)
+
+    expect(
+      within(screen.getByRole('main')).getByRole('status', { hidden: false }),
+    ).toBeVisible()
+    expect(callback.props).not.toBeNull()
   })
 
   // Clerk sends steps it cannot finish, and failed attempts, to these URLs.
@@ -40,9 +52,9 @@ describe('SsoCallbackPage', () => {
   it.each([
     ['/settings', '/settings', '/signin?resume=1&redirect_url=%2Fsettings'],
     [
-      '/project/p1?tab=files#top',
-      '/project/p1?tab=files#top',
-      '/signin?resume=1&redirect_url=%2Fproject%2Fp1%3Ftab%3Dfiles%23top',
+      '/project/p1?tab=files&q=private#send=cHJpdmF0ZQ==',
+      '/project/p1?tab=files',
+      '/signin?resume=1&redirect_url=%2Fproject%2Fp1%3Ftab%3Dfiles',
     ],
     ['https://example.com/settings', '/', '/signin?resume=1'],
     ['/\t/evil.com', '/', '/signin?resume=1'],

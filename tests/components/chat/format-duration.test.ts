@@ -1,4 +1,4 @@
-import { formatElapsed } from '@/components/chat/renderers/components/format-duration'
+import { formatElapsed } from '@tinfoil/chat-ui/format-duration'
 import { describe, expect, it } from 'vitest'
 
 describe('formatElapsed', () => {

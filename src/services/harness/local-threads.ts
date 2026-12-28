@@ -70,6 +70,7 @@ export interface LocalThreadStore {
     insert?: ChatInsert,
   ): Promise<StoredThread | null>
   originals(id: string, attachmentIds: readonly string[]): Promise<Originals>
+  originalIds(id: string): Promise<ReadonlySet<string>>
   delete(id: string): Promise<void>
   deleteAll(): Promise<number>
   // Deletes every chat but the favorites, and returns the ids of the
@@ -176,6 +177,12 @@ function summaryOf(
     projectId: null,
     pinned: thread.pinned === true,
     webSearchEnabled: thread.webSearchEnabled ?? true,
+    ...(typeof thread.reasoningEffort === 'string'
+      ? { reasoningEffort: thread.reasoningEffort }
+      : {}),
+    ...(typeof thread.thinkingEnabled === 'boolean'
+      ? { thinkingEnabled: thread.thinkingEnabled }
+      : {}),
     messageCount,
     activeRun: null,
     contextUsage: thread.contextUsage ?? null,
@@ -210,7 +217,10 @@ function legacySummary(row: Value, messageCount: number): ThreadSummary {
 
 // The chat as the view shows it, without the image bytes and page images
 // its attachments hold.
-export function localThreadView(thread: StoredThread): Thread {
+export function localThreadView(
+  thread: StoredThread,
+  originalIds: ReadonlySet<string> = new Set(),
+): Thread {
   return {
     ...localSummary(thread),
     presetId: thread.presetId ?? null,
@@ -219,7 +229,10 @@ export function localThreadView(thread: StoredThread): Thread {
         ? {
             ...message,
             attachments: attachments.map(
-              ({ base64: _, pages: __, ...shown }) => shown,
+              ({ base64: _, pages: __, ...shown }) =>
+                originalIds.has(shown.id)
+                  ? { ...shown, hasOriginal: true }
+                  : shown,
             ),
           }
         : message,
@@ -519,6 +532,7 @@ interface Backend {
     insert?: ChatInsert,
   ): Promise<boolean>
   originals(id: string, attachmentIds: readonly string[]): Promise<Originals>
+  originalIds(id: string): Promise<ReadonlySet<string>>
   remove(id: string): Promise<void>
   ids(): Promise<string[]>
   removeAll(): Promise<void>
@@ -542,6 +556,9 @@ function pageOriginals() {
       }
       if (kept.size) chats.set(thread.id, kept)
       else chats.delete(thread.id)
+    },
+    async ids(id: string) {
+      return new Set(chats.get(id)?.keys())
     },
     async get(id: string, attachmentIds: readonly string[]) {
       const kept = chats.get(id)
@@ -573,8 +590,8 @@ function indexedDBBackend(storage: IndexedDBStorage): Backend {
         }))
     },
     async read(id) {
-      const row = await storage.getChat(id)
-      return row?.isLocalOnly ? obj(row) : null
+      const row = await storage.getChat(id, { localOnly: true })
+      return row ? obj(row) : null
     },
     async write(thread, originals, insert) {
       const row = rowOf(thread)
@@ -602,6 +619,7 @@ function indexedDBBackend(storage: IndexedDBStorage): Backend {
     },
     originals: (id, attachmentIds) =>
       storage.getAttachmentOriginals(id, attachmentIds),
+    originalIds: (id) => storage.originalIds(id),
     remove: (id) => storage.deleteChat(id),
     ids: () => storage.getAllChatIds(),
     async removeAll() {
@@ -678,6 +696,7 @@ function sessionBackend(): Backend {
       return true
     },
     originals: originals.get,
+    originalIds: originals.ids,
     async remove(id) {
       sessionChatStorage.deleteChat(id)
       images.delete(id)
@@ -956,6 +975,10 @@ function createStore(
       if (isDeleted(id)) return new Map()
       return backend.originals(id, attachmentIds)
     },
+    async originalIds(id) {
+      if (isDeleted(id)) return new Set<string>()
+      return backend.originalIds(id)
+    },
     delete(id) {
       return serialize(id, async () => {
         await remove(id)
@@ -1043,6 +1066,7 @@ export function memoryThreadStore(): LocalThreadStore {
         return true
       },
       originals: originals.get,
+      originalIds: originals.ids,
       async remove(id) {
         threads.delete(id)
         originals.remove(id)

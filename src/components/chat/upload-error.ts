@@ -6,6 +6,7 @@ import {
   API_CREDITS_RAN_OUT,
   API_CREDITS_RAN_OUT_SUGGESTION,
 } from '@tinfoil/chat-ui/api-credits'
+import { FREE_MESSAGES_USED_MESSAGE } from '@tinfoil/chat-ui/free-plan'
 
 // What an upload refusal tells the user. A document the harness could not
 // convert carries the document service's own explanation as its message.
@@ -29,7 +30,9 @@ export function uploadErrorMessage(
         ? `${API_CREDITS_RAN_OUT}. ${API_CREDITS_RAN_OUT_SUGGESTION}`
         : kind === 'hourly'
           ? `You've reached your ${usageLimit(error.detail.rateLimit?.windowHours)}.`
-          : DAILY_RATE_LIMIT_MESSAGE
+          : kind === QUOTA_KINDS.freeDaily
+            ? FREE_MESSAGES_USED_MESSAGE
+            : DAILY_RATE_LIMIT_MESSAGE
     return error.message || fallback
   }
   return error instanceof Error && error.message ? error.message : fallback

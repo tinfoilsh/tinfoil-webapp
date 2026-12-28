@@ -13,7 +13,7 @@ const BUNDLE = path.join(
   'node_modules/@clerk/clerk-js/dist/clerk.no-rhc.mjs',
 )
 const OUT = path.join(ROOT, 'public/workers/clerk-timers.js')
-const MARKER = 'new Worker("/workers/clerk-timers.js"'
+const MARKER = 'return new Worker("/workers/clerk-timers.js"'
 
 let src = fs.readFileSync(BUNDLE, 'utf8')
 
@@ -33,7 +33,15 @@ fs.writeFileSync(
     '\n',
 )
 
-if (!src.includes(MARKER)) {
+// Older builds dropped the return, so Clerk created a worker but selected
+// page timers. Repair cached installations as well as fresh ones.
+const legacy = 'try{new Worker("/workers/clerk-timers.js",'
+if (src.includes(legacy)) {
+  if (src.includes(MARKER) || src.indexOf(legacy) !== src.lastIndexOf(legacy))
+    throw new Error(`${BUNDLE}: ambiguous timer worker creation`)
+  src = src.replace(legacy, `try{${MARKER},`)
+  fs.writeFileSync(BUNDLE, src)
+} else if (!src.includes(MARKER)) {
   // let t=new Blob([e],{type:"application/javascript; charset=utf-8"}),r=globalThis.URL.createObjectURL(t);return new Worker(r,a)
   const creation =
     /let (\w+)=new Blob\(\[(\w+)\],\{type:"application\/javascript; charset=utf-8"\}\),(\w+)=globalThis\.URL\.createObjectURL\(\1\);return new Worker\(\3,(\w+)\)/g

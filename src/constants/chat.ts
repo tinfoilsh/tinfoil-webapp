@@ -2,6 +2,7 @@ export const DEFAULT_CHAT_TITLE = 'Untitled'
 // The title the harness gives a new chat until it generates one.
 export const PLACEHOLDER_CHAT_TITLE = 'New Chat'
 export const TEMPORARY_CHAT_TITLE = 'Temporary Chat'
+export const GIF_IMAGE_TYPE = 'image/gif'
 
 export const DEFAULT_WEB_FETCH_MAX_CHARS = 50_000
 export const NO_WEB_FETCH_CHAR_LIMIT = -1

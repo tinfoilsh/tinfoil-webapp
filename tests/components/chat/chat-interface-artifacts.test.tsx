@@ -613,7 +613,7 @@ it('says it is still finding artifacts before any are listed, and stops once the
   expect(requested('/v1/artifacts/list')).toEqual([{ key: KEY }, { key: KEY }])
 })
 
-it("lists a project's artifacts in the project's sidebar", async () => {
+it("opens only the project's artifacts and closes the dialog on preview", async () => {
   routes['/v1/artifacts/list'] = () => listing([findings])
   routes['/v1/artifacts/get'] = () =>
     opened(findings, markdownSource('Most agree'))
@@ -622,10 +622,14 @@ it("lists a project's artifacts in the project's sidebar", async () => {
 
   fireEvent.click(screen.getByRole('button', { name: 'Artifacts' }))
 
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Project artifacts',
+  })
   fireEvent.click(await screen.findByText('Findings'))
   expect(
     await screen.findByRole('heading', { name: 'Most agree' }),
   ).toBeInTheDocument()
+  expect(dialog).not.toBeInTheDocument()
   expect(requested('/v1/artifacts/list')).toEqual([
     { key: KEY, projectId: project.id },
   ])

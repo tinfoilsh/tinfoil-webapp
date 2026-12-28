@@ -49,6 +49,18 @@ const saved = async () =>
 // Lets what the recorders and the harness hand over arrive.
 const settle = () => vi.advanceTimersByTimeAsync(0)
 
+function decodeRecordings(decode: (audio: string) => Promise<Float32Array>) {
+  vi.stubGlobal(
+    'OfflineAudioContext',
+    class {
+      async decodeAudioData(bytes: ArrayBuffer) {
+        const samples = await decode(new TextDecoder().decode(bytes))
+        return { numberOfChannels: 1, getChannelData: () => samples }
+      }
+    },
+  )
+}
+
 function listening(dictation: Dictation, chatId = CHAT) {
   const received: string[] = []
   dictation.listen(chatId, (text) => received.push(text))
@@ -72,6 +84,67 @@ describe('Dictation', () => {
   })
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('skips encoded silence and keeps quiet or locally undecodable recordings in order', async () => {
+    grantMicrophone()
+    decodeRecordings(async (audio) => {
+      if (audio === 'unsupported') throw new DOMException('', 'EncodingError')
+      return new Float32Array([0, 0, 0, audio === 'quiet' ? -0.001 : 0])
+    })
+    const { sent } = transcriptions((call) => ['Quiet.', 'Other.'][call])
+    const dictation = new Dictation(new IndexedDBStorage())
+    const received = listening(dictation)
+    await dictation.start({
+      owner: COMPOSER,
+      chatId: CHAT,
+      segmentSeconds: SEGMENT_SECONDS,
+      persist: true,
+    })
+    for (const sound of ['silence', 'quiet', 'silence']) {
+      recording().hear(sound)
+      await vi.advanceTimersByTimeAsync(SEGMENT_MS)
+    }
+    recording().hear('unsupported')
+    dictation.stop()
+    await settle()
+    expect((await sent()).map(({ audio }) => audio)).toEqual([
+      'quiet',
+      'unsupported',
+    ])
+    expect(received).toEqual(['Quiet.', 'Other.'])
+    expect(dictation.getSnapshot()).toMatchObject({
+      status: 'idle',
+      failed: 0,
+      retrying: 0,
+    })
+    await vi.waitFor(async () => expect(await saved()).toEqual([]))
+  })
+
+  it('does not upload dictation if the account changes during decoding', async () => {
+    grantMicrophone()
+    const started = Promise.withResolvers<void>()
+    const decoding = Promise.withResolvers<void>()
+    decodeRecordings(async () => {
+      started.resolve()
+      await decoding.promise
+      return new Float32Array([1])
+    })
+    const { sent } = transcriptions(() => 'Private.')
+    const dictation = new Dictation(new IndexedDBStorage())
+    await dictation.start({
+      owner: COMPOSER,
+      chatId: CHAT,
+      segmentSeconds: SEGMENT_SECONDS,
+      persist: false,
+    })
+    recording().hear('private')
+    dictation.stop()
+    await started.promise
+    dictation.reset()
+    decoding.resolve()
+    await settle()
+    expect(await sent()).toEqual([])
   })
 
   it('transcribes each recording while the user keeps talking, and the composer gets the text in order', async () => {

@@ -1,3 +1,7 @@
+import {
+  asSpoken,
+  lettersOf,
+} from '@/components/chat/hooks/use-spoken-messages'
 import { DefaultMessageRenderer } from '@/components/chat/renderers/default/DefaultMessageRenderer'
 import { SpeechProvider } from '@/components/chat/speech-context'
 import type {
@@ -16,7 +20,14 @@ import {
   messageView,
   type ShownMessage as WireMessage,
 } from '@/services/harness/view-model'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { describe, expect, it, vi, type Mock } from 'vitest'
 import { replyText } from './reply-text'
 
@@ -24,6 +35,7 @@ const model = {
   id: 'current-model',
   label: 'Current Model',
   shortLabel: 'Current',
+  compactLabel: 'Current',
   icon: '',
   description: '',
   badges: [],
@@ -58,6 +70,86 @@ const renderMessage = (message: Message, hideActions = false) =>
     />,
   )
 
+describe('DefaultMessageRenderer words of a user message', () => {
+  const wordElements = (message: Message) => {
+    const view = render(
+      <Renderer
+        message={message}
+        messageIndex={0}
+        model={model}
+        isDarkMode={false}
+        isLastMessage
+        isStreaming
+      />,
+    )
+    const text = view.getByText((_, element) => {
+      return (
+        element?.tagName === 'DIV' &&
+        element.textContent === message.content &&
+        !element.querySelector('div')
+      )
+    })
+    return [...text.querySelectorAll('span')].map((word) => word.textContent)
+  }
+  const typed: Message = {
+    role: 'user',
+    content: 'Which door is it?',
+    timestamp: new Date('2026-12-19T09:00:00.000Z'),
+  }
+
+  it('gives each word of a message that is being heard an element of its own, to show as it is heard', () => {
+    expect(wordElements({ ...typed, isBeingHeard: true })).toEqual([
+      'Which ',
+      'door ',
+      'is ',
+      'it?',
+    ])
+  })
+
+  it('writes a typed message as one text, also while its reply streams', () => {
+    expect(wordElements(typed)).toEqual([])
+  })
+})
+
+describe('DefaultMessageRenderer reply of a spoken conversation', () => {
+  it('prints the reply as the voice reaches its words, after its run wrote it whole', async () => {
+    const content = 'The second door, on the left. Mind the step.'
+    const reply: Message = {
+      id: 'reply-1',
+      role: 'assistant',
+      content,
+      timestamp: new Date('2026-12-19T09:00:00.000Z'),
+      timeline: [{ type: 'content', id: 'answer', content }],
+    }
+    const view = (message: Message, isStreaming: boolean) => (
+      <Renderer
+        message={message}
+        messageIndex={1}
+        model={model}
+        isDarkMode={false}
+        isLastMessage
+        isStreaming={isStreaming}
+      />
+    )
+    const page = render(view(asSpoken(reply, 0), true))
+    expect(page.container).not.toHaveTextContent('The')
+
+    for (const said of ['The second', 'The second door, on the left.']) {
+      page.rerender(view(asSpoken(reply, lettersOf(said)), true))
+      await waitFor(() =>
+        expect(screen.getByText(replyText(said))).toBeInTheDocument(),
+      )
+      expect(page.container).not.toHaveTextContent('Mind')
+    }
+
+    // The voice said it all: the chat shows the reply as it holds it.
+    page.rerender(view(reply, false))
+    await waitFor(() =>
+      expect(screen.getByText(replyText(content))).toBeInTheDocument(),
+    )
+  })
+})
+
 describe('DefaultMessageRenderer streaming completion', () => {
   it('preserves rendered content and table scroll position when a response finishes', () => {
     const content =
@@ -79,9 +171,7 @@ describe('DefaultMessageRenderer streaming completion', () => {
       />
     )
     const { rerender } = render(view(true))
-    const table = screen.getByRole('group', {
-      name: 'Table, scroll horizontally to see more',
-    })
+    const table = screen.getByRole('group', { name: 'Table' })
     const tableScrollLeft = 120
     table.scrollLeft = tableScrollLeft
     const paragraph = screen.getByText(
@@ -93,11 +183,7 @@ describe('DefaultMessageRenderer streaming completion', () => {
     expect(
       screen.getByText(replyText('The response continues after the table.')),
     ).toBe(paragraph)
-    expect(
-      screen.getByRole('group', {
-        name: 'Table, scroll horizontally to see more',
-      }),
-    ).toBe(table)
+    expect(screen.getByRole('group', { name: 'Table' })).toBe(table)
     expect(table.scrollLeft).toBe(tableScrollLeft)
     expect(screen.getByRole('button', { name: 'Copy message' })).toBeVisible()
   })
@@ -579,6 +665,13 @@ describe('DefaultMessageRenderer message actions', () => {
 describe('DefaultMessageRenderer edit keyboard shortcuts', () => {
   const IPHONE_USER_AGENT =
     'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'
+
+  function mockPhone() {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_USER_AGENT)
+    vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: false,
+    } as MediaQueryList)
+  }
   const messageIndex = 3
 
   describe.each<{
@@ -654,7 +747,7 @@ describe('DefaultMessageRenderer edit keyboard shortcuts', () => {
     })
 
     it('inserts a new line on plain Enter on phones', () => {
-      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_USER_AGENT)
+      mockPhone()
       const { onSave, textbox } = openEditorWithRevision()
 
       const notCancelled = fireEvent.keyDown(textbox, { key: 'Enter' })
@@ -666,7 +759,7 @@ describe('DefaultMessageRenderer edit keyboard shortcuts', () => {
     })
 
     it('saves on Cmd+Enter on phones', () => {
-      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_USER_AGENT)
+      mockPhone()
       const { onSave, textbox } = openEditorWithRevision()
 
       fireEvent.keyDown(textbox, { key: 'Enter', metaKey: true })
@@ -706,9 +799,7 @@ describe('DefaultMessageRenderer edit keyboard shortcuts', () => {
       'continues and exits a bullet list with %s',
       (mode) => {
         if (mode === 'phone') {
-          vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
-            IPHONE_USER_AGENT,
-          )
+          mockPhone()
         } else if (mode === 'Enter for new lines') {
           publish({ profile: { enterToNewlineEnabled: true } })
         }
@@ -1254,13 +1345,9 @@ describe('DefaultMessageRenderer work traces', () => {
       false,
     )
 
-    expect(screen.getByRole('link', { name: 'tinfoil' })).toHaveAttribute(
-      'href',
-      'https://tinfoil.sh/',
-    )
-    expect(
-      screen.queryByRole('link', { name: 'Tinfoil' }),
-    ).not.toBeInTheDocument()
+    const citation = screen.getByRole('link', { name: 'Tinfoil' })
+    expect(citation).toHaveAttribute('href', 'https://tinfoil.sh/')
+    expect(citation).toHaveClass('align-middle', 'rounded-full')
   })
 
   it('does not treat an earlier run as active when answer text follows it', () => {
@@ -1696,5 +1783,98 @@ describe('DefaultMessageRenderer work traces', () => {
     expect(screen.getByText('Thought')).toBeInTheDocument()
     expect(screen.getByText('for 4s')).toBeInTheDocument()
     expect(screen.queryByText(/Worked/)).not.toBeInTheDocument()
+  })
+
+  it('folds mid-work Bunker narration into one work chevron and copies only final output', () => {
+    const writeText = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValue()
+    renderReply(
+      {
+        id: 'a1',
+        role: 'assistant',
+        createdAt: '2026-08-07T00:00:01.000Z',
+        timeline: [
+          {
+            id: 't0',
+            type: 'thinking',
+            content: 'Plan the charts.',
+            complete: true,
+            duration: 2,
+          },
+          {
+            id: 'b1',
+            type: 'tool_call',
+            toolCallId: 'b1',
+            name: 'remote_bash',
+            arguments: JSON.stringify({
+              script: 'python3 plot.py',
+              summary: 'Rendering charts',
+            }),
+            result: { exitCode: 0, stdout: '', stderr: '', truncated: false },
+            complete: true,
+          },
+          {
+            id: 'c2',
+            type: 'content',
+            content: 'All six files are written. Now verifying the renders.',
+          },
+          {
+            id: 'b3',
+            type: 'tool_call',
+            toolCallId: 'b3',
+            name: 'bunker_view_image',
+            arguments: JSON.stringify({
+              path: 'chart.png',
+              summary: 'Checking chart render',
+            }),
+            result: {
+              path: 'chart.png',
+              fileName: 'chart.png',
+              size: 1024,
+              width: 800,
+              height: 600,
+              tiles: 1,
+            },
+            complete: true,
+          },
+          {
+            id: 'c4',
+            type: 'content',
+            content: 'Here are your six charts.',
+          },
+        ],
+      },
+      false,
+    )
+
+    const workButtons = screen.getAllByRole('button', {
+      name: 'Thought and worked in a Tinfoil Bunker',
+    })
+    expect(workButtons).toHaveLength(1)
+    const header = workButtons[0]
+    const details = document.getElementById(
+      header.getAttribute('aria-controls') ?? '',
+    ) as HTMLElement
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(details).toHaveAttribute('inert')
+    expect(
+      within(details).getByText(
+        'All six files are written. Now verifying the renders.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Here are your six charts.')).toBeVisible()
+    expect(details).not.toContainElement(
+      screen.getByText('Here are your six charts.'),
+    )
+
+    fireEvent.click(header)
+    expect(header).toHaveAttribute('aria-expanded', 'true')
+    expect(details).not.toHaveAttribute('inert')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(
+      'Here are your six charts.',
+    )
   })
 })

@@ -48,6 +48,16 @@ export type URLFetchState = {
   injectionCheck?: PromptInjectionCheckStatus
 }
 
+export type WebDownloadState = {
+  id: string
+  url: string
+  status: 'downloading' | 'completed' | 'failed' | 'blocked'
+  sources?: WebSearchSource[]
+  injectionCheck?: PromptInjectionCheckStatus
+  contentType?: string
+  sizeBytes?: number
+}
+
 // Wall-clock stamps (epoch ms) recorded while streaming so a running step
 // can show how long it has run. Absent on legacy messages and on builders
 // constructed without a clock.
@@ -78,6 +88,103 @@ export type TimelineURLFetchBlock = TimelineTiming & {
   fetches: URLFetchState[]
 }
 
+export type TimelineWebDownloadBlock = TimelineTiming & {
+  type: 'web_download'
+  id: string
+  downloads: WebDownloadState[]
+}
+
+export type ResearchSubtopicTask = {
+  id: string
+  title: string
+  status: 'running' | 'completed' | 'failed' | 'stopped'
+  searches?: number
+  pagesRead?: number
+  commandsRun?: number
+  latestNote?: string
+}
+
+export type TimelineResearchSubtopicsBlock = TimelineTiming & {
+  type: 'research_subtopics'
+  id: string
+  status: 'running' | 'completed' | 'failed' | 'stopped'
+  tasks: ResearchSubtopicTask[]
+  progressNotes: string[]
+}
+
+export type TimelineResearchSteerBlock = TimelineTiming & {
+  type: 'research_steer'
+  id: string
+  content: string
+}
+
+// What a command printed, as the Bunker returned it.
+export type BunkerCommandOutput = {
+  exitCode: number
+  stdout: string
+  stderr: string
+  // Part of stdout or stderr was cut.
+  truncated: boolean
+}
+
+// The file an export saved as an attachment of the reply.
+export type BunkerSavedFile = {
+  attachmentId: string
+  fileName: string
+  size?: number
+}
+
+// The image a bunker_view_image step inspected temporarily for the model.
+export type BunkerViewedImage = {
+  fileName: string
+  size?: number
+  width?: number
+  height?: number
+  tiles?: number
+}
+
+// The artifact a bunker_publish_artifact step published to the chat's preview.
+export type BunkerPublishedArtifact = {
+  artifactId: string
+  title: string
+  kind: string
+  size?: number
+}
+
+// A Bunker tool's call: what the model said the call does, and how it went,
+// which its step shows; and the command, the file it names and what it
+// printed or saved, which only the Bunker panel shows.
+export type TimelineBunkerStepBlock = TimelineTiming & {
+  type: 'bunker_step'
+  id: string
+  tool:
+    | 'remote_bash'
+    | 'bunker_export'
+    | 'bunker_view_image'
+    | 'bunker_publish_artifact'
+  // The model's summary of the call; absent until its arguments name one.
+  summary?: string
+  // A step the reply's stop cut off is stopped, not failed.
+  status: 'running' | 'completed' | 'failed' | 'stopped'
+  // The reply's first Bunker step, running while none of its steps has a
+  // result yet, which is while the Bunker starts.
+  starting?: boolean
+  // Why a failed step failed, as its failure's code names it.
+  failureCode?: string
+  // remote_bash's script and, once it ran, its output.
+  script?: string
+  output?: BunkerCommandOutput
+  // bunker_export's, bunker_view_image's, or bunker_publish_artifact's path in
+  // the chat's directory and, once it ran, its outcome.
+  path?: string
+  saved?: BunkerSavedFile
+  viewed?: BunkerViewedImage
+  published?: BunkerPublishedArtifact
+  // When the harness last verified the Bunker the call ran in, in epoch
+  // milliseconds.
+  verifiedAt?: number
+}
+
 export type TimelineContentBlock = {
   type: 'content'
   id: string
@@ -105,12 +212,49 @@ export type TimelineToolCallBlock = TimelineTiming & {
   written?: WrittenAnswers
 }
 
+// How a call to a connector's tool went: whether it ran, or the user
+// declined it or did not answer in time.
+export type ConnectorCallStatus =
+  'running' | 'completed' | 'failed' | 'declined' | 'expired'
+
+// A call to a tool of a server the user connected.
+export type TimelineConnectorCallBlock = TimelineTiming & {
+  type: 'connector_call'
+  id: string
+  toolCallId: string
+  connector: { id: string; name: string; url: string }
+  // The tool's name on its server, and its title when the server gives one.
+  tool: string
+  title?: string
+  status: ConnectorCallStatus
+  // The call's arguments as the model wrote them, a JSON string.
+  arguments: string
+  // What the tool returned, once it ran.
+  output?: string
+  // The approval the call waits for while its reply runs.
+  approval?: { id: string; expiresAt?: string }
+}
+
+export type TimelineTimerCallBlock = TimelineTiming & {
+  type: 'timer_call'
+  id: string
+  toolCallId: string
+  name: string
+  result?: unknown
+}
+
 export type TimelineBlock =
   | TimelineThinkingBlock
   | TimelineWebSearchBlock
   | TimelineURLFetchBlock
+  | TimelineWebDownloadBlock
+  | TimelineResearchSubtopicsBlock
+  | TimelineResearchSteerBlock
+  | TimelineBunkerStepBlock
   | TimelineContentBlock
   | TimelineToolCallBlock
+  | TimelineConnectorCallBlock
+  | TimelineTimerCallBlock
 
 export type DocumentPage = {
   page: number
@@ -126,6 +270,9 @@ export type Attachment = {
   mimeType?: string
   base64?: string
   thumbnailBase64?: string
+  // The GIF the user picked, while this page holds it, which plays in place
+  // of the still thumbnail before the chat shows the image.
+  pickedGif?: Blob
   textContent?: string
   description?: string
   fileSize?: number
@@ -136,6 +283,15 @@ export type Attachment = {
   hasOriginal?: boolean
   originalFileName?: string
   originalMimeType?: string
+  // A GIF the chat can load plays in place of the image's still thumbnail:
+  // the image itself, or the file it was uploaded as.
+  animated?: boolean
+}
+
+export type BunkerTimeoutNotice = {
+  title: string
+  suggestion: string
+  dedicatedUrl?: string
 }
 
 export type Message = {
@@ -147,9 +303,13 @@ export type Message = {
   // The model ran out of room for this reply in its context window, which
   // stopped it here.
   truncated?: boolean
+  // The reply reached the chat Bunker's run time limit and kept its files.
+  bunkerTimeout?: BunkerTimeoutNotice
   role: 'user' | 'assistant'
   content: string
   turnId?: string
+  // The id of the model that wrote this reply: for Auto, the model it chose.
+  model?: string
   modelDisplayName?: string
   attachments?: Attachment[]
   // Legacy fields — kept for reading old messages, not written for new ones
@@ -173,6 +333,9 @@ export type Message = {
   research?: boolean
   searchReasoning?: string // Search agent's reasoning for multi-turn context
   quote?: string // Highlighted text the user is replying to
+  // The caller of a voice conversation is still saying this message: its
+  // words show as they are heard. Never stored.
+  isBeingHeard?: boolean
   // The answers to questions widgets a user message sent the model.
   answers?: WidgetAnswers[]
   timeline?: TimelineBlock[] // Chronological sequence of blocks for rendering

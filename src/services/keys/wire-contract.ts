@@ -25,7 +25,15 @@ export const HARNESS_KEY_CODES = {
   /**
    * Data is stored under another key. The harness reports the
    * controlplane's EXISTING_DATA_UNDER_OTHER_KEY, STALE_KEY and UNKNOWN_KEY
-   * codes this way.
+   * codes this way. A registration it refuses while a key is registered
+   * names that key in `keyId`; one it refuses without a `keyId` found no key
+   * registered and the asserted key opening none of the account's stored
+   * data.
    */
   KeyMismatch: 'KEY_MISMATCH',
+  /**
+   * The key holds no bundle for the passkey a verifier was sent for, as
+   * when another device removed it after this one read it.
+   */
+  BundleNotFound: 'BUNDLE_NOT_FOUND',
 } as const

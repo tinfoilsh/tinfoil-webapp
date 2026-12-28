@@ -17,6 +17,58 @@ export interface KeyRegisterBundleInput {
   kekIvHex: string
   /** Wrapped CEK, hex. */
   encryptedKeysHex: string
+  /**
+   * SHA-256 of the bundle's removal secret, lowercase hex, which only the
+   * passkey's output derives, so that only the passkey removes the bundle.
+   */
+  removalVerifierHex?: string
+  /** What the passkey reported when it was created, for a new passkey. */
+  passkey?: PasskeyDetails
+}
+
+/** What a passkey reported when it was created, which the registry shows. */
+export interface PasskeyDetails {
+  /** The authenticator's model, or null where it disclosed none. */
+  aaguid: string | null
+  authenticatorAttachment: 'platform' | 'cross-platform' | null
+  /** WebAuthn transport names, or none where the browser reported none. */
+  transports: string[]
+}
+
+// The transport names the registry accepts. A list with any other name is
+// sent as none: dropping only that name could make a phone's passkey look
+// like a security key.
+const WEBAUTHN_TRANSPORTS = [
+  'usb',
+  'nfc',
+  'ble',
+  'smart-card',
+  'hybrid',
+  'internal',
+]
+
+// The wire body of a bundle the registry stores, with the verifier and the
+// passkey's details where known.
+function bundleBody(input: KeyRegisterBundleInput): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    credential_id: input.credentialId,
+    kek_iv: input.kekIvHex,
+    encrypted_keys: input.encryptedKeysHex,
+  }
+  if (input.removalVerifierHex) body.removal_verifier = input.removalVerifierHex
+  const passkey = input.passkey
+  if (!passkey) return body
+  if (passkey.aaguid) body.aaguid = passkey.aaguid
+  if (passkey.authenticatorAttachment)
+    body.authenticator_attachment = passkey.authenticatorAttachment
+  const { transports } = passkey
+  if (
+    transports.length > 0 &&
+    new Set(transports).size === transports.length &&
+    transports.every((transport) => WEBAUTHN_TRANSPORTS.includes(transport))
+  )
+    body.transports = transports
+  return body
 }
 
 export interface KeyRegisterRequest {
@@ -43,12 +95,22 @@ export interface KeyRegisterResponse {
   key_id: string
 }
 
-export interface AddBundleRequest {
+export interface AddBundleRequest extends KeyRegisterBundleInput {
   keyId: string
   keyB64: string
+  /** Client-generated idempotency key, e.g. `newIdempotencyKey()`. */
+  idempotencyKey: string
+}
+
+export interface AttachVerifierRequest {
+  keyId: string
+  keyB64: string
+  /** The stored bundle's credential id, IV and wrapped key, as read. */
   credentialId: string
   kekIvHex: string
   encryptedKeysHex: string
+  /** The verifier of the removal secret the bundle's passkey derives. */
+  removalVerifierHex: string
   /** Client-generated idempotency key, e.g. `newIdempotencyKey()`. */
   idempotencyKey: string
 }
@@ -57,6 +119,11 @@ export interface RemoveBundleRequest {
   keyId: string
   keyB64: string
   credentialId: string
+  /**
+   * The bundle's removal secret, lowercase hex, whose SHA-256 the registry
+   * checks against the bundle's verifier.
+   */
+  removalSecretHex: string
   /** Client-generated idempotency key, e.g. `newIdempotencyKey()`. */
   idempotencyKey: string
 }
@@ -73,6 +140,16 @@ export interface KeyCurrentBundle {
   bundle_version?: number
   created_at?: string
   updated_at?: string
+  /**
+   * The WebAuthn transports the passkey reported when it was created.
+   * Absent where none were recorded, or the registry records none yet.
+   */
+  transports?: string[]
+  /**
+   * Whether the bundle has a removal verifier, without which nothing
+   * removes it. Absent while the registry records none.
+   */
+  has_removal_verifier?: boolean
 }
 
 export interface KeyCurrentResponse {
@@ -107,13 +184,7 @@ export async function registerKey(
     created_via: req.createdVia,
     idempotency_key: req.idempotencyKey,
   }
-  if (req.initialBundle) {
-    body.initial_bundle = {
-      credential_id: req.initialBundle.credentialId,
-      kek_iv: req.initialBundle.kekIvHex,
-      encrypted_keys: req.initialBundle.encryptedKeysHex,
-    }
-  }
+  if (req.initialBundle) body.initial_bundle = bundleBody(req.initialBundle)
   return client.post<KeyRegisterResponse>(ROUTES.keysRegister, body)
 }
 
@@ -122,9 +193,29 @@ export async function addBundle(req: AddBundleRequest): Promise<OKResponse> {
   return client.post<OKResponse>(ROUTES.keysAddBundle, {
     key_id: req.keyId,
     key: req.keyB64,
+    ...bundleBody(req),
+    idempotency_key: req.idempotencyKey,
+  })
+}
+
+/**
+ * Give the stored bundle, sent again byte for byte, its removal verifier,
+ * once its passkey opened it. It never stores a bundle: one the key no
+ * longer has is refused with BUNDLE_NOT_FOUND, and one that differs or
+ * keeps another verifier with BUNDLE_EXISTS.
+ */
+export async function attachBundleVerifier(
+  req: AttachVerifierRequest,
+): Promise<OKResponse> {
+  const client = keyClient
+  return client.post<OKResponse>(ROUTES.keysAddBundle, {
+    key_id: req.keyId,
+    key: req.keyB64,
     credential_id: req.credentialId,
     kek_iv: req.kekIvHex,
     encrypted_keys: req.encryptedKeysHex,
+    removal_verifier: req.removalVerifierHex,
+    attach_verifier_only: true,
     idempotency_key: req.idempotencyKey,
   })
 }
@@ -141,6 +232,7 @@ export async function removeBundle(
     key_id: req.keyId,
     key: req.keyB64,
     credential_id: req.credentialId,
+    removal_secret: req.removalSecretHex,
     idempotency_key: req.idempotencyKey,
   })
 }

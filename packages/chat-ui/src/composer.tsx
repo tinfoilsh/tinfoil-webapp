@@ -22,14 +22,18 @@ import {
   isMobileDevice,
   isSubmitShortcut,
 } from './keyboard-utils'
-import { usePromptPicker, type PromptPicker } from './use-prompt-picker'
+import { useComposerPicker, type ComposerPicker } from './use-composer-picker'
 import { cn, getUnzoomedViewportHeight } from './utils'
 
 export const AI_DISCLAIMER =
   'AI can make mistakes. Verify important information.'
 
+export const COMPOSER_ACTION_CLASS_NAME =
+  'group flex h-10 w-10 items-center justify-center rounded-site-control bg-primary text-primary-foreground transition-colors hover:bg-primary-hover active:bg-primary-active disabled:opacity-50 md:h-8 md:w-8'
+
 // What an empty composer says, before and during a conversation.
 const INPUT_PLACEHOLDER = 'How can I help you today?'
+const VOICE_PLACEHOLDER = 'Type a message'
 const REPLY_PLACEHOLDER = 'Reply to Al...'
 
 // Maximum height of the composer's textarea before it scrolls internally
@@ -72,10 +76,7 @@ export function SendButton({
     <button
       id="send-button"
       type="button"
-      className={cn(
-        'group flex h-10 w-10 items-center justify-center rounded-site-control bg-primary text-primary-foreground transition-colors hover:bg-primary-hover disabled:opacity-50 md:h-8 md:w-8',
-        className,
-      )}
+      className={cn(COMPOSER_ACTION_CLASS_NAME, className)}
       style={{ WebkitTapHighlightColor: 'transparent' }}
       aria-label={stop ? 'Stop generation' : 'Send'}
       {...props}
@@ -108,6 +109,7 @@ export type ComposerProps = {
   inputRef: RefObject<HTMLTextAreaElement | null>
   onFocus?: () => void
   inputMinHeight: string
+  placeholder?: string
   // Once a conversation is underway the composer collapses into a single row
   // with the controls flanking the textarea; before it the composer keeps the
   // taller two-row layout.
@@ -117,7 +119,8 @@ export type ComposerProps = {
   // too wide to share one.
   stacked?: boolean
   enterToNewline?: boolean
-  promptPicker?: PromptPicker
+  promptPicker?: ComposerPicker
+  tabPicker?: ComposerPicker
   // Edits the draft as a list on a key press, and says whether it did.
   onListKeyDown?: (e: KeyboardEvent<HTMLTextAreaElement>) => boolean
   onPaste?: (e: ClipboardEvent<HTMLTextAreaElement>) => void
@@ -129,6 +132,10 @@ export type ComposerProps = {
   // it.
   textareaHidden?: boolean
   belowTextarea?: ReactNode
+  // Takes the place of the draft and its controls, which stay mounted out
+  // of sight, as a spoken conversation does while it lasts.
+  replacement?: ReactNode
+  voiceActive?: boolean
   dashed?: boolean
   modelSelectorButton?: ReactNode
   // Shown above the card.
@@ -143,6 +150,7 @@ export type ComposerProps = {
   // the send button.
   leadingControls?: ReactNode
   trailingControls?: ReactNode
+  renderVoiceButton?: (primary: boolean) => ReactNode
   // Shown beside the model selector: in the card before a conversation
   // starts, and below it afterwards.
   cardUsage?: ReactNode
@@ -160,16 +168,20 @@ export function Composer({
   inputRef,
   onFocus,
   inputMinHeight,
+  placeholder,
   hasMessages,
   stacked = false,
   enterToNewline = false,
   promptPicker,
+  tabPicker,
   onListKeyDown,
   onPaste,
   hasAttachedContent = false,
   locked = false,
   textareaHidden = false,
   belowTextarea,
+  replacement,
+  voiceActive = false,
   dashed,
   modelSelectorButton,
   header,
@@ -178,14 +190,16 @@ export function Composer({
   status,
   leadingControls,
   trailingControls,
+  renderVoiceButton,
   cardUsage,
   footerUsage,
 }: ComposerProps) {
-  const prompts = usePromptPicker(
+  const picker = useComposerPicker(
     locked ? undefined : promptPicker,
+    locked ? undefined : tabPicker,
     input,
     setInput,
-    hasMessages,
+    hasMessages || stacked,
   )
   const [textareaResetNonce, setTextareaResetNonce] = useState(0)
   const prevInputValueRef = useRef(input)
@@ -227,6 +241,12 @@ export function Composer({
     [inputRef],
   )
 
+  const isCompact = Boolean(hasMessages) && !stacked
+  // In compact mode the flanking button groups already set the row height,
+  // so clamping the textarea taller than a single line leaves empty space at
+  // the bottom of its box and pushes the text above vertical center.
+  const textareaMinHeight = isCompact ? undefined : inputMinHeight
+
   const useIsomorphicLayoutEffect =
     typeof window !== 'undefined' ? useLayoutEffect : useEffect
 
@@ -234,7 +254,9 @@ export function Composer({
     (el: HTMLTextAreaElement | null) => {
       if (!el) return
 
-      const min = Number.parseInt(inputMinHeight, 10) || 0
+      const min = textareaMinHeight
+        ? Number.parseInt(textareaMinHeight, 10) || 0
+        : 0
       // Cap the textarea to the visual viewport (which shrinks when the
       // on-screen keyboard opens) so the toolbar row with the send button
       // always stays visible below it. Measure everything else rendered in
@@ -267,7 +289,7 @@ export function Composer({
 
       const raw = el.scrollHeight
       const next = Math.max(min, Math.min(raw, max))
-      el.style.height = `${next}px`
+      el.style.height = next > 0 ? `${next}px` : ''
       el.style.overflowY = raw > max ? 'auto' : 'hidden'
 
       // Once capped, a line typed at the end lands below the visible area,
@@ -281,7 +303,7 @@ export function Composer({
         el.scrollTop = el.scrollHeight
       }
     },
-    [inputMinHeight],
+    [textareaMinHeight],
   )
 
   // Coalesce resize requests to at most one layout read/write per frame.
@@ -363,6 +385,7 @@ export function Composer({
     // measures as zero height, so it must be re-measured once it reappears.
   }, [
     input,
+    hasMessages,
     resizeTextarea,
     scheduleResize,
     textareaResetNonce,
@@ -403,9 +426,10 @@ export function Composer({
     }
   }, [])
 
-  const isCompact = Boolean(hasMessages) && !stacked
   const hasSubmittableContent = Boolean(input.trim()) || hasAttachedContent
   const showStopAction = busy && !hasSubmittableContent
+  const voiceIsPrimary =
+    !!renderVoiceButton && !hasMessages && !busy && !hasSubmittableContent
   const hasFooterControls = Boolean(footerUsage || modelSelectorButton)
 
   return (
@@ -415,7 +439,9 @@ export function Composer({
           {modelSelectorButton}
         </div>
       )}
-      <div className="relative">
+      {/* Isolate the wrapper so the voice canvas paints behind the card's
+          opaque background and above the conversation. */}
+      <div className={cn('relative', voiceActive && 'isolate')}>
         {header}
         <div
           className={cn(
@@ -428,13 +454,18 @@ export function Composer({
           )}
         >
           {tabs}
-          {prompts.list}
+          {picker.list}
           {attachments}
 
           {/* In compact mode the toolbar below uses display: contents so its
               button groups become flex siblings of the textarea and can be
               ordered around it. */}
-          <div className={cn(isCompact && 'flex items-end gap-2')}>
+          <div
+            className={cn(
+              isCompact && 'flex items-end gap-2',
+              replacement && 'hidden',
+            )}
+          >
             {/* The button groups are sized to the send button so a one-line
                 textarea centers against them; when it grows they stay pinned
                 to the bottom via items-end. */}
@@ -450,7 +481,7 @@ export function Composer({
               <textarea
                 id="chat-input"
                 aria-label="Message"
-                {...prompts.textareaProps}
+                {...picker.textareaProps}
                 ref={attachTextareaRef}
                 key={textareaResetNonce}
                 value={input}
@@ -459,7 +490,7 @@ export function Composer({
                 onChange={(e) => {
                   // Resize is driven by the layout effect on the resulting value
                   // change; avoid an extra synchronous reflow here.
-                  prompts.update(e.currentTarget)
+                  picker.update(e.currentTarget)
                   setInput(e.target.value)
                 }}
                 onInput={(e) => {
@@ -477,7 +508,7 @@ export function Composer({
                   if (e.key === 'Enter' && isImeComposition(e)) {
                     return
                   }
-                  if (prompts.handleKeyDown(e)) return
+                  if (picker.handleKeyDown(e)) return
                   if (isSubmitShortcut(e, enterToNewline)) {
                     e.preventDefault()
                     if (hasSubmittableContent) {
@@ -492,15 +523,21 @@ export function Composer({
                   }
                 }}
                 placeholder={
-                  hasMessages ? REPLY_PLACEHOLDER : INPUT_PLACEHOLDER
+                  placeholder ??
+                  (voiceActive
+                    ? VOICE_PLACEHOLDER
+                    : hasMessages
+                      ? REPLY_PLACEHOLDER
+                      : INPUT_PLACEHOLDER)
                 }
                 rows={1}
                 className={cn(
-                  'w-full resize-none bg-transparent font-chat text-lg leading-relaxed text-content-primary placeholder:text-content-muted focus:outline-none',
+                  hasMessages ? 'text-base' : 'text-lg',
+                  'w-full resize-none bg-transparent font-chat leading-relaxed text-content-primary placeholder:text-content-muted focus:outline-none',
                   textareaHidden && 'hidden',
                 )}
                 style={{
-                  minHeight: inputMinHeight,
+                  minHeight: textareaMinHeight,
                   maxHeight: `${INPUT_MAX_HEIGHT_PX}px`,
                 }}
               />
@@ -512,6 +549,7 @@ export function Composer({
                 isCompact
                   ? 'contents'
                   : 'mt-3 flex items-center justify-between',
+                voiceActive && !isCompact && 'flex-wrap gap-y-2',
               )}
             >
               {status !== undefined && (
@@ -532,39 +570,47 @@ export function Composer({
                 className={cn(
                   'flex items-center gap-2',
                   isCompact && 'h-10 md:h-8',
+                  voiceActive && 'ml-auto',
                 )}
               >
                 {/* Once a conversation is underway these move to the footer
                   below the card so the card itself stays focused on composing. */}
-                {!hasMessages && cardUsage}
+                {!hasMessages && !voiceActive && cardUsage}
                 {!hasMessages && modelSelectorButton && (
                   <div>{modelSelectorButton}</div>
                 )}
                 {trailingControls}
-                <SendButton
-                  stop={showStopAction}
-                  onClick={(e) => {
-                    if (showStopAction) {
-                      e.preventDefault()
-                      onCancel()
-                    } else {
-                      shouldRemountOnClearRef.current = true
-                      onSubmit(e)
-                      // On iOS Safari, forcing blur here can lead to a "dead" touch region
-                      // after the keyboard dismisses. Keep focus on mobile; desktop can blur.
-                      if (!isMobileDevice()) {
-                        ownTextareaRef.current?.blur()
+                {renderVoiceButton?.(voiceIsPrimary)}
+                {!voiceIsPrimary && (
+                  <SendButton
+                    stop={showStopAction}
+                    onClick={(e) => {
+                      if (showStopAction) {
+                        e.preventDefault()
+                        onCancel()
+                      } else {
+                        shouldRemountOnClearRef.current = true
+                        onSubmit(e)
+                        // On iOS Safari, forcing blur here can lead to a "dead" touch region
+                        // after the keyboard dismisses. Keep focus on mobile; desktop can blur.
+                        if (!isMobileDevice()) {
+                          ownTextareaRef.current?.blur()
+                        }
                       }
+                    }}
+                    className={cn(
+                      !isCompact && 'ml-2',
+                      voiceActive && !hasSubmittableContent && 'hidden',
+                    )}
+                    disabled={
+                      showStopAction ? false : locked || !hasSubmittableContent
                     }
-                  }}
-                  className={cn(!isCompact && 'ml-2')}
-                  disabled={
-                    showStopAction ? false : locked || !hasSubmittableContent
-                  }
-                />
+                  />
+                )}
               </div>
             </div>
           </div>
+          {replacement}
         </div>
       </div>
 

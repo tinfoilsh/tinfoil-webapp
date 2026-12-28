@@ -1,10 +1,7 @@
 import { Favicon } from '@/components/ui/favicon'
 import { Modal, ModalTitle } from '@/components/ui/modal'
-import {
-  getSelectedModelLabel,
-  type AutoIntelligenceLevelId,
-  type BaseModel,
-} from '@/config/models'
+import { cn } from '@/components/ui/utils'
+import type { AutoIntelligenceLevelId, BaseModel } from '@/config/models'
 import { PRIVACY_POLICY_URL, TERMS_URL } from '@/constants/external-links'
 import { useHarness } from '@/services/harness/provider'
 import { useUser } from '@clerk/react'
@@ -12,14 +9,19 @@ import { timeOfDayGreeting } from '@tinfoil/chat-ui/greeting'
 import { TfChevronRight } from '@tinfoilsh/tinfoil-icons'
 import { motion } from 'framer-motion'
 import React, { memo, useRef, useState } from 'react'
-import { ChatInput } from './chat-input'
+import {
+  ChatInput,
+  type ComposerConnectors,
+  type ComposerVoice,
+} from './chat-input'
 import { SuggestedQuestions } from './components/suggested-questions'
+import type { UploadError } from './components/upload-error-notice'
+import { ComposerModelSelector } from './composer-model-selector'
+import { ConnectorsAnnouncement } from './connectors-announcement'
 import { CONSTANTS } from './constants'
 import { DataFlowDiagram } from './DataFlowDiagram'
 import { type ReasoningEffort } from './hooks/use-reasoning-effort'
 import { type SuggestedQuestion } from './hooks/use-suggested-questions'
-import { ModelSelector } from './model-selector'
-import { ModelSelectorTriggerLabel } from './model-selector-trigger-label'
 import type { PromptPreset } from './prompts/types'
 import type { ProcessedDocument } from './renderers/types'
 import type { LabelType, LoadingState } from './types'
@@ -249,7 +251,10 @@ interface WelcomeScreenProps {
   webSearchEnabled?: boolean
   onWebSearchToggle?: () => void
   researchEnabled?: boolean
+  researchAvailable?: boolean
   onResearchToggle?: () => void
+  connectors?: ComposerConnectors
+  voice?: ComposerVoice
   reasoningEffort?: ReasoningEffort
   setReasoningEffort?: (effort: ReasoningEffort) => void
   thinkingEnabled?: boolean
@@ -267,6 +272,8 @@ interface WelcomeScreenProps {
   onAskSuggestedQuestion?: (question: string) => void
   hasDraft?: boolean
   composerNotice?: React.ReactNode
+  uploadError?: UploadError | null
+  onDismissUploadError?: () => void
   quote?: string | null
   onClearQuote?: () => void
 }
@@ -296,7 +303,10 @@ export const WelcomeScreen = memo(function WelcomeScreen({
   webSearchEnabled,
   onWebSearchToggle,
   researchEnabled,
+  researchAvailable,
   onResearchToggle,
+  connectors,
+  voice,
   reasoningEffort,
   setReasoningEffort,
   thinkingEnabled,
@@ -312,11 +322,13 @@ export const WelcomeScreen = memo(function WelcomeScreen({
   onAskSuggestedQuestion,
   hasDraft = false,
   composerNotice,
+  uploadError,
+  onDismissUploadError,
   quote,
   onClearQuote,
 }: WelcomeScreenProps) {
   const { user, isSignedIn } = useUser()
-  const { profile } = useHarness()
+  const { api, profile } = useHarness()
   // The nickname saved in Settings greets a signed-in user.
   const nickname =
     user?.id && typeof profile.nickname === 'string' ? profile.nickname : ''
@@ -348,10 +360,20 @@ export const WelcomeScreen = memo(function WelcomeScreen({
     >
       {/* Asymmetric spacers bias the panel above center so the model menu,
           which opens below the input, has room on tall screens. */}
-      <div className="flex min-h-40 w-full flex-[2] items-center justify-center px-8">
-        <WelcomePrivacyButton onClick={() => setIsPrivacyOpen(true)} />
+      {/* On desktop the privacy and legal notices share the space equally
+          above and below the greeting, composer and visible questions. */}
+      <div
+        className={cn(
+          'flex min-h-40 w-full flex-[2] items-center justify-center px-8 md:min-h-fit md:flex-1',
+          '@xl/conversation:items-start @xl/conversation:pb-4',
+          isTemporaryMode ? '@xl/conversation:pt-2' : '@xl/conversation:pt-4',
+        )}
+      >
+        <div className="flex items-center @xl/conversation:min-h-10">
+          <WelcomePrivacyButton onClick={() => setIsPrivacyOpen(true)} />
+        </div>
       </div>
-      <div className="relative z-10 flex w-full max-w-4xl justify-center px-8 pb-8">
+      <div className="relative z-10 flex w-full max-w-4xl justify-center px-8 md:py-4">
         <div className="w-full max-w-2xl">
           <motion.h1
             className="flex items-center justify-center gap-3 text-2xl font-medium tracking-tight text-content-primary md:text-3xl"
@@ -419,6 +441,8 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                   handleDocumentUpload={handleDocumentUpload}
                   processedDocuments={processedDocuments}
                   removeDocument={removeDocument}
+                  uploadError={uploadError}
+                  onDismissUploadError={onDismissUploadError}
                   isPremium={isPremium}
                   quote={quote}
                   onClearQuote={onClearQuote}
@@ -428,52 +452,30 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                     selectedModel &&
                     handleModelSelect &&
                     handleLabelClick ? (
-                      <div className="relative">
-                        <button
-                          type="button"
-                          data-model-selector
-                          aria-haspopup="menu"
-                          aria-expanded={expandedLabel === 'model'}
-                          aria-label={`Current model ${getSelectedModelLabel(selectedModel, models, autoIntelligence) ?? ''}`}
-                          onClick={(e) => {
-                            e.preventDefault()
-                            e.stopPropagation()
-                            if (handleLabelClick) {
-                              handleLabelClick('model', () => {})
-                            }
-                          }}
-                          className="flex items-center gap-1 py-1.5 text-content-secondary transition-colors hover:text-content-primary"
-                        >
-                          <ModelSelectorTriggerLabel
-                            selectedModel={selectedModel}
-                            models={models}
-                            autoIntelligence={autoIntelligence}
-                            isOpen={expandedLabel === 'model'}
-                          />
-                        </button>
-
-                        {expandedLabel === 'model' && handleModelSelect && (
-                          <ModelSelector
-                            selectedModel={selectedModel}
-                            onSelect={handleModelSelect}
-                            isDarkMode={isDarkMode}
-                            models={models}
-                            preferredPosition="below"
-                            reasoningEffort={reasoningEffort}
-                            onEffortChange={setReasoningEffort}
-                            thinkingEnabled={thinkingEnabled}
-                            onThinkingEnabledChange={setThinkingEnabled}
-                            autoIntelligence={autoIntelligence}
-                            onAutoIntelligenceChange={setAutoIntelligence}
-                          />
-                        )}
-                      </div>
+                      <ComposerModelSelector
+                        isOpen={expandedLabel === 'model'}
+                        onToggle={() => handleLabelClick('model', () => {})}
+                        selectedModel={selectedModel}
+                        onSelect={handleModelSelect}
+                        isDarkMode={isDarkMode}
+                        models={models}
+                        preferredPosition="below"
+                        reasoningEffort={reasoningEffort}
+                        onEffortChange={setReasoningEffort}
+                        thinkingEnabled={thinkingEnabled}
+                        onThinkingEnabledChange={setThinkingEnabled}
+                        autoIntelligence={autoIntelligence}
+                        onAutoIntelligenceChange={setAutoIntelligence}
+                      />
                     ) : undefined
                   }
                   webSearchEnabled={webSearchEnabled}
                   onWebSearchToggle={onWebSearchToggle}
                   researchEnabled={researchEnabled}
+                  researchAvailable={researchAvailable}
                   onResearchToggle={onResearchToggle}
+                  connectors={connectors}
+                  voice={voice}
                   isTemporaryMode={isTemporaryMode}
                   activePromptPreset={activePromptPreset}
                   promptPresets={promptPresets}
@@ -483,9 +485,22 @@ export const WelcomeScreen = memo(function WelcomeScreen({
               </motion.div>
             )}
 
-            {suggestedQuestions && onAskSuggestedQuestion && (
+            {connectors?.available &&
+              connectors.announce &&
+              !hasDraft &&
+              isSignedIn &&
+              user.id === api.userId && (
+                <ConnectorsAnnouncement
+                  key={user.id}
+                  api={api}
+                  user={user}
+                  onExplore={connectors.onManage}
+                />
+              )}
+            {!!suggestedQuestions?.length && onAskSuggestedQuestion && (
               <motion.div
-                className="mt-3 hidden md:block"
+                hidden={hasDraft}
+                className="mt-3 max-md:hidden"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 transition={{
@@ -497,37 +512,38 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                 <SuggestedQuestions
                   questions={suggestedQuestions}
                   onAsk={onAskSuggestedQuestion}
-                  hidden={hasDraft}
                 />
               </motion.div>
-            )}
-            {isSignedIn === false && (
-              <p className="mt-4 text-balance px-4 text-center text-xs leading-relaxed text-content-secondary">
-                By using this chat, you agree to our{' '}
-                <a
-                  href={TERMS_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline transition-colors hover:text-content-primary"
-                >
-                  Terms of Service
-                </a>{' '}
-                and{' '}
-                <a
-                  href={PRIVACY_POLICY_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline transition-colors hover:text-content-primary"
-                >
-                  Privacy Policy
-                </a>
-                .
-              </p>
             )}
           </div>
         </div>
       </div>
-      <div className="flex-[3]" />
+      <div className="w-full px-8 pb-8 md:flex-1 md:pb-0">
+        {isSignedIn === false && (
+          <p className="mx-auto max-w-2xl text-balance px-4 text-center text-xs leading-relaxed text-content-secondary">
+            By using this chat, you agree to our{' '}
+            <a
+              href={TERMS_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline transition-colors hover:text-content-primary"
+            >
+              Terms of Service
+            </a>{' '}
+            and{' '}
+            <a
+              href={PRIVACY_POLICY_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline transition-colors hover:text-content-primary"
+            >
+              Privacy Policy
+            </a>
+            .
+          </p>
+        )}
+      </div>
+      <div className="flex-[3] md:hidden" />
     </motion.div>
   )
 })

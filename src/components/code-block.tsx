@@ -1,4 +1,4 @@
-import { MermaidPreview } from '@/components/preview/mermaid-preview'
+import { MermaidDiagram } from '@/components/preview/mermaid-diagram'
 import { buildRunnerDocument } from '@/components/preview/runner-frame'
 import {
   SandboxUnavailable,
@@ -151,7 +151,6 @@ const PREVIEWABLE_LANGUAGES = [
   'ts',
   'python',
   'py',
-  'mermaid',
   'json',
   'css',
 ]
@@ -205,12 +204,6 @@ const isCodeWorthPreviewing = (code: string, language: string): boolean => {
     case 'md': {
       const hasFormatting = /[#*`\[\]|]/.test(trimmed)
       return hasFormatting || trimmed.length > 100
-    }
-
-    case 'mermaid': {
-      return /^(graph|flowchart|sequenceDiagram|classDiagram|stateDiagram|erDiagram|journey|gantt|pie|mindmap)/m.test(
-        trimmed,
-      )
     }
 
     case 'json': {
@@ -673,8 +666,6 @@ const CodePreview = ({
       case 'python':
       case 'py':
         return <PythonPreview code={code} />
-      case 'mermaid':
-        return <MermaidPreview code={code} isDarkMode={isDarkMode} />
       case 'json':
         return <JsonPreview code={code} />
       case 'css':
@@ -725,6 +716,10 @@ export const CodeBlock = memo(function CodeBlock({
   const [viewMode, setViewMode] = useState<ViewMode>(
     shouldStartInPreview ? 'preview' : 'code',
   )
+
+  if (language === 'mermaid' && !isStreaming) {
+    return <MermaidDiagram key={code} code={code} isDarkMode={isDarkMode} />
+  }
 
   const showPreview =
     canShowPreview && codeIsWorthPreviewing && viewMode === 'preview'

@@ -11,6 +11,11 @@ export const DICTATION = {
   // A level below PAUSE_LEVEL held for PAUSE_MS is a pause between words.
   PAUSE_LEVEL: 0.02,
   PAUSE_MS: 500,
+  // Only discard recordings whose peak stays below -80 dBFS, well below
+  // the level used to find pauses between words.
+  SILENCE_PEAK: 0.0001,
+  // An offline context requires a render length even when only decoding.
+  DECODE_FRAMES: 1,
   // A recording with no pause in it ends at this many times its length.
   LONGEST_SEGMENT_FACTOR: 1.5,
   // The waits before each attempt after a recording failed to transcribe,

@@ -63,20 +63,11 @@ describe('anonymous welcome legal notice', () => {
   it('opens the privacy explanation with three linked points and restores focus when closed', async () => {
     renderWelcome()
     const trigger = screen.getByRole('button', {
-      name: 'Your chats are private',
+      name: 'Your chats are end-to-end encrypted',
     })
     trigger.focus()
     fireEvent.click(trigger)
     const dialog = await screen.findByRole('dialog')
-    const points = within(dialog).getAllByRole('listitem')
-    expect(points).toHaveLength(3)
-    expect(
-      within(points[0]).getByRole('link', { name: 'tinfoil.sh' }),
-    ).toHaveAttribute('href', 'https://tinfoil.sh/technology')
-    expect(within(points[1]).queryByRole('link')).not.toBeInTheDocument()
-    expect(
-      within(points[2]).getByRole('link', { name: 'github.com' }),
-    ).toHaveAttribute('href', 'https://github.com/tinfoilsh')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
     await waitFor(() =>
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),

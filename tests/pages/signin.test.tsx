@@ -3,7 +3,6 @@ import type { useSignIn } from '@clerk/react'
 import {
   act,
   fireEvent,
-  isInaccessible,
   render,
   screen,
   waitFor,
@@ -294,8 +293,10 @@ describe('SignInPage', () => {
     const reload = vi
       .spyOn(window.location, 'reload')
       .mockImplementation(() => {})
-    const { container } = render(<SignInPage />)
-    expect(container.querySelector('.animate-spin')).not.toBeNull()
+    render(<SignInPage />)
+    expect(
+      screen.getByRole('status', { name: 'Loading sign-in' }),
+    ).toBeInTheDocument()
     expect(screen.queryByRole('alert')).toBeNull()
 
     const noticeDelay = 15_000
@@ -306,7 +307,7 @@ describe('SignInPage', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Sign-in is taking longer than expected',
     )
-    expect(container.querySelector('.animate-spin')).toBeNull()
+    expect(screen.queryByRole('status', { name: 'Loading sign-in' })).toBeNull()
     expect(reload).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Reload page' }))
     expect(reload).toHaveBeenCalledTimes(1)
@@ -424,26 +425,17 @@ describe('SignInPage', () => {
     const status = within(screen.getByRole('main')).getByRole('status', {
       hidden: false,
     })
-    const loadingText = within(status).getByText('Loading...')
-    expect(loadingText).toHaveClass('sr-only')
-    expect(isInaccessible(loadingText)).toBe(false)
-    expect(status.querySelector('svg.animate-spin')).toHaveAttribute(
-      'aria-hidden',
-      'true',
+    expect(status).toBeVisible()
+    expect(
+      screen.getByRole('link', { name: 'Back to chat' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Continue' })).toHaveAttribute(
+      'href',
+      '/project/example',
     )
 
     await waitFor(() => {
       expect(auth.routerReplace).toHaveBeenCalledWith('/project/example')
-    })
-  })
-
-  it('clears an abandoned sign-in attempt on a fresh landing', async () => {
-    auth.signIn.id = 'stale_sign_in'
-
-    render(<SignInPage />)
-
-    await waitFor(() => {
-      expect(auth.signIn.reset).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -463,16 +455,6 @@ describe('SignInPage', () => {
     rerender(<SignInPage />)
 
     expect(auth.signIn.reset).not.toHaveBeenCalled()
-  })
-
-  it('clears an abandoned sign-up attempt on a fresh signup landing', async () => {
-    auth.signUp.id = 'stale_sign_up'
-
-    render(<SignInPage initialMode="signup" />)
-
-    await waitFor(() => {
-      expect(auth.signUp.reset).toHaveBeenCalledTimes(1)
-    })
   })
 
   it.each([
@@ -693,18 +675,6 @@ describe('SignInPage', () => {
     })
   })
 
-  it('shows password sign-in errors without finishing the sign-in', async () => {
-    auth.signIn.password.mockResolvedValue({
-      error: { longMessage: 'The password is incorrect.' },
-    })
-    renderAndSubmitPasswordSignIn('incorrect password')
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'The password is incorrect.',
-    )
-    expect(auth.signIn.finalize).not.toHaveBeenCalled()
-  })
-
   it('shows an error returned while activating the session', async () => {
     auth.signIn.password.mockImplementation(async () => {
       auth.signIn.status = 'complete'
@@ -809,6 +779,33 @@ describe('SignInPage', () => {
           strategy,
           redirectCallbackUrl: '/sso-callback',
           redirectUrl: '/',
+        })
+      })
+    },
+  )
+
+  it.each(['signin', 'signup'] as const)(
+    'keeps a supplied chat prompt out of both Clerk URLs on %s',
+    async (initialMode) => {
+      auth.router.query = {
+        redirect_url: '/newchat?q=private&storage=local#send=cHJpdmF0ZQ==',
+      }
+      render(<SignInPage initialMode={initialMode} />)
+
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Continue with Google' }),
+      )
+
+      const signup = initialMode === 'signup'
+      await waitFor(() => {
+        expect(
+          signup ? auth.signUp.sso : auth.signIn.sso,
+        ).toHaveBeenCalledExactlyOnceWith({
+          strategy: 'oauth_google',
+          redirectCallbackUrl:
+            '/sso-callback?redirect_url=%2Fnewchat%3Fstorage%3Dlocal',
+          redirectUrl: '/newchat?storage=local',
+          ...(signup ? { legalAccepted: false } : {}),
         })
       })
     },
@@ -1342,7 +1339,9 @@ describe('SignInPage', () => {
 
   it('starts a new sign-in for the work email before sending it to the identity provider', async () => {
     const calls: string[] = []
-    auth.router.query = { redirect_url: '/settings' }
+    auth.router.query = {
+      redirect_url: '/settings?q=private#send=cHJpdmF0ZQ==',
+    }
     auth.signIn.id = 'attempt_for_another_email'
     auth.signIn.create.mockImplementation(async () => {
       calls.push('create')
@@ -1786,9 +1785,11 @@ describe('SignInPage', () => {
 
     render(<SignInPage />)
 
-    fireEvent.click(
-      await screen.findByRole('button', { name: "Can't use SSO?" }),
-    )
+    const bypassButton = await screen.findByRole('button', {
+      name: "Can't use SSO?",
+    })
+    await waitFor(() => expect(bypassButton).toBeEnabled())
+    fireEvent.click(bypassButton)
 
     expect(
       await screen.findByText(

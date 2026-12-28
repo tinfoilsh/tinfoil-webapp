@@ -19,25 +19,48 @@
 
 import { base64ToUint8Array } from '@/utils/binary-codec'
 import { logError, logInfo } from '@/utils/error-handling'
-import type { PRFResult, WrappedKey } from '@tinfoilsh/passkey-kit'
+import {
+  removalSecretHex,
+  removalVerifierHex,
+  type PRFResult,
+  type WrappedKey,
+} from '@tinfoilsh/passkey-kit'
 import { encryptionService } from '../encryption/encryption-service'
 import {
   bytesToBase64,
   addBundle as enclaveAddBundle,
+  attachBundleVerifier as enclaveAttachBundleVerifier,
   keyCurrent as enclaveKeyCurrent,
   registerKey as enclaveRegisterKey,
   removeBundle as enclaveRemoveBundle,
   hexToB64,
   newIdempotencyKey,
+  type KeyRegisterBundleInput,
+  type PasskeyDetails,
 } from '../harness/keys'
 import { HarnessError } from '../harness/sse'
 import { requirePrimaryKeyB64 } from '../keys/cek-encoding'
 import type { CloudKeyAuthorizationMode } from '../keys/cloud-key-authorization'
+import {
+  KeyOpensNoDataError,
+  opensNoStoredData,
+} from '../keys/key-opens-no-data'
+import {
+  KeyChangedElsewhereError,
+  requireStartFreshConfirmation,
+  startFreshRefusal,
+  type StartFreshConfirmation,
+} from '../keys/start-fresh'
 import { deriveTinfoilKeyIdHex } from '../keys/tinfoil-key-id'
 import { HARNESS_KEY_CODES, IF_MATCH_SENTINELS } from '../keys/wire-contract'
+import type { PasskeyWrappedKey } from './existing-passkey'
 import {
+  classifyTinfoilPasskeyError,
   evaluateTinfoilCredential,
   passkeyKeyManager,
+  PasskeyRemovalNotProvenError,
+  removalSecretFor,
+  rewrapKeyWithCachedPasskey,
   tinfoilWrappedKeyFromEnclaveBundle,
 } from './kit'
 
@@ -60,6 +83,10 @@ export interface KeyBundle {
 export interface TinfoilWrappedKeyBundle {
   primary: WrappedKey
   alternatives: WrappedKey[]
+  /** The verifier of the removal secret for [primary], which the registry keeps. */
+  removalVerifierHex: string
+  /** What the passkey reported when it was created, for a new passkey. */
+  passkey?: PasskeyDetails
 }
 
 export interface PasskeyCredentialEntry {
@@ -89,6 +116,8 @@ export type PasskeyDeviceState =
 
 export interface StoreEncryptedKeysOptions {
   knownBundleVersion?: number | null
+  /** The registry the user confirmed starting fresh over, for a start fresh. */
+  startFresh?: StartFreshConfirmation
 }
 
 export class PasskeyCredentialConflictError extends Error {
@@ -132,39 +161,49 @@ function validateKeyBundle(keys: KeyBundle): {
 
 export function tinfoilWrappedKeyBundleToEnclave(
   wrappedKeys: TinfoilWrappedKeyBundle,
-): {
-  credentialId: string
-  kekIvHex: string
-  encryptedKeysHex: string
-} {
+): KeyRegisterBundleInput {
   return {
     credentialId: wrappedKeys.primary.credentialId,
     kekIvHex: wrappedKeys.primary.kekIvHex,
     encryptedKeysHex: wrappedKeys.primary.wrappedKeyHex,
+    removalVerifierHex: wrappedKeys.removalVerifierHex,
+    passkey: wrappedKeys.passkey,
   }
 }
 
 export async function wrapTinfoilKeyBundle(
-  primary: WrappedKey,
+  wrapped: PasskeyWrappedKey,
   keys: KeyBundle,
-  prfResult?: PRFResult,
 ): Promise<TinfoilWrappedKeyBundle | null> {
+  const { wrappedKey: primary, prfResult } = wrapped
   const keyBytes = validateKeyBundle(keys)
   const alternatives: WrappedKey[] = []
   for (const alternative of keyBytes.alternatives) {
+    // Without the passkey's output, the cached output that wrapped the
+    // primary key wraps the others too.
     const wrappedKey = prfResult
       ? await passkeyKeyManager.wrapKeyWithPRFResult({
           keyMaterial: alternative,
           credentialId: primary.credentialId,
           prfResult,
         })
-      : await passkeyKeyManager.rewrapKeyFromCache({ key: alternative })
+      : (
+          await rewrapKeyWithCachedPasskey({
+            key: alternative,
+            securityKeys: [primary.credentialId],
+          })
+        )?.wrappedKey
     if (!wrappedKey || wrappedKey.credentialId !== primary.credentialId) {
       return null
     }
     alternatives.push(wrappedKey)
   }
-  return { primary, alternatives }
+  return {
+    primary,
+    alternatives,
+    removalVerifierHex: wrapped.removalVerifierHex,
+    passkey: wrapped.passkey,
+  }
 }
 
 // --- Wire reshape ----------------------------------------------------------
@@ -203,25 +242,77 @@ export async function loadPasskeyCredentials(
   return Object.values(resp.bundles).map(reshapeBundleToEntry)
 }
 
+/**
+ * What removing a passkey's bundle came to: removed, or gone already;
+ * cancelled by the user; refused, as the passkey the user used opens
+ * nothing; or failed otherwise.
+ */
+export type PasskeyRemoval = 'removed' | 'cancelled' | 'unproven' | 'failed'
+
+/**
+ * Removes the bundle of the passkey [credentialId] from the current key,
+ * proven with the removal secret that passkey's output derives. A bundle
+ * registered before verifiers is first claimed with its verifier, sent
+ * with the same bytes, once the passkey opened it. A bundle gone by then
+ * counts as removed; any other refusal of the claim stops the removal.
+ */
 export async function deletePasskeyCredential(
   credentialId: string,
-): Promise<boolean> {
+): Promise<PasskeyRemoval> {
   try {
     const resp = await enclaveKeyCurrent()
-    if (!resp.key_id || !resp.bundles[credentialId]) return true
-    await enclaveRemoveBundle({
-      keyId: resp.key_id,
-      keyB64: requirePrimaryKeyB64(),
-      credentialId,
-      idempotencyKey: newIdempotencyKey(),
-    })
-    return true
+    const bundle = resp.key_id ? resp.bundles[credentialId] : undefined
+    if (!resp.key_id || !bundle) return 'removed'
+    const secret = await removalSecretFor(
+      tinfoilWrappedKeyFromEnclaveBundle({
+        credentialId,
+        kekIvHex: bundle.kek_iv,
+        wrappedKeyHex: bundle.encrypted_keys,
+      }),
+    )
+    if (!secret) return 'cancelled'
+    try {
+      const keyB64 = requirePrimaryKeyB64()
+      if (!bundle.has_removal_verifier) {
+        try {
+          await enclaveAttachBundleVerifier({
+            keyId: resp.key_id,
+            keyB64,
+            credentialId,
+            kekIvHex: bundle.kek_iv,
+            encryptedKeysHex: bundle.encrypted_keys,
+            removalVerifierHex: await removalVerifierHex(secret),
+            idempotencyKey: newIdempotencyKey(),
+          })
+        } catch (error) {
+          // Another device removed it after it was read.
+          if (
+            error instanceof HarnessError &&
+            error.code === HARNESS_KEY_CODES.BundleNotFound
+          )
+            return 'removed'
+          throw error
+        }
+      }
+      await enclaveRemoveBundle({
+        keyId: resp.key_id,
+        keyB64,
+        credentialId,
+        removalSecretHex: removalSecretHex(secret),
+        idempotencyKey: newIdempotencyKey(),
+      })
+    } finally {
+      secret.fill(0)
+    }
+    return 'removed'
   } catch (error) {
+    if (error instanceof PasskeyRemovalNotProvenError) return 'unproven'
+    if (classifyTinfoilPasskeyError(error) === 'cancelled') return 'cancelled'
     logError('Failed to delete passkey credential', error, {
       component: 'PasskeyKeyStorage',
       action: 'deletePasskeyCredential',
     })
-    return false
+    return 'failed'
   }
 }
 
@@ -289,10 +380,13 @@ export async function storeEncryptedKeys(
     const current = await enclaveKeyCurrent()
 
     if (!current.key_id) {
+      const startingFresh = keys.authorizationMode === 'explicit_start_fresh'
       try {
         await enclaveRegisterKey({
           keyB64: bytesToBase64(primaryBytes),
-          ifMatch: IF_MATCH_SENTINELS.AnyKey,
+          ifMatch: startingFresh
+            ? requireStartFreshConfirmation(options.startFresh).etag
+            : IF_MATCH_SENTINELS.AnyKey,
           // When the controlplane reports un-migrated legacy data
           // (key_id IS NULL rows) but no current key, this CEK is the
           // existing v1 key being adopted into v2, not a brand-new one.
@@ -307,13 +401,12 @@ export async function storeEncryptedKeys(
                 ? 'recovery'
                 : 'passkey',
           idempotencyKey: newIdempotencyKey(),
-          initialBundle: {
-            credentialId,
-            kekIvHex: enclaveBundle.kekIvHex,
-            encryptedKeysHex: enclaveBundle.encryptedKeysHex,
-          },
+          initialBundle: enclaveBundle,
         })
       } catch (err) {
+        if (startingFresh) throw startFreshRefusal(err)
+        if (opensNoStoredData(err))
+          throw new KeyOpensNoDataError({ cause: err })
         if (
           err instanceof HarnessError &&
           err.code === HARNESS_KEY_CODES.KeyMismatch
@@ -343,17 +436,17 @@ export async function storeEncryptedKeys(
         // the v2 attachment ids it removed, and lets the enclave drain
         // those from buckets — all without the cross-key conflict
         // guard firing.
-        await enclaveRegisterKey({
-          keyB64: bytesToBase64(primaryBytes),
-          ifMatch: current.etag || IF_MATCH_SENTINELS.AnyKey,
-          createdVia: 'start_fresh',
-          idempotencyKey: newIdempotencyKey(),
-          initialBundle: {
-            credentialId,
-            kekIvHex: enclaveBundle.kekIvHex,
-            encryptedKeysHex: enclaveBundle.encryptedKeysHex,
-          },
-        })
+        try {
+          await enclaveRegisterKey({
+            keyB64: bytesToBase64(primaryBytes),
+            ifMatch: requireStartFreshConfirmation(options.startFresh).etag,
+            createdVia: 'start_fresh',
+            idempotencyKey: newIdempotencyKey(),
+            initialBundle: enclaveBundle,
+          })
+        } catch (err) {
+          throw startFreshRefusal(err)
+        }
         const created = await enclaveKeyCurrent()
         const bundleVersion = created.bundles[credentialId]?.bundle_version ?? 1
         logInfo('start_fresh wipe + key register completed', {
@@ -373,12 +466,18 @@ export async function storeEncryptedKeys(
       )
     }
 
+    // A credential the registry holds keeps the bundle it has: sending another
+    // would replace it, which the registry refuses besides.
+    const registered = current.bundles[credentialId]
+    if (registered) {
+      const bundleVersion = registered.bundle_version ?? 1
+      return { syncVersion: bundleVersion, bundleVersion }
+    }
+
     await enclaveAddBundle({
       keyId: current.key_id,
       keyB64: bytesToBase64(primaryBytes),
-      credentialId,
-      kekIvHex: enclaveBundle.kekIvHex,
-      encryptedKeysHex: enclaveBundle.encryptedKeysHex,
+      ...enclaveBundle,
       idempotencyKey: newIdempotencyKey(),
     })
 
@@ -393,7 +492,11 @@ export async function storeEncryptedKeys(
     })
     return { syncVersion: bundleVersion, bundleVersion }
   } catch (error) {
-    if (error instanceof PasskeyCredentialConflictError) {
+    if (
+      error instanceof PasskeyCredentialConflictError ||
+      error instanceof KeyChangedElsewhereError ||
+      error instanceof KeyOpensNoDataError
+    ) {
       throw error
     }
     logError('Failed to store encrypted keys', error, {
@@ -532,9 +635,7 @@ export async function addWrappedKeyForCurrentKey(input: {
   await enclaveAddBundle({
     keyId: input.keyIdHex,
     keyB64: bytesToBase64(input.cek),
-    credentialId: envelope.credentialId,
-    kekIvHex: envelope.kekIvHex,
-    encryptedKeysHex: envelope.encryptedKeysHex,
+    ...envelope,
     idempotencyKey: newIdempotencyKey(),
   })
 }

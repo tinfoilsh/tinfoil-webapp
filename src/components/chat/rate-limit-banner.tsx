@@ -1,11 +1,14 @@
 'use client'
 
 import { cn } from '@/components/ui/utils'
-import { DAILY_RATE_LIMIT_MESSAGE } from '@/constants/rate-limits'
 import type { RateLimit as RateLimitInfo } from '@/services/harness/types'
 import { logError } from '@/utils/error-handling'
 import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
-import { maxWindows, usageLimit } from '@tinfoil/chat-client/usage-limit'
+import {
+  usageLimit,
+  usageResetTime,
+  usageWindows,
+} from '@tinfoil/chat-client/usage-limit'
 import {
   apiCreditsIndicator,
   creditsUnavailableNote,
@@ -61,12 +64,14 @@ export function RateLimitBanner({
   const [isChecking, setIsChecking] = useState(false)
   const exhausted = rateLimit.remaining <= 0
   const isHourly = rateLimit.kind === 'hourly'
+  const hasWindows = !!usageWindows(rateLimit)
   const resetLabel =
-    maxWindows(rateLimit) &&
+    hasWindows &&
     rateLimit.resetsAt &&
     Number.isFinite(Date.parse(rateLimit.resetsAt))
-      ? new Date(rateLimit.resetsAt).toLocaleString()
+      ? usageResetTime(rateLimit.resetsAt).toLocaleString()
       : formatResetTime(rateLimit.resetsAt)
+  const resetAction = hasWindows ? 'try again at' : 'resets at'
   const creditsNote =
     isHourly && credits?.mode === 'unavailable'
       ? creditsUnavailableNote(credits.reason)
@@ -100,10 +105,10 @@ export function RateLimitBanner({
       >
         <span className="font-aeonik text-xs font-medium">
           {isHourly
-            ? `You've reached your ${usageLimit(rateLimit.windowHours)}${resetLabel ? ` — resets at ${resetLabel}` : ''}`
+            ? `You've reached your ${usageLimit(rateLimit.windowHours)}${resetLabel ? ` — ${resetAction} ${resetLabel}` : ''}`
             : exhausted
-              ? DAILY_RATE_LIMIT_MESSAGE
-              : `You have ${rateLimit.remaining} free request${rateLimit.remaining === 1 ? '' : 's'} left today`}
+              ? 'No free messages left today'
+              : `${rateLimit.remaining} free message${rateLimit.remaining === 1 ? '' : 's'} left today`}
         </span>
         {creditsNote &&
           (creditsNote.href ? (

@@ -4,9 +4,10 @@ import {
   SETTINGS_CLOUD_SYNC_ENABLED,
 } from '@/constants/storage-keys'
 import type { HarnessClient } from '@/services/harness/client'
+import { ROUTES } from '@/services/harness/protocol'
 import { REJOIN_DELAYS_MS } from '@/services/harness/run-controller'
 import { activateAPI, HarnessAPI, publish } from '@/services/harness/runtime'
-import type { RateLimit, Session } from '@/services/harness/types'
+import type { RateLimit, Session, VoiceCatalog } from '@/services/harness/types'
 import { workspaceStorageKey } from '@/services/workspaces'
 import { act } from '@testing-library/react'
 import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
@@ -22,6 +23,21 @@ export const KEY = 'Y29udGVudC1rZXk='
 // whole.
 export const CACHE_SECRET = '0123456789abcdef'.repeat(4)
 
+export const testVoiceCatalog: VoiceCatalog = {
+  model: 'gpt-oss-120b',
+  defaultVoice: 'brook',
+  defaultSpeed: 1.1,
+  minSpeed: 0.7,
+  maxSpeed: 1.7,
+  speedStep: 0.05,
+  voices: [
+    { id: 'lake', language: 'English', name: 'Lake', style: 'Relaxed' },
+    { id: 'brook', language: 'English', name: 'Brook', style: 'Bright' },
+    { id: 'ciel', language: 'French', name: 'Ciel' },
+    { id: 'soleil', language: 'French', name: 'Soleil' },
+  ],
+}
+
 export const testSession: Session = {
   protocol: { version: 1, minimum: 1 },
   user: { id: '', anonymous: true },
@@ -31,6 +47,7 @@ export const testSession: Session = {
       id: 'auto',
       label: 'Auto',
       shortLabel: 'Auto',
+      compactLabel: 'Auto',
       icon: '',
       description: '',
       badges: [],
@@ -43,6 +60,7 @@ export const testSession: Session = {
       id: 'test-model',
       label: 'Test model',
       shortLabel: 'Test',
+      compactLabel: 'Test',
       icon: '',
       description: '',
       badges: [],
@@ -88,7 +106,12 @@ export const testSession: Session = {
 // document, so a test stands in for one.
 export function fakeReport(
   json: VerificationReportJSON,
-  keys: { tlsPublicKeyFP?: string; hpkePublicKey?: string } = {},
+  keys: {
+    tlsPublicKeyFP?: string
+    hpkePublicKey?: string
+    hpkePQPublicKey?: string
+    cryptoMaterialData?: (id: string, format: string) => string | undefined
+  } = {},
 ): VerificationReport {
   return {
     steps: [],
@@ -97,6 +120,18 @@ export function fakeReport(
     toJSON: () => json,
   } as unknown as VerificationReport
 }
+
+// A verification that endorses `spki` as the enclave's key for voice
+// sessions, or none.
+export const VOICE_KEY = 'ab'.repeat(32)
+export const VOICE_KEY_SPKI = '302a300506032b656e032100' + VOICE_KEY
+export const voiceVerification = (spki?: string) =>
+  fakeReport(VERIFICATION.toJSON(), {
+    cryptoMaterialData: (id, format) =>
+      id === 'voice-session' && format === 'https://tinfoil.sh/key/spki/v1'
+        ? spki
+        : undefined,
+  })
 
 // What verifying the fake harness's enclave proves, as the SDK reports it:
 // an AMD enclave whose launch measurement is the one its release fixes.
@@ -146,6 +181,7 @@ export interface FakeClient {
   workspace: string | null
   events: Mock
   post: Mock
+  steerResearch: Mock
   upload: Mock
   download: Mock
   stream: Mock
@@ -162,6 +198,8 @@ export interface FakeClient {
   locate: Mock
   // A client of another workspace, which a test scripts.
   forWorkspace: Mock
+  // Sends a report of a reply to the control plane, which a test scripts.
+  reportReply: Mock
   onRateLimit?: (rateLimit: RateLimit) => void
   onCredits?: (credits: ChatCredits | null) => void
 }
@@ -237,7 +275,7 @@ export function signIn({
     CACHE_SECRET,
   )
   verificationWatchers.clear()
-  client = {
+  const fakeClient: FakeClient = {
     enclave: 'harness.example',
     workspace: null,
     verify: vi.fn(async () => VERIFICATION),
@@ -251,6 +289,9 @@ export function signIn({
     post: vi.fn(async (path: string) =>
       path === '/v1/session' ? structuredClone(session) : unexpected(path),
     ),
+    steerResearch: vi.fn((input: unknown, signal?: AbortSignal) =>
+      fakeClient.post(ROUTES.steer, input, signal),
+    ),
     upload: vi.fn(async (path: string) => unexpected(path)),
     download: vi.fn(async (path: string) => unexpected(path)),
     stream: vi.fn(async (path: string) => unexpected(path)),
@@ -263,8 +304,10 @@ export function signIn({
     forWorkspace: vi.fn((workspace: string | null) =>
       unexpected(`client of workspace ${workspace}`),
     ),
+    reportReply: vi.fn(async () => unexpected('reply report')),
   }
-  const api = new HarnessAPI(client as unknown as HarnessClient, userId)
+  client = fakeClient
+  const api = new HarnessAPI(fakeClient as unknown as HarnessClient, userId)
   const unlocked = !!userId && !locked
   if (unlocked) vi.spyOn(api, 'key').mockReturnValue(KEY)
   activateAPI(api)

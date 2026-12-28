@@ -2,6 +2,7 @@ import type { BrowserAction } from '@tinfoil/chat-client/types'
 import { BrowserDriver } from '../../src/browser/driver'
 import { BrowserError } from '../../src/browser/errors'
 import type { SearchEngine } from '../../src/browser/search'
+import { tabSession } from '../../src/browser/selected-tab'
 
 export { forgetTaskGroups, noteTaskGroup } from '../../src/browser/task-groups'
 
@@ -17,7 +18,7 @@ export async function start(
   panelPath = PANEL,
   // The task is given the fixture's tab to start in, as one whose message
   // was sent from it is.
-  sentFromIt = false,
+  sentFromIt: boolean | 'selected' = false,
 ) {
   await stop()
   const tab = (await chrome.tabs.query({})).find((tab) => tab.url === url)
@@ -31,7 +32,11 @@ export async function start(
         abort.abort(cause)
       },
       tab.windowId,
-      sentFromIt ? tab.id : undefined,
+      sentFromIt === 'selected'
+        ? { id: tab.id, session: await tabSession() }
+        : sentFromIt
+          ? tab.id
+          : undefined,
       panelPath,
       actionTimeoutMs,
       engine,
@@ -44,6 +49,22 @@ export async function start(
 export async function execute(action: BrowserAction) {
   if (!task) throw new Error('Browser control is stopped')
   return task.driver.execute(action)
+}
+// What a refused action is refused with, as the model and the panel read it.
+export async function refusal(action: BrowserAction) {
+  if (!task) throw new Error('Browser control is stopped')
+  try {
+    await task.driver.execute(action)
+    return undefined
+  } catch (cause) {
+    if (!(cause instanceof BrowserError)) throw cause
+    return { code: cause.code, message: cause.message }
+  }
+}
+// What the user is shown of an action as they review it.
+export async function describe(action: BrowserAction) {
+  if (!task) throw new Error('Browser control is stopped')
+  return task.driver.describe(action)
 }
 export async function attempt(action: BrowserAction) {
   try {

@@ -1,5 +1,7 @@
 import { cn } from '@/components/ui/utils'
 import * as AlertDialogPrimitive from '@radix-ui/react-alert-dialog'
+import { useDialogEnterToConfirm } from '@tinfoil/chat-ui/use-dialog-enter'
+import { useState } from 'react'
 
 type ConfirmDialogProps = {
   isOpen: boolean
@@ -23,6 +25,10 @@ export function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   const isDestructive = variant === 'destructive'
+  const [contentElement, setContentElement] = useState<HTMLDivElement | null>(
+    null,
+  )
+  useDialogEnterToConfirm(contentElement, isOpen && !isDestructive)
 
   return (
     <AlertDialogPrimitive.Root open={isOpen}>
@@ -32,6 +38,7 @@ export function ConfirmDialog({
           onClick={onCancel}
         />
         <AlertDialogPrimitive.Content
+          ref={setContentElement}
           onEscapeKeyDown={(e) => {
             e.preventDefault()
             e.stopPropagation()

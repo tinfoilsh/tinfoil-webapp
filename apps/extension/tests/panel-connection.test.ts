@@ -20,6 +20,8 @@ import { testSession } from '../../../tests/harness-fixture'
 import { PANEL_RECONNECT_DELAYS_MS, PANEL_SETTLED_MS } from '../src/config'
 import { toWorkerSchema, type ToPanel, type View } from '../src/messages'
 import { PanelConnection } from '../src/panel-connection'
+import { TaskStore } from '../src/storage'
+import { withTabStorage } from './tab-fixture'
 
 vi.mock('@clerk/chrome-extension', () => ({ useUser: () => ({ user: null }) }))
 
@@ -50,6 +52,7 @@ let connections: number
 let onConnect: () => void
 
 beforeEach(() => {
+  fakeBrowser.reset()
   sent = []
   connections = 0
   onConnect = () => {}
@@ -81,6 +84,147 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+})
+
+test('the composer picks a prompt and a tab without sending either shortcut as text', async () => {
+  const saved = {
+    id: crypto.randomUUID(),
+    name: 'Recap',
+    instructions: 'Summarize.',
+  }
+  await fakeBrowser.storage.local.set({
+    'prompts:alice': { prompts: [saved], defaultId: null },
+  })
+  const preset = {
+    id: 'builtin:tutor',
+    name: 'Tutor',
+    systemPrompt: 'Explain.',
+    icon: 'student',
+    builtIn: true,
+    description: '',
+  }
+  const { commands } = await panelShowing({
+    session: { ...testSession, presets: [preset] },
+    tasks: [],
+    verified: true,
+  })
+  const query = vi.fn(async () => [
+    {
+      id: 12,
+      title: 'Report / team@example.org',
+      url: 'https://reports.example.com/private',
+    },
+    { id: 13, title: 'Restricted', url: 'chrome://settings' },
+    { id: 14, title: 'Report', url: 'https://news.example.org/latest' },
+    { id: 15, title: 'Private', url: 'https://example.org', incognito: true },
+  ])
+  vi.stubGlobal('chrome', {
+    ...chrome,
+    storage: withTabStorage(),
+    tabs: { query },
+  })
+  const composer = screen.getByRole<HTMLTextAreaElement>('textbox', {
+    name: 'Message',
+  })
+  const type = (value: string) =>
+    fireEvent.change(composer, { target: { value } })
+  const press = (key: string) => fireEvent.keyDown(composer, { key })
+  type('https://example.org/a/b')
+  expect(screen.queryByRole('listbox')).toBeNull()
+  type('/')
+  await screen.findByText(/Allow browser access/)
+  expect(query).not.toHaveBeenCalled()
+  press('Escape')
+  await act(async () => fakeBrowser.storage.local.set({ browserAllowed: true }))
+  type('Explain @')
+  const prompts = within(
+    screen.getByRole('listbox', { name: 'Prompt library' }),
+  )
+  const recap = await prompts.findByRole('option', { name: saved.name })
+  expect(
+    prompts.getAllByRole('option').map((item) => item.textContent),
+  ).toEqual([preset.name, saved.name])
+  fireEvent.click(recap)
+  expect(composer.value).toBe('Explain ')
+  expect(
+    screen.getByRole('button', { name: `Remove prompt: ${saved.name}` }),
+  ).toBeVisible()
+  type('Explain /')
+  const tabs = within(await screen.findByRole('listbox', { name: 'Open tabs' }))
+  expect(query).toHaveBeenCalledWith({ windowId: WINDOW })
+  expect(tabs.getAllByRole('option')).toHaveLength(2)
+  type('Explain /Report / team@example')
+  press('Enter')
+  expect(composer.value).toBe('Explain ')
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Remove tab: Report / team@example.org',
+    }),
+  )
+  type('Explain /NEWS')
+  const filtered = within(
+    await screen.findByRole('listbox', { name: 'Open tabs' }),
+  )
+  expect(filtered.getByRole('option', { selected: true })).toHaveTextContent(
+    'news.example.org',
+  )
+  press('Enter')
+  expect(commands()).toEqual([])
+  expect(composer.value).toBe('Explain ')
+  expect(
+    screen.getByRole('button', { name: 'Remove tab: Report' }),
+  ).toBeVisible()
+  press('Enter')
+  expect(commands()).toEqual([
+    {
+      kind: 'send',
+      content: 'Explain',
+      model: 'auto',
+      autoIntelligence: 'high',
+      effort: 'medium',
+      promptId: saved.id,
+      tab: { id: 14, session: expect.any(String) },
+    },
+  ])
+  const command = sent.find((entry) => entry.type === 'command')!
+  await act(async () => answer({ type: 'result', id: command.id! }))
+  expect(
+    screen.queryByRole('button', { name: 'Remove tab: Report' }),
+  ).toBeNull()
+})
+
+test('a new chat can skip its default prompt before sending a suggestion', async () => {
+  const saved = {
+    id: crypto.randomUUID(),
+    name: 'Tutor',
+    instructions: 'Explain each step.',
+  }
+  await fakeBrowser.storage.local.set({
+    'prompts:alice': { prompts: [saved], defaultId: saved.id },
+  })
+  const { commands } = await panelShowing({
+    session: testSession,
+    tasks: [],
+    verified: true,
+  })
+  const remove = await screen.findByRole('button', {
+    name: `Remove prompt: ${saved.name}`,
+  })
+  expect(within(screen.getByRole('main')).queryByRole('combobox')).toBeNull()
+  fireEvent.click(remove)
+  expect(remove).not.toBeInTheDocument()
+  const content = 'Summarize the current page'
+  fireEvent.click(screen.getByRole('button', { name: content }))
+  expect(commands()).toEqual([
+    {
+      kind: 'send',
+      content,
+      model: 'auto',
+      autoIntelligence: 'high',
+      effort: 'medium',
+      promptId: null,
+    },
+  ])
 })
 
 test('the side panel sends picked, dropped and pasted files together without a typed message', async () => {
@@ -389,7 +533,7 @@ const freeLimited = (resetsAt?: string): View => ({
   },
 })
 
-test('a task the free daily limit stopped counts down to when free tasks come back and offers Premium, then offers to go on once they do', async () => {
+test('a task the free daily limit stopped counts down to when free messages come back and offers Premium, then offers to go on once they do', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   vi.stubGlobal('browser', fakeBrowser)
   vi.stubGlobal('chrome', {
@@ -407,7 +551,7 @@ test('a task the free daily limit stopped counts down to when free tasks come ba
   const resetsAt = new Date(Date.now() + 90 * 60_000).toISOString()
   act(() => answer({ type: 'state', view: freeLimited(resetsAt) }))
   const reached = screen.getByRole('region', {
-    name: "You've used up your free tasks",
+    name: 'Daily free limit reached',
   })
   expect(screen.queryByText('The daily quota is exhausted')).toBeNull()
   expect(
@@ -418,7 +562,7 @@ test('a task the free daily limit stopped counts down to when free tasks come ba
 
   act(() => vi.advanceTimersByTime(90 * 60_000))
   const lifted = screen.getByRole('region', {
-    name: 'Your free tasks are back',
+    name: 'Your free messages are back',
   })
   expect(within(lifted).queryByRole('link')).toBeNull()
   expect(screen.queryByText(/^Resets in/)).toBeNull()
@@ -448,7 +592,7 @@ test.each([undefined, 'not-a-date'])(
     )
     act(() => answer({ type: 'state', view: freeLimited(resetsAt) }))
     const reached = screen.getByRole('region', {
-      name: "You've used up your free tasks",
+      name: 'Daily free limit reached',
     })
     expect(screen.queryByText(/^Resets in/)).toBeNull()
     expect(
@@ -460,6 +604,85 @@ test.each([undefined, 'not-a-date'])(
     expect(
       toWorkerSchema.parse(sent.find((entry) => entry.type === 'command')),
     ).toMatchObject({ type: 'command', command: { kind: 'resume' } })
+  },
+)
+
+const asked = (id: string) => ({
+  id,
+  role: 'user' as const,
+  content: 'Compare these tabs',
+  createdAt: '2026-12-21T00:00:00Z',
+})
+
+test.each([
+  {
+    held: 'the message alone',
+    messages: [asked('question')],
+    explained:
+      'This message is too long for the free plan. Send a shorter message or a smaller file.',
+  },
+  {
+    held: 'earlier messages outside the window shown',
+    messages: [asked('question')],
+    hasOlder: true,
+    explained:
+      'This chat is too long for the free plan. Start a new chat to keep going for free.',
+  },
+  {
+    held: 'earlier messages',
+    messages: [
+      asked('earlier'),
+      {
+        id: 'reply',
+        role: 'assistant' as const,
+        content: 'Here is the table.',
+        createdAt: '2026-12-21T00:00:01Z',
+      },
+      asked('question'),
+    ],
+    explained:
+      'This chat is too long for the free plan. Start a new chat to keep going for free.',
+  },
+])(
+  'a task too long for the free plan, with $held, says why in its own words and offers Premium, not to resume it',
+  async ({ messages, hasOlder = false, explained }) => {
+    vi.stubGlobal('browser', fakeBrowser)
+    vi.stubGlobal('chrome', {
+      runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
+    })
+    const { ChatPanel } = await import('../src/panel/chat-panel')
+    render(
+      createElement(ChatPanel, {
+        owner: 'alice',
+        windowId: WINDOW,
+        getToken: async () => 'token',
+        isDarkMode: false,
+      }),
+    )
+    const said = 'The chat service says CONTEXT_TOO_LARGE'
+    act(() =>
+      answer({
+        type: 'state',
+        view: {
+          tasks: [],
+          verified: true,
+          task: {
+            ...freeLimited().task!,
+            state: { ...initialChat(), messages, hasOlder },
+            error: said,
+            quota: 'free_chat',
+            code: ERROR_CODES.contextTooLarge,
+          },
+        },
+      }),
+    )
+    const limited = screen.getByRole('region', { name: 'Free plan limit' })
+    expect(within(limited).getByText(explained)).toBeInTheDocument()
+    expect(screen.queryByText(said)).toBeNull()
+    expect(
+      within(limited).getByRole('link', { name: 'Upgrade to Premium' }),
+    ).toHaveAttribute('href', 'https://chat.tinfoil.sh/chat?upgrade=premium')
+    expect(screen.queryByRole('button', { name: 'Resume task' })).toBeNull()
   },
 )
 
@@ -678,7 +901,13 @@ test('a connection the worker closed is made again, and what waited on the old o
   disconnect()
   await vi.waitFor(() => expect(connections).toBe(3))
   expect(sent).toEqual([
-    { type: 'hello', owner: 'alice', windowId: WINDOW, shown: 'task' },
+    {
+      type: 'hello',
+      owner: 'alice',
+      windowId: WINDOW,
+      shown: 'task',
+      reconnecting: true,
+    },
   ])
   close()
 })
@@ -739,6 +968,51 @@ test('a connection that lasted is made again at once, however often the worker i
   close()
 })
 
+test('a draft survives panel handoff, early keystrokes before hello, and worker reconnects', async () => {
+  vi.useFakeTimers()
+  const { connection, close } = connected()
+  // User starts typing in the newly opened panel before the worker answers hello.
+  connection.setDraft('world')
+  answer({ type: 'state', view: STATE })
+  answer({ type: 'draft', text: 'hello ' })
+  expect(connection.draftSnapshot()).toBe('hello world')
+  expect(sent).toContainEqual({ type: 'draft', text: 'hello world' })
+
+  // A worker restart with no in-memory draft (fresh: true) restores this
+  // panel's draft without duplicating it.
+  await vi.advanceTimersByTimeAsync(PANEL_SETTLED_MS)
+  disconnect()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(connections).toBe(2)
+  answer({ type: 'state', view: STATE })
+  answer({ type: 'draft', text: '', fresh: true })
+  expect(connection.draftSnapshot()).toBe('hello world')
+  expect(sent).toContainEqual({ type: 'draft', text: 'hello world' })
+
+  // Reconnecting to a worker whose draft was updated by another panel adopts
+  // the newer draft rather than clobbering it.
+  await vi.advanceTimersByTimeAsync(PANEL_SETTLED_MS)
+  disconnect()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(connections).toBe(3)
+  answer({ type: 'state', view: STATE })
+  answer({ type: 'draft', text: 'from sibling panel' })
+  expect(connection.draftSnapshot()).toBe('from sibling panel')
+
+  // Clearing the composer while disconnected replays the empty draft on
+  // reconnect so the old text does not reappear.
+  await vi.advanceTimersByTimeAsync(PANEL_SETTLED_MS)
+  disconnect()
+  connection.setDraft('')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(connections).toBe(4)
+  expect(sent).toContainEqual({ type: 'draft', text: '' })
+  answer({ type: 'state', view: STATE })
+  answer({ type: 'draft', text: 'from sibling panel' })
+  expect(connection.draftSnapshot()).toBe('')
+  close()
+})
+
 test('a panel whose place another account took leaves it the worker, and says so', async () => {
   vi.useFakeTimers()
   const { connection, close } = connected()
@@ -770,6 +1044,34 @@ test('a panel out of sight connects again only once it is looked at', async () =
   // Looking at it again later connects no second time.
   document.dispatchEvent(new Event('visibilitychange'))
   expect(connections).toBe(2)
+  close()
+})
+
+test('a hidden panel reconnects for a recurring check without waiting for visibility', async () => {
+  vi.useFakeTimers()
+  const { close } = connected()
+  const view = askedView({})
+  view.task!.timer = {
+    id: 'timer',
+    reason: 'Check delivery',
+    fireAt: new Date(Date.now() + 60_000).toISOString(),
+    repeat: true,
+    delaySeconds: 60,
+  }
+  answer({ type: 'state', view })
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  disconnect()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(connections).toBe(2)
+  expect(sent).toEqual([
+    {
+      type: 'hello',
+      owner: 'alice',
+      windowId: WINDOW,
+      shown: view.task!.id,
+      reconnecting: true,
+    },
+  ])
   close()
 })
 
@@ -1160,4 +1462,79 @@ test('the card takes no answers while the task runs, and no written answer where
   expect(screen.getByRole('alert')).toHaveTextContent(
     'That question cannot be answered right now.',
   )
+})
+
+test('the chats modal searches saved history by title and message content and opens a chosen chat', async () => {
+  const store = new TaskStore()
+  const createdAt = '2026-12-21T00:00:00Z'
+  const tasks = [
+    {
+      id: 'chat-a',
+      owner: 'alice',
+      title: 'Answer Questions',
+      updatedAt: 200,
+      state: {
+        ...initialChat(),
+        messages: [
+          {
+            id: 'm1',
+            role: 'user' as const,
+            content: 'Find the renewal date for Acme Corp',
+            createdAt,
+          },
+        ],
+      },
+      phase: 'completed' as const,
+      lastPrompt: 'Find the renewal date for Acme Corp',
+      model: 'gpt-oss-120b',
+      effort: 'low' as const,
+    },
+    {
+      id: 'chat-b',
+      owner: 'alice',
+      title: 'Portfolio Analysis Review',
+      updatedAt: 100,
+      state: initialChat(),
+      phase: 'completed' as const,
+      lastPrompt: 'Review my portfolio',
+      model: 'gpt-oss-120b',
+      effort: 'low' as const,
+    },
+  ]
+  for (const task of tasks) await store.put(task)
+  try {
+    const { commands } = await panelShowing({
+      session: testSession,
+      verified: true,
+      tasks: tasks.map(({ id, title, updatedAt }) => ({
+        id,
+        title,
+        updatedAt,
+      })),
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Chats' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Recent chats' })
+    const search = within(dialog).getByRole('textbox', { name: 'Search chats' })
+    fireEvent.change(search, { target: { value: 'acme corp' } })
+    await waitFor(() =>
+      expect(
+        within(within(dialog).getByRole('list'))
+          .getAllByRole('listitem')
+          .map(
+            (item) =>
+              item.querySelector('button[data-chat-select]')?.textContent,
+          ),
+      ).toEqual(['Answer Questions']),
+    )
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Answer Questions' }),
+    )
+    expect(commands()).toEqual([{ kind: 'select', id: 'chat-a' }])
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Recent chats' })).toBeNull(),
+    )
+  } finally {
+    for (const task of tasks) await store.delete(task.owner, task.id)
+    await store.close()
+  }
 })

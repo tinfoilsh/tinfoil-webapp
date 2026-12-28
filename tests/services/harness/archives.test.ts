@@ -1,5 +1,6 @@
 import {
   exportArchive,
+  exportProjectArchive,
   ImportSequenceError,
   runImports,
   type ImportStatusResponse,
@@ -92,6 +93,65 @@ beforeEach(() => {
 })
 
 describe('runImports', () => {
+  it('keeps originals separate from chat content and exports each under the correct chat', async () => {
+    const device = localThreadStore('device')
+    const chats = ['paper', 'recording', 'text-only'].map((id, i) =>
+      storedThread(id, {
+        title: id,
+        updatedAt: `2026-04-01T09:0${3 - i}:00Z`,
+        messages: [
+          {
+            id: 'm',
+            role: 'user',
+            content: 'Read this',
+            createdAt: '2026-04-01T09:00:00Z',
+            attachments: [
+              {
+                id: 'shared-id',
+                kind: i ? 'audio' : 'document',
+                fileName: i ? 'audio.ogg' : 'scan.pdf',
+                mimeType: i ? 'audio/ogg' : 'application/pdf',
+                originalBase64: id === 'text-only' ? undefined : btoa(id),
+                textContent: `Text of ${id}`,
+              },
+            ],
+          },
+        ],
+      }),
+    )
+    deviceChats['files.zip'] = chats
+    await runImports('device', [namedFile('files.zip')], { wait: noWait })
+    for (const { id } of chats) {
+      const stored = await device.get(id)
+      expect(stored?.messages[0].attachments?.[0]).not.toHaveProperty(
+        'originalBase64',
+      )
+      expect(await device.originalIds(id)).toEqual(
+        new Set(id === 'text-only' ? [] : ['shared-id']),
+      )
+    }
+    client.multipart.mockReset()
+    client.multipart.mockResolvedValue(new Response(new Blob(['zip'])))
+    await exportArchive('conversations', { cloud: false })
+    const [, form] = client.multipart.mock.calls[0] as [string, FormData]
+    const parts = form.getAll('file') as File[]
+    expect(parts).toHaveLength(2)
+    expect(form.getAll('thread')).toHaveLength(3)
+    for (const row of form.getAll('thread')) {
+      const chat = JSON.parse(row as string)
+      const attachment = chat.messages[0].attachments[0]
+      const file = parts.find((item) => item.name === attachment.id)
+      if (chat.id === 'text-only') {
+        expect(file).toBeUndefined()
+        expect(attachment.textContent).toBe('Text of text-only')
+        continue
+      }
+      expect(file?.type).toBe(attachment.mimeType)
+      expect(await file?.text()).toBe(chat.id)
+      expect(attachment.textContent).toBe(`Text of ${chat.id}`)
+    }
+  })
+
   it.each(['cloud', 'device'] as const)(
     'refuses a signed-out %s import before uploading its archive',
     async (target) => {
@@ -532,5 +592,109 @@ describe('runImports', () => {
     expect((error as ImportSequenceError).cause).toMatchObject({
       detail: { code: 'INVALID_STREAM', action: 'stop' },
     })
+  })
+})
+
+describe('exportProjectArchive', () => {
+  it('posts format project with projectId and key, derives local filename from project name, and reads manifest omissions', async () => {
+    const { BlobWriter, TextReader, ZipWriter } = await import('@zip.js/zip.js')
+    const writer = new ZipWriter(new BlobWriter('application/zip'), {
+      useWebWorkers: false,
+    })
+    await writer.add(
+      'manifest.json',
+      new TextReader(
+        JSON.stringify({
+          format: 'tinfoil-project-export',
+          version: 1,
+          complete: false,
+          omissions: [
+            {
+              kind: 'original_file',
+              source_id: 'doc-1',
+              category: 'unavailable',
+              reason: 'attachment_unreadable',
+            },
+          ],
+        }),
+      ),
+    )
+    const zipBlob = await writer.close()
+    const zipBytes = new Uint8Array(await zipBlob.arrayBuffer())
+
+    let downloadedName = ''
+    const createObjectURL = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:project-export')
+    const revokeObjectURL = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => {})
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        downloadedName = this.download
+      })
+
+    try {
+      client.multipart.mockResolvedValueOnce(
+        new Response(zipBytes, {
+          headers: {
+            'Content-Type': 'application/zip',
+            'Content-Disposition':
+              'attachment; filename="tinfoil-project-export.zip"',
+          },
+        }),
+      )
+
+      const result = await exportProjectArchive('proj-1', 'Atmos Research')
+
+      expect(client.multipart).toHaveBeenCalledOnce()
+      const [path, form] = client.multipart.mock.calls[0] as [string, FormData]
+      expect(path).toBe('/v1/export')
+      expect(JSON.parse(form.get('options') as string)).toEqual({
+        format: 'project',
+        projectId: 'proj-1',
+        key: KEY,
+      })
+      expect(downloadedName).toBe('atmos-research-export.zip')
+      expect(result.warnings).toEqual([
+        'The export omitted 1 item.',
+        'Check manifest.json before deleting your data.',
+      ])
+    } finally {
+      createObjectURL.mockRestore()
+      revokeObjectURL.mockRestore()
+      click.mockRestore()
+    }
+  })
+
+  it('falls back to the generic filename when project name has no ASCII slug', async () => {
+    let downloadedName = ''
+    const createObjectURL = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:project-export-fallback')
+    const revokeObjectURL = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => {})
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        downloadedName = this.download
+      })
+
+    try {
+      client.multipart.mockResolvedValueOnce(
+        new Response(new Uint8Array([0x50, 0x4b, 0x05, 0x06]), {
+          headers: { 'Content-Type': 'application/zip' },
+        }),
+      )
+
+      await exportProjectArchive('proj-2', '!!!')
+      expect(downloadedName).toBe('tinfoil-project-export.zip')
+    } finally {
+      createObjectURL.mockRestore()
+      revokeObjectURL.mockRestore()
+      click.mockRestore()
+    }
   })
 })

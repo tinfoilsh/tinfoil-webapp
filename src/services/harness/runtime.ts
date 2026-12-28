@@ -1,11 +1,13 @@
 import {
   AUTH_ACTIVE_USER_ID,
+  SECRET_PASSKEY_BACKED_UP,
   SETTINGS_CLOUD_SYNC_ENABLED,
   USER_PREFS_LOCAL_PROFILE,
   USER_PREFS_LOCAL_PROFILE_UPGRADED,
   USER_PREFS_PENDING_PROFILE_MERGE,
 } from '@/constants/storage-keys'
 import { encryptionService } from '@/services/encryption/encryption-service'
+import { deriveTinfoilKeyIdHex } from '@/services/keys/tinfoil-key-id'
 import { workspaceStorageKey } from '@/services/workspaces'
 import {
   CLOUD_SYNC_SETTING_CHANGED_EVENT,
@@ -13,7 +15,9 @@ import {
 } from '@/utils/cloud-sync-settings'
 import { logError } from '@/utils/error-handling'
 import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
-import { maxWindows } from '@tinfoil/chat-client/usage-limit'
+import type { ReplyReport } from '@tinfoil/chat-client/reply-reports'
+import { usageWindows } from '@tinfoil/chat-client/usage-limit'
+import { clearChatListCache } from './chat-list-cache'
 import { HarnessClient } from './client'
 import {
   clearCloudProfileCache,
@@ -21,6 +25,7 @@ import {
   writeCloudProfileCache,
 } from './cloud-profile-cache'
 import { prepareUpload } from './composer'
+import type { KeyCurrentResponse } from './keys'
 import {
   clearLocalProfileChanges,
   loadLocalProfile,
@@ -33,6 +38,8 @@ import {
   promptCacheSecret,
 } from './prompt-cache-secret'
 import {
+  BUNKER_FEATURE,
+  BUNKER_MANAGED_KEYS_FEATURE,
   ERROR_ACTIONS,
   ERROR_CODES,
   PROMPT_CACHE_SECRET_FEATURE,
@@ -47,6 +54,8 @@ import type {
   PromptEdits,
   RateLimit,
   Session,
+  SteerInput,
+  SteerResponse,
   TokenBudget,
 } from './types'
 import { UploadQueue } from './upload-queue'
@@ -107,6 +116,8 @@ function applyPromptEdits(profile: Profile, edits: PromptEdits): Profile {
 type View = {
   chatRevision?: string
   projectRevision?: string
+  // Absent while the harness keeps no connectors.
+  connectorRevision?: string
   session?: Session
   profile: Profile
   error?: string
@@ -127,6 +138,10 @@ type View = {
 }
 
 const CHANGE_POLL_MS = 20_000
+// How often an open page asks whether the account's key was replaced.
+const KEY_CHECK_MS = 5 * 60_000
+// What the key registry records of a key that a start fresh registered.
+const START_FRESH_ORIGIN = 'start_fresh'
 // The kinds of quota this client shows.
 const RATE_LIMIT_KINDS: ReadonlySet<unknown> = new Set(['free_daily', 'hourly'])
 export const showsRateLimit = (rateLimit: RateLimit | undefined) =>
@@ -135,6 +150,7 @@ interface ChangeTokens {
   chats: string
   profile: string
   projects: string
+  connectors?: string
 }
 // When this browser last read what the harness stores of the account's
 // chats, and whether its latest attempt failed. Kept apart from the view,
@@ -182,6 +198,49 @@ const QUEUED_UPLOADS: ReadonlySet<HarnessRoute> = new Set([
   ROUTES.projectDocumentUpload,
 ])
 
+const BUNKER_DELETIONS: ReadonlySet<HarnessRoute> = new Set([
+  ROUTES.delete,
+  ROUTES.deleteAll,
+])
+// How many times a deletion is sent again while the Bunker starts, and the
+// wait between, unless the harness names one.
+const BUNKER_STARTING_RETRIES = 5
+const BUNKER_STARTING_WAIT_MS = 1_000
+const MS_PER_SECOND = 1_000
+
+// Waits, or less if the signal ends first.
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve()
+    const done = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal.addEventListener('abort', done, { once: true })
+  })
+}
+
+// A deletion the Bunker kept from happening, as the user is told of it: the
+// chats are as they were, so it is a refusal, to be tried again later.
+function notDeleted(path: HarnessRoute, cause: HarnessError): HarnessError {
+  return new HarnessError({
+    code: cause.code,
+    action: ERROR_ACTIONS.retry,
+    message:
+      path === ROUTES.delete
+        ? 'This chat could not be deleted right now. Try again in a moment.'
+        : 'The chats could not be deleted right now. Try again in a moment.',
+  })
+}
+
+const isBunkerRefusal = (cause: unknown): cause is HarnessError =>
+  cause instanceof HarnessError &&
+  (cause.code === ERROR_CODES.bunkerStarting ||
+    cause.code === ERROR_CODES.bunkerUnavailable ||
+    cause.code === ERROR_CODES.bunkerKeyMismatch)
+
 export class HarnessAPI {
   readonly lifetime = new AbortController()
   private contentLifetime = new AbortController()
@@ -194,6 +253,8 @@ export class HarnessAPI {
   private storedProfile: Profile = {}
   private unsavedProfile: Profile[] = []
   private changeTokens: ChangeTokens | undefined
+  private keyCheckedAt = 0
+  private keyCheck: Promise<boolean> | undefined
   readonly syncStatus = createStore<CloudSyncStatus>(UNSYNCED)
 
   reportSynced() {
@@ -234,6 +295,11 @@ export class HarnessAPI {
           { keyless: true },
         )
         if (!this.cloud) return
+        if (Date.now() - this.keyCheckedAt >= KEY_CHECK_MS) {
+          if (await this.retireReplacedKey()) return
+          this.keyCheckedAt = Date.now()
+          if (!this.cloud) return
+        }
         if (tokens.profile !== this.changeTokens?.profile) {
           await this.profileWrites.catch(() => {})
           await this.refreshProfile({ background: true })
@@ -243,11 +309,13 @@ export class HarnessAPI {
         this.changeTokens = tokens
         if (
           tokens.chats !== view.chatRevision ||
-          tokens.projects !== view.projectRevision
+          tokens.projects !== view.projectRevision ||
+          tokens.connectors !== view.connectorRevision
         ) {
           publish({
             chatRevision: tokens.chats,
             projectRevision: tokens.projects,
+            connectorRevision: tokens.connectors,
           })
         }
         this.reportSynced()
@@ -274,6 +342,44 @@ export class HarnessAPI {
       window.removeEventListener('focus', refresh)
       document.removeEventListener('visibilitychange', refresh)
     }
+  }
+  // Whether a start fresh on another device replaced the key held here, which
+  // is then retired, with what was cached of the chats and settings it opened.
+  // The harness serves an account with nothing stored to any key, so the key
+  // is asked about rather than waiting for a refusal. Chats kept only on this
+  // device stay.
+  retireReplacedKey(): Promise<boolean> {
+    this.keyCheck ??= this.checkReplacedKey().finally(() => {
+      this.keyCheck = undefined
+    })
+    return this.keyCheck
+  }
+  private async checkReplacedKey(): Promise<boolean> {
+    const held = encryptionService.getKey()
+    const bytes = encryptionService.getCurrentKeyBytes()
+    if (!this.userId || !held || !bytes) return false
+    const keyId = await deriveTinfoilKeyIdHex(bytes)
+    bytes.fill(0)
+    const current = await this.post<KeyCurrentResponse>(
+      ROUTES.keysCurrent,
+      {},
+      { keyless: true },
+    )
+    if (
+      !current.key_id ||
+      current.key_id === keyId ||
+      current.created_via !== START_FRESH_ORIGIN ||
+      localStorage.getItem(AUTH_ACTIVE_USER_ID) !== this.userId ||
+      encryptionService.getKey() !== held
+    )
+      return false
+    // Retiring the key shows the settings kept on this device again, so the
+    // cached ones go first.
+    clearCloudProfileCache(this.userId)
+    clearChatListCache(this.userId)
+    if (!encryptionService.retireHeldKeys(held)) return false
+    localStorage.removeItem(workspaceStorageKey(SECRET_PASSKEY_BACKED_UP))
+    return true
   }
   invalidateKey() {
     this.changeTokens = undefined
@@ -339,6 +445,16 @@ export class HarnessAPI {
     const key = keyless ? undefined : this.key()
     return key ? { key } : {}
   }
+  // Whether this account's stored chats may work in its Bunker: only with
+  // cloud sync, and while the session offers it. Otherwise nothing of the
+  // Bunker is made, kept or sent.
+  get bunkerEnabled(): boolean {
+    return (
+      this.cloud &&
+      view.session?.features[BUNKER_FEATURE] === true &&
+      view.session?.features[BUNKER_MANAGED_KEYS_FEATURE] === true
+    )
+  }
   // The secret a turn scopes its prompt cache with: the one in the profile
   // the harness stores for the account, which its other devices send too,
   // while that profile is the one shown, and otherwise this browser's own.
@@ -355,13 +471,59 @@ export class HarnessAPI {
     { signal, keyless = false }: RequestOptions = {},
   ): Promise<T> {
     const requestSignal = this.signal({ signal, keyless })
-    const result = await this.client.post<T>(
-      path,
-      { ...this.keyed(keyless), ...input },
-      requestSignal,
-    )
+    const key = this.keyed(keyless)
+    const call =
+      key.key && BUNKER_DELETIONS.has(path) && this.bunkerEnabled
+        ? this.deleteWithBunker<T>(path, { ...key, ...input }, requestSignal)
+        : this.client.post<T>(path, { ...key, ...input }, requestSignal)
+    const result = await call.catch(async (cause) => {
+      if (
+        !keyless &&
+        cause instanceof HarnessError &&
+        cause.code === ERROR_CODES.keyMismatch
+      )
+        await this.retireReplacedKey().catch((failure) =>
+          logError('Failed to check for a replaced key', failure, {
+            component: 'HarnessAPI',
+            action: 'retireReplacedKey',
+          }),
+        )
+      throw cause
+    })
     requestSignal.throwIfAborted()
     return result
+  }
+  private async deleteWithBunker<T>(
+    path: HarnessRoute,
+    input: object,
+    signal: AbortSignal,
+  ): Promise<T> {
+    const body = { ...input, bunker: true }
+    let starting = 0
+    for (;;) {
+      signal.throwIfAborted()
+      try {
+        const result = await this.client.post<T>(path, body, signal)
+        signal.throwIfAborted()
+        return result
+      } catch (cause) {
+        if (!isBunkerRefusal(cause)) throw cause
+        if (
+          cause.code === ERROR_CODES.bunkerStarting &&
+          starting < BUNKER_STARTING_RETRIES
+        ) {
+          starting++
+          await wait(
+            cause.detail.retryAfter !== undefined
+              ? cause.detail.retryAfter * MS_PER_SECOND
+              : BUNKER_STARTING_WAIT_MS,
+            signal,
+          )
+          continue
+        }
+        throw notDeleted(path, cause)
+      }
+    }
   }
   // Ends with this API, and with the content key unless the request reads
   // none.
@@ -457,7 +619,7 @@ export class HarnessAPI {
   reportRateLimit(rateLimit: RateLimit | undefined) {
     if (active !== this || this.lifetime.signal.aborted || !rateLimit?.kind)
       return
-    if (maxWindows(view.rateLimit)) return
+    if (usageWindows(view.rateLimit)) return
     const known = showsRateLimit(rateLimit)
     if (!known && view.rateLimit?.kind === 'hourly') return
     const shown = known ? rateLimit : undefined
@@ -471,7 +633,7 @@ export class HarnessAPI {
   reportUsage(usage: Json | undefined) {
     const limit = view.rateLimit
     if (active !== this || limit?.kind !== 'hourly' || !usage) return
-    if (maxWindows(limit)) return
+    if (usageWindows(limit)) return
     const spend = (budget: TokenBudget | undefined, tokens: unknown) =>
       budget && typeof tokens === 'number' && tokens > 0
         ? {
@@ -494,6 +656,19 @@ export class HarnessAPI {
   // limit from now on, as the user accepted the control plane's offer.
   acceptCredits() {
     return this.client.acceptCredits(this.lifetime.signal)
+  }
+
+  // Sends a report of a reply as this API's account, or signed out. It ends
+  // with this API, so it is never sent once the account has changed.
+  reportReply(report: ReplyReport) {
+    return this.client.reportReply(report, this.lifetime.signal)
+  }
+
+  steerResearch(
+    input: SteerInput,
+    options: RequestOptions = {},
+  ): Promise<SteerResponse> {
+    return this.post<SteerResponse>(ROUTES.steer, input, options)
   }
 
   async refresh({ credentials = false }: { credentials?: boolean } = {}) {
@@ -640,8 +815,10 @@ export class HarnessAPI {
       if (writes === this.profileWrites) break
     }
     this.lifetime.signal.throwIfAborted()
+    const next = isCloudSyncEnabled()
+    if (next === this.cloudSync) return
     this.changeTokens = undefined
-    if (!this.cloud && this.userId && isCloudSyncEnabled()) {
+    if (!this.cloud && this.userId && next) {
       try {
         localStorage.setItem(
           workspaceStorageKey(USER_PREFS_PENDING_PROFILE_MERGE),
@@ -655,7 +832,7 @@ export class HarnessAPI {
         throw cause
       }
     }
-    this.cloudSync = isCloudSyncEnabled()
+    this.cloudSync = next
     publish({ cloud: this.cloud })
     if (!this.cloud && this.profileSource === 'cloud' && view.profileReady) {
       saveLocalProfile(view.profile, true)
@@ -817,6 +994,9 @@ export function activateAPI(api: HarnessAPI) {
       publish({})
     }
   }
+}
+export function activeHarnessAPI(): HarnessAPI | undefined {
+  return active
 }
 export function harnessAPI(): HarnessAPI {
   if (!active)

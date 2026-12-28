@@ -209,7 +209,7 @@ export const ChatSidebar = memo(function ChatSidebar({
   onMoveChatToProject,
   onRemoveChatFromProject,
   onConvertChatToCloud,
-  onConvertChatToLocal,
+  onConvertChatToLocal: moveToLocal,
   onSettingsClick,
   onReportBugClick,
   onSearchClick,
@@ -291,6 +291,7 @@ export const ChatSidebar = memo(function ChatSidebar({
   const { isLoaded: isAuthLoaded, isSignedIn } = useAuth()
   const localOnlyModeEnabled = useLocalChatsSetting()
   const showStorageTabs = cloudSyncEnabled && localOnlyModeEnabled
+  const onConvertChatToLocal = showStorageTabs ? moveToLocal : undefined
   const [activeTab, setActiveTab] = useState<'cloud' | 'local'>(() => {
     if (currentChatIsBlank && currentChatIsLocalOnly) {
       return 'local'
@@ -1038,7 +1039,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                         className="h-4 w-4 flex-shrink-0 !text-content-muted"
                         aria-hidden="true"
                       />
-                      <span>No daily request limits</span>
+                      <span>Higher usage limits</span>
                     </div>
 
                     <div className="flex items-center gap-3 text-xs text-content-secondary">
@@ -1176,6 +1177,9 @@ export const ChatSidebar = memo(function ChatSidebar({
             </div>
           )}
 
+          {favoritesAvailable && (
+            <hr className="mx-4 mt-3 border-border-subtle" />
+          )}
           {favoritesAvailable && (
             <section
               ref={favoritesSectionRef}
@@ -1682,6 +1686,9 @@ export const ChatSidebar = memo(function ChatSidebar({
             </>
           )}
 
+          {favoritesAvailable && (
+            <hr className="mx-4 mt-3 border-border-subtle" />
+          )}
           {/* Chats section. Like Projects, header and content sit directly
               in the scroll container; the header pins below the Projects
               header while the chat list scrolls. */}
@@ -2073,9 +2080,9 @@ export const ChatSidebar = memo(function ChatSidebar({
                                   className="overflow-hidden pl-5"
                                 >
                                   <span className="block pt-1.5">
-                                    Your chats are synced to the cloud. The
-                                    encryption key is only stored on this
-                                    browser and never sent to Tinfoil.
+                                    Your chats are synced to the cloud,
+                                    encrypted with a key stored only on this
+                                    browser. Tinfoil cannot decrypt them.
                                   </span>
                                 </motion.p>
                               )}

@@ -7,6 +7,10 @@ type ProfileUpdate =
   operations['profileUpdate']['requestBody']['content']['application/json']
 type MessageAnswer =
   operations['messageAnswer']['requestBody']['content']['application/json']
+type ConnectorUpdate =
+  operations['connectorsUpdate']['requestBody']['content']['application/json']
+type ConnectorComplete =
+  operations['connectorsComplete']['requestBody']['content']['application/json']
 
 export type Json =
   null | boolean | number | string | Json[] | { [key: string]: Json }
@@ -114,9 +118,19 @@ export type TokenBudget = Schemas['TokenBudget']
 export type RateLimit = Schemas['RateLimit']
 export type SessionModel = Schemas['SessionModel']
 export type Session = Schemas['Session']
+export type VoiceCatalog = Schemas['VoiceCatalog']
+export type VoiceSession = Schemas['VoiceSession']
+export type VoiceSessionRequest =
+  operations['voiceSession']['requestBody']['content']['application/json']
+export type VoiceRun =
+  operations['voiceRuns']['responses'][200]['content']['application/json']
 export type RemoteImage = Schemas['RemoteImage']
+export type RemoteImageRequest = Schemas['RemoteImageRequest']
 export type FileGroup = Schemas['FileGroup']
 export type KeyOrigin = Schemas['KeyOrigin']
+export type BunkerCallVerification = NonNullable<
+  Schemas['BunkerCallMetadata']['bunker']
+>
 
 export type Turn = Schemas['Turn']
 export type BrowserAction = Schemas['BrowserAction']
@@ -126,6 +140,9 @@ export type BrowserResultInput = Schemas['BrowserResultInput']
 export type BrowserToolRequest = Schemas['BrowserToolRequestEvent']
 export type FollowInput = Schemas['FollowInput']
 export type NotifyInput = Schemas['NotifyInput']
+export type SteerInput = Schemas['SteerInput']
+export type SteerResponse =
+  operations['steerResearch']['responses'][200]['content']['application/json']
 export type QueueItem = Schemas['QueueItem']
 
 // A run's state as a chat shows it: no chat or quota before the run's first
@@ -174,3 +191,22 @@ export type OpenedArtifact =
 export type ThreadArtifacts =
   operations['artifactsThread']['responses'][200]['content']['application/json']
 export type ThreadArtifact = ThreadArtifacts['artifacts'][number]
+
+// A server the account connected, the tools it offers, and what each may do
+// in a chat.
+export type ConnectorCatalogEntry = Schemas['ConnectorCatalogEntry']
+export type Connector = Schemas['Connector']
+export type ConnectorTool = Connector['tools'][number]
+export type ToolPermission = Schemas['ToolPermission']
+// A connector as a route that changes it answers, with the page that signs
+// the user in to it while a sign-in the route started is pending.
+export type ConnectorAnswer =
+  components['responses']['ConnectorAnswer']['content']['application/json']
+// The changes an update makes to a connector, and what the user came back
+// from its sign-in page with.
+export type ConnectorChanges = Omit<ConnectorUpdate, 'key' | 'id'>
+export type ConnectorSignIn = Omit<ConnectorComplete, 'key'>
+// The connector a tool call reached, and the user's approval of the call
+// when it needs one.
+export type ConnectorCall = Schemas['ConnectorCall']
+export type ApprovalInput = Schemas['ApprovalInput']

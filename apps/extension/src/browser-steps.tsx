@@ -18,6 +18,7 @@ const ACTION_LABELS: Record<BrowserAction['action'], BrowserStepView> = {
   click: { running: 'Clicking', done: 'Clicked' },
   hover: { running: 'Pointing at the page', done: 'Pointed at the page' },
   fill: { running: 'Typing', done: 'Typed', failed: 'Typing failed' },
+  type: { running: 'Typing', done: 'Typed', failed: 'Typing failed' },
   select: {
     running: 'Choosing an option',
     done: 'Chose an option',

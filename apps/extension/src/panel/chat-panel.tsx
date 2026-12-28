@@ -9,6 +9,7 @@ import { Dictation } from '@tinfoil/chat-client/dictation'
 import { logError } from '@tinfoil/chat-client/logging'
 import { DEFAULT_EFFORT } from '@tinfoil/chat-client/models'
 import {
+  FREE_CHAT_KIND,
   QUOTA_KINDS,
   unanswered,
   WRITTEN_ANSWERS_FEATURE,
@@ -31,10 +32,17 @@ import { Button } from '@tinfoil/chat-ui/button'
 import { Composer, type ComposerHandle } from '@tinfoil/chat-ui/composer'
 import { DictationButton } from '@tinfoil/chat-ui/dictation-button'
 import { DictationNotice } from '@tinfoil/chat-ui/dictation-notice'
+import {
+  FREE_DAILY_LIMIT_TITLE,
+  FREE_PLAN_LIMIT_TITLE,
+  freeDailyLimitMessage,
+  freePlanLimitMessage,
+} from '@tinfoil/chat-ui/free-plan'
 import { timeOfDayGreeting } from '@tinfoil/chat-ui/greeting'
 import { MessageQueue } from '@tinfoil/chat-ui/message-queue'
 import { RecordingWaveform } from '@tinfoil/chat-ui/recording-waveform'
 import { useResetCountdown } from '@tinfoil/chat-ui/reset-countdown'
+import { TimerBanner } from '@tinfoil/chat-ui/timer-banner'
 import { useDictation } from '@tinfoil/chat-ui/use-dictation'
 import { StepDetails, StepHeader } from '@tinfoil/chat-ui/WorkStep'
 import { TfAttachment, TfClock } from '@tinfoilsh/tinfoil-icons'
@@ -66,6 +74,7 @@ import {
   chosenAutoLevel,
   chosenEffort,
   chosenModel,
+  enterToNewline,
   usePromptLibrary,
   useSetting,
 } from '../settings'
@@ -83,6 +92,7 @@ import {
 } from './draft-attachments'
 import { MoreMenu } from './more-menu'
 import { PrivacyStatus } from './privacy-status'
+import { useTabPicker } from './use-tab-picker'
 import { VerificationCenter } from './verification-center'
 
 const SUGGESTIONS = [
@@ -95,8 +105,7 @@ const NEW_CHAT_ID = 'new'
 const MICROPHONE_NEEDED =
   'Allow microphone access in settings, then start recording again.'
 const LIMIT_RESET = 'Your usage limit has reset.'
-const FREE_LIMIT_REACHED = "You've used up your free tasks"
-const FREE_LIMIT_LIFTED = 'Your free tasks are back'
+const FREE_LIMIT_LIFTED = 'Your free messages are back'
 const INPUT_MIN_HEIGHT = '28px'
 const WELCOME_INPUT_MIN_HEIGHT = '36px'
 // How close to its end the conversation is scrolled for it to follow a reply
@@ -148,21 +157,24 @@ function ResetsIn({ countdown }: { countdown: string }) {
   )
 }
 
-// What the free daily limit leaves the user: how long until their free
-// tasks come back, Premium to keep going now, and the task to pick up once
-// they can.
+// What a limit of the free plan leaves the user: what it means and Premium
+// to keep going now, and for the daily limit, how long until their free
+// messages come back and the task to pick up once they can.
 function FreeLimitCard({
-  countdown,
-  lifted,
+  title,
+  message,
+  countdown = null,
+  lifted = false,
   onResume,
 }: {
-  countdown: string | null
+  title: string
+  message?: string
+  countdown?: string | null
   // The limit has reset since it stopped the task.
-  lifted: boolean
+  lifted?: boolean
   // Picks the task up, where it can be.
   onResume?: () => void
 }) {
-  const title = lifted ? FREE_LIMIT_LIFTED : FREE_LIMIT_REACHED
   return (
     <section
       aria-label={title}
@@ -174,6 +186,9 @@ function FreeLimitCard({
       >
         {title}
       </p>
+      {message && (
+        <p className="mt-1 text-sm text-content-secondary">{message}</p>
+      )}
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-content-secondary empty:hidden">
         {!lifted && (
           <Button asChild variant="solid" size="sm">
@@ -358,20 +373,35 @@ export function ChatPanel({
     [owner, windowId, getToken, opens],
   )
   const view = useSyncExternalStore(connection.subscribe, connection.snapshot)
+  const input = useSyncExternalStore(
+    connection.subscribe,
+    connection.draftSnapshot,
+  )
+  const setInput = useCallback(
+    (value: string) => connection.setDraft(value),
+    [connection],
+  )
   const { user } = useUser()
-  const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const [model, setModel] = useSetting(chosenModel)
   const [effort, setEffort] = useSetting(chosenEffort)
   const [autoLevel, setAutoLevel] = useSetting(chosenAutoLevel)
+  const [newline] = useSetting(enterToNewline)
   const [lastOffered] = useSetting(catalog)
   const library = usePromptLibrary(owner)
+  const tabs = useTabPicker(windowId)
   const [promptChoice, setPromptChoice] = useState<string | null>()
+  const prompts = [
+    ...(view.session?.presets ?? []),
+    ...(library?.prompts ?? []),
+  ]
   const promptId =
-    promptChoice && !library?.prompts.some(({ id }) => id === promptChoice)
-      ? undefined
-      : promptChoice
+    promptChoice === undefined && !view.task ? library?.defaultId : promptChoice
+  const chosenPrompt = prompts.find(({ id }) => id === promptId)
+  const missingPrompt = promptId && !chosenPrompt
+  const promptName =
+    promptId === undefined ? view.task?.promptName : chosenPrompt?.name
   const [chatsOpen, setChatsOpen] = useState(false)
   const [verificationOpen, setVerificationOpen] = useState(false)
   // The user is asked to accept the offer of API credits until this reset,
@@ -414,6 +444,14 @@ export function ChatPanel({
   const hourlyLimit = quota === QUOTA_KINDS.hourly && !limitLifted
   // The free daily limit has a notice of its own, which offers Premium.
   const freeLimit = quota === QUOTA_KINDS.freeDaily
+  // So does any other limit of the free plan, which taking the task up again
+  // cannot get past.
+  const freePlanLimit = quota === FREE_CHAT_KIND
+  // Whether the chat held more than the message the limit stopped, which
+  // tells a chat too long for the free plan from a message too long for it.
+  const hasEarlierMessages =
+    !!task?.state.hasOlder ||
+    messages.map(({ role }) => role).lastIndexOf('user') > 0
   // The task waits out a limit whose reset is known to be ahead. One that
   // names no reset may be resumed to try again.
   const waitingForReset = !!resetCountdown
@@ -588,7 +626,7 @@ export function ChatPanel({
   const send = async (
     message: Pick<
       Extract<Command, { kind: 'send' }>,
-      'content' | 'promptId' | 'attachments'
+      'content' | 'promptId' | 'attachments' | 'tab'
     >,
   ) => {
     setSending(true)
@@ -623,7 +661,8 @@ export function ChatPanel({
     }
     const taken = await send({
       content,
-      ...(!task && promptId !== undefined ? { promptId } : {}),
+      ...(promptChoice !== undefined ? { promptId: promptChoice } : {}),
+      ...(tabs.selected ? { tab: tabs.selected.tab } : {}),
       ...(attached.length
         ? {
             attachments: attached.flatMap(({ attachment }) => attachment ?? []),
@@ -631,8 +670,9 @@ export function ChatPanel({
         : {}),
     })
     if (!taken) return
-    setInput('')
+    if (connection.draftSnapshot() === draft) setInput('')
     setPromptChoice(undefined)
+    tabs.clear()
     drafted.take(attached)
   }
   // The chat's questions cards take answers while the worker says so and no
@@ -690,6 +730,7 @@ export function ChatPanel({
             title="New chat"
             onClick={() => {
               setPromptChoice(undefined)
+              tabs.clear()
               void command({ kind: 'new' })
             }}
           >
@@ -709,10 +750,14 @@ export function ChatPanel({
       <ChatsModal
         isOpen={chatsOpen}
         onClose={() => setChatsOpen(false)}
+        owner={owner}
+        store={keptStore()}
         chats={view.tasks}
         currentId={task?.id}
         runningId={task?.phase === 'running' ? task.id : undefined}
         onSelect={(id) => {
+          setPromptChoice(undefined)
+          tabs.clear()
           void command({ kind: 'select', id })
           setChatsOpen(false)
         }}
@@ -750,33 +795,10 @@ export function ChatPanel({
             <h1 className="text-center font-aeonik text-2xl font-medium tracking-tight text-content-primary">
               {user?.firstName ? timeOfDayGreeting(user.firstName) : 'Tinfoil'}
             </h1>
-            <p className="mt-3 text-balance text-center text-sm leading-relaxed text-content-secondary">
-              Ask about a page, or let Tinfoil get something done in your open
-              tabs.
+            <p className="mt-2 text-balance text-center text-sm text-content-secondary">
+              Type / for tabs or @ for saved prompts.
             </p>
-            <div className="mt-8 flex w-full max-w-sm flex-col gap-2">
-              {!task && !!library?.prompts.length && (
-                <label className="mb-2 flex items-center justify-between gap-2 text-sm text-content-secondary">
-                  Saved prompt
-                  <select
-                    className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-surface-raised p-2"
-                    value={
-                      (promptId === undefined ? library.defaultId : promptId) ??
-                      ''
-                    }
-                    onChange={(event) =>
-                      setPromptChoice(event.target.value || null)
-                    }
-                  >
-                    <option value="">No prompt</option>
-                    {library.prompts.map(({ id, name }) => (
-                      <option key={id} value={id}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
+            <div className="mt-6 flex w-full max-w-sm flex-col gap-2">
               {SUGGESTIONS.map((text) => (
                 <button
                   type="button"
@@ -812,6 +834,8 @@ export function ChatPanel({
         >
           {problem && freeLimit && (
             <FreeLimitCard
+              title={limitLifted ? FREE_LIMIT_LIFTED : FREE_DAILY_LIMIT_TITLE}
+              message={limitLifted ? undefined : freeDailyLimitMessage(null)}
               countdown={resetCountdown}
               lifted={limitLifted}
               onResume={
@@ -821,7 +845,16 @@ export function ChatPanel({
               }
             />
           )}
-          {problem && !freeLimit && !limitAnswered && (
+          {problem && freePlanLimit && (
+            <FreeLimitCard
+              title={FREE_PLAN_LIMIT_TITLE}
+              message={freePlanLimitMessage(
+                task?.code ?? '',
+                hasEarlierMessages,
+              )}
+            />
+          )}
+          {problem && !freeLimit && !freePlanLimit && !limitAnswered && (
             <ProblemNotice
               message={
                 creditsRanOut ? (
@@ -938,6 +971,14 @@ export function ChatPanel({
               }
             />
           )}
+          {task?.timer && (
+            <div className="px-3">
+              <TimerBanner
+                timer={task.timer}
+                onCancel={() => void command({ kind: 'cancelTimer' })}
+              />
+            </div>
+          )}
           <MessageQueue
             queue={(task?.queue ?? []).map(({ id, content, attachments }) => ({
               id,
@@ -954,10 +995,20 @@ export function ChatPanel({
             onSend={(id) => void command({ kind: 'sendQueued', id })}
             onRemove={(id) => void command({ kind: 'removeQueued', id })}
           />
-          {task?.promptName && (
-            <p className="truncate px-3 text-xs text-content-muted">
-              Prompt: {task.promptName}
-            </p>
+          {(promptName || missingPrompt) && (
+            <button
+              type="button"
+              disabled={sending}
+              aria-label={
+                promptName
+                  ? `Remove prompt: ${promptName}`
+                  : 'Remove unavailable prompt'
+              }
+              className="max-w-full truncate px-3 text-xs text-content-muted hover:text-content-primary"
+              onClick={() => setPromptChoice(null)}
+            >
+              {promptName ? `Prompt: ${promptName}` : 'Prompt unavailable'} ×
+            </button>
           )}
           <div className="mb-2 flex items-center justify-between gap-2 px-3">
             <PrivacyStatus
@@ -984,6 +1035,9 @@ export function ChatPanel({
             input={input}
             setInput={setInput}
             onSubmit={() => void submit()}
+            enterToNewline={newline ?? false}
+            promptPicker={{ items: prompts, onSelect: setPromptChoice }}
+            tabPicker={tabs.picker}
             busy={busy}
             onCancel={() => void command({ kind: 'stop' })}
             cancelOnEscape={busy}
@@ -1021,6 +1075,19 @@ export function ChatPanel({
             }
             attachments={
               <>
+                {tabs.selected && (
+                  <button
+                    type="button"
+                    className="mb-2 flex max-w-full items-center gap-2 rounded-lg bg-surface-muted px-2 py-1 text-sm text-content-secondary hover:text-content-primary"
+                    disabled={sending}
+                    onClick={tabs.clear}
+                    aria-label={`Remove tab: ${tabs.selected.name}`}
+                    title={tabs.selected.detail}
+                  >
+                    <span className="truncate">Tab: {tabs.selected.name}</span>
+                    <span aria-hidden="true">×</span>
+                  </button>
+                )}
                 <DraftAttachments
                   attachments={drafted.attachments}
                   onRemove={drafted.remove}

@@ -22,6 +22,8 @@ export const ROUTES = {
   turn: '/v1/threads/turn',
   follow: '/v1/threads/follow',
   cancel: '/v1/threads/cancel',
+  approve: '/v1/threads/approve',
+  steer: '/v1/threads/steer',
   notify: '/v1/threads/notify',
   browserResult: '/v1/threads/browser/result',
   queueSend: '/v1/threads/queue/send',
@@ -58,11 +60,21 @@ export const ROUTES = {
   artifactsList: '/v1/artifacts/list',
   artifactGet: '/v1/artifacts/get',
   artifactsThread: '/v1/artifacts/thread',
+  connectorsCatalog: '/v1/connectors/catalog',
+  connectorsList: '/v1/connectors/list',
+  connectorsAdd: '/v1/connectors/add',
+  connectorsAuthorize: '/v1/connectors/authorize',
+  connectorsComplete: '/v1/connectors/complete',
+  connectorsUpdate: '/v1/connectors/update',
+  connectorsRefresh: '/v1/connectors/refresh',
+  connectorsDelete: '/v1/connectors/delete',
   favicon: '/v1/metadata/favicon',
   remoteImage: '/v1/metadata/image',
   linkMetadata: '/v1/metadata/link',
   speech: '/v1/speech',
   transcriptions: '/v1/transcriptions',
+  voiceSession: '/v1/voice/session',
+  voiceRuns: '/v1/voice/runs',
   export: '/v1/export',
   import: '/v1/import',
   importStatus: '/v1/import/status',
@@ -75,6 +87,13 @@ export const WIDGET_PREFIX = 'render_'
 // The widget whose questions the user answers in place, and whose answers
 // the harness sends the model with the user's next message.
 export const QUESTIONS_WIDGET = 'render_questions'
+// The widget displaying a stock, ETF, index, or crypto ticker card and graph.
+export const STOCK_WIDGET = 'render_stock'
+// Client-side timer tools offered on web and browser extension turns when
+// options.timers is enabled.
+export const SET_TIMER_TOOL = 'set_timer'
+export const CANCEL_TIMER_TOOL = 'cancel_timer'
+export const TIMERS_FEATURE = 'timers'
 
 // The role of a compaction marker: a summary of the messages before it,
 // which the model reads in their place.
@@ -88,6 +107,9 @@ export const CHAT_END = ''
 // The session feature under which the harness takes a chat kept on this
 // device from its latest compaction marker on.
 export const PARTIAL_THREAD_FEATURE = 'partialThread'
+// The session feature under which a signed-in account may connect servers,
+// whose tools its stored chats' replies call.
+export const CONNECTORS_FEATURE = 'connectors'
 // The session feature under which deleting every chat can keep the
 // favorites; a harness without it deletes them too.
 export const KEEP_PINNED_FEATURE = 'keepPinned'
@@ -105,6 +127,50 @@ export const PROMPT_CACHE_SECRET_FEATURE = 'promptCacheSecret'
 // answer to a question; a harness without it refuses an answer that names
 // written.
 export const WRITTEN_ANSWERS_FEATURE = 'writtenAnswers'
+// The session feature under which a signed-in account's stored chats may
+// work in the account's Bunker. A client sends nothing of the Bunker
+// while it is off.
+export const BUNKER_FEATURE = 'bunker'
+export const BUNKER_MANAGED_KEYS_FEATURE = 'bunkerManagedKeys'
+export const BUNKER_STEER_FEATURE = 'bunkerSteer'
+// The tools a reply that works in the Bunker calls: one runs a command in
+// the chat's directory in the Bunker, the other copies a file out of it.
+// Each names a summary the model writes for the user. The harness copies a
+// chat's attachments into the Bunker itself, before the first command.
+export const BUNKER_TOOLS = {
+  remoteBash: 'remote_bash',
+  export: 'bunker_export',
+  viewImage: 'bunker_view_image',
+  publishArtifact: 'bunker_publish_artifact',
+} as const
+// The session feature under which an active deep research run accepts live
+// steering instructions, and the tools a research's timeline records beyond
+// web_search, web_fetch and the Bunker tools.
+export const RESEARCH_STEER_FEATURE = 'researchSteer'
+export const RESEARCH_TOOLS = {
+  webDownload: 'web_download',
+  subtopics: 'research_subtopics',
+  steer: 'research_steer',
+} as const
+// Codes a Bunker tool call's failure carries beyond those ERROR_CODES names.
+export const BUNKER_FAILURE_CODES = {
+  // The reply's stop cut the call off.
+  callStopped: 'BUNKER_CALL_STOPPED',
+  // The connection to the Bunker was lost while the command ran, which may
+  // have partly run.
+  callInterrupted: 'BUNKER_CALL_INTERRUPTED',
+} as const
+
+// The session feature under which the harness carries spoken conversations
+// through the voice harness beside it, and the one under which it carries
+// them in the chats it stores too.
+export const VOICE_FEATURE = 'voice'
+export const VOICE_STORED_FEATURE = 'voiceStored'
+// Where a voice session's WebSocket connects, on the harness's own host, and
+// the parameter of that address that names the session.
+export const VOICE_REALTIME_PATH =
+  '/v1/voice/realtime' as const satisfies keyof paths
+export const VOICE_SESSION_PARAMETER = 'session'
 
 // The longest chat title the harness keeps, which it refuses a rename past.
 export const MAX_TITLE_LENGTH = 256
@@ -123,6 +189,10 @@ export const ERROR_CODES = {
   // A run's browser did not answer an action in the time the harness waits.
   browserTimeout: 'BROWSER_TIMEOUT',
   runInFlight: 'RUN_IN_FLIGHT',
+  // A run whose time ran out, which keeps what it replied.
+  runTimeout: 'RUN_TIMEOUT',
+  // A run whose model kept calling tools past the step limit.
+  maxTurns: 'MAX_TURNS',
   quotaExhausted: 'QUOTA_EXHAUSTED',
   // A deep research started within the hour of the last one. Only another
   // research waits; the chat is not limited.
@@ -156,6 +226,19 @@ export const ERROR_CODES = {
   threadExists: 'THREAD_EXISTS',
   // The chat changed while a run that edits it in place ran.
   revisionConflict: 'REVISION_CONFLICT',
+  // The account holds the most connectors it may.
+  connectorLimit: 'CONNECTOR_LIMIT',
+  connectorNotFound: 'CONNECTOR_NOT_FOUND',
+  // A sign-in to a connector that did not match the one pending, expired, or
+  // that its authorization server refused.
+  connectorSignInFailed: 'CONNECTOR_SIGN_IN_FAILED',
+  // A connector's authorization server no longer accepts what the harness
+  // signs in with.
+  connectorSignedOut: 'CONNECTOR_SIGNED_OUT',
+  // The address did not answer as an MCP server.
+  connectorUnreachable: 'CONNECTOR_UNREACHABLE',
+  // The server signs in only clients registered with it in advance.
+  connectorUnsupported: 'CONNECTOR_UNSUPPORTED',
   // A tool, such as a widget, is not offered to the client.
   toolUnavailable: 'TOOL_UNAVAILABLE',
   threadTooLarge: 'THREAD_TOO_LARGE',
@@ -182,6 +265,13 @@ export const ERROR_CODES = {
   // The request needs the chat access the browser mints, which it lacked or
   // which expired.
   credentialRequired: 'CREDENTIAL_REQUIRED',
+  // The Bunker keys sent are not the ones the account stored.
+  bunkerKeyMismatch: 'BUNKER_KEY_MISMATCH',
+  // The account's Bunker is not ready yet; the request may be sent again
+  // after the error's retryAfter.
+  bunkerStarting: 'BUNKER_STARTING',
+  // The account's Bunker could not be started or reached.
+  bunkerUnavailable: 'BUNKER_UNAVAILABLE',
   // Set by this client, not the harness: a reply this device could not store.
   localSaveFailed: 'LOCAL_SAVE_FAILED',
   // Set by this client, not the harness: an old chat on this device that the
@@ -212,6 +302,14 @@ export const QUOTA_KINDS = {
   // limit, can no longer pay.
   credits: 'credits',
 } as const
+
+// The kind of an error that a limit of the free plan left, which only
+// Premium lifts.
+export const FREE_CHAT_KIND = 'free_chat'
+
+// The kind of a RUN_TIMEOUT error from a non-research run that used the chat's
+// Bunker, whose partial files remain in the chat.
+export const BUNKER_TIMEOUT_KIND = 'bunker'
 
 // What this client does about an error it has no handling of its own for.
 export const ERROR_ACTIONS = {
@@ -299,3 +397,7 @@ export const LAST_EVENT_ID_HEADER = 'Last-Event-ID'
 // Names the organization workspace a signed-in caller acts in. Without it
 // the harness serves the caller's personal workspace.
 export const WORKSPACE_HEADER = 'X-Tinfoil-Workspace'
+
+// Names the app that opens a session and its version, as name/version, which
+// the harness counts sessions by.
+export const APP_HEADER = 'X-Tinfoil-App'

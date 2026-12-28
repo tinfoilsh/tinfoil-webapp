@@ -295,7 +295,8 @@ export function ChatSearchModal({
   const lockedProjects = tab === 'projects' && !isPremium
 
   let emptyMessage: string
-  if (lockedProjects) emptyMessage = 'Projects require a Pro subscription.'
+  if (lockedProjects)
+    emptyMessage = 'Projects require a Tinfoil Chat subscription.'
   else if (failure) emptyMessage = failure.message
   else if (isSearching) emptyMessage = 'Searching...'
   else if (needle && unreadable) emptyMessage = unreadableNote(unreadable)

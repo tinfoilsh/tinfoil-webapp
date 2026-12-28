@@ -15,7 +15,7 @@ light `#A89ACB` on dark surfaces) for secondary accents and Deep Teal
 and `ring` tokens so they remain readable on light surfaces. Match the
 websites' surface roles: Bone (`#F9F8F6`) for `surface-canvas`, white for
 `surface-raised`, and pale cool gray (`#F0F4F4`) for `surface-muted`. Dark mode maps these to
-`#121212`, `#1C1C1E`, and `#2C2C2E`. Use the semantic surface tokens for chat,
+`#15171B`, `#1C1C1E`, and `#2C2C2E`. Use the semantic surface tokens for chat,
 sidebar, input, and dialog backgrounds.
 
 Search bars use `bg-surface-raised` across the complete control, including search
@@ -36,9 +36,47 @@ NEVER use raw fetch() for API requests to Tinfoil enclaves. Always use the Tinfo
 
 The harness's wire types come from `harness-protocol/openapi.yaml` through `packages/chat-client/src/openapi.ts`; `types.ts` only names them. Never hand-write a harness request, response or event type, or edit the generated file: sync the protocol from the harness (see DEVELOPMENT.md).
 
+# Harness-Owned Configuration
+
+Anything shared across chat clients that can be configured or served by the harness — such as the system prompt, models, voices, presets, the connector catalog, limits, defaults, and feature flags — must come from the harness rather than being hardcoded in this client. Do not bundle static copies of harness-managed catalogs or config in `src/`.
+
+# Voice
+
+Keep voice selection silent. Never call inference to preview a voice or bundle samples keyed to model or voice IDs. Only offer playback if the harness explicitly supplies a matching prerecorded clip for that voice. Take the available voices, defaults and speed limits from the harness.
+
 # Error Classification
 
 NEVER string match on error messages to drive control flow (retries, fallbacks, recovery). Messages vary across browsers, SDK versions, and locales. Classify errors with structured signals instead: error classes (instanceof, e.g. the OpenAI SDK's APIConnectionError), spec-defined error names (DOMException "AbortError"), error codes, and HTTP status codes. A harness error with a code this client has no handling for is handled by its `action`; every error this client creates names one too.
+
+# Feature Announcements
+
+Record whether a signed-in user has seen a feature announcement or popup in
+Clerk `unsafeMetadata`, never in `publicMetadata`, the harness profile, or
+local-only storage (`localStorage`). Use a shared snake_case boolean key across
+web, iOS, and Android (`has_seen_<feature>_announcement`, defined as a named
+constant in `src/components/chat/constants.ts`).
+
+Always write the flag with `user.updateMetadata({ unsafeMetadata: { [KEY]: true } })`
+so Clerk deep-merges only that key; never call `user.update({ unsafeMetadata })`
+or spread existing metadata, which can clobber concurrent writes from other
+tabs or devices.
+
+Keep an in-session display map keyed by `HarnessAPI` so navigating before Clerk
+refreshes does not show the announcement twice. Wait until the tab is visible
+(`!document.hidden`, listening for `visibilitychange`) before marking it seen,
+and retry a failed save on the next eligible chat without re-showing
+the popup.
+
+Gate announcements on the feature being enabled for the active session, a
+signed-in user matching `api.userId`, an unlocked key (`keyReady`), and a blank
+idle chat (`currentChat.isBlankChat` with no draft or active voice session).
+Never stack an announcement over onboarding, workspace choice, cloud-sync setup,
+or another open modal, and hold lower-priority inline announcements while a
+modal announcement is open.
+
+# Inline Feedback
+
+Prefer inline errors, notices, and status indicators near the message or control that caused them instead of toast notifications. Do not add new toasts when inline feedback fits.
 
 # Testing
 

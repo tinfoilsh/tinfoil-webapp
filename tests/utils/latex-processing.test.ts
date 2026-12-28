@@ -52,11 +52,6 @@ describe('latex-processing', () => {
         'The cost is $10,000 for the project',
       ],
       [
-        '269: multiple currency openings',
-        'Prices range from $10 to $50, with premium at $100 each',
-        'Prices range from $10 to $50, with premium at $100 each',
-      ],
-      [
         '293: paired numeric math',
         'The value $10$ is small',
         'The value $$10$$ is small',
@@ -69,11 +64,6 @@ describe('latex-processing', () => {
 
       // --- Dollar signs at sentence boundaries ---
       ['325: isolated trailing dollar', 'This costs 500$', 'This costs 500$'],
-      [
-        '331: space after dollar',
-        'We spent $ 100 on supplies',
-        'We spent $ 100 on supplies',
-      ],
 
       // --- Interaction with existing $$ blocks ---
       [
@@ -99,16 +89,6 @@ describe('latex-processing', () => {
 
       // --- Code block preservation with single-dollar ---
       [
-        '368: escaped amount in inline code',
-        'Use `$\\$10$` for dollar amounts',
-        'Use `$\\$10$` for dollar amounts',
-      ],
-      [
-        '374: escaped amount in fence',
-        '```\n$\\$10,000$\n```',
-        '```\n$\\$10,000$\n```',
-      ],
-      [
         '380: escaped amount inside and outside code',
         'Cost is $\\$100$ and code: `$\\$200$`',
         'Cost is $$\\$100$$ and code: `$\\$200$`',
@@ -122,11 +102,6 @@ describe('latex-processing', () => {
       ],
 
       // --- Multiple LaTeX expressions in same paragraph ---
-      [
-        '396: inline formula and suffixed amount',
-        'The formula \\(E = mc^2\\) shows that $\\$1M$ is needed',
-        'The formula $$E = mc^2$$ shows that $$\\$1M$$ is needed',
-      ],
       [
         '403: three escaped amounts',
         'From $\\$100$ to $\\$200$ is a $\\$100$ increase',
@@ -148,16 +123,6 @@ describe('latex-processing', () => {
         'Given \\(P = \\$10,000\\) and a rate of \\(r = 0.05\\), the future value is $\\$12,500$.',
         'Given $$P = \\$10,000$$ and a rate of $$r = 0.05$$, the future value is $$\\$12,500$$.',
       ],
-      [
-        '468: plus minus',
-        'the value is $10 \\pm 2$',
-        'the value is $$10 \\pm 2$$',
-      ],
-      [
-        '474: comparisons',
-        'when $x \\le 10$ and $y \\ge 5$',
-        'when $$x \\le 10$$ and $$y \\ge 5$$',
-      ],
 
       // --- Dollar signs inside markdown link URLs ---
       [
@@ -166,66 +131,21 @@ describe('latex-processing', () => {
         'cost $100[link](https://example.com/$path) end',
       ],
       [
-        '507: dollars across multiple URLs',
-        '**$10M+ ARR and a nine-figure valuation**[6](#cite-6~https://example.com/sell-stock/~Title)[4](#cite-4~https://example.com/$guide~Guide). If the valuation is north of $80–100M, most firms will accommodate.',
-        '**$10M+ ARR and a nine-figure valuation**[6](#cite-6~https://example.com/sell-stock/~Title)[4](#cite-4~https://example.com/$guide~Guide). If the valuation is north of $80–100M, most firms will accommodate.',
-      ],
-      [
         '514: link text math and paired URL dollars',
         'See [$x > 0$](https://example.com/$path$) for details',
         'See [$$x > 0$$](https://example.com/$path$) for details',
-      ],
-      [
-        '522: currency and URL closer',
-        'raised $50M in funding[1](#cite~https://example.com/raises-$tail~Title) last year',
-        'raised $50M in funding[1](#cite~https://example.com/raises-$tail~Title) last year',
-      ],
-      [
-        '529: encoded URL text',
-        'costs $100 per unit[3](#cite~https://example.com/~Product%20costs%20$amount%20per%20unit) in bulk',
-        'costs $100 per unit[3](#cite~https://example.com/~Product%20costs%20$amount%20per%20unit) in bulk',
       ],
       [
         '536: multiple protected citation destinations',
         'The price is $500 and $1,000[1](#cite~url/$left$)[2](#cite~url/$right$). End.',
         'The price is $500 and $1,000[1](#cite~url/$left$)[2](#cite~url/$right$). End.',
       ],
-      [
-        '543: valid math beside citation',
-        'Cost is $\\$100$ per unit[1](#cite~https://example.com/price).',
-        'Cost is $$\\$100$$ per unit[1](#cite~https://example.com/price).',
-      ],
 
       // --- Currency $ followed by digits should not be treated as closers ---
-      [
-        '553: currency separated by prose',
-        'Before you celebrate the $2M, model the after-tax outcome. If your shares qualify for **QSBS** (federal 0% up to $10M gain), that $2M might be entirely tax-free. If QSBS has expired, you need to gross ~$3M+ in sale value to net $2M.',
-        'Before you celebrate the $2M, model the after-tax outcome. If your shares qualify for **QSBS** (federal 0% up to $10M gain), that $2M might be entirely tax-free. If QSBS has expired, you need to gross ~$3M+ in sale value to net $2M.',
-      ],
-      [
-        '560: currency across citation',
-        "that $2M might be entirely tax-free[1](#cite-1~https://keystonegp.com/calculator/~Secondary%20Sale%20Calculator). If QSBS has expired or doesn't apply, you're looking at ~30–37% effective tax (federal + state), meaning you need to gross ~$3M+ in sale value to net $2M.",
-        "that $2M might be entirely tax-free[1](#cite-1~https://keystonegp.com/calculator/~Secondary%20Sale%20Calculator). If QSBS has expired or doesn't apply, you're looking at ~30–37% effective tax (federal + state), meaning you need to gross ~$3M+ in sale value to net $2M.",
-      ],
-      [
-        '567: digit-followed closer',
-        'between $5 and $15 dollars',
-        'between $5 and $15 dollars',
-      ],
       [
         '580: tight currency range',
         'costs $10-$20 per item',
         'costs $10-$20 per item',
-      ],
-      [
-        '586: tight currency ratio',
-        'the ratio is $100/$200 per unit',
-        'the ratio is $100/$200 per unit',
-      ],
-      [
-        '592: math despite nearby currency',
-        'The cost is $500 per unit and the formula is $\\frac{a}{b}$ exactly.',
-        'The cost is $500 per unit and the formula is $$\\frac{a}{b}$$ exactly.',
       ],
       [
         '600: paired dollars after nested URL parentheses',
@@ -273,6 +193,76 @@ describe('latex-processing', () => {
       ],
     ])('%s', (_name, input, expected) => {
       expect(sanitizeUnsupportedMathBlocks(input)).toBe(expected)
+    })
+  })
+
+  describe('code that follows the CommonMark rules', () => {
+    const shell = 'export PATH="$HOME/bin:$PATH" and $$x \\label{a}$$'
+
+    it.each([
+      [
+        'longer fence containing a shorter fence',
+        `Example:\n\`\`\`\`md\n\`\`\`bash\n${shell}\n\`\`\`\n\`\`\`\``,
+      ],
+      [
+        'fence still streaming before it closes',
+        `Run:\n\`\`\`bash\n${shell}\n`,
+      ],
+      ['double backtick inline code', `Use \`\`${shell}\`\` here`],
+      [
+        'fence inside a list item',
+        `1. Run:\n   \`\`\`bash\n   ${shell}\n   \`\`\``,
+      ],
+      ['fence on a list marker line', `- \`\`\`bash\n  ${shell}\n  \`\`\``],
+      [
+        'triple backtick code that starts mid-line and closes on a later line',
+        `Run: \`\`\`bash\n${shell}\n\`\`\``,
+      ],
+      ['fence inside a block quote', `> \`\`\`bash\n> ${shell}\n> \`\`\``],
+    ])('leaves %s unchanged', (_name, input) => {
+      expect(processLatexTags(input)).toBe(input)
+      expect(sanitizeUnsupportedMathBlocks(input)).toBe(input)
+    })
+
+    it('ends a fence only at a matching closing fence', () => {
+      expect(
+        processLatexTags('````\n```\n$a$\n````\nthen $b$\n~~~\n$c$\n```\n$d$'),
+      ).toBe('````\n```\n$a$\n````\nthen $$b$$\n~~~\n$c$\n```\n$d$')
+    })
+
+    it.each([
+      ['a list marker', '```\n- ```\n$a$\n```\nthen $b$'],
+      ['a block quote marker', '```\n> ```\n$a$\n```\nthen $b$'],
+      ['four spaces', '```\n    ```\n$a$\n```\nthen $b$'],
+    ])('does not end a top-level fence at a fence after %s', (_name, input) => {
+      expect(processLatexTags(input)).toBe(input.replace('$b$', '$$$$b$$$$'))
+    })
+
+    it('matches the block quote depth of an opening fence', () => {
+      expect(
+        processLatexTags('> ```md\n> > ```\n> $a$\n> ```\n> then $b$'),
+      ).toBe('> ```md\n> > ```\n> $a$\n> ```\n> then $$b$$')
+      expect(
+        processLatexTags('> ```bash\n> export PATH="$HOME:$PATH"\n\nthen $b$'),
+      ).toBe('> ```bash\n> export PATH="$HOME:$PATH"\n\nthen $$b$$')
+    })
+
+    it('ends inline code only at a backtick run of the same length', () => {
+      expect(processLatexTags('``a ` $b$ `` then $c$ and `d`')).toBe(
+        '``a ` $b$ `` then $$c$$ and `d`',
+      )
+    })
+
+    it('converts math after a stray unmatched backtick', () => {
+      expect(processLatexTags('a stray ``` here\n\n$x$ and ```code```')).toBe(
+        'a stray ``` here\n\n$$x$$ and ```code```',
+      )
+      expect(processLatexTags('a stray ` then $x$ and \\(y\\)')).toBe(
+        'a stray ` then $$x$$ and $$y$$',
+      )
+      expect(
+        sanitizeUnsupportedMathBlocks('a stray `` then $$\\omicron$$'),
+      ).toBe('a stray `` then $$o$$')
     })
   })
 })

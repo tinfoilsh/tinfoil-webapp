@@ -1,4 +1,5 @@
 import {
+  postAuthRedirectTarget,
   sanitizeRelativeRedirect,
   stripMessageMarkers,
 } from '@/utils/redirect-url'
@@ -12,6 +13,7 @@ describe('sanitizeRelativeRedirect', () => {
     '/\x00/evil.com',
     '/path\x7f/evil',
     '//evil.com',
+    '/folder/..//evil.com?q=private',
     '/\\evil.com',
     'https://evil.com/settings',
     'javascript:alert(1)',
@@ -28,11 +30,25 @@ describe('sanitizeRelativeRedirect', () => {
     '/',
     '/settings',
     '/chat/abc?tab=files&view=compact',
-    '/project/p1/chat/c1?tab=files#section-2',
-    '/settings#settings/privacy',
+    '/project/p1/chat/c1?tab=files',
   ])('keeps valid relative path %s', (path) => {
     expect(sanitizeRelativeRedirect(path)).toBe(path)
   })
+
+  it.each([
+    ['/?q=private', '/'],
+    ['/#send=cHJpdmF0ZQ==', '/'],
+    ['/newchat?%71=one&view=compact&q=two#top', '/newchat?view=compact'],
+    ['/settings#settings/privacy', '/settings'],
+    ['/share/chat#v2:private-key', '/share/chat'],
+    ['/signin?redirect_url=%2F%3Fq%3Dprivate&resume=1', '/signin?resume=1'],
+  ])(
+    'keeps sensitive values out of incoming and outgoing auth redirects for %s',
+    (path, expected) => {
+      expect(sanitizeRelativeRedirect(path)).toBe(expected)
+      expect(postAuthRedirectTarget(path)).toBe(encodeURIComponent(expected))
+    },
+  )
 })
 
 describe('stripMessageMarkers', () => {

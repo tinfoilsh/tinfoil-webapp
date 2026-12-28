@@ -64,7 +64,6 @@ describe('FilePreview', () => {
     render(<FilePreview filename="photo.avif" isBusy />)
     const tile = screen.getByTestId('file-preview')
     expect(tile).toHaveAttribute('data-preview-kind', 'pending')
-    expect(tile.className).not.toContain('border')
     expect(tile.querySelector('svg.animate-spin')).toBeInTheDocument()
     expect(tile.querySelector('img, pre')).toBeNull()
   })
@@ -84,9 +83,7 @@ describe('FilePreview', () => {
     expect(screen.getByAltText('photo.png')).toBeInTheDocument()
     const image = screen.getByAltText('photo.png')
     const tile = screen.getByTestId('file-preview')
-    const spinner = tile.querySelector('svg.animate-spin')
-    expect(spinner).toBeInTheDocument()
-    expect(spinner?.parentElement).toHaveClass('absolute', 'inset-0')
+    expect(tile.querySelector('svg.animate-spin')).toBeInTheDocument()
 
     rerender(
       <FilePreview

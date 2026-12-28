@@ -160,10 +160,10 @@ describe('chat sidebar storage modes', () => {
     await waitFor(() => expect(onCloudSyncSetupClick).toHaveBeenCalledOnce())
   })
 
-  it('lists only synced chats with cloud sync until local chats are enabled', () => {
+  it('keeps local chats off after opt-out even when device history remains', () => {
     signIn({ cloud: true })
     localStorage.setItem(SETTINGS_LOCAL_ONLY_MODE_ENABLED, 'false')
-    render(<Sidebar />)
+    render(<Sidebar onConvertChatToLocal={vi.fn()} />)
 
     expect(chatTitles()).toEqual([cloudChat.title])
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
@@ -173,6 +173,22 @@ describe('chat sidebar storage modes', () => {
     expect(
       screen.getByRole('button', { name: 'Pin to Favorites' }),
     ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'More chat options' }))
+    expect(
+      screen.queryByRole('menuitem', { name: 'Move to local' }),
+    ).not.toBeInTheDocument()
+    expect(localStorage.getItem(SETTINGS_LOCAL_ONLY_MODE_ENABLED)).toBe('false')
+  })
+
+  it('does not offer to move a chat to local storage for a new user', () => {
+    signIn({ cloud: true })
+    render(<Sidebar chats={[cloudChat]} onConvertChatToLocal={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'More chat options' }))
+    expect(screen.getByRole('menuitem', { name: 'Rename' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Move to local' }),
+    ).not.toBeInTheDocument()
+    expect(localStorage.getItem(SETTINGS_LOCAL_ONLY_MODE_ENABLED)).toBeNull()
   })
 
   it('starts new chats on the device from the Local tab', () => {

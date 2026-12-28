@@ -1,8 +1,14 @@
-import { API_BASE_URL } from '@/config'
-import { HarnessClient, REQUEST_TIMEOUT_MS } from '@/services/harness/client'
+import { API_BASE_URL, APP_VERSION } from '@/config'
 import {
+  BUNKER_DELETE_TIMEOUT_MS,
+  HarnessClient,
+  REQUEST_TIMEOUT_MS,
+} from '@/services/harness/client'
+import {
+  APP_HEADER,
   CHAT_END,
   INFERENCE_KEY_HEADER,
+  ROUTES,
   WORKSPACE_HEADER,
   type HarnessRoute,
 } from '@/services/harness/protocol'
@@ -1268,6 +1274,32 @@ describe('attested harness transport', () => {
       ),
     ).toBe(true)
   })
+  it('names the app and its version as it opens a session, and with no other request', async () => {
+    const secure = transport()
+    secure.fetch.mockImplementation(async () => new Response('{}'))
+    const client = new HarnessClient(
+      'https://harness.example',
+      async () => 'clerk',
+      async () => secure,
+    )
+    await client.post(ROUTES.session, {})
+    await client.post(ROUTES.changes, {})
+    // The client another workspace is reached with is the same app.
+    await client.forWorkspace(null).post(ROUTES.session, {})
+    client.app = null
+    await client.post(ROUTES.session, {})
+    expect(
+      secure.fetch.mock.calls.map((call) => [
+        new URL(call[0]).pathname,
+        new Headers(call[1].headers).get(APP_HEADER),
+      ]),
+    ).toEqual([
+      [ROUTES.session, `web/${APP_VERSION}`],
+      [ROUTES.changes, null],
+      [ROUTES.session, `web/${APP_VERSION}`],
+      [ROUTES.session, null],
+    ])
+  })
   it('reads a token for each request', async () => {
     const secure = transport()
     secure.fetch.mockImplementation(async () => new Response('{}'))
@@ -1585,6 +1617,19 @@ describe('attested harness transport', () => {
       threadId: 't',
       queueId: 'q',
     })
+    await client.post('/v1/threads/approve', {
+      threadId: 't',
+      runId: 'r',
+      approvalId: 'a',
+      approved: true,
+    })
+    await client.steerResearch({
+      key: 'cek',
+      threadId: 't',
+      runId: 'r',
+      clientRequestId: '00000000-0000-4000-8000-000000000099',
+      content: 'Focus on European filings',
+    })
     await client.post('/v1/threads/cancel', { threadId: 'other', runId: 'o' })
     expect(
       await typesOf(
@@ -1593,6 +1638,12 @@ describe('attested harness transport', () => {
     ).toEqual(['RUN_STARTED', 'RUN_FINISHED'])
     // A run another instance holds now names that one.
     await client.post('/v1/threads/cancel', { threadId: 't', runId: 'r' })
+    await client.steerResearch({
+      threadId: 't',
+      runId: 'r',
+      clientRequestId: '00000000-0000-4000-8000-000000000100',
+      content: 'Include 2025 tables',
+    })
     // A chat's running hint names the instance of a run this client did not
     // see start.
     client.locate('other', 'instance-3')
@@ -1608,10 +1659,44 @@ describe('attested harness transport', () => {
       ['/v1/threads/notify', 'instance-1'],
       ['/v1/threads/queue/send', 'instance-1'],
       ['/v1/threads/queue/remove', 'instance-1'],
+      ['/v1/threads/approve', 'instance-1'],
+      ['/v1/threads/steer', 'instance-1'],
       ['/v1/threads/cancel', null],
       ['/v1/threads/follow', 'instance-1'],
       ['/v1/threads/cancel', 'instance-2'],
+      ['/v1/threads/steer', 'instance-2'],
       ['/v1/threads/cancel', 'instance-3'],
+    ])
+    expect(JSON.parse(secure.fetch.mock.calls[6][1].body)).toEqual({
+      key: 'cek',
+      threadId: 't',
+      runId: 'r',
+      clientRequestId: '00000000-0000-4000-8000-000000000099',
+      content: 'Focus on European filings',
+    })
+  })
+  it("sends requests about a voice session's runs to the instance that holds it", async () => {
+    const secure = transport()
+    const client = new HarnessClient(
+      'https://harness.example',
+      async () => 'clerk',
+      async () => secure,
+    )
+    secure.fetch.mockImplementation(async () => Response.json({ runId: null }))
+    const instanceOf = (call: number) =>
+      new Headers(secure.fetch.mock.calls[call][1].headers).get(
+        'X-Tinfoil-Harness-Instance',
+      )
+
+    await client.post('/v1/voice/runs', { ticket: 'ticket-1' })
+    client.locate('ticket-1', 'instance-7')
+    await client.post('/v1/voice/runs', { ticket: 'ticket-1' })
+    await client.post('/v1/voice/runs', { ticket: 'ticket-2' })
+
+    expect([instanceOf(0), instanceOf(1), instanceOf(2)]).toEqual([
+      null,
+      'instance-7',
+      null,
     ])
   })
   it("presents the free key a signed-out chat's turn was sent with in requests about its runs", async () => {
@@ -1775,7 +1860,7 @@ describe('attested harness transport', () => {
     ])
     expect(await (form.get('original') as File).text()).toBe('source photo')
   })
-  it('verifies the enclave of the chat service against the release of the harness', async () => {
+  it('verifies the enclave of the chat service against the release or the registry project of the harness', async () => {
     const secure = transport()
     secure.fetch.mockImplementation(async () => new Response('{"ok":true}'))
     const create = vi.mocked(EnclaveHTTPClient.create)
@@ -1790,7 +1875,11 @@ describe('attested harness transport', () => {
 
     expect(create).toHaveBeenCalledExactlyOnceWith(
       'harness.example:8443',
-      { kind: 'repoPin', repo: 'tinfoilsh/confidential-tinfoil-harness' },
+      {
+        kind: 'eitherPin',
+        repo: 'tinfoilsh/confidential-tinfoil-harness',
+        project: 'tinfoil/chat-harness',
+      },
       {
         signal: expect.any(AbortSignal),
         onVerificationAttempt: expect.any(Function),
@@ -1971,8 +2060,11 @@ describe('attested harness transport', () => {
     }
 
     it.each([
-      { path: '/v1/threads/delete', input: { id: 't' } },
+      { path: '/v1/voice/session', input: { threadId: 't' } },
+      { path: '/v1/voice/runs', input: { ticket: 'ticket-1' } },
+      { path: '/v1/threads/delete', input: { id: 't', local: true } },
       { path: '/v1/threads/search', input: { query: 'peroxide', limit: 20 } },
+      { path: '/v1/threads/steer', input: { threadId: 't', runId: 'r' } },
       { path: '/v1/metadata/image', input: { url: 'https://a.example/p' } },
     ] as const)(
       'fails a request to $path it does not answer in time as a lost connection',
@@ -1989,6 +2081,29 @@ describe('attested harness transport', () => {
         expect(request.failure).toBeInstanceOf(HarnessError)
         expect(request.failure).toMatchObject({
           status: undefined,
+          detail: { code: 'CONNECTION', action: 'retry' },
+        })
+        expect(signalOf(0)?.aborted).toBe(true)
+      },
+    )
+
+    it.each([
+      { path: '/v1/threads/delete', input: { id: 't' } },
+      { path: '/v1/threads/delete', input: { id: 't', bunker: true } },
+      { path: '/v1/threads/delete-all', input: { bunker: true } },
+    ] as const)(
+      'allows a cold start for Bunker cleanup but still bounds a stalled $path',
+      async ({ path, input }) => {
+        fakeTimeouts()
+        const { client, signalOf } = stalled()
+        const request = track(client.post(path, input))
+        await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS)
+        expect(request.settled).toBe(false)
+        expect(signalOf(0)?.aborted).toBe(false)
+        await vi.advanceTimersByTimeAsync(
+          BUNKER_DELETE_TIMEOUT_MS - REQUEST_TIMEOUT_MS,
+        )
+        expect(request.failure).toMatchObject({
           detail: { code: 'CONNECTION', action: 'retry' },
         })
         expect(signalOf(0)?.aborted).toBe(true)
@@ -2141,26 +2256,86 @@ describe('chat access a signed-in client mints', () => {
       { status: 401, headers: SEALED },
     )
 
-  it('publishes the shared Max windows and clears them on a plan change', async () => {
-    const windows = ['session', 'day', 'month'].map((id, index) => ({
+  it('publishes Pro and standard Chat usage windows and clears them on a token-only plan', async () => {
+    const proWindows = ['session', 'day', 'month'].map((id, index) => ({
       id,
       used_percent: [15, 30, 80][index],
       resets_at: '2030-01-01T00:00:00Z',
     }))
-    let plan = 'max'
+    const chatWindows = [
+      {
+        id: 'session',
+        window_hours: 3,
+        used_percent: 25,
+        resets_at: '2030-01-01T03:00:00Z',
+        resets_in_full: true,
+      },
+      {
+        id: 'day',
+        window_hours: 24,
+        used_percent: 12.5,
+        resets_at: '2030-01-02T00:00:00Z',
+        resets_in_full: true,
+      },
+      {
+        id: 'month',
+        used_percent: 4,
+        resets_at: '2030-02-01T00:00:00Z',
+        resets_in_full: true,
+      },
+    ]
+    let rateLimit: Record<string, unknown> = {
+      plan: 'pro',
+      plan_name: ' Tinfoil Plus ',
+      windows: [...proWindows].reverse(),
+    }
     vi.stubGlobal('fetch', async () =>
       Response.json({
         key: 'chat-token',
         expires_at: expiresAt(),
-        rate_limit: { plan, windows: [...windows].reverse() },
+        rate_limit: rateLimit,
       }),
     )
     const { client, reported } = connect(transport())
     await client.refreshUsage()
-    expect(reported.at(-1)).toEqual({ kind: 'hourly', plan: 'max', windows })
-    plan = 'chat'
+    expect(reported.at(-1)).toEqual({
+      kind: 'hourly',
+      plan: 'pro',
+      plan_name: 'Tinfoil Plus',
+      windows: proWindows,
+    })
+    rateLimit = { plan: 'chat', windows: [...chatWindows].reverse() }
+    await client.refreshUsage()
+    expect(reported.at(-1)).toEqual({
+      kind: 'hourly',
+      plan: 'chat',
+      windows: chatWindows,
+    })
+    rateLimit = { plan: 'max', windows: proWindows }
     await client.refreshUsage()
     expect(reported.at(-1)).toEqual({ kind: 'hourly' })
+
+    // Organization workspaces accept standard Chat windows, never Max.
+    const workspaceReported: RateLimit[] = []
+    const workspaceClient = new HarnessClient(
+      'https://harness.example',
+      async () => 'clerk',
+      async () => transport(),
+      'org_acme',
+    )
+    workspaceClient.onRateLimit = (limit) => workspaceReported.push(limit)
+    rateLimit = { plan: 'chat', windows: chatWindows }
+    await workspaceClient.refreshUsage()
+    expect(workspaceReported.at(-1)).toEqual({
+      kind: 'hourly',
+      plan: 'chat',
+      windows: chatWindows,
+    })
+    rateLimit = { plan: 'pro', plan_name: 'Tinfoil Plus', windows: proWindows }
+    const count = workspaceReported.length
+    await workspaceClient.refreshUsage()
+    expect(workspaceReported.slice(count)).toEqual([{ kind: 'hourly' }])
+    workspaceClient.dispose()
   })
 
   it('reuses subscriber access until a refill needs a fresh count', async () => {

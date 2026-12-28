@@ -1,8 +1,10 @@
 import { useProject } from '@/components/project'
 import { cn } from '@/components/ui/utils'
 import { getProjectColor } from '@/constants/project-colors'
+import { useConnectors } from '@/hooks/use-connectors'
 import { useToast } from '@/hooks/use-toast'
 import { useHarness } from '@/services/harness/provider'
+import type { VoiceChoice, VoiceSelection } from '@/services/harness/voice'
 import { useReloadHold } from '@/services/reload-when-updated'
 import { dictation } from '@/services/speech/dictation'
 import { chatStorageScope } from '@/services/storage/indexed-db'
@@ -12,13 +14,21 @@ import { DictationButton } from '@tinfoil/chat-ui/dictation-button'
 import { SwitchTrack } from '@tinfoil/chat-ui/toggle-switch'
 import { useDictation } from '@tinfoil/chat-ui/use-dictation'
 import {
+  startingVoice,
+  VoiceBar,
+  type VoiceStatus,
+} from '@tinfoil/chat-ui/voice-bar'
+import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
+import {
   TfAttachment,
   TfBoxX,
+  TfBunker,
   TfGlobe,
   TfGlobeX,
   TfQuote,
   TfStack,
   TfWebSearch,
+  TfXmark,
 } from '@tinfoilsh/tinfoil-icons'
 import {
   TfFolderAnimated,
@@ -28,23 +38,39 @@ import {
 import { AnimatePresence, motion } from 'framer-motion'
 import type { FormEvent, RefObject } from 'react'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { ComposerFilePreview } from './components/composer-file-preview'
 import {
-  COMPACTING_LABEL,
   COMPACT_LABEL,
+  COMPACTING_LABEL,
   ContextUsageIndicator,
   type ContextUsage,
 } from './components/context-usage-indicator'
 import { DictationNotice } from './components/dictation-notice'
-import { FilePreview, imageDataUrl } from './components/file-preview'
 import { UnsavedImagesNotice } from './components/unsaved-images-notice'
+import {
+  UploadErrorNotice,
+  type UploadError,
+} from './components/upload-error-notice'
 import { CONSTANTS } from './constants'
 import { subscribeToChatTextSize } from './hooks/use-chat-text-size'
 import { useEnterToNewline } from './hooks/use-enter-to-newline'
 import { useListEditing } from './hooks/use-list-editing'
+import { PluginsMenu } from './plugins-menu'
 import type { PromptPreset } from './prompts/types'
 import { RecordingWaveform } from './recording-waveform'
 import type { ProcessedDocument } from './renderers/types'
 import type { LoadingState } from './types'
+import { VoiceLauncher } from './voice-setup'
+
+// The account's connectors the "+" menu lists, for a signed-in account the
+// session offers them to.
+export interface ComposerConnectors {
+  // The chat runs connectors: the harness stores it. A chat kept on this
+  // device, or a temporary one, does not.
+  available: boolean
+  onManage: () => void
+  announce?: boolean
+}
 
 type ChatInputProps = {
   // The chat the composer writes in, which dictation started here belongs
@@ -62,6 +88,8 @@ type ChatInputProps = {
   handleDocumentUpload?: (file: File) => Promise<void>
   processedDocuments?: ProcessedDocument[]
   removeDocument?: (id: string) => void
+  uploadError?: UploadError | null
+  onDismissUploadError?: () => void
   isPremium?: boolean
   hasMessages?: boolean
   modelSelectorButton?: React.ReactNode
@@ -70,7 +98,15 @@ type ChatInputProps = {
   // Whether the next question is researched in depth, and what toggles it
   // where the session offers deep research.
   researchEnabled?: boolean
+  researchAvailable?: boolean
   onResearchToggle?: () => void
+  // Sends a live steering note to an active deep research or Bunker run.
+  onSteerResearch?: () => void
+  steerKind?: 'research' | 'bunker' | null
+  isSteeringResearch?: boolean
+  connectors?: ComposerConnectors
+  // A spoken conversation in the chat, where the chat can have one.
+  voice?: ComposerVoice
   quote?: string | null
   onClearQuote?: () => void
   isTemporaryMode?: boolean
@@ -90,8 +126,22 @@ type ChatInputProps = {
   hideTabs?: boolean
 }
 
+// What the composer shows of a spoken conversation, and what starts and
+// ends one.
+export interface ComposerVoice {
+  status: VoiceStatus
+  selection: VoiceSelection | undefined
+  analyser: (of: VoiceSide) => AnalyserNode | undefined
+  onStart: (choice?: VoiceChoice) => void
+  onEnd: () => void
+}
+
 // Maximum number of characters displayed in the collapsed quote preview.
 const QUOTE_PREVIEW_MAX_LENGTH = 240
+const STEER_RESEARCH_PLACEHOLDER = 'Steer research or reply...'
+const STEER_BUNKER_PLACEHOLDER = 'Steer Bunker or reply...'
+const DEEP_RESEARCH_CLOUD_ONLY_HINT =
+  'Deep research works only in chats saved to the cloud'
 
 // A file still uploading goes with the message once it has uploaded.
 const isDocumentSubmittable = (doc: ProcessedDocument) => !doc.isUnsupported
@@ -110,13 +160,21 @@ export const ChatInput = memo(function ChatInput({
   handleDocumentUpload,
   processedDocuments,
   removeDocument,
+  uploadError,
+  onDismissUploadError,
   isPremium,
   hasMessages,
   modelSelectorButton,
   webSearchEnabled = false,
   onWebSearchToggle,
   researchEnabled = false,
+  researchAvailable = true,
   onResearchToggle,
+  onSteerResearch,
+  steerKind = null,
+  isSteeringResearch = false,
+  connectors,
+  voice,
   quote,
   onClearQuote,
   isTemporaryMode,
@@ -138,6 +196,7 @@ export const ChatInput = memo(function ChatInput({
   const { isProjectMode, activeProject } = useProject()
   const { api, session } = useHarness()
   const transcriptionAvailable = !!session?.features.transcription
+  const plugins = useConnectors()
   const compaction =
     onCompact && session?.features.manualCompaction
       ? { canCompact, compacting, onCompact }
@@ -190,6 +249,8 @@ export const ChatInput = memo(function ChatInput({
   // transcribed has yet to reach the composer.
   useReloadHold(isRecording || isTranscribing)
   const recordingStream = dictationState.stream
+  const speaking = voice !== undefined && voice.status !== 'off'
+  const connecting = voice && startingVoice(voice.status)
 
   // --- Input options menu state (the "+" button) ---
   const [isInputMenuOpen, setIsInputMenuOpen] = useState(false)
@@ -197,10 +258,10 @@ export const ChatInput = memo(function ChatInput({
   const inputMenuTriggerRef = useRef<HTMLButtonElement>(null)
 
   // Items a breakpoint hides take no focus, so arrow keys skip them.
-  const getInputMenuItems = (): HTMLElement[] =>
+  const getInputMenuItems = (menu = inputMenuRef.current): HTMLElement[] =>
     Array.from(
-      inputMenuRef.current?.querySelectorAll<HTMLElement>(
-        '[role="menuitem"], [role="menuitemcheckbox"]',
+      menu?.querySelectorAll<HTMLElement>(
+        '[role="menuitem"], [role="menuitemcheckbox"], input[type="search"]',
       ) ?? [],
     ).filter((item) => getComputedStyle(item).display !== 'none')
 
@@ -233,7 +294,9 @@ export const ChatInput = memo(function ChatInput({
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
-      const items = getInputMenuItems()
+      const items = getInputMenuItems(
+        (e.target as HTMLElement).closest<HTMLDivElement>('[role="menu"]'),
+      )
       if (items.length === 0) return
       const currentIndex = items.indexOf(document.activeElement as HTMLElement)
       const delta = e.key === 'ArrowDown' ? 1 : -1
@@ -384,7 +447,15 @@ export const ChatInput = memo(function ChatInput({
     processedDocuments?.some((doc) => isDocumentSubmittable(doc)),
   )
 
-  const showResearchChip = Boolean(researchEnabled && onResearchToggle)
+  const effectiveResearchEnabled = researchAvailable && researchEnabled
+  const showResearchChip = Boolean(effectiveResearchEnabled && onResearchToggle)
+  const voiceBar = speaking && (
+    <VoiceBar
+      status={voice.status}
+      analyser={voice.analyser}
+      onEnd={voice.onEnd}
+    />
+  )
 
   return (
     <Composer
@@ -394,10 +465,17 @@ export const ChatInput = memo(function ChatInput({
       onSubmit={handleSubmit}
       busy={loadingState !== 'idle'}
       onCancel={cancelGeneration}
-      cancelOnEscape={loadingState === 'loading'}
+      cancelOnEscape={!speaking && loadingState === 'loading'}
       inputRef={inputRef}
       onFocus={handleInputFocus}
       inputMinHeight={inputMinHeight}
+      placeholder={
+        !speaking && onSteerResearch
+          ? steerKind === 'bunker'
+            ? STEER_BUNKER_PLACEHOLDER
+            : STEER_RESEARCH_PLACEHOLDER
+          : undefined
+      }
       hasMessages={hasMessages}
       // The deep research chip is too wide to sit beside the text, so the
       // controls keep their own row below it.
@@ -406,7 +484,7 @@ export const ChatInput = memo(function ChatInput({
       promptPicker={
         onSelectPromptPreset &&
         promptPresets && {
-          presets: promptPresets,
+          items: promptPresets,
           onSelect: onSelectPromptPreset,
         }
       }
@@ -427,8 +505,12 @@ export const ChatInput = memo(function ChatInput({
           />
         )
       }
+      replacement={connecting && voiceBar}
+      voiceActive={speaking}
       dashed={isTemporaryMode}
-      modelSelectorButton={modelSelectorButton}
+      modelSelectorButton={
+        speaking && !hasMessages ? undefined : modelSelectorButton
+      }
       header={
         <>
           {mobileHeader}
@@ -562,13 +644,14 @@ export const ChatInput = memo(function ChatInput({
           {processedDocuments && processedDocuments.length > 0 && (
             <div
               ref={documentsScrollRef}
-              className="mb-3 flex gap-2 overflow-x-auto pt-2"
+              className="mb-3 flex items-start gap-2 overflow-x-auto pt-2"
             >
               {processedDocuments.map((doc) => (
                 <div
                   key={doc.id}
                   className={cn(
-                    'group relative flex min-w-[200px] max-w-[300px] flex-shrink-0 flex-col rounded-2xl border p-3 shadow-sm transition-colors',
+                    'group relative flex flex-shrink-0 flex-col rounded-2xl border shadow-sm transition-colors',
+                    doc.pdf ? 'w-32' : 'min-w-[200px] max-w-[300px]',
                     doc.isUnsupported
                       ? 'border-red-400/50 bg-red-950/30'
                       : 'border-border-subtle bg-surface-chat-background',
@@ -581,64 +664,35 @@ export const ChatInput = memo(function ChatInput({
                         e.stopPropagation()
                         removeDocument(doc.id)
                       }}
-                      className="absolute right-1.5 top-1.5 z-10 flex h-5 w-5 items-center justify-center text-content-secondary transition-colors hover:text-content-primary"
+                      className={cn(
+                        'absolute right-1.5 top-1.5 z-10 flex items-center justify-center text-content-secondary transition-colors hover:text-content-primary',
+                        doc.pdf
+                          ? 'h-6 w-6 rounded-full bg-surface-raised shadow-sm ring-1 ring-border-subtle'
+                          : 'h-5 w-5',
+                      )}
                       aria-label={`Remove ${doc.name}`}
                     >
-                      <TfBoxX className="h-4 w-4" aria-hidden="true" />
+                      {doc.pdf ? (
+                        <TfXmark className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <TfBoxX className="h-4 w-4" aria-hidden="true" />
+                      )}
                     </button>
                   )}
-                  <div
-                    className={cn(
-                      'flex items-center gap-2',
-                      removeDocument && 'pr-4',
-                    )}
-                  >
-                    <FilePreview
-                      filename={doc.name}
-                      imageSrc={
-                        doc.attachment?.type === 'image'
-                          ? imageDataUrl(
-                              doc.attachment.thumbnailBase64 ??
-                                doc.attachment.base64,
-                              doc.attachment.mimeType,
-                            )
-                          : null
-                      }
-                      textContent={doc.attachment?.textContent ?? doc.content}
-                      isBusy={Boolean(doc.isUploading)}
-                    />
-                    <div className="flex min-w-0 flex-col">
-                      <span
-                        className={cn(
-                          'truncate text-sm font-medium',
-                          doc.isUnsupported
-                            ? 'text-red-400'
-                            : 'text-content-primary',
-                        )}
-                      >
-                        {doc.name}
-                      </span>
-                      {doc.isUnsupported ? (
-                        <span className="text-xs font-medium text-red-400">
-                          Unsupported format
-                        </span>
-                      ) : (
-                        !doc.isUploading && (
-                          <span className="text-xs text-content-muted">
-                            {doc.attachment?.type === 'image'
-                              ? 'Image'
-                              : 'Document'}
-                          </span>
-                        )
-                      )}
-                    </div>
-                  </div>
+                  <ComposerFilePreview doc={doc} />
                 </div>
               ))}
             </div>
           )}
 
           {imagesUnsaved && <UnsavedImagesNotice className="mb-3" />}
+          {uploadError && onDismissUploadError && (
+            <UploadErrorNotice
+              error={uploadError}
+              onDismiss={onDismissUploadError}
+              className="mb-3"
+            />
+          )}
           <DictationNotice
             retrying={dictationState.retrying}
             failed={dictationState.failed}
@@ -676,7 +730,7 @@ export const ChatInput = memo(function ChatInput({
                   role="menu"
                   aria-label="Input options"
                   onKeyDown={handleInputMenuKeyDown}
-                  className="absolute bottom-full left-0 z-20 mb-2 min-w-[220px] rounded-xl border border-border-subtle bg-surface-chat py-1.5 shadow-lg"
+                  className="absolute bottom-full left-0 z-20 mb-2 min-w-[220px] rounded-xl border border-border-subtle bg-surface-chat py-1.5 shadow-lg max-md:has-[[aria-expanded=true]]:hidden"
                 >
                   <button
                     type="button"
@@ -750,20 +804,42 @@ export const ChatInput = memo(function ChatInput({
                     <button
                       type="button"
                       role="menuitemcheckbox"
-                      aria-checked={researchEnabled}
+                      aria-checked={effectiveResearchEnabled}
+                      aria-disabled={!researchAvailable}
+                      title={
+                        researchAvailable
+                          ? undefined
+                          : DEEP_RESEARCH_CLOUD_ONLY_HINT
+                      }
                       onClick={() => {
+                        if (!researchAvailable) return
                         onResearchToggle()
                         closeInputMenu(true)
                       }}
-                      className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary hover:bg-surface-chat-background"
+                      className={cn(
+                        'flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary',
+                        researchAvailable
+                          ? 'hover:bg-surface-chat-background'
+                          : 'cursor-default opacity-50',
+                      )}
                     >
                       <TfWebSearch
                         className="h-5 w-5 text-content-secondary"
                         aria-hidden="true"
                       />
                       <span className="flex-1">Deep research</span>
-                      <SwitchTrack checked={researchEnabled} />
+                      <SwitchTrack checked={effectiveResearchEnabled} />
                     </button>
+                  )}
+                  {connectors && plugins.offered && (
+                    <PluginsMenu
+                      plugins={plugins}
+                      available={connectors.available}
+                      onManage={() => {
+                        closeInputMenu(false)
+                        connectors.onManage()
+                      }}
+                    />
                   )}
                   {contextUsage && (
                     <div className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary md:hidden">
@@ -815,14 +891,52 @@ export const ChatInput = memo(function ChatInput({
       }
       trailingControls={
         <>
-          {isPremium && transcriptionAvailable && (
+          {!speaking && isPremium && transcriptionAvailable && (
             <DictationButton
               status={dictationState.status}
               onStart={startRecording}
               onStop={stopRecording}
             />
           )}
+          {!speaking &&
+            onSteerResearch &&
+            Boolean(input.trim()) &&
+            !quote &&
+            !hasSubmittableDocuments && (
+              <button
+                type="button"
+                onClick={onSteerResearch}
+                disabled={isSteeringResearch || isRecording || isTranscribing}
+                aria-label={
+                  steerKind === 'bunker' ? 'Steer Bunker' : 'Steer research'
+                }
+                className="flex h-10 shrink-0 items-center gap-1.5 rounded-site-control border border-highlight/40 bg-primary/10 px-3 text-xs font-medium text-highlight transition-colors hover:bg-primary/20 active:bg-primary/25 disabled:opacity-50 md:h-8"
+              >
+                {steerKind === 'bunker' ? (
+                  <TfBunker className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <TfWebSearch className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>Steer</span>
+              </button>
+            )}
+          {!connecting && voiceBar}
         </>
+      }
+      renderVoiceButton={
+        !speaking && isPremium && voice
+          ? (primary) => (
+              <VoiceLauncher
+                key={chatId}
+                primary={primary}
+                selection={voice.selection}
+                onStart={voice.onStart}
+                disabled={
+                  isRecording || isTranscribing || loadingState !== 'idle'
+                }
+              />
+            )
+          : undefined
       }
       cardUsage={
         contextUsage && (

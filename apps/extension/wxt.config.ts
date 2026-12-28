@@ -62,7 +62,11 @@ export default defineConfig({
       throw new Error(
         'The Web Store package needs WXT_CLERK_PUBLISHABLE_KEY and WXT_CLERK_FRONTEND_API',
       )
-    const origins = new Set(['https://*.tinfoil.sh/*'])
+    const origins = new Set([
+      'http://*/*',
+      'https://*/*',
+      'https://*.tinfoil.sh/*',
+    ])
     for (const value of [
       process.env.WXT_CLERK_FRONTEND_API,
       process.env.WXT_HARNESS_URL,
@@ -99,8 +103,10 @@ export default defineConfig({
             key: process.env.WXT_EXTENSION_PUBLIC_KEY || DEVELOPMENT_PUBLIC_KEY,
           }),
       permissions: [
+        'alarms',
         'cookies',
         'debugger',
+        'scripting',
         'sidePanel',
         'storage',
         'tabGroups',

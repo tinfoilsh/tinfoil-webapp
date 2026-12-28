@@ -22,16 +22,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/hooks/use-toast', () => ({
   useToast: () => ({ toast: mocks.toast }),
 }))
-vi.mock('@tinfoilsh/tinfoil-icons', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@tinfoilsh/tinfoil-icons')>()),
-  TfGlobe: () => <svg data-testid="globe-icon" />,
-}))
-vi.mock('@tinfoilsh/tinfoil-icons/animated', async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import('@tinfoilsh/tinfoil-icons/animated')
-  >()),
-  TfLockLockedAnimated: () => <svg data-testid="lock-icon" />,
-}))
 
 const SHARE_URL = 'https://chat.tinfoil.sh/share/chat-id#v2:' + 'ab'.repeat(32)
 const NEXT_URL = 'https://chat.tinfoil.sh/share/chat-id#v2:' + 'cd'.repeat(32)
@@ -306,13 +296,11 @@ describe('ShareModal', () => {
     const checkbox = await readyCheckbox()
     expect(mocks.status).toHaveBeenCalledExactlyOnceWith('chat-id')
     expect(screen.getByText('Private')).toBeVisible()
-    expect(screen.getByTestId('lock-icon')).toBeInTheDocument()
 
     fireEvent.click(checkbox)
     expect(checkbox).toBeChecked()
     // The checkbox is the user's intent; the icon follows actual access.
     expect(screen.getByText('Private')).toBeVisible()
-    expect(screen.getByTestId('lock-icon')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Create share link' }))
     expect(mocks.share).toHaveBeenCalledExactlyOnceWith('chat-id')
     expect(screen.getByText('Private')).toBeVisible()
@@ -321,8 +309,6 @@ describe('ShareModal', () => {
     const link = screen.getByRole('textbox', { name: 'Share link' })
     expect(link).toHaveValue(SHARE_URL)
     expect(screen.getByText('Shareable link access')).toBeVisible()
-    expect(screen.getByTestId('globe-icon')).toBeInTheDocument()
-    expect(screen.queryByTestId('lock-icon')).not.toBeInTheDocument()
     await waitFor(() => expect(link).toHaveFocus())
   })
 

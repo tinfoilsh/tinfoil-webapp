@@ -5,6 +5,7 @@ import { TfBoxX, TfDocumentWithCode } from '@tinfoilsh/tinfoil-icons'
 import { ArtifactList } from './artifact-list'
 
 interface ArtifactsModalProps {
+  projectId?: string
   isOpen: boolean
   onClose: () => void
   onOpenChat: (threadId: string) => void
@@ -13,6 +14,7 @@ interface ArtifactsModalProps {
 // The artifacts of every stored chat, listed each time the dialog opens. It
 // closes once an artifact or its chat is opened from it.
 export function ArtifactsModal({
+  projectId,
   isOpen,
   onClose,
   onOpenChat,
@@ -37,7 +39,7 @@ export function ArtifactsModal({
                 aria-hidden="true"
               />
               <DialogPrimitive.Title className="min-w-0 flex-1 font-aeonik text-base font-medium text-content-primary">
-                Artifacts
+                {projectId ? 'Project artifacts' : 'Artifacts'}
               </DialogPrimitive.Title>
               <DialogPrimitive.Close
                 aria-label="Close artifacts"
@@ -48,6 +50,7 @@ export function ArtifactsModal({
             </div>
             <div className="min-h-[200px] flex-1 overflow-y-auto px-2 py-2">
               <ArtifactList
+                projectId={projectId}
                 onOpenChat={(threadId) => {
                   onClose()
                   onOpenChat(threadId)

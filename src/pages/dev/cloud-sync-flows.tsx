@@ -11,6 +11,11 @@ import {
   SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL,
 } from '@/constants/storage-keys'
 import type { PasskeyRecoveryFailure } from '@/hooks/use-passkey-backup'
+import {
+  KeyChangedElsewhereError,
+  type StartFreshConfirmation,
+} from '@/services/keys/start-fresh'
+import { IF_MATCH_SENTINELS } from '@/services/keys/wire-contract'
 import Head from 'next/head'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -35,7 +40,8 @@ const PROTECTED_STORAGE_KEYS = [
 ] as const
 
 type RecoveryOutcome = 'success' | 'auth_failed' | 'stale_backup'
-type StartFreshOutcome = 'success' | 'failure'
+type StartFreshOutcome =
+  'success' | 'failure' | 'key_changed' | 'registry_unreachable'
 type FirstTimeOutcome = 'success' | 'cancelled'
 
 interface Scenario {
@@ -43,7 +49,6 @@ interface Scenario {
   title: string
   description: string
   kind: 'setup-modal' | 'first-time-prompt'
-  prfSupported?: boolean
   passkeyRecoveryNeeded?: boolean
   manualRecoveryNeeded?: boolean
   /** Simulate the slow background enclave probe upgrading the flow. */
@@ -58,23 +63,13 @@ const SCENARIOS: Scenario[] = [
     description:
       'Brand-new signed-in user: no local key, no remote passkey, no remote data, PRF supported. Shows the cloud sync intro first, then "Continue" opens the passkey setup prompt.',
     kind: 'first-time-prompt',
-    prfSupported: true,
   },
   {
-    id: 'prf-generate-or-restore',
-    title: 'PRF supported, fresh setup',
+    id: 'fresh-setup',
+    title: 'Fresh setup',
     description:
-      'PRF-capable device, no recovery needed. Modal opens on the intro and continues to generate-or-restore. Generating a key auto-completes without the manual "save this key" step.',
+      'No recovery needed. Modal opens on the intro and continues to generate-or-restore. Generating a key activates it before showing it to save.',
     kind: 'setup-modal',
-    prfSupported: true,
-  },
-  {
-    id: 'no-prf-intro',
-    title: 'No PRF support (intro step)',
-    description:
-      'Passkey provider without PRF, no remote data. Modal opens on the classic intro step with the enable toggle, then routes through the manual key flow.',
-    kind: 'setup-modal',
-    prfSupported: false,
   },
   {
     id: 'passkey-recovery',
@@ -82,7 +77,6 @@ const SCENARIOS: Scenario[] = [
     description:
       'Backend has a passkey credential but this device has no key (passkeyRecoveryNeeded=true). Modal auto-opens on "Unlock Your Chats". Simulated passkey auth succeeds.',
     kind: 'setup-modal',
-    prfSupported: true,
     passkeyRecoveryNeeded: true,
     recoveryOutcome: 'success',
   },
@@ -92,7 +86,6 @@ const SCENARIOS: Scenario[] = [
     description:
       'Same start state, but the simulated passkey authentication fails (user cancels / wrong passkey). Shows the auth_failed warning with retry, manual key, and start-fresh escape hatches.',
     kind: 'setup-modal',
-    prfSupported: true,
     passkeyRecoveryNeeded: true,
     recoveryOutcome: 'auth_failed',
   },
@@ -102,7 +95,6 @@ const SCENARIOS: Scenario[] = [
     description:
       'Passkey authenticates, but its wrapped key does not match the existing cloud data (stale_backup). Also flips manualRecoveryNeeded, matching the real hook behavior.',
     kind: 'setup-modal',
-    prfSupported: true,
     passkeyRecoveryNeeded: true,
     recoveryOutcome: 'stale_backup',
   },
@@ -112,16 +104,7 @@ const SCENARIOS: Scenario[] = [
     description:
       'Remote encrypted data exists but there is no passkey to unlock it with (manualRecoveryNeeded=true). Opens on generate-or-restore with restore-focused copy; "Start Fresh" routes through the destructive confirmation step.',
     kind: 'setup-modal',
-    prfSupported: false,
     manualRecoveryNeeded: true,
-  },
-  {
-    id: 'manual',
-    title: 'Manual flow (PRF-less provider)',
-    description:
-      'User sees the cloud sync intro before continuing to manual key setup.',
-    kind: 'setup-modal',
-    prfSupported: false,
   },
   {
     id: 'deferred-probe',
@@ -129,7 +112,6 @@ const SCENARIOS: Scenario[] = [
     description:
       'Modal opens instantly on the intro while the background enclave probe is still running; after a simulated delay the probe reports a remote passkey and the modal advances to the recovery step.',
     kind: 'setup-modal',
-    prfSupported: true,
     deferredRecoveryProbe: true,
     recoveryOutcome: 'success',
   },
@@ -295,6 +277,17 @@ export default function CloudSyncFlowsDevPage() {
     [appendLog, setupResult],
   )
 
+  const handleReadStartFreshConfirmation =
+    useCallback(async (): Promise<StartFreshConfirmation> => {
+      const unreachable = startFreshOutcome === 'registry_unreachable'
+      appendLog(
+        `readStartFreshConfirmation() → simulating ${unreachable ? 'an unreachable registry' : 'an empty registry'}`,
+      )
+      await simulateLatency()
+      if (unreachable) throw new Error('Simulated unreachable key registry')
+      return { etag: IF_MATCH_SENTINELS.AnyKey }
+    }, [appendLog, startFreshOutcome])
+
   const handleRecoverWithPasskey = useCallback(async (): Promise<boolean> => {
     const outcome = scenario?.recoveryOutcome ?? 'success'
     appendLog(`onRecoverWithPasskey() → simulating "${outcome}"`)
@@ -314,6 +307,8 @@ export default function CloudSyncFlowsDevPage() {
   const handleSetupNewKey = useCallback(async (): Promise<string | null> => {
     appendLog(`onSetupNewKey() → simulating "${startFreshOutcome}"`)
     await simulateLatency()
+    if (startFreshOutcome === 'key_changed')
+      throw new KeyChangedElsewhereError()
     if (startFreshOutcome !== 'success') return null
     return 'simulated-new-encryption-key-for-display'
   }, [appendLog, startFreshOutcome])
@@ -348,8 +343,6 @@ export default function CloudSyncFlowsDevPage() {
       </div>
     )
   }
-
-  const prfSupported = scenario?.prfSupported ?? false
 
   return (
     <>
@@ -388,6 +381,7 @@ export default function CloudSyncFlowsDevPage() {
                     verification_unavailable
                   </option>
                   <option value="invalid_key">invalid_key</option>
+                  <option value="key_changed">key_changed</option>
                   <option value="setup_failed">setup_failed</option>
                 </select>
               </label>
@@ -402,6 +396,10 @@ export default function CloudSyncFlowsDevPage() {
                 >
                   <option value="success">success</option>
                   <option value="failure">failure</option>
+                  <option value="key_changed">key_changed</option>
+                  <option value="registry_unreachable">
+                    registry_unreachable
+                  </option>
                 </select>
               </label>
               <label className="flex flex-col gap-1 text-xs text-content-secondary">
@@ -471,8 +469,8 @@ export default function CloudSyncFlowsDevPage() {
             isOpen
             onClose={closeScenario}
             onSetupComplete={handleSetupComplete}
+            readStartFreshConfirmation={handleReadStartFreshConfirmation}
             isDarkMode={isDarkMode}
-            prfSupported={prfSupported}
             passkeyRecoveryNeeded={passkeyRecoveryNeeded}
             manualRecoveryNeeded={manualRecoveryNeeded}
             passkeyRecoveryFailure={recoveryFailure}

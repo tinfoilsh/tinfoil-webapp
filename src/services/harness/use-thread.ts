@@ -1,10 +1,20 @@
-import { isPresetModelAvailable } from '@/components/chat/prompts/preset-settings'
+import { safeHttpsUrl } from '@/components/chat/own-bunker-link'
+import {
+  isPresetModelAvailable,
+  isValidReasoningEffort,
+} from '@/components/chat/prompts/preset-settings'
+import {
+  isInvisibleBlock,
+  segmentTimeline,
+  withoutRetriedWidgetCalls,
+} from '@/components/chat/renderers/default/timeline-segments'
 import type {
   Chat,
   Message,
   QueuedMessage,
   Attachment as UIAttachment,
 } from '@/components/chat/types'
+import type { ReasoningEffort } from '@/config/models'
 import { DEFAULT_CHAT_TITLE, TEMPORARY_CHAT_TITLE } from '@/constants/chat'
 import {
   ENCRYPTION_KEY_CHANGED_EVENT,
@@ -15,6 +25,12 @@ import { chatStorageScope } from '@/services/storage/indexed-db'
 import { workspaceStorageKey } from '@/services/workspaces'
 import { uint8ArrayToBase64 } from '@/utils/binary-codec'
 import { logError } from '@/utils/error-handling'
+import { pickedAsGif } from '@/utils/file-types'
+import {
+  extractLatestTimerDirective,
+  timerWakeupPrompt,
+  type ScheduledTimer,
+} from '@tinfoil/chat-client/timers'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { chatActions } from './chat-actions'
 import { useChatList } from './chat-list'
@@ -24,7 +40,11 @@ import { uploadsAsImage } from './composer'
 import { deviceThreads, storeCutOff, storeRun } from './device-threads'
 import { drawsArtifact, FollowedArtifacts } from './followed-artifacts'
 import { claimGuestChats, useGuestHistory } from './guest-history'
-import { localThreadStore, memoryThreadStore } from './local-threads'
+import {
+  localDocumentText,
+  localThreadStore,
+  memoryThreadStore,
+} from './local-threads'
 import { OpenAttachments } from './open-attachments'
 import {
   onDevice,
@@ -35,8 +55,10 @@ import {
 } from './open-chat'
 import {
   ARTIFACT_VERSIONS_FEATURE,
+  BUNKER_STEER_FEATURE,
   ERROR_ACTIONS,
   ERROR_CODES,
+  RESEARCH_STEER_FEATURE,
   ROUTES,
 } from './protocol'
 import { useHarness } from './provider'
@@ -48,11 +70,16 @@ import {
 import {
   cutOffReplies,
   initialChat,
+  isRunning,
   isStopping,
   withReplies,
   type ChatState,
 } from './reducer'
-import { RunController, type DeviceRun } from './run-controller'
+import {
+  RunController,
+  type BunkerTimeoutDetail,
+  type DeviceRun,
+} from './run-controller'
 import { getView, reportHarnessError } from './runtime'
 import { HarnessError } from './sse'
 import { createStore, useStore } from './store'
@@ -61,11 +88,13 @@ import type {
   AttachmentDescriptor,
   GivenAnswers,
   QueueItem,
+  Session,
   Thread,
   Turn,
   Message as WireMessage,
 } from './types'
 import {
+  attachmentView,
   compactable,
   compactedView,
   compactionViews,
@@ -77,9 +106,33 @@ import {
   threadView,
   type ShownMessage,
 } from './view-model'
+import { WebTimerManager } from './web-timers'
 
 // A chat none of whose answers are saving.
 const NO_ANSWER_SAVES: Record<string, AnswerSaveStatus> = {}
+const BROWSER_IMAGE = /^image\/(?:jpeg|png|gif|webp|bmp)$/i
+const ARTIFACT_PREVIEW_WIDGET = 'render_artifact_preview'
+const QUESTIONS_WIDGET = 'render_questions'
+
+function answersResearchQuestions(list: ShownMessage[]): boolean {
+  if (list.at(-1)?.role !== 'user') return false
+  const prior = list.slice(0, -1)
+  const questionIndex = prior.findLastIndex(
+    (message) => message.role === 'user',
+  )
+  if (questionIndex < 0 || !prior[questionIndex].research) return false
+  return prior
+    .slice(questionIndex + 1)
+    .some(
+      (message) =>
+        message.role === 'assistant' &&
+        !message.research &&
+        (message.timeline ?? []).some(
+          (block) =>
+            block.type === 'tool_call' && block.name === QUESTIONS_WIDGET,
+        ),
+    )
+}
 
 export interface ThreadRoute {
   // The route names a chat stored on this device (/chat/local/:id).
@@ -119,6 +172,8 @@ export function useThread(
         presetChosen: false,
         chosenPresetId: null,
         modelChosen: false,
+        reasoningEffortChosen: false,
+        thinkingChosen: false,
         research: false,
       }),
       controller: new RunController(
@@ -138,6 +193,19 @@ export function useThread(
   const [followed] = useState(() => new FollowedArtifacts(api))
   // How many times the open chat was read again as its revision changed.
   const [rereads, setRereads] = useState(0)
+  const SECONDS_PER_MINUTE = 60
+  const SECONDS_PER_HOUR = 3600
+
+  function bunkerTimeoutTitle(runTimeoutSeconds?: number): string {
+    if (!runTimeoutSeconds || runTimeoutSeconds <= 0)
+      return 'This job reached the time limit'
+    if (runTimeoutSeconds % SECONDS_PER_HOUR === 0)
+      return `This job reached the ${runTimeoutSeconds / SECONDS_PER_HOUR}-hour limit`
+    if (runTimeoutSeconds % SECONDS_PER_MINUTE === 0)
+      return `This job reached the ${runTimeoutSeconds / SECONDS_PER_MINUTE}-minute limit`
+    return `This job reached the ${runTimeoutSeconds}-second limit`
+  }
+
   // The view of each message, kept until the message, whether it streams,
   // the reasoning summaries, why its reply stopped or whether it researches
   // change, so a message that did not change keeps its view.
@@ -150,6 +218,8 @@ export function useThread(
           summaries: ChatState['summaries']
           canceled: boolean
           truncated: boolean
+          bunkerTimeout: BunkerTimeoutDetail | undefined
+          bunkerConfig: Session['bunker']
           research: boolean
           view: Message
         }
@@ -267,6 +337,10 @@ export function useThread(
       chosenPresetId: null,
       modelChosen: false,
       webSearch: undefined,
+      reasoningEffort: undefined,
+      reasoningEffortChosen: false,
+      thinkingEnabled: undefined,
+      thinkingChosen: false,
       research: false,
     }))
   }, [controller, attachments, open])
@@ -284,6 +358,8 @@ export function useThread(
       (candidate) => candidate?.id === presetIdOf(current, profile),
     )
     if (!preset) return {}
+    const canOverrideReasoning =
+      !cloud || session?.features.promptPresetReasoning === true
     return {
       ...(!current.modelChosen &&
       typeof preset.model === 'string' &&
@@ -293,6 +369,16 @@ export function useThread(
       ...(current.webSearch === undefined &&
       typeof preset.webSearchEnabled === 'boolean'
         ? { webSearchEnabled: preset.webSearchEnabled }
+        : {}),
+      ...(canOverrideReasoning &&
+      !current.thinkingChosen &&
+      typeof preset.thinkingEnabled === 'boolean'
+        ? { thinkingEnabled: preset.thinkingEnabled }
+        : {}),
+      ...(canOverrideReasoning &&
+      !current.reasoningEffortChosen &&
+      isValidReasoningEffort(preset.reasoningEffort)
+        ? { reasoningEffort: preset.reasoningEffort }
         : {}),
     }
   }
@@ -438,6 +524,15 @@ export function useThread(
         presetChosen: true,
         chosenPresetId: thread.presetId ?? null,
         webSearch: undefined,
+        reasoningEffort: isValidReasoningEffort(thread.reasoningEffort)
+          ? thread.reasoningEffort
+          : undefined,
+        reasoningEffortChosen: false,
+        thinkingEnabled:
+          typeof thread.thinkingEnabled === 'boolean'
+            ? thread.thinkingEnabled
+            : undefined,
+        thinkingChosen: false,
       })
       // A run of the chat may still be live: one this page started, one a
       // reloaded page left behind, or one the harness names.
@@ -501,6 +596,42 @@ export function useThread(
   const openState = useStore(open)
   const state = useStore(controller.view)
   const deviceRuns = useStore(controller.deviceRuns)
+  const fireTimerRef = useRef<
+    (threadId: string, timer: ScheduledTimer) => boolean
+  >(() => false)
+  const timers = useMemo(
+    () =>
+      new WebTimerManager((threadId, timer) =>
+        fireTimerRef.current(threadId, timer),
+      ),
+    [],
+  )
+  useEffect(() => () => timers.dispose(), [timers])
+  const activeTimers = useStore(timers.active)
+  const appliedTimerMessage = useRef<string | null>(null)
+  const wasRunning = useRef(false)
+  fireTimerRef.current = (threadId, timer) => {
+    const current = open.get()
+    if (current.id !== threadId || current.loadingId) return false
+    const pendingMove = moving.get(threadId)
+    if (pendingMove) {
+      void pendingMove.then(
+        () => timers.flushDue(),
+        () => timers.flushDue(),
+      )
+      return false
+    }
+    const view = controller.view.get()
+    if (view.flagged) {
+      timers.cancel(threadId)
+      return false
+    }
+    if (isRunning(view)) return false
+    const sent = turns.send({ content: timerWakeupPrompt(timer.reason) })
+    if (!sent) return false
+    void sent.catch(report)
+    return true
+  }
   useGuestHistory(
     api,
     cloud &&
@@ -512,6 +643,7 @@ export function useThread(
   )
   const canceledMessages = useStore(controller.canceled)
   const truncatedMessages = useStore(controller.truncated)
+  const bunkerTimeouts = useStore(controller.bunkerTimeouts)
   const answerSaves = useStore(answers.status)
   // What the open chat's questions last sent the model of each widget's
   // answers, the same while that does not change.
@@ -571,6 +703,15 @@ export function useThread(
         chosenPresetId: thread.presetId ?? null,
         presetChosen: true,
         webSearch: undefined,
+        reasoningEffort: isValidReasoningEffort(thread.reasoningEffort)
+          ? thread.reasoningEffort
+          : undefined,
+        reasoningEffortChosen: false,
+        thinkingEnabled:
+          typeof thread.thinkingEnabled === 'boolean'
+            ? thread.thinkingEnabled
+            : undefined,
+        thinkingChosen: false,
       })
     })().catch((cause) => {
       if (cancelled || !shown()) return
@@ -614,7 +755,9 @@ export function useThread(
     // A blank chat follows the storage mode; a stored chat of the harness
     // cannot stay open once cloud sync is off.
     const current = open.get()
-    if (!current.id) patch({ local: !cloud || !!route.newChatLocal })
+    const nextLocal = !cloud || !!route.newChatLocal
+    if (!current.id)
+      patch({ local: nextLocal, ...(nextLocal ? { research: false } : {}) })
     else if (!cloud && !onDevice(current)) {
       reset()
       patch({ local: true })
@@ -657,6 +800,7 @@ export function useThread(
       currentKey = nextKey
       clearCloud()
       followed.clear()
+      timers.clearAll()
       if (onDevice(open.get())) return
       reset()
       opened.current = null
@@ -667,7 +811,7 @@ export function useThread(
       window.removeEventListener(ENCRYPTION_KEY_CHANGED_EVENT, clear)
       reset()
     }
-  }, [reset, clearCloud, followed, open, controller])
+  }, [reset, clearCloud, followed, timers, open, controller])
   // Converts a file into the descriptor the turn that uses it sends. An
   // image's descriptor carries the copy the harness gives models; the file
   // itself is kept apart, to show and download. The harness keeps the file a
@@ -716,13 +860,29 @@ export function useThread(
         chosenPresetId: next,
         modelChosen: false,
         webSearch: undefined,
+        reasoningEffort: undefined,
+        reasoningEffortChosen: false,
+        thinkingEnabled: undefined,
+        thinkingChosen: false,
       })
       return
     }
     patch({ presetChosen: true, chosenPresetId: next })
     const summary = await actions.update(threadId, { presetId: next })
     if (summary && open.get().id === threadId)
-      patch({ model: summary.model, webSearch: undefined })
+      patch({
+        model: summary.model,
+        webSearch: undefined,
+        reasoningEffort: isValidReasoningEffort(summary.reasoningEffort)
+          ? summary.reasoningEffort
+          : undefined,
+        reasoningEffortChosen: false,
+        thinkingEnabled:
+          typeof summary.thinkingEnabled === 'boolean'
+            ? summary.thinkingEnabled
+            : undefined,
+        thinkingChosen: false,
+      })
   }
   function newChat(options: { local?: boolean } = {}) {
     opened.current = null
@@ -736,11 +896,43 @@ export function useThread(
   const choice = presetChoice()
   const model = choice.model ?? (openState.model || pickedModel)
   const webSearch = openState.webSearch ?? choice.webSearchEnabled
+  const reasoningEffort = openState.reasoningEffort ?? choice.reasoningEffort
+  const thinkingEnabled = openState.thinkingEnabled ?? choice.thinkingEnabled
   const presetId = presetIdOf(openState, profile)
   const running =
     state.status === 'submitting' ||
     state.status === 'streaming' ||
     state.status === 'queued'
+  useEffect(() => {
+    const justFinished = wasRunning.current && !running
+    wasRunning.current = running
+    if (!justFinished || state.status !== 'idle' || state.stopping) return
+    const threadId = open.get().id
+    if (!threadId) return
+    const latestAssistant = [...state.messages]
+      .reverse()
+      .find((m) => m.role === 'assistant')
+    if (!latestAssistant || appliedTimerMessage.current === latestAssistant.id)
+      return
+    appliedTimerMessage.current = latestAssistant.id
+    const directive = extractLatestTimerDirective(state.messages)
+    if (!directive) return
+    if (directive.kind === 'set') {
+      timers.set(threadId, directive.timer)
+    } else {
+      timers.cancel(threadId)
+    }
+  }, [running, state.status, state.stopping, state.messages, open, timers])
+  useEffect(() => {
+    if (state.flagged && id) {
+      timers.cancel(id)
+    }
+  }, [state.flagged, id, timers])
+  useEffect(() => {
+    if (!running && !openState.loadingId && id && !state.flagged) {
+      timers.flushDue()
+    }
+  }, [id, openState.loadingId, running, state.flagged, timers])
   // A compaction the user asked for runs without a reply of its own.
   const compacting = running && !!state.compactTurn
   const isLocalChat = local && !temporary
@@ -784,6 +976,8 @@ export function useThread(
         (message.role === 'user' || !!message.isInterrupted))
     const truncated =
       !canceled && truncatedMessages.has(message.id) && !!message.isInterrupted
+    const bunkerTimeout = !canceled ? bunkerTimeouts.get(message.id) : undefined
+    const bunkerConfig = session?.bunker
     const research = message === researching
     const kept = views.get(message)
     if (
@@ -791,6 +985,8 @@ export function useThread(
       kept.summaries === state.summaries &&
       kept.canceled === canceled &&
       kept.truncated === truncated &&
+      kept.bunkerTimeout === bunkerTimeout &&
+      kept.bunkerConfig === bunkerConfig &&
       kept.research === research
     )
       return kept.view
@@ -798,14 +994,31 @@ export function useThread(
     const shown = research ? { ...viewed, research: true } : viewed
     const view = canceled
       ? { ...shown, canceledByUser: true }
-      : truncated
-        ? { ...shown, truncated: true }
-        : shown
+      : bunkerTimeout
+        ? {
+            ...shown,
+            bunkerTimeout: {
+              title:
+                bunkerTimeout.title ||
+                bunkerTimeoutTitle(bunkerConfig?.runTimeoutSeconds),
+              suggestion:
+                bunkerTimeout.suggestion ||
+                'Files made so far are still in this chat, so you can ask Chat to continue.',
+              ...(safeHttpsUrl(bunkerConfig?.dedicatedUrl)
+                ? { dedicatedUrl: safeHttpsUrl(bunkerConfig?.dedicatedUrl) }
+                : {}),
+            },
+          }
+        : truncated
+          ? { ...shown, truncated: true }
+          : shown
     views.set(message, {
       streaming,
       summaries: state.summaries,
       canceled,
       truncated,
+      bunkerTimeout,
+      bunkerConfig,
       research,
       view,
     })
@@ -817,10 +1030,14 @@ export function useThread(
       running && !compacting && !stopped && m === state.messages.at(-1),
     )
     if (!onDevice(openState) || !view.attachments?.length) return view
+    // The device holds the GIF a resized image was picked as.
+    const gifs = view.attachments.map(
+      (attachment) => attachment.animated || pickedAsGif(attachment),
+    )
     // An image stored without a thumbnail shows the bytes the chat holds, or
     // loads them as it shows; others load them when opened in the gallery.
-    const held = view.attachments.map((attachment) =>
-      attachment.thumbnailBase64
+    const held = view.attachments.map((attachment, index) =>
+      attachment.thumbnailBase64 || gifs[index]
         ? undefined
         : attachments.images.get(attachment.id),
     )
@@ -831,12 +1048,71 @@ export function useThread(
       ...view,
       attachments: view.attachments.map((attachment, index) => {
         const image = held[index]
-        return image ? { ...attachment, base64: image.base64 } : attachment
+        if (image) return { ...attachment, base64: image.base64 }
+        return gifs[index] ? { ...attachment, animated: true } : attachment
       }),
     }
     withHeldImages.set(view, { held, shown })
     return shown
   })
+  const lastShown = shownList.at(-1)
+  const steerableReply =
+    researching && !researching.research && !researching.isInterrupted
+      ? researching
+      : undefined
+  const activeStreamingRun =
+    !!id &&
+    !!state.runId &&
+    state.status === 'streaming' &&
+    !state.stopping &&
+    !compacting
+  const activeResearchRun =
+    activeStreamingRun &&
+    ((lastShown?.role === 'user' &&
+      (!!lastShown.research || answersResearchQuestions(shownList))) ||
+      !!steerableReply)
+  const streamingReplyView =
+    activeStreamingRun && messages.at(-1)?.role === 'assistant'
+      ? messages.at(-1)
+      : undefined
+  const streamingTimeline = streamingReplyView
+    ? withoutRetriedWidgetCalls(streamingReplyView.timeline ?? [])
+    : []
+  const activeBunkerRun =
+    activeStreamingRun &&
+    !activeResearchRun &&
+    streamingTimeline.some((block) => block.type === 'bunker_step')
+  const reportShowing =
+    activeResearchRun && streamingReplyView
+      ? segmentTimeline(streamingTimeline, true).some(
+          (segment) =>
+            segment.kind === 'block' &&
+            (segment.block.type === 'content' ||
+              (segment.block.type === 'tool_call' &&
+                (segment.block.name === ARTIFACT_PREVIEW_WIDGET ||
+                  segment.block.name === QUESTIONS_WIDGET))),
+        )
+      : false
+  const lastVisibleBlock = activeBunkerRun
+    ? streamingTimeline.findLast((block) => !isInvisibleBlock(block))
+    : undefined
+  const bunkerAnswering =
+    lastVisibleBlock?.type === 'content' ||
+    (lastVisibleBlock?.type === 'tool_call' &&
+      lastVisibleBlock.name === QUESTIONS_WIDGET)
+  const steerKind: 'research' | 'bunker' | null =
+    cloud && !onDevice(openState)
+      ? activeResearchRun &&
+        !reportShowing &&
+        session?.features[RESEARCH_STEER_FEATURE] === true
+        ? 'research'
+        : activeBunkerRun &&
+            !bunkerAnswering &&
+            session?.features[BUNKER_STEER_FEATURE] === true
+          ? 'bunker'
+          : null
+      : null
+  const canSteerResearch = steerKind !== null
   // The open chat is as recent as the latest message it shows, as one just
   // sent, before the list reports it.
   let shownActivity = 0
@@ -859,6 +1135,7 @@ export function useThread(
     running ||
       deviceRuns.size > 0 ||
       changes.size > 0 ||
+      Object.keys(activeTimers).length > 0 ||
       (temporary && messageCount > 0),
   )
   // The same list while nothing it shows changes, so a title the user just
@@ -999,7 +1276,14 @@ export function useThread(
     text: item.content ?? '',
     ...(item.quote ? { quote: item.quote } : {}),
     ...(item.attachments?.length
-      ? { attachments: queuedAttachmentViews(item.attachments) }
+      ? {
+          attachments: queuedAttachmentViews(item.attachments).map(
+            (attachment) => {
+              const pickedGif = attachments.pickedGif(attachment.id)
+              return pickedGif ? { ...attachment, pickedGif } : attachment
+            },
+          ),
+        }
       : {}),
     ...(sending ? { sending } : {}),
   })
@@ -1016,15 +1300,23 @@ export function useThread(
     favoriteIds,
     model,
     setModel: (next: string) => patch({ model: next, modelChosen: true }),
+    reasoningEffort,
+    setReasoningEffort: (next: ReasoningEffort) =>
+      patch({ reasoningEffort: next, reasoningEffortChosen: true }),
+    thinkingEnabled,
+    setThinkingEnabled: (next: boolean) =>
+      patch({ thinkingEnabled: next, thinkingChosen: true }),
     presetId,
     selectPreset,
     // Deep research searches the web, so turning web search off turns it off.
     setWebSearch: (next: boolean) =>
       patch({ webSearch: next, ...(next ? {} : { research: false }) }),
-    research: openState.research,
-    setResearch: (next: boolean) => patch({ research: next }),
+    research: cloud && !onDevice(openState) && openState.research,
+    setResearch: (next: boolean) =>
+      patch({ research: next && cloud && !onDevice(open.get()) }),
     temporary,
-    setTemporary: (next: boolean) => patch({ temporary: next }),
+    setTemporary: (next: boolean) =>
+      patch({ temporary: next, ...(next ? { research: false } : {}) }),
     local: isLocalChat,
     cloud,
     loading,
@@ -1051,6 +1343,8 @@ export function useThread(
       !compacting
         ? { threadId: id, runId: state.runId }
         : null,
+    canSteerResearch,
+    steerKind,
     // The harness stores the open chat as it shows: it opened from the
     // harness, or its last run ended once the harness saved it.
     synced:
@@ -1093,6 +1387,10 @@ export function useThread(
     // The versions the open stored chat's replies drew, by drawing, as the
     // harness last followed them to their latest versions.
     artifactVersions: followedChat ? followedChats[followedChat] : undefined,
+    activeTimer: id ? activeTimers[id] : undefined,
+    cancelTimer: () => {
+      if (id) timers.cancel(id)
+    },
     queue,
     contextUsage: summary?.contextUsage ?? undefined,
     error: failure?.message || state.error?.message || '',
@@ -1130,7 +1428,28 @@ export function useThread(
       if (!current.id && !current.model) patch({ model: pickedModel })
       return turns.send(fields)
     },
+    converse(fields: Pick<Turn, 'options'>, signal: AbortSignal) {
+      const current = open.get()
+      if (!current.id && !current.model) patch({ model: pickedModel })
+      return turns.converse(fields, signal)
+    },
     ...actions,
+    async remove(threadId: string) {
+      await actions.remove(threadId)
+      timers.cancel(threadId)
+    },
+    async removeAll(options?: Parameters<typeof actions.removeAll>[0]) {
+      const result = await actions.removeAll(options)
+      if (options?.keepFavorites) {
+        const keep = new Set(favoriteIds)
+        for (const tid of Object.keys(timers.active.get())) {
+          if (!keep.has(tid)) timers.cancel(tid)
+        }
+      } else {
+        timers.clearAll()
+      }
+      return result
+    },
     // A temporary chat saved while its reply streams is kept once no run of
     // it is left, so the reply is stored with it, unless it was left first.
     async saveTemporary() {
@@ -1160,6 +1479,25 @@ export function useThread(
       if (open.get().id === threadId) return actions.saveTemporary()
     },
     upload,
+    previewUpload(descriptor: AttachmentDescriptor): UIAttachment {
+      const view = attachmentView(descriptor)
+      if (view.type === 'document')
+        return {
+          ...view,
+          textContent: localDocumentText(descriptor),
+          pages: descriptor.pages,
+        }
+      const pickedGif = attachments.pickedGif(descriptor.id)
+      if (pickedGif) return { ...view, base64: descriptor.base64, pickedGif }
+      const original = attachments.originals.get(descriptor.id)
+      if (original && BROWSER_IMAGE.test(original.mimeType))
+        return {
+          ...view,
+          base64: original.base64,
+          mimeType: original.mimeType,
+        }
+      return { ...view, base64: descriptor.base64 }
+    },
     loadImage: (attachment: UIAttachment, signal?: AbortSignal) =>
       openStore().image(open.get().id, attachment, signal),
     // The file an attachment of the open chat was uploaded as, which the
@@ -1199,7 +1537,13 @@ export function useThread(
     newChat,
     // Deletes the chats of a project the harness stores.
     async removeProjectChats(projectId: string) {
+      const projectThreadIds = new Set(
+        [...list.cloudListed, ...list.pinnedListed]
+          .filter((thread) => thread.projectId === projectId)
+          .map((thread) => thread.id),
+      )
       await api.post(ROUTES.deleteAll, { projectId })
+      for (const tid of projectThreadIds) timers.cancel(tid)
       newChat()
       await list.refresh()
     },

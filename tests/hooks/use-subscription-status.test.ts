@@ -6,11 +6,12 @@ import {
 import {
   hasActiveSubscription,
   readCachedSubscriptionStatus,
+  useSubscriptionDetails,
   useSubscriptionStatus,
 } from '@/hooks/use-subscription-status'
 import { enterWorkspace } from '@/services/workspaces'
 import { act, renderHook } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const clerkState = vi.hoisted(() => ({
   isLoaded: false,
@@ -168,4 +169,95 @@ describe('useSubscriptionStatus in an organization workspace', () => {
       JSON.parse(localStorage.getItem(SETTINGS_CACHED_SUBSCRIPTION_STATUS)!),
     ).toMatchObject({ userId: 'user_123', chat_subscription_active: false })
   })
+})
+
+describe('useSubscriptionDetails', () => {
+  const futureExpiration = '2027-01-07T12:00:00Z'
+
+  beforeEach(() => {
+    vi.useFakeTimers({
+      toFake: ['Date'],
+      now: new Date('2026-12-07T12:00:00Z'),
+    })
+    clerkState.isLoaded = true
+    clerkState.user = { id: 'user_123', publicMetadata: {} }
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it.each([
+    {
+      label: 'Google Play',
+      storeMetadata: 'play_store',
+      expectedStore: 'play_store',
+    },
+    {
+      label: 'App Store',
+      storeMetadata: 'app_store',
+      expectedStore: 'app_store',
+    },
+    {
+      label: 'missing store metadata',
+      storeMetadata: undefined,
+      expectedStore: 'app_store',
+    },
+    {
+      label: 'unrecognized store metadata',
+      storeMetadata: 'unknown_store',
+      expectedStore: 'app_store',
+    },
+  ])(
+    'resolves mobile store for RevenueCat subscription ($label)',
+    ({ storeMetadata, expectedStore }) => {
+      clerkState.user = {
+        id: 'user_123',
+        publicMetadata: {
+          chat_subscription_status: 'active',
+          chat_subscription_source: 'ios_revenuecat',
+          ...(storeMetadata !== undefined
+            ? { chat_subscription_store: storeMetadata }
+            : {}),
+          chat_subscription_expires_at: futureExpiration,
+        },
+      }
+
+      const { result } = renderHook(() => useSubscriptionDetails())
+
+      expect(result.current).toEqual({
+        source: 'ios_revenuecat',
+        store: expectedStore,
+        endsAt: new Date(futureExpiration),
+      })
+    },
+  )
+
+  it.each([
+    { source: 'stripe', storeMetadata: 'play_store' },
+    { source: 'backoffice', storeMetadata: undefined },
+    { source: undefined, storeMetadata: 'play_store' },
+  ])(
+    'returns no mobile store when source is $source',
+    ({ source, storeMetadata }) => {
+      clerkState.user = {
+        id: 'user_123',
+        publicMetadata: {
+          chat_subscription_status: 'active',
+          ...(source !== undefined ? { chat_subscription_source: source } : {}),
+          ...(storeMetadata !== undefined
+            ? { chat_subscription_store: storeMetadata }
+            : {}),
+        },
+      }
+
+      const { result } = renderHook(() => useSubscriptionDetails())
+
+      expect(result.current).toEqual({
+        source: source ?? null,
+        store: null,
+        endsAt: null,
+      })
+    },
+  )
 })

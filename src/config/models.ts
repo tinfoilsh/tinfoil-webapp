@@ -5,8 +5,11 @@ export {
   findSelectableModel,
   getAutoModel,
   getSelectableChatModels,
+  supportsReasoningEffort,
+  supportsThinkingToggle,
   type AutoIntelligenceLevelId,
   type BaseModel,
+  type ReasoningEffort,
 } from '@tinfoil/chat-client/models'
 
 export const getAutoIntelligenceLevels = () =>

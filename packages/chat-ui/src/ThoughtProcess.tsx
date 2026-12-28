@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ComponentType,
+  type ReactNode,
 } from 'react'
 import { formatElapsed } from './format-duration'
 import { StepMarkdown } from './StepMarkdown'
@@ -24,6 +25,7 @@ export interface ThoughtProcessProps {
   summary?: string
   // A step of a group shows its thoughts in the group's box.
   inGroup?: boolean
+  copyAction?: ReactNode
   // What renders the thoughts' Markdown.
   Markdown?: ComponentType<{ content: string; isStreaming?: boolean }>
 }
@@ -62,6 +64,7 @@ export const ThoughtProcess = memo(function ThoughtProcess({
   startedAt,
   summary,
   inGroup = false,
+  copyAction,
   Markdown = StepMarkdown,
 }: ThoughtProcessProps) {
   const [isExpanded, setIsExpanded] = useState(false)
@@ -257,11 +260,16 @@ export const ThoughtProcess = memo(function ThoughtProcess({
           <div
             ref={contentRef}
             className={cn(
-              'text-sm text-content-primary/70',
+              'group/thought relative text-sm text-content-primary/70',
               inGroup ? 'pb-2' : cn(STEP_BOX_CLASS_NAME, 'px-3 py-2'),
             )}
             translate="no"
           >
+            {copyAction && thoughts.trim() && (
+              <div className="pointer-events-none absolute right-1 top-1 z-10 rounded bg-surface-chat-background opacity-0 transition-opacity group-hover/thought:pointer-events-auto group-hover/thought:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100">
+                {copyAction}
+              </div>
+            )}
             <Markdown content={thoughts} isStreaming={isThinking} />
           </div>
         )}
