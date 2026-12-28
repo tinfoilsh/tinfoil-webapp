@@ -23,7 +23,7 @@ function dropRunawayCopies(svg: Element) {
       use.getAttribute('xlink:href'),
     ].filter((link) => link !== null)
     // A browser would decode escapes and trim spaces before matching an id.
-    if (links.every((link) => /^#[\w.:-]+$/.test(link))) {
+    if (links.length > 0 && links.every((link) => /^#[\w.:-]+$/.test(link))) {
       return [{ use, linkedIds: links.map((link) => link.slice(1)) }]
     }
     use.remove()
@@ -36,7 +36,7 @@ function dropRunawayCopies(svg: Element) {
     if (parent) use.remove()
   }
   // Each pass keeps only the copies that link to one still in the list.
-  let chained = copies
+  let chained = copies.filter(({ use }) => svg.contains(use))
   for (let links = 0; links < MAX_CHAINED_COPIES; links++) {
     const chainedIds = new Set(chained.map(({ use }) => use.id))
     chained = chained.filter(({ linkedIds }) =>

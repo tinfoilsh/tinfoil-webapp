@@ -307,6 +307,38 @@ describe('code previews', () => {
     ).toEqual(['#gpPt3', '#gpPt11', '#gpPt12'])
   })
 
+  it('counts only surviving definitions when a removed copy shares a marker id', () => {
+    const document = previewedSvg(`<svg xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <path id="marker" d="M0 0L1 1"/>
+        <g id="legend"><use id="marker" href="#dot"/></g>
+        <use id="rotated" href="#marker" transform="rotate(45)"/>
+        <use id="filled" href="#rotated" fill="blue"/>
+      </defs>
+      <use id="key" href="#legend"/>
+      <use id="point" href="#filled"/>
+    </svg>`)
+    expect([...document.querySelectorAll('use')].map((use) => use.id)).toEqual([
+      'rotated',
+      'filled',
+      'key',
+      'point',
+    ])
+  })
+
+  it('keeps local chart references and drops missing or external links', () => {
+    const document = previewedSvg(`<svg xmlns="http://www.w3.org/2000/svg">
+      <path id="letter" d="M0 0L1 1"/>
+      <use id="local" href="#letter" xlink:href="#letter"/>
+      <use id="empty"/>
+      <use href="https://example.org/chart.svg#letter"/>
+      <use href="#letter" xlink:href="other.svg#letter"/>
+    </svg>`)
+    expect([...document.querySelectorAll('use')].map((use) => use.id)).toEqual([
+      'local',
+    ])
+  })
+
   it('runs HTML previews on the sandbox origin, only after it is ready', () => {
     const contentWindowGetter = Object.getOwnPropertyDescriptor(
       HTMLIFrameElement.prototype,
