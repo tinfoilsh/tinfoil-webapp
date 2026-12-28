@@ -1,6 +1,7 @@
 import { useBunkerPanelState } from '@/components/chat/bunker-panel'
 import { ChatInterface } from '@/components/chat/chat-interface'
 import { ProjectProvider } from '@/components/project/project-provider'
+import { useToast } from '@/hooks/use-toast'
 import { HarnessError } from '@/services/harness/sse'
 import type {
   MessageAttachment as AttachmentDescriptor,
@@ -786,6 +787,10 @@ it('shows running Bunker step count and steers an active Bunker run until answer
 })
 
 it('shows an inline Bunker error notice without a toast when a late steer fails after answer text starts', async () => {
+  const { result: toastState } = renderHook(() => useToast())
+  act(() => {
+    toastState.current.dismiss()
+  })
   openChat([], undefined, {
     ...testSession,
     features: {
@@ -921,6 +926,7 @@ it('shows an inline Bunker error notice without a toast when a late steer fails 
   expect(alert).toHaveTextContent('Could not steer Bunker')
   expect(alert).toHaveTextContent('This reply is already finishing')
   expect(input).toHaveValue('Make it blue')
+  expect(toastState.current.toasts.filter((item) => item.open)).toEqual([])
 
   fireEvent.click(
     screen.getByRole('button', { name: 'Dismiss steering error' }),

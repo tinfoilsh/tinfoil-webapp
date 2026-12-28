@@ -1053,6 +1053,7 @@ export function ChatInterface({
   }
   const retryLastMessage = () => {
     if (generationBlocked) return
+    setSteerError(null)
     void thread.retry({ options }).catch(thread.report)
   }
   // Once the API credits are accepted, the send the hourly limit refused
