@@ -136,8 +136,7 @@ export function NativeBackupRestore({
   return (
     <div className="space-y-3">
       <div className="font-aeonik-fono text-xs text-content-muted">
-        Restore your cloud and local chats, projects, and settings from a
-        Tinfoil backup archive.
+        Restore chats, projects, and files from a Tinfoil backup ZIP.
       </div>
       <input
         ref={input}

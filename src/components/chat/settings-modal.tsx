@@ -1609,6 +1609,12 @@ export function SettingsModal({
   // kept on this device; Claude's project files always go to the cloud, which
   // keeps projects.
   const importsOffered = Boolean(isSignedIn && isPremium)
+  const canRestoreBackup = Boolean(
+    isSignedIn &&
+    canTransferProjectData(Boolean(isPremium)) &&
+    user?.id &&
+    encryptionKey,
+  )
   const importsOnDevice = !cloudSyncEnabled
   const importTarget: ImportTarget = importsOnDevice ? 'device' : 'cloud'
 
@@ -3952,39 +3958,33 @@ ${encryptionKey.replace('key_', '')}
                     <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                       Import
                     </h3>
-                    {isSignedIn &&
-                      canTransferProjectData(Boolean(isPremium)) &&
-                      user?.id &&
-                      encryptionKey && (
-                        <div
-                          className={cn(
-                            'rounded-lg border border-border-subtle',
-                            isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-                          )}
-                        >
-                          <ImportAccordionHeader
-                            title="Import from Tinfoil archive"
-                            panelId={`${importSectionId}-tinfoil-archive`}
-                            expanded={openImportSection === 'tinfoil-archive'}
-                            onToggle={() =>
-                              toggleImportSection('tinfoil-archive')
-                            }
-                          />
-                          <div
-                            id={`${importSectionId}-tinfoil-archive`}
-                            hidden={openImportSection !== 'tinfoil-archive'}
-                            className="border-t border-border-subtle p-4"
-                          >
-                            <NativeBackupRestore
-                              available
-                              ownerId={user.id}
-                              isDarkMode={isDarkMode}
-                              onChatsUpdated={onChatsUpdated}
-                              onProjectsUpdated={refreshProjects}
-                            />
-                          </div>
-                        </div>
+                    <div
+                      hidden={!canRestoreBackup}
+                      className={cn(
+                        'rounded-lg border border-border-subtle',
+                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
                       )}
+                    >
+                      <ImportAccordionHeader
+                        title="Import from Tinfoil archive"
+                        panelId={`${importSectionId}-tinfoil-archive`}
+                        expanded={openImportSection === 'tinfoil-archive'}
+                        onToggle={() => toggleImportSection('tinfoil-archive')}
+                      />
+                      <div
+                        id={`${importSectionId}-tinfoil-archive`}
+                        hidden={openImportSection !== 'tinfoil-archive'}
+                        className="border-t border-border-subtle p-4"
+                      >
+                        <NativeBackupRestore
+                          available={canRestoreBackup}
+                          ownerId={user?.id}
+                          isDarkMode={isDarkMode}
+                          onChatsUpdated={onChatsUpdated}
+                          onProjectsUpdated={refreshProjects}
+                        />
+                      </div>
+                    </div>
                     {!importsOffered && (
                       <div className="font-aeonik-fono text-xs text-content-muted">
                         Importing chats from ChatGPT, Claude or Tinfoil requires
