@@ -140,6 +140,9 @@ describe('usePasskeyBackup', () => {
     expect(result.current.manualRecoveryNeeded).toBe(false)
     expect(result.current.passkeyFirstTimePromptAvailable).toBe(false)
     expect(result.current.passkeyRetryAvailable).toBe(true)
+    act(() => result.current.dismissBackupWarning())
+    expect(result.current.cloudSyncCheckFailed).toBe(false)
+    expect(result.current.passkeySetupFailed).toBe(false)
   })
 
   it('recovers a saved passkey after a failed lookup without requiring enrollment support', async () => {

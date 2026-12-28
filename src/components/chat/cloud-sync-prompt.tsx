@@ -2,11 +2,11 @@ import { TfBoxX, TfChevronRight } from '@tinfoilsh/tinfoil-icons'
 import { TfRefreshTwoArrowsAnimated } from '@tinfoilsh/tinfoil-icons/animated'
 
 export function CloudSyncPrompt({
-  recovery,
+  mode,
   onOpen,
   onDismiss,
 }: {
-  recovery: 'passkey' | 'key' | null
+  mode: 'passkey' | 'key' | 'setup' | 'retry'
   onOpen: () => void
   onDismiss: () => void
 }) {
@@ -24,16 +24,22 @@ export function CloudSyncPrompt({
         />
         <span className="flex min-w-0 flex-col gap-0.5">
           <span className="inline-flex items-center gap-1 font-medium text-content-primary">
-            {recovery ? 'Unlock Cloud Sync' : 'Enable Cloud Sync'}
+            {mode === 'retry'
+              ? 'Retry Cloud Sync'
+              : mode === 'setup'
+                ? 'Enable Cloud Sync'
+                : 'Unlock Cloud Sync'}
             <TfChevronRight
               className="size-3 transition-transform group-hover:translate-x-0.5"
               aria-hidden
             />
           </span>
           <span className="text-pretty text-xs leading-[1.125rem] sm:text-sm">
-            {recovery
-              ? `Use your ${recovery === 'passkey' ? 'passkey' : 'encryption key'} to open your saved chats on this device.`
-              : 'Back up your encrypted chats, sync across devices, and use Bunkers.'}
+            {mode === 'retry'
+              ? 'We couldn’t check for a backup. Check your connection and try again.'
+              : mode === 'setup'
+                ? 'Back up your encrypted chats, sync across devices, and use Bunkers.'
+                : `Use your ${mode === 'passkey' ? 'passkey' : 'encryption key'} to open your saved chats on this device.`}
           </span>
         </span>
       </button>

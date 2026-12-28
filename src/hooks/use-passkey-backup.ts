@@ -1280,6 +1280,7 @@ export function usePasskeyBackup({
         return {
           ...prev,
           passkeySetupFailed: false,
+          cloudSyncCheckFailed: false,
           manualRecoveryNeeded: false,
         }
       })
@@ -1447,7 +1448,26 @@ export function usePasskeyBackup({
     )
       return
 
+    // Ask the hook to re-surface the passkey-recovery modal. Used when the
+    // user clicks "Enable Cloud Sync" from the sidebar/settings after
+    // previously dismissing the recovery prompt. Only succeeds when PRF is
+    // supported, there is no local encryption key, and the backend has a
+    // registered passkey credential for this user. Clears the persistent
+    // dismiss flag so the recovery modal reopens, and flips
+    // `passkeyRecoveryNeeded` back to true so `chat-interface` routes the
+    // modal to the passkey-recovery step. Returns true if the recovery
+    // prompt was made available; false if the caller should fall through to
+    // another flow (first-time setup or manual key).
     if (prompt.passkeyRecoveryNeeded) passkeyRecoveryDismissedFlag.clear()
+
+    // Ask the hook to re-show the first-time setup prompt modal. Used when
+    // the user clicks "Enable Cloud Sync" from the sidebar/settings after
+    // previously dismissing the prompt. Only succeeds when PRF is supported
+    // AND the backend has no remote passkey credential or encrypted data —
+    // first-time setup would otherwise generate a new key that couldn't
+    // decrypt anything already stored remotely. Returns true if the prompt
+    // was made available; false if the caller should route through the
+    // manual-key flow instead.
     if (prompt.passkeyFirstTimePromptAvailable)
       firstTimePromptDismissedFlag.clear()
     if (prompt.manualRecoveryNeeded) manualRecoveryDismissedFlag.clear()
@@ -1487,29 +1507,11 @@ export function usePasskeyBackup({
     })
   }, [state.passkeyRecoveryNeeded])
 
+  // Both entry points classify one registry response. Only the caller
+  // can apply the result or clear dismissals after checking the session.
   async function readCloudSyncPrompt() {
     const credentialState = await getPasskeyCredentialState()
-
-    // Ask the hook to re-surface the passkey-recovery modal. Used when the
-    // user clicks "Enable Cloud Sync" from the sidebar/settings after
-    // previously dismissing the recovery prompt. Only succeeds when PRF is
-    // supported, there is no local encryption key, and the backend has a
-    // registered passkey credential for this user. Clears the persistent
-    // dismiss flag so the recovery modal reopens, and flips
-    // `passkeyRecoveryNeeded` back to true so `chat-interface` routes the
-    // modal to the passkey-recovery step. Returns true if the recovery
-    // prompt was made available; false if the caller should fall through to
-    // another flow (first-time setup or manual key).
     const recover = credentialState === 'exists' && canRequestPasskey()
-
-    // Ask the hook to re-show the first-time setup prompt modal. Used when
-    // the user clicks "Enable Cloud Sync" from the sidebar/settings after
-    // previously dismissing the prompt. Only succeeds when PRF is supported
-    // AND the backend has no remote passkey credential or encrypted data —
-    // first-time setup would otherwise generate a new key that couldn't
-    // decrypt anything already stored remotely. Returns true if the prompt
-    // was made available; false if the caller should route through the
-    // manual-key flow instead.
     const canEnroll = credentialState === 'empty' && (await isPrfSupported())
     const manual =
       credentialState === 'manual' || (credentialState === 'exists' && !recover)

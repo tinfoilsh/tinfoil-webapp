@@ -16,6 +16,7 @@ import {
   PasskeyTimeoutError,
   PrfNotSupportedError,
 } from '@/services/passkey'
+import { isCloudSyncEnabled } from '@/utils/cloud-sync-settings'
 import {
   act,
   fireEvent,
@@ -183,12 +184,12 @@ function view() {
 }
 
 it.each([
-  [1440, { manualRecoveryNeeded: true }, 'Encryption Key'],
-  [390, { passkeyRecoveryNeeded: true }, 'Unlock Your Chats'],
-  [1440, { passkeyFirstTimePromptAvailable: true }, 'Encrypted Backups & Sync'],
+  [1440, 'Encryption Key', { manualRecoveryNeeded: true }],
+  [390, 'Unlock Your Chats', { passkeyRecoveryNeeded: true }],
+  [1440, 'Encrypted Backups & Sync', { passkeyFirstTimePromptAvailable: true }],
 ] as const)(
   'waits for a welcome card click at %i before opening %s',
-  async (width, state, title) => {
+  async (width, title, state) => {
     vi.stubGlobal('innerWidth', width)
     signIn({ profile: { hasSeenOnboarding: true } })
     passkey.state = state
@@ -249,8 +250,9 @@ it('waits for the backup check before setup continues', async () => {
   expect(continueButton).toBeEnabled()
 })
 
-it('retries an unavailable backup check without offering a new key', async () => {
-  passkey.state = { passkeySetupFailed: true }
+it('retries an unavailable backup check from the welcome card without offering a new key', async () => {
+  signIn({ profile: { hasSeenOnboarding: true } })
+  passkey.state = { passkeySetupFailed: true, cloudSyncCheckFailed: true }
   passkey.showCloudSyncPrompt
     .mockImplementationOnce(async () => {
       passkey.state = { cloudSyncCheckFailed: true }
@@ -258,9 +260,13 @@ it('retries an unavailable backup check without offering a new key', async () =>
     .mockImplementationOnce(async () => {
       passkey.state = { passkeyRecoveryNeeded: true }
     })
-  render(view())
+  render(
+    <ProjectProvider>
+      <ChatInterface />
+    </ProjectProvider>,
+  )
   fireEvent.click(
-    (await screen.findAllByRole('button', { name: 'Enable Cloud Sync' }))[0],
+    await screen.findByRole('button', { name: /^Retry Cloud Sync/ }),
   )
   const retry = await screen.findByRole('button', { name: 'Try Again' })
   expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
@@ -273,6 +279,33 @@ it('retries an unavailable backup check without offering a new key', async () =>
     screen.getByRole('button', { name: 'Unlock with Passkey' }),
   ).toBeEnabled()
 })
+
+it.each([
+  ['manual', { manualRecoveryNeeded: true }],
+  ['passkey', { passkeyRecoveryNeeded: true }],
+] as const)(
+  'turns off keyless sync when skipping %s recovery',
+  async (_, state) => {
+    signIn({ cloud: true, locked: true, profile: { hasSeenOnboarding: true } })
+    const skip = vi.fn()
+    passkey.state = { ...state, skipPasskeyRecovery: skip }
+    passkey.showCloudSyncPrompt.mockResolvedValue(undefined)
+    render(
+      <ProjectProvider>
+        <ChatInterface />
+      </ProjectProvider>,
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: /^Unlock Cloud Sync .+/ }),
+    )
+    const button = await screen.findByRole('button', { name: 'Skip for Now' })
+    expect(isCloudSyncEnabled()).toBe(true)
+    fireEvent.click(button)
+    expect(isCloudSyncEnabled()).toBe(false)
+    expect(skip).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  },
+)
 
 // A key this account registered, which the user enters again on this device.
 const RESTORED_KEY = `key_${'ar'.repeat(32)}`

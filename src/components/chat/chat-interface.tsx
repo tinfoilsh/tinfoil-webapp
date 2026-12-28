@@ -2174,9 +2174,20 @@ export function ChatInterface({
   // first passkey setup starts here so the cloud sync intro shows first.
   // Without cloud sync every chat stays on this device.
   const cloudSyncPromptAvailable =
+    cloudSyncCheckFailed ||
     passkeyRecoveryNeeded ||
     passkeyFirstTimePromptAvailable ||
     promptForManualRecovery
+  const closeCloudSyncSetup = () => {
+    setShowCloudSyncSetupModal(false)
+    if (passkeyFirstTimePromptAvailable) dismissFirstTimePasskeyPrompt()
+    // The reset is told once, not on every visit.
+    else if (passkeyRecoveryNeeded || manualRecoveryNeeded)
+      skipPasskeyRecovery()
+    if (!encryptionService.getKey() && isCloudSyncEnabled()) {
+      setCloudSyncEnabled(false)
+    }
+  }
   // The chat service's chats close once cloud sync is off, and the page
   // leaves the link of the one that was open.
   const previousCloudSync = useRef(cloudSyncEnabled)
@@ -2640,18 +2651,18 @@ export function ChatInterface({
     !isTemporaryMode &&
     !streamError && (
       <CloudSyncPrompt
-        recovery={
-          passkeyRecoveryNeeded
-            ? 'passkey'
-            : promptForManualRecovery
-              ? 'key'
-              : null
+        mode={
+          cloudSyncCheckFailed
+            ? 'retry'
+            : passkeyRecoveryNeeded
+              ? 'passkey'
+              : promptForManualRecovery
+                ? 'key'
+                : 'setup'
         }
         onOpen={handleOpenCloudSyncSetup}
         onDismiss={
-          passkeyFirstTimePromptAvailable
-            ? dismissFirstTimePasskeyPrompt
-            : skipPasskeyRecovery
+          cloudSyncCheckFailed ? dismissBackupWarning : closeCloudSyncSetup
         }
       />
     )
@@ -3974,17 +3985,7 @@ export function ChatInterface({
       {showCloudSyncSetupModal && (
         <CloudSyncSetupModal
           isOpen={showCloudSyncSetupModal}
-          onClose={() => {
-            setShowCloudSyncSetupModal(false)
-            if (passkeyFirstTimePromptAvailable) {
-              dismissFirstTimePasskeyPrompt()
-            }
-            // The reset is told once, not on every visit.
-            if (promptForManualRecovery) skipPasskeyRecovery()
-            if (!encryptionService.getKey() && isCloudSyncEnabled()) {
-              setCloudSyncEnabled(false)
-            }
-          }}
+          onClose={closeCloudSyncSetup}
           onSetupComplete={async (key: string, mode, startFresh) => {
             try {
               await handleKeyChanged(key, { mode, startFresh })
@@ -4019,10 +4020,6 @@ export function ChatInterface({
               : undefined
           }
           isPasskeySetupBusy={isFirstTimePasskeySetupBusy}
-          onSkipRecovery={() => {
-            skipPasskeyRecovery()
-            setShowCloudSyncSetupModal(false)
-          }}
           onRecoverWithPasskey={async () => {
             const key = await recoverWithPasskey()
             if (!key) return false
