@@ -37,6 +37,10 @@ import {
 import { AnimatePresence, motion } from 'framer-motion'
 import type { FormEvent, RefObject } from 'react'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  ComposerErrorNotice,
+  type ComposerError,
+} from './components/composer-error-notice'
 import { ComposerFilePreview } from './components/composer-file-preview'
 import {
   COMPACT_LABEL,
@@ -46,10 +50,6 @@ import {
 } from './components/context-usage-indicator'
 import { DictationNotice } from './components/dictation-notice'
 import { UnsavedImagesNotice } from './components/unsaved-images-notice'
-import {
-  UploadErrorNotice,
-  type UploadError,
-} from './components/upload-error-notice'
 import { CONSTANTS } from './constants'
 import { subscribeToChatTextSize } from './hooks/use-chat-text-size'
 import { useEnterToNewline } from './hooks/use-enter-to-newline'
@@ -87,7 +87,7 @@ type ChatInputProps = {
   handleDocumentUpload?: (file: File) => Promise<void>
   processedDocuments?: ProcessedDocument[]
   removeDocument?: (id: string) => void
-  uploadError?: UploadError | null
+  uploadError?: ComposerError | null
   onDismissUploadError?: () => void
   isPremium?: boolean
   hasMessages?: boolean
@@ -102,7 +102,7 @@ type ChatInputProps = {
   // Sends a live steering note to an active deep research or Bunker run.
   onSteerResearch?: () => void
   isSteering?: boolean
-  steerError?: UploadError | null
+  steerError?: ComposerError | null
   onDismissSteerError?: () => void
   connectors?: ComposerConnectors
   // A spoken conversation in the chat, where the chat can have one.
@@ -683,9 +683,10 @@ export const ChatInput = memo(function ChatInput({
 
           {imagesUnsaved && <UnsavedImagesNotice className="mb-3" />}
           {uploadError && onDismissUploadError && (
-            <UploadErrorNotice
+            <ComposerErrorNotice
               error={uploadError}
               onDismiss={onDismissUploadError}
+              dismissLabel="Dismiss upload error"
               className="mb-3"
             />
           )}
@@ -695,7 +696,7 @@ export const ChatInput = memo(function ChatInput({
             </div>
           )}
           {steerError && onDismissSteerError && (
-            <UploadErrorNotice
+            <ComposerErrorNotice
               error={steerError}
               onDismiss={onDismissSteerError}
               dismissLabel="Dismiss steering error"

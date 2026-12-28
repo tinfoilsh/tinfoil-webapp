@@ -21,8 +21,8 @@ import {
   getChatContentBottomScrollTop,
   getChatPromptScrollTop,
 } from './chat-scroll'
+import type { ComposerError } from './components/composer-error-notice'
 import { UnsavedImagesProvider } from './components/unsaved-images-notice'
-import type { UploadError } from './components/upload-error-notice'
 import { CONSTANTS } from './constants'
 import {
   DocumentTextProvider,
@@ -150,7 +150,7 @@ type ChatMessagesProps = {
   hasDraft?: boolean
   // Shown above the welcome screen's composer, as an error from a send.
   composerNotice?: React.ReactNode
-  uploadError?: UploadError | null
+  uploadError?: ComposerError | null
   onDismissUploadError?: () => void
   quote?: string | null
   onClearQuote?: () => void

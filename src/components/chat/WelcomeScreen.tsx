@@ -14,8 +14,8 @@ import {
   type ComposerConnectors,
   type ComposerVoice,
 } from './chat-input'
+import type { ComposerError } from './components/composer-error-notice'
 import { SuggestedQuestions } from './components/suggested-questions'
-import type { UploadError } from './components/upload-error-notice'
 import { ComposerModelSelector } from './composer-model-selector'
 import { ConnectorsAnnouncement } from './connectors-announcement'
 import { CONSTANTS } from './constants'
@@ -272,7 +272,7 @@ interface WelcomeScreenProps {
   onAskSuggestedQuestion?: (question: string) => void
   hasDraft?: boolean
   composerNotice?: React.ReactNode
-  uploadError?: UploadError | null
+  uploadError?: ComposerError | null
   onDismissUploadError?: () => void
   quote?: string | null
   onClearQuote?: () => void
