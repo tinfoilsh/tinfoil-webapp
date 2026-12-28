@@ -565,7 +565,10 @@ export function useThread(
     if (current.id !== threadId || current.loadingId) return false
     const pendingMove = moving.get(threadId)
     if (pendingMove) {
-      void pendingMove.finally(() => timers.flushDue())
+      void pendingMove.then(
+        () => timers.flushDue(),
+        () => timers.flushDue(),
+      )
       return false
     }
     const view = controller.view.get()
