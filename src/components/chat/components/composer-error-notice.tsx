@@ -2,18 +2,18 @@ import { cn } from '@/components/ui/utils'
 import { TfWarning, TfXmark } from '@tinfoilsh/tinfoil-icons'
 import type { ReactNode } from 'react'
 
-export type UploadError = {
+export type ComposerError = {
   title: string
   description: ReactNode
 }
 
-export function UploadErrorNotice({
+export function ComposerErrorNotice({
   error,
   onDismiss,
-  dismissLabel = 'Dismiss upload error',
+  dismissLabel = 'Dismiss error',
   className,
 }: {
-  error: UploadError | null
+  error: ComposerError | null
   onDismiss: () => void
   dismissLabel?: string
   className?: string

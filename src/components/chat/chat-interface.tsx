@@ -115,8 +115,8 @@ import {
 import { ChatSidebar } from './chat-sidebar'
 import { CloudSyncPrompt } from './cloud-sync-prompt'
 import { CompactedNotice, CompactionStatus } from './compaction-status'
+import type { ComposerError } from './components/composer-error-notice'
 import { SuggestedQuestions } from './components/suggested-questions'
-import type { UploadError } from './components/upload-error-notice'
 import { ComposerModelSelector } from './composer-model-selector'
 import { CONSTANTS } from './constants'
 import { DragProvider } from './drag-context'
@@ -536,7 +536,7 @@ export function ChatInterface({
   const cloudSyncReset =
     !encryptionKey && encryptionService.getRetiredKeys().length > 0
   const [input, setInput] = useState('')
-  const [uploadError, setUploadError] = useState<UploadError | null>(null)
+  const [uploadError, setUploadError] = useState<ComposerError | null>(null)
   const dismissUploadError = useCallback(() => setUploadError(null), [])
   useEffect(() => {
     setUploadError(null)
