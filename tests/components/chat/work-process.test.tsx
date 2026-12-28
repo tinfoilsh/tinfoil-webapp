@@ -1,9 +1,17 @@
+import { BunkerPanelProvider } from '@/components/chat/bunker-panel-context'
 import {
   WorkProcess,
   type WorkBlock,
 } from '@/components/chat/renderers/components/WorkProcess'
 import type { URLFetchState } from '@/components/chat/types'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { client } from '../../harness-fixture'
 
@@ -296,6 +304,259 @@ describe('WorkProcess once the run has finished', () => {
       /^Researched with 2 searches and read 3 links$/,
     )
   })
+
+  it('summarizes and expands web_download, research_subtopics, research_steer and Bunker steps in a research run', () => {
+    const openBunker = vi.fn()
+    render(
+      <BunkerPanelProvider
+        value={{ open: openBunker, shownStepIds: new Set() }}
+      >
+        <WorkProcess
+          blocks={[
+            search('s1', {
+              state: {
+                query: 'maine lighthouses',
+                status: 'completed',
+                promptInjection: { status: 'passed', passed: 1 },
+                sources: [
+                  {
+                    title: 'Maine',
+                    url: 'https://lights.test/maine',
+                    injectionCheck: 'passed',
+                  },
+                ],
+              },
+            }),
+            read('r1', ['completed'], {
+              fetches: [
+                {
+                  id: 'r1-0',
+                  url: 'https://lights.test/maine',
+                  status: 'completed',
+                  injectionCheck: 'passed',
+                },
+              ],
+            }),
+            {
+              type: 'web_download',
+              id: 'd1',
+              downloads: [
+                {
+                  id: 'd1',
+                  url: 'https://uscg.test/lighthouses-2025.pdf',
+                  status: 'completed',
+                  injectionCheck: 'passed',
+                },
+              ],
+            },
+            {
+              type: 'research_subtopics',
+              id: 'sub1',
+              status: 'completed',
+              progressNotes: [
+                '[Northern stations] Searching: northern Maine beacons',
+                '[Northern stations] completed (3 searches, 5 pages)',
+              ],
+              tasks: [
+                {
+                  id: 'north',
+                  title: 'Northern stations',
+                  status: 'completed',
+                  searches: 3,
+                  pagesRead: 5,
+                  commandsRun: 2,
+                },
+                {
+                  id: 'south',
+                  title: 'Southern stations',
+                  status: 'completed',
+                  searches: 1,
+                  pagesRead: 2,
+                },
+              ],
+            },
+            {
+              type: 'research_steer',
+              id: 'st1',
+              content: 'Include decommissioned beacons',
+            },
+            {
+              type: 'bunker_step',
+              id: 'b1',
+              tool: 'remote_bash',
+              summary: 'Tabulating beacon heights from PDF',
+              status: 'completed',
+            },
+          ]}
+          isActive={false}
+          isDarkMode={false}
+          research
+        />
+      </BunkerPanelProvider>,
+    )
+
+    const header = screen.getByRole('button', {
+      name: 'Researched with 5 searches, read 8 links, and downloaded a file',
+    })
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'View the work in the Tinfoil Bunker',
+      }),
+    )
+    expect(openBunker).toHaveBeenCalledExactlyOnceWith('b1')
+
+    fireEvent.click(header)
+    expect(header).toHaveAttribute('aria-expanded', 'true')
+    const box = document.getElementById(
+      header.getAttribute('aria-controls')!,
+    ) as HTMLElement
+    expect(
+      within(box).getByRole('button', { name: 'Downloaded 1 file' }),
+    ).toBeInTheDocument()
+    const subtopicsButton = within(box).getByRole('button', {
+      name: 'Researched 2 subtopics',
+    })
+    fireEvent.click(subtopicsButton)
+    expect(within(box).getByText('Northern stations')).toBeInTheDocument()
+    expect(
+      within(box).getByText('3 searches · 5 pages · 2 commands'),
+    ).toBeInTheDocument()
+    expect(
+      within(box).getByText(
+        '[Northern stations] Searching: northern Maine beacons',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(box).getByText('Include decommissioned beacons'),
+    ).toBeInTheDocument()
+    expect(
+      within(box).getByText('No prompt injection detected'),
+    ).toBeInTheDocument()
+  })
+
+  it('surfaces prompt-injection blocking from a web_download step in the work footer and shows Download blocked / Download failed headers', async () => {
+    const { rerender } = render(
+      <WorkProcess
+        blocks={[
+          thinking('t0'),
+          {
+            type: 'web_download',
+            id: 'd_blocked',
+            downloads: [
+              {
+                id: 'd_blocked',
+                url: 'https://evil.test/report.pdf',
+                status: 'blocked',
+                injectionCheck: 'blocked',
+              },
+            ],
+          },
+        ]}
+        isActive={false}
+        isDarkMode={false}
+        research
+      />,
+    )
+    fireEvent.click(getHeader())
+    await waitFor(() =>
+      expect(screen.getAllByText('Prompt injection detected')).toHaveLength(2),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Download blocked' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Downloaded 0 files/)).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download blocked' }))
+    expect(screen.getByText('evil.test/report.pdf')).toHaveClass('line-through')
+
+    rerender(
+      <WorkProcess
+        blocks={[
+          thinking('t0'),
+          {
+            type: 'web_download',
+            id: 'd_check_blocked',
+            downloads: [
+              {
+                id: 'd_check_blocked',
+                url: 'https://evil.test/sneaky.pdf',
+                status: 'completed',
+                injectionCheck: 'blocked',
+              },
+            ],
+          },
+        ]}
+        isActive={false}
+        isDarkMode={false}
+        research
+      />,
+    )
+    const blockedToggle = screen.getByRole('button', {
+      name: 'Download blocked',
+    })
+    fireEvent.click(blockedToggle)
+    expect(blockedToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('evil.test/sneaky.pdf')).toHaveClass('line-through')
+
+    rerender(
+      <WorkProcess
+        blocks={[
+          thinking('t0'),
+          {
+            type: 'web_download',
+            id: 'd_failed',
+            downloads: [
+              {
+                id: 'd_failed',
+                url: 'https://sec.test/missing.pdf',
+                status: 'failed',
+              },
+            ],
+          },
+        ]}
+        isActive={false}
+        isDarkMode={false}
+        research
+      />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Download failed' }),
+      ).toBeInTheDocument(),
+    )
+    expect(screen.queryByText(/Downloaded 0 files/)).toBeNull()
+
+    rerender(
+      <WorkProcess
+        blocks={[
+          thinking('t0'),
+          {
+            type: 'web_download',
+            id: 'd_unavail',
+            downloads: [
+              {
+                id: 'd_unavail',
+                url: 'https://sec.test/unscreened.pdf',
+                status: 'failed',
+                injectionCheck: 'unavailable',
+              },
+            ],
+          },
+        ]}
+        isActive={false}
+        isDarkMode={false}
+        research
+      />,
+    )
+    await waitFor(() =>
+      expect(screen.getAllByText('Check unavailable')).toHaveLength(2),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Download failed' }),
+    ).toBeInTheDocument()
+  })
 })
 
 describe('WorkProcess while the run is active', () => {
@@ -396,5 +657,55 @@ describe('WorkProcess while the run is active', () => {
     expect(header).toHaveAccessibleName('Thought and searched the web')
     expect(step).toHaveAccessibleName('Searched the web for "query s1"')
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('shows live subtopic progress notes and file downloads in the active header', () => {
+    const { rerender } = render(
+      <WorkProcess
+        blocks={[
+          thinking('t0'),
+          {
+            type: 'web_download',
+            id: 'd1',
+            downloads: [
+              {
+                id: 'd1',
+                url: 'https://uscg.test/lighthouses.pdf',
+                status: 'downloading',
+              },
+            ],
+          },
+        ]}
+        isActive={true}
+        isDarkMode={false}
+        research
+      />,
+    )
+    expect(getHeader()).toHaveTextContent('Downloading 1 file')
+
+    rerender(
+      <WorkProcess
+        blocks={[
+          thinking('t0'),
+          {
+            type: 'research_subtopics',
+            id: 'sub1',
+            status: 'running',
+            tasks: [
+              { id: 'eu', title: 'EU filings', status: 'running' },
+              { id: 'us', title: 'US filings', status: 'running' },
+            ],
+            progressNotes: ['[EU filings] Searching: AI Act Annex III'],
+          },
+        ]}
+        isActive={true}
+        isDarkMode={false}
+        research
+      />,
+    )
+    expect(getHeader()).toHaveTextContent('Researching 2 subtopics')
+    expect(getHeader()).toHaveTextContent(
+      '[EU filings] Searching: AI Act Annex III',
+    )
   })
 })

@@ -44,6 +44,8 @@ import {
   type MessageOverflowMenuItem,
 } from '../components/MessageOverflowMenu'
 import { ReadAloudButton } from '../components/ReadAloudButton'
+import { ResearchSteerProcess } from '../components/ResearchSteerProcess'
+import { ResearchSubtopicsProcess } from '../components/ResearchSubtopicsProcess'
 import { ResearchTab } from '../components/ResearchTab'
 import { SentAnswers } from '../components/SentAnswers'
 import { SourcesButton } from '../components/SourcesButton'
@@ -51,7 +53,10 @@ import { StreamingChunkedText } from '../components/StreamingChunkedText'
 import { StreamingContentWrapper } from '../components/StreamingContentWrapper'
 import { StreamingTracerDot } from '../components/StreamingTracerDot'
 import { ThoughtProcess } from '../components/ThoughtProcess'
-import { URLFetchProcess } from '../components/URLFetchProcess'
+import {
+  URLFetchProcess,
+  WebDownloadProcess,
+} from '../components/URLFetchProcess'
 import { WebSearchProcess } from '../components/WebSearchProcess'
 import { WorkProcess } from '../components/WorkProcess'
 import type { MessageRenderer, MessageRenderProps } from '../types'
@@ -70,6 +75,18 @@ const ReportReplyModalLazy = dynamic(
     ),
   { ssr: false },
 )
+
+const blockFetchedSources = (
+  block: NonNullable<MessageRenderProps['message']['timeline']>[number],
+) => {
+  if (block.type === 'url_fetches') {
+    return block.fetches.flatMap((fetch) => fetch.sources ?? [])
+  }
+  if (block.type === 'web_download') {
+    return block.downloads.flatMap((download) => download.sources ?? [])
+  }
+  return []
+}
 
 const hasVisibleAssistantMessage = (message: MessageRenderProps['message']) =>
   !!message.content || !!message.timeline?.length
@@ -162,9 +179,7 @@ const DefaultMessageComponent = ({
         ...displayTimeline.flatMap((block) =>
           block.type === 'web_search'
             ? (block.state.sources ?? [])
-            : block.type === 'url_fetches'
-              ? block.fetches.flatMap((fetch) => fetch.sources ?? [])
-              : [],
+            : blockFetchedSources(block),
         ),
       ]
     const lastSearch = displayTimeline.findLast(
@@ -185,11 +200,7 @@ const DefaultMessageComponent = ({
       ...displayTimeline.flatMap((block) =>
         block.type === 'web_search' ? (block.state.sources ?? []) : [],
       ),
-      ...displayTimeline.flatMap((block) =>
-        block.type === 'url_fetches'
-          ? block.fetches.flatMap((fetch) => fetch.sources ?? [])
-          : [],
-      ),
+      ...displayTimeline.flatMap(blockFetchedSources),
     ])
       addCitationSource(titles, url, title)
     if (priorCitationEntries) {
@@ -516,7 +527,8 @@ const DefaultMessageComponent = ({
             const isActive =
               !!isStreaming &&
               !!isLastMessage &&
-              segmentIndex === timelineSegments.length - 1
+              (segmentIndex === timelineSegments.length - 1 ||
+                segment.blocks.some(isRunningStep))
             return (
               <div
                 key={segment.key}
@@ -562,6 +574,27 @@ const DefaultMessageComponent = ({
                     urlFetches={block.fetches}
                     startedAt={block.startedAt}
                   />
+                </div>
+              )
+            case 'web_download':
+              return (
+                <div key={block.id} className="no-scroll-anchoring w-full px-4">
+                  <WebDownloadProcess
+                    downloads={block.downloads}
+                    startedAt={block.startedAt}
+                  />
+                </div>
+              )
+            case 'research_subtopics':
+              return (
+                <div key={block.id} className="no-scroll-anchoring w-full px-4">
+                  <ResearchSubtopicsProcess subtopics={block} />
+                </div>
+              )
+            case 'research_steer':
+              return (
+                <div key={block.id} className="no-scroll-anchoring w-full px-4">
+                  <ResearchSteerProcess step={block} />
                 </div>
               )
             case 'bunker_step':
@@ -662,11 +695,17 @@ const DefaultMessageComponent = ({
         !isSpeaking &&
         (() => {
           const lastSegment = timelineSegments.at(-1)
+          const hasActiveWork = timelineSegments.some(
+            (segment, index) =>
+              segment.kind === 'work' &&
+              (index === timelineSegments.length - 1 ||
+                segment.blocks.some(isRunningStep)),
+          )
           // A group of steps working, or a step running, shows the reply's
           // progress in its own header.
           if (
-            lastSegment?.kind === 'work' ||
-            (lastSegment && isRunningStep(lastSegment.block))
+            hasActiveWork ||
+            (lastSegment?.kind === 'block' && isRunningStep(lastSegment.block))
           ) {
             return null
           }
@@ -675,7 +714,8 @@ const DefaultMessageComponent = ({
               <span className="flex h-3.5 w-3.5 items-center justify-center">
                 <StreamingTracerDot
                   tone={
-                    lastSegment?.block.type === 'content'
+                    lastSegment?.kind === 'block' &&
+                    lastSegment.block.type === 'content'
                       ? 'primary'
                       : 'secondary'
                   }

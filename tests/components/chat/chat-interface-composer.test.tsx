@@ -11,6 +11,7 @@ import { localThreadStore } from '@/services/harness/local-threads'
 import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import type { Frame, StoredThread, Turn } from '@/services/harness/types'
+import { setCloudSyncEnabled } from '@/utils/cloud-sync-settings'
 import { prepareInitialUrl } from '@/utils/initial-url'
 import {
   act,
@@ -448,11 +449,13 @@ it('turns web search off for the open chat only, so a new chat searches again', 
 
 it('shows web search on while deep research is, and turns deep research off with it', async () => {
   signIn({
+    cloud: true,
     session: {
       ...testSession,
       features: { ...testSession.features, research: true },
     },
   })
+  answerCloudRequests()
   answerTurns()
   render(view())
   await screen.findByRole('textbox', { name: 'Message' })
@@ -500,6 +503,187 @@ it('shows web search on while deep research is, and turns deep research off with
     research: true,
   })
   expect(shown()).toEqual(['false', 'false'])
+})
+
+it('disables deep research without Cloud Sync or in local and temporary chats, and sends research and bunker only on stored cloud chats', async () => {
+  const session = {
+    ...testSession,
+    features: {
+      ...testSession.features,
+      research: true,
+      bunker: true,
+      bunkerManagedKeys: true,
+    },
+  }
+  const answerResearchRequests = () => {
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/session') return structuredClone(session)
+      if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+      if (path === '/v1/projects/list')
+        return { projects: [], nextCursor: null }
+      if (path === '/v1/profile/merge') return {}
+      if (path === '/v1/profile/get') return {}
+      if (path === '/v1/profile/upgrade') return { profile: {} }
+      throw new Error(`Unexpected ${path}`)
+    })
+  }
+
+  signIn({ cloud: false, session })
+  answerResearchRequests()
+  answerTurns()
+  const rendered = render(view())
+  await screen.findByRole('textbox', { name: 'Message' })
+
+  const disabledMenu = openInputOptions()
+  const disabledItem = within(disabledMenu).getByRole('menuitemcheckbox', {
+    name: 'Deep research',
+  })
+  expect(disabledItem).toHaveAttribute('aria-disabled', 'true')
+  expect(disabledItem).toHaveAttribute('aria-checked', 'false')
+  expect(disabledItem).toHaveAttribute(
+    'title',
+    'Deep research works only in chats saved to the cloud',
+  )
+  fireEvent.click(disabledItem)
+  expect(disabledItem).toHaveAttribute('aria-checked', 'false')
+  expect(
+    screen.queryByRole('button', { name: 'Turn off deep research' }),
+  ).not.toBeInTheDocument()
+  fireEvent.keyDown(disabledMenu, { key: 'Escape' })
+
+  await send('Question without cloud sync')
+  await waitFor(() => expect(sentTurns()).toHaveLength(1))
+  expect(sentTurns()[0].local).toBe(true)
+  expect(sentTurns()[0].options).not.toHaveProperty('research')
+  expect(sentTurns()[0]).not.toHaveProperty('bunker')
+
+  await act(async () => {
+    setCloudSyncEnabled(true)
+  })
+  fireEvent.click(screen.getAllByRole('link', { name: 'New chat' })[0])
+  await waitFor(() => {
+    const item = within(openInputOptions()).getByRole('menuitemcheckbox', {
+      name: 'Deep research',
+    })
+    const ready = item.getAttribute('aria-disabled') === 'false'
+    fireEvent.keyDown(screen.getByRole('menu', { name: 'Input options' }), {
+      key: 'Escape',
+    })
+    expect(ready).toBe(true)
+  })
+
+  fireEvent.click(
+    within(openInputOptions()).getByRole('menuitemcheckbox', {
+      name: 'Deep research',
+    }),
+  )
+  expect(
+    screen.getByRole('button', { name: 'Turn off deep research' }),
+  ).toBeInTheDocument()
+
+  await act(async () => {
+    setCloudSyncEnabled(false)
+  })
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('button', { name: 'Turn off deep research' }),
+    ).not.toBeInTheDocument(),
+  )
+  await act(async () => {
+    setCloudSyncEnabled(true)
+  })
+  await waitFor(() => {
+    const item = within(openInputOptions()).getByRole('menuitemcheckbox', {
+      name: 'Deep research',
+    })
+    const ready = item.getAttribute('aria-disabled') === 'false'
+    const checked = item.getAttribute('aria-checked')
+    fireEvent.keyDown(screen.getByRole('menu', { name: 'Input options' }), {
+      key: 'Escape',
+    })
+    expect(ready).toBe(true)
+    expect(checked).toBe('false')
+  })
+
+  fireEvent.click(
+    within(openInputOptions()).getByRole('menuitemcheckbox', {
+      name: 'Deep research',
+    }),
+  )
+  expect(
+    screen.getByRole('button', { name: 'Turn off deep research' }),
+  ).toBeInTheDocument()
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Temporary chat' }))
+  expect(
+    screen.queryByRole('button', { name: 'Turn off deep research' }),
+  ).not.toBeInTheDocument()
+  const tempMenu = openInputOptions()
+  const tempItem = within(tempMenu).getByRole('menuitemcheckbox', {
+    name: 'Deep research',
+  })
+  expect(tempItem).toHaveAttribute('aria-disabled', 'true')
+  expect(tempItem).toHaveAttribute('aria-checked', 'false')
+  fireEvent.click(tempItem)
+  expect(tempItem).toHaveAttribute('aria-checked', 'false')
+  fireEvent.keyDown(tempMenu, { key: 'Escape' })
+
+  await send('Temporary question')
+  await waitFor(() => expect(sentTurns()).toHaveLength(2))
+  expect(sentTurns()[1].local).toBe(true)
+  expect(sentTurns()[1].options).not.toHaveProperty('research')
+  expect(sentTurns()[1]).not.toHaveProperty('bunker')
+
+  fireEvent.click(screen.getAllByRole('link', { name: 'New chat' })[0])
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('article', { name: 'You said' }),
+    ).not.toBeInTheDocument(),
+  )
+  const cloudMenu = openInputOptions()
+  const cloudItem = within(cloudMenu).getByRole('menuitemcheckbox', {
+    name: 'Deep research',
+  })
+  expect(cloudItem).toHaveAttribute('aria-disabled', 'false')
+  fireEvent.click(cloudItem)
+  expect(
+    screen.getByRole('button', { name: 'Turn off deep research' }),
+  ).toBeInTheDocument()
+
+  await send('Stored cloud research question')
+  await waitFor(() => expect(sentTurns()).toHaveLength(3))
+  expect(sentTurns()[2]).toMatchObject({
+    key: KEY,
+    bunker: true,
+    options: expect.objectContaining({ research: true }),
+  })
+  rendered.unmount()
+
+  client.events.mockClear()
+  signIn({ cloud: true, session })
+  answerResearchRequests()
+  answerTurns()
+  render(
+    <ProjectProvider>
+      <ChatInterface initialNewChatIsLocalOnly suppressIntroModals />
+    </ProjectProvider>,
+  )
+  await screen.findByRole('textbox', { name: 'Message' })
+  const localMenu = openInputOptions()
+  const localItem = within(localMenu).getByRole('menuitemcheckbox', {
+    name: 'Deep research',
+  })
+  expect(localItem).toHaveAttribute('aria-disabled', 'true')
+  expect(localItem).toHaveAttribute('aria-checked', 'false')
+  fireEvent.click(localItem)
+  expect(localItem).toHaveAttribute('aria-checked', 'false')
+  fireEvent.keyDown(localMenu, { key: 'Escape' })
+
+  await send('Local-only question')
+  await waitFor(() => expect(sentTurns()).toHaveLength(1))
+  expect(sentTurns()[0].local).toBe(true)
+  expect(sentTurns()[0].options).not.toHaveProperty('research')
+  expect(sentTurns()[0]).not.toHaveProperty('bunker')
 })
 
 it('asks the harness for connectors in cloud chats alone, while the session offers them', async () => {

@@ -8,6 +8,7 @@ import { now } from './local-threads'
 import type { OpenAttachments } from './open-attachments'
 import { uploaded, withoutOriginals } from './open-attachments'
 import {
+  onDevice,
   presetIdOf,
   type OpenChat,
   type OpenChatResult,
@@ -16,6 +17,7 @@ import {
 import {
   ERROR_ACTIONS,
   ERROR_CODES,
+  RESEARCH_STEER_FEATURE,
   ROUTES,
   TIMERS_FEATURE,
   VOICE_STORED_FEATURE,
@@ -208,7 +210,22 @@ export function chatTurns({
   const researched = (
     options: Turn['options'],
     research: boolean,
-  ): Turn['options'] => (research ? { ...options, research: true } : options)
+  ): Turn['options'] => {
+    if (research) return { ...options, research: true }
+    if (!options || options.research === undefined) return options
+    const { research: _research, ...rest } = options
+    return rest
+  }
+  const storedOnly = (
+    options: Turn['options'],
+    stored: boolean,
+  ): Turn['options'] => {
+    if (stored || !options) return options
+    if (options.research === undefined && options.connectors === undefined)
+      return options
+    const { research: _research, connectors: _connectors, ...rest } = options
+    return rest
+  }
   const withTimers = (
     options: Turn['options'],
     allowTimers: boolean,
@@ -346,10 +363,17 @@ export function chatTurns({
       report(cause)
       return
     }
+    const stored = api.cloud && !threads.local && !onDevice(current)
+    if (!stored && current.research) patch({ research: false })
+    if (!stored && fields.bunker !== undefined) {
+      const { bunker: _bunker, ...withoutBunker } = fields
+      fields = withoutBunker
+    }
     const settings = turnSettings(current)
     const choice = presetChoice()
     const thinkingChosen = current.thinkingChosen
     const research =
+      stored &&
       current.research &&
       !!session?.features.research &&
       (profile.webSearchAvailable ?? true) &&
@@ -424,24 +448,30 @@ export function chatTurns({
           {
             defaults: {
               ...defaults,
-              options: withTimers(
-                researched(
-                  leaveToPreset(defaults.options, choice, thinkingChosen),
-                  research,
+              options: storedOnly(
+                withTimers(
+                  researched(
+                    leaveToPreset(defaults.options, choice, thinkingChosen),
+                    research,
+                  ),
+                  allowTimers,
                 ),
-                allowTimers,
+                stored,
               ),
             },
             fields: {
               ...fields,
               ...(fields.options
                 ? {
-                    options: withTimers(
-                      researched(
-                        leaveToPreset(fields.options, choice, thinkingChosen),
-                        research,
+                    options: storedOnly(
+                      withTimers(
+                        researched(
+                          leaveToPreset(fields.options, choice, thinkingChosen),
+                          research,
+                        ),
+                        allowTimers,
                       ),
-                      allowTimers,
+                      stored,
                     ),
                   }
                 : {}),
@@ -691,6 +721,68 @@ export function chatTurns({
       approved,
     })
   }
+  // Sends a live steering instruction to the open chat's active deep research
+  // run, without stopping it or starting another turn.
+  async function steer(content: string, explicitRequestId?: string) {
+    const trimmed = content.trim()
+    if (!trimmed) return false
+    const threads = openStore()
+    const current = open.get()
+    const state = controller.view.get()
+    const threadId = current.id
+    const runId = state.runId ?? state.snapshot.thread?.activeRun?.runId
+    if (
+      !api.cloud ||
+      threads.local ||
+      onDevice(current) ||
+      !threadId ||
+      !runId ||
+      state.status !== 'streaming' ||
+      isStopping(state) ||
+      !session?.features[RESEARCH_STEER_FEATURE]
+    )
+      throw new HarnessError({
+        code: ERROR_CODES.runNotFound,
+        action: ERROR_ACTIONS.reload,
+        message: 'This research is no longer accepting steering.',
+      })
+    let clientRequestId = explicitRequestId
+    if (!clientRequestId) {
+      const pending = controller.getPendingSteer(threadId)
+      if (pending && pending.runId === runId && pending.content === trimmed) {
+        clientRequestId = pending.clientRequestId
+      } else {
+        clientRequestId = crypto.randomUUID()
+        controller.setPendingSteer({
+          threadId,
+          runId,
+          content: trimmed,
+          clientRequestId,
+        })
+      }
+    }
+    try {
+      await controller.steer({
+        ...openStore().runKey(),
+        threadId,
+        runId,
+        clientRequestId,
+        content: trimmed,
+      })
+    } catch (cause) {
+      if (
+        cause instanceof HarnessError &&
+        (cause.detail.action === ERROR_ACTIONS.stop ||
+          cause.detail.action === ERROR_ACTIONS.revise ||
+          cause.detail.action === ERROR_ACTIONS.reload)
+      ) {
+        controller.clearPendingSteer(threadId, clientRequestId)
+      }
+      throw cause
+    }
+    controller.clearPendingSteer(threadId, clientRequestId)
+    return true
+  }
   // Opens a spoken conversation in the open chat, as a turn would start it:
   // a new chat takes its id and its prompt's settings. The harness answers
   // what is heard on a chat this device keeps as the device sends it here,
@@ -824,6 +916,7 @@ export function chatTurns({
     compact,
     retryToolCall,
     approve,
+    steer,
     sendQueued: async (queueId: string) =>
       controller.sendQueued(queueInput(queueId)),
     removeQueued: async (queueId: string) =>

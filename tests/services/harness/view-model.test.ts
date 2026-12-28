@@ -691,3 +691,526 @@ describe('the compaction markers of a chat', () => {
     )
   })
 })
+
+describe('Bunker deep research timeline steps', () => {
+  it('folds consecutive web_download calls with redirect URLs, sources and prompt-injection checks', () => {
+    const view = messageView(
+      reply([
+        {
+          id: 'd1',
+          type: 'tool_call',
+          toolCallId: 'd1',
+          name: 'web_download',
+          arguments: '{"url":"https://uscg.test/redirect-pdf"}',
+          result: {
+            url: 'https://uscg.test/redirect-pdf',
+            finalUrl: 'https://uscg.test/lighthouses-2025.pdf',
+            contentType: 'application/pdf',
+            sizeBytes: 18432,
+          },
+          display: {
+            url: 'https://uscg.test/redirect-pdf',
+            status: 'completed',
+            promptInjection: { status: 'passed', passed: 1 },
+            sources: [
+              {
+                url: 'https://uscg.test/lighthouses-2025.pdf',
+                title: 'Downloaded file',
+                injectionCheck: 'passed',
+              },
+            ],
+          },
+          startedAt: 100,
+          endedAt: 250,
+        },
+        {
+          id: 'd2',
+          type: 'tool_call',
+          toolCallId: 'd2',
+          name: 'web_download',
+          arguments: '{"url":"https://evil.test/injected.pdf"}',
+          display: {
+            url: 'https://evil.test/injected.pdf',
+            status: 'completed',
+            promptInjection: { status: 'blocked', blocked: 1 },
+            sources: [],
+            failed: [
+              {
+                url: 'https://evil.test/injected.pdf',
+                injectionCheck: 'blocked',
+              },
+            ],
+          },
+          startedAt: 150,
+          endedAt: 400,
+        },
+        {
+          id: 'd3',
+          type: 'tool_call',
+          toolCallId: 'd3',
+          name: 'web_download',
+          arguments: '{"url":"https://sec.test/10k.pdf"}',
+          display: {
+            url: 'https://sec.test/10k.pdf',
+            status: 'failed',
+            promptInjection: { status: 'unavailable' },
+            sources: [],
+          },
+          startedAt: 410,
+          endedAt: 500,
+        },
+        {
+          id: 'd4',
+          type: 'tool_call',
+          toolCallId: 'd4',
+          name: 'web_download',
+          arguments: '{"url":"https://evil.test/source-blocked.pdf"}',
+          display: {
+            url: 'https://evil.test/source-blocked.pdf',
+            status: 'failed',
+            sources: [
+              {
+                url: 'https://evil.test/source-blocked.pdf',
+                title: 'Blocked source',
+                injectionCheck: 'blocked',
+              },
+            ],
+          },
+          startedAt: 510,
+          endedAt: 550,
+        },
+        {
+          id: 'd5',
+          type: 'tool_call',
+          toolCallId: 'd5',
+          name: 'web_download',
+          arguments: '{"url":"https://sec.test/source-unavail.pdf"}',
+          display: {
+            url: 'https://sec.test/source-unavail.pdf',
+            status: 'failed',
+            sources: [
+              {
+                url: 'https://sec.test/source-unavail.pdf',
+                title: 'Unscreened source',
+                injectionCheck: 'unavailable',
+              },
+            ],
+          },
+          startedAt: 560,
+          endedAt: 600,
+        },
+      ]),
+    )
+
+    expect(view.timeline).toEqual([
+      {
+        type: 'web_download',
+        id: 'd1',
+        startedAt: 100,
+        endedAt: 600,
+        downloads: [
+          {
+            id: 'd1',
+            url: 'https://uscg.test/lighthouses-2025.pdf',
+            status: 'completed',
+            injectionCheck: 'passed',
+            contentType: 'application/pdf',
+            sizeBytes: 18432,
+            sources: [
+              {
+                url: 'https://uscg.test/lighthouses-2025.pdf',
+                title: 'Downloaded file',
+                injectionCheck: 'passed',
+              },
+            ],
+          },
+          {
+            id: 'd2',
+            url: 'https://evil.test/injected.pdf',
+            status: 'blocked',
+            injectionCheck: 'blocked',
+            sources: [],
+          },
+          {
+            id: 'd3',
+            url: 'https://sec.test/10k.pdf',
+            status: 'failed',
+            injectionCheck: 'unavailable',
+            sources: [],
+          },
+          {
+            id: 'd4',
+            url: 'https://evil.test/source-blocked.pdf',
+            status: 'blocked',
+            injectionCheck: 'blocked',
+            sources: [
+              {
+                url: 'https://evil.test/source-blocked.pdf',
+                title: 'Blocked source',
+                injectionCheck: 'blocked',
+              },
+            ],
+          },
+          {
+            id: 'd5',
+            url: 'https://sec.test/source-unavail.pdf',
+            status: 'failed',
+            injectionCheck: 'unavailable',
+            sources: [
+              {
+                url: 'https://sec.test/source-unavail.pdf',
+                title: 'Unscreened source',
+                injectionCheck: 'unavailable',
+              },
+            ],
+          },
+        ],
+      },
+    ])
+
+    const fallbackView = messageView(
+      reply([
+        {
+          id: 'd_fallback',
+          type: 'tool_call',
+          toolCallId: 'd_fallback',
+          name: 'web_download',
+          arguments: '{"url":"https://uscg.test/chart.pdf"}',
+          display: {
+            url: 'https://uscg.test/chart.pdf',
+            status: 'completed',
+            sources: [],
+          },
+          result: {
+            pages: [
+              {
+                url: 'https://uscg.test/chart.pdf',
+                title: 'USCG Chart',
+                injectionCheck: 'passed',
+              },
+            ],
+          },
+        },
+      ]),
+    )
+    expect(fallbackView.timeline).toEqual([
+      {
+        type: 'web_download',
+        id: 'd_fallback',
+        downloads: [
+          {
+            id: 'd_fallback',
+            url: 'https://uscg.test/chart.pdf',
+            status: 'completed',
+            injectionCheck: 'passed',
+            sources: [
+              {
+                url: 'https://uscg.test/chart.pdf',
+                title: 'USCG Chart',
+                injectionCheck: 'passed',
+              },
+            ],
+          },
+        ],
+      },
+    ])
+  })
+
+  it('tracks research_subtopics live progress notes while streaming and final task outcomes once completed', () => {
+    const runningBlock = {
+      id: 'sub1',
+      type: 'tool_call' as const,
+      toolCallId: 'sub1',
+      name: 'research_subtopics',
+      arguments: JSON.stringify({
+        tasks: [
+          {
+            id: 'eu-filings',
+            title: 'EU filings',
+            question: 'Check EU filings.',
+          },
+          {
+            id: 'us-filings',
+            title: 'US filings',
+            question: 'Check US SEC filings.',
+          },
+        ],
+      }),
+      progress: [
+        '[EU filings] Starting investigation',
+        '[EU filings] completed (3 searches, 4 pages)',
+        '[US filings] Searching: SEC 10-K 2025',
+      ],
+      startedAt: 1_000,
+    }
+
+    const streamingView = messageView(reply([runningBlock]), true)
+    expect(streamingView.timeline).toEqual([
+      {
+        type: 'research_subtopics',
+        id: 'sub1',
+        status: 'running',
+        startedAt: 1_000,
+        endedAt: undefined,
+        progressNotes: [
+          '[EU filings] Starting investigation',
+          '[EU filings] completed (3 searches, 4 pages)',
+          '[US filings] Searching: SEC 10-K 2025',
+        ],
+        tasks: [
+          {
+            id: 'eu-filings',
+            title: 'EU filings',
+            status: 'completed',
+            latestNote: 'completed (3 searches, 4 pages)',
+          },
+          {
+            id: 'us-filings',
+            title: 'US filings',
+            status: 'running',
+            latestNote: 'Searching: SEC 10-K 2025',
+          },
+        ],
+      },
+    ])
+
+    const stoppedView = messageView(reply([runningBlock]), false)
+    expect(stoppedView.timeline).toEqual([
+      expect.objectContaining({
+        type: 'research_subtopics',
+        status: 'stopped',
+        tasks: [
+          expect.objectContaining({ id: 'eu-filings', status: 'completed' }),
+          expect.objectContaining({ id: 'us-filings', status: 'stopped' }),
+        ],
+      }),
+    ])
+
+    const completedView = messageView(
+      reply([
+        {
+          ...runningBlock,
+          endedAt: 8_000,
+          result: {
+            tasks: [
+              {
+                id: 'eu-filings',
+                title: 'EU filings',
+                status: 'completed',
+                searches: 3,
+                pagesRead: 4,
+                commandsRun: 1,
+              },
+              {
+                id: 'us-filings',
+                title: 'US filings',
+                status: 'completed',
+                searches: 2,
+                pagesRead: 5,
+              },
+            ],
+          },
+        },
+      ]),
+      false,
+    )
+    expect(completedView.timeline).toEqual([
+      {
+        type: 'research_subtopics',
+        id: 'sub1',
+        status: 'completed',
+        startedAt: 1_000,
+        endedAt: 8_000,
+        progressNotes: runningBlock.progress,
+        tasks: [
+          {
+            id: 'eu-filings',
+            title: 'EU filings',
+            status: 'completed',
+            searches: 3,
+            pagesRead: 4,
+            commandsRun: 1,
+            latestNote: 'completed (3 searches, 4 pages)',
+          },
+          {
+            id: 'us-filings',
+            title: 'US filings',
+            status: 'completed',
+            searches: 2,
+            pagesRead: 5,
+            latestNote: 'Searching: SEC 10-K 2025',
+          },
+        ],
+      },
+    ])
+
+    const longExplicitTitle = 'T'.repeat(140)
+    const truncatedTitle = 'T'.repeat(120)
+    const longTitleView = messageView(
+      reply([
+        {
+          id: 'sub_long',
+          type: 'tool_call',
+          toolCallId: 'sub_long',
+          name: 'research_subtopics',
+          arguments: JSON.stringify({
+            tasks: [
+              {
+                id: 'long-1',
+                title: longExplicitTitle,
+                question: 'Investigate beacons.',
+              },
+            ],
+          }),
+          progress: [`[${truncatedTitle}] completed (2 searches, 3 pages)`],
+        },
+      ]),
+      true,
+    )
+    expect(longTitleView.timeline).toEqual([
+      expect.objectContaining({
+        type: 'research_subtopics',
+        tasks: [
+          {
+            id: 'long-1',
+            title: truncatedTitle,
+            status: 'completed',
+            latestNote: 'completed (2 searches, 3 pages)',
+          },
+        ],
+      }),
+    ])
+  })
+
+  it('maps research_steer notes once their content arrives', () => {
+    const view = messageView(
+      reply([
+        {
+          id: 'steer_empty',
+          type: 'tool_call',
+          toolCallId: 'steer_empty',
+          name: 'research_steer',
+          arguments: '{"content":"',
+        },
+        {
+          id: 'steer_1',
+          type: 'tool_call',
+          toolCallId: 'steer_1',
+          name: 'research_steer',
+          arguments: JSON.stringify({
+            content: '  Include post-2024 decommissioning records  ',
+          }),
+          result: { status: 'applied' },
+          startedAt: 2_000,
+          endedAt: 2_001,
+        },
+      ]),
+      true,
+    )
+
+    expect(view.timeline).toEqual([
+      {
+        type: 'research_steer',
+        id: 'steer_1',
+        content: 'Include post-2024 decommissioning records',
+        startedAt: 2_000,
+        endedAt: 2_001,
+      },
+    ])
+  })
+
+  it('recognizes completed and failed web_download steps from result when display is absent', () => {
+    const view = messageView(
+      reply([
+        {
+          id: 'dl_pages',
+          type: 'tool_call',
+          toolCallId: 'dl_pages',
+          name: 'web_download',
+          arguments: '{"url":"https://uscg.test/redirect"}',
+          result: {
+            url: 'https://uscg.test/redirect',
+            finalUrl: 'https://uscg.test/beacons.pdf',
+            contentType: 'application/pdf',
+            sizeBytes: 8192,
+            pages: [
+              {
+                url: 'https://uscg.test/beacons.pdf',
+                title: 'Downloaded file',
+                injectionCheck: 'passed',
+              },
+            ],
+            failed: [],
+            promptInjection: { status: 'passed', passed: 1 },
+          },
+          startedAt: 10,
+          endedAt: 20,
+        },
+        {
+          id: 'dl_minimal',
+          type: 'tool_call',
+          toolCallId: 'dl_minimal',
+          name: 'web_download',
+          arguments: '{"url":"https://sec.test/data.csv"}',
+          result: {
+            url: 'https://sec.test/data.csv',
+            contentType: 'text/csv',
+            sizeBytes: 512,
+          },
+          startedAt: 25,
+          endedAt: 35,
+        },
+        {
+          id: 'dl_err',
+          type: 'tool_call',
+          toolCallId: 'dl_err',
+          name: 'web_download',
+          arguments: '{"url":"https://sec.test/missing.pdf"}',
+          result: { error: '404 Not Found' },
+          startedAt: 40,
+          endedAt: 50,
+        },
+      ]),
+    )
+
+    expect(view.timeline).toEqual([
+      {
+        type: 'web_download',
+        id: 'dl_pages',
+        startedAt: 10,
+        endedAt: 50,
+        downloads: [
+          {
+            id: 'dl_pages',
+            url: 'https://uscg.test/beacons.pdf',
+            status: 'completed',
+            injectionCheck: 'passed',
+            contentType: 'application/pdf',
+            sizeBytes: 8192,
+            sources: [
+              {
+                url: 'https://uscg.test/beacons.pdf',
+                title: 'Downloaded file',
+                injectionCheck: 'passed',
+              },
+            ],
+          },
+          {
+            id: 'dl_minimal',
+            url: 'https://sec.test/data.csv',
+            status: 'completed',
+            contentType: 'text/csv',
+            sizeBytes: 512,
+            sources: [],
+          },
+          {
+            id: 'dl_err',
+            url: 'https://sec.test/missing.pdf',
+            status: 'failed',
+            sources: [],
+          },
+        ],
+      },
+    ])
+  })
+})

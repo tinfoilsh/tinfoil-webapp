@@ -251,6 +251,7 @@ interface WelcomeScreenProps {
   webSearchEnabled?: boolean
   onWebSearchToggle?: () => void
   researchEnabled?: boolean
+  researchAvailable?: boolean
   onResearchToggle?: () => void
   connectors?: ComposerConnectors
   voice?: ComposerVoice
@@ -302,6 +303,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
   webSearchEnabled,
   onWebSearchToggle,
   researchEnabled,
+  researchAvailable,
   onResearchToggle,
   connectors,
   voice,
@@ -470,6 +472,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                   webSearchEnabled={webSearchEnabled}
                   onWebSearchToggle={onWebSearchToggle}
                   researchEnabled={researchEnabled}
+                  researchAvailable={researchAvailable}
                   onResearchToggle={onResearchToggle}
                   connectors={connectors}
                   voice={voice}

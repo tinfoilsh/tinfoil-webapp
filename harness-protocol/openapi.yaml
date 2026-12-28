@@ -322,6 +322,38 @@ paths:
                   accepted: {const: true}
         default: {$ref: "#/components/responses/Error"}
 
+  /v1/threads/steer:
+    post:
+      operationId: steerResearch
+      summary: Steer a live deep research run
+      tags: [runs]
+      description: |
+        Delivers a live steering instruction to an active deep research run
+        before it begins writing its final report, without cancelling the run
+        or consuming another hourly research slot. The instruction is applied at
+        the next research turn boundary and recorded as a research_steer step on
+        the reply's timeline. An identical retry with the same clientRequestId
+        is accepted; a different instruction under the same clientRequestId is
+        refused with REVISION_CONFLICT, and steering a run that is not
+        accepting research steering is refused with RUN_IN_FLIGHT.
+      parameters: [{$ref: "#/components/parameters/HarnessInstance"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SteerInput"}
+      responses:
+        "200":
+          description: The steering instruction was accepted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accepted]
+                properties:
+                  accepted: {const: true}
+        default: {$ref: "#/components/responses/Error"}
+
   /v1/threads/follow:
     post:
       operationId: follow
@@ -1122,7 +1154,9 @@ paths:
       tags: [projects]
       description: >-
         Reads a file's text into a document of the project, and keeps the
-        file itself, which /v1/projects/documents/download returns. A HEIC
+        file itself, which /v1/projects/documents/download returns. Binary
+        data files require Bunkers to be enabled and are kept verbatim with
+        empty extracted text for read-only mounting in the Bunker. A HEIC
         or HEIF photo is kept as the JPEG it converts to, named with the
         extension .jpg. With
         documentId, the upload is a new version of that document: it keeps
@@ -1665,7 +1699,9 @@ paths:
         while it names the attachment. Staged files become eligible for cleanup
         after one hour; if the original is no longer available, attach the file
         again. Without the key, as for a device
-        chat or a signed-out caller, the harness keeps nothing of the file.
+        chat or a signed-out caller, the harness keeps nothing of the file,
+        and binary data files (which require cloud sync and a Tinfoil Bunker)
+        are refused with ATTACHMENT_UNSUPPORTED.
         Free chat limits both file size and extracted content. A file over
         either limit returns ATTACHMENT_TOO_LARGE with kind free_chat.
       requestBody:
@@ -2527,6 +2563,7 @@ components:
             promptPresetReasoning is true while saved prompts keep thinkingEnabled and reasoningEffort overrides, which apply to a chat when selected.
             projectExport is true while /v1/export accepts format project with a projectId for a signed-in caller.
             timers is true while a turn with options.timers offers set_timer and cancel_timer so web and browser extension clients can schedule follow-up wake-up turns locally.
+            researchSteer is true while /v1/threads/steer accepts live steering updates for an active deep research run.
           type: object
           additionalProperties: {type: boolean}
 
@@ -2877,17 +2914,20 @@ components:
         research:
           type: boolean
           description: |
-            The turn researches its question on the web at length, for up to
-            about half an hour, before it answers with a report. A client
-            sends it only while the session's features.research is true, and
-            only on a send, edit, regenerate or retry.
+            The turn researches its question on the web at length before it
+            answers with a report, for up to the exploration duration of the
+            account's plan (15 minutes on Chat, 30 minutes on Pro, or 1 hour
+            on Ultra) plus a report phase. A client sends it only on a stored
+            chat while the session's features.research is true, and only on a
+            send, edit, regenerate or retry; a local turn is refused with
+            TOOL_UNAVAILABLE.
 
             The run searches the web whatever the chat's web search setting,
             and is refused with TOOL_UNAVAILABLE when the settings turn web
-            search off. The account's plan determines how many requests can
-            start in a rolling hour. Each counts from its first web search.
-            At the limit the turn is refused with RESEARCH_LIMIT_REACHED and
-            the resetsAt when the next request may start.
+            search off. A caller may start one research in a rolling hour,
+            counted from its first web search; within that hour a new research
+            is refused with RESEARCH_LIMIT_REACHED and the resetsAt when the
+            next request may start.
             A research's first model turn may instead ask the user what it
             needs to know with the questions widget, when the turn's widgets
             name it, and the run then ends. That run does not count toward
@@ -2899,13 +2939,19 @@ components:
             such a question researches it again without this option, and a
             continue goes on with its report without researching.
 
-            While it researches, what the model writes between its tool calls
-            streams as reasoning, beside its web_search and web_fetch calls.
-            When the turn's widgets name render_artifact_preview, the model
-            then writes its report in that widget as Markdown, and the reply's
-            text says what it found; otherwise only its report streams as the
-            reply's text. The reply is committed with research, and later turns
-            read it as its report alone.
+            On a stored chat when the harness offers Bunkers, the research
+            also archives retrieved search results, full pages, and
+            web_download primary files read-only in the account's Tinfoil
+            Bunker and may run web_download, research_subtopics, remote_bash,
+            bunker_view_image (on multimodal models), bunker_publish_artifact,
+            and bunker_export. While it researches, what the model writes
+            between its tool calls streams as reasoning, beside its search,
+            fetch, download, subtopic, steering, and Bunker steps. When the
+            turn's widgets name render_artifact_preview, the model publishes
+            its report in that widget as Markdown (via bunker_publish_artifact
+            or directly), and the reply's text says what it found; otherwise
+            only its report streams as the reply's text. The reply is committed
+            with research, and later turns read it as its report alone.
         connectors:
           type: boolean
           description: |
@@ -3478,11 +3524,12 @@ components:
         Set on a question that asks for deep research, and on a reply that
         researched its question, as TurnOptions.research describes. A
         client may show that such a question asked for deep research. Such a
-        reply's timeline holds the research's reasoning and its web_search
-        and web_fetch calls, then either the render_artifact_preview call that
-        holds the report and the text that says what it found, or the report
-        as its text. A client may show the research's steps apart from the
-        report. The model reads the reply back as its report alone.
+        reply's timeline holds the research's reasoning and its web_search,
+        web_fetch, web_download, research_subtopics, research_steer, and
+        Bunker calls, then either the render_artifact_preview call that holds
+        the report and the text that says what it found, or the report as its
+        text. A client may show the research's steps apart from the report. The
+        model reads the reply back as its report alone.
       type: object
       required: [version]
       properties:
@@ -3606,7 +3653,7 @@ components:
         injectionCheck: {$ref: "#/components/schemas/PromptInjectionStatus"}
 
     ToolDisplay:
-      description: What a web search, page fetch or call to a connector's tool shows, kept current while it runs. An ACTIVITY_DELTA's display replaces the call's.
+      description: What a web search, page fetch, file download or call to a connector's tool shows, kept current while it runs. An ACTIVITY_DELTA's display replaces the call's.
       type: object
       required: [status, sources]
       properties:
@@ -3717,6 +3764,16 @@ components:
         runId: {type: string}
         approvalId: {type: string}
         approved: {type: boolean}
+
+    SteerInput:
+      type: object
+      required: [threadId, runId, clientRequestId, content]
+      properties:
+        key: {type: string, description: "The account's content key, base64."}
+        threadId: {$ref: "#/components/schemas/Identifier"}
+        runId: {type: string}
+        clientRequestId: {type: string, format: uuid}
+        content: {type: string, minLength: 1}
 
     ToolStatus:
       description: Where a web search or page fetch stands. A client shows a status it does not know as completed.

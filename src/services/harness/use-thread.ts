@@ -3,6 +3,10 @@ import {
   isPresetModelAvailable,
   isValidReasoningEffort,
 } from '@/components/chat/prompts/preset-settings'
+import {
+  segmentTimeline,
+  withoutRetriedWidgetCalls,
+} from '@/components/chat/renderers/default/timeline-segments'
 import type {
   Chat,
   Message,
@@ -52,6 +56,7 @@ import {
   ARTIFACT_VERSIONS_FEATURE,
   ERROR_ACTIONS,
   ERROR_CODES,
+  RESEARCH_STEER_FEATURE,
   ROUTES,
 } from './protocol'
 import { useHarness } from './provider'
@@ -104,6 +109,28 @@ import { WebTimerManager } from './web-timers'
 // A chat none of whose answers are saving.
 const NO_ANSWER_SAVES: Record<string, AnswerSaveStatus> = {}
 const BROWSER_IMAGE = /^image\/(?:jpeg|png|gif|webp|bmp)$/i
+const ARTIFACT_PREVIEW_WIDGET = 'render_artifact_preview'
+const QUESTIONS_WIDGET = 'render_questions'
+
+function answersResearchQuestions(list: ShownMessage[]): boolean {
+  if (list.at(-1)?.role !== 'user') return false
+  const prior = list.slice(0, -1)
+  const questionIndex = prior.findLastIndex(
+    (message) => message.role === 'user',
+  )
+  if (questionIndex < 0 || !prior[questionIndex].research) return false
+  return prior
+    .slice(questionIndex + 1)
+    .some(
+      (message) =>
+        message.role === 'assistant' &&
+        !message.research &&
+        (message.timeline ?? []).some(
+          (block) =>
+            block.type === 'tool_call' && block.name === QUESTIONS_WIDGET,
+        ),
+    )
+}
 
 export interface ThreadRoute {
   // The route names a chat stored on this device (/chat/local/:id).
@@ -726,7 +753,9 @@ export function useThread(
     // A blank chat follows the storage mode; a stored chat of the harness
     // cannot stay open once cloud sync is off.
     const current = open.get()
-    if (!current.id) patch({ local: !cloud || !!route.newChatLocal })
+    const nextLocal = !cloud || !!route.newChatLocal
+    if (!current.id)
+      patch({ local: nextLocal, ...(nextLocal ? { research: false } : {}) })
     else if (!cloud && !onDevice(current)) {
       reset()
       patch({ local: true })
@@ -1024,6 +1053,43 @@ export function useThread(
     withHeldImages.set(view, { held, shown })
     return shown
   })
+  const lastShown = shownList.at(-1)
+  const steerableReply =
+    researching && !researching.research && !researching.isInterrupted
+      ? researching
+      : undefined
+  const activeResearchRun =
+    !!id &&
+    !!state.runId &&
+    state.status === 'streaming' &&
+    !state.stopping &&
+    !compacting &&
+    ((lastShown?.role === 'user' &&
+      (!!lastShown.research || answersResearchQuestions(shownList))) ||
+      !!steerableReply)
+  const streamingReplyView =
+    activeResearchRun && messages.at(-1)?.role === 'assistant'
+      ? messages.at(-1)
+      : undefined
+  const reportShowing = streamingReplyView
+    ? segmentTimeline(
+        withoutRetriedWidgetCalls(streamingReplyView.timeline ?? []),
+        true,
+      ).some(
+        (segment) =>
+          segment.kind === 'block' &&
+          (segment.block.type === 'content' ||
+            (segment.block.type === 'tool_call' &&
+              (segment.block.name === ARTIFACT_PREVIEW_WIDGET ||
+                segment.block.name === QUESTIONS_WIDGET))),
+      )
+    : false
+  const canSteerResearch =
+    cloud &&
+    !onDevice(openState) &&
+    activeResearchRun &&
+    !reportShowing &&
+    session?.features[RESEARCH_STEER_FEATURE] === true
   // The open chat is as recent as the latest message it shows, as one just
   // sent, before the list reports it.
   let shownActivity = 0
@@ -1222,10 +1288,12 @@ export function useThread(
     // Deep research searches the web, so turning web search off turns it off.
     setWebSearch: (next: boolean) =>
       patch({ webSearch: next, ...(next ? {} : { research: false }) }),
-    research: openState.research,
-    setResearch: (next: boolean) => patch({ research: next }),
+    research: cloud && !onDevice(openState) && openState.research,
+    setResearch: (next: boolean) =>
+      patch({ research: next && cloud && !onDevice(open.get()) }),
     temporary,
-    setTemporary: (next: boolean) => patch({ temporary: next }),
+    setTemporary: (next: boolean) =>
+      patch({ temporary: next, ...(next ? { research: false } : {}) }),
     local: isLocalChat,
     cloud,
     loading,
@@ -1252,6 +1320,7 @@ export function useThread(
       !compacting
         ? { threadId: id, runId: state.runId }
         : null,
+    canSteerResearch,
     // The harness stores the open chat as it shows: it opened from the
     // harness, or its last run ended once the harness saved it.
     synced:

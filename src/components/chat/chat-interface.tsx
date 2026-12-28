@@ -695,9 +695,11 @@ export function ChatInterface({
   const chatWebSearchEnabled = currentChat.webSearchEnabled ?? true
   // Deep research, which a subscriber's session offers, searches the web, so
   // Settings turning web search off turns it off too.
-  const researchAvailable =
+  const researchOffered =
     (session?.features.research ?? false) &&
     (profile.webSearchAvailable ?? true)
+  const researchAvailable =
+    researchOffered && thread.cloud && !thread.local && !isTemporaryMode
   const researchEnabled = researchAvailable && thread.research
   const { offered: connectorsOffered, list: connectorList } = useConnectors()
   // Connectors run in the chats the harness stores: not in one kept on this
@@ -1102,6 +1104,39 @@ export function ChatInterface({
   const compactChat = () => {
     if (generationBlocked) return
     void thread.compact({ options })?.catch(thread.report)
+  }
+  const [steeringChatId, setSteeringChatId] = useState<string | null>(null)
+  const openChatIdRef = useRef(currentChat.id)
+  openChatIdRef.current = currentChat.id
+  const isSteeringResearch =
+    !!currentChat.id && steeringChatId === currentChat.id
+  const steerActiveResearch = async () => {
+    const steeredChatId = currentChat.id
+    if (!steeredChatId || currentChatIsFlagged || isSteeringResearch) return
+    const text = input.trim()
+    if (!text) return
+    const inChat = thread.track()
+    setSteeringChatId(steeredChatId)
+    try {
+      const steered = await thread.steer(text)
+      if (steered && inChat() && openChatIdRef.current === steeredChatId)
+        setInput((current) => (current.trim() === text ? '' : current))
+    } catch (cause) {
+      if (isAbort(cause)) return
+      logError('Failed to steer research', cause, {
+        component: 'ChatInterface',
+        action: 'steerResearch',
+        metadata: { chatId: steeredChatId },
+      })
+      toast({
+        title: 'Could not steer research',
+        description:
+          cause instanceof HarnessError ? cause.message : 'Please try again.',
+        variant: 'destructive',
+      })
+    } finally {
+      setSteeringChatId((active) => (active === steeredChatId ? null : active))
+    }
   }
   // The open chat's questions widgets take answers while the chat is idle
   // and can change, and their button sends a question of the answers alone.
@@ -1536,7 +1571,10 @@ export function ChatInterface({
         })
         .catch(logSettingError('Failed to save the chat web search setting'))
   }
-  const handleResearchToggle = () => thread.setResearch(!researchEnabled)
+  const handleResearchToggle = () => {
+    if (!researchAvailable) return
+    thread.setResearch(!researchEnabled)
+  }
   const handleOpenVerifierSidebar = () => {
     handleSetVerifierSidebarOpen(!isVerifierSidebarOpen)
     if (!isVerifierSidebarOpen) {
@@ -2545,6 +2583,7 @@ export function ChatInterface({
     selectPromptPreset: handleSetActivePreset,
     toggleWebSearch: handleWebSearchToggle,
     toggleResearch: handleResearchToggle,
+    steerResearch: () => void steerActiveResearch(),
     manageConnectors: () => handleOpenSettingsModal(PLUGINS_TAB),
     selectModel: handleModelSelect,
     clickLabel: handleLabelClick,
@@ -3701,8 +3740,9 @@ export function ChatInterface({
                           webSearchAvailable ? handleWebSearchToggle : undefined
                         }
                         researchEnabled={researchEnabled}
+                        researchAvailable={researchAvailable}
                         onResearchToggle={
-                          researchAvailable ? handleResearchToggle : undefined
+                          researchOffered ? handleResearchToggle : undefined
                         }
                         connectors={composerConnectors}
                         voice={composerVoice}
@@ -3864,11 +3904,18 @@ export function ChatInterface({
                             : undefined
                         }
                         researchEnabled={researchEnabled}
+                        researchAvailable={researchAvailable}
                         onResearchToggle={
-                          researchAvailable
+                          researchOffered
                             ? composerActions.toggleResearch
                             : undefined
                         }
+                        onSteerResearch={
+                          thread.canSteerResearch && !generationBlocked
+                            ? composerActions.steerResearch
+                            : undefined
+                        }
+                        isSteeringResearch={isSteeringResearch}
                         connectors={composerConnectors}
                         voice={composerVoice}
                       />

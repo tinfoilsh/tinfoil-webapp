@@ -9,6 +9,7 @@ import { TfLockLocked } from '@tinfoilsh/tinfoil-icons'
 import { memo } from 'react'
 import ReactMarkdown from 'react-markdown'
 import { useMathPlugins } from './renderers/components/use-math-plugins'
+import { messageOutputContent } from './renderers/default/timeline-segments'
 import type { Message } from './types'
 
 interface PrintableChatProps {
@@ -208,6 +209,7 @@ const PrintableMessage = memo(function PrintableMessage({
   }
 
   const isUser = message.role === 'user'
+  const visibleContent = messageOutputContent(message)
   const modelDisplayName = message.modelDisplayName?.trim()
   // The files of a message are printed by name: a user's above what they
   // wrote, and a reply's after what it says, as the chat shows them.
@@ -244,9 +246,9 @@ const PrintableMessage = memo(function PrintableMessage({
           </div>
         ))}
 
-      {message.content && (
+      {visibleContent && (
         <div className="printable-content prose prose-sm max-w-none">
-          {renderContent(message.content, isUser)}
+          {renderContent(visibleContent, isUser)}
         </div>
       )}
       {!isUser && attachmentNames}

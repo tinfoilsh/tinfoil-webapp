@@ -97,7 +97,11 @@ type ChatInputProps = {
   // Whether the next question is researched in depth, and what toggles it
   // where the session offers deep research.
   researchEnabled?: boolean
+  researchAvailable?: boolean
   onResearchToggle?: () => void
+  // Sends a live steering note to an active deep research run.
+  onSteerResearch?: () => void
+  isSteeringResearch?: boolean
   connectors?: ComposerConnectors
   // A spoken conversation in the chat, where the chat can have one.
   voice?: ComposerVoice
@@ -132,6 +136,9 @@ export interface ComposerVoice {
 
 // Maximum number of characters displayed in the collapsed quote preview.
 const QUOTE_PREVIEW_MAX_LENGTH = 240
+const STEER_RESEARCH_PLACEHOLDER = 'Steer research or reply...'
+const DEEP_RESEARCH_CLOUD_ONLY_HINT =
+  'Deep research works only in chats saved to the cloud'
 
 // A file still uploading goes with the message once it has uploaded.
 const isDocumentSubmittable = (doc: ProcessedDocument) => !doc.isUnsupported
@@ -158,7 +165,10 @@ export const ChatInput = memo(function ChatInput({
   webSearchEnabled = false,
   onWebSearchToggle,
   researchEnabled = false,
+  researchAvailable = true,
   onResearchToggle,
+  onSteerResearch,
+  isSteeringResearch = false,
   connectors,
   voice,
   quote,
@@ -433,7 +443,8 @@ export const ChatInput = memo(function ChatInput({
     processedDocuments?.some((doc) => isDocumentSubmittable(doc)),
   )
 
-  const showResearchChip = Boolean(researchEnabled && onResearchToggle)
+  const effectiveResearchEnabled = researchAvailable && researchEnabled
+  const showResearchChip = Boolean(effectiveResearchEnabled && onResearchToggle)
   const voiceBar = speaking && (
     <VoiceBar
       status={voice.status}
@@ -454,6 +465,9 @@ export const ChatInput = memo(function ChatInput({
       inputRef={inputRef}
       onFocus={handleInputFocus}
       inputMinHeight={inputMinHeight}
+      placeholder={
+        !speaking && onSteerResearch ? STEER_RESEARCH_PLACEHOLDER : undefined
+      }
       hasMessages={hasMessages}
       // The deep research chip is too wide to sit beside the text, so the
       // controls keep their own row below it.
@@ -782,19 +796,31 @@ export const ChatInput = memo(function ChatInput({
                     <button
                       type="button"
                       role="menuitemcheckbox"
-                      aria-checked={researchEnabled}
+                      aria-checked={effectiveResearchEnabled}
+                      aria-disabled={!researchAvailable}
+                      title={
+                        researchAvailable
+                          ? undefined
+                          : DEEP_RESEARCH_CLOUD_ONLY_HINT
+                      }
                       onClick={() => {
+                        if (!researchAvailable) return
                         onResearchToggle()
                         closeInputMenu(true)
                       }}
-                      className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary hover:bg-surface-chat-background"
+                      className={cn(
+                        'flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary',
+                        researchAvailable
+                          ? 'hover:bg-surface-chat-background'
+                          : 'cursor-default opacity-50',
+                      )}
                     >
                       <TfWebSearch
                         className="h-5 w-5 text-content-secondary"
                         aria-hidden="true"
                       />
                       <span className="flex-1">Deep research</span>
-                      <SwitchTrack checked={researchEnabled} />
+                      <SwitchTrack checked={effectiveResearchEnabled} />
                     </button>
                   )}
                   {connectors && plugins.offered && (
@@ -864,6 +890,22 @@ export const ChatInput = memo(function ChatInput({
               onStop={stopRecording}
             />
           )}
+          {!speaking &&
+            onSteerResearch &&
+            Boolean(input.trim()) &&
+            !quote &&
+            !hasSubmittableDocuments && (
+              <button
+                type="button"
+                onClick={onSteerResearch}
+                disabled={isSteeringResearch || isRecording || isTranscribing}
+                aria-label="Steer research"
+                className="flex h-10 shrink-0 items-center gap-1.5 rounded-site-control border border-highlight/40 bg-primary/10 px-3 text-xs font-medium text-highlight transition-colors hover:bg-primary/20 active:bg-primary/25 disabled:opacity-50 md:h-8"
+              >
+                <TfWebSearch className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Steer</span>
+              </button>
+            )}
           {!connecting && voiceBar}
         </>
       }

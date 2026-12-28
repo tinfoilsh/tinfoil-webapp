@@ -30,6 +30,7 @@ import type {
   HarnessErrorBody,
   HarnessEvent,
   NotifyInput,
+  SteerInput,
   TerminalEvent,
   ThreadSummary,
   Turn,
@@ -208,6 +209,15 @@ const BUNKER_TOOL_NAMES: ReadonlySet<string> = new Set(
   Object.values(BUNKER_TOOLS),
 )
 
+const MAX_PENDING_STEERS = 16
+
+export interface PendingSteer {
+  threadId: string
+  runId: string
+  content: string
+  clientRequestId: string
+}
+
 const hasBunkerToolCall = (
   message: ChatState['messages'][number] | undefined,
 ) =>
@@ -243,6 +253,9 @@ export class RunController {
   // The turn sent whose run has not started. It is sent again, with its
   // nonce, to reconnect.
   pending: { input: Turn; run?: DeviceRun } | null = null
+  // The live research steering note awaiting confirmation, kept so a retry of
+  // the same note reuses its idempotency nonce until accepted.
+  private readonly pendingSteers = new Map<string, PendingSteer>()
   submission: Submission | null = null
   // A turn sent while the open chat's reply stops waits for it to stop.
   holding = false
@@ -815,6 +828,11 @@ export class RunController {
     return this.api.post(ROUTES.approve, input, { keyless: true })
   }
 
+  // Sends a live steering instruction to an active deep research run.
+  steer(input: SteerInput) {
+    return this.api.steerResearch(input, { keyless: !input.key })
+  }
+
   receipt(): Receipt | null {
     if (!this.receiptKey) return null
     try {
@@ -845,8 +863,31 @@ export class RunController {
     }
   }
 
+  getPendingSteer(threadId: string): PendingSteer | undefined {
+    return this.pendingSteers.get(threadId)
+  }
+
+  setPendingSteer(entry: PendingSteer) {
+    this.pendingSteers.delete(entry.threadId)
+    if (this.pendingSteers.size >= MAX_PENDING_STEERS) {
+      const oldest = this.pendingSteers.keys().next().value
+      if (oldest !== undefined) this.pendingSteers.delete(oldest)
+    }
+    this.pendingSteers.set(entry.threadId, entry)
+  }
+
+  clearPendingSteer(threadId: string, clientRequestId: string) {
+    if (this.pendingSteers.get(threadId)?.clientRequestId === clientRequestId)
+      this.pendingSteers.delete(threadId)
+  }
+
   // A run that ended is not followed again after a reload.
   private forgetReceipt(runId?: string) {
+    if (runId) {
+      for (const [threadId, entry] of this.pendingSteers) {
+        if (entry.runId === runId) this.pendingSteers.delete(threadId)
+      }
+    }
     if (runId && this.receipt()?.runId === runId) this.clearReceipt()
   }
 

@@ -128,6 +128,7 @@ type ChatMessagesProps = {
   webSearchEnabled?: boolean
   onWebSearchToggle?: () => void
   researchEnabled?: boolean
+  researchAvailable?: boolean
   onResearchToggle?: () => void
   connectors?: ComposerConnectors
   voice?: ComposerVoice
@@ -376,6 +377,7 @@ export function ChatMessages({
   webSearchEnabled,
   onWebSearchToggle,
   researchEnabled,
+  researchAvailable,
   onResearchToggle,
   connectors,
   voice,
@@ -602,6 +604,7 @@ export function ChatMessages({
         webSearchEnabled={webSearchEnabled}
         onWebSearchToggle={onWebSearchToggle}
         researchEnabled={researchEnabled}
+        researchAvailable={researchAvailable}
         onResearchToggle={onResearchToggle}
         connectors={connectors}
         voice={voice}

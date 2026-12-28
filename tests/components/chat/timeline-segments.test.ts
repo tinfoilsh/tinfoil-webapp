@@ -223,4 +223,113 @@ describe('segmentTimeline', () => {
       'Raw fallback',
     )
   })
+
+  it('folds web_download, research_subtopics, research_steer, Bunker steps and closing thoughts into one research work box without leaking mid-run commentary', () => {
+    const download: TimelineBlock = {
+      type: 'web_download',
+      id: 'd1',
+      downloads: [
+        {
+          id: 'd1',
+          url: 'https://uscg.test/lighthouses.pdf',
+          status: 'completed',
+        },
+      ],
+    }
+    const subtopics: TimelineBlock = {
+      type: 'research_subtopics',
+      id: 'sub1',
+      status: 'completed',
+      tasks: [
+        {
+          id: 'maine',
+          title: 'Maine coast',
+          status: 'completed',
+          searches: 3,
+          pagesRead: 4,
+        },
+      ],
+      progressNotes: ['[Maine coast] completed (3 searches, 4 pages)'],
+    }
+    const steer: TimelineBlock = {
+      type: 'research_steer',
+      id: 'st1',
+      content: 'Also check decommissioned stations',
+    }
+    const viewImage: TimelineBlock = {
+      type: 'bunker_step',
+      id: 'v1',
+      tool: 'bunker_view_image',
+      summary: 'Inspecting chart',
+      status: 'completed',
+    }
+    const publishStep: TimelineBlock = {
+      type: 'bunker_step',
+      id: 'pub1',
+      tool: 'bunker_publish_artifact',
+      summary: 'Publishing report',
+      status: 'completed',
+    }
+    const reportWidget: TimelineBlock = {
+      type: 'tool_call',
+      id: 'art1',
+      toolCallId: 'art1',
+      name: 'render_artifact_preview',
+      arguments: '{"title":"Maine lighthouses"}',
+      result: { artifactId: 'a1' },
+    }
+    const exportStep: TimelineBlock = {
+      type: 'bunker_step',
+      id: 'exp1',
+      tool: 'bunker_export',
+      summary: 'Exporting CSV table',
+      status: 'completed',
+    }
+    const timeline: TimelineBlock[] = [
+      thinking('t0', 'Plan'),
+      search('s1'),
+      download,
+      subtopics,
+      steer,
+      bunker('b1', 'Cross-checking archived PDFs'),
+      viewImage,
+      content('mid1', 'Assembling report.md in the Bunker now.'),
+      publishStep,
+      content('mid2', 'Publishing the artifact preview.'),
+      reportWidget,
+      exportStep,
+      thinking('t_close', 'Summarize key findings for the user.'),
+      content('final', 'Maine has 65 lighthouses. Full report is above.'),
+    ]
+
+    const segments = segmentTimeline(timeline, true)
+    expect(segments).toEqual([
+      {
+        kind: 'work',
+        key: 'work-t0',
+        blocks: [
+          timeline[0],
+          timeline[1],
+          download,
+          subtopics,
+          steer,
+          timeline[5],
+          viewImage,
+          timeline[7],
+          publishStep,
+          timeline[9],
+          exportStep,
+          timeline[12],
+        ],
+      },
+      { kind: 'block', block: reportWidget, blockIndex: 10 },
+      { kind: 'block', block: timeline[13], blockIndex: 13 },
+    ])
+    expect(
+      visibleOutputContent(
+        segments,
+        'Assembling report.md in the Bunker now.Publishing the artifact preview.Maine has 65 lighthouses. Full report is above.',
+      ),
+    ).toBe('Maine has 65 lighthouses. Full report is above.')
+  })
 })

@@ -6,8 +6,11 @@ import type {
   TimelineBunkerStepBlock,
   TimelineConnectorCallBlock,
   TimelineContentBlock,
+  TimelineResearchSteerBlock,
+  TimelineResearchSubtopicsBlock,
   TimelineThinkingBlock,
   TimelineURLFetchBlock,
+  TimelineWebDownloadBlock,
   TimelineWebSearchBlock,
 } from '@/components/chat/types'
 import { TfBunker, TfWebSearch } from '@tinfoilsh/tinfoil-icons'
@@ -18,12 +21,23 @@ import {
   PromptInjectionNotice,
   summarizeWorkInjection,
 } from './PromptInjectionStatus'
+import {
+  ResearchSteerLabel,
+  ResearchSteerProcess,
+} from './ResearchSteerProcess'
+import {
+  ResearchSubtopicsLabel,
+  ResearchSubtopicsProcess,
+} from './ResearchSubtopicsProcess'
 import { StepMarkdown } from './StepMarkdown'
 import { ThinkingLabel, ThoughtProcess } from './ThoughtProcess'
 import {
   getURLFetchHeaderLabel,
+  getWebDownloadHeaderLabel,
+  isAnyFileDownloading,
   isAnyURLFetching,
   URLFetchProcess,
+  WebDownloadProcess,
 } from './URLFetchProcess'
 import { WebSearchLabel, WebSearchProcess } from './WebSearchProcess'
 import { StepDetails, StepHeader } from './WorkStep'
@@ -32,6 +46,9 @@ export type WorkBlock =
   | TimelineThinkingBlock
   | TimelineWebSearchBlock
   | TimelineURLFetchBlock
+  | TimelineWebDownloadBlock
+  | TimelineResearchSubtopicsBlock
+  | TimelineResearchSteerBlock
   | TimelineBunkerStepBlock
   | TimelineConnectorCallBlock
   | TimelineContentBlock
@@ -52,6 +69,7 @@ const ACTION_LIST = new Intl.ListFormat('en', {
 })
 
 const linksNoun = (count: number) => (count === 1 ? 'a link' : `${count} links`)
+const filesNoun = (count: number) => (count === 1 ? 'a file' : `${count} files`)
 
 // What the steps did, in the order each kind first appears, as "Thought,
 // searched the web, and read 3 links". Links read count across the steps,
@@ -59,6 +77,9 @@ const linksNoun = (count: number) => (count === 1 ? 'a link' : `${count} links`)
 function describeWork(blocks: WorkBlock[]): string {
   const fetches = blocks.flatMap((block) =>
     block.type === 'url_fetches' ? block.fetches : [],
+  )
+  const downloads = blocks.flatMap((block) =>
+    block.type === 'web_download' ? block.downloads : [],
   )
   const attempted = new Set<string>()
   const completed = new Set<string>()
@@ -70,9 +91,20 @@ function describeWork(blocks: WorkBlock[]): string {
   const linksRead = fetches.filter(
     (fetch) => fetch.status === 'completed',
   ).length
-  const actions = new Map<Exclude<WorkBlock['type'], 'content'>, string>()
+  const filesDownloaded = downloads.filter(
+    (download) => download.status === 'completed',
+  ).length
+  const actions = new Map<
+    Exclude<WorkBlock['type'], 'content' | 'research_steer'>,
+    string
+  >()
   for (const block of blocks) {
-    if (block.type === 'content' || actions.has(block.type)) continue
+    if (
+      block.type === 'content' ||
+      block.type === 'research_steer' ||
+      actions.has(block.type)
+    )
+      continue
     actions.set(
       block.type,
       block.type === 'thinking'
@@ -81,15 +113,22 @@ function describeWork(blocks: WorkBlock[]): string {
           ? 'searched the web'
           : block.type === 'bunker_step'
             ? 'worked in a Tinfoil Bunker'
-            : block.type === 'connector_call'
-              ? completed.size
-                ? `used ${ACTION_LIST.format(completed)}`
-                : `tried to use ${ACTION_LIST.format(attempted)}`
-              : linksRead > 0
-                ? `read ${linksNoun(linksRead)}`
-                : `tried to read ${linksNoun(fetches.length)}`,
+            : block.type === 'research_subtopics'
+              ? 'researched subtopics'
+              : block.type === 'web_download'
+                ? filesDownloaded > 0
+                  ? `downloaded ${filesNoun(filesDownloaded)}`
+                  : `tried to download ${filesNoun(downloads.length)}`
+                : block.type === 'connector_call'
+                  ? completed.size
+                    ? `used ${ACTION_LIST.format(completed)}`
+                    : `tried to use ${ACTION_LIST.format(attempted)}`
+                  : linksRead > 0
+                    ? `read ${linksNoun(linksRead)}`
+                    : `tried to read ${linksNoun(fetches.length)}`,
     )
   }
+  if (actions.size === 0) return 'Steered research'
   const description = ACTION_LIST.format(actions.values())
   return description.charAt(0).toUpperCase() + description.slice(1)
 }
@@ -100,16 +139,29 @@ const searchesNoun = (count: number) =>
 // What a research's steps did, as "Researched with 12 searches and read 30
 // links". Links read count across the steps.
 function describeResearch(blocks: WorkBlock[]): string {
-  const searches = blocks.filter((block) => block.type === 'web_search').length
-  const linksRead = blocks
-    .flatMap((block) => (block.type === 'url_fetches' ? block.fetches : []))
-    .filter((fetch) => fetch.status === 'completed').length
+  const subtopicTasks = blocks.flatMap((block) =>
+    block.type === 'research_subtopics' ? block.tasks : [],
+  )
+  const searches =
+    blocks.filter((block) => block.type === 'web_search').length +
+    subtopicTasks.reduce((sum, task) => sum + (task.searches ?? 0), 0)
+  const linksRead =
+    blocks
+      .flatMap((block) => (block.type === 'url_fetches' ? block.fetches : []))
+      .filter((fetch) => fetch.status === 'completed').length +
+    subtopicTasks.reduce((sum, task) => sum + (task.pagesRead ?? 0), 0)
+  const filesDownloaded = blocks
+    .flatMap((block) => (block.type === 'web_download' ? block.downloads : []))
+    .filter((download) => download.status === 'completed').length
+  if (filesDownloaded > 0) {
+    return `Researched with ${searchesNoun(searches)}, read ${linksNoun(linksRead)}, and downloaded ${filesNoun(filesDownloaded)}`
+  }
   return `Researched with ${searchesNoun(searches)} and read ${linksNoun(linksRead)}`
 }
 
 type LiveActivity =
   | { kind: 'thinking'; block: TimelineThinkingBlock }
-  | { kind: 'action'; label: ReactNode }
+  | { kind: 'action'; label: ReactNode; detail?: ReactNode }
   | { kind: 'idle' }
 
 function getLiveActivity(blocks: WorkBlock[]): LiveActivity {
@@ -138,6 +190,28 @@ function getLiveActivity(blocks: WorkBlock[]): LiveActivity {
             {getURLFetchHeaderLabel(last.fetches)}
           </span>
         ),
+      }
+    case 'web_download':
+      if (!isAnyFileDownloading(last.downloads)) return { kind: 'idle' }
+      return {
+        kind: 'action',
+        label: (
+          <span className="font-medium">
+            {getWebDownloadHeaderLabel(last.downloads)}
+          </span>
+        ),
+      }
+    case 'research_subtopics':
+      if (last.status !== 'running') return { kind: 'idle' }
+      return {
+        kind: 'action',
+        label: <ResearchSubtopicsLabel subtopics={last} />,
+        detail: last.progressNotes.at(-1),
+      }
+    case 'research_steer':
+      return {
+        kind: 'action',
+        label: <ResearchSteerLabel step={last} />,
       }
     case 'connector_call':
       if (last.status !== 'running') return { kind: 'idle' }
@@ -195,7 +269,10 @@ export const WorkProcess = memo(function WorkProcess({
   const panel = useBunkerPanel()
   const bunkerStep = blocks.find((block) => block.type === 'bunker_step')
   const bunkerOnly =
-    !!panel && !!bunkerStep && blocks.every((b) => b.type === 'bunker_step')
+    !research &&
+    !!panel &&
+    !!bunkerStep &&
+    blocks.every((b) => b.type === 'bunker_step')
   const panelShown = !!bunkerStep && !!panel?.shownStepIds.has(bunkerStep.id)
   const openPanel = () => bunkerStep && panel?.open(bunkerStep.id)
 
@@ -214,6 +291,7 @@ export const WorkProcess = memo(function WorkProcess({
           <span className="font-medium">{description}</span>
         )
       }
+      detail={activity?.kind === 'action' ? activity.detail : undefined}
       isRunning={isActive}
       runningIcon={
         research ? (
@@ -277,6 +355,17 @@ export const WorkProcess = memo(function WorkProcess({
               />
             ) : block.type === 'bunker_step' ? (
               <BunkerStepProcess step={block} />
+            ) : block.type === 'research_subtopics' ? (
+              <ResearchSubtopicsProcess subtopics={block} inGroup />
+            ) : block.type === 'research_steer' ? (
+              <ResearchSteerProcess step={block} />
+            ) : block.type === 'web_download' ? (
+              <WebDownloadProcess
+                downloads={block.downloads}
+                startedAt={block.startedAt}
+                inGroup
+                hidePassedFooter={hidePassedFooter}
+              />
             ) : block.type === 'connector_call' ? (
               <ConnectorCallProcess call={block} inGroup />
             ) : block.type === 'content' ? (
