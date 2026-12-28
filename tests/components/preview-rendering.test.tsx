@@ -208,6 +208,68 @@ describe('code previews', () => {
     ).toBe('#base')
   })
 
+  it('keeps the letters and shapes a chart draws by reference, without its scripts', () => {
+    // Matplotlib writes each letter once and places it with <use>.
+    const code = `<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="40pt" height="20pt" viewBox="0 0 40 20" version="1.1">
+ <g id="FillBetweenPolyCollection_1">
+  <defs><path id="m1f" d="M 1 -2 L 9 -8 L 9 -2 z" style="stroke: #c9dff2"/></defs>
+  <g><use xlink:href="#m1f" x="0" y="20" style="fill: #c9dff2"/></g>
+ </g>
+ <g id="text_1">
+  <g transform="translate(2 18) scale(0.1 -0.1)">
+   <defs><path id="DejaVuSans-38" d="M 2034 2216 Q 1584 2216 1326 1975 z" transform="scale(0.015625)"/></defs>
+   <use xlink:href="#DejaVuSans-38"/>
+   <use xlink:href="#DejaVuSans-38" transform="translate(63.6 0)"/>
+  </g>
+ </g>
+ <script>alert(1)</script>
+</svg>`
+    const { getByRole } = render(<CodeBlock code={code} language="svg" />)
+    const image = getByRole('img', { name: 'SVG preview' }) as HTMLImageElement
+    const document = new DOMParser().parseFromString(
+      decodeURIComponent(image.src.slice(image.src.indexOf(',') + 1)),
+      'image/svg+xml',
+    )
+    expect(document.querySelector('parsererror')).toBeNull()
+    expect(
+      [...document.querySelectorAll('use')].map((use) => [
+        use.getAttributeNS('http://www.w3.org/1999/xlink', 'href'),
+        use.getAttribute('transform'),
+      ]),
+    ).toEqual([
+      ['#m1f', null],
+      ['#DejaVuSans-38', null],
+      ['#DejaVuSans-38', 'translate(63.6 0)'],
+    ])
+    expect(document.getElementById('DejaVuSans-38')?.localName).toBe('path')
+    expect(document.querySelector('script')).toBeNull()
+  })
+
+  it('drops SVG copies that multiply, and keeps plain ones', () => {
+    const levels = [1, 2, 3].map(
+      (level) =>
+        `<g id="l${level}">${`<use href="#l${level - 1}"/>`.repeat(10)}</g>`,
+    )
+    const code = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">
+<path id="l0" d="M0 0L1 1"/><use id="copy" href="#l0" x="5"/>
+<defs>${levels.join('')}</defs>
+<use href="#l3"/><use href="#copy"/><use href="#%6c3"/><use href="#l0" xlink:href="#l3"/>
+</svg>`
+    const { getByRole } = render(<CodeBlock code={code} language="svg" />)
+    const image = getByRole('img', { name: 'SVG preview' }) as HTMLImageElement
+    const document = new DOMParser().parseFromString(
+      decodeURIComponent(image.src.slice(image.src.indexOf(',') + 1)),
+      'image/svg+xml',
+    )
+    // The ten copies in the first level are of a plain path.
+    expect(
+      [...document.querySelectorAll('use')].map((use) => [
+        use.getAttribute('href'),
+        use.parentElement?.id,
+      ]),
+    ).toEqual([['#l0', ''], ...Array(10).fill(['#l0', 'l1'])])
+  })
+
   it('runs HTML previews on the sandbox origin, only after it is ready', () => {
     const contentWindowGetter = Object.getOwnPropertyDescriptor(
       HTMLIFrameElement.prototype,
