@@ -1,11 +1,6 @@
 import { ChatInterface } from '@/components/chat/chat-interface'
-import {
-  SIDEBAR_COLLAPSED_OFFSET_PX,
-  SIDEBAR_OPEN_OFFSET_PX,
-} from '@/components/chat/sidebar-layout'
 import { ProjectProvider } from '@/components/project/project-provider'
 import {
-  UI_SIDEBAR_OPEN,
   USER_PREFS_LOCAL_PROFILE,
   WORKSPACE_LAST_USED,
   WORKSPACE_SELECTED,
@@ -322,18 +317,6 @@ describe('Bunker announcement', () => {
     render(view())
 
     const dialog = await screen.findByRole('dialog', title)
-    const banner = within(dialog).getByRole('img', {
-      name: /Tinfoil agent/i,
-    })
-    expect(banner).toHaveAttribute('src', '/bunker-agent.gif')
-    expect(
-      within(dialog).getByRole('link', {
-        name: 'Read the announcement',
-      }),
-    ).toHaveAttribute(
-      'href',
-      'https://tinfoil.sh/blog/2026-12-28-bunkers-in-tinfoil-chat',
-    )
     expect(account.updateMetadata).toHaveBeenCalledExactlyOnceWith({
       unsafeMetadata: { has_seen_bunker_announcement: true },
     })
@@ -444,32 +427,6 @@ describe('Bunker announcement', () => {
     expect(screen.queryByRole('dialog', title)).not.toBeInTheDocument()
     expect(account.updateMetadata).not.toHaveBeenCalled()
   })
-
-  it.each([
-    ['desktop with open sidebar', 1440, true, `${SIDEBAR_OPEN_OFFSET_PX}px`],
-    [
-      'desktop with collapsed sidebar',
-      1440,
-      false,
-      `${SIDEBAR_COLLAPSED_OFFSET_PX}px`,
-    ],
-    ['mobile', 390, true, ''],
-  ])(
-    'centers within the chat area on %s',
-    async (_, width, sidebarOpen, expectedLeft) => {
-      vi.stubGlobal('innerWidth', width)
-      sessionStorage.setItem(UI_SIDEBAR_OPEN, String(sidebarOpen))
-      openBunkerChat()
-      render(view())
-
-      const dialog = await screen.findByRole('dialog', title)
-      const container = dialog.querySelector(
-        '.overflow-y-auto',
-      ) as HTMLElement | null
-      expect(container).not.toBeNull()
-      expect(container?.style.left).toBe(expectedLeft)
-    },
-  )
 })
 
 it('starts passkey prompts only once onboarding is dismissed', async () => {

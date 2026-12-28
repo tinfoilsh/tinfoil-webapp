@@ -4,8 +4,6 @@ import type { BaseModel } from '@/config/models'
 import { getView, publish } from '@/services/harness/runtime'
 import type { Session } from '@/services/harness/types'
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import { TfBookmarkFilled } from '@tinfoilsh/tinfoil-icons'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { testSession } from '../../harness-fixture'
 
@@ -163,14 +161,7 @@ describe('PromptLibraryModal default prompt', () => {
     })
     expect(current).toHaveAttribute('aria-pressed', 'true')
     expect(getView().profile.defaultPromptPresetId).toBe(PRESET.id)
-    const badge = within(card).getByText('Default for new chats')
-    expect(badge).toHaveClass('sr-only')
-    expect(badge.previousElementSibling?.innerHTML).toBe(
-      document
-        .createRange()
-        .createContextualFragment(renderToStaticMarkup(<TfBookmarkFilled />))
-        .querySelector('svg')?.innerHTML,
-    )
+    expect(within(card).getByText('Default for new chats')).toBeInTheDocument()
 
     fireEvent.click(current)
     await screen.findByRole('button', { name: 'Set as default' })

@@ -1,5 +1,5 @@
 import { DICTATION } from '@/services/speech/constants'
-import { recordSegments } from '@/services/speech/segment-recorder'
+import { recordSegments } from '@tinfoil/chat-client/segment-recorder'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeMediaRecorder, grantMicrophone, recording } from './fixtures'
 

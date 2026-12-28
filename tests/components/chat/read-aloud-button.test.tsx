@@ -176,9 +176,13 @@ describe('read aloud button', () => {
         )
         await waitFor(() =>
           expect(
-            screen.getByRole('button', { name: 'Stop reading aloud' }),
-          ).toHaveClass('animate-pulse'),
+            screen.queryByRole('button', { name: 'Resume reading aloud' }),
+          ).not.toBeInTheDocument(),
         )
+        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+        expect(
+          screen.getByRole('button', { name: 'Stop reading aloud' }),
+        ).toBeInTheDocument()
         expect(audio.scheduled).toHaveLength(scheduled)
       } else {
         fireEvent.click(

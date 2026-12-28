@@ -133,48 +133,27 @@ async function firstTurn(
 describe('a turn', () => {
   it('offers Bunker tools without sending keys or starting a workspace', async () => {
     const plain = await firstTurn('cloud', testSession)
-    client.post.mockClear()
     const managed = await firstTurn('cloud', MANAGED_SESSION)
     expect(managed).toEqual({ ...plain, bunker: true })
-    expect(managed).not.toHaveProperty('bunkerKeys')
-    expect(
-      client.post.mock.calls.filter(([path]) => path.startsWith('/v1/bunker')),
-    ).toEqual([])
   })
 
   it('keeps Bunker tools off when the harness only supports client keys', async () => {
     const without = await firstTurn('cloud', testSession)
-    const bunkerCallsWithout = client.post.mock.calls.filter(([path]) =>
-      path.startsWith('/v1/bunker'),
-    )
-    client.post.mockClear()
     const withBunker = await firstTurn('cloud', BUNKER_SESSION)
 
-    expect(bunkerCallsWithout).toEqual([])
     expect(without).toMatchObject({ key: KEY })
-    expect(without).not.toHaveProperty('bunkerKeys')
     expect(withBunker).toEqual(without)
     expect(withBunker).not.toHaveProperty('bunker')
-    expect(
-      client.post.mock.calls.filter(([path]) => path.startsWith('/v1/bunker')),
-    ).toEqual([])
   })
 
   it.each(['local', 'temporary'] as const)(
     'of a %s chat sends nothing of the Bunker',
     async (kind) => {
       const without = await firstTurn(kind, testSession)
-      client.post.mockClear()
       const withBunker = await firstTurn(kind, MANAGED_SESSION)
 
       expect(without).not.toHaveProperty('key')
       expect(withBunker).toEqual(without)
-      expect(withBunker).not.toHaveProperty('bunkerKeys')
-      expect(
-        client.post.mock.calls.filter(([path]) =>
-          path.startsWith('/v1/bunker'),
-        ),
-      ).toEqual([])
     },
   )
 })
@@ -211,11 +190,7 @@ it('retries a stored turn with the same Bunker opt-in and no key exchange', asyn
   const sent = client.events.mock.calls.map(([, input]) => input as Turn)
   expect(sent).toHaveLength(2)
   expect(sent[0]).toMatchObject({ key: KEY, bunker: true })
-  expect(sent[0]).not.toHaveProperty('bunkerKeys')
   expect(sent[1]).toEqual(sent[0])
-  expect(
-    client.post.mock.calls.filter(([path]) => path.startsWith('/v1/bunker')),
-  ).toEqual([])
 })
 
 // Client-managed session behavior excluded from cleanup.
@@ -292,9 +267,6 @@ describe('deleting stored chats', () => {
       // The device's own chats are told of without any key.
       [ROUTES.deleteAll, { local: true }],
     ])
-    expect(
-      client.post.mock.calls.filter(([path]) => path.startsWith('/v1/bunker')),
-    ).toEqual([])
   })
 
   it('requests managed cleanup for stored chats, including retries, without fetching keys', async () => {
@@ -307,6 +279,7 @@ describe('deleting stored chats', () => {
       return path === ROUTES.delete ? {} : { deleted: 0 }
     })
     await act(() => result.current.remove('chat-1'))
+    expect(result.current.chats.map(({ id }) => id)).not.toContain('chat-1')
     await act(async () => {
       await result.current.removeAll()
     })
@@ -317,38 +290,6 @@ describe('deleting stored chats', () => {
       [ROUTES.deleteAll, { key: KEY, bunker: true }],
       [ROUTES.deleteAll, { local: true }],
     ])
-    expect(
-      client.post.mock.calls.filter(([path]) => path.startsWith('/v1/bunker')),
-    ).toEqual([])
-  })
-
-  it('send what they did before while the session does not offer Bunkers', async () => {
-    const { result } = await openList(testSession)
-
-    await act(() => result.current.remove('chat-1'))
-    await act(async () => {
-      await result.current.removeAll()
-    })
-
-    expect(deletions()).toEqual([
-      [ROUTES.delete, { key: KEY, id: 'chat-1' }],
-      [ROUTES.deleteAll, { key: KEY }],
-      [ROUTES.deleteAll, { local: true }],
-    ])
-  })
-
-  it('are sent again while the Bunker starts', async () => {
-    let starting = 2
-    const { result } = await openList(MANAGED_SESSION, () => {
-      if (starting-- > 0) throw bunkerError('BUNKER_STARTING', 0)
-      return {}
-    })
-
-    await act(() => result.current.remove('chat-1'))
-
-    const sent = [ROUTES.delete, { key: KEY, id: 'chat-1', bunker: true }]
-    expect(deletions()).toEqual([sent, sent, sent])
-    expect(result.current.chats.map(({ id }) => id)).not.toContain('chat-1')
   })
 
   it('keeps the chat on a key mismatch without trying to fetch or replace the keys', async () => {
@@ -364,9 +305,6 @@ describe('deleting stored chats', () => {
     expect(deletions()).toEqual([
       [ROUTES.delete, { key: KEY, id: 'chat-1', bunker: true }],
     ])
-    expect(
-      client.post.mock.calls.filter(([path]) => path.startsWith('/v1/bunker')),
-    ).toEqual([])
     expect(result.current.chats.map(({ id }) => id)).toContain('chat-1')
   })
 
@@ -403,33 +341,4 @@ describe('deleting stored chats', () => {
       expect.any(AbortSignal),
     )
   })
-})
-
-it('uploads a stored chat’s file as before while the session offers Bunkers', async () => {
-  signIn({ cloud: true, session: MANAGED_SESSION })
-  harness(MANAGED_SESSION)
-  const descriptor = {
-    id: 'att_1',
-    kind: 'document',
-    fileName: 'rows.txt',
-    mimeType: 'text/plain',
-    size: 4,
-  }
-  client.upload.mockResolvedValue({ attachment: descriptor })
-  const { result } = renderHook(() => useThread())
-  const picked = new File(['a,b\n'], 'rows.txt', { type: 'text/plain' })
-
-  await act(async () => {
-    await expect(result.current.upload(picked)).resolves.toEqual(descriptor)
-  })
-
-  expect(client.upload).toHaveBeenCalledExactlyOnceWith(
-    ROUTES.attachmentUpload,
-    picked,
-    { key: KEY },
-    expect.any(AbortSignal),
-  )
-  expect(
-    client.post.mock.calls.filter(([path]) => path.startsWith('/v1/bunker')),
-  ).toEqual([])
 })

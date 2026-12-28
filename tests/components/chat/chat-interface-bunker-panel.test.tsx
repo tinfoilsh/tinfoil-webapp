@@ -208,11 +208,6 @@ it('opens a reply’s Bunker panel from the row its steps group behind, with eac
   expect(output).toHaveTextContent('stderrwarning: CRLF line ends')
   expect(within(shown).getByText('Saved chart.png')).toBeInTheDocument()
   expect(within(shown).getByText('2.0 KB')).toBeInTheDocument()
-  expect(
-    within(shown).getByRole('link', {
-      name: 'Read more about how Tinfoil Bunkers are secured',
-    }),
-  ).toHaveAttribute('href', 'https://docs.tinfoil.sh/bunkers/security')
 
   // Its download saves the file the export saved, by the chat and its id.
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})

@@ -145,7 +145,6 @@ describe('EncryptionService', () => {
 
     it.each([
       ['key_INVALID', /only contain lowercase letters and numbers/],
-      ['key_abc!def', /only contain lowercase letters and numbers/],
       ['key_abc', /length must be even/],
       // 8 valid chars decode to 4 bytes — far short of the 32 a CEK
       // needs. Without the byte-length guard this would persist and

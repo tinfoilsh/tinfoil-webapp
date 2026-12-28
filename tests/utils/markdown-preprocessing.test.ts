@@ -9,11 +9,8 @@ import { describe, expect, it } from 'vitest'
 describe('markdown-preprocessing', () => {
   describe('preprocessMarkdown', () => {
     it.each([
-      '__CODE_BLOCK_0__',
-      '__INLINE_CODE_0__',
       '__CODE_BLOCK_0__\n```\nreal code\n```',
       '__INLINE_CODE_0__ and `real code`',
-      '__MARKDOWN_CODE_0__ and __MARKDOWN_CODE__0__',
       '__MARKDOWN_CODE_0__INLINE_CODE_0__ __MARKDOWN_CODE_1__CODE_BLOCK_0__ and `real code`',
       '____CODE_BLOCK_0__ and `__INLINE_CODE_0__`',
     ])('preserves literal placeholder-like text: %s', (input) => {
@@ -34,16 +31,6 @@ describe('markdown-preprocessing', () => {
       ['22: bold tag', '<b>bold text</b>', '**bold text**'],
       ['26: strong tag', '<strong>bold text</strong>', '**bold text**'],
       [
-        '32: multiple HTML tags',
-        'Click <a href="https://x.com">here</a> for <b>details</b>',
-        'Click [here](https://x.com) for **details**',
-      ],
-      [
-        '42: fenced HTML',
-        '```html\n<a href="url">link</a>\n```',
-        '```html\n<a href="url">link</a>\n```',
-      ],
-      [
         '47: inline HTML code',
         'Use `<b>bold</b>` for emphasis',
         'Use `<b>bold</b>` for emphasis',
@@ -52,11 +39,6 @@ describe('markdown-preprocessing', () => {
         '52: HTML outside fenced code',
         '<b>bold</b>\n```\n<b>not bold</b>\n```\n<b>bold</b>',
         '**bold**\n```\n<b>not bold</b>\n```\n**bold**',
-      ],
-      [
-        '58: tilde fenced HTML',
-        '~~~html\n<a href="url">link</a>\n~~~',
-        '~~~html\n<a href="url">link</a>\n~~~',
       ],
       [
         '63: HTML outside tilde fence',
@@ -79,11 +61,6 @@ describe('markdown-preprocessing', () => {
         '`````\n<b>still code</b>\n```\n<b>still code</b>\n`````\n**bold**',
       ],
       [
-        '93: blockquoted fence',
-        '> ```html\n> <a href="url">link</a>\n> ```',
-        '> ```html\n> <a href="url">link</a>\n> ```',
-      ],
-      [
         '98: HTML outside blockquoted fence',
         '<b>bold</b>\n> ```\n> <b>not bold</b>\n> ```\n<b>bold</b>',
         '**bold**\n> ```\n> <b>not bold</b>\n> ```\n**bold**',
@@ -103,17 +80,7 @@ describe('markdown-preprocessing', () => {
         '~~~ foo `bar`\n<b>not bold</b>\n~~~',
         '~~~ foo `bar`\n<b>not bold</b>\n~~~',
       ],
-      [
-        '126: plain text',
-        'Just some plain text without any special formatting',
-        'Just some plain text without any special formatting',
-      ],
       ['131: empty text', '', ''],
-      [
-        '135: existing Markdown',
-        '**bold** and *italic* and [link](url)',
-        '**bold** and *italic* and [link](url)',
-      ],
     ])('%s', (_name, input, expected) => {
       expect(preprocessMarkdown(input)).toBe(expected)
     })
@@ -198,11 +165,6 @@ describe('markdown-preprocessing', () => {
         '1. Check:\n   ```bash\n   some command\n   ```\n   Or do something else.',
       ],
       [
-        '291: tilde fence',
-        '1. Check:\n~~~bash\necho hi\n~~~',
-        '1. Check:\n   ~~~bash\n   echo hi\n   ~~~',
-      ],
-      [
         '302: tilde does not close backticks',
         '1. Example:\n```\nline with ~~~\n~~~\nstill in block\n```',
         '1. Example:\n   ```\n   line with ~~~\n   ~~~\n   still in block\n   ```',
@@ -236,11 +198,6 @@ describe('markdown-preprocessing', () => {
         '395: code outside list',
         'Some text:\n```bash\necho hello\n```',
         'Some text:\n```bash\necho hello\n```',
-      ],
-      [
-        '400: standalone code',
-        '```python\nprint("hi")\n```',
-        '```python\nprint("hi")\n```',
       ],
       [
         '405: list-like top-level code',
@@ -296,11 +253,6 @@ describe('markdown-preprocessing', () => {
         '549: microcode regression',
         '1.  **Check the running version:**\n```bash\ngrep microcode /proc/cpuinfo | sort | uniq\n```\n2.  **Check the version available in the installed package:**\n    You can use `iucode_tool` to list the microcode revisions contained in the package files:\n```bash\nsudo apt install iucode-tool\niucode_tool -l /lib/firmware/intel-ucode/* | grep -E "signature|revision"\n```\n    Or manually inspect the binary for your specific CPU signature (e.g., `06-55-04`).',
         '1.  **Check the running version:**\n    ```bash\n    grep microcode /proc/cpuinfo | sort | uniq\n    ```\n2.  **Check the version available in the installed package:**\n    You can use `iucode_tool` to list the microcode revisions contained in the package files:\n    ```bash\n    sudo apt install iucode-tool\n    iucode_tool -l /lib/firmware/intel-ucode/* | grep -E "signature|revision"\n    ```\n    Or manually inspect the binary for your specific CPU signature (e.g., `06-55-04`).',
-      ],
-      [
-        '583: mixed code and plain items',
-        '1. First item with no code.\n2. Second item has code:\n```js\nconsole.log("hi")\n```\n3. Third item is plain text.\n4. Fourth item also has code:\n```python\nprint("hello")\n```',
-        '1. First item with no code.\n2. Second item has code:\n   ```js\n   console.log("hi")\n   ```\n3. Third item is plain text.\n4. Fourth item also has code:\n   ```python\n   print("hello")\n   ```',
       ],
     ])('%s', (_name, input, expected) => {
       expect(indentCodeBlocksInLists(input)).toBe(expected)

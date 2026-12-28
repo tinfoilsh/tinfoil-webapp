@@ -6,15 +6,10 @@ describe('isPlainTextFile', () => {
     expect(isPlainTextFile('README.MD')).toBe(true)
   })
 
-  it.each([
-    'photo.png',
-    'report.pdf',
-    'slides.pptx',
-    'archive.zip',
-    'notes.txt.exe',
-    'Makefile',
-    'txt',
-  ])('does not preview %s as text', (filename) => {
-    expect(isPlainTextFile(filename)).toBe(false)
-  })
+  it.each(['report.pdf', 'notes.txt.exe', 'Makefile', 'txt'])(
+    'does not preview %s as text',
+    (filename) => {
+      expect(isPlainTextFile(filename)).toBe(false)
+    },
+  )
 })

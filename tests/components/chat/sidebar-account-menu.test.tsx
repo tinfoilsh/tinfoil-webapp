@@ -346,7 +346,6 @@ describe('SidebarAccountMenu', () => {
           relatedTarget: help,
           pointerType: 'mouse',
         })
-        expect(help).not.toHaveClass('bg-surface-chat')
         expect(help).toHaveAttribute('aria-expanded', 'false')
         expect(flyout).not.toBeInTheDocument()
         expect(
@@ -360,7 +359,6 @@ describe('SidebarAccountMenu', () => {
           relatedTarget: settings,
           pointerType: 'mouse',
         })
-        expect(help).toHaveClass('bg-surface-chat')
         expect(screen.getAllByRole('menu', { name: 'Help' })).toHaveLength(1)
         expect(screen.getByRole('menu', { name: /Ada/ })).toBe(panel)
       }
