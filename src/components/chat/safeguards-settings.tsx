@@ -15,7 +15,7 @@ import {
   TfRefreshTwoArrowsAnimated,
 } from '@tinfoilsh/tinfoil-icons/animated'
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { PiSpinner } from 'react-icons/pi'
 import { Progress } from '../ui/progress'
 import { cn } from '../ui/utils'
@@ -104,6 +104,7 @@ export function SafeguardsSettings({
 }: SafeguardsSettingsProps) {
   const { flaggedChats, policy, status } = useSafeguards()
   const [isHowItWorksOpen, setIsHowItWorksOpen] = useState(false)
+  const howItWorksPanelId = useId()
   const chatsById = new Map(chats.map((chat) => [chat.id, chat]))
 
   const getFlaggedChatPath = (chatId: string): string => {
@@ -137,31 +138,37 @@ export function SafeguardsSettings({
     <>
       {/* How It Works - Collapsible */}
       <div className={cardClass}>
-        <button
-          type="button"
-          onClick={() => setIsHowItWorksOpen((prev) => !prev)}
-          aria-expanded={isHowItWorksOpen}
-          className="flex w-full items-center justify-between p-4"
-        >
-          <div className="flex items-center gap-2">
-            <TfLightbulbAnimated
-              className="h-4 w-4 text-content-muted"
+        <h3>
+          <button
+            type="button"
+            onClick={() => setIsHowItWorksOpen((prev) => !prev)}
+            aria-expanded={isHowItWorksOpen}
+            aria-controls={howItWorksPanelId}
+            className="flex w-full items-center justify-between p-4"
+          >
+            <span className="flex items-center gap-2">
+              <TfLightbulbAnimated
+                className="h-4 w-4 text-content-muted"
+                aria-hidden="true"
+              />
+              <span className="font-aeonik text-sm font-medium text-content-secondary">
+                How It Works
+              </span>
+            </span>
+            <TfChevronDownAnimated
+              className={cn(
+                'h-4 w-4 text-content-muted transition-transform',
+                isHowItWorksOpen && 'rotate-180',
+              )}
               aria-hidden="true"
             />
-            <h3 className="font-aeonik text-sm font-medium text-content-secondary">
-              How It Works
-            </h3>
-          </div>
-          <TfChevronDownAnimated
-            className={cn(
-              'h-4 w-4 text-content-muted transition-transform',
-              isHowItWorksOpen && 'rotate-180',
-            )}
-            aria-hidden="true"
-          />
-        </button>
+          </button>
+        </h3>
         {isHowItWorksOpen && (
-          <div className="space-y-4 border-t border-border-subtle p-4 font-aeonik">
+          <div
+            id={howItWorksPanelId}
+            className="space-y-4 border-t border-border-subtle p-4 font-aeonik"
+          >
             <section className="space-y-1">
               <h4 className="text-sm font-semibold text-content-primary">
                 Your conversations stay private

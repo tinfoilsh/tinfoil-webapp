@@ -443,17 +443,17 @@ describe('SidebarAccountMenu', () => {
     })
     it('shows the account menu on mouse hover of the collapsed rail Settings gear and opens Settings on click', () => {
       const onOpenSettings = vi.fn()
+      const railProps = {
+        variant: 'rail' as const,
+        isSignedIn: true,
+        isPremium: false,
+        isDarkMode: false,
+        syncNeedsAttention: false,
+        onOpenSettings,
+        onReportBug: vi.fn(),
+      }
       const { rerender } = render(
-        <SidebarAccountMenu
-          variant="rail"
-          isSidebarOpen={false}
-          isSignedIn
-          isPremium={false}
-          isDarkMode={false}
-          syncNeedsAttention={false}
-          onOpenSettings={onOpenSettings}
-          onReportBug={vi.fn()}
-        />,
+        <SidebarAccountMenu {...railProps} isSidebarOpen={false} />,
       )
       const trigger = screen.getByRole('button', { name: 'Settings' })
       expect(screen.queryByRole('menu')).not.toBeInTheDocument()
@@ -465,33 +465,11 @@ describe('SidebarAccountMenu', () => {
       ).toBeInTheDocument()
 
       // Expanding the sidebar closes the rail menu.
-      rerender(
-        <SidebarAccountMenu
-          variant="rail"
-          isSidebarOpen
-          isSignedIn
-          isPremium={false}
-          isDarkMode={false}
-          syncNeedsAttention={false}
-          onOpenSettings={onOpenSettings}
-          onReportBug={vi.fn()}
-        />,
-      )
+      rerender(<SidebarAccountMenu {...railProps} isSidebarOpen />)
       expect(screen.queryByRole('menu')).not.toBeInTheDocument()
 
       // Clicking the rail gear directly opens Settings.
-      rerender(
-        <SidebarAccountMenu
-          variant="rail"
-          isSidebarOpen={false}
-          isSignedIn
-          isPremium={false}
-          isDarkMode={false}
-          syncNeedsAttention={false}
-          onOpenSettings={onOpenSettings}
-          onReportBug={vi.fn()}
-        />,
-      )
+      rerender(<SidebarAccountMenu {...railProps} isSidebarOpen={false} />)
       fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
       expect(onOpenSettings).toHaveBeenCalledOnce()
     })
