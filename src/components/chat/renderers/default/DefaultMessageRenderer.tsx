@@ -602,7 +602,7 @@ const DefaultMessageComponent = ({
                   key={block.id}
                   role="group"
                   aria-label="Your steering message"
-                  className="flex w-full flex-col items-end gap-1 px-4 py-3"
+                  className="no-scroll-anchoring flex w-full flex-col items-end gap-1 px-4 py-3"
                 >
                   <div
                     className={cn(

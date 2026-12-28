@@ -1133,6 +1133,9 @@ export function ChatInterface({
     if (!steeredChatId || currentChatIsFlagged || isSteering) return
     if (!text) return
     const kind = thread.steerKind
+    const unsupported = composerDocuments
+      .get()
+      .filter((doc) => doc.isUnsupported)
     const inChat = thread.track()
     setSteerError((current) =>
       current?.chatId === steeredChatId ? null : current,
@@ -1140,8 +1143,13 @@ export function ChatInterface({
     setSteeringChatId(steeredChatId)
     try {
       const steered = await thread.steer(text)
-      if (steered && inChat() && openChatIdRef.current === steeredChatId)
+      if (steered && inChat() && openChatIdRef.current === steeredChatId) {
         setInput((current) => (current.trim() === text ? '' : current))
+        if (unsupported.length)
+          composerDocuments.update((current) =>
+            current.filter((doc) => !unsupported.includes(doc)),
+          )
+      }
     } catch (cause) {
       if (isAbort(cause)) return
       logError('Failed to steer active run', cause, {

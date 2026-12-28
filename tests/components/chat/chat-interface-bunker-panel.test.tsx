@@ -810,6 +810,20 @@ it('sends a live note without replacing the running Bunker reply or its earlier 
     await within(panel()).findByRole('heading', { name: 'Drawing outline' }),
   ).toBeInTheDocument()
 
+  client.upload.mockRejectedValueOnce(
+    new HarnessError(
+      {
+        code: 'ATTACHMENT_UNSUPPORTED',
+        action: 'revise',
+        message: 'Unreadable file',
+      },
+      415,
+    ),
+  )
+  fireEvent.change(document.querySelector('input[type="file"]')!, {
+    target: { files: [new File(['invalid'], 'notes.txt')] },
+  })
+  await screen.findByText('Unsupported format')
   fireEvent.change(input, { target: { value: note } })
   expect(screen.queryByRole('button', { name: 'Steer Bunker' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Send' }))
@@ -829,6 +843,7 @@ it('sends a live note without replacing the running Bunker reply or its earlier 
     expect.any(AbortSignal),
   ])
   await waitFor(() => expect(input).toHaveValue(''))
+  expect(screen.queryByRole('button', { name: 'Remove notes.txt' })).toBeNull()
   expect(screen.getByText(note)).toBeVisible()
   expect(screen.getByText(/Waiting for next step/)).toBeVisible()
   expect(thought).toHaveAttribute('aria-expanded', 'true')
