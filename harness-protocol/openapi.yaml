@@ -2525,6 +2525,7 @@ components:
             githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App.
             promptPresetReasoning is true while saved prompts keep thinkingEnabled and reasoningEffort overrides, which apply to a chat when selected.
             projectExport is true while /v1/export accepts format project with a projectId for a signed-in caller.
+            timers is true while a turn with options.timers offers set_timer and cancel_timer so web and browser extension clients can schedule follow-up wake-up turns locally.
           type: object
           additionalProperties: {type: boolean}
 
@@ -2902,6 +2903,14 @@ components:
             connector is called, so no call waits on an approval the client
             cannot show. It applies to a stored chat's send, edit, regenerate,
             continue or retry, and not to a research or browser turn.
+        timers:
+          type: boolean
+          description: |
+            The turn offers set_timer and cancel_timer so the model can schedule
+            or cancel a client-side wake-up turn on this chat. A client sends it
+            only while the session's features.timers is true and only on
+            surfaces that execute local timers (web and Chrome extension).
+            Applies to non-free, non-research turns other than ask and compact.
         cacheSecret:
           type: string
           pattern: "^[0-9a-f]{64}$"
