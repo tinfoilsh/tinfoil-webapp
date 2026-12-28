@@ -561,7 +561,13 @@ export function useThread(
   const appliedTimerMessage = useRef<string | null>(null)
   const wasRunning = useRef(false)
   fireTimerRef.current = (threadId, timer) => {
-    if (open.get().id !== threadId) return false
+    const current = open.get()
+    if (current.id !== threadId || current.loadingId) return false
+    const pendingMove = moving.get(threadId)
+    if (pendingMove) {
+      void pendingMove.finally(() => timers.flushDue())
+      return false
+    }
     const view = controller.view.get()
     if (view.flagged) {
       timers.cancel(threadId)
@@ -867,10 +873,10 @@ export function useThread(
     }
   }, [state.flagged, id, timers])
   useEffect(() => {
-    if (!running && id && !state.flagged) {
+    if (!running && !openState.loadingId && id && !state.flagged) {
       timers.flushDue()
     }
-  }, [id, running, state.flagged, timers])
+  }, [id, openState.loadingId, running, state.flagged, timers])
   // A compaction the user asked for runs without a reply of its own.
   const compacting = running && !!state.compactTurn
   const isLocalChat = local && !temporary

@@ -154,8 +154,7 @@ export class PanelHost {
     if (!this.current || this.current.owner !== owner) return false
     const chat = this.showing(this.current, taskId)
     if (!chat) return false
-    await chat.controller.fireTimer(taskId)
-    return true
+    return chat.controller.fireTimer(taskId)
   }
 
   clearTimers() {

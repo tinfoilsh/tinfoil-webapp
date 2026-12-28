@@ -1536,24 +1536,24 @@ export class TaskController {
     await this.timers.schedule(task.id, Date.parse(directive.timer.fireAt))
   }
 
-  fireTimer(taskId: string): Promise<void> {
+  fireTimer(taskId: string): Promise<boolean> {
     const generation = this.generation
     const pending = this.transitions.then(async () => {
       if (this.disposed || this.task?.id !== taskId) {
         await this.timers.clear(taskId)
-        return
+        return false
       }
       const task = this.task
       const timer = task.timer
       if (!timer) {
         await this.timers.clear(taskId)
-        return
+        return true
       }
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         task.timer = undefined
         await this.timers.clear(task.id)
         await this.save(task)
-        return
+        return true
       }
       if (this.active) {
         if (timer.repeat) {
@@ -1566,7 +1566,7 @@ export class TaskController {
           await this.timers.clear(task.id)
           await this.save(task)
         }
-        return
+        return true
       }
       if (timer.repeat) {
         const next = { ...timer, fireAt: nextTimerFireAt(timer, Date.now()) }
@@ -1582,7 +1582,7 @@ export class TaskController {
         generation !== this.generation ||
         this.task?.id !== taskId
       )
-        return
+        return true
       await this.handle(
         {
           kind: 'send',
@@ -1595,8 +1595,12 @@ export class TaskController {
         },
         generation,
       )
+      return true
     })
-    this.transitions = pending.catch(() => undefined)
+    this.transitions = pending.then(
+      () => undefined,
+      () => undefined,
+    )
     return pending
   }
 

@@ -134,10 +134,7 @@ export function chatTurns({
   reopen,
 }: TurnContext) {
   // The fields every turn of the open chat has.
-  const turnDefaults = (
-    threadId: string,
-    { allowTimers = false }: { allowTimers?: boolean } = {},
-  ): Turn => ({
+  const turnDefaults = (threadId: string): Turn => ({
     clientRequestId: crypto.randomUUID(),
     threadId,
     kind: 'send',
@@ -147,9 +144,6 @@ export function chatTurns({
     options: {
       model: open.get().model,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      ...(allowTimers && session?.features?.[TIMERS_FEATURE]
-        ? { timers: true }
-        : {}),
     },
   })
   const turnSettings = (current: OpenChat): TurnSettings => ({
@@ -215,6 +209,13 @@ export function chatTurns({
     options: Turn['options'],
     research: boolean,
   ): Turn['options'] => (research ? { ...options, research: true } : options)
+  const withTimers = (
+    options: Turn['options'],
+    allowTimers: boolean,
+  ): Turn['options'] =>
+    allowTimers && session?.features?.[TIMERS_FEATURE]
+      ? { ...options, timers: true }
+      : options
   // The message a turn adds, under the id the harness stores it with. A
   // message queued behind a running reply shows in the queue instead.
   function sentMessage(input: Turn): ThreadMessage | null {
@@ -364,7 +365,7 @@ export function chatTurns({
       kind !== 'compact' &&
       kind !== 'ask' &&
       kind !== 'retryToolCall'
-    const defaults = turnDefaults(threadId, { allowTimers })
+    const defaults = turnDefaults(threadId)
     const shown = controller.track()
     const before = controller.view.get().messages
     const message = sentMessage({ ...defaults, ...fields })
@@ -423,18 +424,24 @@ export function chatTurns({
           {
             defaults: {
               ...defaults,
-              options: researched(
-                leaveToPreset(defaults.options, choice, thinkingChosen),
-                research,
+              options: withTimers(
+                researched(
+                  leaveToPreset(defaults.options, choice, thinkingChosen),
+                  research,
+                ),
+                allowTimers,
               ),
             },
             fields: {
               ...fields,
               ...(fields.options
                 ? {
-                    options: researched(
-                      leaveToPreset(fields.options, choice, thinkingChosen),
-                      research,
+                    options: withTimers(
+                      researched(
+                        leaveToPreset(fields.options, choice, thinkingChosen),
+                        research,
+                      ),
+                      allowTimers,
                     ),
                   }
                 : {}),
