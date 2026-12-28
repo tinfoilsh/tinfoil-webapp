@@ -688,4 +688,21 @@ describe('usePasskeyBackup', () => {
       expect(result.current.passkeyActive).toBe(true)
     })
   })
+
+  it('re-initializes and clears passkeyCheckPending after a no-key user switch', async () => {
+    const { result, rerender } = renderHook(
+      ({ userId }) =>
+        usePasskeyBackup({
+          ...baseOptions,
+          user: { id: userId } as any,
+        }),
+      { initialProps: { userId: 'user_1' } },
+    )
+    await waitFor(() => expect(result.current.passkeyCheckPending).toBe(false))
+    expect(mocks.isPrfSupported).toHaveBeenCalledTimes(1)
+
+    rerender({ userId: 'user_2' })
+    await waitFor(() => expect(mocks.isPrfSupported).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(result.current.passkeyCheckPending).toBe(false))
+  })
 })

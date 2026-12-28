@@ -351,6 +351,9 @@ export function usePasskeyBackup({
       manualRecoveryDismissedFlag.clear()
       backupWarningDismissedFlag.clear()
       passkeyChoiceRef.current = null
+      if (initializedPasskeySnapshotRef.current?.encryptionKey === null) {
+        initializedPasskeySnapshotRef.current = null
+      }
       if (isMountedRef.current) {
         setSettledSnapshot(null)
         setState({
