@@ -468,11 +468,13 @@ it('shows inspected image and published artifact steps in the Bunker panel', asy
 async function runOutOfTime({
   research = false,
   code = 'RUN_TIMEOUT',
+  kind = 'bunker',
   title = 'This job reached the 45-minute limit',
   session,
 }: {
   research?: boolean
   code?: 'RUN_TIMEOUT' | 'MAX_TURNS'
+  kind?: 'bunker' | null
   title?: string
   session?: Session
 } = {}) {
@@ -521,14 +523,18 @@ async function runOutOfTime({
         code,
         ...(!research
           ? {
-              kind: 'bunker',
+              ...(kind ? { kind } : {}),
               action: 'stop',
               message: title,
-              display: {
-                title,
-                suggestion:
-                  'Files made so far are still in this chat, so you can ask Chat to continue.',
-              },
+              ...(kind
+                ? {
+                    display: {
+                      title,
+                      suggestion:
+                        'Files made so far are still in this chat, so you can ask Chat to continue.',
+                    },
+                  }
+                : {}),
               metadata: {
                 messages: [{ id: 'a2', isError: true, isInterrupted: true }],
               },
@@ -590,6 +596,17 @@ it('shows the Bunker step-limit MAX_TURNS notice inline under the reply without 
         dedicatedUrl: 'https://tinfoil.sh/bunkers',
       },
     },
+  })
+  expect(alert).toHaveTextContent('This job reached the step limit.')
+  expect(alert).toHaveTextContent('you can ask Chat to continue')
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+})
+
+it('falls back to the inline Bunker step-limit notice for unkinded MAX_TURNS on a Bunker reply', async () => {
+  const alert = await runOutOfTime({
+    code: 'MAX_TURNS',
+    kind: null,
+    title: 'This reply took too many steps',
   })
   expect(alert).toHaveTextContent('This job reached the step limit.')
   expect(alert).toHaveTextContent('you can ask Chat to continue')

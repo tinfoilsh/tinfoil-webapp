@@ -778,7 +778,8 @@ export class RunController {
       if (event.kind === BUNKER_TIMEOUT_KIND) return true
       if (event.kind) return false
       return (
-        event.code === ERROR_CODES.runTimeout &&
+        (event.code === ERROR_CODES.runTimeout ||
+          event.code === ERROR_CODES.maxTurns) &&
         !isResearchRun &&
         hasBunkerToolCall(byId.get(id))
       )
