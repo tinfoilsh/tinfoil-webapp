@@ -55,7 +55,11 @@ export function VoiceButton({
   primary: boolean
 }) {
   return (
+    // Remount when switching between the filled primary slot and the
+    // transparent toolbar slot so transition-colors does not animate the old
+    // fill color across the move.
     <button
+      key={primary ? 'primary' : 'secondary'}
       type="button"
       onClick={onStart}
       className={
