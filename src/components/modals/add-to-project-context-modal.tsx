@@ -1,4 +1,5 @@
 import { cn } from '@/components/ui/utils'
+import { useDialogEnterToConfirm } from '@tinfoil/chat-ui/use-dialog-enter'
 import { TfFolderAnimated } from '@tinfoilsh/tinfoil-icons/animated'
 import { useEffect, useState } from 'react'
 
@@ -21,6 +22,8 @@ export function AddToProjectContextModal({
 }: AddToProjectContextModalProps) {
   void isDarkMode
   const [isVisible, setIsVisible] = useState(false)
+  const [modalElement, setModalElement] = useState<HTMLDivElement | null>(null)
+  useDialogEnterToConfirm(modalElement, isOpen)
 
   useEffect(() => {
     if (isOpen) {
@@ -56,6 +59,7 @@ export function AddToProjectContextModal({
 
       {/* Modal */}
       <div
+        ref={setModalElement}
         className={cn(
           'relative z-10 w-full max-w-md transform rounded-site-lg border border-border-subtle bg-surface-card text-content-primary shadow-xl transition-all duration-300',
           isOpen ? 'scale-100' : 'scale-95',

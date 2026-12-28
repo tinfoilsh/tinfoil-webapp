@@ -1291,6 +1291,10 @@ ${generatedKey.replace('key_', '')}
       isOpen={isOpen}
       onClose={onClose}
       dismissible={false}
+      enterToConfirm={
+        currentStep !== 'confirm-start-fresh' &&
+        currentStep !== 'confirm-start-fresh-again'
+      }
       overlayClassName="bg-black/30 backdrop-blur-md"
       className={cn(
         'h-[calc(100dvh-2rem)] max-h-[40rem] max-w-xl p-4 pt-8 sm:p-10 sm:pt-16',
