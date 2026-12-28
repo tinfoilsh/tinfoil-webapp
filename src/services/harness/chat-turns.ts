@@ -17,6 +17,7 @@ import {
   ERROR_ACTIONS,
   ERROR_CODES,
   ROUTES,
+  TIMERS_FEATURE,
   VOICE_STORED_FEATURE,
 } from './protocol'
 import type { AnswerSaves } from './question-answers'
@@ -143,6 +144,7 @@ export function chatTurns({
     options: {
       model: open.get().model,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ...(session?.features?.[TIMERS_FEATURE] ? { timers: true } : {}),
     },
   })
   const turnSettings = (current: OpenChat): TurnSettings => ({

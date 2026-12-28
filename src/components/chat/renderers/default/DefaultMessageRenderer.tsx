@@ -11,6 +11,7 @@ import {
   MessageMetadata,
   USER_MESSAGE_BUBBLE_CLASS_NAME,
 } from '@tinfoil/chat-ui/message'
+import { TimerCallStep } from '@tinfoil/chat-ui/timer-banner'
 import {
   TfBoxCheckmark,
   TfFlag,
@@ -558,6 +559,12 @@ const DefaultMessageComponent = ({
               return (
                 <div key={block.id} className="no-scroll-anchoring w-full px-4">
                   <ConnectorCallProcess call={block} />
+                </div>
+              )
+            case 'timer_call':
+              return (
+                <div key={block.id} className="w-full px-4">
+                  <TimerCallStep name={block.name} result={block.result} />
                 </div>
               )
             case 'tool_call': {

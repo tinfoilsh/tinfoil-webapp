@@ -20,6 +20,11 @@ import { workspaceStorageKey } from '@/services/workspaces'
 import { uint8ArrayToBase64 } from '@/utils/binary-codec'
 import { logError } from '@/utils/error-handling'
 import { pickedAsGif } from '@/utils/file-types'
+import {
+  extractLatestTimerDirective,
+  timerWakeupPrompt,
+  type ScheduledTimer,
+} from '@tinfoil/chat-client/timers'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { chatActions } from './chat-actions'
 import { useChatList } from './chat-list'
@@ -57,6 +62,7 @@ import {
 import {
   cutOffReplies,
   initialChat,
+  isRunning,
   isStopping,
   withReplies,
   type ChatState,
@@ -87,6 +93,7 @@ import {
   threadView,
   type ShownMessage,
 } from './view-model'
+import { WebTimerManager } from './web-timers'
 
 // A chat none of whose answers are saving.
 const NO_ANSWER_SAVES: Record<string, AnswerSaveStatus> = {}
@@ -539,6 +546,25 @@ export function useThread(
   const openState = useStore(open)
   const state = useStore(controller.view)
   const deviceRuns = useStore(controller.deviceRuns)
+  const fireTimerRef = useRef<
+    (threadId: string, timer: ScheduledTimer) => void
+  >(() => {})
+  const timers = useMemo(
+    () =>
+      new WebTimerManager((threadId, timer) =>
+        fireTimerRef.current(threadId, timer),
+      ),
+    [],
+  )
+  useEffect(() => () => timers.dispose(), [timers])
+  const activeTimers = useStore(timers.active)
+  const appliedTimerMessage = useRef<string | null>(null)
+  const wasRunning = useRef(false)
+  fireTimerRef.current = (threadId, timer) => {
+    if (open.get().id !== threadId) return
+    if (isRunning(controller.view.get())) return
+    void turns.send({ content: timerWakeupPrompt(timer.reason) }).catch(report)
+  }
   useGuestHistory(
     api,
     cloud &&
@@ -704,6 +730,7 @@ export function useThread(
       currentKey = nextKey
       clearCloud()
       followed.clear()
+      timers.clearAll()
       if (onDevice(open.get())) return
       reset()
       opened.current = null
@@ -806,6 +833,26 @@ export function useThread(
     state.status === 'submitting' ||
     state.status === 'streaming' ||
     state.status === 'queued'
+  useEffect(() => {
+    const justFinished = wasRunning.current && !running
+    wasRunning.current = running
+    if (!justFinished || state.status !== 'idle' || state.stopping) return
+    const threadId = open.get().id
+    if (!threadId) return
+    const latestAssistant = [...state.messages]
+      .reverse()
+      .find((m) => m.role === 'assistant')
+    if (!latestAssistant || appliedTimerMessage.current === latestAssistant.id)
+      return
+    appliedTimerMessage.current = latestAssistant.id
+    const directive = extractLatestTimerDirective(state.messages)
+    if (!directive) return
+    if (directive.kind === 'set') {
+      timers.set(threadId, directive.timer)
+    } else {
+      timers.cancel(threadId)
+    }
+  }, [running, state.status, state.stopping, state.messages, open, timers])
   // A compaction the user asked for runs without a reply of its own.
   const compacting = running && !!state.compactTurn
   const isLocalChat = local && !temporary
@@ -929,6 +976,7 @@ export function useThread(
     running ||
       deviceRuns.size > 0 ||
       changes.size > 0 ||
+      Object.keys(activeTimers).length > 0 ||
       (temporary && messageCount > 0),
   )
   // The same list while nothing it shows changes, so a title the user just
@@ -1176,6 +1224,10 @@ export function useThread(
     // The versions the open stored chat's replies drew, by drawing, as the
     // harness last followed them to their latest versions.
     artifactVersions: followedChat ? followedChats[followedChat] : undefined,
+    activeTimer: id ? activeTimers[id] : undefined,
+    cancelTimer: () => {
+      if (id) timers.cancel(id)
+    },
     queue,
     contextUsage: summary?.contextUsage ?? undefined,
     error: failure?.message || state.error?.message || '',
@@ -1219,6 +1271,10 @@ export function useThread(
       return turns.converse(fields, signal)
     },
     ...actions,
+    remove(threadId: string) {
+      timers.cancel(threadId)
+      return actions.remove(threadId)
+    },
     // A temporary chat saved while its reply streams is kept once no run of
     // it is left, so the reply is stored with it, unless it was left first.
     async saveTemporary() {

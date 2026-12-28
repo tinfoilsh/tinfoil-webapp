@@ -16,6 +16,7 @@ import {
   GIF_IMAGE_TYPE,
   PLACEHOLDER_CHAT_TITLE,
 } from '@/constants/chat'
+import { isTimerTool } from '@tinfoil/chat-client/timers'
 import { CHAT_END, COMPACTION_ROLE, WIDGET_PREFIX } from './protocol'
 import type {
   ConnectorCall,
@@ -101,6 +102,7 @@ const toolStatus = (status: string): ToolStatus =>
 const isShownTool = (name = '') =>
   name === 'web_search' ||
   name === 'web_fetch' ||
+  isTimerTool(name) ||
   name.startsWith(WIDGET_PREFIX)
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -251,6 +253,16 @@ function toolBlock(block: WireBlock, streaming: boolean): TimelineBlock | null {
           ...(check ? { injectionCheck: check } : {}),
         }
       }),
+    }
+  }
+  if (isTimerTool(block.name)) {
+    return {
+      type: 'timer_call',
+      id: block.id,
+      toolCallId,
+      name: block.name ?? '',
+      ...(block.result !== undefined ? { result: block.result } : {}),
+      ...timing,
     }
   }
   return {
