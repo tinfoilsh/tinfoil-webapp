@@ -563,7 +563,7 @@ export function useThread(
   fireTimerRef.current = (threadId, timer) => {
     if (open.get().id !== threadId) return
     if (isRunning(controller.view.get())) return
-    void turns.send({ content: timerWakeupPrompt(timer.reason) }).catch(report)
+    void turns.send({ content: timerWakeupPrompt(timer.reason) })?.catch(report)
   }
   useGuestHistory(
     api,
@@ -741,7 +741,7 @@ export function useThread(
       window.removeEventListener(ENCRYPTION_KEY_CHANGED_EVENT, clear)
       reset()
     }
-  }, [reset, clearCloud, followed, open, controller])
+  }, [reset, clearCloud, followed, timers, open, controller])
   // Converts a file into the descriptor the turn that uses it sends. An
   // image's descriptor carries the copy the harness gives models; the file
   // itself is kept apart, to show and download. The harness keeps the file a

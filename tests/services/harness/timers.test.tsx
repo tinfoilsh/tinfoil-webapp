@@ -25,16 +25,10 @@ describe('timer helpers', () => {
     const timer = sampleTimer()
     const directive = extractLatestTimerDirective([
       {
-        id: 'u1',
         role: 'user',
-        content: 'Set a timer then cancel it',
-        createdAt: '2026-12-27T10:00:00Z',
       },
       {
-        id: 'a1',
         role: 'assistant',
-        content: 'Cancelled.',
-        createdAt: '2026-12-27T10:00:01Z',
         timeline: [
           {
             id: 't1',
