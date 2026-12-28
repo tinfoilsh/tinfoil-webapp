@@ -42,6 +42,7 @@ import { timeOfDayGreeting } from '@tinfoil/chat-ui/greeting'
 import { MessageQueue } from '@tinfoil/chat-ui/message-queue'
 import { RecordingWaveform } from '@tinfoil/chat-ui/recording-waveform'
 import { useResetCountdown } from '@tinfoil/chat-ui/reset-countdown'
+import { TimerBanner } from '@tinfoil/chat-ui/timer-banner'
 import { useDictation } from '@tinfoil/chat-ui/use-dictation'
 import { StepDetails, StepHeader } from '@tinfoil/chat-ui/WorkStep'
 import { TfAttachment, TfClock } from '@tinfoilsh/tinfoil-icons'
@@ -969,6 +970,14 @@ export function ChatPanel({
                 })
               }
             />
+          )}
+          {task?.timer && (
+            <div className="px-3">
+              <TimerBanner
+                timer={task.timer}
+                onCancel={() => void command({ kind: 'cancelTimer' })}
+              />
+            </div>
           )}
           <MessageQueue
             queue={(task?.queue ?? []).map(({ id, content, attachments }) => ({

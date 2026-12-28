@@ -15,6 +15,8 @@ import {
   QUESTIONS_WIDGET,
   QUOTA_KINDS,
   ROUTES,
+  STOCK_WIDGET,
+  TIMERS_FEATURE,
   WRITTEN_ANSWERS_FEATURE,
 } from '@tinfoil/chat-client/protocol'
 import {
@@ -28,6 +30,11 @@ import {
   reduceEvent,
 } from '@tinfoil/chat-client/reducer'
 import { HarnessError } from '@tinfoil/chat-client/sse'
+import {
+  extractLatestTimerDirective,
+  nextTimerFireAt,
+  timerWakeupPrompt,
+} from '@tinfoil/chat-client/timers'
 import type {
   AttachmentDescriptor,
   BrowserResult,
@@ -69,6 +76,7 @@ import {
 } from './questions'
 import type { PromptLibrary } from './settings'
 import { TaskStore, type QueuedMessage, type Task } from './storage'
+import { NOOP_TIMER_SCHEDULER, type TimerScheduler } from './timers'
 
 const TITLE_CHARS = 80
 const CANCEL_TIMEOUT_MS = 15_000
@@ -238,6 +246,7 @@ export class TaskController {
     // The tab the user is looking at in the window the chat was last written
     // to from, where it shows one.
     private readonly lookedAt: () => Promise<number | undefined>,
+    private readonly timers: TimerScheduler = NOOP_TIMER_SCHEDULER,
   ) {
     client.onCredits = (credits) => {
       this.credits = credits ?? undefined
@@ -358,6 +367,7 @@ export class TaskController {
         resumes: task.resumes ?? [],
         answerable: [...this.answerable(task).keys()],
         answerSaves: this.answers.status.get()[task.id] ?? NO_SAVES,
+        timer: task.timer,
         error: task.error,
         quota: this.quotaOf(task),
         resetsAt: this.stoppedBy(task)?.resetsAt,
@@ -596,6 +606,13 @@ export class TaskController {
         if (this.task)
           this.keepAnswers(this.task, this.answers.flush(this.task.id))
         return
+      case 'cancelTimer':
+        if (this.task?.timer) {
+          this.task.timer = undefined
+          await this.timers.clear(this.task.id)
+          await this.save(this.task)
+        }
+        return
       case 'new':
       case 'select':
       case 'delete': {
@@ -616,6 +633,7 @@ export class TaskController {
         if (this.task && this.task.id !== opened)
           this.chats.close(this.task.id, this)
         if (command.kind === 'delete') {
+          await this.timers.clear(command.id)
           await this.store.delete(this.owner, command.id)
           this.chats.deleted(command.id, this)
         }
@@ -945,15 +963,19 @@ export class TaskController {
           .filter(Boolean)
           .join('\n\n'),
       },
-      widgets: asksInCard ? [QUESTIONS_WIDGET] : [],
+      widgets: [
+        ...(asksInCard ? [QUESTIONS_WIDGET] : []),
+        ...(this.session?.widgets.includes(STOCK_WIDGET) ? [STOCK_WIDGET] : []),
+      ],
       options: {
         model: input.model,
         reasoningEffort: input.effort,
         ...(autoIntelligence ? { autoIntelligence } : {}),
         webSearch: false,
-        genUI: asksInCard,
+        genUI: asksInCard || !!this.session?.widgets.includes(STOCK_WIDGET),
         locale: navigator.language,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        ...(this.session?.features?.[TIMERS_FEATURE] ? { timers: true } : {}),
         ...(cacheSecret ? { cacheSecret } : {}),
       },
       browser: { executorId: crypto.randomUUID(), token: randomSecret() },
@@ -991,6 +1013,7 @@ export class TaskController {
       this.review = undefined
       this.consent = undefined
       if (this.active === active) this.active = undefined
+      await this.syncTaskTimer(task)
       await this.save(task)
     })
     void active.done.then(
@@ -1495,10 +1518,87 @@ export class TaskController {
       active.abort.abort()
     await active.done
   }
+  private async syncTaskTimer(task: Task) {
+    if (task.phase !== 'completed') return
+    const directive = extractLatestTimerDirective(task.state.messages)
+    if (!directive) return
+    if (directive.kind === 'cancel') {
+      task.timer = undefined
+      await this.timers.clear(task.id)
+      return
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      task.timer = undefined
+      await this.timers.clear(task.id)
+      return
+    }
+    task.timer = directive.timer
+    await this.timers.schedule(task.id, Date.parse(directive.timer.fireAt))
+  }
+
+  async fireTimer(taskId: string): Promise<void> {
+    if (this.disposed || this.task?.id !== taskId || !this.task.timer) {
+      await this.timers.clear(taskId)
+      return
+    }
+    const task = this.task
+    const timer = task.timer
+    if (!timer) {
+      await this.timers.clear(taskId)
+      return
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      task.timer = undefined
+      await this.timers.clear(task.id)
+      await this.save(task)
+      return
+    }
+    if (this.active) {
+      if (timer.repeat) {
+        const next = { ...timer, fireAt: nextTimerFireAt(timer, Date.now()) }
+        task.timer = next
+        await this.timers.schedule(task.id, Date.parse(next.fireAt))
+        await this.save(task)
+      }
+      return
+    }
+    if (timer.repeat) {
+      const next = { ...timer, fireAt: nextTimerFireAt(timer, Date.now()) }
+      task.timer = next
+      await this.timers.schedule(task.id, Date.parse(next.fireAt))
+    } else {
+      task.timer = undefined
+      await this.timers.clear(task.id)
+    }
+    await this.save(task)
+    await this.command({
+      kind: 'send',
+      content: timerWakeupPrompt(timer.reason),
+      model: task.model,
+      effort: task.effort,
+      ...(task.autoIntelligence
+        ? { autoIntelligence: task.autoIntelligence }
+        : {}),
+    })
+  }
+
+  async clearTimer(): Promise<void> {
+    if (!this.task?.timer) return
+    this.task.timer = undefined
+    await this.timers.clear(this.task.id)
+    if (!this.disposed) await this.save(this.task)
+  }
+
   async dispose() {
     this.disposed = true
     try {
       await this.stop()
+      if (this.task?.timer) {
+        const task = this.task
+        task.timer = undefined
+        await this.timers.clear(task.id)
+        await this.store.put(task)
+      }
     } finally {
       this.chats.leave(this)
     }
