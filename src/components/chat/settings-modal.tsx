@@ -12,6 +12,7 @@ import {
 import {
   APP_STORE_SUBSCRIPTIONS_URL,
   DASHBOARD_URL,
+  PERSONAL_SUBSCRIPTIONS_URL,
   PLAY_STORE_SUBSCRIPTIONS_URL,
   PRIVACY_POLICY_URL,
   TERMS_URL,
@@ -107,6 +108,7 @@ import {
 import {
   CHAT_PLAN,
   CHAT_PLANS,
+  PRO_PLAN,
   usageWindows,
 } from '@tinfoil/chat-client/usage-limit'
 import { DEFAULT_ACCENT, normalizeAccent } from '@tinfoil/chat-ui/accent'
@@ -896,6 +898,28 @@ function getAddPasskeyErrorDescription(error: unknown): string {
   )
 }
 
+function PlanUpgradeLink({ isPremium }: { isPremium: boolean }) {
+  const rateLimit = useRateLimit()
+  // Each credential refresh publishes a new snapshot. The one cached when
+  // Settings opened may predate a plan change in the dashboard.
+  const [initialLimit] = useState(rateLimit)
+  const plan = rateLimit !== initialLimit ? usageWindows(rateLimit)?.plan : null
+  if (isPremium && plan !== CHAT_PLAN && plan !== PRO_PLAN) return null
+
+  return (
+    <a
+      className="mt-3 inline-block text-xs text-link underline"
+      href={PERSONAL_SUBSCRIPTIONS_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      {isPremium && plan === PRO_PLAN
+        ? 'Upgrade to Ultra'
+        : 'Compare Pro and Ultra for Chat and coding agents'}
+    </a>
+  )
+}
+
 export function SettingsModal({
   isOpen,
   setIsOpen,
@@ -1477,6 +1501,8 @@ export function SettingsModal({
       ? MOBILE_STORE_BILLING[subscription.store ?? DEFAULT_REVENUECAT_STORE]
       : null
   const offersWebSubscription = ownPlanStore !== null && ownPlanEndDate !== null
+  const canComparePlans =
+    !workspace && (!isPremium || subscription.source === 'stripe')
 
   const handleManageBilling = useCallback(async () => {
     if (!getToken) return
@@ -4508,6 +4534,12 @@ ${encryptionKey.replace('key_', '')}
                           </div>
                           {hasUsageWindows && (
                             <RateLimitUsage isPremium={isPremium} />
+                          )}
+                          {isOpen && user && canComparePlans && (
+                            <PlanUpgradeLink
+                              key={user.id}
+                              isPremium={!!isPremium}
+                            />
                           )}
                           {!isPremium && (
                             <button

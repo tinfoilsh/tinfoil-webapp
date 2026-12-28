@@ -831,6 +831,21 @@ describe('settings opening', () => {
 
 describe('settings billing', () => {
   const STRIPE_CHAT_PORTAL = 'https://billing.stripe.com/p/session/chat'
+  const PERSONAL_SUBSCRIPTIONS =
+    'https://dash.tinfoil.sh/?tab=billing&account=personal#subscriptions'
+  const upgradeLink = () =>
+    screen.queryByRole('link', {
+      name: /Compare Pro and Ultra|Upgrade to Ultra/,
+    })
+  const standardUsage = {
+    kind: 'hourly' as const,
+    plan: 'chat',
+    windows: ['session', 'day', 'month'].map((id) => ({
+      id,
+      used_percent: 10,
+      resets_at: '2026-12-08T12:00:00Z',
+    })),
+  }
   // The end of the paid period, a month after the clock the tests run at.
   const PERIOD_END = '2027-01-07T12:00:00Z'
 
@@ -932,6 +947,14 @@ describe('settings billing', () => {
     },
   )
 
+  it('lets free users compare plans without starting checkout', () => {
+    render(<Harness initialTab="account" isSignedIn isPremium={false} />)
+    expect(upgradeLink()).toHaveAttribute('href', PERSONAL_SUBSCRIPTIONS)
+    expect(
+      screen.getByRole('button', { name: 'Subscribe to Premium' }),
+    ).toBeEnabled()
+  })
+
   it('shows a plan that changed outside this tab once the account tab is open', async () => {
     authState.publicMetadata = {
       chat_subscription_status: 'active',
@@ -939,15 +962,11 @@ describe('settings billing', () => {
     }
     // The control plane attaches Max usage outside the harness protocol.
     const proUsage = {
-      kind: 'hourly',
+      ...standardUsage,
       plan: 'pro',
       plan_name: 'Tinfoil Plus',
-      windows: ['session', 'day', 'month'].map((id) => ({
-        id,
-        used_percent: 10,
-        resets_at: '2026-12-08T12:00:00Z',
-      })),
     }
+    publish({ rateLimit: standardUsage })
     let answer = () => {}
     client.refreshUsage.mockImplementation(
       () =>
@@ -960,11 +979,24 @@ describe('settings billing', () => {
     )
     render(<Harness initialTab="account" isSignedIn isPremium />)
     expect(screen.getByText('Premium')).toBeInTheDocument()
+    expect(upgradeLink()).not.toBeInTheDocument()
 
     act(() => answer())
 
     expect(screen.queryByText('Premium')).not.toBeInTheDocument()
     expect(screen.getAllByText('Tinfoil Plus')).not.toHaveLength(0)
+    expect(upgradeLink()).toHaveAccessibleName('Upgrade to Ultra')
+    expect(upgradeLink()).toHaveAttribute('href', PERSONAL_SUBSCRIPTIONS)
+
+    const ultraUsage = {
+      ...proUsage,
+      plan: 'ultra',
+      plan_name: 'Tinfoil Ultra',
+      windows: proUsage.windows.filter(({ id }) => id !== 'session'),
+    }
+    act(() => publish({ rateLimit: ultraUsage }))
+    expect(screen.getAllByText('Tinfoil Ultra')).not.toHaveLength(0)
+    expect(upgradeLink()).not.toBeInTheDocument()
   })
 
   it('keeps standard Chat labeled Premium while displaying its usage windows', () => {
@@ -999,8 +1031,14 @@ describe('settings billing', () => {
         },
       ],
     }
-    publish({ rateLimit: chatUsage })
     render(<Harness initialTab="account" isSignedIn isPremium />)
+    expect(upgradeLink()).not.toBeInTheDocument()
+    act(() => publish({ rateLimit: chatUsage }))
+    const link = upgradeLink()
+    expect(link).toHaveAccessibleName(/Compare Pro and Ultra/)
+    expect(link).toHaveAttribute('href', PERSONAL_SUBSCRIPTIONS)
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
     expect(screen.getByText('Premium')).toBeInTheDocument()
     expect(screen.queryByText('Tinfoil Pro')).not.toBeInTheDocument()
     expect(
@@ -1051,6 +1089,8 @@ describe('settings billing', () => {
       vi.stubGlobal('fetch', controlplane)
       stayOnPage()
       render(<Harness initialTab="account" isSignedIn isPremium />)
+      act(() => publish({ rateLimit: standardUsage }))
+      expect(upgradeLink()).not.toBeInTheDocument()
       expect(
         screen.queryByRole('button', { name: /Manage Billing/ }),
       ).not.toBeInTheDocument()
@@ -1073,6 +1113,11 @@ describe('settings billing', () => {
   it.each([
     { plan: 'granted by Tinfoil', source: 'backoffice', workspace: null },
     {
+      plan: 'provided by an organization with a personal Stripe plan',
+      source: 'stripe',
+      workspace: { org: 'org_acme', name: 'Acme', userId: 'settings-user' },
+    },
+    {
       plan: 'provided by an organization',
       source: 'ios_revenuecat',
       workspace: { org: 'org_acme', name: 'Acme', userId: 'settings-user' },
@@ -1084,6 +1129,8 @@ describe('settings billing', () => {
     }
     enterWorkspace(workspace)
     render(<Harness initialTab="account" isSignedIn isPremium />)
+    act(() => publish({ rateLimit: standardUsage }))
+    expect(upgradeLink()).not.toBeInTheDocument()
     expect(screen.getByText('Premium')).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /Manage Billing/ }),

@@ -147,16 +147,13 @@ tags:
       uploads stay in storage. A stored fork keeps independent copies of
       uploads and reply attachments through the chosen message. Its fresh
       working directory includes the exported files from those replies,
-      without unexported or later work. The harness copies each file of the
-      chat's questions, images included, into the chat's directory as a
-      run's first Bunker call opens it, unless it is there already; the
-      prompt of such a turn lists each file under the name it has there. A
-      file whose name is taken by an earlier one is named for the first 8
-      characters of its attachment id too, and a file the model wrote under
-      a file's name is not replaced. For chats in a project, the project's
-      documents are staged once per document version and mounted read-only
-      under /workspace/project; small documents up to the combined inline
-      budget remain inline while larger ones are read from disk. Stored chat
+      without unexported or later work. Each remote_bash command selects
+      its read-only inputs: chatFiles under /workspace/uploads and
+      projectFiles under /workspace/project. Together these lists may name
+      up to 64 files. Each directory has a selectable .files.jsonl catalog.
+      Originals and their extracted Markdown can be requested independently.
+      The working directory remains writable for edits and generated files.
+      New small documents may be included in the prompt. Stored chat
       deletion always removes the
       selected directories first, even when the client omits bunker or the
       harness has disabled new commands. Cleanup never creates a Bunker.
@@ -4087,6 +4084,11 @@ components:
       required: [script, summary]
       properties:
         script: {type: string, description: "The bash script the command runs."}
+        chatFiles:
+          type: array
+          maxItems: 64
+          items: {type: string}
+          description: "Chat uploads requested read-only for this command under /workspace/uploads. The .files.jsonl catalog lists available filenames and extracted text copies."
         projectFiles:
           type: array
           maxItems: 64
@@ -4187,7 +4189,7 @@ components:
       type: object
       required: [path, summary]
       properties:
-        path: {type: string, description: "The image file's path within the chat's directory, or a mounted read-only project file under /workspace/project/."}
+        path: {type: string, description: "The image file's path within the chat's directory or a read-only file under /workspace/uploads/, /workspace/project/ or /workspace/sources/."}
         summary: {type: string, description: "What image is being inspected, in a few plain words."}
 
     BunkerViewImageResult:

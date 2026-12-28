@@ -3083,6 +3083,8 @@ export interface components {
     RemoteBashArguments: {
       /** @description The bash script the command runs. */
       script: string
+      /** @description Chat uploads requested read-only for this command under /workspace/uploads. The .files.jsonl catalog lists available filenames and extracted text copies. */
+      chatFiles?: string[]
       /** @description Project files requested read-only for this command under /workspace/project. The .files.jsonl catalog lists available filenames and extracted text copies. */
       projectFiles?: string[]
       /** @description What the command does, in a few plain words for the user. */
@@ -3124,7 +3126,7 @@ export interface components {
     }
     /** @description The arguments of a bunker_view_image call, which loads an image file from the chat's directory in the Bunker for the model to inspect on the next step without attaching it to the reply or storing its bytes in history. A client shows it as remote_bash's, by its summary. */
     BunkerViewImageArguments: {
-      /** @description The image file's path within the chat's directory, or a mounted read-only project file under /workspace/project/. */
+      /** @description The image file's path within the chat's directory or a read-only file under /workspace/uploads/, /workspace/project/ or /workspace/sources/. */
       path: string
       /** @description What image is being inspected, in a few plain words. */
       summary: string
