@@ -334,9 +334,12 @@ describe('Bunker announcement', () => {
     expect(banner).toHaveAttribute('src', '/bunker-agent.gif')
     expect(
       within(dialog).getByRole('link', {
-        name: 'Learn how Tinfoil Bunkers are secured',
+        name: 'Read the announcement',
       }),
-    ).toHaveAttribute('href', 'https://docs.tinfoil.sh/bunkers/security')
+    ).toHaveAttribute(
+      'href',
+      'https://tinfoil.sh/blog/2026-12-28-bunkers-in-tinfoil-chat',
+    )
     expect(account.updateMetadata).toHaveBeenCalledExactlyOnceWith({
       unsafeMetadata: { has_seen_bunker_announcement: true },
     })

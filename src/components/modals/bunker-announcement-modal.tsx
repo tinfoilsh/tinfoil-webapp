@@ -1,4 +1,3 @@
-import { BUNKER_SECURITY_URL } from '@/components/chat/bunker-panel'
 import { CONSTANTS } from '@/components/chat/constants'
 import { Button } from '@/components/ui/button'
 import { Modal, ModalDescription, ModalTitle } from '@/components/ui/modal'
@@ -17,6 +16,8 @@ import { useEffect, useEffectEvent, useState } from 'react'
 const BANNER_SRC = '/bunker-agent.gif'
 const BANNER_WIDTH = 640
 const BANNER_HEIGHT = 280
+const ANNOUNCEMENT_BLOG_URL =
+  'https://tinfoil.sh/blog/2026-12-28-bunkers-in-tinfoil-chat'
 
 const HIGHLIGHTS = [
   { icon: TfBunker, title: 'Private workspace per chat' },
@@ -180,12 +181,12 @@ export function BunkerAnnouncementModal({
             Get started
           </Button>
           <a
-            href={BUNKER_SECURITY_URL}
+            href={ANNOUNCEMENT_BLOG_URL}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1 rounded-sm text-xs text-content-muted underline-offset-2 transition-colors hover:text-content-secondary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            Learn how Tinfoil Bunkers are secured
+            Read the announcement
             <TfExternalLinkAnimated
               className="h-3 w-3 shrink-0"
               aria-hidden="true"
