@@ -26,6 +26,7 @@ const SHARED_CHAT_MODEL: BaseModel = {
   id: '',
   label: 'Shared chat',
   shortLabel: 'Shared chat',
+  compactLabel: 'Shared chat',
   description: '',
   icon: '',
   badges: [],

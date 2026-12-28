@@ -40,6 +40,7 @@ const model = {
   id: 'current-model',
   label: 'Current Model',
   shortLabel: 'Current',
+  compactLabel: 'Current',
   icon: '',
   description: '',
   badges: [],

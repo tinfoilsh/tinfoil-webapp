@@ -14,6 +14,7 @@ function offering(
     models: models.map((model) => ({
       label: model.id,
       shortLabel: model.id,
+      compactLabel: model.id,
       icon: '',
       description: '',
       badges: [],

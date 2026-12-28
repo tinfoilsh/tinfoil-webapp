@@ -48,6 +48,7 @@ const session: Session = {
       id: 'deep-model',
       label: 'Deep model',
       shortLabel: 'Deep',
+      compactLabel: 'Deep',
       icon: '',
       description: '',
       badges: [],
