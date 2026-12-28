@@ -9,6 +9,10 @@ import {
   saveChatAutoLock,
   type AutoLockTimeoutMinutes,
 } from '@/services/auto-lock/config'
+import {
+  clearLastActivity,
+  recordActivity,
+} from '@/services/auto-lock/coordinator'
 import { verifyCurrentPinForAccount } from '@/services/auto-lock/vault'
 import { encryptionService } from '@/services/encryption/encryption-service'
 import { useAutoLockControl } from '@/services/harness/provider'
@@ -61,6 +65,8 @@ export function AutoLockSettings({
   const [notice, setNotice] = useState<string | null>(null)
 
   if (!isSignedIn) return null
+
+  const controlsDisabled = busy || Boolean(autoLockControl?.isLocking)
 
   const cardClass = cn(
     'rounded-lg border border-border-subtle p-4',
@@ -174,6 +180,7 @@ export function AutoLockSettings({
         timeout_minutes: selectedTimeout,
         pin_bundle: pinBundle,
       })
+      if (user?.id) recordActivity(user.id, { force: true })
       await user?.reload()
       resetForm()
       setNotice('Auto-lock enabled.')
@@ -294,6 +301,7 @@ export function AutoLockSettings({
         }
       }
       await clearChatAutoLock()
+      clearLastActivity()
       await user?.reload()
       resetForm()
       setNotice('Auto-lock disabled.')
@@ -328,7 +336,7 @@ export function AutoLockSettings({
           {config && flow === 'idle' && (
             <button
               type="button"
-              disabled={busy}
+              disabled={controlsDisabled}
               onClick={() => void autoLockControl?.lockNow()}
               className="flex shrink-0 items-center gap-1.5 rounded-lg border border-border-subtle px-3 py-1.5 font-aeonik text-xs font-medium text-content-primary transition-colors hover:bg-surface-chat disabled:opacity-50"
             >
@@ -347,12 +355,13 @@ export function AutoLockSettings({
         {!config && flow === 'idle' && (
           <button
             type="button"
+            disabled={controlsDisabled}
             onClick={() => {
               setNotice(null)
               setError(null)
               setFlow('setup')
             }}
-            className="rounded-lg bg-primary px-3.5 py-2 font-aeonik text-xs font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
+            className="rounded-lg bg-primary px-3.5 py-2 font-aeonik text-xs font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:opacity-50"
           >
             Set up auto-lock PIN
           </button>
@@ -375,7 +384,7 @@ export function AutoLockSettings({
                     type="button"
                     role="radio"
                     aria-checked={currentTimeout === minutes}
-                    disabled={busy}
+                    disabled={controlsDisabled}
                     onClick={() => void handleTimeoutChange(minutes)}
                     className={cn(
                       'rounded-lg border px-2 py-2 text-center font-aeonik text-xs font-medium transition-colors disabled:opacity-50',
@@ -399,7 +408,7 @@ export function AutoLockSettings({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={busy}
+                disabled={controlsDisabled}
                 onClick={() => {
                   setNotice(null)
                   setError(null)
@@ -411,7 +420,7 @@ export function AutoLockSettings({
               </button>
               <button
                 type="button"
-                disabled={busy}
+                disabled={controlsDisabled}
                 onClick={() => {
                   setNotice(null)
                   setError(null)
@@ -513,7 +522,7 @@ export function AutoLockSettings({
               <button
                 type="submit"
                 disabled={
-                  busy ||
+                  controlsDisabled ||
                   !isValidFourDigitPin(newPin) ||
                   !isValidFourDigitPin(confirmPin)
                 }
@@ -575,11 +584,15 @@ export function AutoLockSettings({
                     </button>
                     <div className="flex gap-2">
                       <input
-                        type="password"
+                        type="text"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="off"
+                        spellCheck={false}
                         value={manualKey}
                         onChange={(event) => setManualKey(event.target.value)}
                         placeholder="Personal encryption key (key_...)"
-                        disabled={busy}
+                        disabled={controlsDisabled}
                         className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-surface-raised px-2.5 py-1.5 font-aeonik-fono text-xs text-content-primary placeholder:text-content-muted focus:border-highlight focus:outline-none"
                       />
                       <button
@@ -655,7 +668,7 @@ export function AutoLockSettings({
               <button
                 type="submit"
                 disabled={
-                  busy ||
+                  controlsDisabled ||
                   (!verifiedViaRecovery && !isValidFourDigitPin(currentPin)) ||
                   (flow === 'change-pin' &&
                     (!isValidFourDigitPin(newPin) ||

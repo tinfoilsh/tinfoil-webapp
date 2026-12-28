@@ -49,7 +49,7 @@ describe('AutoLockScreen', () => {
       recoveryKey: dekBytes,
       kdfIterations: PIN_LOCK_MIN_KDF_ITERATIONS,
     })
-    await lockAccountStorage(USER_ID, bundle.publicKeyHex)
+    await lockAccountStorage(USER_ID, bundle)
     expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBeNull()
 
     const onUnlocked = vi.fn()
@@ -81,15 +81,28 @@ describe('AutoLockScreen', () => {
       recoveryKey: dekBytes,
       kdfIterations: PIN_LOCK_MIN_KDF_ITERATIONS,
     })
-    await lockAccountStorage(USER_ID, bundle.publicKeyHex)
+    await lockAccountStorage(USER_ID, bundle)
 
     let savedPayload: {
       timeout_minutes: number
       pin_bundle: PinLockBundle
     } | null = null
+    let seenRequest: {
+      url: string
+      method?: string
+      authorization: string | null
+      contentType: string | null
+    } | null = null
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (_url: string, init?: RequestInit) => {
+      vi.fn(async (input: string | URL, init?: RequestInit) => {
+        const headers = new Headers(init?.headers)
+        seenRequest = {
+          url: String(input),
+          method: init?.method,
+          authorization: headers.get('Authorization'),
+          contentType: headers.get('Content-Type'),
+        }
         savedPayload = JSON.parse(String(init?.body ?? '{}'))
         return Response.json({ auto_lock: savedPayload })
       }),
@@ -123,6 +136,12 @@ describe('AutoLockScreen', () => {
     await waitFor(() => expect(onUnlocked).toHaveBeenCalledOnce())
     expect(reloadMock).toHaveBeenCalledOnce()
     expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBe(dek)
+    expect(seenRequest).toMatchObject({
+      method: 'PUT',
+      authorization: 'Bearer test-jwt',
+      contentType: 'application/json',
+    })
+    expect(seenRequest!.url).toMatch(/\/api\/app\/auto-lock$/)
     expect(savedPayload).not.toBeNull()
     expect(savedPayload!.timeout_minutes).toBe(5)
     expect(await verifyPinLock(savedPayload!.pin_bundle, '8888')).toBe(true)

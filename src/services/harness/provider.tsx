@@ -12,7 +12,6 @@ import {
   subscribeAutoLockEvents,
 } from '@/services/auto-lock/coordinator'
 import {
-  clearAutoLockStateForSignOut,
   lockAccountStorage,
   readAutoLockState,
   startLazyIndexedDBSweep,
@@ -105,6 +104,7 @@ async function loadSession(api: HarnessAPI, current: () => boolean) {
 const HarnessContext = createContext<HarnessAPI | null>(null)
 const AutoLockControlContext = createContext<{
   lockNow: () => Promise<void>
+  isLocking: boolean
 } | null>(null)
 
 export function useAutoLockControl() {
@@ -159,9 +159,7 @@ export function HarnessProvider({
   const [account, setAccount] = useState<string>()
   const [sessionAPI, setSessionAPI] = useState<HarnessAPI | null>(null)
   const [error, setError] = useState('')
-  const userHook = useUser()
-  const { user } = userHook
-  const userLoaded = userHook.isLoaded ?? true
+  const { user } = useUser()
   const autoLockConfig = useMemo(
     () =>
       !anonymous && userId
@@ -176,6 +174,7 @@ export function HarnessProvider({
   const [lockedUserId, setLockedUserId] = useState<string | null>(() =>
     persistedLockState ? persistedLockState.userId : null,
   )
+  const [isLocking, setIsLocking] = useState(false)
   const isAutoLocked = Boolean(
     !anonymous && userId && (lockedUserId === userId || persistedLockState),
   )
@@ -185,11 +184,9 @@ export function HarnessProvider({
   const lockNow = useCallback(async () => {
     if (anonymous || !userId || !autoLockConfig || lockingRef.current) return
     lockingRef.current = true
+    setIsLocking(true)
     try {
-      const state = await lockAccountStorage(
-        userId,
-        autoLockConfig.pin_bundle.publicKeyHex,
-      )
+      const state = await lockAccountStorage(userId, autoLockConfig.pin_bundle)
       broadcastAutoLockEvent({ type: 'locked', userId })
       setLockedUserId(userId)
       void startLazyIndexedDBSweep(userId, state.publicKeyHex)
@@ -200,22 +197,18 @@ export function HarnessProvider({
       })
     } finally {
       lockingRef.current = false
+      setIsLocking(false)
     }
   }, [anonymous, userId, autoLockConfig])
 
-  // Resume lazy post-lock IndexedDB encryption if the page booted locked, or
-  // clear stale lock state if auto-lock was disabled remotely while locked.
+  // Resume lazy post-lock IndexedDB encryption if the page booted locked.
   useEffect(() => {
     if (anonymous || !userId || !isAutoLocked) return
     const state = readAutoLockState(userId)
-    if (userLoaded && user && !autoLockConfig) {
-      void clearAutoLockStateForSignOut().then(() => setLockedUserId(null))
-      return
-    }
     if (state) {
       void startLazyIndexedDBSweep(userId, state.publicKeyHex)
     }
-  }, [anonymous, userId, isAutoLocked, userLoaded, user, autoLockConfig])
+  }, [anonymous, userId, isAutoLocked])
 
   // Coordinate idle auto-lock and cross-tab lock/unlock state.
   useEffect(() => {
@@ -247,7 +240,6 @@ export function HarnessProvider({
         Date.now() - existingActivity >= timeoutMs
       ) {
         void lockNow()
-        return unsubscribe
       }
     } else {
       lastActivityRef.current = recordActivity(userId, { force: true })
@@ -423,7 +415,10 @@ export function HarnessProvider({
     }
   }, [isLoaded, userId, anonymous, owner, workspace, isAutoLocked])
 
-  const autoLockControlValue = useMemo(() => ({ lockNow }), [lockNow])
+  const autoLockControlValue = useMemo(
+    () => ({ lockNow, isLocking }),
+    [lockNow, isLocking],
+  )
 
   if (error)
     return (
@@ -441,17 +436,23 @@ export function HarnessProvider({
       </div>
     )
   if (isAutoLocked && userId) {
-    if (!autoLockConfig) {
+    const activeLockBundle =
+      persistedLockState?.bundle ?? autoLockConfig?.pin_bundle
+    if (!activeLockBundle) {
       return (
         <div role="status" aria-label="Loading your session">
           <LogoLoading />
         </div>
       )
     }
+    const effectiveConfig = {
+      timeout_minutes: autoLockConfig?.timeout_minutes ?? 5,
+      pin_bundle: activeLockBundle,
+    }
     return (
       <AutoLockScreen
         userId={userId}
-        config={autoLockConfig}
+        config={effectiveConfig}
         onUnlocked={() => setLockedUserId(null)}
         onSignOut={
           auth.signOut
@@ -472,7 +473,7 @@ export function HarnessProvider({
       />
     )
   }
-  if (account !== owner)
+  if (account !== owner || !sessionAPI)
     return (
       <div role="status" aria-label="Loading your session">
         <LogoLoading />

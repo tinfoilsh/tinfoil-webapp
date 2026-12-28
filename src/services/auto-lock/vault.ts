@@ -1,4 +1,5 @@
 import {
+  AUTO_LOCK_LAST_ACTIVITY,
   AUTO_LOCK_STATE,
   AUTO_LOCK_VAULT,
   CLOUD_CHAT_LIST_CACHE_PREFIX,
@@ -27,6 +28,7 @@ import { encryptionService } from '@/services/encryption/encryption-service'
 import {
   DB_NAME,
   indexedDBStorage,
+  replaceableCloudCache,
   type StoredChat,
 } from '@/services/storage/indexed-db'
 import {
@@ -40,6 +42,7 @@ import {
   sealForPinLock,
   unwrapPinLockPrivateKey,
   unwrapPinLockPrivateKeyWithRecoveryKey,
+  validatePinLockBundle,
   validateSealedPinLockPayload,
   verifyPinLock,
   type PinLockBundle,
@@ -95,6 +98,10 @@ export interface AutoLockStateRecord {
   userId: string
   publicKeyHex: string
   lockedAt: number
+  // Retained snapshot of the public PIN bundle that sealed this device's local
+  // vault so rotating or disabling auto-lock on another device never strands
+  // local keys or lazily encrypted chats.
+  bundle?: PinLockBundle
 }
 
 interface StoredAutoLockVault {
@@ -176,27 +183,6 @@ function sealedEnvelopeForStore(
   }
 }
 
-function isReplaceableCloudChat(
-  row: StoredChat & {
-    syncUserId?: string
-    locallyModified?: boolean
-    projectLocallyModified?: boolean
-    pendingUpload?: number
-    syncPending?: number
-  },
-  userId: string,
-): boolean {
-  return (
-    row.isLocalOnly === false &&
-    row.syncUserId === userId &&
-    !row.pendingGuestSync &&
-    !row.locallyModified &&
-    !row.projectLocallyModified &&
-    !row.pendingUpload &&
-    !row.syncPending
-  )
-}
-
 export function readAutoLockState(
   userId: string | null,
 ): AutoLockStateRecord | null {
@@ -212,6 +198,13 @@ export function readAutoLockState(
       typeof parsed.lockedAt !== 'number'
     ) {
       return null
+    }
+    if (parsed.bundle !== undefined) {
+      try {
+        validatePinLockBundle(parsed.bundle)
+      } catch {
+        delete parsed.bundle
+      }
     }
     return parsed as AutoLockStateRecord
   } catch {
@@ -274,18 +267,19 @@ function clearRestorableCaches(): void {
 }
 
 /**
- * Fast-path lock: seals all sensitive localStorage entries to `publicKeyHex`,
- * removes plaintext keys and restorable caches, and clears in-memory encryption
- * keys without blocking on IndexedDB encryption.
+ * Fast-path lock: seals all sensitive localStorage entries to `bundle.publicKeyHex`,
+ * removes plaintext keys and restorable caches, fences IndexedDB writes, and
+ * clears in-memory encryption keys without blocking on IndexedDB encryption.
  */
 export async function lockAccountStorage(
   userId: string,
-  publicKeyHex: string,
+  bundle: PinLockBundle,
 ): Promise<AutoLockStateRecord> {
   await stopLazyIndexedDBSweep()
 
   const existing = readAutoLockState(userId)
   if (existing && readAutoLockVault(userId)) {
+    indexedDBStorage.setWritesLocked(true)
     clearRestorableCaches()
     encryptionService.clearKey({ persist: false })
     return existing
@@ -293,20 +287,21 @@ export async function lockAccountStorage(
 
   const sensitiveEntries = collectSensitiveStorageEntries()
   const sealed = await sealForPinLock(
-    publicKeyHex,
+    bundle.publicKeyHex,
     textEncoder.encode(JSON.stringify(sensitiveEntries)),
   )
 
   const state: AutoLockStateRecord = {
     version: VAULT_VERSION,
     userId,
-    publicKeyHex,
+    publicKeyHex: bundle.publicKeyHex,
     lockedAt: Date.now(),
+    bundle,
   }
   const vault: StoredAutoLockVault = {
     version: VAULT_VERSION,
     userId,
-    publicKeyHex,
+    publicKeyHex: bundle.publicKeyHex,
     sealed,
   }
 
@@ -314,6 +309,7 @@ export async function lockAccountStorage(
   // a quota failure never loses sensitive key material.
   localStorage.setItem(AUTO_LOCK_VAULT, JSON.stringify(vault))
   localStorage.setItem(AUTO_LOCK_STATE, JSON.stringify(state))
+  indexedDBStorage.setWritesLocked(true)
 
   for (const key of Object.keys(sensitiveEntries)) {
     localStorage.removeItem(key)
@@ -486,7 +482,7 @@ async function sweepDatabaseOnLock(
           pendingUpload?: number
           syncPending?: number
         }
-        if (chat?.id && isReplaceableCloudChat(chat, userId)) {
+        if (chat?.id && replaceableCloudCache(chat, userId)) {
           removableChatIds.add(chat.id)
           await deleteStoreRecord(db, CHATS_STORE, chat.id)
           if (db.objectStoreNames.contains(CHAT_SUMMARIES_STORE)) {
@@ -533,18 +529,24 @@ async function sweepDatabaseOnLock(
 }
 
 /**
- * Lazily deletes replaceable cloud-cached IndexedDB rows and encrypts remaining
- * local-only chats and attachments one record at a time so locking stays instant.
+ * Lazily drains queued IndexedDB writes, deletes replaceable cloud-cached rows,
+ * and encrypts remaining local-only chats and attachments one record at a time
+ * so locking stays instant.
  */
 export function startLazyIndexedDBSweep(
   userId: string,
   publicKeyHex: string,
 ): Promise<void> {
   if (activeSweepPromise) return activeSweepPromise
+  indexedDBStorage.setWritesLocked(true)
   const controller = new AbortController()
   activeSweepController = controller
   const promise = (async () => {
     try {
+      // Wait for any already-queued writes started before lock to settle so
+      // nothing commits plaintext after a store snapshot is taken.
+      await indexedDBStorage.drainPendingWrites()
+      if (controller.signal.aborted) return
       for (const dbName of accountDatabaseNames(userId)) {
         if (controller.signal.aborted) return
         await sweepDatabaseOnLock(
@@ -573,6 +575,10 @@ export function startLazyIndexedDBSweep(
   })()
   activeSweepPromise = promise
   return promise
+}
+
+export function hasActiveAutoLockSweep(): boolean {
+  return activeSweepPromise !== null
 }
 
 export async function stopLazyIndexedDBSweep(): Promise<void> {
@@ -622,25 +628,28 @@ export async function unlockAccountStorage(
   bundle: PinLockBundle,
   credentials: UnlockCredentials,
 ): Promise<void> {
+  // Always unwrap using the exact bundle that sealed this device's vault when
+  // available, so rotating or disabling auto-lock on another device never
+  // strands sealed local keys or chats.
+  const state = readAutoLockState(userId)
+  const effectiveBundle = state?.bundle ?? bundle
+
   const privateKey =
     credentials.kind === 'pin'
-      ? await unwrapPinLockPrivateKey(bundle, credentials.pin)
+      ? await unwrapPinLockPrivateKey(effectiveBundle, credentials.pin)
       : await unwrapPinLockPrivateKeyWithRecoveryKey(
-          bundle,
+          effectiveBundle,
           credentials.recoveryKey,
         )
 
   try {
     await stopLazyIndexedDBSweep()
 
-    const state = readAutoLockState(userId)
     const vault = readAutoLockVault(userId)
-    const keysMatch = !state || state.publicKeyHex === bundle.publicKeyHex
-
-    if (vault && keysMatch && vault.publicKeyHex === bundle.publicKeyHex) {
+    if (vault && vault.publicKeyHex === effectiveBundle.publicKeyHex) {
       const plaintext = await openPinLockPayload(
         privateKey,
-        bundle.publicKeyHex,
+        effectiveBundle.publicKeyHex,
         vault.sealed,
       )
       const entries = JSON.parse(textDecoder.decode(plaintext)) as Record<
@@ -654,23 +663,19 @@ export async function unlockAccountStorage(
       }
     }
 
-    if (keysMatch) {
-      for (const dbName of accountDatabaseNames(userId)) {
-        await restoreDatabaseOnUnlock(dbName, privateKey, bundle.publicKeyHex)
-      }
-    } else if (state) {
-      logWarning(
-        'Auto-lock key changed on another device while locked; clearing stale local vault',
-        {
-          component: 'AutoLockVault',
-          action: 'unlockMismatch',
-        },
+    for (const dbName of accountDatabaseNames(userId)) {
+      await restoreDatabaseOnUnlock(
+        dbName,
+        privateKey,
+        effectiveBundle.publicKeyHex,
       )
     }
 
     localStorage.removeItem(AUTO_LOCK_VAULT)
     localStorage.removeItem(AUTO_LOCK_STATE)
-    // Reset IndexedDB's cached connection so decrypted rows are read fresh.
+    // Lift the write fence and reset IndexedDB's cached connection so decrypted
+    // rows are read fresh.
+    indexedDBStorage.setWritesLocked(false)
     indexedDBStorage.closeConnection()
     await encryptionService.initialize()
   } catch (error) {
@@ -688,9 +693,11 @@ export function clearAutoLockStateSync(): void {
   if (activeSweepController) {
     activeSweepController.abort()
   }
+  indexedDBStorage.setWritesLocked(false)
   if (typeof localStorage === 'undefined') return
   localStorage.removeItem(AUTO_LOCK_VAULT)
   localStorage.removeItem(AUTO_LOCK_STATE)
+  localStorage.removeItem(AUTO_LOCK_LAST_ACTIVITY)
 }
 
 export async function clearAutoLockStateForSignOut(): Promise<void> {

@@ -12,7 +12,11 @@ import {
   WORKSPACE_DEVICE_ORGS,
 } from '@/constants/storage-keys'
 import { authTokenManager } from '@/services/auth'
-import { clearAutoLockStateSync } from '@/services/auto-lock/vault'
+import {
+  clearAutoLockStateSync,
+  hasActiveAutoLockSweep,
+  stopLazyIndexedDBSweep,
+} from '@/services/auto-lock/vault'
 import { encryptionService } from '@/services/encryption/encryption-service'
 import { resetHarnessAPI } from '@/services/harness/runtime'
 import { revokePushRegistration } from '@/services/notifications/push-notifications'
@@ -71,7 +75,11 @@ const keyOrgs = () => [
 async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
   speechPlayer.stop()
   dictation.reset()
-  clearAutoLockStateSync()
+  try {
+    clearAutoLockStateSync()
+  } catch {
+    // best-effort — don't let storage failures skip remaining cleanup
+  }
   // Read before anything is cleared, and before the page can open another
   // workspace, whose names these must not follow.
   const orgs = keyOrgs()
@@ -170,6 +178,9 @@ async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
   // reset too, and this tab's store refuses writes until it reloads.
   reportStep(SIGNOUT_STEPS.CLEAR_BROWSING_DATA)
   try {
+    if (hasActiveAutoLockSweep()) {
+      await stopLazyIndexedDBSweep()
+    }
     await indexedDBStorage.resetForAccountChange()
     await new IndexedDBStorage(DB_NAME).resetForAccountChange(false)
     const listed = await listedWorkspaceDatabases()

@@ -178,11 +178,11 @@ export function AutoLockScreen({
     }
     setBusy(true)
     setError(null)
+    const currentDek = encryptionService.getCurrentKeyBytes()
     try {
-      const dek =
-        recoveredDek ?? encryptionService.getCurrentKeyBytes() ?? undefined
+      const recoveryKey = currentDek ?? recoveredDek ?? undefined
       const pinBundle = await createPinLockBundle(newPin, {
-        recoveryKey: dek,
+        recoveryKey,
       })
       await saveChatAutoLock({
         timeout_minutes: config.timeout_minutes,
@@ -201,6 +201,7 @@ export function AutoLockScreen({
         cause instanceof Error ? cause.message : 'Failed to save new PIN.',
       )
     } finally {
+      currentDek?.fill(0)
       setBusy(false)
     }
   }
@@ -354,7 +355,11 @@ export function AutoLockScreen({
                     Personal encryption key
                   </span>
                   <input
-                    type="password"
+                    type="text"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
                     value={manualKey}
                     onChange={(event) => {
                       setError(null)

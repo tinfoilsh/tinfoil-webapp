@@ -111,7 +111,7 @@ describe('auto-lock config and vault', () => {
     localStorage.setItem(SETTINGS_THEME_MODE, 'dark')
     localStorage.setItem('__clerk_client_jwt', 'keep-clerk-session')
 
-    await lockAccountStorage(TEST_USER_ID, bundle.publicKeyHex)
+    await lockAccountStorage(TEST_USER_ID, bundle)
 
     // Sensitive keys and restorable caches are gone from plaintext localStorage.
     expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBeNull()
@@ -233,7 +233,7 @@ describe('auto-lock config and vault', () => {
       text: 'secret spoken words',
     })
 
-    await lockAccountStorage(TEST_USER_ID, bundle.publicKeyHex)
+    await lockAccountStorage(TEST_USER_ID, bundle)
     await startLazyIndexedDBSweep(TEST_USER_ID, bundle.publicKeyHex)
 
     // Verify cloud cache was deleted and local-only chat + dictation were sealed in IndexedDB.
@@ -241,6 +241,10 @@ describe('auto-lock config and vault', () => {
     const lockedChats = (await getAllFromStore(rawDbLocked, 'chats')) as Array<
       Record<string, unknown>
     >
+    const lockedSummaries = (await getAllFromStore(
+      rawDbLocked,
+      'chatSummaries',
+    )) as Array<Record<string, unknown>>
     const lockedSegments = (await getAllFromStore(
       rawDbLocked,
       'dictationSegments',
@@ -255,6 +259,9 @@ describe('auto-lock config and vault', () => {
     expect(lockedChats[0].__autoLockSealed).toBe(true)
     expect(lockedChats[0].title).toBeUndefined()
     expect(lockedChats[0].messages).toBeUndefined()
+    expect(lockedSummaries.map((row) => row.id)).toEqual(['local-chat-1'])
+    expect(lockedSummaries[0].__autoLockSealed).toBe(true)
+    expect(lockedSummaries[0].title).toBeUndefined()
     expect(lockedSegments[0].__autoLockSealed).toBe(true)
     expect(lockedSegments[0].text).toBeUndefined()
     expect(lockedOriginals).toHaveLength(1)
@@ -270,6 +277,10 @@ describe('auto-lock config and vault', () => {
     const restoredChat = await indexedDBStorage.getChat('local-chat-1')
     expect(restoredChat?.title).toBe('Private Local Note')
     expect(restoredChat?.messages[0].content).toBe('Only on this device')
+    const restoredSummaries = await indexedDBStorage.getChatSummaries()
+    expect(restoredSummaries.map((s) => s.title)).toEqual([
+      'Private Local Note',
+    ])
     const restoredOriginals = await indexedDBStorage.getAttachmentOriginals(
       'local-chat-1',
       ['att-1'],

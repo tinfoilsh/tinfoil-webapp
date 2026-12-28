@@ -56,55 +56,80 @@ export function PinCodeInput({
             type="password"
             inputMode="numeric"
             autoComplete="one-time-code"
-            maxLength={AUTO_LOCK_PIN_LENGTH}
             aria-label={`${label} digit ${index + 1}`}
             disabled={disabled}
             value={digit}
+            onFocus={(event) => {
+              // Keep typing sequential when clicking past the current end.
+              if (index > value.length) {
+                inputRefs.current[value.length]?.focus()
+                return
+              }
+              event.currentTarget.select()
+            }}
             onChange={(event) => {
               const typed = event.target.value.replace(/\D/g, '')
+              const targetIndex = Math.min(index, value.length)
               if (!typed) {
-                const chars = value.split('')
-                chars[index] = ''
-                updateValue(chars.join(''))
+                const nextValue =
+                  value.slice(0, targetIndex) + value.slice(targetIndex + 1)
+                updateValue(nextValue)
+                return
+              }
+              // Replacing an existing single digit in place when the browser
+              // appends after it instead of overwriting the selected character.
+              if (digit && typed.length === 2 && typed.startsWith(digit)) {
+                const replacement = typed[1]
+                const nextValue =
+                  value.slice(0, targetIndex) +
+                  replacement +
+                  value.slice(targetIndex + 1)
+                updateValue(nextValue)
+                if (targetIndex < AUTO_LOCK_PIN_LENGTH - 1) {
+                  inputRefs.current[targetIndex + 1]?.focus()
+                }
                 return
               }
               if (typed.length > 1) {
                 const combined = (
-                  value.slice(0, index) +
+                  value.slice(0, targetIndex) +
                   typed +
-                  value.slice(index + typed.length)
+                  value.slice(targetIndex + typed.length)
                 ).slice(0, AUTO_LOCK_PIN_LENGTH)
                 updateValue(combined)
                 const nextFocus = Math.min(
-                  index + typed.length,
+                  targetIndex + typed.length,
                   AUTO_LOCK_PIN_LENGTH - 1,
                 )
                 inputRefs.current[nextFocus]?.focus()
                 return
               }
-              const chars = Array.from(
-                { length: AUTO_LOCK_PIN_LENGTH },
-                (_, i) => value[i] ?? '',
-              )
-              chars[index] = typed
-              const nextValue = chars.join('').slice(0, AUTO_LOCK_PIN_LENGTH)
+              const nextValue = (
+                value.slice(0, targetIndex) +
+                typed +
+                value.slice(targetIndex + 1)
+              ).slice(0, AUTO_LOCK_PIN_LENGTH)
               updateValue(nextValue)
-              if (index < AUTO_LOCK_PIN_LENGTH - 1) {
-                inputRefs.current[index + 1]?.focus()
+              if (targetIndex < AUTO_LOCK_PIN_LENGTH - 1) {
+                inputRefs.current[targetIndex + 1]?.focus()
               }
             }}
             onKeyDown={(event) => {
               if (event.key === 'Backspace' && !digit && index > 0) {
                 event.preventDefault()
-                const nextValue = value.slice(0, index - 1) + value.slice(index)
-                updateValue(nextValue)
-                inputRefs.current[index - 1]?.focus()
+                const prevIndex = Math.min(index - 1, value.length - 1)
+                if (prevIndex >= 0) {
+                  const nextValue =
+                    value.slice(0, prevIndex) + value.slice(prevIndex + 1)
+                  updateValue(nextValue)
+                  inputRefs.current[prevIndex]?.focus()
+                }
               } else if (event.key === 'ArrowLeft' && index > 0) {
                 event.preventDefault()
                 inputRefs.current[index - 1]?.focus()
               } else if (
                 event.key === 'ArrowRight' &&
-                index < AUTO_LOCK_PIN_LENGTH - 1
+                index < Math.min(value.length, AUTO_LOCK_PIN_LENGTH - 1)
               ) {
                 event.preventDefault()
                 inputRefs.current[index + 1]?.focus()

@@ -40,7 +40,7 @@ export interface ChatInsert {
 
 // Older clients cached synced chats in the same store as local chats. A
 // downloaded transcript can replace its own cache, but never unsynced edits.
-function replaceableCloudCache(
+export function replaceableCloudCache(
   row: StoredChat & {
     syncUserId?: string
     locallyModified?: boolean
@@ -149,6 +149,7 @@ const ACCOUNT_CHANGE_RESET_TIMEOUT_MS = 10_000
 const ACCOUNT_CHANGE_READ_ERROR = 'IndexedDB read superseded by account change'
 const ACCOUNT_CHANGE_WRITE_ERROR =
   'IndexedDB write superseded by account change'
+const AUTO_LOCK_WRITE_ERROR = 'IndexedDB write blocked while auto-locked'
 const textEncoder = new TextEncoder()
 
 function deserializeStoredChat(chat: StoredChat): StoredChat {
@@ -416,6 +417,7 @@ export class IndexedDBStorage {
   // Account cleanup always reloads; keep this instance fail-closed until then.
   private accountResetStarted = false
   private accountResetPromise: Promise<void> | null = null
+  private writesLocked = false
   private activeSaveGeneration: number | null = null
   private readonly accountResetSignal: Promise<never>
   private rejectAccountReads!: (reason: Error) => void
@@ -612,6 +614,9 @@ export class IndexedDBStorage {
     if (this.accountResetStarted) {
       return Promise.reject(new Error(ACCOUNT_CHANGE_WRITE_ERROR))
     }
+    if (this.writesLocked) {
+      return Promise.reject(new Error(AUTO_LOCK_WRITE_ERROR))
+    }
 
     const saveGeneration = this.saveGeneration
     const result = this.saveQueue
@@ -625,6 +630,9 @@ export class IndexedDBStorage {
         if (saveGeneration !== this.saveGeneration) {
           throw new Error(ACCOUNT_CHANGE_WRITE_ERROR)
         }
+        if (this.writesLocked) {
+          throw new Error(AUTO_LOCK_WRITE_ERROR)
+        }
         this.activeSaveGeneration = saveGeneration
         try {
           return await operation()
@@ -636,6 +644,14 @@ export class IndexedDBStorage {
       })
     this.saveQueue = result
     return result
+  }
+
+  setWritesLocked(locked: boolean): void {
+    this.writesLocked = locked
+  }
+
+  async drainPendingWrites(): Promise<void> {
+    await this.waitForSaveQueue()
   }
 
   closeConnection(): void {

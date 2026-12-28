@@ -19,6 +19,7 @@ interface StoredActivityRecord {
 }
 
 let activeWorkCount = 0
+let lastWrittenActivityUserId: string | null = null
 let lastWrittenActivityAt = 0
 
 /**
@@ -60,6 +61,17 @@ export function readLastActivityAt(userId: string): number | null {
   }
 }
 
+export function clearLastActivity(): void {
+  lastWrittenActivityUserId = null
+  lastWrittenActivityAt = 0
+  if (typeof localStorage === 'undefined') return
+  try {
+    localStorage.removeItem(AUTO_LOCK_LAST_ACTIVITY)
+  } catch {
+    // best-effort
+  }
+}
+
 export function recordActivity(
   userId: string,
   options: { force?: boolean; now?: number } = {},
@@ -67,10 +79,12 @@ export function recordActivity(
   const now = options.now ?? Date.now()
   if (
     !options.force &&
+    lastWrittenActivityUserId === userId &&
     now - lastWrittenActivityAt < ACTIVITY_WRITE_THROTTLE_MS
   ) {
     return now
   }
+  lastWrittenActivityUserId = userId
   lastWrittenActivityAt = now
   if (typeof localStorage !== 'undefined') {
     try {
@@ -138,5 +152,6 @@ export function subscribeAutoLockEvents(
 
 export function resetAutoLockCoordinatorForTests(): void {
   activeWorkCount = 0
+  lastWrittenActivityUserId = null
   lastWrittenActivityAt = 0
 }
