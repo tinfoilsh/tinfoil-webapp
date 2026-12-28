@@ -46,6 +46,10 @@ import {
 } from './components/context-usage-indicator'
 import { DictationNotice } from './components/dictation-notice'
 import { UnsavedImagesNotice } from './components/unsaved-images-notice'
+import {
+  UploadErrorNotice,
+  type UploadError,
+} from './components/upload-error-notice'
 import { CONSTANTS } from './constants'
 import { subscribeToChatTextSize } from './hooks/use-chat-text-size'
 import { useEnterToNewline } from './hooks/use-enter-to-newline'
@@ -83,6 +87,8 @@ type ChatInputProps = {
   handleDocumentUpload?: (file: File) => Promise<void>
   processedDocuments?: ProcessedDocument[]
   removeDocument?: (id: string) => void
+  uploadError?: UploadError | null
+  onDismissUploadError?: () => void
   isPremium?: boolean
   hasMessages?: boolean
   modelSelectorButton?: React.ReactNode
@@ -144,6 +150,8 @@ export const ChatInput = memo(function ChatInput({
   handleDocumentUpload,
   processedDocuments,
   removeDocument,
+  uploadError,
+  onDismissUploadError,
   isPremium,
   hasMessages,
   modelSelectorButton,
@@ -656,6 +664,13 @@ export const ChatInput = memo(function ChatInput({
           )}
 
           {imagesUnsaved && <UnsavedImagesNotice className="mb-3" />}
+          {uploadError && onDismissUploadError && (
+            <UploadErrorNotice
+              error={uploadError}
+              onDismiss={onDismissUploadError}
+              className="mb-3"
+            />
+          )}
           <DictationNotice
             retrying={dictationState.retrying}
             failed={dictationState.failed}

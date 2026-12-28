@@ -178,6 +178,8 @@ export const ERROR_CODES = {
   // A run's browser did not answer an action in the time the harness waits.
   browserTimeout: 'BROWSER_TIMEOUT',
   runInFlight: 'RUN_IN_FLIGHT',
+  // A run whose time ran out, which keeps what it replied.
+  runTimeout: 'RUN_TIMEOUT',
   quotaExhausted: 'QUOTA_EXHAUSTED',
   // A deep research started within the hour of the last one. Only another
   // research waits; the chat is not limited.
@@ -291,6 +293,10 @@ export const QUOTA_KINDS = {
 // The kind of an error that a limit of the free plan left, which only
 // Premium lifts.
 export const FREE_CHAT_KIND = 'free_chat'
+
+// The kind of a RUN_TIMEOUT error from a non-research run that used the chat's
+// Bunker, whose partial files remain in the chat.
+export const BUNKER_TIMEOUT_KIND = 'bunker'
 
 // What this client does about an error it has no handling of its own for.
 export const ERROR_ACTIONS = {

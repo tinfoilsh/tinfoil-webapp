@@ -17,29 +17,25 @@ export const acceptOf = (groups: readonly FileGroup[] | undefined) =>
 // when its contents are text.
 const TEXT_EXTENSION = '.txt'
 
-// The megabyte the app has always allowed over the limit it states for
-// files other than text: it states 32MB, and a file of about 32.5MB still
-// fits under the 33MB the harness takes.
-const STATED_LIMIT_ALLOWANCE_MB = 1
+// A limit of whole megabytes reads as the harness sets it (e.g. 50MB).
+const limitLabel = (bytes: number) =>
+  bytes % BYTES_PER_MB === 0
+    ? `${bytes / BYTES_PER_MB}MB`
+    : formatFileSize(bytes)
 
-// A limit of whole megabytes reads as the app always wrote it: 50MB for
-// text, and 32MB for other files the harness takes up to 33MB of.
-const limitLabel = (bytes: number, text: boolean) => {
-  if (bytes % BYTES_PER_MB !== 0) return formatFileSize(bytes)
-  const megabytes = bytes / BYTES_PER_MB
-  const stated =
-    text || megabytes <= STATED_LIMIT_ALLOWANCE_MB
-      ? megabytes
-      : megabytes - STATED_LIMIT_ALLOWANCE_MB
-  return `${stated}MB`
+// The group whose accept list explicitly names a file's extension.
+function matchedGroupOf(file: File, groups: readonly FileGroup[]) {
+  const extension = extensionOf(file.name)
+  return extension
+    ? groups.find((group) => group.accept.includes(extension))
+    : undefined
 }
 
 // The group that takes a file: the one that names its extension, or else the
 // one that takes text.
 function groupOf(file: File, groups: readonly FileGroup[]) {
-  const extension = extensionOf(file.name)
   return (
-    (extension && groups.find((group) => group.accept.includes(extension))) ||
+    matchedGroupOf(file, groups) ||
     groups.find((group) => group.accept.includes(TEXT_EXTENSION))
   )
 }
@@ -47,6 +43,19 @@ function groupOf(file: File, groups: readonly FileGroup[]) {
 // Whether a file uploads as an image, which its group scales down.
 export const uploadsAsImage = (file: File, groups: readonly FileGroup[] = []) =>
   !!groupOf(file, groups)?.imageMaxSide
+
+// Whether a file belongs to a group the chat's Bunker can work on, as the
+// harness declares on the group (falling back to text groups on older
+// harnesses that omit the flag).
+export function uploadsForBunker(
+  file: File,
+  groups: readonly FileGroup[] = [],
+) {
+  const group = matchedGroupOf(file, groups)
+  if (!group) return false
+  if (groups.some((entry) => entry.bunker !== undefined)) return !!group.bunker
+  return group.accept.includes(TEXT_EXTENSION)
+}
 
 // Refuses a picked file before it uploads: one larger than its group takes,
 // or one of a type no group names when no group takes text.
@@ -63,7 +72,7 @@ export function checkUpload(file: File, groups: readonly FileGroup[]) {
     )
   if (file.size <= group.maxBytes) return group
   const text = group.accept.includes(TEXT_EXTENSION)
-  const limit = limitLabel(group.maxBytes, text)
+  const limit = limitLabel(group.maxBytes)
   throw new HarnessError(
     {
       code: ERROR_CODES.attachmentTooLarge,

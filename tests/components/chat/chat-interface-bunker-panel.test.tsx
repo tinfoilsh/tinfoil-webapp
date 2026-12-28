@@ -1,7 +1,11 @@
 import { useBunkerPanelState } from '@/components/chat/bunker-panel'
 import { ChatInterface } from '@/components/chat/chat-interface'
 import { ProjectProvider } from '@/components/project/project-provider'
-import type { MessageAttachment as AttachmentDescriptor } from '@/services/harness/types'
+import type {
+  MessageAttachment as AttachmentDescriptor,
+  Frame,
+  Session,
+} from '@/services/harness/types'
 import {
   act,
   fireEvent,
@@ -12,7 +16,7 @@ import {
   within,
 } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { client, KEY, signIn } from '../../harness-fixture'
+import { client, KEY, signIn, testSession } from '../../harness-fixture'
 import {
   resetChatStoresAroundEachTest,
   storedThread,
@@ -109,8 +113,12 @@ const exported: Block = {
 }
 
 // Opens a stored chat whose reply works in the Bunker with these blocks.
-function openChat(timeline: Block[], attachments?: AttachmentDescriptor[]) {
-  signIn({ cloud: true })
+function openChat(
+  timeline: Block[],
+  attachments?: AttachmentDescriptor[],
+  session?: Session,
+) {
+  signIn({ cloud: true, ...(session ? { session } : {}) })
   client.download.mockResolvedValue(
     new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }),
   )
@@ -454,4 +462,109 @@ it('shows inspected image and published artifact steps in the Bunker panel', asy
   expect(within(shown).getByText('800×600 · 2.0 KB')).toBeInTheDocument()
   expect(within(shown).getByText('Published Q4 Dashboard')).toBeInTheDocument()
   expect(within(shown).getByText('html · 4.0 KB')).toBeInTheDocument()
+})
+
+// Sends a message whose reply works in the Bunker until its time runs out.
+async function runOutOfTime({
+  research = false,
+  session,
+}: { research?: boolean; session?: Session } = {}) {
+  openChat([], undefined, session)
+  await screen.findByText('There are 41 rows.')
+  client.events.mockImplementationOnce(async function* () {
+    const frames: Frame['event'][] = [
+      {
+        type: 'RUN_STARTED',
+        threadId: CHAT_ID,
+        runId: 'run-long',
+        instance: 'instance-1',
+      },
+      {
+        type: 'MESSAGES_SNAPSHOT',
+        messages: [
+          {
+            id: 'u2',
+            role: 'user',
+            createdAt: '2026-10-22T12:01:00Z',
+            content: 'Run the simulation',
+            ...(research ? { research: { version: 2 } } : {}),
+          },
+        ],
+        hasOlder: false,
+      },
+      {
+        type: 'TOOL_CALL_START',
+        toolCallId: 'simulate',
+        toolCallName: 'remote_bash',
+        parentMessageId: 'a2',
+      },
+      {
+        type: 'TOOL_CALL_ARGS',
+        toolCallId: 'simulate',
+        delta: JSON.stringify({
+          script: 'python simulate.py',
+          summary: 'Running the simulation',
+        }),
+      },
+      { type: 'TOOL_CALL_END', toolCallId: 'simulate' },
+      {
+        type: 'RUN_ERROR',
+        threadId: CHAT_ID,
+        runId: 'run-long',
+        code: 'RUN_TIMEOUT',
+        ...(!research
+          ? {
+              kind: 'bunker',
+              action: 'stop',
+              message: 'This job reached the 45-minute limit',
+              display: {
+                title: 'This job reached the 45-minute limit',
+                suggestion:
+                  'Files made so far are still in this chat, so you can ask Chat to continue.',
+              },
+              metadata: {
+                messages: [{ id: 'a2', isError: true, isInterrupted: true }],
+              },
+            }
+          : {
+              message: 'The reply ran out of time',
+              action: 'retry',
+            }),
+      },
+    ]
+    for (const [id, event] of frames.entries()) yield { id, event }
+  })
+  const input = screen.getByRole('textbox', { name: /message/i })
+  fireEvent.change(input, { target: { value: 'Run the simulation' } })
+  fireEvent.submit(input.closest('form')!)
+  return screen.findByRole('alert')
+}
+
+it('shows the harness Bunker timeout inline under the reply without a retry button or banner', async () => {
+  const alert = await runOutOfTime({
+    session: {
+      ...testSession,
+      bunker: {
+        runTimeoutSeconds: 2700,
+        commandTimeoutSeconds: 300,
+        maxFileBytes: 50 * 1024 * 1024,
+        maxExportBytes: 50 * 1024 * 1024,
+        dedicatedUrl: 'https://tinfoil.sh/bunkers',
+      },
+    },
+  })
+  expect(alert).toHaveTextContent('This job reached the 45-minute limit.')
+  expect(alert).toHaveTextContent('you can ask Chat to continue')
+  expect(
+    within(alert).getByRole('link', { name: 'a Bunker of your own' }),
+  ).toHaveAttribute('href', 'https://tinfoil.sh/bunkers')
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  expect(screen.queryByText('Something went wrong')).toBeNull()
+})
+
+it('leaves the Bunker timeout notice off a deep research that ran out of time', async () => {
+  const alert = await runOutOfTime({ research: true })
+  expect(alert).not.toHaveTextContent('45-minute limit')
+  expect(alert).not.toHaveTextContent('a Bunker of your own')
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
 })
