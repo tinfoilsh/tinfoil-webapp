@@ -142,6 +142,7 @@ import { useStableHandlers } from './hooks/use-stable-handlers'
 import { useSuggestedQuestions } from './hooks/use-suggested-questions'
 import { useVoiceMode, voiceErrorMessage } from './hooks/use-voice-mode'
 import { MessageQueue } from './message-queue'
+import { OwnBunkerLink } from './own-bunker-link'
 import { PageNotice } from './page-notice'
 import { openProjectChat } from './project-navigation'
 import { QuoteSelectionPopover } from './quote-selection-popover'
@@ -212,6 +213,7 @@ import {
   verifyChatService,
   watchChatService,
 } from '@/services/harness/attestation'
+import { uploadsAsText } from '@/services/harness/composer'
 import {
   BUNKER_FEATURE,
   BUNKER_MANAGED_KEYS_FEATURE,
@@ -1835,6 +1837,15 @@ export function ChatInterface({
       })
     return true
   }
+  // Data files upload as text. One over the limit fits in a Bunker of the
+  // user's own, which means something only where the chat has a Bunker, and
+  // not on the free plan, whose smaller limit Premium lifts.
+  const pointsToOwnBunker = (file: File, cause: unknown) =>
+    bunkerAvailable &&
+    isPremium &&
+    cause instanceof HarnessError &&
+    cause.code === ERROR_CODES.attachmentTooLarge &&
+    uploadsAsText(file, session?.composer.attachments)
   async function processFileForChat(file: File) {
     const localId = crypto.randomUUID()
     const upload = new AbortController()
@@ -1886,7 +1897,13 @@ export function ChatInterface({
       if (cause instanceof DOMException && cause.name === 'AbortError') return
       toast({
         title: 'Processing failed',
-        description: uploadErrorMessage(cause),
+        description: pointsToOwnBunker(file, cause) ? (
+          <>
+            {uploadErrorMessage(cause)} For larger files, use <OwnBunkerLink />.
+          </>
+        ) : (
+          uploadErrorMessage(cause)
+        ),
         variant: 'destructive',
         position: 'top-right',
       })
