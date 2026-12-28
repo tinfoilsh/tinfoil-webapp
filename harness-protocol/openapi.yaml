@@ -2844,12 +2844,12 @@ components:
       if: {properties: {action: {const: fill}}}
       then: {required: [text]}
       properties:
-        action: {type: string, enum: [tabs, read, text, screenshot, click, hover, fill, select, press, scroll, navigate, back, forward, open, switch, close, wait]}
+        action: {type: string, enum: [tabs, read, text, screenshot, click, hover, fill, type, select, press, scroll, navigate, back, forward, open, switch, close, wait]}
         tabId: {type: integer}
         ref: {type: string}
         text: {type: string, description: "Required for fill. An empty string explicitly clears the field."}
         url: {type: string}
-        key: {type: string, enum: [Enter, Tab, Escape, ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Backspace]}
+        key: {type: string, enum: [Enter, Tab, Escape, ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Backspace, Space, Home, End]}
         direction: {type: string, enum: [up, down]}
         screenshotId: {type: string, description: "The fresh screenshot whose pixels a coordinate action uses."}
         x: {type: number, minimum: 0}
