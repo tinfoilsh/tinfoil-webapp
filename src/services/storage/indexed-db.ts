@@ -638,6 +638,13 @@ export class IndexedDBStorage {
     return result
   }
 
+  closeConnection(): void {
+    const db = this.db
+    this.db = null
+    this.initializationPromise = null
+    db?.close()
+  }
+
   async resetForAccountChange(notifyOtherTabs = true): Promise<void> {
     if (this.accountResetPromise) return this.accountResetPromise
 

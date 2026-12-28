@@ -17,6 +17,7 @@ import type {
 } from '@/components/chat/types'
 import type { ReasoningEffort } from '@/config/models'
 import { DEFAULT_CHAT_TITLE, TEMPORARY_CHAT_TITLE } from '@/constants/chat'
+import { useAutoLockActivityHold } from '@/services/auto-lock/coordinator'
 import {
   ENCRYPTION_KEY_CHANGED_EVENT,
   encryptionService,
@@ -1197,6 +1198,7 @@ export function useThread(
       Object.keys(activeTimers).length > 0 ||
       (temporary && messageCount > 0),
   )
+  useAutoLockActivityHold(running || deviceRuns.size > 0)
   // The same list while nothing it shows changes, so a title the user just
   // typed is not animated in again.
   const chats = useMemo(() => {

@@ -1,3 +1,4 @@
+import { AutoLockSettings } from '@/components/auto-lock/auto-lock-settings'
 import { TextureGrid } from '@/components/texture-grid'
 import { cn } from '@/components/ui/utils'
 import { UserAvatar } from '@/components/user-avatar'
@@ -2590,6 +2591,10 @@ ${encryptionKey.replace('key_', '')}
                         />
                       </div>
                     </div>
+                    <AutoLockSettings
+                      isDarkMode={isDarkMode}
+                      isSignedIn={Boolean(isSignedIn)}
+                    />
                   </div>
                 </>
               )}

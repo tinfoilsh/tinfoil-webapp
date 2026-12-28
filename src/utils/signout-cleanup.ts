@@ -12,6 +12,7 @@ import {
   WORKSPACE_DEVICE_ORGS,
 } from '@/constants/storage-keys'
 import { authTokenManager } from '@/services/auth'
+import { clearAutoLockStateSync } from '@/services/auto-lock/vault'
 import { encryptionService } from '@/services/encryption/encryption-service'
 import { resetHarnessAPI } from '@/services/harness/runtime'
 import { revokePushRegistration } from '@/services/notifications/push-notifications'
@@ -70,6 +71,7 @@ const keyOrgs = () => [
 async function clearAllUserData(options: ClearUserDataOptions): Promise<void> {
   speechPlayer.stop()
   dictation.reset()
+  clearAutoLockStateSync()
   // Read before anything is cleared, and before the page can open another
   // workspace, whose names these must not follow.
   const orgs = keyOrgs()

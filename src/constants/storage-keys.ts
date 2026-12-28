@@ -32,6 +32,11 @@ export const SECURITY_KEY_PASSKEY_CREDENTIAL_IDS =
 export const PASSKEY_SYNC_VERSION = 'tinfoil-passkey-sync-version'
 export const PASSKEY_BUNDLE_VERSION = 'tinfoil-passkey-bundle-version'
 
+// --- localStorage: Auto-lock PIN vault & coordination ----------------------
+export const AUTO_LOCK_VAULT = 'tinfoil-auto-lock-vault'
+export const AUTO_LOCK_STATE = 'tinfoil-auto-lock-state'
+export const AUTO_LOCK_LAST_ACTIVITY = 'tinfoil-auto-lock-last-activity'
+
 // --- localStorage: Auth ----------------------------------------------------
 export const AUTH_ACTIVE_USER_ID = 'tinfoil-auth-active-user-id'
 export const AUTH_ACCOUNT_RESET_SIGNAL = 'tinfoil-auth-account-reset-signal'
