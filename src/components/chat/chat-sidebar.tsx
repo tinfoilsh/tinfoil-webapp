@@ -794,6 +794,24 @@ export const ChatSidebar = memo(function ChatSidebar({
               </span>
             </div>
 
+            {artifactsAvailable && (
+              <div className="group relative">
+                <button
+                  onClick={() => setIsArtifactsOpen(true)}
+                  className={cn(
+                    'flex h-10 w-10 items-center justify-center rounded-lg transition-colors',
+                    'text-content-secondary hover:bg-surface-chat hover:text-content-primary',
+                  )}
+                  aria-label="Artifacts"
+                >
+                  <TfDocumentWithCode className="h-5 w-5" aria-hidden="true" />
+                </button>
+                <span className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
+                  Artifacts
+                </span>
+              </div>
+            )}
+
             {favoritesAvailable && (
               <div className="group relative" {...favoriteDropTargetProps}>
                 <button
@@ -865,24 +883,6 @@ export const ChatSidebar = memo(function ChatSidebar({
                 Chats <span className="text-content-muted">{modKey}.</span>
               </span>
             </div>
-
-            {artifactsAvailable && (
-              <div className="group relative">
-                <button
-                  onClick={() => setIsArtifactsOpen(true)}
-                  className={cn(
-                    'flex h-10 w-10 items-center justify-center rounded-lg transition-colors',
-                    'text-content-secondary hover:bg-surface-chat hover:text-content-primary',
-                  )}
-                  aria-label="Artifacts"
-                >
-                  <TfDocumentWithCode className="h-5 w-5" aria-hidden="true" />
-                </button>
-                <span className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
-                  Artifacts
-                </span>
-              </div>
-            )}
           </div>
 
           {/* Settings button, pinned to the bottom of the rail. Centered in a
@@ -1177,9 +1177,6 @@ export const ChatSidebar = memo(function ChatSidebar({
             </div>
           )}
 
-          {favoritesAvailable && (
-            <hr className="mx-4 mt-3 border-border-subtle" />
-          )}
           {favoritesAvailable && (
             <section
               ref={favoritesSectionRef}
@@ -1686,9 +1683,6 @@ export const ChatSidebar = memo(function ChatSidebar({
             </>
           )}
 
-          {favoritesAvailable && (
-            <hr className="mx-4 mt-3 border-border-subtle" />
-          )}
           {/* Chats section. Like Projects, header and content sit directly
               in the scroll container; the header pins below the Projects
               header while the chat list scrolls. */}
