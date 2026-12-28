@@ -1092,7 +1092,7 @@ export const ProjectSidebar = memo(function ProjectSidebar({
                             ? 'Updating…'
                             : isDownloading
                               ? 'Downloading…'
-                              : !doc.content?.trim()
+                              : !doc.hasText && !doc.content?.trim()
                                 ? 'No readable content'
                                 : formatFileSize(doc.sizeBytes)
                           return (
@@ -1130,7 +1130,10 @@ export const ProjectSidebar = memo(function ProjectSidebar({
                                   type="button"
                                   onClick={() => handleDownloadDocument(doc)}
                                   disabled={
-                                    isBusy || (!doc.hasFile && !doc.content)
+                                    isBusy ||
+                                    (!doc.hasFile &&
+                                      !doc.hasText &&
+                                      !doc.content)
                                   }
                                   title="Download"
                                   aria-label={`Download ${doc.filename || 'unavailable document'}`}

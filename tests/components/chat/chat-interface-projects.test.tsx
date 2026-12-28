@@ -423,6 +423,40 @@ function captureSavedFiles() {
   return saved
 }
 
+it('lists project metadata and reads only the selected text on download', async () => {
+  signIn({
+    cloud: true,
+    session: {
+      ...testSession,
+      features: { ...testSession.features, projectDocumentMetadata: true },
+    },
+  })
+  answerRoutes()
+  routes['/v1/projects/get'] = () => ({
+    ...project,
+    documents: [notes, plan].map((doc) => ({
+      ...doc,
+      content: undefined,
+      hasText: true,
+    })),
+  })
+  routes['/v1/projects/documents/get'] = () => notes
+  const saved = captureSavedFiles()
+  render(projectView())
+  await openDocuments()
+  expect(requested('/v1/projects/get')).toEqual([
+    { key: KEY, id: project.id, metadataOnly: true },
+  ])
+  expect(requested('/v1/projects/documents/get')).toEqual([])
+  expect(screen.queryByText('No readable content')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Download notes.md' }))
+  await waitFor(() => expect(saved).toHaveLength(1))
+  expect(requested('/v1/projects/documents/get')).toEqual([
+    { key: KEY, projectId: project.id, documentId: notes.id },
+  ])
+  expect(await saved[0].blob.text()).toBe(notes.content)
+})
+
 it("downloads a document's uploaded file under the document's name and type", async () => {
   const report = {
     ...projectDocument('doc-report', 'report.pdf'),
