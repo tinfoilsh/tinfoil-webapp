@@ -15,8 +15,8 @@ import { TfExternalLinkAnimated } from '@tinfoilsh/tinfoil-icons/animated'
 import { useEffect, useEffectEvent, useState } from 'react'
 
 const BANNER_SRC = '/bunker-agent.gif'
-const BANNER_WIDTH = 1280
-const BANNER_HEIGHT = 560
+const BANNER_WIDTH = 640
+const BANNER_HEIGHT = 280
 
 const HIGHLIGHTS = [
   { icon: TfBunker, title: 'Private workspace per chat' },
