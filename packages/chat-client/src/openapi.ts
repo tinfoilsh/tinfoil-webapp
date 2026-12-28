@@ -1937,6 +1937,7 @@ export interface components {
         | 'click'
         | 'hover'
         | 'fill'
+        | 'type'
         | 'select'
         | 'press'
         | 'scroll'
@@ -1962,6 +1963,9 @@ export interface components {
         | 'ArrowLeft'
         | 'ArrowRight'
         | 'Backspace'
+        | 'Space'
+        | 'Home'
+        | 'End'
       /** @enum {string} */
       direction?: 'up' | 'down'
       /** @description The fresh screenshot whose pixels a coordinate action uses. */
