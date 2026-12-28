@@ -19,6 +19,7 @@ import {
   useDismiss,
   useFloating,
   useFloatingNodeId,
+  useFloatingParentNodeId,
   useHover,
   useInteractions,
 } from '@floating-ui/react'
@@ -247,6 +248,7 @@ export function PluginsMenu({
 }) {
   const { connectors, list, listed, error } = plugins
   const { toast } = useToast()
+  const parentId = useFloatingParentNodeId()
   const compact = useSyncExternalStore(watchWidth, compactMenu, () => false)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -283,170 +285,167 @@ export function PluginsMenu({
     })
   }
 
-  return (
-    <FloatingTree>
-      <Submenu
-        label={CONSTANTS.PLUGINS_LABEL}
-        compact={compact}
-        open={open}
-        setOpen={(next) => {
-          setOpen(next)
-          if (!next) {
-            focusedSignIn.current = null
-            setQuery('')
+  const submenu = (
+    <Submenu
+      label={CONSTANTS.PLUGINS_LABEL}
+      compact={compact}
+      open={open}
+      setOpen={(next) => {
+        setOpen(next)
+        if (!next) {
+          focusedSignIn.current = null
+          setQuery('')
+          setToolsFor(null)
+        }
+      }}
+    >
+      <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle bg-surface-raised px-3 py-2.5 focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring">
+        <TfMagnifyingGlass className="h-4 w-4 text-content-muted" aria-hidden />
+        <input
+          type="search"
+          aria-label="Search plugins"
+          placeholder="Search plugins"
+          className="min-w-0 flex-1 bg-surface-raised text-base text-content-primary placeholder:text-content-muted focus:outline-none md:text-sm"
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value)
             setToolsFor(null)
-          }
-        }}
+          }}
+        />
+      </div>
+      <div
+        className="min-h-0 overflow-y-auto overscroll-contain p-1"
+        onScroll={() => setToolsFor(null)}
       >
-        <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle bg-surface-raised px-3 py-2.5 focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring">
-          <TfMagnifyingGlass
-            className="h-4 w-4 text-content-muted"
-            aria-hidden
-          />
-          <input
-            type="search"
-            aria-label="Search plugins"
-            placeholder="Search plugins"
-            className="min-w-0 flex-1 bg-surface-raised text-base text-content-primary placeholder:text-content-muted focus:outline-none md:text-sm"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value)
-              setToolsFor(null)
-            }}
-          />
-        </div>
-        <div
-          className="min-h-0 overflow-y-auto overscroll-contain p-1"
-          onScroll={() => setToolsFor(null)}
-        >
-          {!available && (
-            <p className="px-3 py-2 text-xs text-content-muted">
-              Plugins work only in chats saved to the cloud.
-            </p>
-          )}
-          {available && !matches.length && (
-            <p role="status" className="px-3 py-2 text-sm text-content-muted">
-              {error ??
-                (!listed
-                  ? 'Loading plugins…'
-                  : term
-                    ? 'No matching plugins.'
-                    : 'No plugins yet.')}
-            </p>
-          )}
-          {matches.map((plugin) => {
-            const connected = isConnected(plugin)
-            const hasTools = available && connected && plugin.tools.length > 0
-            const busy = signingIn === plugin.id
-            const label = (
-              <>
-                <ConnectorIcon url={plugin.url} name={plugin.name} />
-                <span className="min-w-0 flex-1 truncate" title={plugin.name}>
-                  {plugin.name}
-                </span>
-              </>
-            )
-            const toggle = (
-              <button
-                key={plugin.id}
-                ref={(button) => {
-                  if (
-                    button &&
-                    connected &&
-                    focusedSignIn.current === plugin.id
-                  ) {
-                    focusedSignIn.current = null
-                    button.focus({ preventScroll: true })
-                  }
-                }}
-                type="button"
-                role="menuitemcheckbox"
-                aria-label={plugin.name}
-                aria-checked={plugin.enabled}
-                aria-disabled={!available || busy}
-                onClick={() => update(plugin.id, { enabled: !plugin.enabled })}
-                className={cn(
-                  MENU_ROW,
-                  'rounded-md hover:bg-surface-chat-background aria-disabled:cursor-default aria-disabled:opacity-50',
-                  connected ? 'w-full flex-1 pl-2' : 'shrink-0 p-1',
-                  connected && (hasTools ? 'pr-1' : 'pr-9'),
-                )}
-              >
-                {connected && label}
-                <SwitchTrack checked={plugin.enabled} />
-              </button>
-            )
-            if (!connected)
-              return (
-                <div key={plugin.id} className={cn(MENU_ROW, 'py-1 pl-2 pr-8')}>
-                  {label}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    aria-label={`Sign in to ${plugin.name}`}
-                    aria-busy={busy}
-                    aria-disabled={!available || signingIn !== null}
-                    onFocus={() => {
-                      focusedSignIn.current = plugin.id
-                    }}
-                    onBlur={() => {
-                      focusedSignIn.current = null
-                    }}
-                    onClick={() => void signIn(plugin.id)}
-                    className="relative inline-flex shrink-0 items-center justify-center rounded-md bg-primary px-2 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring active:bg-primary-active aria-disabled:cursor-default aria-disabled:opacity-50 md:py-1"
-                  >
-                    {busy && (
-                      <PiSpinner
-                        className="absolute h-3.5 w-3.5 animate-spin"
-                        aria-hidden
-                      />
-                    )}
-                    <span className={busy ? 'invisible' : undefined}>
-                      Sign in
-                    </span>
-                  </button>
-                  {toggle}
-                </div>
-              )
-            if (!hasTools) return toggle
-            return (
-              <Submenu
-                key={plugin.id}
-                label={`${plugin.name} tools`}
-                compact={compact}
-                toggle={toggle}
-                open={toolsFor === plugin.id}
-                setOpen={(next) =>
-                  setToolsFor((current) =>
-                    next ? plugin.id : current === plugin.id ? null : current,
-                  )
+        {!available && (
+          <p className="px-3 py-2 text-xs text-content-muted">
+            Plugins work only in chats saved to the cloud.
+          </p>
+        )}
+        {available && !matches.length && (
+          <p role="status" className="px-3 py-2 text-sm text-content-muted">
+            {error ??
+              (!listed
+                ? 'Loading plugins…'
+                : term
+                  ? 'No matching plugins.'
+                  : 'No plugins yet.')}
+          </p>
+        )}
+        {matches.map((plugin) => {
+          const connected = isConnected(plugin)
+          const hasTools = available && connected && plugin.tools.length > 0
+          const busy = signingIn === plugin.id
+          const label = (
+            <>
+              <ConnectorIcon url={plugin.url} name={plugin.name} />
+              <span className="min-w-0 flex-1 truncate" title={plugin.name}>
+                {plugin.name}
+              </span>
+            </>
+          )
+          const toggle = (
+            <button
+              key={plugin.id}
+              ref={(button) => {
+                if (
+                  button &&
+                  connected &&
+                  focusedSignIn.current === plugin.id
+                ) {
+                  focusedSignIn.current = null
+                  button.focus({ preventScroll: true })
                 }
-              >
-                <PluginTools plugin={plugin} update={update} />
-              </Submenu>
+              }}
+              type="button"
+              role="menuitemcheckbox"
+              aria-label={plugin.name}
+              aria-checked={plugin.enabled}
+              aria-disabled={!available || busy}
+              onClick={() => update(plugin.id, { enabled: !plugin.enabled })}
+              className={cn(
+                MENU_ROW,
+                'rounded-md hover:bg-surface-chat-background aria-disabled:cursor-default aria-disabled:opacity-50',
+                connected ? 'w-full flex-1 pl-2' : 'shrink-0 p-1',
+                connected && (hasTools ? 'pr-1' : 'pr-9'),
+              )}
+            >
+              {connected && label}
+              <SwitchTrack checked={plugin.enabled} />
+            </button>
+          )
+          if (!connected)
+            return (
+              <div key={plugin.id} className={cn(MENU_ROW, 'py-1 pl-2 pr-8')}>
+                {label}
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-label={`Sign in to ${plugin.name}`}
+                  aria-busy={busy}
+                  aria-disabled={!available || signingIn !== null}
+                  onFocus={() => {
+                    focusedSignIn.current = plugin.id
+                  }}
+                  onBlur={() => {
+                    focusedSignIn.current = null
+                  }}
+                  onClick={() => void signIn(plugin.id)}
+                  className="relative inline-flex shrink-0 items-center justify-center rounded-md bg-primary px-2 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring active:bg-primary-active aria-disabled:cursor-default aria-disabled:opacity-50 md:py-1"
+                >
+                  {busy && (
+                    <PiSpinner
+                      className="absolute h-3.5 w-3.5 animate-spin"
+                      aria-hidden
+                    />
+                  )}
+                  <span className={busy ? 'invisible' : undefined}>
+                    Sign in
+                  </span>
+                </button>
+                {toggle}
+              </div>
             )
-          })}
-        </div>
-        <button
-          type="button"
-          role="menuitem"
-          aria-haspopup="dialog"
-          onClick={onManage}
-          className={cn(
-            MENU_ROW,
-            'shrink-0 rounded-b-xl border-t border-border-subtle hover:bg-surface-chat-background',
-          )}
-        >
-          <TfPlugins className="h-5 w-5 text-content-secondary" aria-hidden />
-          Add or manage plugins
-          <TfExternalLink
-            className="ml-auto h-4 w-4 text-content-muted"
-            aria-hidden
-          />
-        </button>
-      </Submenu>
-    </FloatingTree>
+          if (!hasTools) return toggle
+          return (
+            <Submenu
+              key={plugin.id}
+              label={`${plugin.name} tools`}
+              compact={compact}
+              toggle={toggle}
+              open={toolsFor === plugin.id}
+              setOpen={(next) =>
+                setToolsFor((current) =>
+                  next ? plugin.id : current === plugin.id ? null : current,
+                )
+              }
+            >
+              <PluginTools plugin={plugin} update={update} />
+            </Submenu>
+          )
+        })}
+      </div>
+      <button
+        type="button"
+        role="menuitem"
+        aria-haspopup="dialog"
+        onClick={onManage}
+        className={cn(
+          MENU_ROW,
+          'shrink-0 rounded-b-xl border-t border-border-subtle hover:bg-surface-chat-background',
+        )}
+      >
+        <TfPlugins className="h-5 w-5 text-content-secondary" aria-hidden />
+        Add or manage plugins
+        <TfExternalLink
+          className="ml-auto h-4 w-4 text-content-muted"
+          aria-hidden
+        />
+      </button>
+    </Submenu>
   )
+
+  return parentId === null ? <FloatingTree>{submenu}</FloatingTree> : submenu
 }
 
 function PluginTools({

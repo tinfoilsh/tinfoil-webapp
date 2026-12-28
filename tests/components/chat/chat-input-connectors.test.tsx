@@ -465,4 +465,49 @@ describe('the composer’s plugins', () => {
     await waitFor(() => expect(notion).toHaveAttribute('aria-checked', 'false'))
     expect(lists()).toHaveLength(3)
   })
+
+  it('opens the input options menu on hover without stealing textarea focus, and confirms on click', async () => {
+    const inputRef = createRef<HTMLTextAreaElement>()
+    render(
+      <ChatInput
+        chatId="chat-1"
+        input=""
+        setInput={vi.fn()}
+        handleSubmit={vi.fn()}
+        loadingState="idle"
+        cancelGeneration={vi.fn()}
+        inputRef={inputRef}
+        handleInputFocus={vi.fn()}
+        inputMinHeight="40px"
+        isDarkMode={false}
+        connectors={{ available: true, onManage: vi.fn() }}
+      />,
+    )
+    inputRef.current?.focus()
+    expect(document.activeElement).toBe(inputRef.current)
+
+    const trigger = screen.getByRole('button', { name: 'Input options' })
+    fireEvent.pointerEnter(trigger, { pointerType: 'mouse' })
+    fireEvent.mouseEnter(trigger)
+    expect(
+      await screen.findByRole('menu', { name: 'Input options' }),
+    ).toBeInTheDocument()
+    expect(document.activeElement).toBe(inputRef.current)
+
+    // Clicking the trigger after hover-opening keeps the menu open rather than
+    // immediately toggling it shut.
+    fireEvent.click(trigger, { detail: 1 })
+    expect(
+      screen.getByRole('menu', { name: 'Input options' }),
+    ).toBeInTheDocument()
+
+    // Pressing Escape dismisses and returns focus to the trigger.
+    fireEvent.keyDown(screen.getByRole('menu', { name: 'Input options' }), {
+      key: 'Escape',
+    })
+    expect(
+      screen.queryByRole('menu', { name: 'Input options' }),
+    ).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(trigger)
+  })
 })

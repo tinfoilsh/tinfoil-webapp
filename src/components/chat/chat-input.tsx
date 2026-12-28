@@ -9,6 +9,17 @@ import { useReloadHold } from '@/services/reload-when-updated'
 import { dictation } from '@/services/speech/dictation'
 import { chatStorageScope } from '@/services/storage/indexed-db'
 import { logError } from '@/utils/error-handling'
+import {
+  FloatingNode,
+  FloatingTree,
+  safePolygon,
+  useDismiss,
+  useFloating,
+  useFloatingNodeId,
+  useHover,
+  useInteractions,
+  useMergeRefs,
+} from '@floating-ui/react'
 import { Composer, type ComposerHandle } from '@tinfoil/chat-ui/composer'
 import { DictationButton } from '@tinfoil/chat-ui/dictation-button'
 import { SwitchTrack } from '@tinfoil/chat-ui/toggle-switch'
@@ -60,6 +71,8 @@ import { RecordingWaveform } from './recording-waveform'
 import type { ProcessedDocument } from './renderers/types'
 import type { LoadingState } from './types'
 import { VoiceLauncher } from './voice-setup'
+
+const INPUT_MENU_HOVER_CLOSE_DELAY_MS = 150
 
 // The account's connectors the "+" menu lists, for a signed-in account the
 // session offers them to.
@@ -144,6 +157,110 @@ const DEEP_RESEARCH_CLOUD_ONLY_HINT =
 
 // A file still uploading goes with the message once it has uploaded.
 const isDocumentSubmittable = (doc: ProcessedDocument) => !doc.isUnsupported
+
+function InputOptionsMenu({
+  open,
+  onOpenChange,
+  onTriggerClick,
+  triggerRef,
+  menuRef,
+  onMenuKeyDown,
+  children,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean, reason?: string) => void
+  onTriggerClick: (event: React.MouseEvent<HTMLButtonElement>) => void
+  triggerRef: RefObject<HTMLButtonElement | null>
+  menuRef: RefObject<HTMLDivElement | null>
+  onMenuKeyDown: (e: React.KeyboardEvent) => void
+  children: React.ReactNode
+}) {
+  return (
+    <FloatingTree>
+      <InputOptionsMenuNode
+        open={open}
+        onOpenChange={onOpenChange}
+        onTriggerClick={onTriggerClick}
+        triggerRef={triggerRef}
+        menuRef={menuRef}
+        onMenuKeyDown={onMenuKeyDown}
+      >
+        {children}
+      </InputOptionsMenuNode>
+    </FloatingTree>
+  )
+}
+
+function InputOptionsMenuNode({
+  open,
+  onOpenChange,
+  onTriggerClick,
+  triggerRef,
+  menuRef,
+  onMenuKeyDown,
+  children,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean, reason?: string) => void
+  onTriggerClick: (event: React.MouseEvent<HTMLButtonElement>) => void
+  triggerRef: RefObject<HTMLButtonElement | null>
+  menuRef: RefObject<HTMLDivElement | null>
+  onMenuKeyDown: (e: React.KeyboardEvent) => void
+  children: React.ReactNode
+}) {
+  const nodeId = useFloatingNodeId()
+  const { refs, context } = useFloating({
+    nodeId,
+    open,
+    onOpenChange: (next, _event, reason) => onOpenChange(next, reason),
+  })
+  const hover = useHover(context, {
+    mouseOnly: true,
+    delay: { open: 0, close: INPUT_MENU_HOVER_CLOSE_DELAY_MS },
+    handleClose: safePolygon(),
+  })
+  const dismiss = useDismiss(context, { escapeKey: false })
+  const { getReferenceProps, getFloatingProps } = useInteractions([
+    hover,
+    dismiss,
+  ])
+  const mergedTriggerRef = useMergeRefs([refs.setReference, triggerRef])
+  const mergedMenuRef = useMergeRefs([refs.setFloating, menuRef])
+
+  return (
+    <FloatingNode id={nodeId}>
+      <div className="relative">
+        <button
+          id="input-options-button"
+          ref={mergedTriggerRef}
+          type="button"
+          aria-label="Input options"
+          aria-expanded={open}
+          aria-haspopup="menu"
+          className="flex h-7 w-7 items-center justify-center rounded-lg text-content-secondary transition-colors hover:bg-surface-chat-background hover:text-content-primary"
+          {...getReferenceProps({
+            onClick: onTriggerClick,
+          })}
+        >
+          <TfPlusAnimated className="h-5 w-5" aria-hidden="true" />
+        </button>
+        {open && (
+          <div
+            ref={mergedMenuRef}
+            role="menu"
+            aria-label="Input options"
+            className="absolute bottom-full left-0 z-20 mb-2 min-w-[220px] rounded-xl border border-border-subtle bg-surface-chat py-1.5 shadow-lg max-md:has-[[aria-expanded=true]]:hidden"
+            {...getFloatingProps({
+              onKeyDown: onMenuKeyDown,
+            })}
+          >
+            {children}
+          </div>
+        )}
+      </div>
+    </FloatingNode>
+  )
+}
 
 export const ChatInput = memo(function ChatInput({
   chatId,
@@ -254,6 +371,8 @@ export const ChatInput = memo(function ChatInput({
 
   // --- Input options menu state (the "+" button) ---
   const [isInputMenuOpen, setIsInputMenuOpen] = useState(false)
+  const [inputMenuOpenedByHover, setInputMenuOpenedByHover] = useState(false)
+  const shouldFocusInputMenuRef = useRef(false)
   const inputMenuRef = useRef<HTMLDivElement>(null)
   const inputMenuTriggerRef = useRef<HTMLButtonElement>(null)
 
@@ -269,16 +388,51 @@ export const ChatInput = memo(function ChatInput({
   // Escape dismisses and restores focus to the trigger, and arrow keys
   // move between items (wrapping). Tab closes rather than tabbing through.
   useEffect(() => {
-    if (isInputMenuOpen) {
+    if (isInputMenuOpen && shouldFocusInputMenuRef.current) {
+      shouldFocusInputMenuRef.current = false
       getInputMenuItems()[0]?.focus()
     }
   }, [isInputMenuOpen])
 
   const closeInputMenu = (restoreFocus: boolean) => {
+    shouldFocusInputMenuRef.current = false
     setIsInputMenuOpen(false)
+    setInputMenuOpenedByHover(false)
     if (restoreFocus) {
       inputMenuTriggerRef.current?.focus()
     }
+  }
+
+  const handleInputMenuOpenChange = (next: boolean, reason?: string) => {
+    if (next) {
+      shouldFocusInputMenuRef.current = reason !== 'hover'
+      setInputMenuOpenedByHover(reason === 'hover')
+      setIsInputMenuOpen(true)
+      return
+    }
+    if (reason === 'hover' && !inputMenuOpenedByHover) return
+    shouldFocusInputMenuRef.current = false
+    setIsInputMenuOpen(false)
+    setInputMenuOpenedByHover(false)
+  }
+
+  const handleInputMenuTriggerClick = (
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) => {
+    if (!isInputMenuOpen) {
+      shouldFocusInputMenuRef.current = true
+      setInputMenuOpenedByHover(false)
+      setIsInputMenuOpen(true)
+      return
+    }
+    // Clicking with a mouse after hover-opening confirms the menu open instead
+    // of immediately dismissing it; keyboard and repeat clicks toggle closed.
+    if (inputMenuOpenedByHover && event.detail > 0) {
+      setInputMenuOpenedByHover(false)
+      getInputMenuItems()[0]?.focus()
+      return
+    }
+    closeInputMenu(false)
   }
 
   const handleInputMenuKeyDown = (e: React.KeyboardEvent) => {
@@ -716,175 +870,149 @@ export const ChatInput = memo(function ChatInput({
       leadingControls={
         <>
           {/* Unified + button opening the input options menu */}
-          <div className="relative">
+          <InputOptionsMenu
+            open={isInputMenuOpen}
+            onOpenChange={handleInputMenuOpenChange}
+            onTriggerClick={handleInputMenuTriggerClick}
+            triggerRef={inputMenuTriggerRef}
+            menuRef={inputMenuRef}
+            onMenuKeyDown={handleInputMenuKeyDown}
+          >
             <button
-              id="input-options-button"
-              ref={inputMenuTriggerRef}
               type="button"
-              onClick={() => setIsInputMenuOpen(!isInputMenuOpen)}
-              aria-label="Input options"
-              aria-expanded={isInputMenuOpen}
-              aria-haspopup="menu"
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-content-secondary transition-colors hover:bg-surface-chat-background hover:text-content-primary"
+              role="menuitem"
+              onClick={() => {
+                triggerFileInput()
+                closeInputMenu(true)
+              }}
+              className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary hover:bg-surface-chat-background"
             >
-              <TfPlusAnimated className="h-5 w-5" aria-hidden="true" />
+              <TfAttachment
+                className="h-5 w-5 !text-content-secondary"
+                aria-hidden="true"
+              />
+              Add files or photos
             </button>
-            {isInputMenuOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-10"
-                  onClick={() => closeInputMenu(false)}
+            {onOpenPromptLibrary && (
+              <button
+                type="button"
+                role="menuitem"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  onOpenPromptLibrary()
+                  closeInputMenu(true)
+                }}
+                className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary hover:bg-surface-chat-background"
+              >
+                <TfToolsAnimated
+                  className="h-5 w-5 text-content-secondary"
+                  aria-hidden="true"
                 />
-                <div
-                  ref={inputMenuRef}
-                  role="menu"
-                  aria-label="Input options"
-                  onKeyDown={handleInputMenuKeyDown}
-                  className="absolute bottom-full left-0 z-20 mb-2 min-w-[220px] rounded-xl border border-border-subtle bg-surface-chat py-1.5 shadow-lg max-md:has-[[aria-expanded=true]]:hidden"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      triggerFileInput()
-                      closeInputMenu(true)
-                    }}
-                    className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary hover:bg-surface-chat-background"
-                  >
-                    <TfAttachment
-                      className="h-5 w-5 !text-content-secondary"
-                      aria-hidden="true"
-                    />
-                    Add files or photos
-                  </button>
-                  {onOpenPromptLibrary && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      aria-haspopup="dialog"
-                      onClick={() => {
-                        onOpenPromptLibrary()
-                        closeInputMenu(true)
-                      }}
-                      className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary hover:bg-surface-chat-background"
-                    >
-                      <TfToolsAnimated
-                        className="h-5 w-5 text-content-secondary"
-                        aria-hidden="true"
-                      />
-                      {CONSTANTS.PROMPT_LIBRARY_LABEL}
-                      <kbd
-                        aria-hidden="true"
-                        className="ml-auto text-content-muted"
-                      >
-                        @
-                      </kbd>
-                    </button>
-                  )}
-                  {onWebSearchToggle && (
-                    <div className="my-1.5 border-t border-border-subtle" />
-                  )}
-                  {onWebSearchToggle && (
-                    <button
-                      type="button"
-                      role="menuitemcheckbox"
-                      aria-checked={webSearchEnabled}
-                      onClick={() => {
-                        onWebSearchToggle()
-                        closeInputMenu(true)
-                      }}
-                      className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary hover:bg-surface-chat-background"
-                    >
-                      {webSearchEnabled ? (
-                        <TfGlobe
-                          className="h-5 w-5 !text-content-secondary"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <TfGlobeX
-                          className="h-5 w-5 text-content-secondary"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span className="flex-1">Web search</span>
-                      <SwitchTrack checked={webSearchEnabled} />
-                    </button>
-                  )}
-                  {onResearchToggle && (
-                    <button
-                      type="button"
-                      role="menuitemcheckbox"
-                      aria-checked={effectiveResearchEnabled}
-                      aria-disabled={!researchAvailable}
-                      title={
-                        researchAvailable
-                          ? undefined
-                          : DEEP_RESEARCH_CLOUD_ONLY_HINT
-                      }
-                      onClick={() => {
-                        if (!researchAvailable) return
-                        onResearchToggle()
-                        closeInputMenu(true)
-                      }}
-                      className={cn(
-                        'flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary',
-                        researchAvailable
-                          ? 'hover:bg-surface-chat-background'
-                          : 'cursor-default opacity-50',
-                      )}
-                    >
-                      <TfWebSearch
-                        className="h-5 w-5 text-content-secondary"
-                        aria-hidden="true"
-                      />
-                      <span className="flex-1">Deep research</span>
-                      <SwitchTrack checked={effectiveResearchEnabled} />
-                    </button>
-                  )}
-                  {connectors && plugins.offered && (
-                    <PluginsMenu
-                      plugins={plugins}
-                      available={connectors.available}
-                      onManage={() => {
-                        closeInputMenu(false)
-                        connectors.onManage()
-                      }}
-                    />
-                  )}
-                  {contextUsage && (
-                    <div className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary md:hidden">
-                      <span className="flex-1">Context</span>
-                      <ContextUsageIndicator usage={contextUsage} />
-                    </div>
-                  )}
-                  {contextUsage && compaction && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      aria-disabled={!compaction.canCompact}
-                      onClick={() => {
-                        if (!compaction.canCompact) return
-                        compaction.onCompact()
-                        closeInputMenu(true)
-                      }}
-                      className={cn(
-                        'flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary md:hidden',
-                        compaction.canCompact
-                          ? 'hover:bg-surface-chat-background'
-                          : 'cursor-default opacity-50',
-                      )}
-                    >
-                      <TfStack
-                        className="h-5 w-5 text-content-secondary"
-                        aria-hidden="true"
-                      />
-                      {compaction.compacting ? COMPACTING_LABEL : COMPACT_LABEL}
-                    </button>
-                  )}
-                </div>
-              </>
+                {CONSTANTS.PROMPT_LIBRARY_LABEL}
+                <kbd aria-hidden="true" className="ml-auto text-content-muted">
+                  @
+                </kbd>
+              </button>
             )}
-          </div>
+            {onWebSearchToggle && (
+              <div className="my-1.5 border-t border-border-subtle" />
+            )}
+            {onWebSearchToggle && (
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={webSearchEnabled}
+                onClick={() => {
+                  onWebSearchToggle()
+                  closeInputMenu(true)
+                }}
+                className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary hover:bg-surface-chat-background"
+              >
+                {webSearchEnabled ? (
+                  <TfGlobe
+                    className="h-5 w-5 !text-content-secondary"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <TfGlobeX
+                    className="h-5 w-5 text-content-secondary"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="flex-1">Web search</span>
+                <SwitchTrack checked={webSearchEnabled} />
+              </button>
+            )}
+            {onResearchToggle && (
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={effectiveResearchEnabled}
+                aria-disabled={!researchAvailable}
+                title={
+                  researchAvailable ? undefined : DEEP_RESEARCH_CLOUD_ONLY_HINT
+                }
+                onClick={() => {
+                  if (!researchAvailable) return
+                  onResearchToggle()
+                  closeInputMenu(true)
+                }}
+                className={cn(
+                  'flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary',
+                  researchAvailable
+                    ? 'hover:bg-surface-chat-background'
+                    : 'cursor-default opacity-50',
+                )}
+              >
+                <TfWebSearch
+                  className="h-5 w-5 text-content-secondary"
+                  aria-hidden="true"
+                />
+                <span className="flex-1">Deep research</span>
+                <SwitchTrack checked={effectiveResearchEnabled} />
+              </button>
+            )}
+            {connectors && plugins.offered && (
+              <PluginsMenu
+                plugins={plugins}
+                available={connectors.available}
+                onManage={() => {
+                  closeInputMenu(false)
+                  connectors.onManage()
+                }}
+              />
+            )}
+            {contextUsage && (
+              <div className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary md:hidden">
+                <span className="flex-1">Context</span>
+                <ContextUsageIndicator usage={contextUsage} />
+              </div>
+            )}
+            {contextUsage && compaction && (
+              <button
+                type="button"
+                role="menuitem"
+                aria-disabled={!compaction.canCompact}
+                onClick={() => {
+                  if (!compaction.canCompact) return
+                  compaction.onCompact()
+                  closeInputMenu(true)
+                }}
+                className={cn(
+                  'flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary md:hidden',
+                  compaction.canCompact
+                    ? 'hover:bg-surface-chat-background'
+                    : 'cursor-default opacity-50',
+                )}
+              >
+                <TfStack
+                  className="h-5 w-5 text-content-secondary"
+                  aria-hidden="true"
+                />
+                {compaction.compacting ? COMPACTING_LABEL : COMPACT_LABEL}
+              </button>
+            )}
+          </InputOptionsMenu>
           {showResearchChip && (
             <button
               type="button"
