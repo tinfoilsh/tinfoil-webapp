@@ -1,8 +1,15 @@
 import { cn } from '@/components/ui/utils'
 import { useNearViewport } from '@/hooks/use-near-viewport'
+import { HarnessError } from '@/services/harness/sse'
 import { logError } from '@/utils/error-handling'
 import { saveOriginalDownload } from '@/utils/save-download'
-import { TfBoxX, TfDownload, TfImageSlash } from '@tinfoilsh/tinfoil-icons'
+import {
+  TfBoxCheckmark,
+  TfBoxX,
+  TfDocumentPlus,
+  TfDownload,
+  TfImageSlash,
+} from '@tinfoilsh/tinfoil-icons'
 import { useReducedMotion } from 'framer-motion'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -17,6 +24,7 @@ import {
 import {
   useDocumentText,
   useOriginalFile,
+  usePromoteAttachment,
   type LoadDocumentText,
 } from '../../document-text-context'
 import {
@@ -79,6 +87,7 @@ export const DocumentList = memo(function DocumentList({
   const gallery = useImageGallery()
   const loadText = useDocumentText()
   const loadOriginal = useOriginalFile()
+  const promoteAttachment = usePromoteAttachment()
   const imagesUnsaved = useUnsavedImages()
   const reducedMotion = !!useReducedMotion()
   const [modalOpen, setModalOpen] = useState(false)
@@ -91,6 +100,47 @@ export const DocumentList = memo(function DocumentList({
     id: string
     status: 'loading' | 'failed'
   } | null>(null)
+  const [promotingId, setPromotingId] = useState<string | null>(null)
+  const [promotedIds, setPromotedIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  )
+  const [promoteError, setPromoteError] = useState<{
+    id: string
+    message: string
+  } | null>(null)
+
+  const handlePromote = async (attachment: Attachment) => {
+    if (
+      !promoteAttachment ||
+      promotingId === attachment.id ||
+      promotedIds.has(attachment.id)
+    )
+      return
+    setPromotingId(attachment.id)
+    setPromoteError(null)
+    try {
+      await promoteAttachment(attachment)
+      setPromotedIds((current) => {
+        const next = new Set(current)
+        next.add(attachment.id)
+        return next
+      })
+    } catch (error) {
+      logError('Failed to add attachment to project files', error, {
+        component: 'DocumentList',
+        action: 'promote',
+      })
+      setPromoteError({
+        id: attachment.id,
+        message:
+          error instanceof HarnessError
+            ? error.message
+            : 'Could not add the file to project files.',
+      })
+    } finally {
+      setPromotingId((current) => (current === attachment.id ? null : current))
+    }
+  }
   const [modalContent, setModalContent] = useState<{
     attachment: Attachment
     content: string
@@ -446,6 +496,15 @@ export const DocumentList = memo(function DocumentList({
             const table = tables.get(attachment.id)
             if (!table) return []
             const canDownload = !!attachment.hasOriginal && !!loadOriginal
+            const canPromoteTable = fromReply && Boolean(promoteAttachment)
+            const tablePromoteStatus =
+              promotingId === attachment.id
+                ? 'loading'
+                : promotedIds.has(attachment.id)
+                  ? 'saved'
+                  : promoteError?.id === attachment.id
+                    ? 'failed'
+                    : null
             return (
               <TablePreview
                 key={attachment.id}
@@ -460,6 +519,17 @@ export const DocumentList = memo(function DocumentList({
                   chipDownload?.id === attachment.id
                     ? chipDownload.status
                     : null
+                }
+                onPromote={
+                  canPromoteTable
+                    ? () => void handlePromote(attachment)
+                    : undefined
+                }
+                promoting={tablePromoteStatus}
+                promoteError={
+                  promoteError?.id === attachment.id
+                    ? promoteError.message
+                    : undefined
                 }
               />
             )
@@ -486,62 +556,117 @@ export const DocumentList = memo(function DocumentList({
                     .join('\n') || null
                 : null
 
-            return (
-              <button
-                key={attachment.id}
-                type="button"
-                onClick={() =>
-                  download
-                    ? void downloadFromChip(attachment)
-                    : openModal(attachment)
-                }
-                aria-label={
-                  download ? `Download ${attachment.fileName}` : undefined
-                }
-                aria-busy={downloading === 'loading' || undefined}
-                className={cn(
-                  'flex min-w-[200px] max-w-[300px] cursor-pointer flex-col rounded-lg p-3 text-left shadow-sm transition-colors',
-                  fromReply
-                    ? 'border border-border-subtle bg-surface-card hover:bg-surface-chat'
-                    : 'bg-surface-message-user/90 backdrop-blur-sm hover:bg-surface-message-user',
-                )}
-              >
-                <span className="flex items-center gap-2">
-                  <FilePreview
-                    filename={attachment.fileName}
-                    textContent={download ? undefined : text}
-                  />
-                  <span className="truncate text-sm font-medium text-content-primary">
-                    {attachment.fileName}
-                  </span>
-                  {download &&
-                    (downloading === 'loading' ? (
-                      <PiSpinner
-                        className="ml-auto h-4 w-4 flex-none animate-spin text-content-secondary"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <TfDownload
-                        className="ml-auto h-4 w-4 flex-none text-content-secondary"
-                        aria-hidden="true"
-                      />
-                    ))}
-                </span>
+            const canPromoteChip = fromReply && Boolean(promoteAttachment)
+            const chipPromoting = promotingId === attachment.id
+            const chipPromoted = promotedIds.has(attachment.id)
+            const chipPromoteFailure =
+              promoteError?.id === attachment.id ? promoteError.message : null
 
-                {preview && (
-                  <span className="mt-2 line-clamp-2 text-xs text-content-muted">
-                    {preview}
-                  </span>
-                )}
-                {downloading === 'failed' && (
-                  <span
-                    role="alert"
-                    className="mt-2 text-xs text-content-muted"
+            return (
+              <div key={attachment.id} className="flex flex-col">
+                <div className="flex items-stretch gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      download
+                        ? void downloadFromChip(attachment)
+                        : openModal(attachment)
+                    }
+                    aria-label={
+                      download ? `Download ${attachment.fileName}` : undefined
+                    }
+                    aria-busy={downloading === 'loading' || undefined}
+                    className={cn(
+                      'flex min-w-[200px] max-w-[300px] cursor-pointer flex-col rounded-lg p-3 text-left shadow-sm transition-colors',
+                      fromReply
+                        ? 'border border-border-subtle bg-surface-card hover:bg-surface-chat'
+                        : 'bg-surface-message-user/90 backdrop-blur-sm hover:bg-surface-message-user',
+                    )}
                   >
-                    The file could not be downloaded.
-                  </span>
+                    <span className="flex items-center gap-2">
+                      <FilePreview
+                        filename={attachment.fileName}
+                        textContent={download ? undefined : text}
+                      />
+                      <span className="truncate text-sm font-medium text-content-primary">
+                        {attachment.fileName}
+                      </span>
+                      {download &&
+                        (downloading === 'loading' ? (
+                          <PiSpinner
+                            className="ml-auto h-4 w-4 flex-none animate-spin text-content-secondary"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <TfDownload
+                            className="ml-auto h-4 w-4 flex-none text-content-secondary"
+                            aria-hidden="true"
+                          />
+                        ))}
+                    </span>
+
+                    {preview && (
+                      <span className="mt-2 line-clamp-2 text-xs text-content-muted">
+                        {preview}
+                      </span>
+                    )}
+                    {downloading === 'failed' && (
+                      <span
+                        role="alert"
+                        className="mt-2 text-xs text-content-muted"
+                      >
+                        The file could not be downloaded.
+                      </span>
+                    )}
+                  </button>
+                  {canPromoteChip && (
+                    <button
+                      type="button"
+                      onClick={() => void handlePromote(attachment)}
+                      disabled={chipPromoting || chipPromoted}
+                      aria-busy={chipPromoting || undefined}
+                      aria-label={
+                        chipPromoted
+                          ? `Added ${attachment.fileName} to project files`
+                          : `Add ${attachment.fileName} to project files`
+                      }
+                      title={
+                        chipPromoted
+                          ? 'Added to project files'
+                          : 'Add to project files'
+                      }
+                      className={cn(
+                        'flex items-center justify-center rounded-lg border border-border-subtle bg-surface-card px-2.5 shadow-sm transition-colors hover:bg-surface-chat disabled:opacity-60',
+                        chipPromoted
+                          ? 'text-highlight'
+                          : 'text-content-secondary hover:text-content-primary',
+                      )}
+                    >
+                      {chipPromoting ? (
+                        <PiSpinner
+                          className="h-4 w-4 animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : chipPromoted ? (
+                        <TfBoxCheckmark
+                          className="h-4 w-4"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <TfDocumentPlus
+                          className="h-4 w-4"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  )}
+                </div>
+                {chipPromoteFailure && (
+                  <p role="alert" className="mt-1 text-xs text-content-muted">
+                    {chipPromoteFailure}
+                  </p>
                 )}
-              </button>
+              </div>
             )
           })}
         </div>
@@ -632,6 +757,53 @@ export const DocumentList = memo(function DocumentList({
               </div>
 
               <div className="flex items-center justify-end gap-3 border-t border-border-subtle px-6 py-4">
+                {fromReply && promoteAttachment && (
+                  <>
+                    {promoteError?.id === modalContent.attachment.id && (
+                      <p
+                        role="alert"
+                        className="text-sm text-content-secondary"
+                      >
+                        {promoteError.message}
+                      </p>
+                    )}
+                    <button
+                      onClick={() =>
+                        void handlePromote(modalContent.attachment)
+                      }
+                      disabled={
+                        promotingId === modalContent.attachment.id ||
+                        promotedIds.has(modalContent.attachment.id)
+                      }
+                      className={cn(
+                        'flex items-center gap-2 rounded-lg border border-border-subtle bg-surface-chat px-4 py-2 text-sm font-medium transition-colors hover:bg-surface-chat/80 disabled:cursor-default disabled:opacity-60',
+                        promotedIds.has(modalContent.attachment.id)
+                          ? 'text-highlight'
+                          : 'text-content-primary',
+                      )}
+                    >
+                      {promotingId === modalContent.attachment.id ? (
+                        <PiSpinner
+                          className="h-4 w-4 animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : promotedIds.has(modalContent.attachment.id) ? (
+                        <TfBoxCheckmark
+                          className="h-4 w-4"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <TfDocumentPlus
+                          className="h-4 w-4"
+                          aria-hidden="true"
+                        />
+                      )}
+                      {promotedIds.has(modalContent.attachment.id)
+                        ? 'Added to project'
+                        : 'Add to project'}
+                    </button>
+                  </>
+                )}
                 {modalContent.attachment.hasOriginal && loadOriginal && (
                   <>
                     {originalDownload === 'failed' && (

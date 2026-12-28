@@ -7,13 +7,16 @@
  */
 import { CodeBlock } from '@/components/code-block'
 import { cn } from '@/components/ui/utils'
+import { HarnessError } from '@/services/harness/sse'
 import { logError } from '@/utils/error-handling'
 import { formatFileSize } from '@/utils/format-file-size'
 import { saveDownload } from '@/utils/save-download'
 import {
+  TfBoxCheckmark,
   TfBoxX,
   TfBunker,
   TfDocument,
+  TfDocumentPlus,
   TfDownload,
   TfGlobeX,
   TfShieldCheck,
@@ -36,7 +39,10 @@ import { LoadingDots } from '../loading-dots'
 import { BUNKER_PANEL_ID } from './bunker-panel-context'
 import { formatRelativeTime } from './chat-list-utils'
 import { CONSTANTS } from './constants'
-import type { LoadOriginalFile } from './document-text-context'
+import type {
+  LoadOriginalFile,
+  PromoteAttachment,
+} from './document-text-context'
 import { bunkerStepTitle } from './renderers/components/BunkerStepProcess'
 import { RightSidebarPanel } from './sidebar-layout'
 import type { Attachment, Message, TimelineBunkerStepBlock } from './types'
@@ -120,18 +126,25 @@ function CommandOutput({
   )
 }
 
-// The file an export saved, with its download.
+// The file an export saved, with its download and optional project promotion.
 function SavedFile({
   saved,
   attachment,
   loadOriginal,
+  onPromoteToProject,
 }: {
   saved: NonNullable<TimelineBunkerStepBlock['saved']>
   attachment?: Attachment
   loadOriginal?: LoadOriginalFile
+  onPromoteToProject?: PromoteAttachment
 }) {
   const [status, setStatus] = useState<'idle' | 'loading' | 'failed'>('idle')
+  const [promoteState, setPromoteState] = useState<
+    | { status: 'idle' | 'loading' | 'saved' }
+    | { status: 'failed'; message: string }
+  >({ status: 'idle' })
   const canDownload = !!attachment?.hasOriginal && !!loadOriginal
+  const canPromote = !!attachment && !!onPromoteToProject
   const download = async () => {
     if (!attachment || !loadOriginal || status === 'loading') return
     setStatus('loading')
@@ -152,6 +165,32 @@ function SavedFile({
       setStatus('failed')
     }
   }
+  const promote = async () => {
+    if (
+      !attachment ||
+      !onPromoteToProject ||
+      promoteState.status === 'loading' ||
+      promoteState.status === 'saved'
+    )
+      return
+    setPromoteState({ status: 'loading' })
+    try {
+      await onPromoteToProject(attachment)
+      setPromoteState({ status: 'saved' })
+    } catch (error) {
+      logError('Failed to add a Bunker file to project files', error, {
+        component: 'BunkerPanel',
+        action: 'promote',
+      })
+      setPromoteState({
+        status: 'failed',
+        message:
+          error instanceof HarnessError
+            ? error.message
+            : 'Could not add the file to project files.',
+      })
+    }
+  }
   return (
     <div>
       <div className="flex items-center gap-3 rounded-lg border border-border-subtle bg-surface-chat-background px-3 py-2.5">
@@ -167,6 +206,41 @@ function SavedFile({
             </span>
           )}
         </span>
+        {canPromote && (
+          <button
+            type="button"
+            onClick={() => void promote()}
+            disabled={
+              promoteState.status === 'loading' ||
+              promoteState.status === 'saved'
+            }
+            aria-label={
+              promoteState.status === 'saved'
+                ? `Added ${saved.fileName} to project files`
+                : `Add ${saved.fileName} to project files`
+            }
+            title={
+              promoteState.status === 'saved'
+                ? 'Added to project files'
+                : 'Add to project files'
+            }
+            aria-busy={promoteState.status === 'loading' || undefined}
+            className={cn(
+              'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-surface-chat',
+              promoteState.status === 'saved'
+                ? 'text-highlight'
+                : 'text-content-secondary hover:text-content-primary',
+            )}
+          >
+            {promoteState.status === 'loading' ? (
+              <PiSpinner className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : promoteState.status === 'saved' ? (
+              <TfBoxCheckmark className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <TfDocumentPlus className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+        )}
         {canDownload && (
           <button
             type="button"
@@ -186,6 +260,11 @@ function SavedFile({
       {status === 'failed' && (
         <p role="alert" className="mt-1.5 text-xs text-content-muted">
           The file could not be downloaded.
+        </p>
+      )}
+      {promoteState.status === 'failed' && (
+        <p role="alert" className="mt-1.5 text-xs text-content-muted">
+          {promoteState.message}
         </p>
       )}
     </div>
@@ -254,12 +333,14 @@ function PanelStep({
   isDarkMode,
   attachments,
   loadOriginal,
+  onPromoteToProject,
 }: {
   step: TimelineBunkerStepBlock
   index: number
   isDarkMode: boolean
   attachments?: Attachment[]
   loadOriginal?: LoadOriginalFile
+  onPromoteToProject?: PromoteAttachment
 }) {
   return (
     <li data-bunker-step={step.id} className="scroll-mt-2 px-5 py-5">
@@ -310,6 +391,7 @@ function PanelStep({
                 ({ id }) => id === step.saved?.attachmentId,
               )}
               loadOriginal={loadOriginal}
+              onPromoteToProject={onPromoteToProject}
             />
           </StepOutcome>
         )}
@@ -374,6 +456,7 @@ type BunkerPanelProps = {
   isDarkMode: boolean
   isMobile: boolean
   loadOriginal?: LoadOriginalFile
+  onPromoteToProject?: PromoteAttachment
 }
 
 export function BunkerPanel({
@@ -386,6 +469,7 @@ export function BunkerPanel({
   isDarkMode,
   isMobile,
   loadOriginal,
+  onPromoteToProject,
 }: BunkerPanelProps) {
   const titleId = useId()
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -528,6 +612,7 @@ export function BunkerPanel({
                 isDarkMode={isDarkMode}
                 attachments={attachments}
                 loadOriginal={loadOriginal}
+                onPromoteToProject={onPromoteToProject}
               />
             ))}
           </ol>

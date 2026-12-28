@@ -1,4 +1,8 @@
-import { TfDownload } from '@tinfoilsh/tinfoil-icons'
+import {
+  TfBoxCheckmark,
+  TfDocumentPlus,
+  TfDownload,
+} from '@tinfoilsh/tinfoil-icons'
 import { PiSpinner } from 'react-icons/pi'
 import type { Attachment } from '../../types'
 
@@ -94,11 +98,17 @@ export function TablePreview({
   table,
   onDownload,
   downloading,
+  onPromote,
+  promoting,
+  promoteError,
 }: {
   attachment: Attachment
   table: Table
   onDownload?: () => void
   downloading: 'loading' | 'failed' | null
+  onPromote?: () => void
+  promoting?: 'loading' | 'saved' | 'failed' | null
+  promoteError?: string
 }) {
   const columns = table.header.slice(0, PREVIEW_COLUMNS)
   const rows = table.rows.slice(0, PREVIEW_ROWS)
@@ -115,6 +125,33 @@ export function TablePreview({
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-content-primary">
           {attachment.fileName}
         </span>
+        {onPromote && (
+          <button
+            type="button"
+            onClick={onPromote}
+            disabled={promoting === 'loading' || promoting === 'saved'}
+            aria-label={
+              promoting === 'saved'
+                ? `Added ${attachment.fileName} to project files`
+                : `Add ${attachment.fileName} to project files`
+            }
+            aria-busy={promoting === 'loading' || undefined}
+            className={
+              promoting === 'saved'
+                ? 'flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-highlight transition-colors disabled:opacity-60'
+                : 'flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-content-secondary transition-colors hover:bg-surface-chat hover:text-content-primary disabled:opacity-60'
+            }
+          >
+            {promoting === 'loading' ? (
+              <PiSpinner className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : promoting === 'saved' ? (
+              <TfBoxCheckmark className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <TfDocumentPlus className="h-4 w-4" aria-hidden="true" />
+            )}
+            {promoting === 'saved' ? 'Added' : 'Add to project'}
+          </button>
+        )}
         {onDownload && (
           <button
             type="button"
@@ -182,6 +219,14 @@ export function TablePreview({
           className="border-t border-border-subtle px-3 py-1.5 text-xs text-content-muted"
         >
           The file could not be downloaded.
+        </p>
+      )}
+      {promoting === 'failed' && promoteError && (
+        <p
+          role="alert"
+          className="border-t border-border-subtle px-3 py-1.5 text-xs text-content-muted"
+        >
+          {promoteError}
         </p>
       )}
     </figure>

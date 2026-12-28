@@ -1197,6 +1197,44 @@ paths:
               schema: {$ref: "#/components/schemas/ProjectDocument"}
         default: {$ref: "#/components/responses/Error"}
 
+  /v1/projects/documents/promote:
+    post:
+      operationId: projectDocumentPromote
+      summary: Promote an exported file or artifact into a project's documents
+      tags: [projects]
+      description: >-
+        Copies a stored chat attachment (such as a bunker_export file) or a
+        rendered/published artifact into a project's documents without routing
+        the file through the client. Name either an attachment (threadId and
+        attachmentId) or an artifact (artifactId alone, or threadId, messageId,
+        and toolCallId). With documentId, replaces that existing project
+        document as a new version. URL artifacts and unsupported binary types
+        are refused with ATTACHMENT_UNSUPPORTED.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, projectId]
+              properties:
+                key: {type: string, description: "The account's content key, base64."}
+                projectId: {$ref: "#/components/schemas/Identifier"}
+                documentId: {$ref: "#/components/schemas/Identifier", description: "The existing project document to replace. Omit to create a new document."}
+                filename: {type: string, description: "Optional filename override for the saved project document."}
+                threadId: {$ref: "#/components/schemas/Identifier", description: "The stored chat holding the attachment or unversioned artifact."}
+                attachmentId: {$ref: "#/components/schemas/Identifier", description: "The attachment in threadId to promote."}
+                artifactId: {type: string, description: "The artifact whose latest version is promoted."}
+                messageId: {$ref: "#/components/schemas/Identifier", description: "The reply in threadId that drew the artifact, when artifactId is omitted."}
+                toolCallId: {type: string, description: "The tool call in messageId that drew the artifact, when artifactId is omitted."}
+      responses:
+        "200":
+          description: The stored project document.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectDocument"}
+        default: {$ref: "#/components/responses/Error"}
+
   /v1/projects/documents/get:
     post:
       operationId: projectDocumentGet
@@ -2602,6 +2640,7 @@ components:
             promptPresetReasoning is true while saved prompts keep thinkingEnabled and reasoningEffort overrides, which apply to a chat when selected.
             projectExport is true while /v1/export accepts format project with a projectId for a signed-in caller.
             projectDocumentMetadata enables metadataOnly on /v1/projects/get and individual reads at /v1/projects/documents/get.
+            projectDocumentPromote is true while /v1/projects/documents/promote copies a chat attachment or artifact into a project's documents server-side.
             timers is true while a turn with options.timers offers set_timer and cancel_timer so web and browser extension clients can schedule follow-up wake-up turns locally.
             researchSteer is true while /v1/threads/steer accepts live steering updates for an active deep research run.
             bunkerSteer is true while /v1/threads/steer accepts live steering updates for an active Bunker run.
@@ -3392,7 +3431,7 @@ components:
         metadata: {$ref: "#/components/schemas/RunMetadata"}
 
     RunErrorEvent:
-      description: Ends a run that failed, with the members of ErrorBody. One a stream ends with after its run was lost names neither the chat nor the run.
+      description: Ends a run that failed, with the members of ErrorBody. One a stream ends with after its run was lost names neither the chat nor the run. EMPTY_REPLY can follow web searches and page fetches if the model gives no answer beyond progress updates. A widget can answer on its own.
       type: object
       required: [type, code, message, action]
       properties:

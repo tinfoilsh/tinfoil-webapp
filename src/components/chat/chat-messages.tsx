@@ -28,6 +28,7 @@ import {
   DocumentTextProvider,
   type LoadDocumentText,
   type LoadOriginalFile,
+  type PromoteAttachment,
 } from './document-text-context'
 import {
   ArtifactVersionsContext,
@@ -108,6 +109,7 @@ type ChatMessagesProps = {
   loadImage?: (attachment: Attachment, signal: AbortSignal) => Promise<Blob>
   loadDocumentText?: LoadDocumentText
   loadOriginalFile?: LoadOriginalFile
+  promoteAttachment?: PromoteAttachment
   speak?: Speak
   // What the chat's questions widgets can do; without it they take no
   // answers.
@@ -366,6 +368,7 @@ export function ChatMessages({
   loadImage,
   loadDocumentText,
   loadOriginalFile,
+  promoteAttachment,
   speak,
   questions,
   approvals,
@@ -659,6 +662,7 @@ export function ChatMessages({
       <DocumentTextProvider
         load={loadDocumentText}
         loadOriginal={loadOriginalFile}
+        promote={readOnly ? undefined : promoteAttachment}
       >
         <SpeechProvider speak={readOnly ? undefined : speak}>
           {/* Not a live region: ChatAnnouncer reads each finished response once.

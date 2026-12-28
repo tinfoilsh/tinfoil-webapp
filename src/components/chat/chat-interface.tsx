@@ -159,7 +159,7 @@ import {
   SIDEBAR_OPEN_OFFSET_PX,
   SIDEBAR_PANEL_ID,
 } from './sidebar-layout'
-import type { Chat } from './types'
+import type { Attachment, Chat } from './types'
 import { uploadErrorMessage } from './upload-error'
 import {
   VerificationStatusButton,
@@ -217,10 +217,12 @@ import {
   watchChatService,
 } from '@/services/harness/attestation'
 import { uploadsForBunker } from '@/services/harness/composer'
+import { drawingKey } from '@/services/harness/followed-artifacts'
 import {
   BUNKER_FEATURE,
   BUNKER_MANAGED_KEYS_FEATURE,
   ERROR_CODES,
+  PROJECT_DOCUMENT_PROMOTE_FEATURE,
   QUOTA_KINDS,
   VOICE_FEATURE,
   WRITTEN_ANSWERS_FEATURE,
@@ -338,6 +340,7 @@ export function ChatInterface({
     exitProjectMode,
     createProject,
     uploadDocument,
+    promoteDocument,
     error: projectError,
     addUploadingFile,
     removeUploadingFile,
@@ -2448,10 +2451,12 @@ export function ChatInterface({
       event: CustomEvent<ArtifactPreviewSidebarEventDetail>,
     ) => {
       if (!event.detail) return
-      const { action, artifact, toolCallId, latestArtifactId } = event.detail
+      const { action, artifact, toolCallId, latestArtifactId, promoteSource } =
+        event.detail
       const opened: OpenedArtifactPreview = {
         artifact,
         ...(latestArtifactId ? { latestArtifactId } : {}),
+        ...(promoteSource ? { promoteSource } : {}),
       }
       // Toggle: clicking the inline card while its artifact is already open
       // closes the sidebar instead of re-opening it.
@@ -2805,6 +2810,57 @@ export function ChatInterface({
     () => projects.map((p) => ({ id: p.id, name: p.name })),
     [projects],
   )
+
+  const promoteOffered = Boolean(
+    session?.features[PROJECT_DOCUMENT_PROMOTE_FEATURE],
+  )
+  const canPromoteInProject = Boolean(
+    isProjectMode && activeProject && promoteOffered && !currentChat.flagged,
+  )
+  const promoteAttachment =
+    canPromoteInProject &&
+    currentChat.id &&
+    !currentChat.isLocalOnly &&
+    !currentChat.isTemporary
+      ? async (attachment: Attachment) => {
+          await promoteDocument({
+            threadId: currentChat.id,
+            attachmentId: attachment.id,
+          })
+        }
+      : undefined
+  const fallbackArtifactPromoteSource = (() => {
+    if (
+      !activeArtifactToolCallId ||
+      !currentChat.id ||
+      currentChat.isLocalOnly ||
+      currentChat.isTemporary ||
+      isStreaming
+    )
+      return undefined
+    const owner = currentChat.messages.find((message) =>
+      message.toolCalls?.some((call) => call.id === activeArtifactToolCallId),
+    )
+    if (!owner?.id) return undefined
+    const drawing =
+      artifactVersions?.drawings[drawingKey(owner.id, activeArtifactToolCallId)]
+    return drawing?.artifactId
+      ? { artifactId: drawing.artifactId }
+      : {
+          threadId: currentChat.id,
+          messageId: owner.id,
+          toolCallId: activeArtifactToolCallId,
+        }
+  })()
+  const openedArtifactPromoteSource = artifactPreview?.latestArtifactId
+    ? { artifactId: artifactPreview.latestArtifactId }
+    : (artifactPreview?.promoteSource ?? fallbackArtifactPromoteSource)
+  const promoteOpenedArtifact =
+    canPromoteInProject && openedArtifactPromoteSource
+      ? async () => {
+          await promoteDocument(openedArtifactPromoteSource)
+        }
+      : undefined
 
   // Chats kept in this browser can be neither read nor saved until the
   // database opens.
@@ -3438,6 +3494,7 @@ export function ChatInterface({
         isDarkMode={isDarkMode}
         isMobile={windowWidth < CONSTANTS.MOBILE_BREAKPOINT}
         loadOriginal={messageActions.loadOriginalFile}
+        onPromoteToProject={promoteAttachment}
       />
 
       <ArtifactSidebar
@@ -3450,6 +3507,7 @@ export function ChatInterface({
         width={artifactSidebarWidth}
         onWidthChange={setArtifactSidebarWidth}
         isResizable={windowWidth >= CONSTANTS.MOBILE_BREAKPOINT}
+        onPromoteToProject={promoteOpenedArtifact}
       />
 
       {hasMountedSearchModal && (
@@ -3779,6 +3837,7 @@ export function ChatInterface({
                         loadImage={messageActions.loadImage}
                         loadDocumentText={messageActions.loadDocumentText}
                         loadOriginalFile={messageActions.loadOriginalFile}
+                        promoteAttachment={promoteAttachment}
                         speak={voice.active ? undefined : messageActions.speak}
                         questions={questionAnswering}
                         approvals={connectorApprovals}

@@ -55,7 +55,7 @@ export const CONSTANTS = {
   // Recent chats listed in the search modal before a term is typed.
   SEARCH_RECENT_CHAT_COUNT: 8,
   // The most chats a user can pin to favorites.
-  MAX_FAVORITE_CHATS: 50,
+  MAX_FAVORITE_CHATS: 100,
   // Separates messages put back into the composer from what it holds.
   RESTORED_MESSAGE_SEPARATOR: '\n\n',
   // Height of a pinned sidebar section header (Projects/Chats). The Chats
