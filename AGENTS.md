@@ -74,6 +74,10 @@ Never stack an announcement over onboarding, workspace choice, cloud-sync setup,
 or another open modal, and hold lower-priority inline announcements while a
 modal announcement is open.
 
+# Inline Feedback
+
+Prefer inline errors, notices, and status indicators near the message or control that caused them instead of toast notifications. Do not add new toasts when inline feedback fits.
+
 # Testing
 
 - A test must reject a plausible wrong implementation. Call the live production entry point; do not copy its logic into a local proxy, or retain unused production helpers solely for tests.
