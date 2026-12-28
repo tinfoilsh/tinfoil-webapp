@@ -7,6 +7,7 @@
   ],
   "scripts": {
     "dev": "next dev",
+    "dev:local": "NEXT_PUBLIC_LOCAL_STACK=true npm run dev -- --experimental-https --hostname localhost --port 3000",
     "dev:extension": "npm run dev --workspace=@tinfoil/browser-extension",
     "build:extension": "npm run build --workspace=@tinfoil/browser-extension",
     "zip:extension": "npm run zip --workspace=@tinfoil/browser-extension",

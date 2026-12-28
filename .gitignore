@@ -38,6 +38,9 @@ yarn-error.log*
 .env
 .env*.local
 
+# certificate next dev --experimental-https makes
+/certificates/
+
 # clerk
 .clerk/
 

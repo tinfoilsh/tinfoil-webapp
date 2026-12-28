@@ -9,6 +9,11 @@ export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || 'dev'
 // next.config.mjs). Empty for a build outside Vercel.
 export const DEPLOYMENT_ID = process.env.NEXT_PUBLIC_DEPLOYMENT_ID || ''
 
+// Gated on NODE_ENV so that no production build can skip attestation.
+export const LOCAL_STACK =
+  process.env.NODE_ENV === 'development' &&
+  process.env.NEXT_PUBLIC_LOCAL_STACK === 'true'
+
 export const PAGINATION = { CHATS_PER_PAGE: 20 } as const
 
 // Origin of the unverified sandbox that runs model-authored HTML and JavaScript
