@@ -1,5 +1,6 @@
 import { holdImages, type ImagesById } from '@tinfoil/chat-client/held-images'
 import type { ChatState } from '@tinfoil/chat-client/reducer'
+import type { ScheduledTimer } from '@tinfoil/chat-client/timers'
 import type {
   AttachmentDescriptor,
   BrowserAccess,
@@ -63,6 +64,7 @@ export interface Task {
   // goes on once the worker it ran in has stopped, and nothing later: the
   // browser numbers its tabs anew each time it starts.
   tab?: StartTab
+  timer?: ScheduledTimer
   receipt?: {
     runId: string
     instance: string

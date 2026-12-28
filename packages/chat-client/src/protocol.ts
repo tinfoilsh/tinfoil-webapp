@@ -86,6 +86,13 @@ export const WIDGET_PREFIX = 'render_'
 // The widget whose questions the user answers in place, and whose answers
 // the harness sends the model with the user's next message.
 export const QUESTIONS_WIDGET = 'render_questions'
+// The widget displaying a stock, ETF, index, or crypto ticker card and graph.
+export const STOCK_WIDGET = 'render_stock'
+// Client-side timer tools offered on web and browser extension turns when
+// options.timers is enabled.
+export const SET_TIMER_TOOL = 'set_timer'
+export const CANCEL_TIMER_TOOL = 'cancel_timer'
+export const TIMERS_FEATURE = 'timers'
 
 // The role of a compaction marker: a summary of the messages before it,
 // which the model reads in their place.

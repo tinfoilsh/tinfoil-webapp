@@ -80,6 +80,7 @@ import Head from 'next/head'
 import { useRouter } from 'next/router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { TimerBanner } from '@tinfoil/chat-ui/timer-banner'
 import { SubscribePromptModal } from '../modals/subscribe-prompt-modal'
 import { WorkspaceChoiceScreen } from '../onboarding/workspace-choice-screen'
 import { UrlHashMessageHandler } from '../url-hash-message-handler'
@@ -3677,6 +3678,12 @@ export function ChatInterface({
                             onDismiss={thread.dismissCompacted}
                           />
                         )
+                      )}
+                      {thread.activeTimer && (
+                        <TimerBanner
+                          timer={thread.activeTimer}
+                          onCancel={thread.cancelTimer}
+                        />
                       )}
                       {messageQueue}
                       <ChatInput

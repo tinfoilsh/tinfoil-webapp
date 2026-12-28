@@ -10,6 +10,7 @@ import { widget as Questions } from './widgets/Questions'
 import { widget as RecipeCard } from './widgets/RecipeCard'
 import { widget as SportsData } from './widgets/SportsData'
 import { widget as StatCards } from './widgets/StatCards'
+import { widget as Stock } from './widgets/Stock'
 import { widget as Timeline } from './widgets/Timeline'
 import { widget as Weather } from './widgets/Weather'
 
@@ -29,6 +30,7 @@ export const GENUI_WIDGETS: GenUIWidget[] = [
   RecipeCard,
   MessageCompose,
   SportsData,
+  Stock,
   Weather,
   Map,
   Questions,

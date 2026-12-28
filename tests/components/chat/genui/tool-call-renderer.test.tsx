@@ -275,6 +275,7 @@ describe('GenUIToolCallRenderer', () => {
     render_recipe_card: { title: 'Soup' },
     render_message_compose: { variants: [{ label: 'Short', body: 'Hi' }] },
     render_sports_data: { kind: 'standings' },
+    render_stock: { symbol: 'NVDA', price: 140.25 },
     render_weather: {
       location: 'Oslo',
       unit: 'celsius',
@@ -314,6 +315,7 @@ describe('GenUIToolCallRenderer', () => {
     render_link_preview: 'Example',
     render_recipe_card: 'Soup',
     render_message_compose: 'Hi',
+    render_stock: 'NVDA',
     render_weather: 'Oslo',
     render_questions: 'Ready?',
   }

@@ -150,6 +150,21 @@ export class PanelHost {
       .catch((cause) => logError('Unable to stop task', cause))
   }
 
+  async fireTimer(owner: string, taskId: string): Promise<boolean> {
+    if (!this.current || this.current.owner !== owner) return false
+    const chat = this.showing(this.current, taskId)
+    if (!chat) return false
+    return chat.controller.fireTimer(taskId)
+  }
+
+  clearTimers() {
+    for (const chat of this.current?.chats ?? []) {
+      void chat.controller
+        .clearTimer()
+        .catch((cause) => logError('Unable to clear timer', cause))
+    }
+  }
+
   // Opens an account's chats for the first of its panels, in place of those
   // another account has open.
   private begin(owner: string) {

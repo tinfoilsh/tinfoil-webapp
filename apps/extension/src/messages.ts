@@ -2,6 +2,7 @@ import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
 import { MAX_WRITTEN_ANSWER_LENGTH } from '@tinfoil/chat-client/protocol'
 import type { AnswerSaveStatus } from '@tinfoil/chat-client/question-answers'
 import type { ChatState } from '@tinfoil/chat-client/reducer'
+import type { ScheduledTimer } from '@tinfoil/chat-client/timers'
 import type {
   AttachmentDescriptor,
   BrowserToolRequest,
@@ -128,6 +129,8 @@ export const commandSchema = z
     }),
     // The answers a save failed to keep are saved again.
     z.object({ kind: z.literal('retryAnswers') }),
+    // Cancels the active scheduled wake-up timer on the open chat.
+    z.object({ kind: z.literal('cancelTimer') }),
   ])
   // A change of answers names a question.
   .refine(
@@ -178,6 +181,7 @@ export interface View {
     // The save of each questions card's answers that is under way or
     // failed, by widget call. The chat shows those answers meanwhile.
     answerSaves: Record<string, AnswerSaveStatus>
+    timer?: ScheduledTimer
   }
   pending?: BrowserToolRequest & { preview: string }
   // The task waits for the user to let Tinfoil use their browser.

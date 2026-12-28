@@ -103,6 +103,7 @@ export default defineConfig({
             key: process.env.WXT_EXTENSION_PUBLIC_KEY || DEVELOPMENT_PUBLIC_KEY,
           }),
       permissions: [
+        'alarms',
         'cookies',
         'debugger',
         'scripting',
