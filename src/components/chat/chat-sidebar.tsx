@@ -27,7 +27,6 @@ import {
   TfFloppyDisk,
   TfFolderPlus,
   TfMagnifyingGlass,
-  TfSetting,
   TfSparkle,
   TfWarning,
 } from '@tinfoilsh/tinfoil-icons'
@@ -79,7 +78,6 @@ import {
   memo,
   useCallback,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -287,7 +285,6 @@ export const ChatSidebar = memo(function ChatSidebar({
     session?.features.artifacts === true && cloudSyncEnabled && keyReady
   const [isArtifactsOpen, setIsArtifactsOpen] = useState(false)
   const { order: chatOrder, offered: chatOrderOffered } = useChatOrder()
-  const settingsAttentionId = useId()
   const { isLoaded: isAuthLoaded, isSignedIn } = useAuth()
   const localOnlyModeEnabled = useLocalChatsSetting()
   const showStorageTabs = cloudSyncEnabled && localOnlyModeEnabled
@@ -887,36 +884,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 
           {/* Settings button, pinned to the bottom of the rail. Centered in a
               square as wide as the rail, so it sits as far from the rail's
-              bottom as from its sides. */}
+              bottom as from its sides. Hovering opens the account menu. */}
           <div className="mt-auto flex aspect-square w-full items-center justify-center">
-            <div className="group relative">
-              <button
-                onClick={() => onSettingsClick?.()}
-                className={cn(
-                  'flex h-10 w-10 items-center justify-center rounded-lg transition-colors',
-                  'text-content-secondary hover:bg-surface-chat hover:text-content-primary',
-                )}
-                aria-label="Settings"
-                aria-describedby={keyLocked ? settingsAttentionId : undefined}
-              >
-                <TfSetting className="h-5 w-5" aria-hidden="true" />
-                {keyLocked && (
-                  <>
-                    <span
-                      className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-highlight"
-                      title="Cloud sync needs attention"
-                      aria-hidden="true"
-                    />
-                    <span id={settingsAttentionId} className="sr-only">
-                      Cloud sync needs attention
-                    </span>
-                  </>
-                )}
-              </button>
-              <span className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded border border-border-subtle bg-surface-chat-background px-2 py-1 text-xs text-content-primary opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
-                Settings
-              </span>
-            </div>
+            <SidebarAccountMenu
+              variant="rail"
+              isSidebarOpen={isOpen}
+              isSignedIn={Boolean(isSignedIn)}
+              isPremium={Boolean(isPremium)}
+              isDarkMode={isDarkMode}
+              syncNeedsAttention={keyLocked}
+              onOpenSettings={(tab) => onSettingsClick?.(tab)}
+              onReportBug={() => onReportBugClick?.()}
+            />
           </div>
         </SidebarRail>
       )}

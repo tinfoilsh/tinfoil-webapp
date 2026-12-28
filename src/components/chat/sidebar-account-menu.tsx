@@ -75,6 +75,7 @@ function focusMenuEdge(menu: HTMLElement | null, edge: MenuEdge): boolean {
 }
 
 interface SidebarAccountMenuProps {
+  variant?: 'sidebar' | 'rail'
   isSidebarOpen: boolean
   isSignedIn: boolean
   isPremium: boolean
@@ -85,6 +86,7 @@ interface SidebarAccountMenuProps {
 }
 
 export function SidebarAccountMenu({
+  variant = 'sidebar',
   isSidebarOpen,
   isSignedIn,
   isPremium,
@@ -117,7 +119,8 @@ export function SidebarAccountMenu({
   const attentionId = useId()
   // What the attention dots show, for assistive technology.
   const attentionDescription = syncNeedsAttention ? attentionId : undefined
-  const isMenuVisible = isSidebarOpen && isOpen
+  const isHostVisible = variant === 'rail' ? !isSidebarOpen : isSidebarOpen
+  const isMenuVisible = isHostVisible && isOpen
 
   const rateLimit = useRateLimit()
   const showUsage = isSignedIn && isPremium && hasTokenUsage(rateLimit)
@@ -198,8 +201,8 @@ export function SidebarAccountMenu({
   }
 
   useEffect(() => {
-    if (!isSidebarOpen) close()
-  }, [isSidebarOpen, close])
+    if (!isHostVisible) close()
+  }, [isHostVisible, close])
 
   const openWorkspace = (target: OrgWorkspace | null) => {
     closeAndRestoreFocus()
@@ -324,6 +327,13 @@ export function SidebarAccountMenu({
     const updatePosition = () => {
       const rect = triggerRef.current?.getBoundingClientRect()
       if (!rect) return
+      if (variant === 'rail') {
+        setPanelPosition({
+          left: rect.right + MENU_GAP_PX,
+          bottom: window.innerHeight - rect.bottom,
+        })
+        return
+      }
       setPanelPosition({
         left: rect.left,
         bottom: window.innerHeight - rect.top + MENU_GAP_PX,
@@ -332,7 +342,7 @@ export function SidebarAccountMenu({
     updatePosition()
     window.addEventListener('resize', updatePosition)
     return () => window.removeEventListener('resize', updatePosition)
-  }, [isMenuVisible])
+  }, [isMenuVisible, variant])
 
   const runAndClose = (action: () => void) => {
     closeAndRestoreFocus()
@@ -419,69 +429,111 @@ export function SidebarAccountMenu({
           Cloud sync needs attention
         </span>
       )}
-      <button
-        ref={triggerRef}
-        onPointerEnter={handlePointerEnter}
-        onPointerDown={rememberClickPointer}
-        onKeyDown={(event) => {
-          if (event.altKey || event.ctrlKey || event.metaKey) return
-          if (event.key === 'Tab' && isMenuVisible) close()
-          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-          event.preventDefault()
-          openMenuWithFocus(event.key === 'ArrowDown' ? 'first' : 'last')
-        }}
-        type="button"
-        id={triggerId}
-        data-account-menu-trigger
-        aria-describedby={attentionDescription}
-        aria-haspopup="menu"
-        aria-expanded={isMenuVisible}
-        aria-controls={menuId}
-        onClick={(event) => {
-          cancelScheduledClose()
-          if (isOpen && !isHoverClick(event.detail)) close()
-          else if (event.detail === 0) openMenuWithFocus('first')
-          else openMenu()
-        }}
-        className={cn(
-          'flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-sm',
-          isMenuVisible
-            ? 'bg-surface-chat text-content-primary'
-            : 'text-content-secondary hover:bg-surface-chat hover:text-content-primary',
-        )}
-      >
-        <span className="relative flex h-7 w-7 flex-none items-center justify-center overflow-hidden rounded-full">
-          {isSignedIn ? (
-            <UserAvatar size={28} />
-          ) : (
-            <TfPersonAnimated className="h-7 w-7" aria-hidden="true" />
+      {variant === 'rail' ? (
+        <button
+          ref={triggerRef}
+          onPointerEnter={handlePointerEnter}
+          onPointerDown={rememberClickPointer}
+          onKeyDown={(event) => {
+            if (event.altKey || event.ctrlKey || event.metaKey) return
+            if (event.key === 'Tab' && isMenuVisible) close()
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+            event.preventDefault()
+            openMenuWithFocus(event.key === 'ArrowDown' ? 'first' : 'last')
+          }}
+          type="button"
+          id={triggerId}
+          data-account-menu-trigger
+          aria-label="Settings"
+          aria-describedby={attentionDescription}
+          aria-haspopup="menu"
+          aria-expanded={isMenuVisible}
+          aria-controls={menuId}
+          onClick={() => {
+            close()
+            onOpenSettings()
+          }}
+          className={cn(
+            'relative flex h-10 w-10 items-center justify-center rounded-lg transition-colors',
+            isMenuVisible
+              ? 'bg-surface-chat text-content-primary'
+              : 'text-content-secondary hover:bg-surface-chat hover:text-content-primary',
           )}
+        >
+          <TfSetting className="h-5 w-5" aria-hidden="true" />
           {syncNeedsAttention && (
             <span
-              className="absolute right-0 top-0 h-2 w-2 rounded-full bg-highlight ring-2 ring-surface-sidebar"
+              className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-highlight"
               title="Cloud sync needs attention"
               aria-hidden="true"
             />
           )}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate font-aeonik font-medium">
-            {displayName}
-          </span>
-          {isSignedIn && workspace && (
-            <span className="block truncate text-xs text-content-muted">
-              {workspace.name}
-            </span>
-          )}
-        </span>
-        <TfChevronRightAnimated
+        </button>
+      ) : (
+        <button
+          ref={triggerRef}
+          onPointerEnter={handlePointerEnter}
+          onPointerDown={rememberClickPointer}
+          onKeyDown={(event) => {
+            if (event.altKey || event.ctrlKey || event.metaKey) return
+            if (event.key === 'Tab' && isMenuVisible) close()
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+            event.preventDefault()
+            openMenuWithFocus(event.key === 'ArrowDown' ? 'first' : 'last')
+          }}
+          type="button"
+          id={triggerId}
+          data-account-menu-trigger
+          aria-describedby={attentionDescription}
+          aria-haspopup="menu"
+          aria-expanded={isMenuVisible}
+          aria-controls={menuId}
+          onClick={(event) => {
+            cancelScheduledClose()
+            if (isOpen && !isHoverClick(event.detail)) close()
+            else if (event.detail === 0) openMenuWithFocus('first')
+            else openMenu()
+          }}
           className={cn(
-            'h-4 w-4 flex-none text-content-muted transition-transform',
-            isOpen && '-rotate-90',
+            'flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-sm',
+            isMenuVisible
+              ? 'bg-surface-chat text-content-primary'
+              : 'text-content-secondary hover:bg-surface-chat hover:text-content-primary',
           )}
-          aria-hidden="true"
-        />
-      </button>
+        >
+          <span className="relative flex h-7 w-7 flex-none items-center justify-center overflow-hidden rounded-full">
+            {isSignedIn ? (
+              <UserAvatar size={28} />
+            ) : (
+              <TfPersonAnimated className="h-7 w-7" aria-hidden="true" />
+            )}
+            {syncNeedsAttention && (
+              <span
+                className="absolute right-0 top-0 h-2 w-2 rounded-full bg-highlight ring-2 ring-surface-sidebar"
+                title="Cloud sync needs attention"
+                aria-hidden="true"
+              />
+            )}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-aeonik font-medium">
+              {displayName}
+            </span>
+            {isSignedIn && workspace && (
+              <span className="block truncate text-xs text-content-muted">
+                {workspace.name}
+              </span>
+            )}
+          </span>
+          <TfChevronRightAnimated
+            className={cn(
+              'h-4 w-4 flex-none text-content-muted transition-transform',
+              isOpen && '-rotate-90',
+            )}
+            aria-hidden="true"
+          />
+        </button>
+      )}
 
       {isMenuVisible &&
         panelPosition &&

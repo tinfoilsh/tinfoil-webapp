@@ -549,7 +549,6 @@ describe('settings opening', () => {
           screen.queryByRole('button', { name: 'Export Projects for Claude' }),
         ),
       ).toBe(isPremium)
-      fireEvent.click(screen.getAllByRole('button', { name: 'Cloud Sync' })[0])
       expect(
         Boolean(
           screen.queryByRole('button', { name: 'Create Tinfoil Backup' }),
@@ -560,6 +559,24 @@ describe('settings opening', () => {
           screen.queryByRole('button', { name: 'Restore Tinfoil Backup' }),
         ),
       ).toBe(isPremium)
+      const importHeading = screen.getByRole('heading', { name: 'Import' })
+      const exportHeading = screen.getByRole('heading', { name: 'Export' })
+      const deleteHeading = screen.getByRole('heading', { name: 'Delete' })
+      expect(
+        importHeading.compareDocumentPosition(exportHeading) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy()
+      expect(
+        exportHeading.compareDocumentPosition(deleteHeading) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy()
+      fireEvent.click(screen.getAllByRole('button', { name: 'Cloud Sync' })[0])
+      expect(
+        screen.queryByRole('button', { name: 'Create Tinfoil Backup' }),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Restore Tinfoil Backup' }),
+      ).not.toBeInTheDocument()
     },
   )
 
@@ -572,7 +589,7 @@ describe('settings opening', () => {
     async ({ saved, enabled }) => {
       if (saved !== undefined)
         publish({ profile: { pixelateSidebarChatTitlesEnabled: saved } })
-      render(<Harness isClient />)
+      render(<Harness initialTab="privacy" isClient />)
       const toggle = screen.getByRole('checkbox', {
         name: 'Redact sidebar chat titles',
       })
@@ -705,11 +722,11 @@ describe('settings opening', () => {
       { key: true, available: true },
       { key: false, available: false },
     ])(
-      'offers native backups with a key, as on main (key: $key)',
+      'offers native backups with a key in Data, as on main (key: $key)',
       ({ key, available }) => {
         render(
           <Harness
-            initialTab="cloud-sync"
+            initialTab="data"
             isSignedIn
             isPremium
             encryptionKey={key ? `key_${'ab'.repeat(32)}` : null}
@@ -1384,11 +1401,11 @@ describe('settings while the key is refused', () => {
     }
     render(<App />)
     expect(screen.getByRole('button', { name: 'Dark' })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: 'Web Search' })).toBeDisabled()
     expect(
       screen.queryByRole('region', { name: 'Voice conversations' }),
     ).not.toBeInTheDocument()
     fireEvent.click(screen.getAllByRole('button', { name: 'Chat Settings' })[0])
-    expect(screen.getByRole('checkbox', { name: 'Web Search' })).toBeDisabled()
     expect(
       screen.getByRole('checkbox', { name: 'Press Enter for new line' }),
     ).toBeDisabled()
@@ -1435,12 +1452,15 @@ describe('settings while the key is refused', () => {
         onCloudSyncSetupClick={onCloudSyncSetupClick}
       />,
     )
+    expect(screen.getByRole('button', { name: 'Dark' })).toBeDisabled()
+    expect(screen.getByText(EXPLANATION)).toBeVisible()
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Privacy' })[0])
     const redact = screen.getByRole('checkbox', {
       name: 'Redact sidebar chat titles',
     })
     expect(redact).toBeChecked()
     expect(redact).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Dark' })).toBeDisabled()
     expect(screen.getByText(EXPLANATION)).toBeVisible()
 
     fireEvent.click(
@@ -1512,6 +1532,7 @@ it('keeps custom chat settings selectable and saves a numeric page limit', async
   )
   fireEvent.keyDown(language, { key: 'Escape' })
   expect(screen.queryByRole('listbox')).toBeNull()
+  fireEvent.click(screen.getAllByRole('button', { name: 'General' })[0])
   fireEvent.click(
     screen.getByRole('button', { name: /Page truncation limit:/ }),
   )

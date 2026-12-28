@@ -243,4 +243,31 @@ describe('SafeguardsSettings', () => {
       ).toBeVisible()
     },
   )
+
+  it('renders How It Works collapsed at the top above Flagged Chats and expands on click', () => {
+    setSnapshot({ status: 'ready', policy: POLICY, flaggedChats: [] })
+    render(<SafeguardsSettings isDarkMode onNavigateToChat={vi.fn()} />)
+
+    const howItWorksButton = screen.getByRole('button', {
+      name: 'How It Works',
+    })
+    const flaggedHeading = screen.getByRole('heading', {
+      name: 'Flagged Chats',
+    })
+    expect(
+      howItWorksButton.compareDocumentPosition(flaggedHeading) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(howItWorksButton).toHaveAttribute('aria-expanded', 'false')
+    expect(
+      screen.queryByText('Your conversations stay private'),
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(howItWorksButton)
+    expect(howItWorksButton).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Your conversations stay private')).toBeVisible()
+    expect(
+      screen.getByRole('link', { name: /Learn how safeguards work/ }),
+    ).toBeVisible()
+  })
 })

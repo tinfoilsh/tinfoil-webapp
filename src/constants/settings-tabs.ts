@@ -2,6 +2,7 @@ export const PLUGINS_TAB = 'plugins' as const
 
 export const SETTINGS_TABS = [
   'general',
+  'privacy',
   'chat',
   'personalization',
   'prompts',

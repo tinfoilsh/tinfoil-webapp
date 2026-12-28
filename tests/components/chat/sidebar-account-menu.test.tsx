@@ -441,6 +441,60 @@ describe('SidebarAccountMenu', () => {
       fireEvent.click(trigger, { detail: 1 })
       expect(trigger).toHaveAttribute('aria-expanded', 'false')
     })
+    it('shows the account menu on mouse hover of the collapsed rail Settings gear and opens Settings on click', () => {
+      const onOpenSettings = vi.fn()
+      const { rerender } = render(
+        <SidebarAccountMenu
+          variant="rail"
+          isSidebarOpen={false}
+          isSignedIn
+          isPremium={false}
+          isDarkMode={false}
+          syncNeedsAttention={false}
+          onOpenSettings={onOpenSettings}
+          onReportBug={vi.fn()}
+        />,
+      )
+      const trigger = screen.getByRole('button', { name: 'Settings' })
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+
+      fireEvent.pointerOver(trigger, { pointerType: 'mouse' })
+      expect(screen.getByRole('menu', { name: 'Settings' })).toBeInTheDocument()
+      expect(
+        screen.getByRole('menuitem', { name: 'Account' }),
+      ).toBeInTheDocument()
+
+      // Expanding the sidebar closes the rail menu.
+      rerender(
+        <SidebarAccountMenu
+          variant="rail"
+          isSidebarOpen
+          isSignedIn
+          isPremium={false}
+          isDarkMode={false}
+          syncNeedsAttention={false}
+          onOpenSettings={onOpenSettings}
+          onReportBug={vi.fn()}
+        />,
+      )
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+
+      // Clicking the rail gear directly opens Settings.
+      rerender(
+        <SidebarAccountMenu
+          variant="rail"
+          isSidebarOpen={false}
+          isSignedIn
+          isPremium={false}
+          isDarkMode={false}
+          syncNeedsAttention={false}
+          onOpenSettings={onOpenSettings}
+          onReportBug={vi.fn()}
+        />,
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+      expect(onOpenSettings).toHaveBeenCalledOnce()
+    })
   })
 })
 
