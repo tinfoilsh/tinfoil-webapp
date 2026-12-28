@@ -7,6 +7,8 @@ const IME_PROCESS_KEY_CODE = 229
 
 // iPadOS Safari reports a desktop user agent, so it does not match.
 const MOBILE_USER_AGENT_PATTERN = /iPhone|iPad|iPod|Android/i
+const EXTENSION_PROTOCOL = 'chrome-extension:'
+const DESKTOP_POINTER_MEDIA_QUERY = '(hover: hover) and (pointer: fine)'
 
 /**
  * True on phones and other devices that report a mobile user agent. Their
@@ -14,10 +16,15 @@ const MOBILE_USER_AGENT_PATTERN = /iPhone|iPad|iPod|Android/i
  * new line.
  */
 export function isMobileDevice(): boolean {
-  return (
-    typeof navigator !== 'undefined' &&
-    MOBILE_USER_AGENT_PATTERN.test(navigator.userAgent)
-  )
+  if (typeof navigator === 'undefined') return false
+  if (
+    typeof window !== 'undefined' &&
+    (window.location?.protocol === EXTENSION_PROTOCOL ||
+      window.matchMedia?.(DESKTOP_POINTER_MEDIA_QUERY).matches)
+  ) {
+    return false
+  }
+  return MOBILE_USER_AGENT_PATTERN.test(navigator.userAgent)
 }
 
 /**

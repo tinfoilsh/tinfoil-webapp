@@ -119,6 +119,10 @@
         "toolCallId": "s",
         "role": "tool",
         "content": {
+          "promptInjection": {
+            "passed": 1,
+            "status": "passed"
+          },
           "query": "cats",
           "results": [
             {
@@ -137,7 +141,11 @@
               "title": "Cats",
               "snippet": "All about cats."
             }
-          ]
+          ],
+          "promptInjection": {
+            "status": "passed",
+            "passed": 1
+          }
         }
       }
     },
@@ -241,12 +249,20 @@
                   "title": "Cats",
                   "snippet": "All about cats."
                 }
-              ]
+              ],
+              "promptInjection": {
+                "status": "passed",
+                "passed": 1
+              }
             },
             "id": "s",
             "name": "web_search",
             "progress": [],
             "result": {
+              "promptInjection": {
+                "passed": 1,
+                "status": "passed"
+              },
               "query": "cats",
               "results": [
                 {

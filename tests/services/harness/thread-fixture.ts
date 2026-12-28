@@ -43,6 +43,7 @@ export function resetChatStoresAroundEachTest() {
   // learned about the chats they held.
   beforeEach(async () => {
     await localThreadStore('device').deleteAll()
+    await localThreadStore('guest').deleteAll()
     await localThreadStore('tab').deleteAll()
     deletedChatsTracker.clear()
   })

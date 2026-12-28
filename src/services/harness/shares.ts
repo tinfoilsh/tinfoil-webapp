@@ -65,10 +65,14 @@ export function sharedAttachment(
 
 // The file an attachment of a share was uploaded as, read with the id and
 // key the share gives that file.
-export function sharedOriginal(id: string, attKey: string): Promise<Blob> {
+export function sharedOriginal(
+  id: string,
+  attKey: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
   return harnessAPI().download(
     ROUTES.attachmentGetPublic,
     { id, attKey, original: true },
-    { keyless: true },
+    { signal, keyless: true },
   )
 }

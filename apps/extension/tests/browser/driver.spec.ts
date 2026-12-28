@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { SearchEngine } from '../../src/browser/search'
+import { BYTES_PER_TOKEN } from '../../src/browser/snapshot'
 import type * as Driver from './driver-entry'
 import { clickToolbar } from './toolbar'
 
@@ -316,6 +317,8 @@ for (const handle of document.querySelectorAll('[role=slider]')) place(handle, v
 if (location.search === '?overlay') document.body.insertAdjacentHTML('beforeend', '<div role="slider" aria-label="Overlay" aria-valuenow="0" style="position:fixed;inset:0;z-index:5"></div>')
 </script>`
 let server: Server
+let guidance: Buffer
+let guidanceLoads = 0
 let origin: string
 let context: BrowserContext
 let worker: Worker
@@ -343,6 +346,12 @@ function holdNextPage(started: boolean) {
 
 test.beforeAll(async () => {
   server = createServer((request, response) => {
+    if (request.url === '/guidance') {
+      guidanceLoads++
+      response.setHeader('Content-Type', 'application/pdf')
+      response.end(guidance)
+      return
+    }
     if (request.url === '/doc.pdf') {
       response.setHeader('Content-Type', 'application/pdf')
       response.end(PDF)
@@ -470,6 +479,18 @@ test.beforeAll(async () => {
       )
       return
     }
+    if (request.url === '/support') {
+      response.end(
+        '<!doctype html><title>Support</title><form onsubmit="event.preventDefault();document.querySelector(\'output\').textContent=[this.email.value,this.subject.value,this.message.value].join(\'|\')"><input name="email" placeholder="Your email address" autofocus style="display:block;width:300px;height:36px;margin-bottom:8px"><input name="subject" placeholder="Subject" style="display:block;width:300px;height:36px;margin-bottom:8px"><textarea name="message" placeholder="Your message" style="display:block;width:300px;height:80px;margin-bottom:8px"></textarea><button type="submit">Submit</button><output></output></form>',
+      )
+      return
+    }
+    if (request.url === '/autofill-overlay') {
+      response.end(
+        '<!doctype html><title>Overlay Form</title><div style="position:relative;width:320px"><input id="email" name="email" placeholder="Your email address" style="display:block;width:300px;height:36px;margin-bottom:8px"><input id="subject" name="subject" placeholder="Subject" style="display:block;width:300px;height:36px;margin-bottom:8px"><div id="popup" hidden style="position:absolute;top:36px;left:0;width:300px;height:120px;background:#fff;z-index:9999">Saved logins</div></div><script>const email=document.querySelector("#email"),popup=document.querySelector("#popup");email.addEventListener("focus",()=>popup.hidden=false);email.addEventListener("blur",()=>popup.hidden=true);</script>',
+      )
+      return
+    }
     response.end(
       `<!doctype html><title>Browser fixture</title><label>Name<input id="name" value="Before"></label><label>Password<input type="password" value="never-send-this"></label><button id="save" onclick="this.dataset.clicks=String(Number(this.dataset.clicks||0)+1);document.querySelector('output').textContent='Saved '+document.querySelector('#name').value">Save</button><output></output><select aria-label="Color"><option value="red">Red</option><option value="blue">Blue</option></select><div id="shadow"></div><iframe src="/frame"></iframe><iframe src="${origin.replace('localhost', '127.0.0.1')}/frame"></iframe><canvas id="canvas" width="80" height="40"></canvas><script>const root=document.querySelector('#shadow').attachShadow({mode:'open'});root.innerHTML='<button>Shadow button</button>';root.querySelector('button').onclick=()=>document.querySelector('output').textContent='Shadow clicked';const ctx=document.querySelector('#canvas').getContext('2d');ctx.fillStyle='red';ctx.fillRect(0,0,80,40)</script>`,
     )
@@ -531,7 +552,7 @@ async function startFixture(
   engine?: SearchEngine,
   panelPath?: string,
   // The task's message was sent from the fixture's tab.
-  sentFromIt?: boolean,
+  sentFromIt?: boolean | 'selected',
 ) {
   const page = await context.newPage()
   fixturePage = page
@@ -727,7 +748,15 @@ async function installMenuExtension() {
     })
     return {
       menu: `chrome-extension://${id}/menu.html`,
-      remove: () => rm(directory, { recursive: true, force: true }),
+      remove: async () => {
+        const session = await context.browser()!.newBrowserCDPSession()
+        try {
+          await session.send('Extensions.uninstall', { id }).catch(() => {})
+        } finally {
+          await session.detach()
+        }
+        await rm(directory, { recursive: true, force: true })
+      },
     }
   } finally {
     await browser.detach()
@@ -756,7 +785,7 @@ async function inPicture(
   }
 }
 
-test('the browser explains an inaccessible active tab without exposing its address and can continue after navigation', async () => {
+test('the browser explains an inaccessible active tab without exposing its address and can open a web tab or continue after navigation', async () => {
   const { page, tabId } = await startFixture()
   await page.goto('chrome://settings/')
   await page.bringToFront()
@@ -775,6 +804,14 @@ test('the browser explains an inaccessible active tab without exposing its addre
       tabId,
     ),
   ).toEqual({ ok: false, code: 'PAGE_UNAVAILABLE' })
+  const opened = (await execute({ action: 'open', url: `${origin}/next` })).text
+  expect(opened).toContain(`| ${origin}/next |`)
+  expect(opened).toContain('heading "Next page"')
+  const openedId = Number(opened.match(/^Tab (\d+)\n/)?.[1])
+  expect(openedId).not.toBe(tabId)
+  expect((await execute({ action: 'close', tabId: openedId })).text).toBe(
+    `Closed tab ${openedId}.`,
+  )
   await page.goto(origin)
   expect((await execute({ action: 'read', tabId })).text).toContain('Save')
 })
@@ -850,6 +887,149 @@ test('real debugger actions edit fields, click, select, keep refs and stop', asy
     execute({ action: 'click', tabId, ref: ref(current.text, 'Save') }),
   ).rejects.toThrow()
   await expect(page.locator('output').first()).toHaveText('Saved Ada')
+})
+
+test('a fill without text leaves the field untouched', async () => {
+  const { page, tabId } = await startFixture()
+  const read = await execute({ action: 'read', tabId })
+  const action = {
+    action: 'fill',
+    tabId,
+    ref: ref(read.text, 'Name'),
+  } satisfies BrowserAction
+  expect(await worker.evaluate((a) => browserTest.attempt(a), action)).toEqual({
+    ok: false,
+    code: 'MISSING_TEXT',
+  })
+  await expect(page.locator('#name')).toHaveValue('Before')
+  await expect(page.locator('#name')).not.toBeFocused()
+})
+
+test('a fill reports when the page blocks or only keeps part of the text', async () => {
+  const { page, tabId } = await startFixture()
+  const name = page.locator('#name')
+  await name.evaluate((element) => {
+    element.addEventListener('beforeinput', (event) => event.preventDefault(), {
+      once: true,
+    })
+  })
+  const read = await execute({ action: 'read', tabId })
+  const fill = () =>
+    worker.evaluate((a) => browserTest.attempt(a), {
+      action: 'fill',
+      tabId,
+      ref: ref(read.text, 'Name'),
+      text: 'Product 123',
+    } satisfies BrowserAction)
+  const rejected = { ok: false, code: 'FILL_MISMATCH' }
+  expect(await fill()).toEqual(rejected)
+  await expect(name).toHaveValue('Before')
+  await name.evaluate((element) => element.setAttribute('maxlength', '7'))
+  expect(await fill()).toEqual(rejected)
+  await expect(name).toHaveValue('Product')
+})
+
+test('a picker fill checks the normalized value after the page renders', async () => {
+  const { page, tabId } = await startFixture()
+  const range = page.locator('#name')
+  await range.evaluate((element: HTMLInputElement) => {
+    element.type = 'range'
+    element.min = '-100'
+    element.max = '100'
+  })
+  const read = await execute({ action: 'read', tabId })
+  const action = {
+    action: 'fill',
+    tabId,
+    ref: ref(read.text, 'Name'),
+  } satisfies BrowserAction
+  await execute({ ...action, text: '12.0' })
+  await expect(range).toHaveValue('12')
+  expect(
+    await worker.evaluate((a) => browserTest.attempt(a), {
+      ...action,
+      text: '',
+    }),
+  ).toEqual({ ok: false, code: 'NOT_EDITABLE' })
+  await expect(range).toHaveValue('12')
+  await range.evaluate((element: HTMLInputElement) => {
+    element.addEventListener('change', () => {
+      requestAnimationFrame(() => {
+        element.value = '12'
+      })
+    })
+  })
+  expect(
+    await worker.evaluate((a) => browserTest.attempt(a), {
+      ...action,
+      text: '34',
+    }),
+  ).toEqual({ ok: false, code: 'FILL_MISMATCH' })
+  await expect(range).toHaveValue('12')
+})
+
+test('select opens the linked list, follows a rerender, and clicks only its requested option', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent(`
+    <button role="combobox" aria-label="Place of issue" aria-expanded="false" aria-controls="countries">Choose</button>
+    <div role="listbox"><div role="option" onclick="document.title='Wrong list'">Australia</div></div>
+    <div id="countries" role="listbox" hidden style="height:64px;overflow:auto"></div>
+    <output></output>
+    <script>
+      const button = document.querySelector('button')
+      const list = document.querySelector('#countries')
+      button.onclick = () => {
+        button.setAttribute('aria-expanded', 'true')
+        list.hidden = false
+        requestAnimationFrame(() => {
+          list.innerHTML = '<div style="height:500px"></div><div role="option">Australia</div>'
+        })
+      }
+      list.onscroll = () => {
+        list.onscroll = null
+        const option = list.lastElementChild
+        const fresh = option.cloneNode(true)
+        fresh.onclick = event => {
+          if (!event.isTrusted) return
+          document.querySelector('output').textContent = fresh.textContent
+          list.hidden = true
+          button.setAttribute('aria-expanded', 'false')
+          button.textContent = fresh.textContent
+        }
+        option.replaceWith(fresh)
+      }
+    </script>`)
+  const read = await execute({ action: 'read', tabId })
+  const result = await execute({
+    action: 'select',
+    tabId,
+    ref: ref(read.text, 'Place of issue'),
+    text: 'Australia',
+  })
+  await expect(page.locator('output')).toHaveText('Australia')
+  expect(result.text).toContain('combobox "Place of issue" val="Australia"')
+  expect(await page.title()).not.toBe('Wrong list')
+})
+
+test('select refuses ambiguous and disabled choices in an open list', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent(`
+    <div role="listbox" aria-label="City" onclick="this.dataset.clicked='yes'">
+      <div role="option">Springfield</div><div role="option">Springfield</div>
+      <div role="option" aria-disabled="true">Salem</div>
+    </div>`)
+  const read = await execute({ action: 'read', tabId })
+  for (const text of ['Springfield', 'Salem']) {
+    expect(
+      await worker.evaluate((a) => browserTest.attempt(a), {
+        action: 'select',
+        tabId,
+        ref: ref(read.text, 'City'),
+        text,
+      } satisfies BrowserAction),
+    ).toEqual({ ok: false, code: 'NOT_SELECTABLE' })
+  }
+  await expect(page.getByRole('listbox')).not.toHaveAttribute('data-clicked')
 })
 
 test('shadow DOM and cross-origin frames expose usable references', async () => {
@@ -1002,39 +1182,181 @@ test('a task goes on in a tab Chrome lets go of while it stays open, and stops o
   await expect.poll(interruption).toBe('CONTROL_LOST')
 })
 
-test('a task is told in Chrome’s words why a tab is refused it, and goes on in the tab once it is not', async () => {
+test('text reads a PDF from the tab across pages and forgets it after navigation', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent(
+    '<h1>Guidance notes</h1><p style="break-before:page">Complete Part B</p>',
+  )
+  guidance = await page.pdf()
+  const url = `${origin}/guidance`
+  guidanceLoads = 0
+  await page.goto(url)
+  const read = await execute({ action: 'read', tabId })
+  expect(read.text).toContain('PDF document')
+  const result = await execute({ action: 'text', tabId })
+  expect(result.text).toContain(
+    '[Page 1 of 2]\nGuidance notes\n[Page 2 of 2]\nComplete Part B',
+  )
+  expect(guidanceLoads).toBe(1)
+  await execute({ action: 'navigate', tabId, url: `${origin}/next` })
+  const next = await execute({ action: 'text', tabId, full: true })
+  expect(next.text).toContain('Next page')
+  expect(next.text).not.toContain('Guidance notes')
+})
+
+test('a task clears another extension’s frame to act on the page and reports ATTACH_FAILED when the frame cannot be cleared', async () => {
   const { menu, remove } = await installMenuExtension()
   try {
     const { page, tabId } = await startFixture('/?framed-menu')
-    await execute({ action: 'read', tabId })
-    // Chrome passes no command on to a tab while another extension's page is
-    // framed in it, and connects to it no more.
+    const initial = await execute({ action: 'read', tabId })
+    // Another extension's frame in the page detaches chrome.debugger until
+    // cleared; acting again clears it and keeps existing refs working.
     await page.evaluate((menu) => {
       const frame = document.createElement('iframe')
       frame.src = menu
       document.body.append(frame)
     }, menu)
     await expect.poll(() => controls(tabId)).toBe(false)
-    await expect(execute({ action: 'read', tabId })).rejects.toThrow(
-      'Cannot access a chrome-extension:// URL of different extension',
-    )
-    expect(
-      await worker.evaluate(
-        (tabId) => browserTest.attempt({ action: 'read', tabId }),
-        tabId,
-      ),
-    ).toEqual({ ok: false, code: 'ATTACH_FAILED' })
+    await execute({ action: 'click', tabId, ref: ref(initial.text, 'Save') })
+    await expect(page.locator('output').first()).toHaveText('Saved Before')
     expect(await interruption()).toBeUndefined()
 
-    await page.evaluate(() =>
-      document.querySelector('iframe[src^="chrome-extension:"]')!.remove(),
-    )
-    const read = await execute({ action: 'read', tabId })
-    await execute({ action: 'click', tabId, ref: ref(read.text, 'Save') })
+    // When chrome.scripting cannot clear the tab (for example under a host
+    // policy), Chrome still refuses the tab in its own words without
+    // interrupting the task, and recovers once the frame leaves.
+    await worker.evaluate(() => {
+      const original = chrome.scripting.executeScript
+      ;(
+        globalThis as unknown as { restoreScripting?: () => void }
+      ).restoreScripting = () => {
+        chrome.scripting.executeScript = original
+      }
+      chrome.scripting.executeScript = (() =>
+        Promise.reject(
+          new Error('Blocked by policy'),
+        )) as typeof chrome.scripting.executeScript
+    })
+    try {
+      await page.evaluate((menu) => {
+        const frame = document.createElement('iframe')
+        frame.src = menu
+        document.body.append(frame)
+      }, menu)
+      await expect.poll(() => controls(tabId)).toBe(false)
+      await expect(execute({ action: 'read', tabId })).rejects.toThrow(
+        'Cannot access a chrome-extension:// URL of different extension',
+      )
+      expect(
+        await worker.evaluate(
+          (tabId) => browserTest.attempt({ action: 'read', tabId }),
+          tabId,
+        ),
+      ).toEqual({ ok: false, code: 'ATTACH_FAILED' })
+      expect(await interruption()).toBeUndefined()
+    } finally {
+      await worker.evaluate(() =>
+        (
+          globalThis as unknown as { restoreScripting?: () => void }
+        ).restoreScripting?.(),
+      )
+    }
+
+    const recovered = await execute({ action: 'read', tabId })
+    await execute({ action: 'click', tabId, ref: ref(recovered.text, 'Save') })
     await expect(page.locator('output').first()).toHaveText('Saved Before')
   } finally {
     await remove()
   }
+})
+
+test('filling a form succeeds when a password manager injects a closed-shadow extension frame on autofocus and focus', async () => {
+  const { menu, remove } = await installMenuExtension()
+  try {
+    const { page, tabId } = await startFixture('/support')
+    // Simulate a password manager injecting a closed-shadow chrome-extension://
+    // autofill frame immediately on the autofocused email field, synchronously
+    // whenever email regains focus, and asynchronously when subject is focused.
+    await page.evaluate((menu) => {
+      const showMenu = () => {
+        if (document.querySelector('mock-pm-menu')) return
+        const host = document.createElement('mock-pm-menu')
+        host.style.cssText =
+          'position:fixed;top:0;left:0;width:200px;height:100px'
+        const shadow = host.attachShadow({ mode: 'closed' })
+        const frame = document.createElement('iframe')
+        frame.src = menu
+        shadow.append(frame)
+        document.documentElement.append(host)
+      }
+      if (document.activeElement?.getAttribute('name') === 'email') showMenu()
+      document.addEventListener(
+        'focusin',
+        (event) => {
+          if (!(event.target instanceof Element)) return
+          const name = event.target.getAttribute('name')
+          if (name === 'email') showMenu()
+          if (name === 'subject') setTimeout(showMenu, 25)
+        },
+        true,
+      )
+    }, menu)
+    await page.waitForSelector('mock-pm-menu', { state: 'attached' })
+    const initial = await execute({ action: 'read', tabId })
+    const afterClick = await execute({
+      action: 'click',
+      tabId,
+      ref: ref(initial.text, 'Your email address'),
+    })
+    const afterEmail = await execute({
+      action: 'fill',
+      tabId,
+      ref: ref(afterClick.text, 'Your email address'),
+      text: 'ada@example.com',
+    })
+    const afterSubject = await execute({
+      action: 'fill',
+      tabId,
+      ref: ref(afterEmail.text, 'Subject'),
+      text: 'Support request',
+    })
+    const afterMessage = await execute({
+      action: 'fill',
+      tabId,
+      ref: ref(afterSubject.text, 'Your message'),
+      text: 'Please check my account.',
+    })
+    await execute({
+      action: 'click',
+      tabId,
+      ref: ref(afterMessage.text, 'Submit'),
+    })
+    await expect(page.locator('output')).toHaveText(
+      'ada@example.com|Support request|Please check my account.',
+    )
+    expect(await interruption()).toBeUndefined()
+  } finally {
+    await remove()
+  }
+})
+
+test('dismisses an autofill popup anchored to a previously focused field when filling the covered field below', async () => {
+  const { page, tabId } = await startFixture('/autofill-overlay')
+  const initial = await execute({ action: 'read', tabId })
+  const afterEmail = await execute({
+    action: 'fill',
+    tabId,
+    ref: ref(initial.text, 'Your email address'),
+    text: 'ada@example.com',
+  })
+  await expect(page.locator('#popup')).toBeVisible()
+  await execute({
+    action: 'fill',
+    tabId,
+    ref: ref(afterEmail.text, 'Subject'),
+    text: 'Follow-up',
+  })
+  await expect(page.locator('#subject')).toHaveValue('Follow-up')
+  await expect(page.locator('#popup')).toBeHidden()
 })
 
 test('a tab left under control by a task whose worker stopped is taken by the task that works in it next', async () => {
@@ -1444,6 +1766,44 @@ test('a task starts in the tab its message was sent from, and leaves a user who 
   }
 })
 
+test('a selected tab is read in the background and a closed selection never falls back to the visible page', async () => {
+  const { page, tabId } = await startFixture(
+    '/?selected',
+    undefined,
+    undefined,
+    undefined,
+    'selected',
+  )
+  const visible = await context.newPage()
+  try {
+    await visible.goto(`${origin}/?unrelated`)
+    await visible.bringToFront()
+    expect((await execute({ action: 'read' })).text).toContain(`Tab ${tabId}\n`)
+    await worker.evaluate(
+      (url) =>
+        browserTest.start(url, undefined, undefined, undefined, 'selected'),
+      page.url(),
+    )
+    await page.close()
+    const pages = context.pages()
+    expect(
+      await worker.evaluate(
+        (url) => browserTest.attempt({ action: 'open', url }),
+        `${origin}/next`,
+      ),
+    ).toEqual({ ok: false, code: 'TAB_UNAVAILABLE' })
+    expect(context.pages()).toEqual(pages)
+    expect(
+      await worker.evaluate(() => browserTest.attempt({ action: 'read' })),
+    ).toEqual({
+      ok: false,
+      code: 'TAB_UNAVAILABLE',
+    })
+  } finally {
+    await visible.close()
+  }
+})
+
 test('a task whose tab has closed since its message was sent starts in the tab its window shows', async () => {
   const { page } = await startFixture(
     '/?closed-since',
@@ -1640,6 +2000,158 @@ test('the panel beside a tab goes with the task to the tab it brings forward, an
   } finally {
     await elsewhere?.close()
     await execute({ action: 'close', tabId: openedId })
+  }
+})
+
+test('bringing a tab forward skips sidePanel options when no SIDE_PANEL context exists', async () => {
+  const { tabId } = await startFixture('/?no-sidepanel-context')
+  await execute({ action: 'read', tabId })
+  const calls = await worker.evaluate(
+    async ({ tabId, url }) => {
+      const getContexts = chrome.runtime.getContexts
+      const setOptions = chrome.sidePanel.setOptions
+      const recorded: chrome.sidePanel.PanelOptions[] = []
+      chrome.runtime.getContexts = (async () => []) as typeof getContexts
+      chrome.sidePanel.setOptions = (async (
+        options: chrome.sidePanel.PanelOptions,
+      ) => {
+        recorded.push(options)
+        return setOptions(options)
+      }) as typeof setOptions
+      let openedId: number | undefined
+      try {
+        const opened = (await browserTest.execute({ action: 'open', url })).text
+        openedId = Number(opened.match(/^Tab (\d+)\n/)?.[1])
+        const openedActive = (await chrome.tabs.get(openedId)).active
+        await browserTest.execute({ action: 'switch', tabId })
+        const originalActive = (await chrome.tabs.get(tabId)).active
+        return { recorded, openedActive, originalActive }
+      } finally {
+        chrome.runtime.getContexts = getContexts
+        chrome.sidePanel.setOptions = setOptions
+        if (openedId !== undefined)
+          await browserTest.execute({ action: 'close', tabId: openedId })
+      }
+    },
+    { tabId, url: `${origin}/next` },
+  )
+  expect(calls.openedActive).toBe(true)
+  expect(calls.originalActive).toBe(true)
+  expect(calls.recorded).toEqual([])
+})
+
+test('opening or reading a loading tab waits for it to finish loading before attaching the debugger', async () => {
+  const { tabId } = await startFixture('/?wait-before-attach')
+  await execute({ action: 'read', tabId })
+  const installAttachSpy = () =>
+    worker.evaluate(() => {
+      const original = chrome.debugger.attach
+      const attached: Array<{
+        tabId: number | undefined
+        status: string | undefined
+        url: string | undefined
+      }> = []
+      const global = globalThis as typeof globalThis & {
+        __attachSpy?: {
+          attached: typeof attached
+          restore: () => void
+        }
+      }
+      chrome.debugger.attach = (async (
+        target: chrome.debugger.Debuggee,
+        version: string,
+      ) => {
+        const tab =
+          target.tabId !== undefined
+            ? await chrome.tabs.get(target.tabId).catch(() => undefined)
+            : undefined
+        attached.push({
+          tabId: target.tabId,
+          status: tab?.status,
+          url: tab?.url,
+        })
+        return original(target, version)
+      }) as typeof original
+      global.__attachSpy = {
+        attached,
+        restore: () => {
+          chrome.debugger.attach = original
+          delete global.__attachSpy
+        },
+      }
+    })
+  const readAttachSpy = () =>
+    worker.evaluate(() => {
+      const global = globalThis as typeof globalThis & {
+        __attachSpy?: {
+          attached: Array<{
+            tabId: number | undefined
+            status: string | undefined
+            url: string | undefined
+          }>
+        }
+      }
+      return global.__attachSpy?.attached ?? []
+    })
+  const restoreAttachSpy = () =>
+    worker.evaluate(() => {
+      const global = globalThis as typeof globalThis & {
+        __attachSpy?: { restore: () => void }
+      }
+      global.__attachSpy?.restore()
+    })
+
+  let openedId: number | undefined
+  let backgroundId: number | undefined
+  await installAttachSpy()
+  try {
+    const heldOpen = holdNextPage(false)
+    try {
+      const opened = execute({ action: 'open', url: `${origin}/held` })
+      await heldOpen.arrived
+      expect(await readAttachSpy()).toEqual([])
+      heldOpen.release()
+      const text = (await opened).text
+      expect(text).toContain(`| ${origin}/held |`)
+      expect(text).toContain('button "Late button"')
+      openedId = Number(text.match(/^Tab (\d+)\n/)?.[1])
+      expect(await readAttachSpy()).toEqual([
+        { tabId: openedId, status: 'complete', url: `${origin}/held` },
+      ])
+    } finally {
+      heldOpen.release()
+    }
+
+    const heldRead = holdNextPage(false)
+    try {
+      backgroundId = await worker.evaluate(
+        async (url) => (await chrome.tabs.create({ url, active: false })).id!,
+        `${origin}/held`,
+      )
+      const reading = execute({ action: 'read', tabId: backgroundId })
+      await heldRead.arrived
+      expect((await readAttachSpy()).length).toBe(1)
+      heldRead.release()
+      const text = (await reading).text
+      expect(text).toContain(`| ${origin}/held |`)
+      expect(text).toContain('button "Late button"')
+      expect((await readAttachSpy())[1]).toEqual({
+        tabId: backgroundId,
+        status: 'complete',
+        url: `${origin}/held`,
+      })
+    } finally {
+      heldRead.release()
+    }
+  } finally {
+    await restoreAttachSpy()
+    if (openedId !== undefined)
+      await execute({ action: 'close', tabId: openedId })
+    if (backgroundId !== undefined)
+      await worker.evaluate(
+        (id) => chrome.tabs.remove(id).catch(() => undefined),
+        backgroundId,
+      )
   }
 })
 
@@ -1965,7 +2477,7 @@ test('a cursor on the page shows where the task points, out of what it captures,
   expect(await tip()).toBeNull()
 })
 
-test('a tab the task works in glows around its edge, for as long as the task works there', async () => {
+test('a task frames only the tab it is working in', async () => {
   const { page, tabId } = await startFixture('/?marked')
   const mark = (of: Page = page) =>
     of.evaluate(() => {
@@ -2022,6 +2534,90 @@ test('a tab the task works in glows around its edge, for as long as the task wor
   } finally {
     await next.close()
   }
+})
+
+test('fine dots travel over a steady deep teal fade and hold still for captures', async () => {
+  const { page, tabId } = await startFixture('/next')
+  await page.setContent('<style>html{background:black}</style>')
+  await execute({ action: 'read', tabId })
+  const edge = page.locator('tinfoil-cursor #glow')
+  const deepTeal = 'rgb(0, 68, 68)'
+  await expect(edge).toHaveCSS('color', deepTeal)
+  const motion = () =>
+    edge.evaluate((border) => {
+      const dots = border.firstElementChild!
+      return {
+        fade: getComputedStyle(border, '::before').boxShadow,
+        position: getComputedStyle(dots).transform,
+      }
+    })
+  const first = await motion()
+  await expect
+    .poll(async () => (await motion()).position)
+    .not.toBe(first.position)
+  expect((await motion()).fade).toBe(first.fade)
+
+  const during = await edge.evaluateHandle((border) => {
+    const cursor = (border.getRootNode() as ShadowRoot).getElementById('layer')!
+    const seen: { color: string; animations: number }[] = []
+    const observer = new MutationObserver(() => {
+      if (getComputedStyle(cursor).visibility !== 'hidden') return
+      observer.disconnect()
+      if (
+        border.checkVisibility({
+          visibilityProperty: true,
+          opacityProperty: true,
+        })
+      )
+        seen.push({
+          color: getComputedStyle(border).color,
+          animations: border.getAnimations({ subtree: true }).length,
+        })
+    })
+    observer.observe(cursor, { attributes: true })
+    return seen
+  })
+  await execute({ action: 'screenshot', tabId })
+  expect(await during.jsonValue()).toEqual([{ color: deepTeal, animations: 0 }])
+  await expect(edge).toHaveCSS('color', deepTeal)
+  expect(await edge.evaluate((border) => border.getAnimations().length)).toBe(0)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  expect(await motion()).toEqual({ fade: first.fade, position: 'none' })
+
+  // Once the capture has settled the viewport, sample neighboring cells
+  // on all four edges, away from the corners, and the clear area inside.
+  const frame = await page.screenshot({ scale: 'css' })
+  const cells = await page.evaluate(async (png) => {
+    const image = new Image()
+    image.src = `data:image/png;base64,${png}`
+    await image.decode()
+    const { width, height } = image
+    const context = new OffscreenCanvas(width, height).getContext('2d')!
+    context.drawImage(image, 0, 0)
+    const tone = (x: number, y: number) => {
+      const [red, green, blue] = context.getImageData(x, y, 1, 1).data
+      return green > red && green === blue ? green : 0
+    }
+    const start = 60
+    const cell = 1
+    const beyondDots = 16
+    const along = (x: number) => [
+      tone(x, 0),
+      tone(width - 1, x),
+      tone(width - 1 - x, height - 1),
+      tone(0, height - 1 - x),
+    ]
+    return {
+      dots: along(start),
+      gaps: along(start + cell),
+      fade: tone(start, beyondDots),
+      center: tone(width / 2, height / 2),
+    }
+  }, frame.toString('base64'))
+  expect(Math.min(...cells.dots)).toBeGreaterThan(Math.max(...cells.gaps))
+  expect(Math.min(...cells.gaps)).toBeGreaterThan(cells.fade)
+  expect(cells.fade).toBeGreaterThan(cells.center)
+  expect(cells.center).toBe(0)
 })
 
 test('a task can visit more tabs than it keeps attached and releases every attachment when stopped', async () => {
@@ -2205,6 +2801,87 @@ test('coordinate actions use the captured viewport and reject changed screenshot
     }),
   ).rejects.toThrow('visible page changed')
   await expect(page.locator('#save')).toHaveAttribute('data-clicks', '1')
+})
+
+test('closed country pickers leave room for later fields and scoped reads page through their options', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent(`
+    <label>Country<select>${Array.from(
+      { length: 500 },
+      (_, i) => `<option>Country of issue number ${i}</option>`,
+    ).join('')}</select></label>
+    <button aria-expanded="false">Part B</button>
+    <label>Reference<input value="ABC123"></label>`)
+  const read = await execute({ action: 'read', tabId, interactive: true })
+  expect(read.text).toContain('textbox "Reference" val="ABC123"')
+  expect(read.text).toContain('button "Part B" [collapsed]')
+  expect(read.text).not.toContain(':option ')
+  const action = {
+    action: 'read',
+    tabId,
+    interactive: true,
+    selector: ref(read.text, 'Country'),
+  } satisfies BrowserAction
+  const first = await execute(action)
+  const next = first.text.match(/ref="([^"]+)"/)?.[1]
+  expect(next).toBeTruthy()
+  const second = await execute({ ...action, ref: next })
+  const all = first.text + second.text
+  expect(
+    [...all.matchAll(/:option "Country of issue number (\d+)"/g)].map((m) =>
+      Number(m[1]),
+    ),
+  ).toEqual(Array.from({ length: 500 }, (_, i) => i))
+  expect(second.text).not.toContain('more nodes')
+  expect(second.text).not.toContain('ABC123')
+})
+
+test('the retry ref recovers the first oversized field before the next page', async () => {
+  const { page, tabId } = await startFixture()
+  const maxTokens = 150
+  const value = 'x'.repeat(1000)
+  await page.setContent(`
+    <button>Start</button><label>Notes<input value="${value}"></label>
+    ${'<button>Next field</button>'.repeat(50)}`)
+  const read = await execute({
+    action: 'read',
+    tabId,
+    interactive: true,
+    maxTokens,
+  })
+  const retry = read.text.match(/retry read with ref="([^"]+)"/)?.[1]
+  expect(retry).toBeTruthy()
+  expect(read.text).toContain('more nodes')
+  expect(Buffer.byteLength(read.text)).toBeLessThanOrEqual(
+    maxTokens * BYTES_PER_TOKEN,
+  )
+  expect(read.text).not.toContain(value)
+  const recovered = await execute({
+    action: 'read',
+    tabId,
+    interactive: true,
+    ref: retry,
+  })
+  expect(recovered.text).toContain(`textbox "Notes" val="${value}"`)
+  expect(recovered.text).not.toContain('button "Start"')
+})
+
+test('a text continuation reads the remaining characters without splitting Unicode', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent('<p>abc𐐀def</p>')
+  const action = {
+    action: 'text',
+    tabId,
+    full: true,
+    maxChars: 4,
+  } satisfies BrowserAction
+  const first = await execute(action)
+  expect(first.text).toMatch(/\nabc𐐀$/)
+  const next = first.text.match(/ref="([^"]+)"/)?.[1]
+  expect(next).toBeTruthy()
+  const second = await execute({ ...action, ref: next })
+  expect(second.text).toMatch(/\ndef$/)
+  expect(second.text).not.toContain('more text')
 })
 
 test('long pages are read whole and offscreen targets are scrolled into view', async () => {
@@ -2826,4 +3503,87 @@ test('a press goes into a frame only where the page shows the frame', async () =
   ).toHaveText('Save card')
   await execute({ action: 'click', tabId, ref: shown })
   await expect(payment(page).getByRole('button')).toHaveText('Card saved')
+})
+
+test('a paragraph-based rich-text editor fills multi-line text and clears cleanly', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent(`<!doctype html><title>Rich Editor</title>
+    <div id="rich" role="textbox" aria-label="Note" contenteditable="true" style="min-height:80px"><p>Old draft</p></div>
+    <script>
+      const rich = document.querySelector('#rich')
+      let selectedAll = false
+      document.addEventListener('selectionchange', () => {
+        const sel = document.getSelection()
+        selectedAll = Boolean(sel && sel.toString().trim() === rich.innerText.trim())
+      })
+      rich.addEventListener('beforeinput', (event) => {
+        if (event.inputType === 'insertText') {
+          event.preventDefault()
+          const lines = (event.data || '').split('\\n')
+          const next = selectedAll ? lines : [rich.innerText, ...lines]
+          rich.innerHTML = next.map((line) => '<p>' + (line || '<br>') + '</p>').join('')
+        } else if (event.inputType === 'deleteContentBackward') {
+          event.preventDefault()
+          rich.innerHTML = '<p><br></p>'
+        }
+      })
+    </script>`)
+  const read = await execute({ action: 'read', tabId, interactive: true })
+  const note = ref(read.text, 'Note')
+  await execute({
+    action: 'fill',
+    tabId,
+    ref: note,
+    text: 'First paragraph\nSecond paragraph',
+  })
+  await expect(page.locator('#rich p')).toHaveText([
+    'First paragraph',
+    'Second paragraph',
+  ])
+  await execute({ action: 'fill', tabId, ref: note, text: '' })
+  expect((await page.locator('#rich').innerText()).trim()).toBe('')
+})
+
+test('a tall editor larger than the viewport can still be filled', async () => {
+  const { page, tabId } = await startFixture()
+  await page.setContent(`<!doctype html><title>Tall Editor</title>
+    <label>Document<textarea id="tall" style="display:block;width:600px;height:2400px">Before</textarea></label>`)
+  const read = await execute({ action: 'read', tabId, interactive: true })
+  const doc = ref(read.text, 'Document')
+  await execute({ action: 'fill', tabId, ref: doc, text: 'Updated document' })
+  await expect(page.locator('#tall')).toHaveValue('Updated document')
+})
+
+test('a long document editor keeps its ref in read, exposes its full text, and accepts long edits', async () => {
+  const { page, tabId } = await startFixture()
+  const initial = `${'Clinical note line. '.repeat(900)}TAIL-MARKER`
+  const updated = `${'Revised clinical note. '.repeat(900)}END-MARKER`
+  await page.setContent(`<!doctype html><title>Long Note</title>
+    <label>Chart<textarea id="chart" style="width:600px;height:200px"></textarea></label>
+    <label>Secret<input id="secret" type="password" value="never-leak"></label>`)
+  await page.locator('#chart').fill(initial)
+  const read = await execute({ action: 'read', tabId, interactive: true })
+  const chart = ref(read.text, 'Chart')
+  const secret = ref(read.text, 'Secret')
+  expect(read.text).not.toContain('TAIL-MARKER')
+  const firstChunk = await execute({
+    action: 'text',
+    tabId,
+    selector: chart,
+    maxChars: 12_000,
+  })
+  const nextRef = firstChunk.text.match(/ref="([^"]+)"/)?.[1]
+  expect(nextRef).toBeTruthy()
+  const secondChunk = await execute({
+    action: 'text',
+    tabId,
+    selector: chart,
+    maxChars: 12_000,
+    ref: nextRef,
+  })
+  expect(firstChunk.text + secondChunk.text).toContain('TAIL-MARKER')
+  const secretText = await execute({ action: 'text', tabId, selector: secret })
+  expect(secretText.text).not.toContain('never-leak')
+  await execute({ action: 'fill', tabId, ref: chart, text: updated })
+  await expect(page.locator('#chart')).toHaveValue(updated)
 })

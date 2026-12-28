@@ -1,6 +1,8 @@
 import { TfQueue, TfTrash } from '@tinfoilsh/tinfoil-icons'
 import { TfArrowUpAnimated } from '@tinfoilsh/tinfoil-icons/animated'
+import { useReducedMotion } from 'framer-motion'
 import { PiSpinner } from 'react-icons/pi'
+import { useImageObjectURL } from './object-url'
 import { cn } from './utils'
 
 type Attachment = {
@@ -10,6 +12,9 @@ type Attachment = {
   mimeType?: string
   base64?: string
   thumbnailBase64?: string
+  // The GIF the user picked, which plays in place of the still thumbnail
+  // unless the user asks for less motion.
+  pickedGif?: Blob
 }
 
 type QueuedMessage = {
@@ -33,35 +38,54 @@ const QUEUED_PREVIEW_MAX_LENGTH = 240
 const HELD_STATUS = 'Sends when uploads finish'
 const HELD_ANNOUNCEMENT = 'Your message will send when its uploads finish'
 
+function QueuedImage({
+  attachment,
+  animate,
+}: {
+  attachment: Attachment
+  animate: boolean
+}) {
+  const gif = useImageObjectURL(animate ? attachment.pickedGif : undefined)
+  const still = attachment.thumbnailBase64 || attachment.base64
+  const src =
+    gif ??
+    (still
+      ? `data:${attachment.mimeType || 'image/jpeg'};base64,${still}`
+      : undefined)
+  if (!src) return null
+  return (
+    <img
+      src={src}
+      alt={attachment.fileName}
+      className="h-full w-full object-cover"
+      loading="lazy"
+    />
+  )
+}
+
 function QueuedImagePreview({ attachments }: { attachments?: Attachment[] }) {
+  const reducedMotion = !!useReducedMotion()
   const imageAttachments =
     attachments?.filter(
       (attachment) =>
         attachment.type === 'image' &&
-        (attachment.thumbnailBase64 || attachment.base64),
+        (attachment.thumbnailBase64 ||
+          attachment.base64 ||
+          (attachment.pickedGif && !reducedMotion)),
     ) ?? []
 
   if (imageAttachments.length === 0) return null
 
   return (
     <div className="flex flex-wrap gap-1.5">
-      {imageAttachments.map((attachment) => {
-        const src = attachment.thumbnailBase64 || attachment.base64
-
-        return (
-          <div
-            key={attachment.id}
-            className="h-12 w-12 overflow-hidden rounded-lg border border-border-subtle bg-surface-card"
-          >
-            <img
-              src={`data:${attachment.mimeType || 'image/jpeg'};base64,${src}`}
-              alt={attachment.fileName}
-              className="h-full w-full object-cover"
-              loading="lazy"
-            />
-          </div>
-        )
-      })}
+      {imageAttachments.map((attachment) => (
+        <div
+          key={attachment.id}
+          className="h-12 w-12 overflow-hidden rounded-lg border border-border-subtle bg-surface-card"
+        >
+          <QueuedImage attachment={attachment} animate={!reducedMotion} />
+        </div>
+      ))}
     </div>
   )
 }

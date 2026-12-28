@@ -7,6 +7,9 @@
 export const USER_ENCRYPTION_KEY = 'tinfoil-user-personal-encryption-key'
 export const USER_ENCRYPTION_KEY_HISTORY =
   'tinfoil-user-personal-encryption-key-history'
+// Keys a start fresh replaced, kept only for the user to copy or delete.
+export const RETIRED_ENCRYPTION_KEYS =
+  'tinfoil-user-personal-encryption-key-retired'
 export const LEGACY_ENCRYPTION_KEY = 'tinfoil-encryption-key'
 export const SECRET_PASSKEY_PRF_OUTPUT = 'tinfoil-secret-passkey-prf-output'
 export const SECRET_PASSKEY_BACKED_UP = 'tinfoil-secret-passkey-backed-up'
@@ -21,6 +24,11 @@ export const LOCAL_PASSKEY_CREDENTIAL_ID = 'tinfoil-local-passkey-credential-id'
 // user carries them, so they count as this device's passkey too.
 export const ROAMING_PASSKEY_CREDENTIAL_IDS =
   'tinfoil-roaming-passkey-credential-ids'
+// Passkeys this browser created that reported being security keys, whose
+// output is the same wherever they are used, so a key may be wrapped again
+// with what they gave on any device.
+export const SECURITY_KEY_PASSKEY_CREDENTIAL_IDS =
+  'tinfoil-security-key-passkey-credential-ids'
 export const PASSKEY_SYNC_VERSION = 'tinfoil-passkey-sync-version'
 export const PASSKEY_BUNDLE_VERSION = 'tinfoil-passkey-bundle-version'
 
@@ -143,6 +151,11 @@ export const AUTH_ACCOUNT_RESET_FAILED = 'tinfoil-auth-account-reset-failed'
 export const SETTINGS_PASSKEY_SETUP_WARNING_DISMISSED =
   'tinfoil-settings-passkey-setup-warning-dismissed'
 
+// --- localStorage: Voice conversations ---------------------------------------
+// The voice and pace the user asked the assistant to speak with.
+export const VOICE_CHOICE = 'tinfoil-voice-choice'
+export const VOICE_ONBOARDING_PREFIX = 'tinfoil-voice-onboarding'
+
 // --- localStorage: User personalization preferences ------------------------
 export const USER_PREFS_NICKNAME = 'tinfoil-user-prefs-nickname'
 export const USER_PREFS_PROFESSION = 'tinfoil-user-prefs-profession'
@@ -198,6 +211,11 @@ export const UI_EXPAND_PROJECT_DOCUMENTS = 'tinfoil-ui-expand-project-documents'
 // an older one does not reload for it again.
 export const UPDATE_RELOADED_FOR_DEPLOYMENT =
   'tinfoil-update-reloaded-for-deployment'
+
+// --- sessionStorage: Connectors --------------------------------------------
+// The connector sign-ins this tab started, by the state each sign-in page
+// returns, with where the user goes once it finishes.
+export const CONNECTOR_SIGN_INS = 'tinfoil-connector-sign-ins'
 
 // --- sessionStorage: Sync --------------------------------------------------
 export const SYNC_SESSION_CHATS = 'tinfoil-sync-session-chats'

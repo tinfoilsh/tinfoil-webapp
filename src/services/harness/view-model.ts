@@ -2,14 +2,24 @@ import type {
   Attachment,
   Chat,
   Compaction,
+  ConnectorCallStatus,
   Message,
+  PromptInjectionCheckStatus,
+  PromptInjectionSummary,
   TimelineBlock,
   TitleState,
   Annotation as UIAnnotation,
+  WebSearchSource,
 } from '@/components/chat/types'
-import { DEFAULT_CHAT_TITLE, PLACEHOLDER_CHAT_TITLE } from '@/constants/chat'
+import {
+  DEFAULT_CHAT_TITLE,
+  GIF_IMAGE_TYPE,
+  PLACEHOLDER_CHAT_TITLE,
+} from '@/constants/chat'
+import { isTimerTool } from '@tinfoil/chat-client/timers'
 import { CHAT_END, COMPACTION_ROLE, WIDGET_PREFIX } from './protocol'
 import type {
+  ConnectorCall,
   QueueItem,
   ThreadSort,
   ThreadSummary,
@@ -41,9 +51,49 @@ const TITLE_STATES: ReadonlySet<string> = new Set<TitleState>([
   'generated',
   'manual',
 ])
+const INJECTION_STATUSES: ReadonlySet<string> =
+  new Set<PromptInjectionCheckStatus>([
+    'passed',
+    'blocked',
+    'unavailable',
+    'disabled',
+  ])
 
 const isTitleState = (state: string): state is TitleState =>
   TITLE_STATES.has(state)
+
+const injectionStatus = (
+  value: string | undefined,
+): PromptInjectionCheckStatus | undefined =>
+  value && INJECTION_STATUSES.has(value)
+    ? (value as PromptInjectionCheckStatus)
+    : undefined
+
+function promptInjectionSummary(
+  raw: NonNullable<WireBlock['display']>['promptInjection'],
+): PromptInjectionSummary | undefined {
+  const status = injectionStatus(raw?.status)
+  if (!status) return undefined
+  return {
+    status,
+    ...(raw?.passed !== undefined ? { passed: raw.passed } : {}),
+    ...(raw?.blocked !== undefined ? { blocked: raw.blocked } : {}),
+  }
+}
+
+function mapDisplaySources(
+  sources: NonNullable<WireBlock['display']>['sources'] | undefined,
+): WebSearchSource[] {
+  return (sources ?? []).map(({ url, title, snippet, injectionCheck }) => {
+    const check = injectionStatus(injectionCheck)
+    return {
+      url,
+      title,
+      ...(snippet !== undefined ? { snippet } : {}),
+      ...(check ? { injectionCheck: check } : {}),
+    }
+  })
+}
 
 // A tool status this client does not know shows as completed.
 const toolStatus = (status: string): ToolStatus =>
@@ -52,6 +102,7 @@ const toolStatus = (status: string): ToolStatus =>
 const isShownTool = (name = '') =>
   name === 'web_search' ||
   name === 'web_fetch' ||
+  isTimerTool(name) ||
   name.startsWith(WIDGET_PREFIX)
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -134,34 +185,84 @@ function toolBlock(block: WireBlock, streaming: boolean): TimelineBlock | null {
       ? 'completed'
       : 'failed'
   const timing = { startedAt: block.startedAt, endedAt: block.endedAt }
-  if (block.name === 'web_search')
+  if (block.name === 'web_search') {
+    const promptInjection = promptInjectionSummary(display?.promptInjection)
+    const searchStatus =
+      status === 'completed' && promptInjection?.status === 'blocked'
+        ? 'blocked'
+        : SEARCH_STATUS[status]
     return {
       type: 'web_search',
       id: block.id,
       state: {
         query: display?.query,
-        status: SEARCH_STATUS[status],
-        sources: display?.sources ?? [],
+        status: searchStatus,
+        sources: mapDisplaySources(display?.sources),
+        ...(promptInjection ? { promptInjection } : {}),
       },
       ...timing,
     }
+  }
   if (block.name === 'web_fetch') {
     const urls = fetchedUrls(block)
     if (!urls.length) return null
     const unread = unreadUrls(block.result)
+    const sources = mapDisplaySources(display?.sources)
+    const sourceChecks = new Map<string, PromptInjectionCheckStatus>()
+    for (const source of sources) {
+      if (source.injectionCheck)
+        sourceChecks.set(source.url, source.injectionCheck)
+    }
+    const failedChecks = new Map<
+      string,
+      PromptInjectionCheckStatus | undefined
+    >()
+    for (const entry of display?.failed ?? []) {
+      failedChecks.set(entry.url, injectionStatus(entry.injectionCheck))
+    }
+    const batchInjection = promptInjectionSummary(display?.promptInjection)
     return {
       type: 'url_fetches',
       id: block.id,
       ...timing,
-      fetches: urls.map((url, index) => ({
-        id: index ? `${toolCallId}-${index}` : toolCallId,
-        url,
-        status:
-          status === 'completed' && unread.has(url)
-            ? 'failed'
-            : FETCH_STATUS[status],
-        sources: display?.sources.filter((source) => source.url === url),
-      })),
+      fetches: urls.map((url, index) => {
+        const failedCheck = failedChecks.get(url)
+        const isFailed = failedChecks.has(url) || unread.has(url)
+        let fetchStatus: 'fetching' | 'completed' | 'failed' | 'blocked'
+        let check: PromptInjectionCheckStatus | undefined
+        if (status === 'running') {
+          fetchStatus = FETCH_STATUS.running
+        } else if (status === 'failed') {
+          fetchStatus = 'failed'
+          check =
+            batchInjection?.status === 'unavailable'
+              ? 'unavailable'
+              : failedCheck
+        } else if (isFailed) {
+          fetchStatus = failedCheck === 'blocked' ? 'blocked' : 'failed'
+          check = failedCheck
+        } else {
+          fetchStatus = 'completed'
+          check = sourceChecks.get(url)
+        }
+        return {
+          id: index ? `${toolCallId}-${index}` : toolCallId,
+          url,
+          status: fetchStatus,
+          sources: sources.filter((source) => source.url === url),
+          ...(check ? { injectionCheck: check } : {}),
+        }
+      }),
+    }
+  }
+  if (isTimerTool(block.name)) {
+    return {
+      type: 'timer_call',
+      id: block.id,
+      toolCallId,
+      name: block.name ?? '',
+      ...(block.result !== undefined ? { result: block.result } : {}),
+      ...timing,
     }
   }
   return {
@@ -170,6 +271,59 @@ function toolBlock(block: WireBlock, streaming: boolean): TimelineBlock | null {
     toolCallId,
     name: block.name ?? '',
     arguments: block.arguments ?? '',
+  }
+}
+
+// What a tool's result says it returned, when it is text.
+function outputOf(result: unknown): string | undefined {
+  return isRecord(result) && typeof result.output === 'string'
+    ? result.output
+    : undefined
+}
+
+// A call to a connector's tool shows what the harness reports of it, as a
+// search does. A call the user declined, or did not answer in time, says so;
+// an answer of a status this client does not know shows as declined. Only a
+// call of the reply still running waits for the user's approval.
+function connectorCallBlock(
+  block: WireBlock,
+  connector: ConnectorCall,
+  reported: ToolStatus,
+  streaming: boolean,
+): TimelineBlock {
+  const { approval } = connector
+  const answered =
+    approval && approval.status !== 'pending' && approval.status !== 'approved'
+  const status: ConnectorCallStatus = answered
+    ? approval.status === 'expired'
+      ? 'expired'
+      : 'declined'
+    : streaming
+      ? reported
+      : reported === 'completed'
+        ? 'completed'
+        : 'failed'
+  const output = outputOf(block.result)
+  return {
+    type: 'connector_call',
+    id: block.id,
+    toolCallId: block.toolCallId ?? block.id,
+    connector: { id: connector.id, name: connector.name, url: connector.url },
+    tool: connector.tool,
+    ...(connector.title ? { title: connector.title } : {}),
+    status,
+    arguments: block.arguments ?? '',
+    ...(output !== undefined ? { output } : {}),
+    ...(status === 'running' && approval?.status === 'pending' && approval.id
+      ? {
+          approval: {
+            id: approval.id,
+            ...(approval.expiresAt ? { expiresAt: approval.expiresAt } : {}),
+          },
+        }
+      : {}),
+    startedAt: block.startedAt,
+    endedAt: block.endedAt,
   }
 }
 
@@ -190,6 +344,11 @@ type ViewedAttachment = Pick<
 >
 
 export function attachmentView(a: ViewedAttachment): Attachment {
+  // A type the original names counts only when the chat keeps that file.
+  const animated =
+    a.kind === 'image' &&
+    (a.mimeType === GIF_IMAGE_TYPE ||
+      (!!a.hasOriginal && a.originalMimeType === GIF_IMAGE_TYPE))
   return {
     id: a.id,
     type: a.kind === 'image' ? 'image' : 'document',
@@ -201,6 +360,7 @@ export function attachmentView(a: ViewedAttachment): Attachment {
     ...(a.hasOriginal ? { hasOriginal: true } : {}),
     ...(a.originalFileName ? { originalFileName: a.originalFileName } : {}),
     ...(a.originalMimeType ? { originalMimeType: a.originalMimeType } : {}),
+    ...(animated ? { animated: true } : {}),
   }
 }
 // A queued turn's attachments that can be shown. One the chat already holds
@@ -320,6 +480,13 @@ export function messageView(
       return { ...block, type: 'content', content: block.content ?? '' }
     // A block of a type this client does not know has no view.
     if (block.type !== 'tool_call') return []
+    if (block.display?.connector)
+      return connectorCallBlock(
+        block,
+        block.display.connector,
+        toolStatus(block.display.status),
+        streaming,
+      )
     // A tool that is neither a search nor a widget, as the code an older
     // chat ran, has no view.
     if (!isShownTool(block.name)) return []
@@ -339,6 +506,7 @@ export function messageView(
     timeline,
     quote: message.quote,
     ...(message.answers?.length ? { answers: message.answers } : {}),
+    ...(message.model ? { model: message.model } : {}),
     modelDisplayName: message.modelDisplayName,
     attachments: message.attachments?.map(attachmentView),
     annotations: message.annotations?.flatMap(

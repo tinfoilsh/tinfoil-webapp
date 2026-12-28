@@ -71,6 +71,53 @@ afterEach(() => {
 })
 
 describe('WorkProcess once the run has finished', () => {
+  it('distinguishes declined connector calls from completed work', () => {
+    const call = {
+      type: 'connector_call',
+      id: 'page',
+      toolCallId: 'create',
+      connector: { id: 'docs', name: 'Docs', url: 'https://docs.test/mcp' },
+      tool: 'create_page',
+      arguments: '{}',
+      status: 'declined',
+    } satisfies WorkBlock
+    const view = renderWork([thinking('plan'), call])
+    expect(getHeader()).toHaveTextContent('Thought and tried to use Docs')
+    view.rerender(
+      <WorkProcess
+        blocks={[
+          call,
+          { ...call, id: 'next', toolCallId: 'retry', status: 'completed' },
+        ]}
+        isActive={false}
+        isDarkMode={false}
+      />,
+    )
+    expect(getHeader()).toHaveTextContent('Used Docs')
+  })
+
+  it('copies just the expanded thought and leaves the steps open', async () => {
+    const writeText = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValue()
+    const text = 'Check **both** sources.\n\nCompare the results.'
+    renderWork([
+      thinking('first'),
+      search('s1'),
+      thinking('last', { content: text, duration: 2 }),
+    ])
+    fireEvent.click(getHeader())
+    expect(screen.queryByRole('button', { name: 'Copy thought' })).toBeNull()
+    const last = screen.getByRole('button', { name: 'Thought for 2s' })
+    fireEvent.click(last)
+    const box = document.getElementById(last.getAttribute('aria-controls')!)!
+    fireEvent.click(within(box).getByRole('button', { name: 'Copy thought' }))
+    expect(await screen.findByText('Copied!')).toBeVisible()
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(text)
+    expect(last).toHaveAttribute('aria-expanded', 'true')
+    expect(getHeader()).toHaveAttribute('aria-expanded', 'true')
+  })
+
   it('collapses the steps behind a row naming them and expands on click', () => {
     renderWork([
       thinking('t0', { startedAt: 0, endedAt: 4_700 }),
@@ -183,6 +230,38 @@ describe('WorkProcess once the run has finished', () => {
   ])('names what its steps did: $label', ({ blocks, label }) => {
     renderWork(blocks)
     expect(getHeader()).toHaveTextContent(new RegExp(`^${label}$`))
+  })
+
+  it('renders folded narration inside expanded details without changing the summary label', () => {
+    renderWork([
+      search('s0'),
+      {
+        type: 'content',
+        id: 'c1',
+        content: 'Found the first report. Checking a second source.',
+      },
+      search('s2'),
+    ])
+
+    const header = screen.getByRole('button', {
+      name: 'Searched the web',
+    })
+    const details = document.getElementById(
+      header.getAttribute('aria-controls') ?? '',
+    ) as HTMLElement
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(details).toHaveAttribute('inert')
+
+    fireEvent.click(header)
+
+    expect(header).toHaveAttribute('aria-expanded', 'true')
+    expect(header).toHaveAccessibleName('Searched the web')
+    expect(details).not.toHaveAttribute('inert')
+    expect(
+      within(details).getByText(
+        'Found the first report. Checking a second source.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('names a research by its searches and the links it read', () => {

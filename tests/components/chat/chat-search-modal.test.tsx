@@ -214,7 +214,7 @@ describe('ChatSearchModal', () => {
     rerender({ searchEnabled: true, isPremium: false })
     expect(screen.queryByRole('option')).not.toBeInTheDocument()
     expect(
-      screen.getByText('Projects require a Pro subscription.'),
+      screen.getByText('Projects require a Tinfoil Chat subscription.'),
     ).toBeInTheDocument()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } })
     expect(screen.queryByText('Launch plan')).not.toBeInTheDocument()

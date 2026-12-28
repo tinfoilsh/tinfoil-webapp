@@ -2,6 +2,8 @@ import type { BrowserAction } from '@tinfoil/chat-client/types'
 import { z } from 'zod'
 import { BrowserError } from './errors'
 
+const MAX_FILL_TEXT_CHARS = 100_000
+
 export const actionSchema = z
   .object({
     action: z.enum([
@@ -26,7 +28,7 @@ export const actionSchema = z
     ]),
     tabId: z.number().int().positive().optional(),
     ref: z.string().max(200).optional(),
-    text: z.string().max(16_000).optional(),
+    text: z.string().max(MAX_FILL_TEXT_CHARS).optional(),
     url: z.string().max(4_000).optional(),
     key: z
       .enum([
@@ -95,7 +97,7 @@ export function controllableTabURL(tab: chrome.tabs.Tab): string {
   else return url.href
   throw new BrowserError(
     'PAGE_UNAVAILABLE',
-    `${reason} Switch to a regular website and continue in this chat.`,
+    `${reason} Use action "open" to open a website in a new tab.`,
   )
 }
 

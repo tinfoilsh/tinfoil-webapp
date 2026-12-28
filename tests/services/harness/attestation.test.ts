@@ -34,6 +34,19 @@ it('gives the verification center what verifying an AMD enclave proved', async (
   })
 })
 
+it('shows the hybrid key the SDK seals to when both keys are attested', async () => {
+  const hybrid = '44'.repeat(1216)
+  client.verify.mockResolvedValue(
+    fakeReport(VERIFICATION.toJSON(), {
+      hpkePublicKey: '22'.repeat(32),
+      hpkePQPublicKey: hybrid,
+    }),
+  )
+  const document = await verificationDocument()
+  expect(document.hpkePublicKey).toBe(hybrid)
+  expect(document.enclaveMeasurement.hpkePublicKey).toBe(hybrid)
+})
+
 it('fingerprints an Intel enclave by the registers its release fixes', async () => {
   const [mrtd, rtmr0, rtmr1, rtmr2, rtmr3] = ['a0', 'b0', 'c1', 'd2', 'e3'].map(
     (byte) => byte.repeat(48),

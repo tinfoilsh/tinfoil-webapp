@@ -4,15 +4,21 @@ import {
   type CloudKeySetupMode,
   type CloudKeySetupResult,
 } from '@/components/modals/cloud-sync-setup-mode'
+import { KeyQrScanner } from '@/components/modals/key-qr-scanner'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Modal, ModalTitle } from '@/components/ui/modal'
 import { PaperGrainTexture } from '@/components/ui/paper-grain-texture'
 import { cn } from '@/components/ui/utils'
 import { SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL } from '@/constants/storage-keys'
+import { useHasCamera } from '@/hooks/use-has-camera'
 import { useToast } from '@/hooks/use-toast'
 import { encryptionService } from '@/services/encryption/encryption-service'
-import { PasskeyTimeoutError, PrfNotSupportedError } from '@/services/passkey'
+import {
+  KeyChangedElsewhereError,
+  type StartFreshConfirmation,
+} from '@/services/keys/start-fresh'
+import { describePasskeySetupFailure } from '@/services/passkey'
 import { setCloudSyncEnabled as persistCloudSyncEnabled } from '@/utils/cloud-sync-settings'
 import { logError, logInfo } from '@/utils/error-handling'
 import { ArrowUpTrayIcon } from '@heroicons/react/24/outline'
@@ -21,6 +27,7 @@ import {
   TfDownload,
   TfFingerprint,
   TfKey,
+  TfQrCodeScan,
   TfRefresh,
   TfTinSad,
 } from '@tinfoilsh/tinfoil-icons'
@@ -46,24 +53,8 @@ const ILLUSTRATION_ICON_CLASS_NAME =
 const PASSKEY_SETUP_FAILED_DESCRIPTION =
   'Could not create passkey backup. You can try again later.'
 
-function getPasskeySetupFailure(error: unknown): {
-  title: string
-  description: string
-} | null {
-  if (error instanceof PrfNotSupportedError) {
-    return {
-      title: 'Passkey Provider Not Supported',
-      description: error.message,
-    }
-  }
-  if (error instanceof PasskeyTimeoutError) {
-    return {
-      title: 'Passkey Setup Timed Out',
-      description: error.message,
-    }
-  }
-  return null
-}
+const RESET_ELSEWHERE_DESCRIPTION =
+  'Cloud Sync was started fresh on another device, which deleted the chats stored in the cloud and made a new key. Unlock with the new key to keep syncing. Your old key is saved in Settings under Cloud Sync.'
 
 interface CloudSyncSetupModalBaseProps {
   isOpen: boolean
@@ -71,9 +62,16 @@ interface CloudSyncSetupModalBaseProps {
   onSetupComplete: (
     encryptionKey: string,
     mode: CloudKeySetupMode,
+    // The registry the user confirmed starting fresh over, for a start fresh.
+    startFresh?: StartFreshConfirmation,
   ) => Promise<CloudKeySetupResult>
+  // Reads the key registry for the user to confirm starting fresh over.
+  readStartFreshConfirmation: () => Promise<StartFreshConfirmation>
+  // A start fresh on another device replaced the key this one held. Starting
+  // fresh again would reset that device in turn, so it is only a secondary
+  // choice, for a user without the new key.
+  resetElsewhere?: boolean
   isDarkMode: boolean
-  prfSupported?: boolean
   manualRecoveryNeeded?: boolean
   passkeyRecoveryFailure?: 'auth_failed' | 'stale_backup' | null
   /**
@@ -91,12 +89,16 @@ type CloudSyncSetupModalProps = CloudSyncSetupModalBaseProps &
     | {
         passkeyRecoveryNeeded: true
         onRecoverWithPasskey: () => Promise<boolean>
-        onSetupNewKey?: () => Promise<string | null>
+        onSetupNewKey?: (
+          startFresh: StartFreshConfirmation,
+        ) => Promise<string | null>
       }
     | {
         passkeyRecoveryNeeded?: false
         onRecoverWithPasskey?: () => Promise<boolean>
-        onSetupNewKey?: () => Promise<string | null>
+        onSetupNewKey?: (
+          startFresh: StartFreshConfirmation,
+        ) => Promise<string | null>
       }
   )
 
@@ -108,15 +110,17 @@ type SetupStep =
   | 'restore-success'
   | 'passkey-recovery'
   | 'confirm-start-fresh'
+  | 'confirm-start-fresh-again'
   | 'setup-failed'
 
 export function CloudSyncSetupModal({
   isOpen,
   onClose,
   onSetupComplete,
+  readStartFreshConfirmation,
+  resetElsewhere = false,
   isDarkMode,
   passkeyRecoveryNeeded = false,
-  prfSupported = false,
   manualRecoveryNeeded = false,
   passkeyRecoveryFailure = null,
   onSkipRecovery,
@@ -128,7 +132,7 @@ export function CloudSyncSetupModal({
 }: CloudSyncSetupModalProps) {
   const initialStep: SetupStep = passkeyRecoveryNeeded
     ? 'passkey-recovery'
-    : manualRecoveryNeeded
+    : manualRecoveryNeeded || resetElsewhere
       ? 'generate-or-restore'
       : 'intro'
   const [currentStep, setCurrentStep] = useState<SetupStep>(initialStep)
@@ -141,8 +145,9 @@ export function CloudSyncSetupModal({
   const [recoveryFailed, setRecoveryFailed] = useState(false)
   const [isCopied, setIsCopied] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
+  const [isScanningKey, setIsScanningKey] = useState(false)
+  const hasCamera = useHasCamera()
   const [isStartingFresh, setIsStartingFresh] = useState(false)
-  const [keyAlreadyActivated, setKeyAlreadyActivated] = useState(false)
   const [setupErrorTitle, setSetupErrorTitle] = useState('Setup Failed')
   const [setupError, setSetupError] = useState('')
   const [setupFailedOrigin, setSetupFailedOrigin] = useState<
@@ -151,6 +156,11 @@ export function CloudSyncSetupModal({
   const [startFreshOrigin, setStartFreshOrigin] = useState<
     'passkey-recovery' | 'generate-or-restore'
   >('passkey-recovery')
+  const [startFresh, setStartFresh] = useState<StartFreshConfirmation | null>(
+    null,
+  )
+  const [startFreshKeyChanged, setStartFreshKeyChanged] = useState(false)
+  const startFreshReadRef = useRef(0)
   const { toast } = useToast()
   const copyTimeoutRef = useRef<NodeJS.Timeout | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -184,6 +194,35 @@ export function CloudSyncSetupModal({
     setCurrentStep('setup-failed')
   }
 
+  // The registry is read as the confirmation shows, so that starting fresh
+  // replaces the key the user confirmed it over, and refuses one another
+  // device registered meanwhile. Only the latest read, while the
+  // confirmation still shows, counts.
+  const confirmStartFresh = async (
+    origin: 'passkey-recovery' | 'generate-or-restore',
+    { keyChanged = false } = {},
+  ) => {
+    const read = ++startFreshReadRef.current
+    setStartFreshOrigin(origin)
+    setStartFresh(null)
+    setStartFreshKeyChanged(keyChanged)
+    setCurrentStep('confirm-start-fresh')
+    try {
+      const confirmation = await readStartFreshConfirmation()
+      if (read === startFreshReadRef.current) setStartFresh(confirmation)
+    } catch (error) {
+      if (read !== startFreshReadRef.current) return
+      logError('Failed to read the key registry before starting fresh', error, {
+        component: 'CloudSyncSetupModal',
+        action: 'confirmStartFresh',
+      })
+      setSetupError(
+        "We couldn't check your cloud data. Check your connection and try again.",
+      )
+      enterSetupFailed()
+    }
+  }
+
   const handleMaybeLater = () => {
     localStorage.setItem(SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL, 'true')
     onClose()
@@ -200,7 +239,7 @@ export function CloudSyncSetupModal({
           enterSetupFailed('passkey')
         }
       } catch (error) {
-        const failure = getPasskeySetupFailure(error)
+        const failure = describePasskeySetupFailure(error)
         if (failure) {
           setSetupError(failure.description)
           enterSetupFailed('passkey', failure.title)
@@ -223,11 +262,11 @@ export function CloudSyncSetupModal({
   const handleGenerateKey = async () => {
     setIsProcessing(true)
     try {
-      // A key whose setup failed may already be saved, so another try keeps
-      // it rather than leaving the user with a saved key that opens nothing.
+      // A key whose setup failed may still have been registered, so another
+      // try keeps it rather than generating one the account then refuses.
       const newKey = generatedKey ?? (await encryptionService.generateKey())
       const keySetupMode = await determineGeneratedKeySetupMode({
-        manualRecoveryNeeded,
+        manualRecoveryNeeded: manualRecoveryNeeded || resetElsewhere,
       })
       setGeneratedKey(newKey)
       setGeneratedKeyMode(keySetupMode)
@@ -241,8 +280,7 @@ export function CloudSyncSetupModal({
       // data (start_fresh), so it must never happen on a single click —
       // route through the explicit confirmation step first.
       if (keySetupMode === 'explicitStartFresh') {
-        setStartFreshOrigin('generate-or-restore')
-        setCurrentStep('confirm-start-fresh')
+        await confirmStartFresh('generate-or-restore')
         return
       }
 
@@ -259,38 +297,35 @@ export function CloudSyncSetupModal({
     }
   }
 
-  // When the user has a PRF-capable passkey, the passkey wraps the
-  // encryption key for them — they don't need to manually save a recovery
-  // copy. Skip the "Save this key securely" step and complete the flow
-  // immediately. They can reveal the backup key from Settings later if
-  // they want a paper copy.
+  // A key is shown as the one to save only once the account holds it, so a
+  // key whose registration failed is never kept as a backup.
   const proceedWithGeneratedKey = async (
     newKey: string,
     keySetupMode: CloudKeySetupMode,
   ) => {
-    if (prfSupported && !manualRecoveryNeeded) {
-      const result = await onSetupComplete(newKey, keySetupMode)
-      if (result.ok) {
-        persistCloudSyncEnabled(true)
-        setKeyAlreadyActivated(true)
-        setCurrentStep('key-display')
+    const result = await onSetupComplete(
+      newKey,
+      keySetupMode,
+      startFresh ?? undefined,
+    )
+    if (!result.ok) {
+      if (result.reason === 'key_changed') {
+        await confirmStartFresh('generate-or-restore', { keyChanged: true })
         return
       }
-      // Fall through to the manual key-display step so the user can
-      // save the key and retry via Done, but tell them why the
-      // automatic activation did not complete.
       const { description } = describeCloudKeySetupFailure(result.reason)
       setSetupError(description)
       enterSetupFailed()
       return
     }
-
+    persistCloudSyncEnabled(true)
     setCurrentStep('key-display')
   }
 
   const handleRestoreKey = async () => {
     if (!inputKey.trim()) return
 
+    setIsScanningKey(false)
     setIsProcessing(true)
     try {
       const result = await onSetupComplete(inputKey, 'recoverExisting')
@@ -451,38 +486,9 @@ ${generatedKey.replace('key_', '')}
   const handleComplete = () => {
     if (!generatedKey) return
 
-    if (keyAlreadyActivated) {
-      localStorage.setItem(SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL, 'true')
-      persistCloudSyncEnabled(true)
-      onClose()
-      return
-    }
-
-    setIsProcessing(true)
-    void onSetupComplete(generatedKey, generatedKeyMode)
-      .then((result) => {
-        if (!result.ok) {
-          const { description } = describeCloudKeySetupFailure(result.reason)
-          setSetupError(description)
-          enterSetupFailed()
-          return
-        }
-
-        localStorage.setItem(SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL, 'true')
-        persistCloudSyncEnabled(true)
-        onClose()
-      })
-      .catch((error) => {
-        setSetupError(
-          error instanceof Error
-            ? error.message
-            : 'Failed to finish cloud sync setup',
-        )
-        enterSetupFailed()
-      })
-      .finally(() => {
-        setIsProcessing(false)
-      })
+    localStorage.setItem(SETTINGS_HAS_SEEN_CLOUD_SYNC_MODAL, 'true')
+    persistCloudSyncEnabled(true)
+    onClose()
   }
 
   const renderIntroStep = () => (
@@ -573,58 +579,83 @@ ${generatedKey.replace('key_', '')}
           as="h2"
           className="text-balance text-center text-xl font-bold leading-7"
         >
-          Encryption Key
+          {resetElsewhere ? 'Cloud Sync Was Reset' : 'Encryption Key'}
         </ModalTitle>
         <p className="text-balance text-center text-sm leading-relaxed text-content-secondary">
-          {manualRecoveryNeeded
-            ? 'Restore your existing encryption key to unlock cloud data, or explicitly start fresh with a new key.'
-            : 'This device does not have a passkey. You can generate a new personal encryption key or restore an existing one from another device. Your chats will be encrypted and synced with this personal key.'}
+          {resetElsewhere
+            ? RESET_ELSEWHERE_DESCRIPTION
+            : manualRecoveryNeeded
+              ? 'Restore your existing encryption key to unlock cloud data, or explicitly start fresh with a new key.'
+              : 'This device does not have a passkey. You can generate a new personal encryption key or restore an existing one from another device. Your chats will be encrypted and synced with this personal key.'}
         </p>
       </div>
 
-      <div className={`mt-auto pt-4 ${BUTTON_COLUMN_CLASS_NAME}`}>
-        <div className="w-full space-y-3">
-          <p className="text-center text-sm font-medium text-content-primary">
-            Have an existing key?
-          </p>
+      {resetElsewhere ? (
+        <div className="mx-auto mt-auto flex flex-col items-center gap-3 pt-4">
           <Button
             variant="solid"
             size="landing"
             chevron
             onClick={() => setCurrentStep('restore-key')}
             disabled={isProcessing}
-            className="w-full"
           >
-            Restore Encryption Key
+            Enter New Key
           </Button>
-        </div>
-        <div className="w-full space-y-3">
-          <p className="text-center text-sm font-medium text-content-primary">
-            {manualRecoveryNeeded ? 'Need a new key?' : 'First time set up?'}
-          </p>
           <Button
-            variant="landingOutline"
-            size="landing"
-            chevron
+            variant="ghost"
+            size="landingSm"
             onClick={handleGenerateKey}
             disabled={isProcessing}
-            className="w-full"
+            className="text-content-muted hover:bg-transparent hover:text-content-secondary"
           >
-            {isProcessing && (
-              <PiSpinner
-                data-testid="generate-key-spinner"
-                aria-hidden
-                className="h-4 w-4 animate-spin"
-              />
-            )}
-            {isProcessing
-              ? 'Generating...'
-              : manualRecoveryNeeded
-                ? 'Start Fresh'
-                : 'Generate Encryption Key'}
+            I don&apos;t have the new key
           </Button>
         </div>
-      </div>
+      ) : (
+        <div className={`mt-auto pt-4 ${BUTTON_COLUMN_CLASS_NAME}`}>
+          <div className="w-full space-y-3">
+            <p className="text-center text-sm font-medium text-content-primary">
+              Have an existing key?
+            </p>
+            <Button
+              variant="solid"
+              size="landing"
+              chevron
+              onClick={() => setCurrentStep('restore-key')}
+              disabled={isProcessing}
+              className="w-full"
+            >
+              Restore Encryption Key
+            </Button>
+          </div>
+          <div className="w-full space-y-3">
+            <p className="text-center text-sm font-medium text-content-primary">
+              {manualRecoveryNeeded ? 'Need a new key?' : 'First time set up?'}
+            </p>
+            <Button
+              variant="landingOutline"
+              size="landing"
+              chevron
+              onClick={handleGenerateKey}
+              disabled={isProcessing}
+              className="w-full"
+            >
+              {isProcessing && (
+                <PiSpinner
+                  data-testid="generate-key-spinner"
+                  aria-hidden
+                  className="h-4 w-4 animate-spin"
+                />
+              )}
+              {isProcessing
+                ? 'Generating...'
+                : manualRecoveryNeeded
+                  ? 'Start Fresh'
+                  : 'Generate Encryption Key'}
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   )
 
@@ -708,10 +739,9 @@ ${generatedKey.replace('key_', '')}
         size="landing"
         chevron
         onClick={handleComplete}
-        disabled={isProcessing}
         className="mx-auto mt-auto"
       >
-        {isProcessing ? 'Setting up...' : "Let's go!"}
+        {"Let's go!"}
       </Button>
     </div>
   )
@@ -729,7 +759,9 @@ ${generatedKey.replace('key_', '')}
         </ModalTitle>
 
         <p className="text-balance text-center text-sm text-content-secondary">
-          Enter or upload your personal encryption key.
+          {hasCamera
+            ? 'Enter, upload or scan your personal encryption key.'
+            : 'Enter or upload your personal encryption key.'}
         </p>
       </div>
 
@@ -746,32 +778,54 @@ ${generatedKey.replace('key_', '')}
         className="flex flex-1 flex-col items-center justify-center gap-2"
         id="encryption-key-form"
       >
-        <div className="flex w-full max-w-xs gap-2">
-          <input
-            type="text"
-            value={inputKey}
-            onChange={(e) => setInputKey(e.target.value)}
-            placeholder="Enter encryption key"
-            autoComplete="off"
-            className="flex-1 rounded-lg border border-blue-500 bg-surface-input px-3 py-2 text-sm text-content-primary placeholder:text-content-muted focus:outline-none focus:ring-2 focus:ring-blue-500"
+        {isScanningKey ? (
+          <KeyQrScanner
+            onScan={(text) => {
+              setInputKey(text.trim())
+              setIsScanningKey(false)
+            }}
+            onClose={() => setIsScanningKey(false)}
           />
-          <input
-            ref={fileInputRef}
-            type="file"
-            onChange={handleFileSelect}
-            className="hidden"
-          />
-          <Button
-            variant="landingOutline"
-            size="icon"
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="shrink-0"
-            title="Upload PEM file"
-          >
-            <ArrowUpTrayIcon className="h-5 w-5" />
-          </Button>
-        </div>
+        ) : (
+          <div className="flex w-full max-w-xs gap-2">
+            <input
+              type="text"
+              value={inputKey}
+              onChange={(e) => setInputKey(e.target.value)}
+              placeholder="Enter encryption key"
+              autoComplete="off"
+              className="flex-1 rounded-lg border border-blue-500 bg-surface-input px-3 py-2 text-sm text-content-primary placeholder:text-content-muted focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <input
+              ref={fileInputRef}
+              type="file"
+              onChange={handleFileSelect}
+              className="hidden"
+            />
+            <Button
+              variant="landingOutline"
+              size="icon"
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="shrink-0"
+              title="Upload PEM file"
+            >
+              <ArrowUpTrayIcon className="h-5 w-5" />
+            </Button>
+            {hasCamera && (
+              <Button
+                variant="landingOutline"
+                size="icon"
+                type="button"
+                onClick={() => setIsScanningKey(true)}
+                className="shrink-0"
+                title="Scan QR code"
+              >
+                <TfQrCodeScan className="h-5 w-5" aria-hidden="true" />
+              </Button>
+            )}
+          </div>
+        )}
         {isDragging && (
           <p className="text-center text-sm text-blue-500">
             Drop your PEM file here
@@ -786,13 +840,14 @@ ${generatedKey.replace('key_', '')}
           chevron
           back
           type="button"
-          onClick={() =>
+          onClick={() => {
+            setIsScanningKey(false)
             setCurrentStep(
               passkeyRecoveryNeeded
                 ? 'passkey-recovery'
                 : 'generate-or-restore',
             )
-          }
+          }}
           className="w-full min-w-[6rem]"
         >
           Back
@@ -915,15 +970,14 @@ ${generatedKey.replace('key_', '')}
     }
   }
 
-  const handleStartFresh = async () => {
+  const handleStartFresh = async (confirmed: StartFreshConfirmation) => {
     if (!onSetupNewKey) return
     setIsStartingFresh(true)
     try {
-      const key = await onSetupNewKey()
+      const key = await onSetupNewKey(confirmed)
       if (key) {
         setGeneratedKey(key)
         setGeneratedKeyMode('explicitStartFresh')
-        setKeyAlreadyActivated(true)
         setCurrentStep('key-display')
       } else {
         setSetupError(
@@ -932,7 +986,11 @@ ${generatedKey.replace('key_', '')}
         enterSetupFailed()
       }
     } catch (error) {
-      const failure = getPasskeySetupFailure(error)
+      if (error instanceof KeyChangedElsewhereError) {
+        await confirmStartFresh('passkey-recovery', { keyChanged: true })
+        return
+      }
+      const failure = describePasskeySetupFailure(error)
       if (failure) {
         setSetupError(failure.description)
         enterSetupFailed('manual', failure.title)
@@ -964,12 +1022,13 @@ ${generatedKey.replace('key_', '')}
           as="h2"
           className="text-balance text-center text-xl font-bold leading-7"
         >
-          Unlock Your Chats
+          {resetElsewhere ? 'Cloud Sync Was Reset' : 'Unlock Your Chats'}
         </ModalTitle>
 
         <p className="text-balance text-center text-sm text-content-secondary">
-          Your encrypted chats are stored in the cloud. Authenticate with your
-          passkey to recover your encryption key on this device.
+          {resetElsewhere
+            ? RESET_ELSEWHERE_DESCRIPTION
+            : 'Your encrypted chats are stored in the cloud. Authenticate with your passkey to recover your encryption key on this device.'}
         </p>
 
         {recoveryFailed && (
@@ -1005,7 +1064,12 @@ ${generatedKey.replace('key_', '')}
           </div>
         </div>
 
-        <div className="grid w-fit grid-cols-1 gap-2 sm:grid-cols-2">
+        <div
+          className={cn(
+            'grid w-fit grid-cols-1 gap-2',
+            !resetElsewhere && 'sm:grid-cols-2',
+          )}
+        >
           <Button
             variant="landingOutline"
             size="landing"
@@ -1015,25 +1079,33 @@ ${generatedKey.replace('key_', '')}
             className="w-full"
           >
             <TfKey className="h-4 w-4" aria-hidden="true" />
-            Enter Key Manually
+            {resetElsewhere ? 'Enter New Key' : 'Enter Key Manually'}
           </Button>
 
-          {onSetupNewKey && (
-            <Button
-              variant="landingOutline"
-              size="landing"
-              chevron
-              onClick={() => {
-                setStartFreshOrigin('passkey-recovery')
-                setCurrentStep('confirm-start-fresh')
-              }}
-              disabled={isRecovering || isStartingFresh}
-              className="w-full"
-            >
-              <TfRefresh className="h-4 w-4" aria-hidden="true" />
-              Start Fresh
-            </Button>
-          )}
+          {onSetupNewKey &&
+            (resetElsewhere ? (
+              <Button
+                variant="ghost"
+                size="landingSm"
+                onClick={() => void confirmStartFresh('passkey-recovery')}
+                disabled={isRecovering || isStartingFresh}
+                className="text-content-muted hover:bg-transparent hover:text-content-secondary"
+              >
+                I don&apos;t have the new key
+              </Button>
+            ) : (
+              <Button
+                variant="landingOutline"
+                size="landing"
+                chevron
+                onClick={() => void confirmStartFresh('passkey-recovery')}
+                disabled={isRecovering || isStartingFresh}
+                className="w-full"
+              >
+                <TfRefresh className="h-4 w-4" aria-hidden="true" />
+                Start Fresh
+              </Button>
+            ))}
         </div>
       </div>
 
@@ -1050,6 +1122,7 @@ ${generatedKey.replace('key_', '')}
   )
 
   const handleConfirmStartFresh = async () => {
+    if (!startFresh) return
     if (startFreshOrigin === 'generate-or-restore') {
       if (!generatedKey) return
       setIsStartingFresh(true)
@@ -1069,7 +1142,7 @@ ${generatedKey.replace('key_', '')}
       }
       return
     }
-    await handleStartFresh()
+    await handleStartFresh(startFresh)
   }
 
   const renderConfirmStartFreshStep = () => (
@@ -1086,15 +1159,25 @@ ${generatedKey.replace('key_', '')}
 
         <p className="text-balance text-center text-sm text-content-secondary">
           Starting fresh will generate a new encryption key that is not
-          compatible with your existing one.
+          compatible with your existing one. Your other devices will need to
+          unlock again with it.
         </p>
+
+        {startFreshKeyChanged && (
+          <div className="rounded-lg border border-highlight/30 bg-primary/10 p-3">
+            <p className="text-balance text-center text-xs text-highlight">
+              {describeCloudKeySetupFailure('key_changed').description}
+            </p>
+          </div>
+        )}
       </div>
 
       <div className="flex flex-1 items-center justify-center">
         <div className="max-w-sm rounded-lg border border-red-500/30 bg-red-500/10 p-4">
           <p className="text-balance text-center text-sm font-semibold text-red-700 dark:text-red-400">
-            Your existing encrypted cloud data will be deleted. All your
-            conversations and settings encrypted with the old key will be lost.
+            Everything this account keeps in the cloud will be permanently
+            deleted on every device: chats and their files, projects, settings,
+            plugins and shared links. Chats kept only on this device stay.
           </p>
         </div>
       </div>
@@ -1105,7 +1188,10 @@ ${generatedKey.replace('key_', '')}
           size="landing"
           chevron
           back
-          onClick={() => setCurrentStep(startFreshOrigin)}
+          onClick={() => {
+            startFreshReadRef.current += 1
+            setCurrentStep(startFreshOrigin)
+          }}
           disabled={isStartingFresh}
           className="w-full min-w-[7rem]"
         >
@@ -1116,11 +1202,62 @@ ${generatedKey.replace('key_', '')}
           variant="solid"
           size="landing"
           chevron
+          onClick={() => setCurrentStep('confirm-start-fresh-again')}
+          disabled={!startFresh}
+          className="w-full min-w-[7rem] border-red-600 bg-red-600 hover:border-red-700 hover:bg-red-700"
+        >
+          Yes, start fresh
+        </Button>
+      </div>
+    </div>
+  )
+
+  const renderConfirmStartFreshAgainStep = () => (
+    <div className="flex h-full flex-col gap-8">
+      <TfTinSad className={ILLUSTRATION_ICON_CLASS_NAME} aria-hidden="true" />
+
+      <div className="space-y-3">
+        <ModalTitle
+          as="h2"
+          className="text-balance text-center text-xl font-bold leading-7"
+        >
+          Are you absolutely sure?
+        </ModalTitle>
+
+        <p className="text-balance text-center text-sm text-content-secondary">
+          This cannot be undone. If another device or your password manager has
+          your {resetElsewhere ? 'new' : 'current'} key, go back and use it
+          instead.
+        </p>
+      </div>
+
+      <div className="mx-auto mt-auto grid w-fit grid-cols-1 gap-2 pt-4 sm:grid-cols-2">
+        {/* Going back takes the place the first confirmation's button had, so
+            a double click there never confirms both. */}
+        <Button
+          variant="solid"
+          size="landing"
+          chevron
           onClick={handleConfirmStartFresh}
           disabled={isStartingFresh}
           className="w-full min-w-[7rem] border-red-600 bg-red-600 hover:border-red-700 hover:bg-red-700"
         >
-          {isStartingFresh ? 'Creating...' : 'Yes, start fresh'}
+          {isStartingFresh ? 'Deleting...' : 'Delete and start fresh'}
+        </Button>
+
+        <Button
+          variant="landingOutline"
+          size="landing"
+          chevron
+          back
+          onClick={() => {
+            startFreshReadRef.current += 1
+            setCurrentStep(startFreshOrigin)
+          }}
+          disabled={isStartingFresh}
+          className="w-full min-w-[7rem]"
+        >
+          Go Back
         </Button>
       </div>
     </div>
@@ -1144,6 +1281,8 @@ ${generatedKey.replace('key_', '')}
         return renderPasskeyRecoveryStep()
       case 'confirm-start-fresh':
         return renderConfirmStartFreshStep()
+      case 'confirm-start-fresh-again':
+        return renderConfirmStartFreshAgainStep()
     }
   }
 

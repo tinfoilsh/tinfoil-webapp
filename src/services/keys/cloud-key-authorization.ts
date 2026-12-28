@@ -7,6 +7,7 @@ import {
   CloudKeySetupError,
   validateCurrentPrimaryKey,
 } from './cloud-key-preflight'
+import { startFreshRefusal, type StartFreshConfirmation } from './start-fresh'
 export type CloudKeyAuthorizationMode = 'validated' | 'explicit_start_fresh'
 export async function getCurrentCloudKeyAuthorizationMode(): Promise<CloudKeyAuthorizationMode | null> {
   return (await validateCurrentPrimaryKey()).canWrite ? 'validated' : null
@@ -56,16 +57,22 @@ export async function authorizeCurrentPrimaryKeyOrThrow(): Promise<void> {
     { keyless: true },
   )
 }
-export async function registerStartFreshKeyIfNeeded() {
+export async function registerStartFreshKeyIfNeeded(
+  confirmation: StartFreshConfirmation,
+) {
   const validation = await validateCurrentPrimaryKey()
   if (validation.remoteState === 'unknown')
     throw new CloudKeySetupError(validation.message, 'unknown')
   const { current } = validation
   if (current.key_id && validation.canWrite) return
-  await registerKey({
-    keyB64: requirePrimaryKeyB64(),
-    ifMatch: current.etag || '*',
-    createdVia: 'start_fresh',
-    idempotencyKey: newIdempotencyKey(),
-  })
+  try {
+    await registerKey({
+      keyB64: requirePrimaryKeyB64(),
+      ifMatch: confirmation.etag,
+      createdVia: 'start_fresh',
+      idempotencyKey: newIdempotencyKey(),
+    })
+  } catch (error) {
+    throw startFreshRefusal(error)
+  }
 }

@@ -1,19 +1,30 @@
-import { isPresetModelAvailable } from '@/components/chat/prompts/preset-settings'
+import {
+  isPresetModelAvailable,
+  isValidReasoningEffort,
+} from '@/components/chat/prompts/preset-settings'
 import type {
   Chat,
   Message,
   QueuedMessage,
   Attachment as UIAttachment,
 } from '@/components/chat/types'
+import type { ReasoningEffort } from '@/config/models'
 import { DEFAULT_CHAT_TITLE, TEMPORARY_CHAT_TITLE } from '@/constants/chat'
 import {
   ENCRYPTION_KEY_CHANGED_EVENT,
   encryptionService,
 } from '@/services/encryption/encryption-service'
 import { useReloadHold } from '@/services/reload-when-updated'
+import { chatStorageScope } from '@/services/storage/indexed-db'
 import { workspaceStorageKey } from '@/services/workspaces'
 import { uint8ArrayToBase64 } from '@/utils/binary-codec'
 import { logError } from '@/utils/error-handling'
+import { pickedAsGif } from '@/utils/file-types'
+import {
+  extractLatestTimerDirective,
+  timerWakeupPrompt,
+  type ScheduledTimer,
+} from '@tinfoil/chat-client/timers'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { chatActions } from './chat-actions'
 import { useChatList } from './chat-list'
@@ -22,7 +33,12 @@ import { chatTurns } from './chat-turns'
 import { uploadsAsImage } from './composer'
 import { deviceThreads, storeCutOff, storeRun } from './device-threads'
 import { drawsArtifact, FollowedArtifacts } from './followed-artifacts'
-import { localThreadStore, memoryThreadStore } from './local-threads'
+import { claimGuestChats, useGuestHistory } from './guest-history'
+import {
+  localDocumentText,
+  localThreadStore,
+  memoryThreadStore,
+} from './local-threads'
 import { OpenAttachments } from './open-attachments'
 import {
   onDevice,
@@ -46,6 +62,7 @@ import {
 import {
   cutOffReplies,
   initialChat,
+  isRunning,
   isStopping,
   withReplies,
   type ChatState,
@@ -64,6 +81,7 @@ import type {
   Message as WireMessage,
 } from './types'
 import {
+  attachmentView,
   compactable,
   compactedView,
   compactionViews,
@@ -75,9 +93,11 @@ import {
   threadView,
   type ShownMessage,
 } from './view-model'
+import { WebTimerManager } from './web-timers'
 
 // A chat none of whose answers are saving.
 const NO_ANSWER_SAVES: Record<string, AnswerSaveStatus> = {}
+const BROWSER_IMAGE = /^image\/(?:jpeg|png|gif|webp|bmp)$/i
 
 export interface ThreadRoute {
   // The route names a chat stored on this device (/chat/local/:id).
@@ -117,6 +137,8 @@ export function useThread(
         presetChosen: false,
         chosenPresetId: null,
         modelChosen: false,
+        reasoningEffortChosen: false,
+        thinkingChosen: false,
         research: false,
       }),
       controller: new RunController(
@@ -199,7 +221,7 @@ export function useThread(
     [open],
   )
   const device = useMemo(
-    () => localThreadStore(api.userId ? 'device' : 'tab'),
+    () => localThreadStore(chatStorageScope(api.userId)),
     [api.userId],
   )
   const { order } = useChatOrder()
@@ -265,6 +287,10 @@ export function useThread(
       chosenPresetId: null,
       modelChosen: false,
       webSearch: undefined,
+      reasoningEffort: undefined,
+      reasoningEffortChosen: false,
+      thinkingEnabled: undefined,
+      thinkingChosen: false,
       research: false,
     }))
   }, [controller, attachments, open])
@@ -282,6 +308,8 @@ export function useThread(
       (candidate) => candidate?.id === presetIdOf(current, profile),
     )
     if (!preset) return {}
+    const canOverrideReasoning =
+      !cloud || session?.features.promptPresetReasoning === true
     return {
       ...(!current.modelChosen &&
       typeof preset.model === 'string' &&
@@ -291,6 +319,16 @@ export function useThread(
       ...(current.webSearch === undefined &&
       typeof preset.webSearchEnabled === 'boolean'
         ? { webSearchEnabled: preset.webSearchEnabled }
+        : {}),
+      ...(canOverrideReasoning &&
+      !current.thinkingChosen &&
+      typeof preset.thinkingEnabled === 'boolean'
+        ? { thinkingEnabled: preset.thinkingEnabled }
+        : {}),
+      ...(canOverrideReasoning &&
+      !current.reasoningEffortChosen &&
+      isValidReasoningEffort(preset.reasoningEffort)
+        ? { reasoningEffort: preset.reasoningEffort }
         : {}),
     }
   }
@@ -416,7 +454,12 @@ export function useThread(
     patch({ loadingId: threadId, temporary: false, local })
     try {
       const store = local ? deviceStore : cloudStore
-      const thread = await store.get(threadId)
+      let thread = await store.get(threadId)
+      if (!thread && local && api.userId && shown()) {
+        // Signing in returns to the guest chat's local URL.
+        await claimGuestChats(api)
+        thread = await store.get(threadId)
+      }
       if (!shown()) return { status: 'superseded' }
       if (!thread) {
         patch({ temporary: false, local, notFound: true, failedId: threadId })
@@ -431,6 +474,15 @@ export function useThread(
         presetChosen: true,
         chosenPresetId: thread.presetId ?? null,
         webSearch: undefined,
+        reasoningEffort: isValidReasoningEffort(thread.reasoningEffort)
+          ? thread.reasoningEffort
+          : undefined,
+        reasoningEffortChosen: false,
+        thinkingEnabled:
+          typeof thread.thinkingEnabled === 'boolean'
+            ? thread.thinkingEnabled
+            : undefined,
+        thinkingChosen: false,
       })
       // A run of the chat may still be live: one this page started, one a
       // reloaded page left behind, or one the harness names.
@@ -494,6 +546,51 @@ export function useThread(
   const openState = useStore(open)
   const state = useStore(controller.view)
   const deviceRuns = useStore(controller.deviceRuns)
+  const fireTimerRef = useRef<
+    (threadId: string, timer: ScheduledTimer) => boolean
+  >(() => false)
+  const timers = useMemo(
+    () =>
+      new WebTimerManager((threadId, timer) =>
+        fireTimerRef.current(threadId, timer),
+      ),
+    [],
+  )
+  useEffect(() => () => timers.dispose(), [timers])
+  const activeTimers = useStore(timers.active)
+  const appliedTimerMessage = useRef<string | null>(null)
+  const wasRunning = useRef(false)
+  fireTimerRef.current = (threadId, timer) => {
+    const current = open.get()
+    if (current.id !== threadId || current.loadingId) return false
+    const pendingMove = moving.get(threadId)
+    if (pendingMove) {
+      void pendingMove.then(
+        () => timers.flushDue(),
+        () => timers.flushDue(),
+      )
+      return false
+    }
+    const view = controller.view.get()
+    if (view.flagged) {
+      timers.cancel(threadId)
+      return false
+    }
+    if (isRunning(view)) return false
+    const sent = turns.send({ content: timerWakeupPrompt(timer.reason) })
+    if (!sent) return false
+    void sent.catch(report)
+    return true
+  }
+  useGuestHistory(
+    api,
+    cloud &&
+      keyReady &&
+      profileReady &&
+      !openState.loadingId &&
+      !deviceRuns.size,
+    actions.moveToCloud,
+  )
   const canceledMessages = useStore(controller.canceled)
   const truncatedMessages = useStore(controller.truncated)
   const answerSaves = useStore(answers.status)
@@ -555,6 +652,15 @@ export function useThread(
         chosenPresetId: thread.presetId ?? null,
         presetChosen: true,
         webSearch: undefined,
+        reasoningEffort: isValidReasoningEffort(thread.reasoningEffort)
+          ? thread.reasoningEffort
+          : undefined,
+        reasoningEffortChosen: false,
+        thinkingEnabled:
+          typeof thread.thinkingEnabled === 'boolean'
+            ? thread.thinkingEnabled
+            : undefined,
+        thinkingChosen: false,
       })
     })().catch((cause) => {
       if (cancelled || !shown()) return
@@ -641,6 +747,7 @@ export function useThread(
       currentKey = nextKey
       clearCloud()
       followed.clear()
+      timers.clearAll()
       if (onDevice(open.get())) return
       reset()
       opened.current = null
@@ -651,7 +758,7 @@ export function useThread(
       window.removeEventListener(ENCRYPTION_KEY_CHANGED_EVENT, clear)
       reset()
     }
-  }, [reset, clearCloud, followed, open, controller])
+  }, [reset, clearCloud, followed, timers, open, controller])
   // Converts a file into the descriptor the turn that uses it sends. An
   // image's descriptor carries the copy the harness gives models; the file
   // itself is kept apart, to show and download. The harness keeps the file a
@@ -700,13 +807,29 @@ export function useThread(
         chosenPresetId: next,
         modelChosen: false,
         webSearch: undefined,
+        reasoningEffort: undefined,
+        reasoningEffortChosen: false,
+        thinkingEnabled: undefined,
+        thinkingChosen: false,
       })
       return
     }
     patch({ presetChosen: true, chosenPresetId: next })
     const summary = await actions.update(threadId, { presetId: next })
     if (summary && open.get().id === threadId)
-      patch({ model: summary.model, webSearch: undefined })
+      patch({
+        model: summary.model,
+        webSearch: undefined,
+        reasoningEffort: isValidReasoningEffort(summary.reasoningEffort)
+          ? summary.reasoningEffort
+          : undefined,
+        reasoningEffortChosen: false,
+        thinkingEnabled:
+          typeof summary.thinkingEnabled === 'boolean'
+            ? summary.thinkingEnabled
+            : undefined,
+        thinkingChosen: false,
+      })
   }
   function newChat(options: { local?: boolean } = {}) {
     opened.current = null
@@ -720,11 +843,43 @@ export function useThread(
   const choice = presetChoice()
   const model = choice.model ?? (openState.model || pickedModel)
   const webSearch = openState.webSearch ?? choice.webSearchEnabled
+  const reasoningEffort = openState.reasoningEffort ?? choice.reasoningEffort
+  const thinkingEnabled = openState.thinkingEnabled ?? choice.thinkingEnabled
   const presetId = presetIdOf(openState, profile)
   const running =
     state.status === 'submitting' ||
     state.status === 'streaming' ||
     state.status === 'queued'
+  useEffect(() => {
+    const justFinished = wasRunning.current && !running
+    wasRunning.current = running
+    if (!justFinished || state.status !== 'idle' || state.stopping) return
+    const threadId = open.get().id
+    if (!threadId) return
+    const latestAssistant = [...state.messages]
+      .reverse()
+      .find((m) => m.role === 'assistant')
+    if (!latestAssistant || appliedTimerMessage.current === latestAssistant.id)
+      return
+    appliedTimerMessage.current = latestAssistant.id
+    const directive = extractLatestTimerDirective(state.messages)
+    if (!directive) return
+    if (directive.kind === 'set') {
+      timers.set(threadId, directive.timer)
+    } else {
+      timers.cancel(threadId)
+    }
+  }, [running, state.status, state.stopping, state.messages, open, timers])
+  useEffect(() => {
+    if (state.flagged && id) {
+      timers.cancel(id)
+    }
+  }, [state.flagged, id, timers])
+  useEffect(() => {
+    if (!running && !openState.loadingId && id && !state.flagged) {
+      timers.flushDue()
+    }
+  }, [id, openState.loadingId, running, state.flagged, timers])
   // A compaction the user asked for runs without a reply of its own.
   const compacting = running && !!state.compactTurn
   const isLocalChat = local && !temporary
@@ -801,10 +956,14 @@ export function useThread(
       running && !compacting && !stopped && m === state.messages.at(-1),
     )
     if (!onDevice(openState) || !view.attachments?.length) return view
+    // The device holds the GIF a resized image was picked as.
+    const gifs = view.attachments.map(
+      (attachment) => attachment.animated || pickedAsGif(attachment),
+    )
     // An image stored without a thumbnail shows the bytes the chat holds, or
     // loads them as it shows; others load them when opened in the gallery.
-    const held = view.attachments.map((attachment) =>
-      attachment.thumbnailBase64
+    const held = view.attachments.map((attachment, index) =>
+      attachment.thumbnailBase64 || gifs[index]
         ? undefined
         : attachments.images.get(attachment.id),
     )
@@ -815,7 +974,8 @@ export function useThread(
       ...view,
       attachments: view.attachments.map((attachment, index) => {
         const image = held[index]
-        return image ? { ...attachment, base64: image.base64 } : attachment
+        if (image) return { ...attachment, base64: image.base64 }
+        return gifs[index] ? { ...attachment, animated: true } : attachment
       }),
     }
     withHeldImages.set(view, { held, shown })
@@ -843,6 +1003,7 @@ export function useThread(
     running ||
       deviceRuns.size > 0 ||
       changes.size > 0 ||
+      Object.keys(activeTimers).length > 0 ||
       (temporary && messageCount > 0),
   )
   // The same list while nothing it shows changes, so a title the user just
@@ -983,7 +1144,14 @@ export function useThread(
     text: item.content ?? '',
     ...(item.quote ? { quote: item.quote } : {}),
     ...(item.attachments?.length
-      ? { attachments: queuedAttachmentViews(item.attachments) }
+      ? {
+          attachments: queuedAttachmentViews(item.attachments).map(
+            (attachment) => {
+              const pickedGif = attachments.pickedGif(attachment.id)
+              return pickedGif ? { ...attachment, pickedGif } : attachment
+            },
+          ),
+        }
       : {}),
     ...(sending ? { sending } : {}),
   })
@@ -1000,6 +1168,12 @@ export function useThread(
     favoriteIds,
     model,
     setModel: (next: string) => patch({ model: next, modelChosen: true }),
+    reasoningEffort,
+    setReasoningEffort: (next: ReasoningEffort) =>
+      patch({ reasoningEffort: next, reasoningEffortChosen: true }),
+    thinkingEnabled,
+    setThinkingEnabled: (next: boolean) =>
+      patch({ thinkingEnabled: next, thinkingChosen: true }),
     presetId,
     selectPreset,
     // Deep research searches the web, so turning web search off turns it off.
@@ -1077,6 +1251,10 @@ export function useThread(
     // The versions the open stored chat's replies drew, by drawing, as the
     // harness last followed them to their latest versions.
     artifactVersions: followedChat ? followedChats[followedChat] : undefined,
+    activeTimer: id ? activeTimers[id] : undefined,
+    cancelTimer: () => {
+      if (id) timers.cancel(id)
+    },
     queue,
     contextUsage: summary?.contextUsage ?? undefined,
     error: failure?.message || state.error?.message || '',
@@ -1114,7 +1292,28 @@ export function useThread(
       if (!current.id && !current.model) patch({ model: pickedModel })
       return turns.send(fields)
     },
+    converse(fields: Pick<Turn, 'options'>, signal: AbortSignal) {
+      const current = open.get()
+      if (!current.id && !current.model) patch({ model: pickedModel })
+      return turns.converse(fields, signal)
+    },
     ...actions,
+    async remove(threadId: string) {
+      await actions.remove(threadId)
+      timers.cancel(threadId)
+    },
+    async removeAll(options?: Parameters<typeof actions.removeAll>[0]) {
+      const result = await actions.removeAll(options)
+      if (options?.keepFavorites) {
+        const keep = new Set(favoriteIds)
+        for (const tid of Object.keys(timers.active.get())) {
+          if (!keep.has(tid)) timers.cancel(tid)
+        }
+      } else {
+        timers.clearAll()
+      }
+      return result
+    },
     // A temporary chat saved while its reply streams is kept once no run of
     // it is left, so the reply is stored with it, unless it was left first.
     async saveTemporary() {
@@ -1144,6 +1343,25 @@ export function useThread(
       if (open.get().id === threadId) return actions.saveTemporary()
     },
     upload,
+    previewUpload(descriptor: AttachmentDescriptor): UIAttachment {
+      const view = attachmentView(descriptor)
+      if (view.type === 'document')
+        return {
+          ...view,
+          textContent: localDocumentText(descriptor),
+          pages: descriptor.pages,
+        }
+      const pickedGif = attachments.pickedGif(descriptor.id)
+      if (pickedGif) return { ...view, base64: descriptor.base64, pickedGif }
+      const original = attachments.originals.get(descriptor.id)
+      if (original && BROWSER_IMAGE.test(original.mimeType))
+        return {
+          ...view,
+          base64: original.base64,
+          mimeType: original.mimeType,
+        }
+      return { ...view, base64: descriptor.base64 }
+    },
     loadImage: (attachment: UIAttachment, signal?: AbortSignal) =>
       openStore().image(open.get().id, attachment, signal),
     // The file an attachment of the open chat was uploaded as, which the
@@ -1183,7 +1401,13 @@ export function useThread(
     newChat,
     // Deletes the chats of a project the harness stores.
     async removeProjectChats(projectId: string) {
+      const projectThreadIds = new Set(
+        [...list.cloudListed, ...list.pinnedListed]
+          .filter((thread) => thread.projectId === projectId)
+          .map((thread) => thread.id),
+      )
       await api.post(ROUTES.deleteAll, { projectId })
+      for (const tid of projectThreadIds) timers.cancel(tid)
       newChat()
       await list.refresh()
     },

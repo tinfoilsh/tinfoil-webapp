@@ -13,6 +13,7 @@ import { useProjects } from '@/hooks/use-projects'
 import { useUpgradeToPro } from '@/hooks/use-upgrade-to-pro'
 import { useChatOrder } from '@/services/harness/chat-order'
 import { useLocalChatsSetting } from '@/services/harness/storage-mode'
+import { chatStorageScope } from '@/services/storage/indexed-db'
 import {
   hasUserSetLocalOnlyPreference,
   isLocalOnlyModeEnabled,
@@ -208,7 +209,7 @@ export const ChatSidebar = memo(function ChatSidebar({
   onMoveChatToProject,
   onRemoveChatFromProject,
   onConvertChatToCloud,
-  onConvertChatToLocal,
+  onConvertChatToLocal: moveToLocal,
   onSettingsClick,
   onReportBugClick,
   onSearchClick,
@@ -290,6 +291,7 @@ export const ChatSidebar = memo(function ChatSidebar({
   const { isLoaded: isAuthLoaded, isSignedIn } = useAuth()
   const localOnlyModeEnabled = useLocalChatsSetting()
   const showStorageTabs = cloudSyncEnabled && localOnlyModeEnabled
+  const onConvertChatToLocal = showStorageTabs ? moveToLocal : undefined
   const [activeTab, setActiveTab] = useState<'cloud' | 'local'>(() => {
     if (currentChatIsBlank && currentChatIsLocalOnly) {
       return 'local'
@@ -1037,7 +1039,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                         className="h-4 w-4 flex-shrink-0 !text-content-muted"
                         aria-hidden="true"
                       />
-                      <span>No daily request limits</span>
+                      <span>Higher usage limits</span>
                     </div>
 
                     <div className="flex items-center gap-3 text-xs text-content-secondary">
@@ -1175,6 +1177,9 @@ export const ChatSidebar = memo(function ChatSidebar({
             </div>
           )}
 
+          {favoritesAvailable && (
+            <hr className="mx-4 mt-3 border-border-subtle" />
+          )}
           {favoritesAvailable && (
             <section
               ref={favoritesSectionRef}
@@ -1681,6 +1686,9 @@ export const ChatSidebar = memo(function ChatSidebar({
             </>
           )}
 
+          {favoritesAvailable && (
+            <hr className="mx-4 mt-3 border-border-subtle" />
+          )}
           {/* Chats section. Like Projects, header and content sit directly
               in the scroll container; the header pins below the Projects
               header while the chat list scrolls. */}
@@ -2024,7 +2032,11 @@ export const ChatSidebar = memo(function ChatSidebar({
                     {(!isSignedIn || cloudSyncEnabled) && (
                       <div className="font-base mx-4 min-h-[36px] pb-3 pt-3 font-aeonik-fono text-xs text-content-muted">
                         {!isSignedIn ? (
-                          'Your chats are stored temporarily in this browser tab. Create an account for persistent storage.'
+                          chatStorageScope(null) === 'tab' ? (
+                            'Your chats are stored temporarily in this browser tab.'
+                          ) : (
+                            'Chats stay in this browser and move to your account when you sign in. Use Temporary chat to leave no history.'
+                          )
                         ) : showLocalTab ? (
                           "Local chats are stored only on this device and won't sync across devices."
                         ) : (
@@ -2068,9 +2080,9 @@ export const ChatSidebar = memo(function ChatSidebar({
                                   className="overflow-hidden pl-5"
                                 >
                                   <span className="block pt-1.5">
-                                    Your chats are synced to the cloud. The
-                                    encryption key is only stored on this
-                                    browser and never sent to Tinfoil.
+                                    Your chats are synced to the cloud,
+                                    encrypted with a key stored only on this
+                                    browser. Tinfoil cannot decrypt them.
                                   </span>
                                 </motion.p>
                               )}

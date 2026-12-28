@@ -11,6 +11,7 @@ import { DEFAULT_CONTROLPLANE_URL } from './config'
 import { logError } from './logging'
 import {
   actionOf,
+  APP_HEADER,
   ERROR_ACTIONS,
   ERROR_CODES,
   HARNESS_INSTANCE_HEADER,
@@ -28,6 +29,11 @@ import {
   type HarnessRoute,
   type RunRoute,
 } from './protocol'
+import {
+  REPLY_REPORT_TIMEOUT_MS,
+  REPLY_REPORTS_PATH,
+  type ReplyReport,
+} from './reply-reports'
 import { HarnessError, readEvents } from './sse'
 import type {
   FollowInput,
@@ -38,9 +44,13 @@ import type {
   Turn,
 } from './types'
 
+// The chat service's enclave is accepted as a release of its repository or
+// as a revision of its config registry project, whichever its attestation
+// carries.
 const harnessTrust = {
-  kind: 'repoPin',
+  kind: 'eitherPin',
   repo: 'tinfoilsh/confidential-tinfoil-harness',
+  project: 'tinfoil/chat-harness',
 } as const
 // An attestation that has not finished by then is abandoned: the request
 // fails, and the next one verifies the enclave again.
@@ -83,10 +93,20 @@ const threadOf = (input: unknown): string | undefined => {
   return typeof threadId === 'string' ? threadId : undefined
 }
 
-// The routes about a chat's run, which go to the instance holding it.
+// The ticket a request about a voice session names the session by.
+const ticketOf = (input: unknown): string | undefined => {
+  if (!input || typeof input !== 'object') return
+  const { ticket } = input as { ticket?: unknown }
+  return typeof ticket === 'string' ? ticket : undefined
+}
+
+// The routes about a chat's run or a voice session's runs, which go to the
+// instance holding it.
 const RUN_ROUTES: ReadonlySet<HarnessRoute> = new Set([
+  ROUTES.voiceRuns,
   ROUTES.follow,
   ROUTES.cancel,
+  ROUTES.approve,
   ROUTES.notify,
   ROUTES.queueSend,
   ROUTES.queueRemove,
@@ -100,6 +120,8 @@ const SUBSCRIBER_ROUTES: ReadonlySet<HarnessRoute> = new Set([ROUTES.import])
 // Non-streaming routes that must answer by a deadline. A search whose index
 // is not ready answers so; the harness rebuilds it in the background.
 const PROMPT_ROUTES: ReadonlySet<HarnessRoute> = new Set([
+  ROUTES.voiceSession,
+  ROUTES.voiceRuns,
   ROUTES.remoteImage,
   ROUTES.changes,
   ROUTES.list,
@@ -163,6 +185,10 @@ export class HarnessClient {
   // Told when the organization no longer gives the user a seat in the
   // workspace this client acts in.
   onSeatLost?: () => void
+  // The app this client runs in and its version, as name/version
+  // (web/1.3.6), which it names to the chat service as it opens a session.
+  // Null names nothing.
+  app: string | null = null
   // Settles once the chat service's session names the organization workspace
   // this client acts in, which its other requests wait for: a service that
   // did not know the workspace would serve the personal one.
@@ -269,13 +295,15 @@ export class HarnessClient {
   // client's verified connection, which is the enclave's, not a
   // workspace's. The caller disposes of it.
   forWorkspace(workspace: string | null): HarnessClient {
-    return new HarnessClient(
+    const client = new HarnessClient(
       this.origin,
       this.getToken,
       () => this.connection(),
       this.controlplaneURL,
       workspace,
     )
+    client.app = this.app
+    return client
   }
 
   // Tells the watcher the outcome of every later attempt to verify the chat
@@ -315,6 +343,101 @@ export class HarnessClient {
     this.chat.allowCredits(allowed)
   }
 
+  // Sends a report of a reply to the control plane, as the account or,
+  // signed out, with the free key its chats use. A refused session is
+  // renewed and a refused key replaced once; the report keeps its id, so the
+  // control plane stores it once. Only a 204 means the report was stored:
+  // any other answer, a 404 from a control plane without the route too,
+  // fails it.
+  async reportReply(report: ReplyReport, signal?: AbortSignal) {
+    signal = signal
+      ? AbortSignal.any([signal, this.lifetime.signal])
+      : this.lifetime.signal
+    const base = new URL(this.controlplaneURL)
+    if (
+      base.protocol !== 'https:' ||
+      base.username ||
+      base.password ||
+      base.pathname !== '/' ||
+      base.search ||
+      base.hash
+    )
+      throw new HarnessError({
+        code: ERROR_CODES.configuration,
+        action: ERROR_ACTIONS.stop,
+        message: 'Configure an HTTPS origin for the controlplane.',
+      })
+    let token = await this.getToken()
+    const anonymous = !token
+    const freeKey = async () => {
+      const key = await this.anonymous.get(signal)
+      // The provider's getter rejects calls after an account change.
+      if (await this.getToken())
+        throw new DOMException('Account changed', 'AbortError')
+      return key
+    }
+    if (anonymous) token = await freeKey()
+    const body = JSON.stringify(report)
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted()
+      let response: Response
+      try {
+        response = await fetch(new URL(REPLY_REPORTS_PATH, base), {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body,
+          cache: 'no-store',
+          credentials: 'omit',
+          redirect: 'error',
+          signal: AbortSignal.any([
+            signal,
+            AbortSignal.timeout(REPLY_REPORT_TIMEOUT_MS),
+          ]),
+        })
+      } catch (cause) {
+        if (signal.aborted) throw cause
+        throw new HarnessError({
+          code: ERROR_CODES.connection,
+          action: ERROR_ACTIONS.retry,
+          message: 'The report could not reach Tinfoil.',
+        })
+      }
+      if (response.status === 204) return
+      if (response.status === 401 && attempt === 0) {
+        if (anonymous) {
+          this.anonymous.reject(token!)
+          token = await freeKey()
+          continue
+        }
+        token = await this.getToken({ skipCache: true })
+        if (token) continue
+      }
+      throw new HarnessError(
+        response.status === 429
+          ? {
+              code: ERROR_CODES.rateLimited,
+              action: ERROR_ACTIONS.wait,
+              message: 'Too many reports were sent recently.',
+            }
+          : response.status === 401
+            ? {
+                code: ERROR_CODES.unauthenticated,
+                action: ERROR_ACTIONS.reauthenticate,
+                message: 'Sign in again to continue.',
+              }
+            : {
+                code: ERROR_CODES.upstreamRefused,
+                action: ERROR_ACTIONS.retry,
+                message: 'Tinfoil refused the report.',
+              },
+        response.status,
+      )
+    }
+  }
+
   // A quota the harness stopped at leaves access the control plane no longer
   // renews, so the control plane is asked what it gives now: at the hourly
   // limit, it may offer API credits. Credits that ran out end the access
@@ -330,16 +453,25 @@ export class HarnessClient {
     if (kind === QUOTA_KINDS.credits) this.chat.creditsRanOut()
     else if (kind === QUOTA_KINDS.hourly) this.chat.expire()
     else return
-    void this.getToken()
-      .then((token) => token && this.chat.get(token, this.lifetime.signal))
+    void this.refreshUsage()
+  }
+
+  // A refill needs a fresh count even if the token still works. Join a
+  // mint already in flight so opening the menu cannot interrupt a send.
+  async refreshUsage() {
+    await this.getToken()
+      .then(
+        (token) => token && this.chat.get(token, this.lifetime.signal, true),
+      )
       .catch((cause) => {
+        this.noticeSeatLoss(cause)
         // A refusal reaches the caller as the quota and credits it reports.
         if (
           cause instanceof HarnessError ||
           (cause instanceof DOMException && cause.name === 'AbortError')
         )
           return
-        logError('Unable to renew chat access after a quota', cause)
+        logError('Unable to refresh chat usage', cause)
       })
   }
 
@@ -469,6 +601,7 @@ export class HarnessClient {
       if (credential) headers.set(INFERENCE_KEY_HEADER, credential)
       if (this.workspace) headers.set(WORKSPACE_HEADER, this.workspace)
       if (instance) headers.set(HARNESS_INSTANCE_HEADER, instance)
+      if (this.app && path === ROUTES.session) headers.set(APP_HEADER, this.app)
       if (lastEventId !== undefined)
         headers.set(LAST_EVENT_ID_HEADER, String(lastEventId))
       const response = await secure.fetch(this.origin + path, {
@@ -601,17 +734,16 @@ export class HarnessClient {
       : send(signal)
   }
   // Routes requests about a chat's run to the instance a hint names, for a
-  // run this client did not see start.
-  locate(threadId: string, instance: string) {
-    this.instances.set(threadId, instance)
+  // run this client did not see start, and requests about a voice session,
+  // which name it by its ticket, to the instance that holds the session.
+  locate(named: string, instance: string) {
+    this.instances.set(named, instance)
   }
   // The instance a request about a chat's run goes to, once the chat's run
-  // named it.
+  // named it, or a request about a voice session's runs.
   private instanceFor(path: HarnessRoute, input: unknown): string | undefined {
-    const threadId = threadOf(input)
-    return RUN_ROUTES.has(path) && threadId
-      ? this.instances.get(threadId)
-      : undefined
+    const named = threadOf(input) ?? ticketOf(input)
+    return RUN_ROUTES.has(path) && named ? this.instances.get(named) : undefined
   }
   async upload<T>(
     path: HarnessRoute,

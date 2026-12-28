@@ -2,7 +2,8 @@
 
 import { toast } from '@/hooks/use-toast'
 import { logError } from '@/utils/error-handling'
-import { saveDownload } from '@/utils/save-download'
+import { saveOriginalDownload } from '@/utils/save-download'
+import { imageObjectURL } from '@tinfoil/chat-ui/object-url'
 import { TfBoxX, TfDownload, TfImageSlash } from '@tinfoilsh/tinfoil-icons'
 import {
   createContext,
@@ -16,6 +17,7 @@ import {
 } from 'react'
 import { PiSpinner } from 'react-icons/pi'
 import Lightbox, { type Slide } from 'yet-another-react-lightbox'
+import Zoom from 'yet-another-react-lightbox/plugins/zoom'
 import 'yet-another-react-lightbox/styles.css'
 
 import type { Attachment, Message } from './types'
@@ -52,6 +54,24 @@ const errorIcon = () => (
   <TfImageSlash className="yarl__icon yarl__slide_error" aria-hidden="true" />
 )
 
+// Allow zooming well past 1:1 native pixels so smaller images and screenshots
+// can still be inspected on mobile screens.
+const MAX_ZOOM_PIXEL_RATIO = 4
+const LIGHTBOX_PLUGINS = [Zoom]
+const LIGHTBOX_ZOOM = {
+  maxZoomPixelRatio: MAX_ZOOM_PIXEL_RATIO,
+  pinchZoomV4: true,
+}
+
+// Match the app's 20px icons in 40px buttons instead of the library's 32px
+// icons.
+const LIGHTBOX_STYLES = {
+  root: {
+    '--yarl__icon_size': '1.25rem',
+    '--yarl__button_padding': '0.625rem',
+  },
+}
+
 /**
  * Thin wrapper around the lightbox library so the provider and any local
  * fallbacks share one configuration (and a single stylesheet import).
@@ -76,12 +96,18 @@ export function ImageLightbox({
     src: image.src ?? '',
     alt: image.alt,
   }))
+  const single = slides.length <= 1
   return (
     <Lightbox
       open={open}
       close={onClose}
       index={index}
       slides={slides}
+      plugins={LIGHTBOX_PLUGINS}
+      zoom={LIGHTBOX_ZOOM}
+      styles={LIGHTBOX_STYLES}
+      // One image does not wrap around to itself.
+      carousel={{ finite: single }}
       toolbar={
         onDownload
           ? {
@@ -120,6 +146,8 @@ export function ImageLightbox({
           )
         },
         iconClose: () => <TfBoxX className="yarl__icon" aria-hidden="true" />,
+        buttonPrev: single ? () => null : undefined,
+        buttonNext: single ? () => null : undefined,
         iconError: errorIcon,
         iconLoading: loadingIcon,
       }}
@@ -282,7 +310,7 @@ export function ImageGalleryProvider({
         try {
           const blob = await loadImage(attachment, signal)
           if (signal.aborted) return
-          const url = URL.createObjectURL(blob)
+          const url = imageObjectURL(blob)
           urls.current.add(url)
           setFullImages((previous) => ({ ...previous, [cacheKey]: url }))
         } catch (error) {
@@ -374,13 +402,7 @@ export function ImageGalleryProvider({
                 const attachment = images[index].attachment
                 return loadOriginal(attachment)
                   .then((file) => {
-                    saveDownload(
-                      new Blob([file], {
-                        type:
-                          attachment.originalMimeType ?? attachment.mimeType,
-                      }),
-                      attachment.originalFileName ?? attachment.fileName,
-                    )
+                    saveOriginalDownload(file, attachment)
                   })
                   .catch((error) => {
                     if (

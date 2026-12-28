@@ -1,23 +1,29 @@
 import { logError } from '@tinfoil/chat-client/logging'
 import type { BrowserAction, BrowserResult } from '@tinfoil/chat-client/types'
+import { BAYER_SIZE, blurInk, dithered } from '@tinfoil/chat-ui/dither'
 import type { Protocol } from 'devtools-protocol'
 import type { ProtocolMapping } from 'devtools-protocol/types/protocol-mapping'
+import { continueWith, startOf } from './continuation'
 import {
   chooseOption,
   coverName,
+  dismissFieldPopup,
   focusedElement,
   glideIntoView,
   hasFocus,
   hideMark,
+  holdsText,
   includesHit,
   inspectElement,
   layMark,
+  listOption,
   markPage,
   nodeText,
   plainHit,
   readableText,
   removeMark,
   selectText,
+  setTextValue,
   setValue,
   shownPlainly,
   sliderState,
@@ -27,9 +33,16 @@ import {
   visibleCenter,
   visibleLabel,
 } from './element'
-import { BrowserError, FRAME_UNAVAILABLE, outcomeUnknown } from './errors'
+import {
+  BrowserError,
+  FRAME_UNAVAILABLE,
+  OUTCOME_UNKNOWN,
+  outcomeUnknown,
+} from './errors'
+import { pdfOf, pdfText } from './pdf'
 import { actionSchema, controllableTabURL, webURL } from './schema'
 import { DEFAULT_SEARCH_ENGINE, openURL } from './search'
+import { getSelectedTab, type StartTab } from './selected-tab'
 import {
   type AXInput,
   BYTES_PER_TOKEN,
@@ -49,11 +62,44 @@ const TASK_GROUP_COLOR = 'green'
 const PANEL_FORWARD_LOCK = 'panelForward'
 // The cursor that shows the user where a task points on a page.
 const CURSOR_TAG = 'tinfoil-cursor'
+const EDGE_CELL_PX = 1
+const EDGE_ROWS = 12
+const EDGE_TILE_PX = BAYER_SIZE * EDGE_CELL_PX
+
+// Each row repeats one tile along the edge. Hard color stops keep the cells
+// square, and currentColor lets the whole pattern change color in place.
+function edgePattern() {
+  const layers: string[] = []
+  const cell = `${EDGE_CELL_PX}px`
+  const tile = `${EDGE_TILE_PX}px`
+  for (let row = 0; row < EDGE_ROWS; row++) {
+    const ink = blurInk(row, EDGE_ROWS, 1)
+    const dots = Array.from({ length: BAYER_SIZE }, (_, column) =>
+      dithered(column, row, ink),
+    )
+    if (!dots.some(Boolean)) continue
+    const stops = dots
+      .map(
+        (dot, i) =>
+          `${dot ? 'currentColor' : 'transparent'} 0 ${(i + 1) * EDGE_CELL_PX}px`,
+      )
+      .join(',')
+    const inset = `${row * EDGE_CELL_PX}px`
+    layers.push(
+      `linear-gradient(to right,${stops}) left 0 top ${inset}/${tile} ${cell} repeat-x`,
+    )
+  }
+  return layers.join(',')
+}
+
 // How the task's mark on a page looks: Deep Teal, with a lighter glow that
 // shows where it does not.
 const MARK_LOOK = {
   ink: '#004444',
   glow: '#A8C7D1',
+  edge: edgePattern(),
+  tilePx: EDGE_TILE_PX,
+  depthPx: EDGE_ROWS * EDGE_CELL_PX,
 }
 // How long the cursor takes to reach a point: in proportion to how far it
 // is, and never so little that the user cannot follow it.
@@ -121,6 +167,136 @@ const SAME_DOCUMENT_NAVIGATIONS: ReadonlySet<string> = new Set([
   'sameDocument',
   'historySameDocument',
 ])
+const SIDE_PANEL_CONTEXT_TYPE = 'SIDE_PANEL' as const
+const WEB_PROTOCOLS: ReadonlySet<string> = new Set(['http:', 'https:'])
+const EXTENSION_PROTOCOL = 'chrome-extension:'
+const CHROME_ERROR_PROTOCOL = 'chrome-error:'
+const TAB_STATUS_LOADING = 'loading'
+const TAB_STATUS_COMPLETE = 'complete'
+// Waits between attach attempts after another extension's frame is cleared from
+// a tab, giving Chrome time to tear down the removed frame host.
+const FOREIGN_FRAME_RETRY_DELAYS_MS = [0, 50, 150]
+const RELEASE_COMMANDS: ReadonlySet<string> = new Set([
+  'Runtime.releaseObject',
+  'Runtime.releaseObjectGroup',
+])
+
+const isForeignExtensionURL = (raw: string | undefined) => {
+  const parsed = URL.parse(raw || '')
+  return (
+    parsed?.protocol === EXTENSION_PROTOCOL && parsed.host !== chrome.runtime.id
+  )
+}
+
+function waitAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0) {
+    signal.throwIfAborted()
+    return Promise.resolve()
+  }
+  return new Promise((resolve, reject) => {
+    const aborted = () => {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', aborted)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', aborted, { once: true })
+  })
+}
+
+// Removes frames belonging to other extensions from a document and its open or
+// closed shadow trees, and blurs the focused control so a password manager does
+// not keep its menu state open. Runs in an isolated world via chrome.scripting.
+function removeExtensionFrames(ownId: string): boolean {
+  const frames: HTMLIFrameElement[] = []
+  const shadowHosts = new Set<HTMLElement>()
+  const isForeign = (raw: string) => {
+    const parsed = URL.parse(raw)
+    return parsed?.protocol === 'chrome-extension:' && parsed.host !== ownId
+  }
+  const visit = (root: Document | ShadowRoot, host?: HTMLElement) => {
+    for (const frame of root.querySelectorAll('iframe')) {
+      if (
+        isForeign(frame.getAttribute('src') || '') ||
+        isForeign(frame.src || '')
+      ) {
+        frames.push(frame)
+        if (host) shadowHosts.add(host)
+      }
+    }
+    for (const element of root.querySelectorAll('*')) {
+      const shadow =
+        element.shadowRoot ??
+        (element instanceof HTMLElement &&
+        typeof chrome !== 'undefined' &&
+        chrome.dom?.openOrClosedShadowRoot
+          ? chrome.dom.openOrClosedShadowRoot(element)
+          : null)
+      if (shadow) visit(shadow, element instanceof HTMLElement ? element : host)
+    }
+  }
+  visit(document)
+  if (frames.length === 0) return false
+  const active = document.activeElement
+  if (
+    active instanceof HTMLElement &&
+    active !== document.body &&
+    active !== document.documentElement
+  )
+    active.blur()
+  for (const frame of frames) if (frame.isConnected) frame.remove()
+  for (const host of shadowHosts) {
+    if (!host.isConnected || host.childNodes.length > 0) continue
+    const shadow =
+      host.shadowRoot ??
+      (typeof chrome !== 'undefined' && chrome.dom?.openOrClosedShadowRoot
+        ? chrome.dom.openOrClosedShadowRoot(host)
+        : null)
+    if (
+      !shadow ||
+      !shadow.querySelector('iframe, input, textarea, select, button, a')
+    )
+      host.remove()
+  }
+  return true
+}
+
+// Removes any other extension's frames from a tab's documents when Chrome
+// refuses debugger access because of them. Returns whether any were found.
+async function clearExtensionFrames(tabId: number): Promise<boolean> {
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      world: 'ISOLATED',
+      func: removeExtensionFrames,
+      args: [chrome.runtime.id],
+    })
+    return results.some((entry) => entry.result === true)
+  } catch {
+    return false
+  }
+}
+
+const hasWebURL = (url: string | undefined) => {
+  const parsed = URL.parse(url || '')
+  return !!parsed && WEB_PROTOCOLS.has(parsed.protocol)
+}
+
+const isErrorPage = (tab: chrome.tabs.Tab) =>
+  tab.status === TAB_STATUS_COMPLETE &&
+  !tab.pendingUrl &&
+  URL.parse(tab.url || '')?.protocol === CHROME_ERROR_PROTOCOL
+
+const isBlankTab = (tab: chrome.tabs.Tab) => !tab.url && !tab.pendingUrl
+
+// Whether a tab is still navigating to its document and has not reached a
+// loaded page yet.
+const tabLoading = (tab: chrome.tabs.Tab) =>
+  tab.status === TAB_STATUS_LOADING ||
+  (!!tab.pendingUrl && tab.pendingUrl !== tab.url) ||
+  (!hasWebURL(tab.url) && !isErrorPage(tab))
 // The tabs the tasks at work in this worker control, by the task that has
 // each. Chrome connects an extension to a tab once, so a tab is one task's at
 // a time.
@@ -140,19 +316,42 @@ const attachFailed = (cause: unknown) =>
 // the extension still has there was left by a task whose worker stopped under
 // it, and Chrome refuses another beside it: that one is ended, and the tab
 // connected to again.
-async function connect(tabId: number) {
+async function connect(tabId: number, signal: AbortSignal) {
   const attach = () => chrome.debugger.attach({ tabId }, PROTOCOL_VERSION)
+  const attachOrRecover = async () => {
+    try {
+      await attach()
+    } catch (cause) {
+      const left = await chrome.debugger.detach({ tabId }).then(
+        () => true,
+        () => false,
+      )
+      if (!left) throw cause
+      await attach()
+    }
+  }
   try {
-    await attach()
+    await attachOrRecover()
+    return
   } catch (cause) {
-    const left = await chrome.debugger.detach({ tabId }).then(
-      () => true,
-      () => false,
-    )
-    if (!left) throw attachFailed(cause)
-    await attach().catch((again) => {
-      throw attachFailed(again)
-    })
+    signal.throwIfAborted()
+    let last: unknown = cause
+    let clearedAny = false
+    for (const waitMs of FOREIGN_FRAME_RETRY_DELAYS_MS) {
+      const cleared = await clearExtensionFrames(tabId)
+      signal.throwIfAborted()
+      if (cleared) clearedAny = true
+      if (!clearedAny) break
+      if (waitMs > 0) await waitAbortable(waitMs, signal)
+      try {
+        await attachOrRecover()
+        return
+      } catch (again) {
+        signal.throwIfAborted()
+        last = again
+      }
+    }
+    throw attachFailed(last)
   }
 }
 
@@ -287,13 +486,13 @@ const KEY_VALUES: Partial<Record<keyof typeof KEY_CODES, string>> = {
 type Session = chrome.debugger.DebuggerSession
 type ReadOptions = Pick<
   BrowserAction,
-  'interactive' | 'diff' | 'selector' | 'maxTokens' | 'depth'
+  'interactive' | 'diff' | 'selector' | 'maxTokens' | 'depth' | 'ref'
 >
 // What an action is answered with: the page's controls and headings.
 const FOLLOW_UP: ReadOptions = { interactive: true }
-type TextOptions = Pick<BrowserAction, 'full' | 'selector' | 'maxChars'>
+type TextOptions = Pick<BrowserAction, 'full' | 'selector' | 'maxChars' | 'ref'>
 type Extraction = {
-  mode: 'readability' | 'readability_fallback' | 'raw'
+  mode: 'readability' | 'readability_fallback' | 'raw' | 'pdf'
   text: string
 }
 type Point = { x: number; y: number }
@@ -391,6 +590,11 @@ const SLIDER_KEYS: ReadonlySet<BrowserAction['key']> = new Set([
 const movesSlider = (action: BrowserAction) =>
   action.action === 'fill' ||
   (action.action === 'press' && SLIDER_KEYS.has(action.key))
+const notSelectable = () =>
+  new BrowserError(
+    'NOT_SELECTABLE',
+    'No unique enabled choice matched. Read the dropdown with its selector or open it and use the listbox ref and exact option label.',
+  )
 const framed = (id: number, settled: boolean, header: string) =>
   [
     `Tab ${id}`,
@@ -410,6 +614,7 @@ type Page = {
   // The main frame and the loader of its document.
   mainFrame?: string
   loaderId?: string
+  pdf?: { url: string; text?: string }
   // A navigation of the main frame to another document has begun and has
   // neither committed nor ended.
   pending: boolean
@@ -452,6 +657,16 @@ type TabInfo =
 
 export class BrowserDriver {
   private readonly pages = new Map<number, Page>()
+  // Same-document main-process references saved when Chrome detaches a tab
+  // transiently (for example while another extension's frame is open), so a
+  // re-attach to the unchanged document keeps current refs valid.
+  private readonly detached = new Map<
+    number,
+    Pick<
+      Page,
+      'mainFrame' | 'loaderId' | 'refs' | 'book' | 'nodes' | 'generation'
+    >
+  >()
   private readonly created = new Set<number>()
   // The task's tab group in each window, and the tabs gathered in one.
   private readonly groups = new Map<number, number>()
@@ -488,6 +703,7 @@ export class BrowserDriver {
     if (method === 'Target.attachedToTarget') {
       const event = params as Protocol.Target.AttachedToTargetEvent
       if (event.targetInfo.type !== 'iframe') return
+      if (isForeignExtensionURL(event.targetInfo.url)) return
       const target = {
         session: { tabId: source.tabId, sessionId: event.sessionId },
         parent: source,
@@ -557,6 +773,20 @@ export class BrowserDriver {
       const page = this.pages.get(source.tabId)
       this.pages.delete(source.tabId)
       this.cede(source.tabId)
+      if (
+        reason === chrome.debugger.DetachReason.TARGET_CLOSED &&
+        page?.mainFrame &&
+        page.loaderId
+      )
+        this.detached.set(source.tabId, {
+          mainFrame: page.mainFrame,
+          loaderId: page.loaderId,
+          refs: page.refs,
+          book: page.book,
+          nodes: page.nodes,
+          generation: page.generation,
+        })
+      else this.detached.delete(source.tabId)
       for (const moved of [...(page?.waiters ?? [])]) moved()
       if (source.tabId === this.currentTabId) {
         const tabId = source.tabId
@@ -609,7 +839,7 @@ export class BrowserDriver {
     // window showed as the task's message was sent, or the one the task last
     // worked in before it was cut short. A task given none starts in the tab
     // the window shows as it first acts.
-    private start: number | undefined,
+    private start: StartTab | undefined,
     // The panel that shows the task's chat, as a tab is given it.
     private readonly panelPath: string,
     private readonly actionTimeoutMs = ACTION_TIMEOUT_MS,
@@ -654,6 +884,7 @@ export class BrowserDriver {
     })()
     const rest = () => {
       this.signal = this.stopped
+      // Queue the color change before the next action, even if this one timed out.
     }
     this.unwound = working.then(rest, rest)
     try {
@@ -714,6 +945,7 @@ export class BrowserDriver {
         }
         page.mainFrame = frame.id
         page.loaderId = frame.loaderId
+        page.pdf = pdfOf(frame)
         page.pending = false
         // A document restored from the back/forward cache is already parsed.
         page.ready = type === 'BackForwardCacheRestore'
@@ -761,12 +993,13 @@ export class BrowserDriver {
     session: Session,
     method: K,
     params: ProtocolMapping.Commands[K]['paramsType'][0] = {} as ProtocolMapping.Commands[K]['paramsType'][0],
+    recover = true,
   ): Promise<ProtocolMapping.Commands[K]['returnType']> {
     this.check()
     // What stops the command is what stopped the work it was sent for.
     const signal = this.signal
-    try {
-      const value = await new Promise<object | undefined>((resolve, reject) => {
+    const dispatch = () =>
+      new Promise<object | undefined>((resolve, reject) => {
         const aborted = () => reject(signal.reason)
         signal.addEventListener('abort', aborted, { once: true })
         chrome.debugger.sendCommand(session, method, params).then(
@@ -780,6 +1013,26 @@ export class BrowserDriver {
           },
         )
       })
+    try {
+      let value: object | undefined
+      try {
+        value = await dispatch()
+      } catch (cause) {
+        signal.throwIfAborted()
+        if (
+          recover &&
+          session.tabId !== undefined &&
+          this.pages.has(session.tabId) &&
+          !RELEASE_COMMANDS.has(method) &&
+          (await clearExtensionFrames(session.tabId))
+        ) {
+          signal.throwIfAborted()
+          if (this.pages.has(session.tabId)) value = await dispatch()
+          else throw cause
+        } else {
+          throw cause
+        }
+      }
       signal.throwIfAborted()
       this.check()
       return value as ProtocolMapping.Commands[K]['returnType']
@@ -860,7 +1113,7 @@ export class BrowserDriver {
         await this.leave(oldest, left)
       }
       this.check()
-      await connect(tabId)
+      await connect(tabId, this.signal)
     } catch (cause) {
       if (!this.pages.has(tabId)) this.cede(tabId)
       throw cause
@@ -906,6 +1159,20 @@ export class BrowserDriver {
       .frameTree
     page.mainFrame ??= frame.id
     page.loaderId ??= frame.loaderId
+    if (page.loaderId === frame.loaderId) page.pdf = pdfOf(frame)
+    const saved = this.detached.get(tabId)
+    this.detached.delete(tabId)
+    if (
+      saved &&
+      saved.mainFrame === frame.id &&
+      saved.loaderId === frame.loaderId
+    ) {
+      page.book = saved.book
+      page.nodes = saved.nodes
+      page.generation = saved.generation
+      for (const [ref, entry] of saved.refs)
+        if (!entry.target.parent) page.refs.set(ref, { ...entry, target: root })
+    }
     const tab = await chrome.tabs.get(tabId)
     // A tab names the address of its own document as pending while a frame
     // in it navigates at the browser's behest, as Chrome's PDF viewer does.
@@ -932,6 +1199,7 @@ export class BrowserDriver {
 
   // Gives a page back: without the task's mark, and no longer controlled.
   private async leave(tabId: number, page: Page | undefined) {
+    this.detached.delete(tabId)
     try {
       if (page?.marked) await clearMark(tabId)
       await chrome.debugger.detach({ tabId })
@@ -1019,6 +1287,8 @@ export class BrowserDriver {
 
   // Captures the page without the task's mark, which is no part of what
   // the page shows.
+  // The cursor can move between captures, so only its layer is excluded.
+  // Both images include the same static border for coordinate checks.
   private async capture(
     root: Session,
     page: Page,
@@ -1096,24 +1366,69 @@ export class BrowserDriver {
     })
   }
 
+  // Waits until a tab that is still loading finishes its navigation before the
+  // debugger attaches. On some Chromium browsers (such as Vivaldi), attaching
+  // chrome.debugger while a new tab is still loading stalls or cancels the
+  // navigation. Stops early if the tab closes, the deadline passes, or the
+  // action is aborted.
+  private waitForLoad(tabId: number): Promise<void> {
+    this.check()
+    const signal = this.signal
+    return new Promise<void>((resolve, reject) => {
+      let settled = false
+      const finish = (done: () => void) => {
+        if (settled) return
+        settled = true
+        clearTimeout(deadline)
+        chrome.tabs.onUpdated.removeListener(onUpdated)
+        chrome.tabs.onRemoved.removeListener(onRemoved)
+        signal.removeEventListener('abort', onAbort)
+        done()
+      }
+      const onUpdated = (
+        updatedId: number,
+        _changeInfo: chrome.tabs.OnUpdatedInfo,
+        tab: chrome.tabs.Tab,
+      ) => {
+        if (updatedId === tabId && !tabLoading(tab)) finish(resolve)
+      }
+      const onRemoved = (removedId: number) => {
+        if (removedId === tabId) finish(resolve)
+      }
+      const onAbort = () => finish(() => reject(signal.reason))
+      const deadline = setTimeout(
+        () => finish(resolve),
+        NAVIGATION_SETTLE_TIMEOUT_MS,
+      )
+      chrome.tabs.onUpdated.addListener(onUpdated)
+      chrome.tabs.onRemoved.addListener(onRemoved)
+      signal.addEventListener('abort', onAbort, { once: true })
+      void chrome.tabs.get(tabId).then(
+        (tab) => {
+          if (!tabLoading(tab)) finish(resolve)
+        },
+        () => finish(resolve),
+      )
+    })
+  }
+
   private async page(tabId: number | undefined): Promise<[number, Page]> {
     this.check()
     const id = tabId ?? this.currentTabId ?? (await this.lookedAt())?.id
     if (id === undefined)
       throw new BrowserError(
         'TAB_UNAVAILABLE',
-        'Open a web page for the task to use.',
+        'No active tab is available. Use action "open" to open a website in a new tab.',
       )
-    let tab: chrome.tabs.Tab
-    try {
-      tab = await chrome.tabs.get(id)
-    } catch {
-      throw new BrowserError(
-        'TAB_UNAVAILABLE',
-        'This tab is no longer available. List the tabs again.',
-      )
+    let tab = await this.tabInfo(id)
+    if (!(this.created.has(id) && !this.pages.has(id) && isBlankTab(tab)))
+      controllableTabURL(tab)
+    if (!this.pages.has(id) && tabLoading(tab)) {
+      await this.waitForLoad(id)
+      this.check()
+      tab = await this.tabInfo(id)
+      controllableTabURL(tab)
     }
-    controllableTabURL(tab)
     let page: Page
     try {
       await this.attach(id)
@@ -1154,17 +1469,23 @@ export class BrowserDriver {
     return [id, page]
   }
 
+  private async taskTab(tab: StartTab | undefined) {
+    if (tab === undefined) return
+    if (typeof tab === 'object') return getSelectedTab(tab)
+    try {
+      return await chrome.tabs.get(tab)
+    } catch {
+      this.check()
+    }
+  }
+
   // The tab the task takes for the one its user means: the tab it starts
   // in, while that one is open, and otherwise the tab the user is looking at
   // in the window the task's chat was written to from, whichever window they
   // used last.
   private async lookedAt() {
-    if (this.start !== undefined)
-      try {
-        return await chrome.tabs.get(this.start)
-      } catch {
-        this.check()
-      }
+    const start = await this.taskTab(this.start)
+    if (start) return start
     return (
       await chrome.tabs.query({ active: true, windowId: this.windowId })
     )[0]
@@ -1176,16 +1497,11 @@ export class BrowserDriver {
   // starts in stands for the one it works in until it has worked in one, so
   // that a user who has turned away from it is not brought back.
   private async lastShown() {
-    const last = this.currentTabId ?? this.start
-    if (last !== undefined)
-      try {
-        const { windowId, index, active } = await chrome.tabs.get(last)
-        this.shown = { windowId, active }
-        return { ...this.shown, beside: { windowId, index: index + 1 } }
-      } catch {
-        this.check()
-      }
-    return { ...this.shown, beside: this.home }
+    const last = await this.taskTab(this.currentTabId ?? this.start)
+    if (!last) return { ...this.shown, beside: this.home }
+    const { windowId, index, active } = last
+    this.shown = { windowId, active }
+    return { ...this.shown, beside: { windowId, index: index + 1 } }
   }
 
   // Brings a tab forward in its window, and with it the panel showing beside
@@ -1195,6 +1511,17 @@ export class BrowserDriver {
   // on the task's chat, and the extension has one open to every tab for as
   // long as the tab takes to come forward.
   private async bringForward(tabId: number) {
+    // Only browsers hosting native SIDE_PANEL contexts need the per-tab
+    // handoff. Browsers whose side panel is window-scoped (such as Vivaldi)
+    // report no SIDE_PANEL context and reload the active panel if global
+    // sidePanel options are disabled.
+    const panels = await chrome.runtime.getContexts({
+      contextTypes: [SIDE_PANEL_CONTEXT_TYPE],
+    })
+    if (panels.length === 0) {
+      await chrome.tabs.update(tabId, { active: true })
+      return
+    }
     await chrome.sidePanel.setOptions({
       tabId,
       path: this.panelPath,
@@ -1390,6 +1717,14 @@ export class BrowserDriver {
   ): Promise<BrowserResult> {
     const generation = page.generation
     const tab = await this.tabInfo(id)
+    if (page.pdf && !options.selector)
+      return {
+        text: framed(
+          id,
+          settled,
+          `# ${tab.title || ''} | ${tab.url || ''} | PDF document; use text to read its pages`,
+        ),
+      }
     const { dialog, value: tree } = await this.withDialog(page, () =>
       this.accessibility(page),
     )
@@ -1425,6 +1760,8 @@ export class BrowserDriver {
       url: tab.url || '',
       interactive: options.interactive ?? false,
       depth: options.depth ?? NO_DEPTH_LIMIT,
+      scoped: !!options.selector,
+      start: startOf(options.ref),
       maxTokens: Math.min(
         options.maxTokens ?? MAX_SNAPSHOT_TOKENS,
         MAX_SNAPSHOT_TOKENS,
@@ -1587,6 +1924,7 @@ export class BrowserDriver {
     try {
       return await chrome.tabs.get(id)
     } catch (cause) {
+      this.grouped.delete(id)
       throw new BrowserError(
         'TAB_UNAVAILABLE',
         'This tab is no longer available. List the tabs again.',
@@ -1654,15 +1992,24 @@ export class BrowserDriver {
         .replace(/ {2,}/g, ' ')
         .trim(),
     )
+    const start = startOf(options.ref)
+    const chunk = chars.slice(start, start + limit).join('')
+    // A character limit alone can exceed the harness's byte budget.
+    const { read } = new TextEncoder().encodeInto(
+      chunk,
+      new Uint8Array(MAX_TEXT_CHARS),
+    )
+    const kept = chunk.slice(0, read)
+    const next = start + Array.from(kept).length
     const truncated =
-      chars.length > limit ? ` (truncated to ${limit} chars)` : ''
+      next < chars.length ? ` (more text; ${continueWith('text', next)})` : ''
     return {
       text:
         framed(
           id,
           settled,
           `# ${tab.title || ''} | ${tab.url || ''} | ${extraction.mode}${truncated}`,
-        ) + chars.slice(0, limit).join(''),
+        ) + kept,
     }
   }
 
@@ -1709,6 +2056,34 @@ export class BrowserDriver {
   }
 
   private async documentText(page: Page, full: boolean): Promise<Extraction> {
+    const pdf = page.pdf
+    if (pdf) {
+      // The viewer's HTML is empty. Use the document Chrome already loaded,
+      // including when the original request was authenticated or a POST.
+      try {
+        pdf.text ??= await pdfText(
+          await this.send(
+            page.targets.get('')!.session,
+            'Page.getResourceContent',
+            {
+              frameId: page.mainFrame!,
+              url: pdf.url,
+            },
+          ),
+          this.signal,
+        )
+        return { mode: 'pdf', text: pdf.text }
+      } catch (cause) {
+        this.check()
+        if (cause instanceof BrowserError && cause.code !== 'COMMAND_FAILED')
+          throw cause
+        throw new BrowserError(
+          'PDF_UNAVAILABLE',
+          'The PDF is unavailable in Chrome’s cache or could not be decoded. Ask the user to attach a readable copy.',
+          { cause },
+        )
+      }
+    }
     const raw = await this.framesText(page, RAW_TEXT)
     if (full) return { mode: 'raw', text: raw }
     const readable = await this.framesText(
@@ -1881,12 +2256,21 @@ export class BrowserDriver {
   // Brings an element into view and to rest, and says what it is like there.
   private async settle(session: Session, objectId: string, backendId: number) {
     let state: Inspection | undefined
+    let dismissed = false
     for (let attempt = 0; attempt < MAX_ELEMENT_OBSERVATIONS; attempt++) {
       // The element first glides into view for the user to follow. The
       // browser then puts it there outright, which changes nothing where the
       // glide arrived. A covered element glides to the center, clear of
       // sticky headers and footers.
-      if (attempt === 0 || state?.covered)
+      if (attempt === 0 || state?.covered) {
+        if (attempt > 0 && state?.covered && !dismissed) {
+          const cleared = await this.send(session, 'Runtime.callFunctionOn', {
+            objectId,
+            functionDeclaration: dismissFieldPopup.toString(),
+            returnByValue: true,
+          })
+          dismissed = cleared.result.value === true
+        }
         await this.send(session, 'Runtime.callFunctionOn', {
           objectId,
           functionDeclaration: glideIntoView.toString(),
@@ -1897,6 +2281,7 @@ export class BrowserDriver {
           ],
           awaitPromise: true,
         })
+      }
       await this.send(session, 'DOM.scrollIntoViewIfNeeded', {
         backendNodeId: backendId,
       })
@@ -2096,6 +2481,73 @@ export class BrowserDriver {
       )
     let x = (q[0] + q[2] + q[4] + q[6]) / 4
     let y = (q[1] + q[3] + q[5] + q[7]) / 4
+    const frameViewport = (
+      await this.send(target.session, 'Page.getLayoutMetrics')
+    ).cssLayoutViewport
+    if (
+      x < 0 ||
+      x >= frameViewport.clientWidth ||
+      y < 0 ||
+      y >= frameViewport.clientHeight
+    ) {
+      // Clip the content quad against the viewport so transformed quads still
+      // yield a point inside both the element and the visible viewport.
+      let polygon: Point[] = [
+        { x: q[0], y: q[1] },
+        { x: q[2], y: q[3] },
+        { x: q[4], y: q[5] },
+        { x: q[6], y: q[7] },
+      ]
+      const clip = (
+        points: Point[],
+        inside: (point: Point) => boolean,
+        intersect: (a: Point, b: Point) => Point,
+      ) => {
+        const result: Point[] = []
+        for (let i = 0; i < points.length; i++) {
+          const current = points[i]
+          const previous = points[(i + points.length - 1) % points.length]
+          const currentIn = inside(current)
+          const previousIn = inside(previous)
+          if (currentIn !== previousIn)
+            result.push(intersect(previous, current))
+          if (currentIn) result.push(current)
+        }
+        return result
+      }
+      const clipX = (edge: number, keep: (value: number) => boolean) =>
+        clip(
+          polygon,
+          (point) => keep(point.x),
+          (a, b) => ({
+            x: edge,
+            y: a.y + ((edge - a.x) / (b.x - a.x)) * (b.y - a.y),
+          }),
+        )
+      const clipY = (edge: number, keep: (value: number) => boolean) =>
+        clip(
+          polygon,
+          (point) => keep(point.y),
+          (a, b) => ({
+            x: a.x + ((edge - a.y) / (b.y - a.y)) * (b.x - a.x),
+            y: edge,
+          }),
+        )
+      polygon = clipX(0, (value) => value >= 0)
+      polygon = clipX(
+        frameViewport.clientWidth,
+        (value) => value <= frameViewport.clientWidth,
+      )
+      polygon = clipY(0, (value) => value >= 0)
+      polygon = clipY(
+        frameViewport.clientHeight,
+        (value) => value <= frameViewport.clientHeight,
+      )
+      if (polygon.length > 0) {
+        x = polygon.reduce((sum, point) => sum + point.x, 0) / polygon.length
+        y = polygon.reduce((sum, point) => sum + point.y, 0) / polygon.length
+      }
+    }
     await this.assertHit(entry, x, y, element.aim && element)
     let current = target
     while (current.parent) {
@@ -2272,6 +2724,43 @@ export class BrowserDriver {
     }
   }
 
+  private async optionPoint(
+    page: Page,
+    control: Reference & { objectId: string },
+    text: string,
+  ) {
+    const { session } = control.target
+    const { result } = await this.send(session, 'Runtime.callFunctionOn', {
+      objectId: control.objectId,
+      functionDeclaration: listOption.toString(),
+      arguments: [{ value: text }, { value: GEOMETRY_SETTLE_TIMEOUT_MS }],
+      awaitPromise: true,
+      objectGroup: ELEMENT_GROUP,
+    })
+    if (!result.objectId) throw notSelectable()
+    const inspected = await this.send(session, 'Runtime.callFunctionOn', {
+      objectId: result.objectId,
+      functionDeclaration: inspectElement.toString(),
+      returnByValue: true,
+    })
+    const state = inspected.result.value as
+      ReturnType<typeof inspectElement> | undefined
+    if (
+      !state?.connected ||
+      !state.visible ||
+      state.covered ||
+      state.disabled ||
+      state.sensitive ||
+      !state.inViewport ||
+      page.generation !== control.generation
+    )
+      throw notSelectable()
+    const { node } = await this.send(session, 'DOM.describeNode', {
+      objectId: result.objectId,
+    })
+    return this.point({ ...control, backendId: node.backendNodeId })
+  }
+
   private async mouse(root: Session, point: Point, click: boolean) {
     await this.send(root, 'Input.dispatchMouseEvent', {
       type: 'mouseMoved',
@@ -2284,12 +2773,138 @@ export class BrowserDriver {
         button: 'left',
         clickCount: 1,
       })
-      await this.send(root, 'Input.dispatchMouseEvent', {
-        type: 'mouseReleased',
-        ...point,
-        button: 'left',
-        clickCount: 1,
+      try {
+        await this.send(
+          root,
+          'Input.dispatchMouseEvent',
+          {
+            type: 'mouseReleased',
+            ...point,
+            button: 'left',
+            clickCount: 1,
+          },
+          false,
+        )
+      } catch (cause) {
+        this.check()
+        // Pressing a field can focus it and make a password manager inject a
+        // foreign frame that detaches the debugger before mouseReleased runs.
+        if (
+          root.tabId === undefined ||
+          !(await clearExtensionFrames(root.tabId))
+        )
+          throw cause
+      }
+    }
+  }
+
+  // Checks that an edited field kept the requested text after rendering.
+  private async verifyText(
+    session: Session,
+    objectId: string,
+    expected: string,
+    recover = true,
+  ) {
+    const checked = await this.send(
+      session,
+      'Runtime.callFunctionOn',
+      {
+        objectId,
+        functionDeclaration: holdsText.toString(),
+        arguments: [{ value: expected }],
+        awaitPromise: true,
+        returnByValue: true,
+      },
+      recover,
+    )
+    if (checked.result.value === false)
+      throw new BrowserError(
+        'FILL_MISMATCH',
+        'The field does not match the requested text. Read the page before continuing.',
+      )
+    if (checked.result.value !== true) throw outcomeUnknown()
+  }
+
+  // Fills a field without focusing it after focusing triggered another
+  // extension's frame and blocked the debugger. When input may already have
+  // landed before the block, checks whether the field already holds the text.
+  private async fillWithoutFocus(
+    id: number,
+    target: Reference,
+    text: string,
+    checkExisting: boolean,
+  ) {
+    const fail = (cause: unknown): never => {
+      this.check()
+      if (cause instanceof BrowserError && cause.code !== 'COMMAND_FAILED')
+        throw cause
+      throw checkExisting
+        ? outcomeUnknown(cause)
+        : new BrowserError(
+            'ELEMENT_UNAVAILABLE',
+            'The target changed or became unavailable before input. Read the page again.',
+          )
+    }
+    const session: Session = { tabId: id }
+    let objectId: string
+    try {
+      await this.attach(id)
+      const resolved = await this.send(session, 'DOM.resolveNode', {
+        backendNodeId: target.backendId,
+        objectGroup: ELEMENT_GROUP,
+        executionContextId: await this.isolatedWorld(session, target.frameId),
       })
+      if (!resolved.object.objectId)
+        throw new BrowserError(
+          'STALE_ELEMENT',
+          'The element is no longer available.',
+        )
+      objectId = resolved.object.objectId
+    } catch (cause) {
+      return fail(cause)
+    }
+    try {
+      await this.dispatched(async () => {
+        if (checkExisting) {
+          const already = await this.send(session, 'Runtime.callFunctionOn', {
+            objectId,
+            functionDeclaration: holdsText.toString(),
+            arguments: [{ value: text }],
+            awaitPromise: true,
+            returnByValue: true,
+          })
+          if (already.result.value === true) return
+        }
+        const wrote = await this.send(session, 'Runtime.callFunctionOn', {
+          objectId,
+          functionDeclaration: setTextValue.toString(),
+          arguments: [{ value: text }],
+          returnByValue: true,
+        })
+        let expected: string
+        if (wrote.result.value === true) {
+          expected = text
+        } else {
+          const picker = await this.send(session, 'Runtime.callFunctionOn', {
+            objectId,
+            functionDeclaration: setValue.toString(),
+            arguments: [{ value: text }],
+            returnByValue: true,
+          })
+          if (typeof picker.result.value !== 'string')
+            throw new BrowserError(
+              'NOT_EDITABLE',
+              'This element is not an editable field, or it does not take this value.',
+            )
+          expected = picker.result.value
+        }
+        await this.verifyText(session, objectId, expected)
+      })
+    } finally {
+      if (!this.signal.aborted && !this.closed)
+        await this.send(session, 'Runtime.releaseObjectGroup', {
+          objectGroup: ELEMENT_GROUP,
+        }).catch(() => this.check())
     }
   }
 
@@ -2832,6 +3447,7 @@ export class BrowserDriver {
       )
       this.created.add(tab.id!)
       if (active) await this.dispatched(() => this.bringForward(tab.id!))
+      await this.gather(tab)
       return this.observed(tab.id!)
     }
     const [id, page] = await this.page(action.tabId)
@@ -2917,6 +3533,7 @@ export class BrowserDriver {
           )
         await this.lastShown()
         this.pages.delete(id)
+        this.detached.delete(id)
         // Chrome saves a group whose last tab closes along with its window,
         // and deletes one its tabs have left.
         await this.ungather(id).catch((cause) =>
@@ -3022,54 +3639,145 @@ export class BrowserDriver {
           ) {
             // The slider the page draws was moved with its keys.
           } else if (action.action === 'fill') {
-            await this.pointAt(root, page, target)
-            const typed = await this.beforeInput(async () => {
-              await this.send(session, 'DOM.focus', {
-                backendNodeId: target.backendId,
-              })
-              const selected = await this.send(
-                session,
-                'Runtime.callFunctionOn',
-                {
-                  objectId: target.objectId,
-                  functionDeclaration: selectText.toString(),
-                  returnByValue: true,
-                },
-              )
-              return selected.result.value === true
-            })
-            const filled = await this.dispatched(() =>
-              typed
-                ? this.send(session, 'Input.insertText', {
-                    text: action.text || '',
-                  }).then(() => true)
-                : this.send(session, 'Runtime.callFunctionOn', {
-                    objectId: target.objectId,
-                    functionDeclaration: setValue.toString(),
-                    arguments: [{ value: action.text || '' }],
-                    returnByValue: true,
-                  }).then((set) => set.result.value === true),
-            )
-            if (!filled)
+            const text = action.text
+            if (text === undefined)
               throw new BrowserError(
-                'NOT_EDITABLE',
-                'This element is not an editable field, or it does not take this value.',
+                'MISSING_TEXT',
+                'Provide text for fill. Use an empty string only to clear the field.',
               )
+            await this.pointAt(root, page, target)
+            let typed = false
+            let recovered = false
+            try {
+              typed = await this.beforeInput(async () => {
+                await this.send(
+                  session,
+                  'DOM.focus',
+                  { backendNodeId: target.backendId },
+                  false,
+                )
+                const selected = await this.send(
+                  session,
+                  'Runtime.callFunctionOn',
+                  {
+                    objectId: target.objectId,
+                    functionDeclaration: selectText.toString(),
+                    awaitPromise: true,
+                    returnByValue: true,
+                  },
+                  false,
+                )
+                return selected.result.value === true
+              })
+            } catch (cause) {
+              this.check()
+              if (
+                !target.target.parent &&
+                cause instanceof BrowserError &&
+                cause.code === 'ELEMENT_UNAVAILABLE' &&
+                (await clearExtensionFrames(id))
+              ) {
+                await this.fillWithoutFocus(id, target, text, false)
+                recovered = true
+              } else {
+                throw cause
+              }
+            }
+            if (!recovered) {
+              try {
+                await this.dispatched(async () => {
+                  let expected = text
+                  if (typed) {
+                    if (text === '') {
+                      const backspace = {
+                        key: 'Backspace',
+                        code: 'Backspace',
+                        windowsVirtualKeyCode: KEY_CODES.Backspace,
+                      }
+                      await this.send(
+                        session,
+                        'Input.dispatchKeyEvent',
+                        { type: 'keyDown', ...backspace },
+                        false,
+                      )
+                      await this.send(
+                        session,
+                        'Input.dispatchKeyEvent',
+                        { type: 'keyUp', ...backspace },
+                        false,
+                      )
+                    } else {
+                      await this.send(
+                        session,
+                        'Input.insertText',
+                        { text },
+                        false,
+                      )
+                    }
+                  } else {
+                    const set = await this.send(
+                      session,
+                      'Runtime.callFunctionOn',
+                      {
+                        objectId: target.objectId,
+                        functionDeclaration: setValue.toString(),
+                        arguments: [{ value: text }],
+                        returnByValue: true,
+                      },
+                      false,
+                    )
+                    if (typeof set.result.value !== 'string')
+                      throw new BrowserError(
+                        'NOT_EDITABLE',
+                        'This element is not an editable field, or it does not take this value.',
+                      )
+                    expected = set.result.value
+                  }
+                  await this.verifyText(
+                    session,
+                    target.objectId,
+                    expected,
+                    false,
+                  )
+                })
+              } catch (cause) {
+                this.check()
+                if (
+                  !target.target.parent &&
+                  cause instanceof BrowserError &&
+                  cause.code === OUTCOME_UNKNOWN &&
+                  (await clearExtensionFrames(id))
+                ) {
+                  await this.fillWithoutFocus(id, target, text, true)
+                } else {
+                  throw cause
+                }
+              }
+            }
           } else if (action.action === 'select') {
+            const text = action.text
+            if (text === undefined) throw notSelectable()
             await this.pointAt(root, page, target)
             const selected = await this.dispatched(() =>
               this.send(session, 'Runtime.callFunctionOn', {
                 objectId: target.objectId,
                 functionDeclaration: chooseOption.toString(),
-                arguments: [{ value: action.text || '' }],
+                arguments: [{ value: text }],
                 returnByValue: true,
               }),
             )
-            if (selected.result.value !== true)
-              throw new BrowserError(
-                'NOT_SELECTABLE',
-                'Choose an enabled option value from a select element.',
+            const choice = selected.result.value
+            if (choice !== true) {
+              if (typeof choice?.open !== 'boolean') throw notSelectable()
+              if (choice.open) {
+                const point = await this.beforeInput(() => this.point(target))
+                await this.dispatched(() => this.mouse(root, point, true))
+              }
+              const point = await this.aimed(root, page, true, () =>
+                this.optionPoint(page, target, text),
               )
+              await this.dispatched(() => this.mouse(root, point, true))
+            }
           } else if (action.action === 'press') {
             const pressed = action.key
             if (!pressed)
@@ -3113,6 +3821,7 @@ export class BrowserDriver {
     chrome.debugger.onDetach.removeListener(this.onDetach)
     const pages = [...this.pages]
     this.pages.clear()
+    this.detached.clear()
     for (const [, page] of pages) for (const moved of [...page.waiters]) moved()
     await this.release()
     await Promise.allSettled(

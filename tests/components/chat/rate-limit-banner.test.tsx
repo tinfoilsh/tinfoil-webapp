@@ -43,16 +43,52 @@ describe('shouldShowRateLimitBanner', () => {
 })
 
 describe('RateLimitBanner', () => {
-  it('counts down the remaining free requests politely', () => {
-    render(
-      <RateLimitBanner
-        rateLimit={{ kind: 'free_daily', maxRequests: 10, remaining: 1 }}
-      />,
-    )
-    const status = screen.getByRole('status')
-    expect(status).toHaveTextContent('You have 1 free request left today')
-    expect(status).toHaveAttribute('aria-live', 'polite')
-  })
+  it.each(['pro', 'chat'] as const)(
+    'shows the first whole second to retry when multiple %s limits apply',
+    (plan) => {
+      const limit = {
+        kind: 'hourly' as const,
+        plan,
+        remaining: 0,
+        resetsAt: '2026-09-26T11:00:00.512473Z',
+        windows: [
+          {
+            id: 'session',
+            used_percent: 100,
+            resets_at: '2026-09-26T10:00:00Z',
+          },
+          {
+            id: 'day',
+            used_percent: 100,
+            resets_at: '2026-09-26T11:00:00.512473Z',
+          },
+          { id: 'month', used_percent: 10, resets_at: '2026-10-01T00:00:00Z' },
+        ],
+      }
+      render(<RateLimitBanner rateLimit={limit} />)
+      const retry = new Date('2026-09-26T11:00:01Z').toLocaleString()
+      expect(screen.getByRole('status')).toHaveTextContent(
+        `try again at ${retry}`,
+      )
+    },
+  )
+
+  it.each([
+    { remaining: 1, text: '1 free message left today' },
+    { remaining: 3, text: '3 free messages left today' },
+  ])(
+    'counts down the remaining free messages politely ($remaining left)',
+    ({ remaining, text }) => {
+      render(
+        <RateLimitBanner
+          rateLimit={{ kind: 'free_daily', maxRequests: 10, remaining }}
+        />,
+      )
+      const status = screen.getByRole('status')
+      expect(status).toHaveTextContent(new RegExp(`^${text}$`))
+      expect(status).toHaveAttribute('aria-live', 'polite')
+    },
+  )
 
   it('announces an exhausted free daily quota without an hourly recheck', () => {
     render(
@@ -67,7 +103,7 @@ describe('RateLimitBanner', () => {
       />,
     )
     const status = screen.getByRole('status')
-    expect(status).toHaveTextContent("You've reached your daily rate limit.")
+    expect(status).toHaveTextContent(/^No free messages left today$/)
     expect(status).toHaveAttribute('aria-live', 'assertive')
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
@@ -75,11 +111,11 @@ describe('RateLimitBanner', () => {
   it.each([
     {
       resetsAt: RESET_AT,
-      text: /^You've reached your 3-hour usage limit — resets at \d{1,2}:\d{2}/,
+      text: /^You've reached your 5-hour usage limit — resets at \d{1,2}:\d{2}/,
     },
     {
       resetsAt: 'not-a-date',
-      text: /^You've reached your 3-hour usage limit$/,
+      text: /^You've reached your 5-hour usage limit$/,
     },
   ])(
     'shows when an hourly limit resets only for a valid time: $resetsAt',
@@ -89,6 +125,7 @@ describe('RateLimitBanner', () => {
           rateLimit={{
             maxRequests: 50,
             remaining: 0,
+            windowHours: 5,
             resetsAt,
             kind: 'hourly',
           }}
@@ -143,6 +180,7 @@ describe('RateLimitBanner', () => {
 describe('hourly limit recheck', () => {
   const capped: RateLimit = {
     kind: 'hourly',
+    windowHours: 2,
     maxRequests: 0,
     remaining: 0,
     resetsAt: RESET_AT,
@@ -176,7 +214,7 @@ describe('hourly limit recheck', () => {
 
   it('rechecks the session, disables duplicate clicks, and removes the banner when access returns', async () => {
     render(<LiveBanner />)
-    expect(screen.getByRole('status')).toHaveTextContent('3-hour usage limit')
+    expect(screen.getByRole('status')).toHaveTextContent('2-hour usage limit')
     let respond!: (value: unknown) => void
     session.mockImplementationOnce(
       () =>
@@ -211,7 +249,7 @@ describe('hourly limit recheck', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
     })
 
-    expect(screen.getByRole('status')).toHaveTextContent('3-hour usage limit')
+    expect(screen.getByRole('status')).toHaveTextContent('2-hour usage limit')
     expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled()
   })
 })

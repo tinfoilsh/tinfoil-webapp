@@ -1,23 +1,33 @@
 import { useProject } from '@/components/project'
 import { cn } from '@/components/ui/utils'
 import { getProjectColor } from '@/constants/project-colors'
+import { useConnectors } from '@/hooks/use-connectors'
 import { useToast } from '@/hooks/use-toast'
 import { useHarness } from '@/services/harness/provider'
+import type { VoiceChoice, VoiceSelection } from '@/services/harness/voice'
 import { useReloadHold } from '@/services/reload-when-updated'
 import { dictation } from '@/services/speech/dictation'
+import { chatStorageScope } from '@/services/storage/indexed-db'
 import { logError } from '@/utils/error-handling'
 import { Composer, type ComposerHandle } from '@tinfoil/chat-ui/composer'
 import { DictationButton } from '@tinfoil/chat-ui/dictation-button'
+import { SwitchTrack } from '@tinfoil/chat-ui/toggle-switch'
 import { useDictation } from '@tinfoil/chat-ui/use-dictation'
 import {
+  startingVoice,
+  VoiceBar,
+  type VoiceStatus,
+} from '@tinfoil/chat-ui/voice-bar'
+import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
+import {
   TfAttachment,
-  TfBoxCheckmark,
   TfBoxX,
   TfGlobe,
   TfGlobeX,
   TfQuote,
   TfStack,
   TfWebSearch,
+  TfXmark,
 } from '@tinfoilsh/tinfoil-icons'
 import {
   TfFolderAnimated,
@@ -27,23 +37,35 @@ import {
 import { AnimatePresence, motion } from 'framer-motion'
 import type { FormEvent, RefObject } from 'react'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { ComposerFilePreview } from './components/composer-file-preview'
 import {
-  COMPACTING_LABEL,
   COMPACT_LABEL,
+  COMPACTING_LABEL,
   ContextUsageIndicator,
   type ContextUsage,
 } from './components/context-usage-indicator'
 import { DictationNotice } from './components/dictation-notice'
-import { FilePreview, imageDataUrl } from './components/file-preview'
 import { UnsavedImagesNotice } from './components/unsaved-images-notice'
 import { CONSTANTS } from './constants'
 import { subscribeToChatTextSize } from './hooks/use-chat-text-size'
 import { useEnterToNewline } from './hooks/use-enter-to-newline'
 import { useListEditing } from './hooks/use-list-editing'
+import { PluginsMenu } from './plugins-menu'
 import type { PromptPreset } from './prompts/types'
 import { RecordingWaveform } from './recording-waveform'
 import type { ProcessedDocument } from './renderers/types'
 import type { LoadingState } from './types'
+import { VoiceLauncher } from './voice-setup'
+
+// The account's connectors the "+" menu lists, for a signed-in account the
+// session offers them to.
+export interface ComposerConnectors {
+  // The chat runs connectors: the harness stores it. A chat kept on this
+  // device, or a temporary one, does not.
+  available: boolean
+  onManage: () => void
+  announce?: boolean
+}
 
 type ChatInputProps = {
   // The chat the composer writes in, which dictation started here belongs
@@ -70,6 +92,9 @@ type ChatInputProps = {
   // where the session offers deep research.
   researchEnabled?: boolean
   onResearchToggle?: () => void
+  connectors?: ComposerConnectors
+  // A spoken conversation in the chat, where the chat can have one.
+  voice?: ComposerVoice
   quote?: string | null
   onClearQuote?: () => void
   isTemporaryMode?: boolean
@@ -87,6 +112,16 @@ type ChatInputProps = {
   banner?: React.ReactNode
   // Hides the tabs on the input's top edge while the banner shows there.
   hideTabs?: boolean
+}
+
+// What the composer shows of a spoken conversation, and what starts and
+// ends one.
+export interface ComposerVoice {
+  status: VoiceStatus
+  selection: VoiceSelection | undefined
+  analyser: (of: VoiceSide) => AnalyserNode | undefined
+  onStart: (choice?: VoiceChoice) => void
+  onEnd: () => void
 }
 
 // Maximum number of characters displayed in the collapsed quote preview.
@@ -112,10 +147,12 @@ export const ChatInput = memo(function ChatInput({
   isPremium,
   hasMessages,
   modelSelectorButton,
-  webSearchEnabled,
+  webSearchEnabled = false,
   onWebSearchToggle,
   researchEnabled = false,
   onResearchToggle,
+  connectors,
+  voice,
   quote,
   onClearQuote,
   isTemporaryMode,
@@ -137,6 +174,7 @@ export const ChatInput = memo(function ChatInput({
   const { isProjectMode, activeProject } = useProject()
   const { api, session } = useHarness()
   const transcriptionAvailable = !!session?.features.transcription
+  const plugins = useConnectors()
   const compaction =
     onCompact && session?.features.manualCompaction
       ? { canCompact, compacting, onCompact }
@@ -189,6 +227,8 @@ export const ChatInput = memo(function ChatInput({
   // transcribed has yet to reach the composer.
   useReloadHold(isRecording || isTranscribing)
   const recordingStream = dictationState.stream
+  const speaking = voice !== undefined && voice.status !== 'off'
+  const connecting = voice && startingVoice(voice.status)
 
   // --- Input options menu state (the "+" button) ---
   const [isInputMenuOpen, setIsInputMenuOpen] = useState(false)
@@ -196,10 +236,10 @@ export const ChatInput = memo(function ChatInput({
   const inputMenuTriggerRef = useRef<HTMLButtonElement>(null)
 
   // Items a breakpoint hides take no focus, so arrow keys skip them.
-  const getInputMenuItems = (): HTMLElement[] =>
+  const getInputMenuItems = (menu = inputMenuRef.current): HTMLElement[] =>
     Array.from(
-      inputMenuRef.current?.querySelectorAll<HTMLElement>(
-        '[role="menuitem"], [role="menuitemcheckbox"]',
+      menu?.querySelectorAll<HTMLElement>(
+        '[role="menuitem"], [role="menuitemcheckbox"], input[type="search"]',
       ) ?? [],
     ).filter((item) => getComputedStyle(item).display !== 'none')
 
@@ -232,7 +272,9 @@ export const ChatInput = memo(function ChatInput({
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
-      const items = getInputMenuItems()
+      const items = getInputMenuItems(
+        (e.target as HTMLElement).closest<HTMLDivElement>('[role="menu"]'),
+      )
       if (items.length === 0) return
       const currentIndex = items.indexOf(document.activeElement as HTMLElement)
       const delta = e.key === 'ArrowDown' ? 1 : -1
@@ -268,7 +310,7 @@ export const ChatInput = memo(function ChatInput({
   const hasAttachments = !!processedDocuments?.length
   // A signed-out visitor's chat keeps its images only while the page is open.
   const imagesUnsaved =
-    !api.userId &&
+    chatStorageScope(api.userId) === 'tab' &&
     !isTemporaryMode &&
     !!processedDocuments?.some((doc) => doc.attachment?.type === 'image')
   useEffect(() => {
@@ -384,6 +426,13 @@ export const ChatInput = memo(function ChatInput({
   )
 
   const showResearchChip = Boolean(researchEnabled && onResearchToggle)
+  const voiceBar = speaking && (
+    <VoiceBar
+      status={voice.status}
+      analyser={voice.analyser}
+      onEnd={voice.onEnd}
+    />
+  )
 
   return (
     <Composer
@@ -393,7 +442,7 @@ export const ChatInput = memo(function ChatInput({
       onSubmit={handleSubmit}
       busy={loadingState !== 'idle'}
       onCancel={cancelGeneration}
-      cancelOnEscape={loadingState === 'loading'}
+      cancelOnEscape={!speaking && loadingState === 'loading'}
       inputRef={inputRef}
       onFocus={handleInputFocus}
       inputMinHeight={inputMinHeight}
@@ -405,7 +454,7 @@ export const ChatInput = memo(function ChatInput({
       promptPicker={
         onSelectPromptPreset &&
         promptPresets && {
-          presets: promptPresets,
+          items: promptPresets,
           onSelect: onSelectPromptPreset,
         }
       }
@@ -426,8 +475,12 @@ export const ChatInput = memo(function ChatInput({
           />
         )
       }
+      replacement={connecting && voiceBar}
+      voiceActive={speaking}
       dashed={isTemporaryMode}
-      modelSelectorButton={modelSelectorButton}
+      modelSelectorButton={
+        speaking && !hasMessages ? undefined : modelSelectorButton
+      }
       header={
         <>
           {mobileHeader}
@@ -561,13 +614,14 @@ export const ChatInput = memo(function ChatInput({
           {processedDocuments && processedDocuments.length > 0 && (
             <div
               ref={documentsScrollRef}
-              className="mb-3 flex gap-2 overflow-x-auto pt-2"
+              className="mb-3 flex items-start gap-2 overflow-x-auto pt-2"
             >
               {processedDocuments.map((doc) => (
                 <div
                   key={doc.id}
                   className={cn(
-                    'group relative flex min-w-[200px] max-w-[300px] flex-shrink-0 flex-col rounded-2xl border p-3 shadow-sm transition-colors',
+                    'group relative flex flex-shrink-0 flex-col rounded-2xl border shadow-sm transition-colors',
+                    doc.pdf ? 'w-32' : 'min-w-[200px] max-w-[300px]',
                     doc.isUnsupported
                       ? 'border-red-400/50 bg-red-950/30'
                       : 'border-border-subtle bg-surface-chat-background',
@@ -580,58 +634,22 @@ export const ChatInput = memo(function ChatInput({
                         e.stopPropagation()
                         removeDocument(doc.id)
                       }}
-                      className="absolute right-1.5 top-1.5 z-10 flex h-5 w-5 items-center justify-center text-content-secondary transition-colors hover:text-content-primary"
+                      className={cn(
+                        'absolute right-1.5 top-1.5 z-10 flex items-center justify-center text-content-secondary transition-colors hover:text-content-primary',
+                        doc.pdf
+                          ? 'h-6 w-6 rounded-full bg-surface-raised shadow-sm ring-1 ring-border-subtle'
+                          : 'h-5 w-5',
+                      )}
                       aria-label={`Remove ${doc.name}`}
                     >
-                      <TfBoxX className="h-4 w-4" aria-hidden="true" />
+                      {doc.pdf ? (
+                        <TfXmark className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <TfBoxX className="h-4 w-4" aria-hidden="true" />
+                      )}
                     </button>
                   )}
-                  <div
-                    className={cn(
-                      'flex items-center gap-2',
-                      removeDocument && 'pr-4',
-                    )}
-                  >
-                    <FilePreview
-                      filename={doc.name}
-                      imageSrc={
-                        doc.attachment?.type === 'image'
-                          ? imageDataUrl(
-                              doc.attachment.thumbnailBase64 ??
-                                doc.attachment.base64,
-                              doc.attachment.mimeType,
-                            )
-                          : null
-                      }
-                      textContent={doc.attachment?.textContent ?? doc.content}
-                      isBusy={Boolean(doc.isUploading)}
-                    />
-                    <div className="flex min-w-0 flex-col">
-                      <span
-                        className={cn(
-                          'truncate text-sm font-medium',
-                          doc.isUnsupported
-                            ? 'text-red-400'
-                            : 'text-content-primary',
-                        )}
-                      >
-                        {doc.name}
-                      </span>
-                      {doc.isUnsupported ? (
-                        <span className="text-xs font-medium text-red-400">
-                          Unsupported format
-                        </span>
-                      ) : (
-                        !doc.isUploading && (
-                          <span className="text-xs text-content-muted">
-                            {doc.attachment?.type === 'image'
-                              ? 'Image'
-                              : 'Document'}
-                          </span>
-                        )
-                      )}
-                    </div>
-                  </div>
+                  <ComposerFilePreview doc={doc} />
                 </div>
               ))}
             </div>
@@ -675,7 +693,7 @@ export const ChatInput = memo(function ChatInput({
                   role="menu"
                   aria-label="Input options"
                   onKeyDown={handleInputMenuKeyDown}
-                  className="absolute bottom-full left-0 z-20 mb-2 min-w-[220px] rounded-xl border border-border-subtle bg-surface-chat py-1.5 shadow-lg"
+                  className="absolute bottom-full left-0 z-20 mb-2 min-w-[220px] rounded-xl border border-border-subtle bg-surface-chat py-1.5 shadow-lg max-md:has-[[aria-expanded=true]]:hidden"
                 >
                   <button
                     type="button"
@@ -696,6 +714,7 @@ export const ChatInput = memo(function ChatInput({
                     <button
                       type="button"
                       role="menuitem"
+                      aria-haspopup="dialog"
                       onClick={() => {
                         onOpenPromptLibrary()
                         closeInputMenu(true)
@@ -706,8 +725,13 @@ export const ChatInput = memo(function ChatInput({
                         className="h-5 w-5 text-content-secondary"
                         aria-hidden="true"
                       />
-                      Change system prompt
-                      <kbd className="ml-auto text-content-muted">@</kbd>
+                      {CONSTANTS.PROMPT_LIBRARY_LABEL}
+                      <kbd
+                        aria-hidden="true"
+                        className="ml-auto text-content-muted"
+                      >
+                        @
+                      </kbd>
                     </button>
                   )}
                   {onWebSearchToggle && (
@@ -736,12 +760,7 @@ export const ChatInput = memo(function ChatInput({
                         />
                       )}
                       <span className="flex-1">Web search</span>
-                      {webSearchEnabled && (
-                        <TfBoxCheckmark
-                          className="h-4 w-4 text-highlight"
-                          aria-hidden="true"
-                        />
-                      )}
+                      <SwitchTrack checked={webSearchEnabled} />
                     </button>
                   )}
                   {onResearchToggle && (
@@ -760,13 +779,18 @@ export const ChatInput = memo(function ChatInput({
                         aria-hidden="true"
                       />
                       <span className="flex-1">Deep research</span>
-                      {researchEnabled && (
-                        <TfBoxCheckmark
-                          className="h-4 w-4 text-highlight"
-                          aria-hidden="true"
-                        />
-                      )}
+                      <SwitchTrack checked={researchEnabled} />
                     </button>
+                  )}
+                  {connectors && plugins.offered && (
+                    <PluginsMenu
+                      plugins={plugins}
+                      available={connectors.available}
+                      onManage={() => {
+                        closeInputMenu(false)
+                        connectors.onManage()
+                      }}
+                    />
                   )}
                   {contextUsage && (
                     <div className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-content-primary md:hidden">
@@ -818,14 +842,30 @@ export const ChatInput = memo(function ChatInput({
       }
       trailingControls={
         <>
-          {isPremium && transcriptionAvailable && (
+          {!speaking && isPremium && transcriptionAvailable && (
             <DictationButton
               status={dictationState.status}
               onStart={startRecording}
               onStop={stopRecording}
             />
           )}
+          {!connecting && voiceBar}
         </>
+      }
+      renderVoiceButton={
+        !speaking && isPremium && voice
+          ? (primary) => (
+              <VoiceLauncher
+                key={chatId}
+                primary={primary}
+                selection={voice.selection}
+                onStart={voice.onStart}
+                disabled={
+                  isRecording || isTranscribing || loadingState !== 'idle'
+                }
+              />
+            )
+          : undefined
       }
       cardUsage={
         contextUsage && (

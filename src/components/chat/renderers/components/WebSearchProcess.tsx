@@ -2,6 +2,10 @@ import type { WebSearchSource, WebSearchState } from '@/components/chat/types'
 import { Favicon } from '@/components/ui/favicon'
 import { sanitizeUrl } from '@braintree/sanitize-url'
 import { memo, useId, useMemo, useState } from 'react'
+import {
+  getWebSearchInjectionStatus,
+  PromptInjectionNotice,
+} from './PromptInjectionStatus'
 import { StepDetails, StepHeader } from './WorkStep'
 
 interface WebSearchProcessProps {
@@ -10,6 +14,9 @@ interface WebSearchProcessProps {
   startedAt?: number
   // A step of a group shows its results in the group's box.
   inGroup?: boolean
+  // True when the enclosing WorkProcess owns the passed summary (while active
+  // or once its group footer reports passed).
+  hidePassedFooter?: boolean
 }
 
 function getDomainName(url: string): string {
@@ -49,22 +56,28 @@ function InlineSourceFavicons({ sources }: { sources: WebSearchSource[] }) {
 
 // What a search's header says of it.
 export function WebSearchLabel({ webSearch }: { webSearch: WebSearchState }) {
-  if (webSearch.status === 'blocked')
+  if (webSearch.status === 'blocked') {
+    const detail =
+      webSearch.reason ??
+      (webSearch.promptInjection?.status === 'blocked'
+        ? 'Prompt injection detected'
+        : undefined)
     return (
       <span>
         <span className="font-medium">Web search blocked</span>
-        {webSearch.reason && (
-          <span className="font-normal"> — {webSearch.reason}</span>
-        )}
+        {detail && <span className="font-normal"> — {detail}</span>}
       </span>
     )
+  }
   return (
     <span>
       <span className="font-medium">
         {webSearch.status === 'searching'
           ? 'Searching the web'
           : webSearch.status === 'failed'
-            ? 'Search failed'
+            ? webSearch.promptInjection?.status === 'unavailable'
+              ? 'Search failed — Check unavailable'
+              : 'Search failed'
             : 'Searched the web'}
       </span>
       {webSearch.query && (
@@ -78,6 +91,7 @@ export const WebSearchProcess = memo(function WebSearchProcess({
   webSearch,
   startedAt,
   inGroup = false,
+  hidePassedFooter = false,
 }: WebSearchProcessProps) {
   const [isExpanded, setIsExpanded] = useState(false)
   const detailsId = useId()
@@ -97,6 +111,12 @@ export const WebSearchProcess = memo(function WebSearchProcess({
 
   const hasSources = uniqueSources.length > 0
   const sourcesToShow = uniqueSources.slice(0, 5)
+  const injectionStatus = useMemo(
+    () => getWebSearchInjectionStatus(webSearch),
+    [webSearch],
+  )
+  const footerStatus =
+    hidePassedFooter && injectionStatus === 'passed' ? null : injectionStatus
 
   const handleToggle = () => {
     if (hasSources) {
@@ -129,9 +149,13 @@ export const WebSearchProcess = memo(function WebSearchProcess({
           id={detailsId}
           isExpanded={isExpanded}
           inGroup={inGroup}
-          boxClassName="p-1.5"
+          boxClassName="divide-y divide-border-subtle"
         >
-          <div className="flex flex-col gap-2">
+          <div
+            className={
+              inGroup ? 'flex flex-col gap-2' : 'flex flex-col gap-2 p-1.5'
+            }
+          >
             {uniqueSources.map((source, index) => (
               <a
                 key={`${source.url}-${index}`}
@@ -153,6 +177,17 @@ export const WebSearchProcess = memo(function WebSearchProcess({
               </a>
             ))}
           </div>
+          {footerStatus && (
+            <div
+              className={
+                inGroup
+                  ? 'mt-1.5 border-t border-border-subtle px-2 pt-2'
+                  : 'px-3 py-2'
+              }
+            >
+              <PromptInjectionNotice status={footerStatus} />
+            </div>
+          )}
         </StepDetails>
       )}
     </div>

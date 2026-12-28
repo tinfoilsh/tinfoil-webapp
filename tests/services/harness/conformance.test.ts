@@ -63,6 +63,9 @@ describe('recorded harness runs', () => {
           ),
         ),
         ...(message.research ? { research: message.research } : {}),
+        ...(message.attachments?.length
+          ? { attachments: message.attachments }
+          : {}),
       })),
       title: state.snapshot.thread?.title,
       titleState: state.snapshot.thread?.titleState,

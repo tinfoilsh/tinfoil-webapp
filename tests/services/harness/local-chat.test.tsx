@@ -24,7 +24,6 @@ import type {
 import { useThread } from '@/services/harness/use-thread'
 import { indexedDBStorage } from '@/services/storage/indexed-db'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { IDBFactory } from 'fake-indexeddb'
 import { describe, expect, it, vi } from 'vitest'
 import {
   CACHE_SECRET,
@@ -2407,54 +2406,50 @@ describe('a compacted chat the harness takes from its latest compaction marker',
 })
 
 describe('signed-out chats', () => {
-  it('stay in session storage and never open IndexedDB', async () => {
-    const shared = globalThis.indexedDB
-    const isolated = new IDBFactory()
-    Object.defineProperty(globalThis, 'indexedDB', {
-      configurable: true,
-      value: isolated,
+  it('reopens a guest conversation at its local URL without the original browser session', async () => {
+    await localThreadStore('device').add(seeded())
+    signIn(null)
+    const messages: ThreadMessage[] = [
+      { id: 'msg_q', role: 'user', createdAt: 't1', content: 'Hello?' },
+      {
+        id: 'msg_a',
+        role: 'assistant',
+        createdAt: 't2',
+        content: 'Hi',
+        timeline: [{ id: 'b1', type: 'content', content: 'Hi' }],
+      },
+    ]
+    client.events.mockImplementation((_path: string, input: Turn) =>
+      deviceRun(
+        input.threadId!,
+        returnedThread(input.threadId!, { messages }),
+      )(),
+    )
+    const { result, unmount } = renderHook(() => useThread())
+    await waitFor(() => expect(result.current.model).toBe('test-model'))
+
+    await act(() => result.current.send({ content: 'Hello?' }))
+
+    expect(turn()).toMatchObject({ local: true, content: 'Hello?' })
+    expect(turn()).not.toHaveProperty('key')
+    const id = turn().threadId!
+    unmount()
+    sessionStorage.clear()
+    signIn(null)
+    const reopened = renderHook(() => useThread(id, null, { local: true }))
+    await waitFor(() =>
+      expect(
+        reopened.result.current.chat.messages.map((m) => m.content),
+      ).toEqual(['Hello?', 'Hi']),
+    )
+    expect(reopened.result.current.chats.map((chat) => chat.id)).toEqual([id])
+    client.post.mockImplementation(async (path, input) => {
+      if (path === '/v1/threads/delete-all' && input.local) return { ok: true }
+      throw new Error(`Unexpected ${path}`)
     })
-    try {
-      signIn(null)
-      const messages: ThreadMessage[] = [
-        { id: 'msg_q', role: 'user', createdAt: 't1', content: 'Hello?' },
-        {
-          id: 'msg_a',
-          role: 'assistant',
-          createdAt: 't2',
-          content: 'Hi',
-          timeline: [{ id: 'b1', type: 'content', content: 'Hi' }],
-        },
-      ]
-      client.events.mockImplementation((_path: string, input: Turn) =>
-        deviceRun(
-          input.threadId!,
-          returnedThread(input.threadId!, { messages }),
-        )(),
-      )
-      const { result } = renderHook(() => useThread())
-      await waitFor(() => expect(result.current.model).toBe('test-model'))
-
-      await act(() => result.current.send({ content: 'Hello?' }))
-
-      expect(turn()).toMatchObject({ local: true, content: 'Hello?' })
-      expect(turn()).not.toHaveProperty('key')
-      const [row] = JSON.parse(
-        sessionStorage.getItem('tinfoil-sync-session-chats')!,
-      )
-      expect(row).toMatchObject({
-        id: turn().threadId,
-        isLocalOnly: true,
-        threadFormat: 1,
-        messages,
-      })
-      expect(await isolated.databases()).toEqual([])
-    } finally {
-      Object.defineProperty(globalThis, 'indexedDB', {
-        configurable: true,
-        value: shared,
-      })
-    }
+    await act(() => reopened.result.current.removeAll())
+    expect(await localThreadStore('guest').get(id)).toBeNull()
+    expect(await localThreadStore('device').get(SEEDED_ID)).toEqual(seeded())
   })
 })
 
@@ -2582,7 +2577,7 @@ describe('chats on this device whose dropped run the harness no longer has', () 
       ...reply,
       name: "a signed-out visitor's reply",
       account: null,
-      scope: 'tab' as const,
+      scope: 'guest' as const,
     },
     { ...continued, account: 'alice', scope: 'device' as const },
   ])(
@@ -3552,6 +3547,7 @@ describe('temporary chats', () => {
       )
       expect(result.current.chats).toEqual([])
       expect(await rawRows('chats')).toEqual([])
+      expect(await localThreadStore('guest').list()).toEqual([])
       expect(sessionStorage.getItem('tinfoil-sync-session-chats')).toBeNull()
     },
   )

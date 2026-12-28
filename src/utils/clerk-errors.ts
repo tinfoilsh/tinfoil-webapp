@@ -35,3 +35,16 @@ export function getClerkErrorMessage(error: unknown, fallback: string): string {
 
   return fallback
 }
+
+export function hasClerkErrorCode(error: unknown, code: string): boolean {
+  if (typeof error !== 'object' || error === null) return false
+  const errors =
+    'errors' in error && Array.isArray(error.errors) ? error.errors : [error]
+  return errors.some(
+    (item) =>
+      typeof item === 'object' &&
+      item !== null &&
+      'code' in item &&
+      item.code === code,
+  )
+}

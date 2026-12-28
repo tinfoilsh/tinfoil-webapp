@@ -1,11 +1,14 @@
 {
   "name": "@tinfoil/browser-extension",
-  "version": "0.1.7",
+  "version": "0.1.16",
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "node ../../scripts/patch-clerk-worker.mjs",
     "dev": "wxt",
+    "prebuild": "node ../../scripts/patch-clerk-worker.mjs",
     "build": "wxt build",
+    "prezip": "node ../../scripts/patch-clerk-worker.mjs",
     "zip": "WEB_STORE_PACKAGE=true wxt zip",
     "typecheck": "wxt prepare && tsc --noEmit",
     "test": "vitest run",
@@ -16,11 +19,12 @@
     "@headlessui/react": "^2.1.1",
     "@tinfoil/chat-client": "*",
     "@tinfoil/chat-ui": "*",
-    "@tinfoilsh/tinfoil-icons": "^2.11.2",
+    "@tinfoilsh/tinfoil-icons": "^2.12.1",
     "idb": "^8.0.3",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
     "remark-gfm": "^4.0.1",
+    "unpdf": "3.1.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

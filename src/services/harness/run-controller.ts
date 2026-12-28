@@ -19,6 +19,7 @@ import { showsRateLimit, type HarnessAPI } from './runtime'
 import { HarnessError } from './sse'
 import { createFrameStore, createStore } from './store'
 import type {
+  ApprovalInput,
   HarnessErrorBody,
   HarnessEvent,
   NotifyInput,
@@ -37,7 +38,7 @@ const CONNECTION_LOST: HarnessErrorBody = {
 // A stream that broke, or a request the harness gave no answer to, as while a
 // new instance of it starts: the run may go on, and following it again
 // changes nothing.
-const interrupted = (cause: unknown) =>
+export const interrupted = (cause: unknown) =>
   !(cause instanceof HarnessError) ||
   cause.code === CONNECTION_LOST.code ||
   cause.code === ERROR_CODES.connection
@@ -215,6 +216,10 @@ export class RunController {
   // A turn sent while the open chat's reply stops waits for it to stop.
   holding = false
   retryPreparation: (() => Promise<boolean>) | null = null
+  // The spoken conversation of the chat the view shows, which a turn the
+  // chat takes otherwise ends: the conversation's replies go on from the
+  // chat as it was when it opened.
+  spoken: AbortController | null = null
   // Changes each time the view moves to another chat. A run started for
   // the previous one no longer updates the view.
   private generation = 0
@@ -261,6 +266,8 @@ export class RunController {
     this.pending = null
     this.submission = null
     this.retryPreparation = null
+    this.spoken?.abort()
+    this.spoken = null
     this.view.set(next)
   }
 
@@ -722,6 +729,11 @@ export class RunController {
     queueId: string
   }) {
     return this.api.post(ROUTES.queueRemove, input, { keyless: true })
+  }
+
+  // Answers a call of the run that waits for the user's approval.
+  approve(input: ApprovalInput) {
+    return this.api.post(ROUTES.approve, input, { keyless: true })
   }
 
   receipt(): Receipt | null {

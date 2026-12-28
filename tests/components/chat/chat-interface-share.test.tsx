@@ -111,7 +111,7 @@ it('lets a signed-out visitor copy a chat as markdown without creating a link', 
       },
     ],
   })
-  await localThreadStore('tab').add(chat)
+  await localThreadStore('guest').add(chat)
   render(
     <ProjectProvider>
       <ChatInterface
@@ -184,7 +184,7 @@ it('keeps Share, and no favorites, in the header menu of a signed-out visitor’
       },
     ],
   })
-  await localThreadStore('tab').add(chat)
+  await localThreadStore('guest').add(chat)
   render(
     <ProjectProvider>
       <ChatInterface
@@ -284,7 +284,7 @@ it('marks the header menu when verifying fails, and opens the verification panel
       },
     ],
   })
-  await localThreadStore('tab').add(chat)
+  await localThreadStore('guest').add(chat)
   render(
     <ProjectProvider>
       <ChatInterface

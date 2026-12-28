@@ -39,7 +39,7 @@ it('keeps remote sources and srcset out of the DOM while fetching once through t
   }
   expect(client.post).toHaveBeenCalledWith(
     '/v1/metadata/image',
-    { url: SOURCE },
+    { url: SOURCE, animated: true },
     expect.any(AbortSignal),
   )
 })
@@ -117,7 +117,7 @@ it('resolves relative image URLs before sending them through the harness', async
   )
   expect(client.post).toHaveBeenCalledWith(
     '/v1/metadata/image',
-    { url: 'https://chat.tinfoil.test/images/photo.png' },
+    { url: 'https://chat.tinfoil.test/images/photo.png', animated: true },
     expect.any(AbortSignal),
   )
 })

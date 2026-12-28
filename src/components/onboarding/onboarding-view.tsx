@@ -44,11 +44,8 @@ export function OnboardingView({
       })
     }
     user
-      ?.update({
-        unsafeMetadata: {
-          ...user.unsafeMetadata,
-          has_completed_onboarding: true,
-        },
+      ?.updateMetadata({
+        unsafeMetadata: { has_completed_onboarding: true },
       })
       .catch((error) => {
         logError('Could not persist onboarding completion', error, {

@@ -26,6 +26,7 @@ const models: BaseModel[] = [
     id: 'test-model',
     label: 'Test model',
     shortLabel: 'Test',
+    compactLabel: 'Test',
     icon: '',
     description: '',
     badges: [],
@@ -366,20 +367,109 @@ describe('a streamed reply', () => {
       }),
     )
 
-    expect(
-      await screen.findByRole('link', { name: 'tinfoil' }),
-    ).toHaveAttribute('href', 'https://tinfoil.sh/')
-    expect(screen.getByRole('link', { name: 'docs' })).toHaveAttribute(
-      'href',
-      'https://docs.example/page',
-    )
-    expect(screen.getByRole('link', { name: 'elsewhere' })).toHaveAttribute(
-      'href',
-      'https://other.example/',
-    )
-    expect(
-      screen.queryByRole('link', { name: 'Tinfoil' }),
-    ).not.toBeInTheDocument()
+    const tinfoil = await screen.findByRole('link', { name: 'Tinfoil' })
+    expect(tinfoil).toHaveAttribute('href', 'https://tinfoil.sh/')
+    expect(tinfoil).toHaveClass('align-middle', 'rounded-full')
+    const docs = screen.getByRole('link', { name: 'the docs' })
+    expect(docs).toHaveAttribute('href', 'https://docs.example/page')
+    expect(docs).toHaveClass('align-middle', 'rounded-full')
+    const elsewhere = screen.getByRole('link', { name: 'elsewhere' })
+    expect(elsewhere).toHaveAttribute('href', 'https://other.example/')
+    expect(elsewhere).not.toHaveClass('align-middle')
+
+    await act(async () => {
+      finish()
+      await sending
+    })
+  })
+
+  it('shows links to sources from earlier turns as citations while streaming', async () => {
+    let finish!: () => void
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    client.events.mockImplementation(async function* (_path, input) {
+      const threadId = input.threadId as string
+      const frames: Frame['event'][] = [
+        {
+          type: 'RUN_STARTED',
+          threadId,
+          runId: 'run-2',
+          instance: 'instance-1',
+        },
+        {
+          type: 'MESSAGES_SNAPSHOT',
+          messages: [
+            { id: 'u1', role: 'user', createdAt: 't0', content: 'First?' },
+            {
+              id: 'a1',
+              role: 'assistant',
+              createdAt: 't1',
+              content: 'First [Hutchpad](https://hutchpad.test/post).',
+              timeline: [
+                {
+                  id: 'search-1',
+                  type: 'tool_call',
+                  toolCallId: 'search-1',
+                  name: 'web_search',
+                  arguments: '{"query":"agents"}',
+                  complete: true,
+                  display: {
+                    query: 'agents',
+                    status: 'completed',
+                    sources: [
+                      {
+                        url: 'https://hutchpad.test/post',
+                        title: 'Hutchpad',
+                      },
+                    ],
+                  },
+                },
+                {
+                  id: 'c1',
+                  type: 'content',
+                  content: 'First [Hutchpad](https://hutchpad.test/post).',
+                },
+              ],
+            },
+            { id: 'u2', role: 'user', createdAt: 't2', content: 'Second?' },
+          ],
+          hasOlder: false,
+        },
+        {
+          type: 'TEXT_MESSAGE_CHUNK',
+          messageId: 'a2',
+          role: 'assistant',
+          delta:
+            'Follow-up [Hutchpad](https://hutchpad.test/post/) and [Unrelated](https://other.example/).',
+        },
+      ]
+      for (const [id, event] of frames.entries()) yield { id, event }
+      await finished
+      yield {
+        id: frames.length,
+        event: {
+          type: 'RUN_FINISHED',
+          threadId,
+          runId: 'run-2',
+          metadata: {},
+        },
+      }
+    })
+    render(<Conversation />)
+    let sending!: Promise<unknown>
+    act(() => {
+      sending = send!()
+    })
+
+    const pills = await screen.findAllByRole('link', { name: 'Hutchpad' })
+    expect(pills).toHaveLength(2)
+    expect(pills[0]).toHaveClass('align-middle', 'rounded-full')
+    expect(pills[1]).toHaveAttribute('href', 'https://hutchpad.test/post/')
+    expect(pills[1]).toHaveClass('align-middle', 'rounded-full')
+    const unrelated = screen.getByRole('link', { name: 'Unrelated' })
+    expect(unrelated).toHaveAttribute('href', 'https://other.example/')
+    expect(unrelated).not.toHaveClass('align-middle')
 
     await act(async () => {
       finish()

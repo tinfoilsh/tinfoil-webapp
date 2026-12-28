@@ -1,3 +1,12 @@
+export function SwitchTrack({ checked }: { checked: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`relative h-5 w-9 flex-none rounded-full border border-border-subtle transition-colors after:absolute after:left-[1px] after:top-[1px] after:h-4 after:w-4 after:rounded-full after:shadow-sm after:transition-all after:content-[''] peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-border-strong peer-disabled:opacity-50 ${checked ? 'bg-primary after:translate-x-full after:bg-primary-foreground' : 'bg-content-muted/40 after:bg-content-muted/70'}`}
+    />
+  )
+}
+
 // A setting that is on or off.
 export function ToggleSwitch({
   checked,
@@ -20,7 +29,7 @@ export function ToggleSwitch({
         onChange={(e) => onChange(e.target.checked)}
         className="peer sr-only"
       />
-      <div className="peer h-5 w-9 rounded-full border border-border-subtle bg-content-muted/40 after:absolute after:left-[2px] after:top-[2px] after:h-4 after:w-4 after:rounded-full after:bg-content-muted/70 after:shadow-sm after:transition-all after:content-[''] peer-checked:bg-primary peer-checked:after:translate-x-full peer-checked:after:bg-primary-foreground peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-border-strong peer-disabled:opacity-50" />
+      <SwitchTrack checked={checked} />
     </label>
   )
 }

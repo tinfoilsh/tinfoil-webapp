@@ -15,6 +15,7 @@ import React, {
   useRef,
   useState,
 } from 'react'
+import type { ComposerConnectors, ComposerVoice } from './chat-input'
 import {
   canRemoveChatSpacerWithoutJump,
   getChatContentBottomScrollTop,
@@ -41,10 +42,15 @@ import { ImageGalleryProvider } from './image-gallery-context'
 import { MessageRendererHost } from './message-renderer-host'
 import { PrintableChat } from './PrintableChat'
 import type { PromptPreset } from './prompts/types'
+import { priorCitationEntriesByMessage } from './renderers/components/citation-url'
 import {
   COMPACTING_LABEL,
   CompactionMarker,
 } from './renderers/components/CompactionMarker'
+import {
+  ConnectorApprovalsContext,
+  type ConnectorApproving,
+} from './renderers/components/ConnectorApprovalCard'
 import { StreamingTracerDot } from './renderers/components/StreamingTracerDot'
 import { SpeechProvider, type Speak } from './speech-context'
 import type { Attachment, Compaction, LabelType, Message } from './types'
@@ -105,6 +111,9 @@ type ChatMessagesProps = {
   // What the chat's questions widgets can do; without it they take no
   // answers.
   questions?: QuestionAnswering
+  // Answers the calls of the reply running now that wait for the user's
+  // approval; without it they take none.
+  approvals?: ConnectorApproving
   // The versions the chat's artifact cards follow; without them each card
   // shows the version it drew.
   artifactVersions?: ArtifactVersions
@@ -119,6 +128,8 @@ type ChatMessagesProps = {
   onWebSearchToggle?: () => void
   researchEnabled?: boolean
   onResearchToggle?: () => void
+  connectors?: ComposerConnectors
+  voice?: ComposerVoice
   reasoningEffort?: ReasoningEffort
   setReasoningEffort?: (effort: ReasoningEffort) => void
   thinkingEnabled?: boolean
@@ -167,8 +178,11 @@ const ChatMessage = memo(
     isDarkMode,
     isLastMessage = false,
     isStreaming = false,
+    isSpeaking = false,
     activeArtifactToolCallId,
+    priorCitationEntries,
     hideActions = false,
+    allowReport = false,
     outOfContext = false,
     onEditMessage,
     onRegenerateMessage,
@@ -184,8 +198,11 @@ const ChatMessage = memo(
     isDarkMode: boolean
     isLastMessage?: boolean
     isStreaming?: boolean
+    isSpeaking?: boolean
     activeArtifactToolCallId?: string | null
+    priorCitationEntries?: string
     hideActions?: boolean
+    allowReport?: boolean
     outOfContext?: boolean
     onEditMessage?: (messageIndex: number, newContent: string) => void
     onRegenerateMessage?: (messageIndex: number) => void
@@ -209,8 +226,11 @@ const ChatMessage = memo(
         isDarkMode={isDarkMode}
         isLastMessage={isLastMessage}
         isStreaming={isStreaming}
+        isSpeaking={isSpeaking}
         activeArtifactToolCallId={activeArtifactToolCallId}
+        priorCitationEntries={priorCitationEntries}
         hideActions={hideActions}
+        allowReport={allowReport}
         outOfContext={outOfContext}
         onEditMessage={onEditMessage}
         onRegenerateMessage={onRegenerateMessage}
@@ -233,9 +253,12 @@ const ChatMessage = memo(
       prevProps.isDarkMode === nextProps.isDarkMode &&
       prevProps.isLastMessage === nextProps.isLastMessage &&
       prevProps.isStreaming === nextProps.isStreaming &&
+      prevProps.isSpeaking === nextProps.isSpeaking &&
       prevProps.activeArtifactToolCallId ===
         nextProps.activeArtifactToolCallId &&
+      prevProps.priorCitationEntries === nextProps.priorCitationEntries &&
       prevProps.hideActions === nextProps.hideActions &&
+      prevProps.allowReport === nextProps.allowReport &&
       prevProps.outOfContext === nextProps.outOfContext &&
       prevProps.onEditMessage === nextProps.onEditMessage &&
       prevProps.onRegenerateMessage === nextProps.onRegenerateMessage &&
@@ -341,6 +364,7 @@ export function ChatMessages({
   loadOriginalFile,
   speak,
   questions,
+  approvals,
   artifactVersions,
   imagesUnsaved = false,
   earlierMessageCount = 0,
@@ -350,6 +374,8 @@ export function ChatMessages({
   onWebSearchToggle,
   researchEnabled,
   onResearchToggle,
+  connectors,
+  voice,
   reasoningEffort,
   setReasoningEffort,
   thinkingEnabled,
@@ -514,6 +540,26 @@ export function ChatMessages({
     return findSelectableModel(selectedModel, models) || models[0]
   }, [models, selectedModel])
 
+  const priorCitationsCacheRef = useRef<{
+    prefix: Message[]
+    entries: string[]
+  } | null>(null)
+  const priorCitations = useMemo(() => {
+    const prefix = messages.slice(0, -1)
+    const cached = priorCitationsCacheRef.current
+    if (
+      cached &&
+      cached.entries.length === messages.length &&
+      cached.prefix.length === prefix.length &&
+      prefix.every((message, index) => message === cached.prefix[index])
+    ) {
+      return cached.entries
+    }
+    const entries = priorCitationEntriesByMessage(messages)
+    priorCitationsCacheRef.current = { prefix, entries }
+    return entries
+  }, [messages])
+
   // Separate messages into archived and live sections - memoize this calculation
   useEffect(() => {
     setMounted(true)
@@ -523,7 +569,11 @@ export function ChatMessages({
     return <div className="h-full"></div>
   }
 
-  if (messages.length === 0 && !isWaitingForResponse) {
+  if (
+    messages.length === 0 &&
+    !isWaitingForResponse &&
+    (!voice || voice.status === 'off')
+  ) {
     return (
       <WelcomeScreen
         chatId={chatId}
@@ -548,6 +598,8 @@ export function ChatMessages({
         onWebSearchToggle={onWebSearchToggle}
         researchEnabled={researchEnabled}
         onResearchToggle={onResearchToggle}
+        connectors={connectors}
+        voice={voice}
         reasoningEffort={reasoningEffort}
         setReasoningEffort={setReasoningEffort}
         thinkingEnabled={thinkingEnabled}
@@ -574,8 +626,9 @@ export function ChatMessages({
     return <div className="mx-auto w-full max-w-3xl px-4 pb-6 pt-6"></div>
   }
 
+  const isSpeaking = voice?.status === 'speaking'
   // Show loading dots only if waiting and no assistant thinking message exists yet
-  const showLoadingPlaceholder = isWaitingForResponse
+  const showLoadingPlaceholder = isWaitingForResponse && !isSpeaking
   // The messages before the chat's latest written compaction marker, which
   // the model reads only as the marker's summary. A marker still being
   // written may fail, so the messages before it stay as they are until then.
@@ -624,46 +677,62 @@ export function ChatMessages({
             )}
             <UnsavedImagesProvider value={imagesUnsaved}>
               <QuestionsContext.Provider value={questions ?? null}>
-                <ArtifactVersionsContext.Provider
-                  value={artifactVersions ?? null}
+                <ConnectorApprovalsContext.Provider
+                  value={readOnly ? null : (approvals ?? null)}
                 >
-                  {messages.map((message, index) => {
-                    const compaction = message.id
-                      ? compactions[message.id]
-                      : undefined
-                    return (
-                      <React.Fragment key={message.id ?? `${chatId}-${index}`}>
-                        {compaction && (
-                          <CompactionMarker
-                            id={compaction.id}
-                            isRunning={compaction.isRunning}
-                            summary={compaction.summary}
-                            messageCount={compaction.messageCount}
-                            startedAt={compaction.startedAt}
-                            outOfContext={index < contextStart}
-                          />
-                        )}
-                        <ChatMessage
-                          message={message}
-                          messageIndex={index}
-                          model={currentModel}
-                          isDarkMode={isDarkMode}
-                          isLastMessage={index === messages.length - 1}
-                          isStreaming={
-                            index === messages.length - 1 && isStreamingResponse
-                          }
-                          activeArtifactToolCallId={getMessageActiveArtifactToolCallId(
-                            message,
-                            activeArtifactToolCallId,
+                  <ArtifactVersionsContext.Provider
+                    value={artifactVersions ?? null}
+                  >
+                    {messages.map((message, index) => {
+                      const isLast = index === messages.length - 1
+                      const compaction = message.id
+                        ? compactions[message.id]
+                        : undefined
+                      return (
+                        <React.Fragment
+                          key={message.id ?? `${chatId}-${index}`}
+                        >
+                          {compaction && (
+                            <CompactionMarker
+                              id={compaction.id}
+                              isRunning={compaction.isRunning}
+                              summary={compaction.summary}
+                              messageCount={compaction.messageCount}
+                              startedAt={compaction.startedAt}
+                              outOfContext={index < contextStart}
+                            />
                           )}
-                          hideActions={readOnly}
-                          outOfContext={index < contextStart}
-                          {...messageActions}
-                        />
-                      </React.Fragment>
-                    )
-                  })}
-                </ArtifactVersionsContext.Provider>
+                          <ChatMessage
+                            message={message}
+                            messageIndex={index}
+                            model={currentModel}
+                            isDarkMode={isDarkMode}
+                            isLastMessage={isLast}
+                            isStreaming={
+                              isLast &&
+                              isStreamingResponse &&
+                              (message.role === 'user' || !isWaitingForResponse)
+                            }
+                            isSpeaking={isLast && isSpeaking}
+                            activeArtifactToolCallId={getMessageActiveArtifactToolCallId(
+                              message,
+                              activeArtifactToolCallId,
+                            )}
+                            priorCitationEntries={
+                              priorCitations[index] || undefined
+                            }
+                            hideActions={readOnly}
+                            // A chat's reply can be reported once the chat
+                            // service stored it, in a flagged chat too.
+                            allowReport={!!message.id}
+                            outOfContext={index < contextStart}
+                            {...messageActions}
+                          />
+                        </React.Fragment>
+                      )
+                    })}
+                  </ArtifactVersionsContext.Provider>
+                </ConnectorApprovalsContext.Provider>
               </QuestionsContext.Provider>
             </UnsavedImagesProvider>
             {endCompaction && (

@@ -31,6 +31,11 @@ export const reviewActions = storage.defineItem<boolean>(
   { fallback: false },
 )
 
+export const enterToNewline = storage.defineItem<boolean>(
+  'local:enterToNewline',
+  { fallback: false },
+)
+
 // The model the user chose for their tasks, how hard it works, and how hard
 // Auto works when it is the model.
 export const chosenModel = storage.defineItem<string | null>('local:model', {

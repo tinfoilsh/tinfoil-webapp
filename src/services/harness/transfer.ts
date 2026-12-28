@@ -1,3 +1,4 @@
+import type { ChatInsert } from '@/services/storage/indexed-db'
 import { logError } from '@/utils/error-handling'
 import type { LocalThreadStore, Originals } from './local-threads'
 import { ERROR_ACTIONS, ERROR_CODES, ROUTES } from './protocol'
@@ -108,7 +109,9 @@ export async function placeOnDevice(
   originals?: Originals,
   revision?: string,
 ): Promise<StoredThread> {
-  const saved = await store.add(thread, originals)
+  const insert =
+    revision && api.userId ? { replaceCloudCacheFor: api.userId } : undefined
+  const saved = await store.add(thread, originals, insert)
   if (!saved) throw alreadyOnDevice()
   try {
     await api.post(ROUTES.delete, {
@@ -168,10 +171,13 @@ export async function moveThreadOnDevice(
   from: LocalThreadStore,
   to: LocalThreadStore,
   threadId: string,
+  claim?: ChatInsert,
 ): Promise<StoredThread> {
   const { thread, originals } = await deviceCopy(from, threadId)
-  const saved = await to.add(thread, originals)
+  const saved = await to.add(thread, originals, claim)
   if (!saved) throw alreadyOnDevice()
+  // The committed copy belongs to the destination even if the user has
+  // since signed out. Leaving it in guest history would expose it again.
   await from.delete(threadId)
   return saved
 }
@@ -190,6 +196,12 @@ export async function moveThreadToCloud(
     threadId,
     thread: original,
   })
+  if (summary?.id !== threadId)
+    throw new HarnessError({
+      code: ERROR_CODES.upstreamRefused,
+      action: ERROR_ACTIONS.retry,
+      message: 'The chat service did not confirm the imported chat.',
+    })
   try {
     await store.delete(threadId)
   } catch (cause) {

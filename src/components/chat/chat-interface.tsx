@@ -1,7 +1,18 @@
-import { findSelectableModel, getSelectedModelLabel } from '@/config/models'
-import { PLACEHOLDER_CHAT_TITLE } from '@/constants/chat'
+import {
+  findSelectableModel,
+  supportsReasoningEffort,
+  type ReasoningEffort,
+} from '@/config/models'
+import {
+  DEFAULT_WEB_FETCH_MAX_CHARS,
+  PLACEHOLDER_CHAT_TITLE,
+  PROMPT_INJECTION_CHECK_FEATURE,
+  WEB_FETCH_MAX_CHARS_FEATURE,
+} from '@/constants/chat'
 import { REQUEST_UPGRADE_EVENT } from '@/constants/chat-events'
+import { PLUGINS_TAB } from '@/constants/settings-tabs'
 import { UI_EXPAND_PROJECT_DOCUMENTS } from '@/constants/storage-keys'
+import { useConnectors } from '@/hooks/use-connectors'
 import { useOnboarding } from '@/hooks/use-onboarding'
 import { useProjects } from '@/hooks/use-projects'
 import { useChatCredits, useRateLimit } from '@/hooks/use-rate-limit'
@@ -10,6 +21,7 @@ import { useSubscriptionStatus } from '@/hooks/use-subscription-status'
 import { toast } from '@/hooks/use-toast'
 import { useWorkspaceChoice } from '@/hooks/use-workspace-choice'
 import { logError } from '@/utils/error-handling'
+import { isPdfFile } from '@/utils/file-types'
 import { useAuth, useUser } from '@clerk/react'
 import { withCreditsAllowed } from '@tinfoil/chat-client/api-credits-consent'
 import {
@@ -50,7 +62,10 @@ import { LogoLoading } from '@/components/ui/logo-loading'
 import { cn, getUnzoomedViewportHeight } from '@/components/ui/utils'
 import { usePasskeyBackup } from '@/hooks/use-passkey-backup'
 
-import { encryptionService } from '@/services/encryption/encryption-service'
+import {
+  ENCRYPTION_KEY_CHANGED_EVENT,
+  encryptionService,
+} from '@/services/encryption/encryption-service'
 import {
   isCloudSyncEnabled,
   setCloudSyncEnabled,
@@ -65,6 +80,7 @@ import Head from 'next/head'
 import { useRouter } from 'next/router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { TimerBanner } from '@tinfoil/chat-ui/timer-banner'
 import { SubscribePromptModal } from '../modals/subscribe-prompt-modal'
 import { WorkspaceChoiceScreen } from '../onboarding/workspace-choice-screen'
 import { UrlHashMessageHandler } from '../url-hash-message-handler'
@@ -78,7 +94,11 @@ import {
   ChatHistoryStatus,
   type ChatHistoryProblem,
 } from './chat-history-status'
-import { ChatInput } from './chat-input'
+import {
+  ChatInput,
+  type ComposerConnectors,
+  type ComposerVoice,
+} from './chat-input'
 import { ChatMessages } from './chat-messages'
 import {
   getChatContentBottomScrollTop,
@@ -88,6 +108,7 @@ import {
 import { ChatSidebar } from './chat-sidebar'
 import { CompactedNotice, CompactionStatus } from './compaction-status'
 import { SuggestedQuestions } from './components/suggested-questions'
+import { ComposerModelSelector } from './composer-model-selector'
 import { CONSTANTS } from './constants'
 import { DragProvider } from './drag-context'
 import { canRequestChatPin } from './favorite-view'
@@ -110,15 +131,16 @@ import {
   useThinkingEnabled,
 } from './hooks/use-reasoning-effort'
 import { useSidebarChat } from './hooks/use-sidebar-chat'
+import { useSpokenMessages } from './hooks/use-spoken-messages'
 import { useStableHandlers } from './hooks/use-stable-handlers'
 import { useSuggestedQuestions } from './hooks/use-suggested-questions'
+import { useVoiceMode, voiceErrorMessage } from './hooks/use-voice-mode'
 import { MessageQueue } from './message-queue'
-import { ModelSelector } from './model-selector'
-import { ModelSelectorTriggerLabel } from './model-selector-trigger-label'
 import { PageNotice } from './page-notice'
 import { openProjectChat } from './project-navigation'
 import { QuoteSelectionPopover } from './quote-selection-popover'
 import { initializeRenderers } from './renderers/client'
+import type { ConnectorApproving } from './renderers/components/ConnectorApprovalCard'
 import type { ProcessedDocument } from './renderers/types'
 import type { SettingsTab } from './settings-modal'
 import {
@@ -187,6 +209,7 @@ import {
 import {
   ERROR_CODES,
   QUOTA_KINDS,
+  VOICE_FEATURE,
   WRITTEN_ANSWERS_FEATURE,
 } from '@/services/harness/protocol'
 import { reportProfileError, useHarness } from '@/services/harness/provider'
@@ -195,14 +218,30 @@ import { createStore, useStore } from '@/services/harness/store'
 import { isAttachmentsUnavailable } from '@/services/harness/transfer'
 import type { Turn } from '@/services/harness/types'
 import { useThread } from '@/services/harness/use-thread'
-import { attachmentView } from '@/services/harness/view-model'
+import { voiceOffered } from '@/services/harness/voice'
 import {
   authorizeCurrentPrimaryKeyOrThrow,
   registerStartFreshKeyIfNeeded,
 } from '@/services/keys/cloud-key-authorization'
-import { isPrfSupported, PrfNotSupportedError } from '@/services/passkey'
+import { KeyOpensNoDataError } from '@/services/keys/key-opens-no-data'
+import {
+  KeyChangedElsewhereError,
+  readStartFreshConfirmation,
+  requireStartFreshConfirmation,
+  type StartFreshConfirmation,
+} from '@/services/keys/start-fresh'
+import {
+  describePasskeySetupFailure,
+  isPrfSupported,
+  PasskeyNotOnThisDeviceError,
+  PrfNotSupportedError,
+} from '@/services/passkey'
 import { useReloadHold } from '@/services/reload-when-updated'
-import { indexedDBStorage } from '@/services/storage/indexed-db'
+import {
+  chatStorageScope,
+  guestIndexedDBStorage,
+  indexedDBStorage,
+} from '@/services/storage/indexed-db'
 import { hasPasskeyBackup } from '@/utils/signout-cleanup'
 import { useUIState } from './hooks/use-ui-state'
 
@@ -263,7 +302,10 @@ export function ChatInterface({
   } = useHarness()
   const { isLoaded: isAuthLoaded, isSignedIn } = useAuth()
   const { user } = useUser()
-  const databaseAccess = useStore(indexedDBStorage.access)
+  const storageScope = chatStorageScope(api.userId)
+  const databaseAccess = useStore(
+    (api.userId ? indexedDBStorage : guestIndexedDBStorage).access,
+  )
   const router = useRouter()
   const {
     isClient,
@@ -304,7 +346,8 @@ export function ChatInterface({
     model: chatModel,
     presetId: activePresetId,
   } = thread
-  const suggestedQuestions = useSuggestedQuestions(currentChat.id)
+  const questions = useSuggestedQuestions(currentChat.id)
+  const suggestedQuestions = isAuthLoaded && !isSignedIn ? questions : undefined
   const {
     bannerState: notifyBannerState,
     requestNotification,
@@ -327,7 +370,8 @@ export function ChatInterface({
       !currentChat.id ||
       currentChat.isTemporary ||
       currentChat.pendingSave ||
-      currentChat.id === initialChatId
+      (currentChat.id === initialChatId &&
+        !!currentChat.isLocalOnly === isLocalChatUrl)
     )
       return
     const path = getChatPath(currentChat.id, {
@@ -349,6 +393,7 @@ export function ChatInterface({
     currentChat.pendingSave,
     currentChat.projectId,
     initialChatId,
+    isLocalChatUrl,
     suppressIntroModals,
     router,
     thread.report,
@@ -368,8 +413,6 @@ export function ChatInterface({
   // composer ready for the next message, which goes once the reply stopped.
   const isReplyStreaming = isStreaming && !thread.stopping
   const loadingState = isReplyStreaming ? 'loading' : 'idle'
-  const isWaitingForResponse =
-    isReplyStreaming && currentChat.messages.at(-1)?.role !== 'assistant'
   // A compaction runs: one the user asked for, or one a turn makes before
   // the model answers.
   const isCompacting =
@@ -417,17 +460,24 @@ export function ChatInterface({
   const rateLimit = useRateLimit()
   const retryInfo = null
   const failure = thread.errorDetail
+  // The latest message the user sent, which a refused turn leaves shown.
+  const lastSentIndex = currentChat.messages.findLastIndex(
+    ({ role }) => role === 'user',
+  )
   const streamError = thread.error
     ? {
         message: thread.error,
+        display: failure?.display,
         code: failure?.code,
         kind: failure?.kind,
+        windowHours: failure?.rateLimit?.windowHours,
         resetsAt: failure?.resetsAt,
         retryAfter: failure?.retryAfter,
         upstreamCode: failure?.upstreamCode,
         action: failure?.action,
         timestamp: thread.errorAt,
         compactTurn: thread.compactTurn,
+        hasEarlierMessages: thread.hasOlder || lastSentIndex > 0,
       }
     : null
   // A capped subscriber's cap may lift before it resets.
@@ -464,6 +514,9 @@ export function ChatInterface({
   // while auth loads keeps the toolbar from reflowing once Clerk resolves.
   const showPremiumComposerControls = chat_subscription_active
   const encryptionKey = encryptionService.getKey()
+  // A start fresh on another device replaced the key this one held.
+  const cloudSyncReset =
+    !encryptionKey && encryptionService.getRetiredKeys().length > 0
   const [input, setInput] = useState('')
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const [expandedLabel, setExpandedLabel] = useState<
@@ -588,8 +641,24 @@ export function ChatInterface({
   } | null>(null)
   const [isGlobalDragActive, setIsGlobalDragActive] = useState(false)
   const dragCounterRef = useRef(0)
-  const { reasoningEffort, setReasoningEffort } = useReasoningEffort()
-  const { thinkingEnabled, setThinkingEnabled } = useThinkingEnabled()
+  const {
+    reasoningEffort: profileReasoningEffort,
+    setReasoningEffort: setProfileReasoningEffort,
+  } = useReasoningEffort()
+  const {
+    thinkingEnabled: profileThinkingEnabled,
+    setThinkingEnabled: setProfileThinkingEnabled,
+  } = useThinkingEnabled()
+  const hasChatReasoningOverride =
+    thread.reasoningEffort !== undefined || thread.thinkingEnabled !== undefined
+  const selectedModelDefinition = findSelectableModel(selectedModel, models)
+  const reasoningEffort = thread.reasoningEffort ?? profileReasoningEffort
+  const thinkingEnabled =
+    thread.thinkingEnabled ??
+    (thread.reasoningEffort !== undefined &&
+    supportsReasoningEffort(selectedModelDefinition)
+      ? true
+      : profileThinkingEnabled)
   const { autoIntelligence, setAutoIntelligence } = useAutoIntelligence()
   const { allPresets, getPresetById } = usePromptLibrary()
 
@@ -608,6 +677,10 @@ export function ChatInterface({
     (session?.features.research ?? false) &&
     (profile.webSearchAvailable ?? true)
   const researchEnabled = researchAvailable && thread.research
+  const { offered: connectorsOffered, list: connectorList } = useConnectors()
+  // Connectors run in the chats the harness stores: not in one kept on this
+  // device, or a temporary one.
+  const connectorsAvailable = thread.cloud && !thread.local && !isTemporaryMode
   // A researched question searches the web whatever its chat's setting, so
   // web search shows on while deep research is.
   const effectiveWebSearchEnabled =
@@ -780,6 +853,28 @@ export function ChatInterface({
         .catch(logSettingError('Failed to save the chat model'))
     void api.updateProfile({ selectedModel: model }).catch(reportProfileError)
   }
+  const setReasoningEffort = (next: ReasoningEffort) => {
+    if (hasChatReasoningOverride) {
+      thread.setReasoningEffort(next)
+      if (currentChat.id)
+        void thread
+          .update(currentChat.id, { reasoningEffort: next })
+          .catch(logSettingError('Failed to save the chat reasoning effort'))
+      return
+    }
+    setProfileReasoningEffort(next)
+  }
+  const setThinkingEnabled = (next: boolean) => {
+    if (hasChatReasoningOverride) {
+      thread.setThinkingEnabled(next)
+      if (currentChat.id)
+        void thread
+          .update(currentChat.id, { thinkingEnabled: next })
+          .catch(logSettingError('Failed to save the chat thinking setting'))
+      return
+    }
+    setProfileThinkingEnabled(next)
+  }
   // Choosing a prompt also applies its model and web search setting.
   const handleSetActivePreset = (presetId: string | null) => {
     void thread
@@ -795,9 +890,77 @@ export function ChatInterface({
     // the chat's own setting for when it is turned back on.
     webSearch: (session?.features.webSearch ?? false) && chatWebSearchEnabled,
     piiCheck: profile.piiCheckEnabled ?? true,
+    ...(session?.features[PROMPT_INJECTION_CHECK_FEATURE] === true
+      ? {
+          promptInjectionCheck: profile.promptInjectionCheckEnabled ?? true,
+        }
+      : {}),
+    ...(session?.features[WEB_FETCH_MAX_CHARS_FEATURE] === true
+      ? {
+          webFetchMaxChars:
+            profile.webFetchMaxChars ?? DEFAULT_WEB_FETCH_MAX_CHARS,
+        }
+      : {}),
     genUI: profile.genUIEnabled ?? true,
+    // This client shows connector calls and answers their approvals, which
+    // the harness offers only to clients that ask.
+    ...(connectorsOffered && connectorsAvailable ? { connectors: true } : {}),
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   }
+  const voiceAvailable =
+    !!user &&
+    voiceOffered(session, {
+      onDevice: thread.local || thread.temporary,
+      keyReady,
+    })
+  const voiceActions = useStableHandlers({
+    converse: async (signal: AbortSignal) =>
+      generationBlocked || promptedForQuota()
+        ? null
+        : thread.converse({ options }, signal),
+    onError: (error: unknown) => {
+      logError('A voice conversation failed', error, {
+        component: 'ChatInterface',
+        action: 'voice',
+      })
+      toast({
+        title: 'Voice conversation',
+        description: voiceErrorMessage(error),
+        variant: 'destructive',
+      })
+    },
+  })
+  const voice = useVoiceMode({ chatId: currentChat.id, ...voiceActions })
+  // A spoken conversation prints both sides as they are said.
+  const printed = useSpokenMessages(currentChat.messages, voice)
+  const isWaitingForResponse =
+    printed.waiting ||
+    (isReplyStreaming && printed.messages.at(-1)?.role !== 'assistant')
+  // Its next reply returns the chat as the conversation holds it, which
+  // would undo a message changed meanwhile; and a reply read aloud would be
+  // heard as the caller.
+  const canChangeShownMessages = canChangeMessages && !voice.active
+  const composerVoice = useMemo<ComposerVoice | undefined>(
+    () =>
+      voiceAvailable || voice.active
+        ? {
+            status: voice.status,
+            selection: voice.selection,
+            analyser: voice.analyser,
+            onStart: voice.start,
+            onEnd: voice.stop,
+          }
+        : undefined,
+    [
+      voiceAvailable,
+      voice.active,
+      voice.status,
+      voice.selection,
+      voice.analyser,
+      voice.start,
+      voice.stop,
+    ],
+  )
   const handleQuery = (content: string, fields: Partial<Turn> = {}) => {
     if (generationBlocked || promptedForQuota()) return
     return thread.send({ content, options, ...fields })
@@ -931,6 +1094,26 @@ export function ChatInterface({
       submit: () => void handleQuery(''),
     }
   })
+  // The calls of the reply running now that wait for the user's approval
+  // take answers while it runs.
+  const approvalActions = useRef(thread.approve)
+  useEffect(() => {
+    approvalActions.current = thread.approve
+  })
+  const connectorApprovals = useMemo<ConnectorApproving | undefined>(
+    () =>
+      isStreaming && !currentChatIsFlagged
+        ? {
+            approve: (approvalId, approved) =>
+              approvalActions.current(approvalId, approved),
+            allowTool: (connectorId, tool) =>
+              connectorList.update(connectorId, {
+                tools: { [tool]: 'allow' },
+              }),
+          }
+        : undefined,
+    [isStreaming, currentChatIsFlagged, connectorList],
+  )
   const canAnswer = canChangeMessages && !isStreaming && !currentChatIsFlagged
   const canSubmitAnswers = canChat && !isStreaming && !generationBlocked
   const canWriteAnswers = session?.features[WRITTEN_ANSWERS_FEATURE] === true
@@ -1114,7 +1297,6 @@ export function ChatInterface({
   const handleConvertChatToLocal = async (chatId: string): Promise<void> => {
     try {
       await thread.moveToDevice(chatId)
-      await reloadChats()
       toast({
         title: 'Chat moved to local',
         description: 'The chat is now only stored on this device.',
@@ -1403,15 +1585,39 @@ export function ChatInterface({
     setIsSubscribePromptOpen(false)
     if (dailyQuotaExhausted) quotaPromptDismissed.current = true
   }
-  const handleKeyChanged = async (key: string, options?: { mode?: string }) => {
+  // The account has only this key once it is registered, so one this browser
+  // cannot store goes on to be shown for the user to save.
+  const keepStartedFreshKey = () => {
+    try {
+      encryptionService.persistCurrentKeyState({ retireReplaced: true })
+    } catch (error) {
+      logError('Failed to store the key started fresh with', error, {
+        component: 'ChatInterface',
+        action: 'keepStartedFreshKey',
+      })
+      toast({
+        title: 'Your new key could not be saved in this browser',
+        description:
+          'Copy or download it now. You will need it to unlock Cloud Sync.',
+        variant: 'destructive',
+      })
+    }
+  }
+  const handleKeyChanged = async (
+    key: string,
+    options?: { mode?: string; startFresh?: StartFreshConfirmation },
+  ) => {
     const previous = encryptionService.getKey()
     await encryptionService.setKey(key, { persist: false })
     try {
       if (options?.mode === 'explicitStartFresh')
-        await registerStartFreshKeyIfNeeded()
+        await registerStartFreshKeyIfNeeded(
+          requireStartFreshConfirmation(options.startFresh),
+        )
       else await authorizeCurrentPrimaryKeyOrThrow()
       api.lifetime.signal.throwIfAborted()
-      encryptionService.persistCurrentKeyState()
+      if (options?.mode === 'explicitStartFresh') keepStartedFreshKey()
+      else encryptionService.persistCurrentKeyState()
       // A passkey backup is encrypted again with a new key, so the passkey
       // goes on recovering the key in use.
       if (key !== previous && hasPasskeyBackup()) void updatePasskeyBackup()
@@ -1437,6 +1643,11 @@ export function ChatInterface({
       await setupPasskey()
     } catch (error) {
       if (error instanceof PrfNotSupportedError) return
+      if (error instanceof PasskeyNotOnThisDeviceError) {
+        const described = describePasskeySetupFailure(error)
+        if (described) toast({ ...described, variant: 'destructive' })
+        return
+      }
       logError(
         'Failed to back up new key with passkey after start fresh',
         error,
@@ -1445,6 +1656,21 @@ export function ChatInterface({
           action: 'backupStartFreshKeyWithPasskey',
         },
       )
+    }
+  }
+  // A key that opens none of the account's chats cannot be backed up; the
+  // user is told so, and the backup warning then asks for the right key.
+  const setupPasskeyOrAskForKey = async () => {
+    try {
+      return await setupPasskey()
+    } catch (error) {
+      if (!(error instanceof KeyOpensNoDataError)) throw error
+      toast({
+        title: "This key doesn't open your chats",
+        description: error.message,
+        variant: 'destructive',
+      })
+      return false
     }
   }
   const sidebarChat = useSidebarChat({ context: thread.askContext, options })
@@ -1498,7 +1724,9 @@ export function ChatInterface({
   }
   // Messages that were not sent go back to the composer, ahead of what was
   // written since, with the files they still hold.
-  const restoreHeld = (messages: HeldMessage[]) => {
+  const restoreHeld = (
+    messages: Pick<HeldMessage, 'id' | 'text' | 'quote' | 'documents'>[],
+  ) => {
     const ids = new Set(messages.map(({ id }) => id))
     heldStore.update((held) => held.filter(({ id }) => !ids.has(id)))
     const joined = (parts: (string | null | undefined)[]) =>
@@ -1515,6 +1743,44 @@ export function ChatInterface({
       ...current,
     ])
   }
+  // The message the key refused, or whose answer is awaited, which only the
+  // open chat shows. A start fresh on another device closes that chat, so the
+  // message goes back to the composer before it does.
+  const lastMessage = currentChat.messages.at(-1)
+  const unsavedMessage = useRef<Chat['messages'][number] | null>(null)
+  unsavedMessage.current =
+    lastMessage?.role === 'user' &&
+    !currentChat.isLocalOnly &&
+    (thread.status === 'submitting' ||
+      (!thread.loadFailed && failure?.code === ERROR_CODES.keyMismatch))
+      ? lastMessage
+      : null
+  const returnUnsavedMessage = useRef(() => {})
+  returnUnsavedMessage.current = () => {
+    const message = unsavedMessage.current
+    if (!message || encryptionService.getKey()) return
+    unsavedMessage.current = null
+    restoreHeld([
+      {
+        id: crypto.randomUUID(),
+        text: message.content,
+        quote: message.quote,
+        documents: [],
+      },
+    ])
+  }
+  useEffect(() => {
+    // Capturing runs this ahead of the listener that closes the chat.
+    const options = { capture: true }
+    const listener = () => returnUnsavedMessage.current()
+    window.addEventListener(ENCRYPTION_KEY_CHANGED_EVENT, listener, options)
+    return () =>
+      window.removeEventListener(
+        ENCRYPTION_KEY_CHANGED_EVENT,
+        listener,
+        options,
+      )
+  }, [])
   // A message held for a file that did not upload goes back to the composer
   // without it, rather than being sent without it, and takes the messages
   // held after it along, so none goes ahead of it.
@@ -1544,15 +1810,22 @@ export function ChatInterface({
     uploadsRef.current.set(localId, upload)
     composerDocuments.update((previous) => [
       ...previous,
-      { id: localId, name: file.name, time: new Date(), isUploading: true },
+      {
+        id: localId,
+        name: file.name,
+        time: new Date(),
+        isUploading: true,
+        pdf: isPdfFile(file) ? file : undefined,
+      },
     ])
     try {
       const descriptor = await thread.upload(file, upload.signal)
       changeDocument(localId, (d) => ({
-        id: descriptor.id,
+        id: localId,
         name: descriptor.fileName,
         time: d.time,
-        attachment: attachmentView(descriptor),
+        pdf: d.pdf,
+        attachment: thread.previewUpload(descriptor),
         descriptor,
       }))
     } catch (cause) {
@@ -1739,7 +2012,7 @@ export function ChatInterface({
     updateChatTitle,
     deleteChat,
     openCloudSyncSetup: handleOpenCloudSyncSetup,
-    setupPasskey,
+    setupPasskey: setupPasskeyOrAskForKey,
     dismissBackupWarning,
     enterProject: async (projectId: string, projectName?: string) => {
       // Create a new blank chat before entering project mode
@@ -1774,9 +2047,15 @@ export function ChatInterface({
     // Passkey recovery opens because remote chats need unlocking, and a
     // first passkey setup starts here so the cloud sync intro shows first.
     // Without cloud sync every chat stays on this device.
-    if (passkeyRecoveryNeeded || passkeyFirstTimePromptAvailable)
+    if (
+      passkeyRecoveryNeeded ||
+      passkeyFirstTimePromptAvailable ||
+      (cloudSyncReset && manualRecoveryNeeded)
+    )
       setShowCloudSyncSetupModal(true)
   }, [
+    cloudSyncReset,
+    manualRecoveryNeeded,
     passkeyFirstTimePromptAvailable,
     passkeyRecoveryNeeded,
     suppressIntroModals,
@@ -1966,9 +2245,23 @@ export function ChatInterface({
       // field above the on-screen keyboard, and the shell moves with it to
       // stay in view. A zoomed page is panned the same way and stays put.
       const top = zoomed ? 0 : Math.max(0, vv?.offsetTop ?? 0)
+      // iOS Safari keeps env(safe-area-inset-bottom) for the home indicator
+      // even when the on-screen keyboard covers the bottom of the screen.
+      const keyboardOpen =
+        !!vv &&
+        !zoomed &&
+        window.innerHeight - height > CONSTANTS.KEYBOARD_INSET_THRESHOLD_PX
       const setAppViewport = () => {
         root.style.setProperty('--app-height', `${Math.round(height)}px`)
         root.style.setProperty('--app-top', `${Math.round(top)}px`)
+        if (keyboardOpen) {
+          root.style.setProperty(
+            '--app-input-padding-bottom',
+            CONSTANTS.CHAT_INPUT_KEYBOARD_PADDING_BOTTOM,
+          )
+        } else {
+          root.style.removeProperty('--app-input-padding-bottom')
+        }
       }
       if (zoomed || wasZoomed) setAppViewport()
       else resizeChatViewport(scrollContainerRef.current, setAppViewport)
@@ -1987,6 +2280,7 @@ export function ChatInterface({
         // Nothing follows the visual viewport from here on, so the next app
         // shell (the loading screen) must not inherit a keyboard's offset.
         root.style.removeProperty('--app-top')
+        root.style.removeProperty('--app-input-padding-bottom')
       }
     }
 
@@ -2161,13 +2455,12 @@ export function ChatInterface({
     const lastMessage = messageEls[messageEls.length - 1] as HTMLElement | null
     lastMessage?.focus({ preventScroll: true })
   }
-  const showEmptyChatGrid =
-    currentChat.messages.length === 0 &&
-    !isWaitingForResponse &&
-    !isChatHydrating &&
-    !historyProblem
   const showChatHeader =
-    currentChat.messages.length > 0 || isChatHydrating || !!historyProblem
+    voice.active ||
+    currentChat.messages.length > 0 ||
+    isChatHydrating ||
+    !!historyProblem
+  const showEmptyChatGrid = !showChatHeader && !isWaitingForResponse
   // The composer does not render again with each update of a streaming
   // reply, as what it is given keeps its identity.
   const composerActions = useStableHandlers({
@@ -2183,6 +2476,7 @@ export function ChatInterface({
     selectPromptPreset: handleSetActivePreset,
     toggleWebSearch: handleWebSearchToggle,
     toggleResearch: handleResearchToggle,
+    manageConnectors: () => handleOpenSettingsModal(PLUGINS_TAB),
     selectModel: handleModelSelect,
     clickLabel: handleLabelClick,
     setReasoningEffort,
@@ -2193,6 +2487,31 @@ export function ChatInterface({
     enableAlwaysNotify,
     dismissNotifyBanner,
   })
+  const announceConnectors =
+    currentChat.isBlankChat &&
+    keyReady &&
+    isOnboardingReady &&
+    !showOnboarding &&
+    !showCloudSyncSetupModal &&
+    !passkeyFirstTimePromptAvailable &&
+    !isSettingsModalOpen &&
+    !suppressIntroModals
+  const composerConnectors = useMemo<ComposerConnectors | undefined>(
+    () =>
+      connectorsOffered
+        ? {
+            available: connectorsAvailable,
+            onManage: composerActions.manageConnectors,
+            announce: announceConnectors,
+          }
+        : undefined,
+    [
+      connectorsOffered,
+      connectorsAvailable,
+      composerActions,
+      announceConnectors,
+    ],
+  )
   const notifyBanner = useMemo(
     () => (
       <StreamNotifyBanner
@@ -2206,16 +2525,13 @@ export function ChatInterface({
   )
   const composerHeader = useMemo(
     () =>
-      !showChatHeader && !hasDraft ? (
+      suggestedQuestions && !showChatHeader && !hasDraft ? (
         <SuggestedQuestions
           questions={suggestedQuestions}
           onAsk={composerActions.askQuestion}
           // With a preset active, the preset tab attached to the input card
           // already opens the library; the mobile Prompts button would collide
           // with it.
-          onOpenLibrary={
-            activePreset ? undefined : composerActions.openPromptLibrary
-          }
           // Stands clear of the preset tab, which juts out above the card.
           className={cn('md:hidden', activePreset ? 'mb-8' : 'mb-3')}
         />
@@ -2231,43 +2547,20 @@ export function ChatInterface({
   const modelSelectorButton = useMemo(
     () =>
       models.length > 0 && selectedModel ? (
-        <div className="relative">
-          <button
-            type="button"
-            data-model-selector
-            aria-haspopup="menu"
-            aria-expanded={expandedLabel === 'model'}
-            aria-label={`Current model ${getSelectedModelLabel(selectedModel, models, autoIntelligence) ?? ''}`}
-            onClick={(e) => {
-              e.preventDefault()
-              e.stopPropagation()
-              composerActions.clickLabel('model', () => {})
-            }}
-            className="flex items-center gap-1 py-1.5 text-content-secondary transition-colors hover:text-content-primary"
-          >
-            <ModelSelectorTriggerLabel
-              selectedModel={selectedModel}
-              models={models}
-              autoIntelligence={autoIntelligence}
-              isOpen={expandedLabel === 'model'}
-            />
-          </button>
-
-          {expandedLabel === 'model' && (
-            <ModelSelector
-              selectedModel={selectedModel}
-              onSelect={composerActions.selectModel}
-              isDarkMode={isDarkMode}
-              models={models}
-              reasoningEffort={reasoningEffort}
-              onEffortChange={composerActions.setReasoningEffort}
-              thinkingEnabled={thinkingEnabled}
-              onThinkingEnabledChange={composerActions.setThinkingEnabled}
-              autoIntelligence={autoIntelligence}
-              onAutoIntelligenceChange={composerActions.setAutoIntelligence}
-            />
-          )}
-        </div>
+        <ComposerModelSelector
+          isOpen={expandedLabel === 'model'}
+          onToggle={() => composerActions.clickLabel('model', () => {})}
+          selectedModel={selectedModel}
+          onSelect={composerActions.selectModel}
+          isDarkMode={isDarkMode}
+          models={models}
+          reasoningEffort={reasoningEffort}
+          onEffortChange={composerActions.setReasoningEffort}
+          thinkingEnabled={thinkingEnabled}
+          onThinkingEnabledChange={composerActions.setThinkingEnabled}
+          autoIntelligence={autoIntelligence}
+          onAutoIntelligenceChange={composerActions.setAutoIntelligence}
+        />
       ) : undefined,
     [
       models,
@@ -3033,11 +3326,16 @@ export function ChatInterface({
           }}
           isSignedIn={isSignedIn}
           isPremium={isPremium}
+          voicePreferences={
+            isPremium && session.features[VOICE_FEATURE] && voice.selection
+              ? { selection: voice.selection, onChange: voice.choose }
+              : undefined
+          }
           encryptionKey={encryptionKey}
           passkeyActive={passkeyActive}
           passkeySetupAvailable={passkeySetupAvailable}
           passkeyAddDeviceAvailable={passkeyAddDeviceAvailable}
-          onSetupPasskey={setupPasskey}
+          onSetupPasskey={setupPasskeyOrAskForKey}
           onAddPasskeyToThisDevice={addPasskeyToThisDevice}
           onRefreshBundleState={refreshBundleState}
           initialTab={settingsInitialTab}
@@ -3047,11 +3345,13 @@ export function ChatInterface({
 
       {/* Outside the main area so it keeps announcing while the mobile
           sidebar makes that area inert. */}
-      <ChatAnnouncer
-        messages={currentChat.messages}
-        isStreaming={isStreaming && !thread.compacting}
-        isWaitingForResponse={isWaitingForResponse}
-      />
+      {!voice.active && (
+        <ChatAnnouncer
+          messages={currentChat.messages}
+          isStreaming={isStreaming && !thread.compacting}
+          isWaitingForResponse={isWaitingForResponse}
+        />
+      )}
 
       {/* Main Chat Area - Modified for sliding effect */}
       <div
@@ -3090,7 +3390,7 @@ export function ChatInterface({
         >
           <div
             className={cn(
-              'relative flex h-full flex-col',
+              'chat-conversation relative flex h-full flex-col',
               isTemporaryMode
                 ? 'overflow-hidden rounded-lg bg-surface-chat-background'
                 : '',
@@ -3195,13 +3495,14 @@ export function ChatInterface({
                     </div>
                   ) : (
                     <ChatMessages
-                      messages={currentChat.messages}
+                      messages={printed.messages}
                       compactions={thread.compactions}
                       isDarkMode={isDarkMode}
                       chatId={currentChat.id}
                       isWaitingForResponse={isWaitingForResponse}
                       isStreamingResponse={
-                        isReplyStreaming && !thread.compacting
+                        (isReplyStreaming && !thread.compacting) ||
+                        printed.printing
                       }
                       activeArtifactToolCallId={
                         isArtifactSidebarOpen ? activeArtifactToolCallId : null
@@ -3227,12 +3528,13 @@ export function ChatInterface({
                       onEditMessage={messageActions.editMessage}
                       onRegenerateMessage={messageActions.regenerateMessage}
                       onDeleteMessage={
-                        canChangeMessages && currentChat.messages.length > 1
+                        canChangeShownMessages &&
+                        currentChat.messages.length > 1
                           ? messageActions.deleteMessage
                           : undefined
                       }
                       onEditAssistantMessage={
-                        canChangeMessages
+                        canChangeShownMessages
                           ? messageActions.editAssistantMessage
                           : undefined
                       }
@@ -3248,10 +3550,11 @@ export function ChatInterface({
                       loadImage={messageActions.loadImage}
                       loadDocumentText={messageActions.loadDocumentText}
                       loadOriginalFile={messageActions.loadOriginalFile}
-                      speak={messageActions.speak}
+                      speak={voice.active ? undefined : messageActions.speak}
                       questions={questionAnswering}
+                      approvals={connectorApprovals}
                       artifactVersions={artifactVersions}
-                      imagesUnsaved={!isSignedIn && !isTemporaryMode}
+                      imagesUnsaved={storageScope === 'tab' && !isTemporaryMode}
                       earlierMessageCount={Math.max(
                         0,
                         (currentChat.messageCount ?? 0) -
@@ -3269,6 +3572,8 @@ export function ChatInterface({
                       onResearchToggle={
                         researchAvailable ? handleResearchToggle : undefined
                       }
+                      connectors={composerConnectors}
+                      voice={composerVoice}
                       reasoningEffort={reasoningEffort}
                       setReasoningEffort={setReasoningEffort}
                       thinkingEnabled={thinkingEnabled}
@@ -3307,6 +3612,7 @@ export function ChatInterface({
                   aria-busy={isForking || showChatLoading || undefined}
                   className={cn(
                     'pointer-events-none absolute inset-x-0 bottom-0 isolate z-20 min-w-0 px-4 pb-4',
+                    voice.active && 'pt-10',
                     // The fork overlay only covers the transcript; the
                     // composer lives in this sibling layer, so it goes
                     // inert here or a send could race the fork.
@@ -3315,7 +3621,8 @@ export function ChatInterface({
                   )}
                   style={{
                     minHeight: '80px',
-                    paddingBottom: 'calc(env(safe-area-inset-bottom) + 1rem)',
+                    paddingBottom:
+                      'var(--app-input-padding-bottom, max(1rem, env(safe-area-inset-bottom, 0px)))',
                   }}
                 >
                   <div
@@ -3372,6 +3679,12 @@ export function ChatInterface({
                           />
                         )
                       )}
+                      {thread.activeTimer && (
+                        <TimerBanner
+                          timer={thread.activeTimer}
+                          onCancel={thread.cancelTimer}
+                        />
+                      )}
                       {messageQueue}
                       <ChatInput
                         key={isChatHydrating ? 'loading' : 'ready'}
@@ -3419,6 +3732,8 @@ export function ChatInterface({
                             ? composerActions.toggleResearch
                             : undefined
                         }
+                        connectors={composerConnectors}
+                        voice={composerVoice}
                       />
                     </form>
                   )}
@@ -3437,13 +3752,15 @@ export function ChatInterface({
             if (passkeyFirstTimePromptAvailable) {
               dismissFirstTimePasskeyPrompt()
             }
+            // The reset is told once, not on every visit.
+            if (cloudSyncReset && manualRecoveryNeeded) skipPasskeyRecovery()
             if (!encryptionService.getKey() && isCloudSyncEnabled()) {
               setCloudSyncEnabled(false)
             }
           }}
-          onSetupComplete={async (key: string, mode) => {
+          onSetupComplete={async (key: string, mode, startFresh) => {
             try {
-              await handleKeyChanged(key, { mode })
+              await handleKeyChanged(key, { mode, startFresh })
               if (mode === 'explicitStartFresh') {
                 void backupStartFreshKeyWithPasskey()
               }
@@ -3452,16 +3769,11 @@ export function ChatInterface({
               return { ok: false, reason: classifyCloudKeySetupError(error) }
             }
           }}
+          readStartFreshConfirmation={readStartFreshConfirmation}
           isDarkMode={isDarkMode}
-          prfSupported={
-            passkeyActive ||
-            passkeyRecoveryNeeded ||
-            passkeySetupAvailable ||
-            passkeyAddDeviceAvailable ||
-            passkeyFirstTimePromptAvailable
-          }
           passkeyRecoveryNeeded={passkeyRecoveryNeeded}
           manualRecoveryNeeded={manualRecoveryNeeded}
+          resetElsewhere={cloudSyncReset}
           passkeyRecoveryFailure={passkeyRecoveryFailure}
           isContinuePending={isCloudSyncRoutePending}
           onSetupWithPasskey={
@@ -3491,12 +3803,17 @@ export function ChatInterface({
             }
             return true
           }}
-          onSetupNewKey={async () => {
-            const key = await setupNewKeySplit()
+          onSetupNewKey={async (startFresh) => {
+            const key = await setupNewKeySplit(startFresh)
             if (!key) return null
             try {
-              await handleKeyChanged(key, { mode: 'explicitStartFresh' })
-            } catch {
+              await handleKeyChanged(key, {
+                mode: 'explicitStartFresh',
+                startFresh,
+              })
+            } catch (error) {
+              // The setup asks again over the key another device set.
+              if (error instanceof KeyChangedElsewhereError) throw error
               return null
             }
             return key

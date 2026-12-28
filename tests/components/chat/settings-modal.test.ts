@@ -48,7 +48,7 @@ describe('settings chat deletion confirmation', () => {
     {
       signedIn: false,
       cloudDeleted: false,
-      description: 'Removed all chats from this browser session.',
+      description: 'Removed all chats from this browser.',
     },
   ])(
     'describes deletion scope (signed in: $signedIn, cloud deleted: $cloudDeleted)',

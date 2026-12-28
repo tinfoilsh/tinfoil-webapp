@@ -28,6 +28,8 @@ describe('settings deep links', () => {
 
   it.each([
     ['safeguards', 'safeguards'],
+    ['plugins', 'plugins'],
+    ['connectors', 'plugins'],
     ['import', 'data'],
     ['export', 'data'],
   ])(

@@ -3,6 +3,7 @@ import { useAccentSync } from '@/components/chat/hooks/use-accent'
 import { useChatFontSync } from '@/components/chat/hooks/use-chat-font'
 import { useChatTextSizeSync } from '@/components/chat/hooks/use-chat-text-size'
 import { SignoutProgressOverlay } from '@/components/signout-progress-overlay'
+import { SOCIAL_PREVIEW_IMAGE_URL } from '@/constants/external-links'
 import { HarnessProvider } from '@/services/harness/provider'
 import { useReloadWhenUpdated } from '@/services/reload-when-updated'
 import '@/styles/globals.css'
@@ -267,7 +268,21 @@ export default function App({ Component, pageProps, router }: AppProps) {
           content="Private AI chat application supporting open source models through Tinfoil"
         />
         <meta key="og:type" property="og:type" content="website" />
-        <meta key="twitter:card" name="twitter:card" content="summary" />
+        <meta
+          key="og:image"
+          property="og:image"
+          content={SOCIAL_PREVIEW_IMAGE_URL}
+        />
+        <meta
+          key="twitter:card"
+          name="twitter:card"
+          content="summary_large_image"
+        />
+        <meta
+          key="twitter:image"
+          name="twitter:image"
+          content={SOCIAL_PREVIEW_IMAGE_URL}
+        />
         <meta key="twitter:title" name="twitter:title" content="Tinfoil Chat" />
         <meta
           key="twitter:description"

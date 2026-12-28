@@ -122,16 +122,16 @@ it('reseals data older keys sealed once this key is registered', async () => {
   )
   expect(mocks.register).not.toHaveBeenCalled()
 })
-it('uses the current etag for an explicitly requested fresh start', async () => {
+it('starts fresh over the registry the user confirmed, not as it reads when registering', async () => {
   mocks.validate.mockResolvedValue({
     canWrite: false,
     remoteState: 'exists',
-    current: { key_id: 'old', etag: 'revision' },
+    current: { key_id: 'old', etag: 'revision-now' },
   })
-  await registerStartFreshKeyIfNeeded()
+  await registerStartFreshKeyIfNeeded({ etag: 'revision-confirmed' })
   expect(mocks.register).toHaveBeenCalledWith({
     keyB64: 'active-key',
-    ifMatch: 'revision',
+    ifMatch: 'revision-confirmed',
     createdVia: 'start_fresh',
     idempotencyKey: 'nonce',
   })
@@ -142,22 +142,8 @@ it('does not re-register a fresh start when this key is already registered', asy
     remoteState: 'exists',
     current: { key_id: 'active-kid', etag: 'revision' },
   })
-  await registerStartFreshKeyIfNeeded()
+  await registerStartFreshKeyIfNeeded({ etag: 'revision' })
   expect(mocks.register).not.toHaveBeenCalled()
-})
-it('falls back to the any-key sentinel when the account has no key yet', async () => {
-  mocks.validate.mockResolvedValue({
-    canWrite: true,
-    remoteState: 'empty',
-    current: { key_id: null, etag: '', has_data: false },
-  })
-  await registerStartFreshKeyIfNeeded()
-  expect(mocks.register).toHaveBeenCalledExactlyOnceWith({
-    keyB64: 'active-key',
-    ifMatch: '*',
-    createdVia: 'start_fresh',
-    idempotencyKey: 'nonce',
-  })
 })
 it('refuses a fresh start when the remote key state cannot be verified', async () => {
   mocks.validate.mockResolvedValue({
@@ -165,8 +151,8 @@ it('refuses a fresh start when the remote key state cannot be verified', async (
     remoteState: 'unknown',
     message: 'unverified',
   })
-  await expect(registerStartFreshKeyIfNeeded()).rejects.toBeInstanceOf(
-    CloudKeySetupError,
-  )
+  await expect(
+    registerStartFreshKeyIfNeeded({ etag: 'revision' }),
+  ).rejects.toBeInstanceOf(CloudKeySetupError)
   expect(mocks.register).not.toHaveBeenCalled()
 })

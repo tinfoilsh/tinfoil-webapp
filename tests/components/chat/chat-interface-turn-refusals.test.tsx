@@ -180,6 +180,7 @@ describe('a turn the harness refuses', () => {
           message: 'You have reached your hourly usage limit.',
           action: 'wait',
           kind: 'hourly',
+          rateLimit: { kind: 'hourly', windowHours: 4, remaining: 0 },
           resetsAt: new Date(resetsAt).toISOString(),
         },
         429,
@@ -198,7 +199,7 @@ describe('a turn the harness refuses', () => {
     fireEvent.change(input, { target: { value: 'One more question' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      '3-hour usage limit reached',
+      '4-hour usage limit reached',
     )
 
     fireEvent.click(
@@ -263,6 +264,57 @@ describe('a turn the harness refuses', () => {
     )
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
+  it.each([
+    {
+      chat: 'a chat with earlier messages',
+      initialChatId: THREAD_ID,
+      explanation:
+        'This chat is too long for the free plan. Start a new chat to keep going for free.',
+    },
+    {
+      chat: 'a new chat',
+      initialChatId: undefined,
+      explanation:
+        'This message is too long for the free plan. Send a shorter message or a smaller file.',
+    },
+  ])(
+    'explains a message the free plan refuses as too long in $chat',
+    async ({ initialChatId, explanation }) => {
+      client.post.mockImplementation(async (path: string) => {
+        if (path === '/v1/threads/get')
+          return { ...structuredClone(thread), activeRun: null }
+        if (path === '/v1/threads/list')
+          return { threads: [], nextCursor: null }
+        throw new Error(`Unexpected ${path}`)
+      })
+      client.events.mockImplementationOnce(async function* () {
+        yield* []
+        throw new HarnessError(
+          {
+            code: 'CONTEXT_TOO_LARGE',
+            message: 'Free chats are limited to 8000 tokens',
+            action: 'revise',
+            kind: 'free_chat',
+          },
+          413,
+        )
+      })
+      chatPage.metadata = { has_completed_onboarding: true }
+      render(<ChatInterface initialChatId={initialChatId} />)
+      if (initialChatId) await screen.findByText(replyText('Hello there'))
+      const input = await screen.findByRole('textbox', { name: /message/i })
+      fireEvent.change(input, { target: { value: 'A long question' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent(`Free plan limit${explanation}`)
+      expect(turn(0)).toMatchObject({
+        kind: 'send',
+        content: 'A long question',
+      })
+    },
+  )
+
   it('explains a full queue without the quota or upgrade, and resends the message', async () => {
     const { messages: _messages, hasOlder: _hasOlder, ...summary } = thread
     let release!: () => void
@@ -421,6 +473,23 @@ describe('a turn the harness refuses', () => {
       'a lost connection',
       new TypeError('Failed to fetch'),
       'Connection problemCheck your internet connection, then resend your message. Your message was not lost.',
+      false,
+    ],
+    [
+      'a reply limit with a harness explanation',
+      new HarnessError(
+        {
+          code: 'RATE_LIMITED',
+          message: 'diagnostic',
+          display: {
+            title: 'Replies in progress',
+            suggestion: 'Wait for a reply to finish.',
+          },
+          action: 'retry',
+        },
+        429,
+      ),
+      'Replies in progressWait for a reply to finish.',
       false,
     ],
     [

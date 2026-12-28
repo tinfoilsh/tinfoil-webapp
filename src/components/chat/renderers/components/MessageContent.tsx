@@ -4,6 +4,8 @@ import {
   sanitizeUnsupportedMathBlocks,
 } from '@/utils/latex-processing'
 import { preprocessMarkdown } from '@/utils/markdown-preprocessing'
+import { rehypeColorSwatches } from '@tinfoil/chat-ui/color-swatches'
+import { FadingWords } from '@tinfoil/chat-ui/fading-words'
 import { rehypeStreamFade } from '@tinfoil/chat-ui/stream-fade'
 import { memo, useMemo } from 'react'
 import type { Components } from 'react-markdown'
@@ -62,8 +64,8 @@ export const MessageContent = memo(function MessageContent({
   const rehypePlugins = useMemo(
     () =>
       isStreaming
-        ? [...mathRehypePlugins, rehypeStreamFade]
-        : mathRehypePlugins,
+        ? [...mathRehypePlugins, rehypeColorSwatches, rehypeStreamFade]
+        : [...mathRehypePlugins, rehypeColorSwatches],
     [isStreaming, mathRehypePlugins],
   )
   const sanitizedContent = useMemo(() => {
@@ -88,7 +90,11 @@ export const MessageContent = memo(function MessageContent({
   )
 
   if (isUser) {
-    return <div className="whitespace-pre-wrap break-words">{content}</div>
+    return (
+      <div className="whitespace-pre-wrap break-words">
+        {isStreaming ? <FadingWords text={content} /> : content}
+      </div>
+    )
   }
 
   return (

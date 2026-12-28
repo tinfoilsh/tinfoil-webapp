@@ -121,20 +121,262 @@ describe('RateLimitUsage', () => {
     ).toHaveAttribute('aria-valuenow', '90')
   })
 
-  it('advances the countdown as time passes', async () => {
+  it('counts down to the reported refill and reads the next one when it arrives', async () => {
     render(<RateLimitUsage isPremium />)
-    await refreshSession(hourly(10, '2026-07-24T10:20:00Z'))
-    expect(screen.getByText('Resets in 5m')).toBeInTheDocument()
+    await refreshSession({
+      ...hourly(500_000, '2026-07-24T13:00:00Z'),
+      windowHours: 5,
+    })
+    expect(screen.getByText('5-hour usage')).toBeInTheDocument()
+    expect(screen.getByText('Next refill in 2h 45m')).toBeInTheDocument()
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(31 * 1000)
     })
-    expect(screen.getByText('Resets in 4m')).toBeInTheDocument()
+    expect(screen.getByText('Next refill in 2h 44m')).toBeInTheDocument()
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4 * 60 * 1000)
+    client.refreshUsage.mockImplementationOnce(async () => {
+      client.onRateLimit?.({
+        ...hourly(100_000, '2026-07-24T15:00:00Z'),
+        windowHours: 5,
+      })
     })
-    expect(screen.queryByText(/Resets in/)).not.toBeInTheDocument()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(164 * 60 * 1000)
+    })
+    expect(screen.getByText('Next refill in 2h')).toBeInTheDocument()
+    expect(screen.getByText('100K / 2M')).toBeInTheDocument()
+  })
+
+  it('shows the Pro session deadline only between first use and reset', async () => {
+    const sessionEnd = '2026-07-24T10:16:00.000001Z'
+    const dayEnd = '2026-07-25T02:00:00Z'
+    const monthEnd = '2026-08-01T00:00:00Z'
+    const quota = (used: number, dayUsed: number, label?: string) => ({
+      kind: 'hourly' as const,
+      plan: 'pro',
+      plan_name: 'Tinfoil Plus',
+      windows: [
+        {
+          id: 'session',
+          window_hours: 5,
+          used_percent: used,
+          used_percent_label: label,
+          resets_at: used ? sessionEnd : monthEnd,
+          resets_in_full: used > 0,
+        },
+        {
+          id: 'day',
+          window_hours: 24,
+          used_percent: dayUsed,
+          resets_at: dayUsed ? dayEnd : monthEnd,
+          resets_in_full: dayUsed > 0,
+        },
+        { id: 'month', used_percent: dayUsed ? 3 : 0, resets_at: monthEnd },
+      ],
+    })
+    const resetLabel = (date: string) =>
+      `Resets ${new Date(date).toLocaleString(undefined, {
+        dateStyle: 'short',
+        timeStyle: 'medium',
+      })}`
+    const caption = (name: string) =>
+      screen.getByRole('progressbar', { name }).nextElementSibling
+    render(<RateLimitUsage isPremium />)
+    act(() => client.onRateLimit?.(quota(0, 0)))
+    expect(screen.getByText('Tinfoil Plus')).toBeInTheDocument()
+    expect(screen.getAllByText('0% used')).toHaveLength(3)
+    expect(caption('5 hours')).toBeNull()
+    expect(caption('24 hours')).toBeNull()
+    expect(screen.getByText(resetLabel(monthEnd))).toBeInTheDocument()
+
+    act(() => client.onRateLimit?.(quota(0.0001, 99.9999)))
+    for (const [name, percent] of [
+      ['5 hours', '0.0001'],
+      ['24 hours', '99.9999'],
+    ]) {
+      const meter = screen.getByRole('progressbar', { name })
+      expect(screen.getByText(`${percent}% used`)).toBeInTheDocument()
+      expect(meter).toHaveAttribute('aria-valuenow', percent)
+      expect(meter).toHaveAttribute('aria-valuetext', `${percent}%`)
+    }
+
+    act(() => client.onRateLimit?.(quota(0.01, 30, '<0.1%')))
+    expect(screen.getByText('<0.1% used')).toBeInTheDocument()
+    expect(
+      screen.getByRole('progressbar', { name: '5 hours' }),
+    ).toHaveAttribute('aria-valuetext', '<0.1%')
+    expect(caption('5 hours')).toHaveTextContent(
+      resetLabel('2026-07-24T10:16:01Z'),
+    )
+    client.refreshUsage.mockImplementationOnce(async () => {
+      client.onRateLimit?.(quota(0, 30))
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(31 * 1000)
+    })
+    expect(caption('5 hours')).toBeNull()
+    expect(screen.getByText(resetLabel(dayEnd))).toBeInTheDocument()
+    expect(screen.getByText(resetLabel(monthEnd))).toBeInTheDocument()
+    expect(
+      screen.getByRole('progressbar', { name: '5 hours' }),
+    ).toHaveAttribute('aria-valuenow', '0')
+  })
+
+  it('shows Ultra daily and billing month usage without a session', () => {
+    render(<RateLimitUsage isPremium />)
+    const ultraUsage = {
+      kind: 'hourly',
+      plan: 'ultra',
+      plan_name: 'Tinfoil Premier',
+      windows: [
+        { id: 'month', used_percent: 12, resets_at: '2026-08-01T00:00:00Z' },
+        {
+          id: 'day',
+          window_hours: 24,
+          used_percent: 45,
+          resets_at: '2026-07-25T10:00:00Z',
+        },
+      ],
+    }
+    act(() => client.onRateLimit?.(ultraUsage))
+    expect(screen.getByText('Tinfoil Premier')).toBeInTheDocument()
+    expect(screen.getAllByRole('progressbar')).toHaveLength(2)
+    expect(
+      screen.getByRole('progressbar', { name: '24 hours' }),
+    ).toHaveAttribute('aria-valuenow', '45')
+    expect(
+      screen.getByRole('progressbar', { name: 'Billing month' }),
+    ).toHaveAttribute('aria-valuenow', '12')
+  })
+
+  it('keeps pro usage without guessing missing names or durations', () => {
+    render(<RateLimitUsage isPremium />)
+    const proUsage = {
+      kind: 'hourly' as const,
+      plan: 'pro',
+      windows: [
+        { id: 'session', used_percent: 25, resets_at: '2026-07-24T13:00:00Z' },
+        { id: 'day', used_percent: 15, resets_at: '2026-07-25T10:00:00Z' },
+        { id: 'month', used_percent: 5, resets_at: '2026-08-01T00:00:00Z' },
+      ],
+    }
+    act(() => client.onRateLimit?.(proUsage))
+    expect(screen.getByText('Usage')).toBeInTheDocument()
+    for (const plan_name of ['  ', 42]) {
+      const unnamed = { ...proUsage, plan_name }
+      act(() => client.onRateLimit?.(unnamed))
+      expect(screen.getByText('Usage')).toBeInTheDocument()
+    }
+    expect(
+      screen.getByRole('progressbar', { name: 'Session' }),
+    ).toHaveAttribute('aria-valuenow', '25')
+    expect(screen.getByRole('progressbar', { name: 'Day' })).toHaveAttribute(
+      'aria-valuenow',
+      '15',
+    )
+  })
+
+  it('renders the reported Chat durations without labeling the plan Tinfoil Pro', () => {
+    const sessionEnd = '2026-07-24T13:00:00Z'
+    const dayEnd = '2026-07-25T10:00:00Z'
+    const monthEnd = '2026-08-01T00:00:00Z'
+    const chatUsage = {
+      kind: 'hourly' as const,
+      plan: 'chat',
+      plan_name: 'Tinfoil Chat',
+      windows: [
+        {
+          id: 'session',
+          window_hours: 4,
+          used_percent: 42.9,
+          resets_at: sessionEnd,
+          resets_in_full: true,
+        },
+        {
+          id: 'day',
+          window_hours: 12,
+          used_percent: 21,
+          resets_at: dayEnd,
+          resets_in_full: true,
+        },
+        {
+          id: 'month',
+          used_percent: 5,
+          resets_at: monthEnd,
+          resets_in_full: true,
+        },
+      ],
+    }
+    render(<RateLimitUsage isPremium />)
+    act(() => client.onRateLimit?.(chatUsage))
+    expect(screen.getByText('Usage')).toBeInTheDocument()
+    expect(screen.queryByText('Tinfoil Pro')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('progressbar', { name: '4 hours' }),
+    ).toHaveAttribute('aria-valuenow', '42.9')
+    expect(
+      screen.getByRole('progressbar', { name: '12 hours' }),
+    ).toHaveAttribute('aria-valuenow', '21')
+    expect(
+      screen.getByRole('progressbar', { name: 'Billing month' }),
+    ).toHaveAttribute('aria-valuenow', '5')
+    expect(screen.getByText('42.9% used')).toBeInTheDocument()
+    expect(screen.getByText('21% used')).toBeInTheDocument()
+    expect(screen.getByText('5% used')).toBeInTheDocument()
+
+    const updatedUsage = {
+      ...chatUsage,
+      windows: [
+        { ...chatUsage.windows[0], used_percent: 100 },
+        {
+          ...chatUsage.windows[1],
+          used_percent: 99.99,
+          used_percent_label: '>99.9%',
+        },
+        {
+          ...chatUsage.windows[2],
+          used_percent: 0.87,
+          used_percent_label: '0.9%',
+        },
+      ],
+    }
+    act(() => client.onRateLimit?.(updatedUsage))
+    expect(screen.getByText('100% used')).toBeInTheDocument()
+    expect(screen.getByText('>99.9% used')).toBeInTheDocument()
+    expect(screen.getByText('0.9% used')).toBeInTheDocument()
+    const month = screen.getByRole('progressbar', { name: 'Billing month' })
+    expect(month).toHaveAttribute('aria-valuenow', '0.87')
+    expect(month).toHaveAttribute('aria-valuetext', '0.9%')
+  })
+
+  it('refreshes rolling usage without promising a daily reset', async () => {
+    const quota = (used: number, refill: string) => ({
+      kind: 'hourly' as const,
+      plan: 'pro',
+      windows: [
+        { id: 'session', used_percent: 0, resets_at: '2026-07-24T15:15:30Z' },
+        { id: 'day', window_hours: 24, used_percent: used, resets_at: refill },
+        { id: 'month', used_percent: 7, resets_at: '2026-08-01T00:00:00Z' },
+      ],
+    })
+    render(<RateLimitUsage isPremium />)
+    act(() => client.onRateLimit?.(quota(13, '2026-07-24T10:15:31Z')))
+    expect(screen.getByText('Refills gradually')).toBeInTheDocument()
+    expect(screen.getAllByText(/^Resets /)).toHaveLength(1)
+    expect(
+      screen.getByRole('progressbar', { name: '24 hours' }),
+    ).toHaveAttribute('aria-valuenow', '13')
+    client.refreshUsage.mockImplementationOnce(async () => {
+      client.onRateLimit?.(quota(12, '2026-07-24T10:16:01Z'))
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(
+      screen.getByRole('progressbar', { name: '24 hours' }),
+    ).toHaveAttribute('aria-valuenow', '12')
+    expect(screen.getByText('Refills gradually')).toBeInTheDocument()
   })
 
   it('hides known budgets without a confirmed subscription and after it ends', async () => {
@@ -143,7 +385,7 @@ describe('RateLimitUsage', () => {
     expect(container).toBeEmptyDOMElement()
 
     rerender(<RateLimitUsage isPremium />)
-    expect(screen.getByText('3-hour usage')).toBeInTheDocument()
+    expect(screen.getByText('Usage')).toBeInTheDocument()
     expect(screen.getByText('0 / 2M')).toBeInTheDocument()
 
     rerender(<RateLimitUsage isPremium={false} />)

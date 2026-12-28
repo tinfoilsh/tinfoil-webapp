@@ -617,7 +617,30 @@ describe('device store', () => {
   })
 })
 
-describe('tab store', () => {
+it('opens a previous tab chat from guest history without overwriting newer device data', async () => {
+  const tab = localThreadStore('tab')
+  const guest = localThreadStore('guest')
+  const recent = thread({ title: 'Newer title' })
+  const old = storedThread(OTHER_ID, { title: 'Only in the tab' })
+  await guest.add(recent)
+  await tab.add(thread({ title: 'Old title' }))
+  await tab.add(old)
+  const [opened, listed] = await Promise.all([
+    guest.get(OTHER_ID),
+    guest.list(),
+  ])
+  expect(opened).toEqual(old)
+  expect(listed.map(({ title }) => title).sort()).toEqual([
+    'Newer title',
+    'Only in the tab',
+  ])
+  expect(await tab.list()).toEqual([])
+  sessionStorage.clear()
+  expect(await guest.get(OTHER_ID)).toEqual(old)
+  expect(await guest.get(CHAT_ID)).toEqual(recent)
+})
+
+describe('tab storage fallback', () => {
   it('refuses a chat the full session storage cannot hold instead of reporting it kept', async () => {
     const store = localThreadStore('tab')
     const kept = storedThread(OTHER_ID, { title: 'Kept' })
@@ -699,7 +722,7 @@ describe('tab store', () => {
     }
   })
 
-  it('keeps a signed-out chat in session storage without opening IndexedDB', async () => {
+  it('uses session storage without opening a database for a tab-only chat', async () => {
     const shared = globalThis.indexedDB
     const isolated = new IDBFactory()
     Object.defineProperty(globalThis, 'indexedDB', {

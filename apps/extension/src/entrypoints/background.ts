@@ -1,4 +1,4 @@
-import { HarnessClient } from '@tinfoil/chat-client/client'
+import { HarnessClient, type GetToken } from '@tinfoil/chat-client/client'
 import { logError } from '@tinfoil/chat-client/logging'
 import { defineBackground } from 'wxt/utils/define-background'
 import { AccountChats } from '../account-chats'
@@ -25,6 +25,24 @@ import {
   reviewActions,
 } from '../settings'
 import { TaskStore } from '../storage'
+import {
+  chromeTimerScheduler,
+  clearAllTimerAlarms,
+  parseTimerAlarmName,
+} from '../timers'
+
+// The chat service's client, which names the extension and its version to
+// the chat service.
+function harnessClient(getToken: GetToken) {
+  const client = new HarnessClient(
+    HARNESS_URL,
+    getToken,
+    undefined,
+    CONTROLPLANE_URL,
+  )
+  client.app = `extension/${chrome.runtime.getManifest().version}`
+  return client
+}
 
 export default defineBackground(() => {
   const store = new TaskStore()
@@ -33,7 +51,7 @@ export default defineBackground(() => {
       const chats = new AccountChats(store, owner)
       return (getToken, publish, window) =>
         new TaskController(
-          new HarnessClient(HARNESS_URL, getToken, undefined, CONTROLPLANE_URL),
+          harnessClient(getToken),
           owner,
           store,
           chats,
@@ -68,6 +86,7 @@ export default defineBackground(() => {
           async () =>
             (await chrome.tabs.query({ active: true, windowId: window() }))[0]
               ?.id,
+          chromeTimerScheduler(owner),
         )
     },
     ({ session, verified }) =>
@@ -143,6 +162,35 @@ export default defineBackground(() => {
       .catch((cause) =>
         logError('Unable to stop the tasks of the window in front', cause),
       )
+  })
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    const target = parseTimerAlarmName(alarm.name)
+    if (!target) return
+    const clearStale = async () => {
+      await chrome.alarms.clear(alarm.name)
+      const stored = await store.get(target.owner, target.taskId)
+      if (stored?.timer) {
+        stored.timer = undefined
+        await store.put(stored)
+      }
+    }
+    void panels
+      .fireTimer(target.owner, target.taskId)
+      .then(async (handled) => {
+        if (!handled) await clearStale()
+      })
+      .catch(async (cause) => {
+        logError('Unable to fire scheduled timer', cause)
+        await clearStale().catch((cleanupErr) =>
+          logError('Unable to clear failed timer state', cleanupErr),
+        )
+      })
+  })
+  self.addEventListener('offline', () => {
+    panels.clearTimers()
+    void clearAllTimerAlarms().catch((cause) =>
+      logError('Unable to clear timer alarms offline', cause),
+    )
   })
   chrome.runtime.onConnect.addListener((port) => {
     const sender = port.sender

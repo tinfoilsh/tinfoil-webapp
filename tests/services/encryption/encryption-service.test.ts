@@ -1,5 +1,6 @@
 import {
   LEGACY_ENCRYPTION_KEY,
+  RETIRED_ENCRYPTION_KEYS,
   USER_ENCRYPTION_KEY,
   USER_ENCRYPTION_KEY_HISTORY,
 } from '@/constants/storage-keys'
@@ -19,6 +20,103 @@ describe('EncryptionService', () => {
 
   beforeEach(() => {
     service = new EncryptionService()
+  })
+
+  describe('retired keys', () => {
+    const retired = () => service.getRetiredKeys().map(({ key }) => key)
+
+    it('takes the held key and those before it out of use, keeping them apart', async () => {
+      await service.setKey(ALTERNATIVE_KEY)
+      await service.setKey(KEY_STRING)
+
+      expect(service.retireHeldKeys(KEY_STRING)).toBe(true)
+
+      expect(service.getKey()).toBeNull()
+      expect(service.getAllKeys()).toEqual({ primary: null, alternatives: [] })
+      expect(service.getStoredAlternatives()).toEqual([])
+      expect(retired()).toEqual([KEY_STRING, ALTERNATIVE_KEY])
+
+      // The key that follows does not take them back into its history.
+      await service.setKey(REPLACEMENT_KEY)
+      expect(service.getStoredAlternatives()).toEqual([])
+      expect(retired()).toEqual([KEY_STRING, ALTERNATIVE_KEY])
+    })
+
+    it('keeps using a key it could not keep apart', async () => {
+      await service.setKey(KEY_STRING)
+      const setItem = localStorage.setItem.bind(localStorage)
+      vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+        if (name === RETIRED_ENCRYPTION_KEYS)
+          throw new DOMException('Full', 'QuotaExceededError')
+        setItem(name, value)
+      })
+
+      expect(() => service.retireHeldKeys(KEY_STRING)).toThrow('Full')
+      expect(service.getKey()).toBe(KEY_STRING)
+    })
+
+    it('leaves alone a key being set up, or one that replaced the key checked', async () => {
+      await service.setKey(KEY_STRING)
+      await service.setKey(REPLACEMENT_KEY, { persist: false })
+      expect(service.retireHeldKeys(KEY_STRING)).toBe(false)
+
+      service.persistCurrentKeyState()
+      expect(service.retireHeldKeys(KEY_STRING)).toBe(false)
+      expect(service.getKey()).toBe(REPLACEMENT_KEY)
+      expect(retired()).toEqual([])
+    })
+
+    it('retires what a start fresh replaces once the staged key is committed', async () => {
+      await service.setKey(KEY_STRING)
+      await service.setKey(REPLACEMENT_KEY, { persist: false })
+      expect(retired()).toEqual([])
+
+      service.persistCurrentKeyState({ retireReplaced: true })
+
+      expect(service.getKey()).toBe(REPLACEMENT_KEY)
+      expect(service.getStoredAlternatives()).toEqual([])
+      expect(service.getAllKeys().alternatives).toEqual([])
+      expect(retired()).toEqual([KEY_STRING])
+    })
+
+    it('lists no key still in use as the key that replaces it could not be stored', async () => {
+      await service.setKey(ALTERNATIVE_KEY)
+      await service.setKey(KEY_STRING)
+      const setItem = localStorage.setItem.bind(localStorage)
+      vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+        if (value === REPLACEMENT_KEY)
+          throw new DOMException('Full', 'QuotaExceededError')
+        setItem(name, value)
+      })
+
+      await expect(
+        service.setKey(REPLACEMENT_KEY, { retireReplaced: true }),
+      ).rejects.toThrow('Full')
+
+      expect(service.getKey()).toBe(KEY_STRING)
+      expect(service.getStoredAlternatives()).toEqual([ALTERNATIVE_KEY])
+      expect(retired()).toEqual([])
+    })
+
+    it('keeps the other retired keys when one entry is damaged', async () => {
+      localStorage.setItem(
+        RETIRED_ENCRYPTION_KEYS,
+        JSON.stringify([
+          { key: ALTERNATIVE_KEY },
+          { key: KEY_STRING, retiredAt: '2026-12-15T20:27:38Z' },
+        ]),
+      )
+      expect(retired()).toEqual([KEY_STRING])
+    })
+
+    it('deletes only the retired key named', async () => {
+      await service.setKey(ALTERNATIVE_KEY)
+      await service.setKey(KEY_STRING)
+      service.retireHeldKeys(KEY_STRING)
+
+      service.deleteRetiredKey(KEY_STRING)
+      expect(retired()).toEqual([ALTERNATIVE_KEY])
+    })
   })
 
   describe('generateKey', () => {

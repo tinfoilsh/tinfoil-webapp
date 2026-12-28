@@ -89,7 +89,7 @@ export interface paths {
     put?: never
     /**
      * Run a turn
-     * @description Starts a run that carries out one user action on a chat, and streams it. A run lasts at most thirty minutes; one whose time runs out ends with RUN_TIMEOUT, keeping what it replied. While the enclave is low on memory, a new turn is refused with SERVICE_BUSY and a retryAfter, so the replies already running can finish; a request sent again for a turn already started still follows its run.
+     * @description Starts a run that carries out one user action on a chat, and streams it. A run lasts at most thirty minutes; one whose time runs out ends with RUN_TIMEOUT, keeping what it replied. While the enclave is low on memory, a new turn is refused with SERVICE_BUSY and a retryAfter, so the replies already running can finish; a request sent again for a turn already started still follows its run. First-party Chat allows four active replies per user across devices and workspaces. Once reported uncached input and output reach 512,000 tokens in a clock minute across models, new replies wait until the next minute. Either limit refuses a new start with HTTP 429, RATE_LIMITED and retryAfter. Queued turns are checked when they start and report a refusal through RUN_ERROR.
      */
     post: operations['turn']
     delete?: never
@@ -424,7 +424,10 @@ export interface paths {
     }
     get?: never
     put?: never
-    /** Delete a chat */
+    /**
+     * Delete a chat
+     * @description The harness handles workspace cleanup for all stored chats. Keep the chat until the request succeeds. When moving to a device, save the transcript first and send its revision. On REVISION_CONFLICT fetch a new transcript. While cleanup runs, the copied revision is temporarily read-only. Retry an interrupted move with that revision. Abandoned reservations expire automatically.
+     */
     post: operations['delete']
     delete?: never
     options?: never
@@ -569,7 +572,10 @@ export interface paths {
     }
     get?: never
     put?: never
-    /** Open a shared chat */
+    /**
+     * Open a shared chat
+     * @description Shared remote_bash, bunker_export, bunker_view_image, and bunker_publish_artifact steps carry only BunkerSharedArguments in their JSON arguments. They have no result or metadata. Show the summary without opening a command panel. Exported files and rendered artifacts remain on the reply.
+     */
     post: operations['shareOpen']
     delete?: never
     options?: never
@@ -876,6 +882,26 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/v1/connectors/catalog': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * List the connectors clients can discover and add
+     * @description Returns the directory of remote MCP servers this harness offers for discovery, filtered to what the harness has configured (for example, omitting GitHub while the GitHub App is not configured). Requires a signed-in account and no content key.
+     */
+    post: operations['connectorsCatalog']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/v1/connectors/list': {
     parameters: {
       query?: never
@@ -1048,7 +1074,15 @@ export interface paths {
     }
     get?: never
     put?: never
-    /** Register a content key */
+    /**
+     * Register a content key
+     * @description Registers the account's content key. On an account with no key and
+     *     data stored before the key registry, a key that does not start fresh
+     *     must open some of that data: the harness tries it on the stored rows
+     *     and refuses it with KEY_MISMATCH, naming no key, once it has tried
+     *     them all and none opened. A check that cannot try every row lets the
+     *     key through.
+     */
     post: operations['keysRegister']
     delete?: never
     options?: never
@@ -1065,7 +1099,26 @@ export interface paths {
     }
     get?: never
     put?: never
-    /** Add a passkey bundle to the content key */
+    /**
+     * Add a passkey bundle to the content key
+     * @description Stores a bundle for a credential that has none under the key. A
+     *     credential's bundle is never replaced, since it may be the only one
+     *     another device opens: a different bundle for it is refused with
+     *     BUNDLE_EXISTS. The stored bundle sent again, without a
+     *     removal_verifier or with the one it has, is not a conflict.
+     *
+     *     With attach_verifier_only, the stored bundle's credential_id, kek_iv
+     *     and encrypted_keys sent again byte for byte with a removal_verifier
+     *     give a bundle without one its verifier, as a client does once it has
+     *     opened the bundle with the passkey, and nothing is ever stored. The
+     *     display-only aaguid, authenticator_attachment and transports are
+     *     neither compared nor changed. A bundle the key no longer has, as when
+     *     another device removed it after the client read it, is refused with
+     *     BUNDLE_NOT_FOUND; one that differs, or keeps another verifier, with
+     *     BUNDLE_EXISTS. A client drops the backfill on either. A bundle keeps
+     *     the first verifier it gets, and only attach_verifier_only attaches
+     *     one to a stored bundle.
+     */
     post: operations['keysAddBundle']
     delete?: never
     options?: never
@@ -1082,7 +1135,16 @@ export interface paths {
     }
     get?: never
     put?: never
-    /** Remove a passkey bundle from the content key */
+    /**
+     * Remove a passkey bundle from the content key
+     * @description Removes a bundle only for the caller that proves it has the bundle's
+     *     passkey, with the removal secret whose SHA-256 is the bundle's
+     *     removal verifier, so no device removes a bundle another device
+     *     relies on. Without the secret, with another, or for a bundle that has
+     *     no verifier yet, the bundle stays and the request is refused with
+     *     BUNDLE_PROOF_FAILED. A bundle already gone is removed again without
+     *     proof.
+     */
     post: operations['keysRemoveBundle']
     delete?: never
     options?: never
@@ -1124,7 +1186,7 @@ export interface paths {
     put?: never
     /**
      * Convert a file into an attachment
-     * @description Converts a file into the attachment a turn sends. For a stored chat, the client sends the content key, and the harness keeps the file as it was uploaded, which the attachment's original names. A HEIC or HEIF photo is kept as the JPEG it converts to, which the attachment names with the extension .jpg. The turn that attaches it sends the original back, and its chat keeps the file while it names the attachment. Staged files become eligible for cleanup after one hour; if the original is no longer available, attach the file again. Without the key, as for a device chat or a signed-out caller, the harness keeps nothing of the file.
+     * @description Converts a file into the attachment a turn sends. For a stored chat, the client sends the content key, and the harness keeps the file as it was uploaded, which the attachment's original names. A HEIC or HEIF photo is kept as the JPEG it converts to, which the attachment names with the extension .jpg. The turn that attaches it sends the original back, and its chat keeps the file while it names the attachment. Staged files become eligible for cleanup after one hour; if the original is no longer available, attach the file again. Without the key, as for a device chat or a signed-out caller, the harness keeps nothing of the file. Free chat limits both file size and extracted content. A file over either limit returns ATTACHMENT_TOO_LARGE with kind free_chat.
      */
     post: operations['attachmentUpload']
     delete?: never
@@ -1210,6 +1272,106 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/v1/voice/session': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Open a voice session
+     * @description Opens a spoken conversation, which a client offers only while the session's features.voice is true, and in a chat the harness stores only while features.voiceStored is. The voice harness, a sidecar of this enclave, hears the caller, finds their turns and speaks the replies; this harness writes each reply as a send turn of the session's chat. The first starts from the chat as this request names it, and each one after it from the chat as the reply before it left it, brought to what the caller heard: a reply heard whole stays as its run wrote it, one that was cut short says what was heard of it, and one nobody heard is left out. The replies are runs of that one chat, one at a time, and the model is told that they are read aloud. A chat kept on the device is sent with this request, and nothing of the conversation is stored: the client keeps the chat that each reply's run returns. A chat the harness stores is named with its content key and sent no chat; its replies are stored turns of it. The harness holds a device chat, or a stored chat's content key, in memory until the session ends: when the voice harness has left it for ten minutes, a minute after it opened when the voice harness never takes it up, or fifteen seconds after its client's last connection closed. A spoken turn neither researches nor calls the tools of connected apps, and draws no widget. Where the voice harness tells the voice each reply is read with, a reply's model changes that voice when the caller asks it to, for the rest of the conversation: its pace, or the voice itself, to one of the session's voiceCatalog. The voice harness reads the reply on with the new voice and tells its client of it; the chat keeps nothing of the change. A caller has at most four sessions open. At the caller's or the harness's limit, a new session can replace the caller's session that has been disconnected the longest. Connected sessions and tickets waiting for their first connection keep their places.
+     */
+    post: operations['voiceSession']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/voice/runs': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Find a voice session's latest reply
+     * @description Answers with the run of the session's latest reply once it is another than the one the request names, waiting some twenty seconds for one to start, and with null when none did. A client asks again each time, and follows the run with /v1/threads/follow, under the session's threadId and instance, to show what the reply does besides being spoken: what it searches and reads, its sources, and how it ends. A reply the voice harness dropped, because the caller spoke on, ends cancelled. Once the session is over the answer is the error VOICE_SESSION_ENDED, and the client asks no more. Voice controls are internal to the spoken reply: neither following a live run nor replaying one returns their tool events.
+     */
+    post: operations['voiceRuns']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/v1/voice/realtime': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Connect a voice session
+     * @description The WebSocket of a voice session, relayed to the voice harness. A client offers the subprotocol tinfoil-noise-v1. Every message after that is sealed between the client and the voice harness, under the key this enclave's attestation endorses as voice-session, and this harness reads none of them. The client sends its session's ticket as the credential of its first event, inside that channel, and nothing that names the caller with the request itself: the voice harness trades the ticket with this harness for what its model calls carry, which no client holds. A browser attaches no credential to a WebSocket, so the address names the session, which its caller opened as a turn's caller is known: a connection that names no open session is refused, and a session has at most two connections open.
+     */
+    get: operations['voiceRealtime']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/internal/voice/credential': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Trade a voice session's ticket
+     * @description Not a route of clients: the voice harness asks it over the enclave's network, and the enclave forwards no outside request to it. The request carries a session's ticket as its bearer credential. The answer is what the voice harness's model calls carry for that session: the caller's credential as it is now, and a signed usage context that has the session's audio report its usage without billing a request of its own, as each spoken turn bills one. The voice harness trades again before the answer's time is over, which also keeps the session.
+     */
+    post: operations['voiceCredential']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/internal/voice/chat/completions': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Write a spoken turn's reply
+     * @description Not a route of clients: the voice harness asks it for each reply over the enclave's network, and the enclave forwards no outside request to it. The request is a chat completions request whose messages are the conversation as it was heard and whose bearer credential is the session's ticket. The answer streams the reply's text, and nothing of its reasoning or its tools. A request that names the voice the reply is read with offers the reply's model the tool set_voice: its arguments are pace, one of slower, faster and usual, and voice, one of male, female and the ids of the voiceCatalog, at least one of them. The harness works out the voice a call leaves and sends it in the answer where the call was made, for the voice harness to read what follows with. A gender choice keeps the current catalog language; an unavailable choice leaves the voice in place and still applies a requested pace. A named voice can switch languages. A request the voice harness abandons, as it does when the caller speaks on, stops the reply's run, and so does the request for the next reply.
+     */
+    post: operations['voiceReply']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/v1/import': {
     parameters: {
       query?: never
@@ -1258,7 +1420,7 @@ export interface paths {
     put?: never
     /**
      * Export chats as an archive
-     * @description Exports the account's stored chats and the device chats the client sends, as an archive. A stored attachment the storage services do not serve is left out, and the archive's manifest lists it, as it lists a stored chat that cannot be read. A signed-out caller exports device chats only, of at most 32 MiB, one archive at a time.
+     * @description Exports the account's stored chats and the device chats the client sends, as an archive. Chat ZIPs preserve available uploaded originals and scanned pages. Native backups also preserve available project document files. A stored attachment the storage services do not serve is left out, and the archive's manifest lists it, as it lists a stored chat that cannot be read. A signed-out caller exports device chats only, of at most 32 MiB, one archive at a time.
      */
     post: operations['export']
     delete?: never
@@ -1295,7 +1457,7 @@ export interface paths {
     put?: never
     /**
      * Load a public image inside the enclave
-     * @description Fetches an HTTPS image without caller headers or cookies and returns a PNG copy. Private destinations, nonstandard ports, excessive redirects, oversized downloads and images over the pixel limit are refused. Animation is reduced to its first frame. Clients never fall back to downloading the URL directly. A caller loads a bounded number of images at once. An image past them, or one that finds every converter for fetched images busy, waits briefly, then is told to retry with UPSTREAM_REFUSED and Retry-After. A request whose body does not arrive within seconds ends with REQUEST_TIMEOUT.
+     * @description Fetches an HTTPS image without caller headers or cookies and returns a PNG copy by default. With animated set, GIF sources return a re-encoded GIF preserving animation, and an animation over the frame limits returns a PNG of its first frame. Private destinations, nonstandard ports, excessive redirects, oversized downloads and images over the pixel limit are refused. Clients never fall back to downloading the URL directly. A caller loads a bounded number of images at once. An image past them, or one that finds every converter for fetched images busy, waits briefly, then is told to retry with UPSTREAM_REFUSED and Retry-After. A request whose body does not arrive within seconds ends with REQUEST_TIMEOUT.
      */
     post: operations['remoteImage']
     delete?: never
@@ -1350,14 +1512,24 @@ export interface components {
     PageRequest: {
       url: string
     }
+    RemoteImageRequest: {
+      url: string
+      /** @description Accept GIF animation. Omit for a PNG of the first frame. */
+      animated?: boolean
+    }
     RemoteImage: {
-      /** @description Base64-encoded PNG, no more than 8 MiB before base64 encoding. */
+      /** @description Base64-encoded image, no more than 8 MiB before base64 encoding. */
       image_bytes: string
-      /** @constant */
-      image_content_type: 'image/png'
+      /** @description Clients display only recognized image types and discard other responses. */
+      image_content_type: ('image/png' | 'image/gif') | string
     }
     ErrorResponse: {
       error: components['schemas']['ErrorBody']
+    }
+    /** @description Plain text written by the harness for the error card. When present, show this title and suggestion instead of generic copy and omit duplicate diagnostic details. Code, action and retryAfter still determine behavior. */
+    ErrorDisplay: {
+      title: string
+      suggestion: string
     }
     /**
      * @description Why a request or a run failed. A client may handle a code it knows in
@@ -1368,8 +1540,9 @@ export interface components {
       code: components['schemas']['ErrorCode']
       /** @description A description for logs and developers, in English. Clients choose what to show from the code and action. */
       message: string
+      display?: components['schemas']['ErrorDisplay']
       action: components['schemas']['ErrorAction']
-      /** @description For QUOTA_EXHAUSTED, the kind of quota: free_daily, hourly, or credits for a chat paid with API credits that can no longer pay. */
+      /** @description For QUOTA_EXHAUSTED, the kind of quota: free_daily, hourly, or credits for a chat paid with API credits that can no longer pay. For CONTEXT_TOO_LARGE, ATTACHMENT_TOO_LARGE, MODEL_UNAVAILABLE or SUBSCRIPTION_REQUIRED, free_chat identifies a free plan restriction. Shorten the full prompt (including history, attachments and tools), choose a model the session offers, or start a new chat instead of compacting. */
       kind?: string
       /** @description Seconds to wait before retrying. */
       retryAfter?: number
@@ -1428,6 +1601,12 @@ export interface components {
           | 'ATTACHMENTS_UNAVAILABLE'
           | 'BAD_REQUEST'
           | 'BROWSER_TIMEOUT'
+          | 'BUNDLE_EXISTS'
+          | 'BUNDLE_NOT_FOUND'
+          | 'BUNDLE_PROOF_FAILED'
+          | 'BUNKER_KEY_MISMATCH'
+          | 'BUNKER_STARTING'
+          | 'BUNKER_UNAVAILABLE'
           | 'CHAT_FLAGGED'
           | 'COMPACTION_FAILED'
           | 'CONNECTOR_LIMIT'
@@ -1472,6 +1651,8 @@ export interface components {
           | 'TOOL_UNAVAILABLE'
           | 'UNAUTHENTICATED'
           | 'UPSTREAM_REFUSED'
+          | 'VOICE_SESSION_ENDED'
+          | 'VOICE_UNAVAILABLE'
         )
       | string
     Session: {
@@ -1490,6 +1671,7 @@ export interface components {
         org?: string
       }
       rateLimit: components['schemas']['RateLimit']
+      /** @description The models a turn may run on, Auto first. A caller without a subscription is offered neither Auto nor the models reserved for subscribers. */
       models: components['schemas']['SessionModel'][]
       /** @description How hard Auto works, its default level, and each level's labels. */
       auto: {
@@ -1500,13 +1682,16 @@ export interface components {
           displayLabel: string
         }[]
       }
+      /** @description The model a new chat runs on: the first of models that is not deprecated. */
       defaultModel: string
       /** @description The widgets a turn may offer the model. */
       widgets: string[]
+      /** @description The value of each field a profile leaves out. A session without a subscription picks its defaultModel, as it offers no Auto. */
       profileDefaults: components['schemas']['Profile']
       composer: components['schemas']['Composer']
       presets: components['schemas']['Preset'][]
-      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. */
+      voiceCatalog?: components['schemas']['VoiceCatalog']
+      /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key. connectorCatalog is true while /v1/connectors/catalog lists the directory of connectors clients offer for discovery. githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App. promptPresetReasoning is true while saved prompts keep thinkingEnabled and reasoningEffort overrides, which apply to a chat when selected. projectExport is true while /v1/export accepts format project with a projectId for a signed-in caller. timers is true while a turn with options.timers offers set_timer and cancel_timer so web and browser extension clients can schedule follow-up wake-up turns locally. */
       features: {
         [key: string]: boolean
       }
@@ -1515,6 +1700,7 @@ export interface components {
       id: string
       label: string
       shortLabel: string
+      compactLabel: string
       icon: string
       description: string
       badges: {
@@ -1568,6 +1754,8 @@ export interface components {
       kind: components['schemas']['RateLimitKind'] | null
       maxRequests?: number
       remaining?: number
+      /** @description The number of clock hours in the rolling token budget, independent of how soon usage leaves it. */
+      windowHours?: number
       resetsAt?: components['schemas']['Timestamp']
       inputTokens?: components['schemas']['TokenBudget']
       outputTokens?: components['schemas']['TokenBudget']
@@ -1579,10 +1767,88 @@ export interface components {
       used: number
       remaining: number
     }
+    /**
+     * @description The speech model and ordered voice choices for a spoken conversation.
+     *     Send the model, selected voice id and speed in audio.output. Use the
+     *     defaults if a saved choice no longer applies to this model. Without
+     *     this catalog, omit audio.output and let the voice service choose.
+     */
+    VoiceCatalog: {
+      model: string
+      defaultVoice: string
+      defaultSpeed: number
+      minSpeed: number
+      maxSpeed: number
+      speedStep: number
+      voices: {
+        /** @description Unique within this model. */
+        id: string
+        name: string
+        language: string
+        style?: string
+        gender?: string
+      }[]
+    }
+    /** @description A voice session, until the voice harness has left it. */
+    VoiceSession: {
+      /** @description The credential of the session's client at the voice harness, which the client sends only inside its sealed channel. */
+      ticket: string
+      /** @description Names the session in the address its client connects to, as the session query parameter. It opens that connection and nothing else. */
+      sessionId: string
+      /**
+       * Format: date-time
+       * @description When the session is over unless the voice harness has taken up its ticket by then.
+       */
+      expiresAt: string
+      /** @description The chat the session's replies are runs of. */
+      threadId: components['schemas']['Identifier']
+      /** @description The instance that holds the session, which requests about it and its runs name in X-Tinfoil-Harness-Instance. */
+      instance: string
+    }
+    /** @description What a voice session's ticket is traded for. */
+    VoiceCredential: {
+      /** @description The Authorization header of the session's model calls. */
+      authorization: string
+      /** @description The other headers of those calls: the session's signed usage context. */
+      headers: {
+        [key: string]: string
+      }
+      /** @description The seconds the answer is good for. */
+      expires_in: number
+    }
+    /** @description A piece of a spoken turn's reply, as a chat completions stream sends it, or the voice that what follows it is read with. The last event of a reply names why it finished, or the error that ended it. */
+    VoiceReplyEvent:
+      | {
+          audio: {
+            /** @description The voice the reply's model changed its own to, as the voice harness's session names one. */
+            output: {
+              model: string
+              voice: string
+              speed: number
+            }
+          }
+        }
+      | {
+          choices: {
+            delta: {
+              content?: string
+            }
+            /** @enum {string} */
+            finish_reason?: 'stop'
+          }[]
+        }
+      | {
+          error: {
+            code: string
+            message: string
+          }
+        }
     /** @description One user action on a chat, which its run carries out. */
     Turn: {
       /** @description The account's content key, base64. Absent for device chats and signed-out callers. */
       key?: string
+      /** @description With features.bunkerManagedKeys, offer the Bunker tools on this stored turn. Only a Bunker tool call starts the Bunker. */
+      bunker?: boolean
       /**
        * Format: uuid
        * @description A nonce. A turn sent again with it is answered with the run it started.
@@ -1684,6 +1950,7 @@ export interface components {
         | 'wait'
       tabId?: number
       ref?: string
+      /** @description Required for fill. An empty string explicitly clears the field. */
       text?: string
       url?: string
       /** @enum {string} */
@@ -1759,6 +2026,9 @@ export interface components {
       thinking?: boolean
       webSearch?: boolean
       piiCheck?: boolean
+      /** @description Whether the turn's web searches and page reads are screened for prompt injection, over the profile's promptInjectionCheckEnabled. Screening that cannot run fails the search or read. Sent only while the session's features.promptInjectionCheck is true. */
+      promptInjectionCheck?: boolean
+      webFetchMaxChars?: number
       genUI?: boolean
       /**
        * @description The turn researches its question on the web at length, for up to
@@ -1768,14 +2038,15 @@ export interface components {
        *
        *     The run searches the web whatever the chat's web search setting,
        *     and is refused with TOOL_UNAVAILABLE when the settings turn web
-       *     search off. A caller may start one research an hour: a turn sent
-       *     within an hour of the last research's start is refused with
-       *     RESEARCH_LIMIT_REACHED and the resetsAt when the next may start.
+       *     search off. The account's plan determines how many requests can
+       *     start in a rolling hour. Each counts from its first web search.
+       *     At the limit the turn is refused with RESEARCH_LIMIT_REACHED and
+       *     the resetsAt when the next request may start.
        *     A research's first model turn may instead ask the user what it
        *     needs to know with the questions widget, when the turn's widgets
-       *     name it, and the run then ends; such a run does not count as the
-       *     hour's research, and the research starts with the next send, which
-       *     answers them, without this option.
+       *     name it, and the run then ends. That run does not count toward
+       *     the limit. The research starts with the next send, which answers
+       *     the questions without this option.
        *
        *     The turn's question is stored with research, so a client may show
        *     that it asked for deep research. An edit, regenerate or retry of
@@ -1801,6 +2072,14 @@ export interface components {
        *     continue or retry, and not to a research or browser turn.
        */
       connectors?: boolean
+      /**
+       * @description The turn offers set_timer and cancel_timer so the model can schedule
+       *     or cancel a client-side wake-up turn on this chat. A client sends it
+       *     only while the session's features.timers is true and only on
+       *     surfaces that execute local timers (web and Chrome extension).
+       *     Applies to non-free, non-research turns other than ask and compact.
+       */
+      timers?: boolean
       /** @description 256 random bits the client keeps, hex encoded, which scope the model enclaves' prompt cache to the client. Turns without one share a cache only within their chat. A signed-in client that reads the account's profile sends the profile's promptCacheSecret, which the account's other clients send too. */
       cacheSecret?: string
     }
@@ -2168,7 +2447,9 @@ export interface components {
       runId?: string
       code: components['schemas']['ErrorCode']
       message: string
+      display?: components['schemas']['ErrorDisplay']
       action: components['schemas']['ErrorAction']
+      /** @description As on a refusal, free_chat identifies a free plan restriction. */
       kind?: string
       retryAfter?: number
       resetsAt?: components['schemas']['Timestamp']
@@ -2202,6 +2483,8 @@ export interface components {
       isInterrupted?: boolean
       annotations?: components['schemas']['Annotation'][]
       research?: components['schemas']['Research']
+      /** @description The files the reply's calls gave the user, as bunker_export calls do, as the reply's view lists them. Absent when there are none. */
+      attachments?: components['schemas']['AttachmentView'][]
     }
     /** @description How a chat came by its title. A client shows the title of a state it does not know as it is. */
     TitleState: ('placeholder' | 'generated' | 'manual') | string
@@ -2223,6 +2506,8 @@ export interface components {
       projectId: string | null
       model: string
       webSearchEnabled: boolean
+      reasoningEffort?: string
+      thinkingEnabled?: boolean
       pinned: boolean
       /** @description How much of the model's window the chat's last prompt filled. */
       contextUsage: {
@@ -2253,6 +2538,8 @@ export interface components {
       projectId: string | null
       model: string
       webSearchEnabled: boolean
+      reasoningEffort?: string
+      thinkingEnabled?: boolean
       pinned: boolean
       /** @description How much of the model's window the chat's last prompt filled. */
       contextUsage: {
@@ -2275,7 +2562,7 @@ export interface components {
       messages: components['schemas']['MessageView'][]
       hasOlder: boolean
     }
-    /** @description A message as a client shows it, a question's text or a reply's timeline, with its attachments' metadata. */
+    /** @description A message as a client shows it, a question's text or a reply's timeline, with its attachments' metadata. A reply may have attachments too, the files its bunker_export calls gave the user. */
     MessageView: {
       id: string
       role: components['schemas']['Role']
@@ -2360,7 +2647,7 @@ export interface components {
       promptTokens: number
       completionTokens: number
     }
-    /** @description One step of a reply, text, reasoning, or a tool call. What a tool returned is kept as it came. */
+    /** @description One step of a reply, text, reasoning, or a tool call. What a tool returned is kept as it came. A remote_bash call's arguments are RemoteBashArguments and its result RemoteBashResult, a bunker_export call's BunkerExportArguments and BunkerExportResult, a bunker_view_image call's BunkerViewImageArguments and BunkerViewImageResult, and a bunker_publish_artifact call's BunkerPublishArtifactArguments and BunkerPublishArtifactResult; any that did not run has a BunkerToolFailure as its result. A Bunker call's metadata is BunkerCallMetadata. */
     Block: {
       id: string
       /** @description A client leaves out a block of a type it does not know. */
@@ -2392,6 +2679,20 @@ export interface components {
       /** @description The widget's current declaration refuses the call's arguments, so the client offers to regenerate them. */
       invalidArguments?: boolean
     }
+    /** @description Outcome of prompt-injection screening for a search or fetched page. A client ignores a value it does not know. */
+    PromptInjectionStatus:
+      ('passed' | 'blocked' | 'unavailable' | 'disabled') | string
+    /** @description Summary of prompt-injection screening for a web search or page fetch. */
+    PromptInjectionDisplay: {
+      status: components['schemas']['PromptInjectionStatus']
+      passed?: number
+      blocked?: number
+    }
+    /** @description A fetched URL that did not succeed, with its prompt-injection screening status when screening rejected or could not check it. */
+    FailedDisplayURL: {
+      url: string
+      injectionCheck?: components['schemas']['PromptInjectionStatus']
+    }
     /** @description What a web search, page fetch or call to a connector's tool shows, kept current while it runs. An ACTIVITY_DELTA's display replaces the call's. */
     ToolDisplay: {
       query?: string
@@ -2401,7 +2702,10 @@ export interface components {
         url: string
         title: string
         snippet?: string
+        injectionCheck?: components['schemas']['PromptInjectionStatus']
       }[]
+      failed?: components['schemas']['FailedDisplayURL'][]
+      promptInjection?: components['schemas']['PromptInjectionDisplay']
       connector?: components['schemas']['ConnectorCall']
     }
     /** @description The connector a call reached, the tool's name on its server, and the user's approval when the call needs one. */
@@ -2426,6 +2730,16 @@ export interface components {
     ToolPermission: ('allow' | 'ask' | 'off') | string
     /** @description Whether a connector's tools can be called, or the user must sign in first. A client shows a status it does not know as signedOut. */
     ConnectorStatus: ('connected' | 'signedOut') | string
+    /** @description A remote MCP server listed in the harness's connector directory. */
+    ConnectorCatalogEntry: {
+      id: string
+      name: string
+      url: string
+      vendor: string
+      website: string
+      description: string
+      categories: string[]
+    }
     /** @description A server the account connected, without anything it signs in with, which never leaves the enclave. */
     Connector: {
       id: string
@@ -2500,7 +2814,7 @@ export interface components {
       pages?: components['schemas']['DocumentPage'][]
       /** @description The copy of an image models read. */
       base64?: string
-      /** @description An imported image's original, only in an import's lines. A client keeps it apart from the chat. */
+      /** @description An imported attachment's original, only in an import's lines. A client keeps it apart from the chat. */
       originalBase64?: string
       original?: components['schemas']['OriginalFile']
     }
@@ -2535,6 +2849,8 @@ export interface components {
       presetId: string | null
       pinned: boolean
       webSearchEnabled: boolean
+      reasoningEffort?: string
+      thinkingEnabled?: boolean
       messages: components['schemas']['MessageRecord'][]
       lastRequestId?: string
       /** @description What the last request's turn did, which a retry repeats. A compaction is recorded only when it failed. */
@@ -2687,6 +3003,106 @@ export interface components {
       /** @description Asks for the file as it was uploaded: of the attachment a stored chat names by id, or, for a share, the original that id and attKey name. */
       original?: boolean
     }
+    /** @description The public arguments of a shared remote_bash, bunker_export, bunker_view_image, or bunker_publish_artifact step. */
+    BunkerSharedArguments: {
+      summary: string
+    }
+    BunkerVerification: {
+      configDigest: string
+      release: string
+      /** Format: date-time */
+      verifiedAt: string
+    }
+    /** @description The arguments of a remote_bash call, which a reply offered the Bunker makes to run a command in the chat's directory in the Bunker. A client shows the call as a step that reads summary, running until the call's result and then done, or failed when the result is a BunkerToolFailure. A command that exits with a code other than 0 ran, and is done. A client may show the script and its output to the chat's owner, and never renders them in a shared chat. */
+    RemoteBashArguments: {
+      /** @description The bash script the command runs. */
+      script: string
+      /** @description What the command does, in a few plain words for the user. */
+      summary: string
+    }
+    /** @description The result of a remote_bash call that ran, as the model reads it. */
+    RemoteBashResult: {
+      exitCode: number
+      stdout: string
+      stderr: string
+      /** @description Part of stdout or stderr was cut. */
+      truncated: boolean
+      /** @description The names of the chat's files the run could not copy into the chat's directory: one that could not be read from storage, one too large to copy, or one whose name holds a different file. Present once, on the first result after the run tried to copy them. */
+      notCopied?: string[]
+    }
+    /** @description The metadata of a remote_bash, bunker_export, bunker_view_image, or bunker_publish_artifact call's TOOL_CALL_RESULT, kept as the block's metadata, which the model never reads. bunker is present once the call's run reached a Bunker it verified: configDigest is the lowercase hex SHA-256 of the Bunker's whole configuration, which the harness verified as a sandbox release's and its attestation proved, release the tag of that sandbox release, and verifiedAt when the run's connection verified it. An export's also carries its attachment, as BunkerExportResult describes. */
+    BunkerCallMetadata: {
+      bunker?: components['schemas']['BunkerVerification']
+      attachment?: components['schemas']['AttachmentView']
+    }
+    /** @description The result of a remote_bash, bunker_export, bunker_view_image, or bunker_publish_artifact call that did not run or did not finish, as the model reads it: its arguments were missing, the Bunker was starting or could not be reached, the command ran out of time, the reply was stopped, or the file could not be read, found or stored. code is BUNKER_STARTING or BUNKER_UNAVAILABLE when that is why; BUNKER_CALL_INTERRUPTED for a command whose connection was lost while it ran, which may have partly run and is not run again; BUNKER_CALL_STOPPED for a call abandoned because the user stopped the reply; BUNKER_KEY_MISMATCH when the stored keys do not open the Bunker; and absent otherwise. A client shows the call as failed, or as stopped for BUNKER_CALL_STOPPED, and treats a code it does not know as absent. */
+    BunkerToolFailure: {
+      error: string
+      code?: string
+    }
+    /** @description The arguments of a bunker_export call, which stores a file of the chat's directory in the Bunker as an attachment of the reply that made the call. A client shows it as remote_bash's, by its summary. */
+    BunkerExportArguments: {
+      /** @description The file's path within the chat's directory. */
+      path: string
+      /** @description What is given to the user, in a few plain words. */
+      summary: string
+    }
+    /** @description The result of a bunker_export call that ran, as the model reads it. The file is an attachment of the reply that made the call, among the reply's attachments once the run has stored it, whose original is the file. Its content is, as an upload's, an image's copy for display (kind image, with a thumbnail), or a file's text, or for a file that is not text a note saying to download the original; it downloads through /v1/attachments/get by the chat's id and attachmentId. The call's TOOL_CALL_RESULT carries the attachment as the reply will list it in its metadata, as {attachment: AttachmentView}. Match the toolCallId to the reply, add the attachment once by id, then use the committed reply's attachments from RUN_FINISHED or RUN_ERROR when present. On reload use MessageView.attachments. A failed export has no attachment. Download the original with original: true. */
+    BunkerExportResult: {
+      attachmentId: string
+      fileName: string
+      /** @description The file's size in bytes. */
+      size: number
+    }
+    /** @description The arguments of a bunker_view_image call, which loads an image file from the chat's directory in the Bunker for the model to inspect on the next step without attaching it to the reply or storing its bytes in history. A client shows it as remote_bash's, by its summary. */
+    BunkerViewImageArguments: {
+      /** @description The image file's path within the chat's directory, or a mounted read-only project file under /workspace/project/. */
+      path: string
+      /** @description What image is being inspected, in a few plain words. */
+      summary: string
+    }
+    /** @description The result of a bunker_view_image call that ran, as the model reads it. The converted JPEG tile(s) are passed to the vision model only for the immediately following step and are never stored in the chat or shared. */
+    BunkerViewImageResult: {
+      path: string
+      fileName: string
+      /** @description The source image file's size in bytes. */
+      size: number
+      /** @description Rendered image width in pixels when shown as one image. */
+      width?: number
+      /** @description Rendered image height in pixels when shown as one image. */
+      height?: number
+      /** @description Number of JPEG tiles sent to the model. */
+      tiles: number
+    }
+    /** @description The arguments of a bunker_publish_artifact call, which reads a UTF-8 text file from the chat's directory in the Bunker and emits a standard render_artifact_preview block so every client renders the inline artifact preview card and persists the versioned artifact. */
+    BunkerPublishArtifactArguments: {
+      /** @description The UTF-8 text file's path within the chat's directory. */
+      path: string
+      /** @description Title shown on the artifact card. */
+      title: string
+      /** @enum {string} */
+      kind: 'html' | 'markdown' | 'svg' | 'mermaid' | 'code'
+      /** @description What is being published, in a few plain words. */
+      summary: string
+      /** @description Programming language for kind code. */
+      language?: string
+      /** @description Optional display filename for kind code. */
+      filename?: string
+      description?: string
+      footer?: string
+      /** @description Existing artifact id to revise. */
+      artifactId?: string
+    }
+    /** @description The result of a bunker_publish_artifact call that published an artifact preview. */
+    BunkerPublishArtifactResult: {
+      artifactId: string
+      title: string
+      /** @enum {string} */
+      kind: 'html' | 'markdown' | 'svg' | 'mermaid' | 'code'
+      path: string
+      /** @description The source file's size in bytes. */
+      size: number
+    }
     /** @description The account's settings. A field a profile leaves out takes its value from the session's profileDefaults. */
     Profile: {
       /** @description A client applies its own default for a value it does not know, and keeps the value. */
@@ -2723,6 +3139,10 @@ export interface components {
       webSearchEnabled?: boolean
       webSearchAvailable?: boolean
       piiCheckEnabled?: boolean
+      /** @description Whether web searches and page reads are screened for prompt injection. Screening that cannot run fails the search or read. On when absent. A client offers the setting only while the session's features.promptInjectionCheck is true. */
+      promptInjectionCheckEnabled?: boolean
+      /** @description Maximum Unicode code points returned per fetched web page, or -1 for no truncation limit. A client offers the setting only while the session's features.webFetchMaxChars is true. */
+      webFetchMaxChars?: number
       genUIEnabled?: boolean
       pixelateSidebarChatTitlesEnabled?: boolean
       browserTabChatTitleEnabled?: boolean
@@ -2774,6 +3194,10 @@ export interface components {
       webSearchEnabled?: boolean
       webSearchAvailable?: boolean
       piiCheckEnabled?: boolean
+      /** @description Whether web searches and page reads are screened for prompt injection. Screening that cannot run fails the search or read. On when absent. A client offers the setting only while the session's features.promptInjectionCheck is true. */
+      promptInjectionCheckEnabled?: boolean
+      /** @description Maximum Unicode code points returned per fetched web page, or -1 for no truncation limit. A client offers the setting only while the session's features.webFetchMaxChars is true. */
+      webFetchMaxChars?: number
       genUIEnabled?: boolean
       pixelateSidebarChatTitlesEnabled?: boolean
       browserTabChatTitleEnabled?: boolean
@@ -2803,10 +3227,12 @@ export interface components {
       systemPrompt?: string
       model?: string
       webSearchEnabled?: boolean
+      thinkingEnabled?: boolean
+      reasoningEffort?: string
       createdAt?: components['schemas']['Json']
       updatedAt?: components['schemas']['Json']
     }
-    /** @description A change to a saved prompt, which sets only the members it names. A null model or webSearchEnabled clears that setting. */
+    /** @description A change to a saved prompt, which sets only the members it names. A null model, webSearchEnabled, thinkingEnabled or reasoningEffort setting clears it. */
     PresetUpdate: {
       id: string
       name?: string
@@ -2814,6 +3240,8 @@ export interface components {
       systemPrompt?: string
       model?: string | null
       webSearchEnabled?: boolean | null
+      thinkingEnabled?: boolean | null
+      reasoningEffort?: string | null
       updatedAt?: components['schemas']['Json']
     }
     Project: {
@@ -2846,7 +3274,7 @@ export interface components {
       sizeBytes: number
       content?: string
       thumbnailBase64?: string
-      /** @description Whether the uploaded file is kept, which /v1/projects/documents/download returns. A document stored before files were kept, or restored from a backup, has only its text. */
+      /** @description Whether the uploaded file is kept, which /v1/projects/documents/download returns. A document stored or backed up without its file has only its text. */
       hasFile?: boolean
       createdAt?: components['schemas']['Timestamp']
       updatedAt?: components['schemas']['Timestamp']
@@ -2880,12 +3308,28 @@ export interface components {
       key: string
     }
     KeyBundleInput: {
+      /** @description The passkey's credential id, canonical unpadded base64url of at most 1023 bytes. */
       credential_id: string
       /** @description The AES-GCM IV, hex. */
       kek_iv: string
       /** @description The wrapped content key, hex. */
       encrypted_keys: string
+      removal_verifier?: components['schemas']['RemovalVerifier']
+      aaguid?: components['schemas']['Aaguid']
+      authenticator_attachment?: components['schemas']['AuthenticatorAttachment']
+      transports?: components['schemas']['PasskeyTransports']
     }
+    /** @description The SHA-256 of the bundle's removal secret, 64 lowercase hex. Removing the bundle takes the secret it checks. */
+    RemovalVerifier: string
+    /** @description The AAGUID of the authenticator holding the passkey, a lowercase UUID, which names the password manager. Reported by the authenticator and unverified: for display only. One of zeros is kept as none. */
+    Aaguid: string
+    /** @description How the passkey's authenticator was attached when it was created: platform, built into the device, or cross-platform, a security key or a phone used across devices. For display only. A client treats one it does not know as unknown. */
+    AuthenticatorAttachment: ('platform' | 'cross-platform') | string
+    /** @description The WebAuthn transports the passkey reported when it was created, distinct. Kept only with a new bundle, so a bundle sent again adds none. Clients tell a security key by transports that are not empty and include neither hybrid nor internal. A bundle sent with a name WebAuthn does not define is refused. */
+    PasskeyTransports: components['schemas']['AuthenticatorTransport'][]
+    /** @description A WebAuthn transport. A client treats one it does not know as unknown. */
+    AuthenticatorTransport:
+      ('usb' | 'nfc' | 'ble' | 'smart-card' | 'hybrid' | 'internal') | string
     KeyCurrent: {
       /** @description Hex. Null while the account has no key. */
       key_id: string | null
@@ -2899,6 +3343,11 @@ export interface components {
           bundle_version?: number
           created_at?: string
           updated_at?: string
+          /** @description The bundle has a removal verifier, so its passkey's holder can remove it. One without is removable only once a client that opens it sends its verifier. */
+          has_removal_verifier?: boolean
+          aaguid?: components['schemas']['Aaguid']
+          authenticator_attachment?: components['schemas']['AuthenticatorAttachment']
+          transports?: components['schemas']['PasskeyTransports']
         }
       } | null
       created_via?: components['schemas']['KeyOrigin']
@@ -2919,7 +3368,7 @@ export interface components {
     ResealStatus: ('running' | 'complete' | 'failed') | string
     /** @description One line of a device import. */
     ImportLine: {
-      /** @description A device chat. Its images' attachments carry the archive's original as originalBase64. */
+      /** @description A device chat. Attachments carry available originals as originalBase64. */
       thread?: components['schemas']['ThreadRecord']
       done?: {
         /** @description The cloud import job, whose status the client polls. */
@@ -3079,6 +3528,8 @@ export interface components {
   parameters: {
     /** @description The cursor of the last event of the run the client applied. The stream resumes after it, and starts from the run's first event without it; either starts with a checkpoint when the harness no longer holds the events that follow. A cursor the run never sent is refused. */
     LastEventId: number
+    /** @description The app that sends the request and its version, as name/version, where the name is web, extension, ios or android (ios/2.14.7). The harness counts the sessions each app and version opens, to tell which are in use; no answer depends on it, and it says nothing else about the caller. */
+    App: string
     /** @description The instance a run's RUN_STARTED named. A deployment of several harnesses routes a request about the run to it by this header, which says nothing about the caller. */
     HarnessInstance: string
   }
@@ -3134,7 +3585,10 @@ export interface operations {
   session: {
     parameters: {
       query?: never
-      header?: never
+      header?: {
+        /** @description The app that sends the request and its version, as name/version, where the name is web, extension, ios or android (ios/2.14.7). The harness counts the sessions each app and version opens, to tell which are in use; no answer depends on it, and it says nothing else about the caller. */
+        'X-Tinfoil-App'?: components['parameters']['App']
+      }
       path?: never
       cookie?: never
     }
@@ -3481,6 +3935,8 @@ export interface operations {
           title?: string
           model?: string
           webSearchEnabled?: boolean
+          reasoningEffort?: string | null
+          thinkingEnabled?: boolean | null
           /** @description Cloud chats only. */
           pinned?: boolean
           /** @description Cloud chats only. Null takes the chat out of its project. */
@@ -3627,6 +4083,11 @@ export interface operations {
           revision?: string
           /** @description The chat is a device chat its client deleted. Its running reply stops and the harness drops the replies it keeps of it; nothing stored changes. */
           local?: boolean
+          /**
+           * @deprecated
+           * @description Ignored. Cleanup is automatic.
+           */
+          bunker?: boolean
         }
       }
     }
@@ -3654,6 +4115,11 @@ export interface operations {
           keepPinned?: boolean
           /** @description With local, the device chats the client kept, as its favorites: their replies go on. Refused without local. A client sends it only while the session's features.keepPinned is true. */
           keep?: components['schemas']['Identifier'][]
+          /**
+           * @deprecated
+           * @description Ignored. Cleanup applies only to chats selected for deletion.
+           */
+          bunker?: boolean
         }
       }
     }
@@ -3921,6 +4387,8 @@ export interface operations {
             webSearchEnabled?: boolean
             webSearchAvailable?: boolean
             piiCheckEnabled?: boolean
+            promptInjectionCheckEnabled?: boolean
+            webFetchMaxChars?: number
             genUIEnabled?: boolean
             pixelateSidebarChatTitlesEnabled?: boolean
             browserTabChatTitleEnabled?: boolean
@@ -4355,6 +4823,33 @@ export interface operations {
       default: components['responses']['Error']
     }
   }
+  connectorsCatalog: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: {
+      content: {
+        'application/json': Record<string, never>
+      }
+    }
+    responses: {
+      /** @description The directory of connectors this harness offers. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': {
+            connectors: components['schemas']['ConnectorCatalogEntry'][]
+          }
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
   connectorsList: {
     parameters: {
       query?: never
@@ -4462,7 +4957,7 @@ export interface operations {
           id: components['schemas']['Identifier']
           name?: string
           enabled?: boolean
-          /** @description A permission for each tool named. A tool the connector no longer offers is refused with REVISION_CONFLICT. */
+          /** @description A permission for each tool named. A tool the connector no longer offers is refused with REVISION_CONFLICT. For the GitHub connector, tools that can make changes accept only ask or off. Setting allow for one returns BAD_REQUEST. */
           tools?: {
             [key: string]: components['schemas']['ToolPermission']
           }
@@ -4580,11 +5075,18 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': {
+          /** @description The passkey's credential id, canonical unpadded base64url of at most 1023 bytes. */
           credential_id: string
           /** @description The AES-GCM IV, hex. */
           kek_iv: string
           /** @description The wrapped content key, hex. */
           encrypted_keys: string
+          removal_verifier?: components['schemas']['RemovalVerifier']
+          aaguid?: components['schemas']['Aaguid']
+          authenticator_attachment?: components['schemas']['AuthenticatorAttachment']
+          transports?: components['schemas']['PasskeyTransports']
+          /** @description Only attach removal_verifier to the stored bundle, whose credential_id, kek_iv and encrypted_keys are sent again byte for byte; never store a bundle. */
+          attach_verifier_only?: boolean
           key_id: string
           /** @description The content key, base64. */
           key: string
@@ -4611,6 +5113,8 @@ export interface operations {
           /** @description The content key, base64. */
           key: string
           credential_id: string
+          /** @description The bundle's removal secret, 64 lowercase hex: HKDF-SHA-256 of the passkey's PRF output, salted with the bundle's kek_iv, with info tinfoil-passkey-kit-removal-v1. Secret: sent only to remove this bundle. */
+          removal_secret?: string
           idempotency_key: string
         }
       }
@@ -4782,6 +5286,174 @@ export interface operations {
       default: components['responses']['Error']
     }
   }
+  voiceSession: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description The account's content key, base64, for a conversation in a chat the harness stores. Absent for device chats and signed-out callers. */
+          key?: string
+          /** @description The chat the conversation is of, which the replies are runs of. A new chat's id when absent. */
+          threadId?: components['schemas']['Identifier']
+          /** @description The chat the conversation goes on from, as a device chat's turn sends it. A new chat when absent. Not sent for a stored chat. */
+          thread?: components['schemas']['ThreadInput']
+          /** @description A device chat's profile, as its turn sends it. Not sent for a stored chat. */
+          profile?: components['schemas']['ProfileInput']
+          /** @description The project a new stored chat is filed under. */
+          projectId?: string | null
+          presetId?: string | null
+          options?: components['schemas']['TurnOptions']
+        }
+      }
+    }
+    responses: {
+      /** @description The session. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['VoiceSession']
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  voiceRuns: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          ticket: string
+          /** @description The run the client already follows or followed. */
+          after?: string
+        }
+      }
+    }
+    responses: {
+      /** @description The run of the session's latest reply. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': {
+            runId: string | null
+          }
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  voiceRealtime: {
+    parameters: {
+      query: {
+        /** @description The session's sessionId. */
+        session: string
+      }
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description The connection is the voice harness's session from here on. */
+      101: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      default: components['responses']['Error']
+    }
+  }
+  voiceCredential: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: {
+      content: {
+        'application/json': Record<string, never>
+      }
+    }
+    responses: {
+      /** @description What the session's model calls carry. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['VoiceCredential']
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
+  voiceReply: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description The conversation as it was heard. The reply answers its last message, the caller's words; the user and assistant messages before it are what was said since the session opened. Messages of other roles, the voice harness's own instructions among them, are read past. */
+          messages: {
+            role: string
+            content?: string | null
+            tool_calls?: Record<string, never>[]
+            tool_call_id?: string
+          }[]
+          /** @description Read past, as the members below are: the session's own options choose the model and how it works. */
+          model?: string
+          stream?: boolean
+          stream_options?: Record<string, never>
+          max_tokens?: number
+          reasoning_effort?: string
+          tools?: Record<string, never>[]
+          metadata?: Record<string, never>
+          /** @description Sent by a voice harness that changes the voice on a reply's word. */
+          audio?: {
+            /** @description The voice the reply is read with, as the voice harness's session names it. */
+            output?: {
+              model?: string
+              voice?: string
+              speed?: number
+              /** @description Read past. */
+              format?: Record<string, never>
+            }
+          }
+        }
+      }
+    }
+    responses: {
+      /** @description The reply's text as it is written. */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'text/event-stream': string
+        }
+      }
+      default: components['responses']['Error']
+    }
+  }
   import: {
     parameters: {
       query?: never
@@ -4850,7 +5522,7 @@ export interface operations {
           options?: string
           /** @description Device chats, one per part. */
           thread?: string[]
-          /** @description The originals of the device chats' images. */
+          /** @description Original files of device attachments, named by attachment id. */
           file?: string[]
         }
       }
@@ -4909,7 +5581,7 @@ export interface operations {
     }
     requestBody: {
       content: {
-        'application/json': components['schemas']['PageRequest']
+        'application/json': components['schemas']['RemoteImageRequest']
       }
     }
     responses: {

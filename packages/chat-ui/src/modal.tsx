@@ -15,6 +15,8 @@ interface ModalProps {
   showCloseButton?: boolean
   /** When false, clicking the overlay or pressing Escape does not close the modal */
   dismissible?: boolean
+  /** When true, nothing closes the modal and its close button is disabled, as while it waits on an answer */
+  closeDisabled?: boolean
 }
 
 const noop = () => {}
@@ -27,13 +29,14 @@ export function Modal({
   overlayClassName,
   showCloseButton = true,
   dismissible = true,
+  closeDisabled = false,
 }: ModalProps) {
   return (
     <Transition appear show={isOpen} as={Fragment}>
       <Dialog
         as="div"
         className="relative z-50"
-        onClose={dismissible ? onClose : noop}
+        onClose={dismissible && !closeDisabled ? onClose : noop}
       >
         <Transition.Child
           as={Fragment}
@@ -69,6 +72,7 @@ export function Modal({
                     variant="ghost"
                     size="icon"
                     onClick={onClose}
+                    disabled={closeDisabled}
                     aria-label="Close"
                     className="absolute right-4 top-4 z-30 h-8 w-8 rounded-lg text-content-secondary hover:bg-surface-chat hover:text-content-secondary [&_svg]:size-5"
                   >

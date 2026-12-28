@@ -28,6 +28,12 @@ vi.mock(
   'firebase/messaging',
   async () => (await import('../services/notifications/push-fixture')).fcm,
 )
+vi.mock(
+  'firebase/installations',
+  async () =>
+    (await import('../services/notifications/push-fixture'))
+      .firebaseInstallations,
+)
 vi.mock('@/components/chat/renderers', () => ({
   resetRendererRegistry: vi.fn(),
 }))
@@ -86,6 +92,7 @@ describe('reply notifications', () => {
       await cleanup()
 
       expect(browser.state.token).toBeNull()
+      expect(browser.state.installationId).toBeNull()
       expect(browser.state.subscribed).toBe(false)
       expect(await storedReplyTags()).toEqual([])
       expect(controlplane).not.toHaveBeenCalled()
@@ -96,12 +103,11 @@ describe('reply notifications', () => {
     const browser = await registeredByAlice()
     const asked = held()
     const answered = held()
-    fcm.deleteToken.mockImplementation(async () => {
+    fcm.unregister.mockImplementation(async () => {
       asked.resolve()
       await answered.promise
       browser.state.token = null
       browser.state.subscribed = false
-      return true
     })
 
     const cleanup = performUserSwitchCleanup('bob')

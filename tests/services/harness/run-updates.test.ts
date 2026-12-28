@@ -182,6 +182,8 @@ describe('a run that streams faster than the page draws', () => {
       code: 'RATE_LIMITED',
       action: 'retry',
       message: 'You reached the hourly limit',
+      display: { title: 'Please wait', suggestion: 'Try again shortly.' },
+      retryAfter: 8,
     } as const
     stream(
       [

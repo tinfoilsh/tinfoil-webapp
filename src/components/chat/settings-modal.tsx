@@ -3,14 +3,27 @@ import { cn } from '@/components/ui/utils'
 import { UserAvatar } from '@/components/user-avatar'
 import { API_BASE_URL } from '@/config'
 import {
+  DEFAULT_WEB_FETCH_MAX_CHARS,
+  formatWebFetchMaxChars,
+  PROMPT_INJECTION_CHECK_FEATURE,
+  WEB_FETCH_MAX_CHAR_OPTIONS,
+  WEB_FETCH_MAX_CHARS_FEATURE,
+} from '@/constants/chat'
+import {
   APP_STORE_SUBSCRIPTIONS_URL,
   DASHBOARD_URL,
+  PLAY_STORE_SUBSCRIPTIONS_URL,
   PRIVACY_POLICY_URL,
   TERMS_URL,
 } from '@/constants/external-links'
-import type { SettingsTab } from '@/constants/settings-tabs'
+import { PLUGINS_TAB, type SettingsTab } from '@/constants/settings-tabs'
 import { useProjects } from '@/hooks/use-projects'
-import { useSubscriptionDetails } from '@/hooks/use-subscription-status'
+import { useRateLimit } from '@/hooks/use-rate-limit'
+import {
+  DEFAULT_REVENUECAT_STORE,
+  useSubscriptionDetails,
+  type ChatSubscriptionStore,
+} from '@/hooks/use-subscription-status'
 import { useToast } from '@/hooks/use-toast'
 import { authTokenManager, AuthTokenUnavailableError } from '@/services/auth'
 import {
@@ -31,6 +44,7 @@ import {
 import { deleteAllProjects } from '@/services/harness/projects'
 import {
   ALWAYS_NOTIFY_FEATURE,
+  CONNECTORS_FEATURE,
   ERROR_CODES,
   KEEP_PINNED_FEATURE,
 } from '@/services/harness/protocol'
@@ -51,10 +65,10 @@ import {
 } from '@/services/notifications/push-notifications'
 import {
   deletePasskeyCredential,
+  describePasskeySetupFailure,
   getLocalPasskeyCredentialId,
   getRoamingPasskeyCredentialIds,
   loadPasskeyCredentials,
-  PrfNotSupportedError,
   type PasskeyCredentialEntry,
 } from '@/services/passkey'
 import { useReloadHold } from '@/services/reload-when-updated'
@@ -90,6 +104,11 @@ import {
   RESPONSE_LANGUAGES,
   SYSTEM_RESPONSE_LANGUAGE,
 } from '@tinfoil/chat-client/response-language'
+import {
+  CHAT_PLAN,
+  CHAT_PLANS,
+  usageWindows,
+} from '@tinfoil/chat-client/usage-limit'
 import { DEFAULT_ACCENT, normalizeAccent } from '@tinfoil/chat-ui/accent'
 import { AccentPicker } from '@tinfoil/chat-ui/accent-picker'
 import {
@@ -125,6 +144,7 @@ import {
   TfExternalLinkAnimated,
   TfLightbulbAnimated,
   TfPersonAnimated,
+  TfPluginsAnimated,
   TfPlusAnimated,
   TfShieldCheckAnimated,
   TfShieldWithExclamationAnimated,
@@ -147,6 +167,7 @@ import {
   CloudSyncStatusLine,
 } from './cloud-sync-health-card'
 import { ConfirmedDeleteButton } from './confirmed-delete-button'
+import { ConnectorsSettings } from './connectors-settings'
 import { CONSTANTS } from './constants'
 import { useAlwaysNotify } from './hooks/use-always-notify'
 import { normalizeChatFont, type ChatFont } from './hooks/use-chat-font'
@@ -160,12 +181,25 @@ import { ImportFileList } from './import-file-list'
 import { MfaSettingsCard } from './mfa-settings-card'
 import { NativeBackupExport } from './native-backup-export'
 import { NativeBackupRestore } from './native-backup-restore'
+import type { PromptPreset } from './prompts/types'
+import { RateLimitUsage } from './rate-limit-usage'
+import { RetiredKeys } from './retired-keys'
 import { SafeguardsSettings } from './safeguards-settings'
+import { SettingsPicker } from './settings-picker'
 import {
   canDeleteAllProjects,
   canTransferProjectData,
 } from './settings-project-policy'
 import type { Chat } from './types'
+import { VoiceSettings, type VoicePreferences } from './voice-setup'
+
+function promptOption({ id, name, Icon }: PromptPreset) {
+  return { value: id, label: name, Icon }
+}
+
+function includingCurrent<T>(choices: readonly T[], current: T) {
+  return choices.includes(current) ? choices : [current, ...choices]
+}
 
 type PersonalizationDetails = Omit<
   PersonalizationSettings,
@@ -180,6 +214,36 @@ const MAX_LISTED_IMPORT_WARNINGS = 3
 // The part of a file's share of the progress bar that its cloud job fills
 // while it is processed before the next file is uploaded.
 const IMPORT_PROCESSING_SHARE = 0.5
+// The plan the control plane reports for every tier of Chat, including Max,
+// whose product has another name.
+const CHAT_SUBSCRIPTION_PLANS = new Set<string>(CHAT_PLANS)
+// Subscriptions from before plans were reported that way are told by what
+// their product's name contains.
+const CHAT_PRODUCT_NAME_PART = 'chat'
+const MOBILE_STORE_BILLING: Record<
+  ChatSubscriptionStore,
+  {
+    url: string
+    heading: string
+    description: string
+    storeName: string
+  }
+> = {
+  app_store: {
+    url: APP_STORE_SUBSCRIPTIONS_URL,
+    heading: 'App Store Billing',
+    description:
+      'Billed through the App Store. Manage or cancel it from your Apple account.',
+    storeName: 'App Store',
+  },
+  play_store: {
+    url: PLAY_STORE_SUBSCRIPTIONS_URL,
+    heading: 'Google Play Billing',
+    description:
+      'Billed through Google Play. Manage or cancel it from your Google account.',
+    storeName: 'Google Play',
+  },
+}
 // The tabs of settings the profile holds, which the chat service cannot
 // save while the account's key is refused.
 const PROFILE_SETTINGS_TABS: readonly SettingsTab[] = [
@@ -516,7 +580,7 @@ export function getDeleteAllChatsSuccessDescription(
   }
   return isSignedIn
     ? `Removed ${chats} from this device. Encrypted cloud storage was not cleared.`
-    : `Removed ${chats} from this browser session.`
+    : `Removed ${chats} from this browser.`
 }
 
 const ScrambleText = ({
@@ -808,6 +872,7 @@ type SettingsModalProps = {
   onAllProjectsDeleted?: () => void
   isSignedIn?: boolean
   isPremium?: boolean
+  voicePreferences?: VoicePreferences
   encryptionKey: string | null
   passkeyActive?: boolean
   passkeySetupAvailable?: boolean
@@ -821,17 +886,14 @@ type SettingsModalProps = {
 }
 
 function getAddPasskeyErrorTitle(error: unknown): string {
-  if (error instanceof PrfNotSupportedError) {
-    return 'Passkey provider not supported'
-  }
-  return 'Passkey setup failed'
+  return describePasskeySetupFailure(error)?.title ?? 'Passkey setup failed'
 }
 
 function getAddPasskeyErrorDescription(error: unknown): string {
-  if (error instanceof PrfNotSupportedError) {
-    return error.message
-  }
-  return 'Could not add passkey for this device. You can try again later.'
+  return (
+    describePasskeySetupFailure(error)?.description ??
+    'Could not add passkey for this device. You can try again later.'
+  )
 }
 
 export function SettingsModal({
@@ -849,6 +911,7 @@ export function SettingsModal({
   onAllProjectsDeleted,
   isSignedIn,
   isPremium,
+  voicePreferences,
   encryptionKey,
   passkeyActive,
   passkeySetupAvailable,
@@ -863,6 +926,12 @@ export function SettingsModal({
   const { user } = useUser()
   const workspace = useCurrentWorkspace()
   const subscription = useSubscriptionDetails()
+  const rateLimit = useRateLimit()
+  const usage = isPremium
+    ? usageWindows(rateLimit, { allowAgentPlans: !workspace })
+    : undefined
+  const agentPlan = usage && usage.plan !== CHAT_PLAN ? usage : undefined
+  const hasUsageWindows = isPremium && !!usage
   // The prompt new chats start with replaces the custom default prompt, as
   // on main.
   const { builtInPresets, userPresets, defaultPreset, setDefaultPreset } =
@@ -876,6 +945,7 @@ export function SettingsModal({
     cloud: cloudSyncEnabled,
     profileReady,
     error: sessionError,
+    session,
   } = useHarness()
 
   const { refresh: refreshProjects } = useProjects({ autoLoad: false })
@@ -960,12 +1030,26 @@ export function SettingsModal({
   )
 
   const localChatsEnabled = useLocalChatsSetting()
+  const connectorsOffered = useSessionFeature(CONNECTORS_FEATURE)
 
   // Web Search PII check setting (defaults to on)
   const [piiCheckEnabled, setPiiCheckEnabled] = useProfileSetting(
     'piiCheckEnabled',
     true,
   )
+
+  const promptInjectionCheckOffered = useSessionFeature(
+    PROMPT_INJECTION_CHECK_FEATURE,
+  )
+  const [promptInjectionCheckEnabled, setPromptInjectionCheckEnabled] =
+    useProfileSetting('promptInjectionCheckEnabled', true)
+
+  const webFetchMaxCharsOffered = useSessionFeature(WEB_FETCH_MAX_CHARS_FEATURE)
+  const [webFetchMaxChars, setWebFetchMaxChars] = useProfileSetting<number>(
+    'webFetchMaxChars',
+    DEFAULT_WEB_FETCH_MAX_CHARS,
+  )
+  const webFetchMaxCharsId = useId()
 
   // Enter inserts newline instead of sending (defaults to off)
   const [enterToNewlineEnabled, setEnterToNewlineEnabled] = useProfileSetting(
@@ -1039,12 +1123,29 @@ export function SettingsModal({
   // tab that still exists so the modal is not left with blank content. This
   // runs after the initial-tab effect so a requested hidden tab cannot win.
   const signedInOnlyTab =
-    activeTab === 'cloud-sync' || activeTab === 'safeguards'
+    activeTab === 'cloud-sync' ||
+    activeTab === 'safeguards' ||
+    activeTab === PLUGINS_TAB
+  // The Connectors tab shows only while the session offers connectors, which
+  // is known once the session loads, as when a sign-in returns to the tab,
+  // or once it fails to.
+  const unofferedTab =
+    activeTab === PLUGINS_TAB &&
+    (!!session || !!sessionError) &&
+    !connectorsOffered
   useEffect(() => {
-    if (!isSignedIn && signedInOnlyTab) {
+    if ((!isSignedIn && signedInOnlyTab) || unofferedTab) {
       setActiveTab('account')
     }
-  }, [isSignedIn, signedInOnlyTab])
+  }, [isSignedIn, signedInOnlyTab, unofferedTab])
+
+  // The plan can change outside this tab, as by an upgrade in the dashboard,
+  // so showing it asks the control plane for the account's access again.
+  const showsPlan =
+    isOpen && activeTab === 'account' && Boolean(isSignedIn && isPremium)
+  useEffect(() => {
+    if (showsPlan) void api.client.refreshUsage()
+  }, [showsPlan, api])
 
   // Sync URL fragment with active tab
   useEffect(() => {
@@ -1308,15 +1409,12 @@ export function SettingsModal({
       try {
         if (await onSetupPasskey()) return
       } catch (error) {
+        const described = describePasskeySetupFailure(error)
         toast({
-          title:
-            error instanceof PrfNotSupportedError
-              ? 'Passkey provider not supported'
-              : 'Passkey setup failed',
+          title: described?.title ?? 'Passkey setup failed',
           description:
-            error instanceof PrfNotSupportedError
-              ? error.message
-              : 'Could not create passkey backup. You can try again later.',
+            described?.description ??
+            'Could not create passkey backup. You can try again later.',
           variant: 'destructive',
         })
       }
@@ -1374,8 +1472,11 @@ export function SettingsModal({
   // An App Store plan that won't renew can be followed by a web subscription,
   // which starts billing now; while Apple still renews, it would bill twice
   // indefinitely.
-  const offersWebSubscription =
-    ownPlanSource === 'ios_revenuecat' && ownPlanEndDate !== null
+  const ownPlanStore =
+    ownPlanSource === 'ios_revenuecat'
+      ? MOBILE_STORE_BILLING[subscription.store ?? DEFAULT_REVENUECAT_STORE]
+      : null
+  const offersWebSubscription = ownPlanStore !== null && ownPlanEndDate !== null
 
   const handleManageBilling = useCallback(async () => {
     if (!getToken) return
@@ -1398,8 +1499,9 @@ export function SettingsModal({
 
       const data = await response.json()
       const chatSubscription = data.subscriptions?.find(
-        (sub: { product_name: string; manage_url: string }) =>
-          sub.product_name?.toLowerCase().includes('chat'),
+        (sub: { plan?: string; product_name?: string; manage_url: string }) =>
+          (sub.plan && CHAT_SUBSCRIPTION_PLANS.has(sub.plan)) ||
+          sub.product_name?.toLowerCase().includes(CHAT_PRODUCT_NAME_PART),
       )
 
       if (chatSubscription?.manage_url) {
@@ -2103,6 +2205,15 @@ ${encryptionKey.replace('key_', '')}
             label: 'Cloud Sync',
             icon: TfCloudSync,
           },
+          ...(connectorsOffered
+            ? [
+                {
+                  id: PLUGINS_TAB,
+                  label: CONSTANTS.PLUGINS_LABEL,
+                  icon: TfPluginsAnimated,
+                },
+              ]
+            : []),
           {
             id: 'safeguards' as const,
             label: 'Safeguards',
@@ -2279,7 +2390,7 @@ ${encryptionKey.replace('key_', '')}
               </p>
             )}
             <fieldset
-              disabled={profileLocked}
+              disabled={profileLocked && activeTab !== 'chat'}
               className="relative z-10 min-w-0 space-y-6 disabled:opacity-60"
             >
               {/* General Tab */}
@@ -2421,7 +2532,10 @@ ${encryptionKey.replace('key_', '')}
               {activeTab === 'chat' && (
                 <>
                   {/* Conversation Settings */}
-                  <div className="space-y-3">
+                  <fieldset
+                    disabled={profileLocked}
+                    className="min-w-0 space-y-3 disabled:opacity-60"
+                  >
                     <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                       Conversation Settings
                     </h3>
@@ -2615,25 +2729,15 @@ ${encryptionKey.replace('key_', '')}
                             Language for AI responses
                           </div>
                         </div>
-                        <select
+                        <SettingsPicker
+                          label="Response language"
                           value={language}
-                          onChange={(e) => handleLanguageChange(e.target.value)}
-                          className={cn(
-                            'w-full rounded-md border py-2 pl-3 pr-8 text-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-border-strong',
-                            isDarkMode
-                              ? 'border-border-strong bg-surface-chat text-content-secondary'
-                              : 'border-border-subtle bg-surface-sidebar text-content-primary',
-                          )}
-                        >
-                          {!RESPONSE_LANGUAGES.some(
-                            (option) => option === language,
-                          ) && <option value={language}>{language}</option>}
-                          {RESPONSE_LANGUAGES.map((lang) => (
-                            <option key={lang} value={lang}>
-                              {lang}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={handleLanguageChange}
+                          options={includingCurrent(
+                            RESPONSE_LANGUAGES,
+                            language,
+                          ).map((lang) => ({ value: lang, label: lang }))}
+                        />
                       </div>
                     </div>
                     {/* Enter inserts newline */}
@@ -2696,10 +2800,15 @@ ${encryptionKey.replace('key_', '')}
                           </div>
                         </div>
                       )}
-                  </div>
+                  </fieldset>
+
+                  {voicePreferences && <VoiceSettings {...voicePreferences} />}
 
                   {/* Advanced Settings */}
-                  <div className="space-y-3">
+                  <fieldset
+                    disabled={profileLocked}
+                    className="min-w-0 space-y-3 disabled:opacity-60"
+                  >
                     <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                       Advanced Settings
                     </h3>
@@ -2735,14 +2844,64 @@ ${encryptionKey.replace('key_', '')}
                                 Automatic PII Blocking
                               </div>
                               <div className="font-aeonik-fono text-xs text-content-muted">
-                                Block web search queries that contain personal
-                                information.
+                                Remove personal information from web search
+                                queries. Web search fails if the check
+                                can&apos;t run.
                               </div>
                             </div>
                             <ToggleSwitch
                               aria-label="Automatic PII Blocking"
                               checked={piiCheckEnabled}
                               onChange={setPiiCheckEnabled}
+                            />
+                          </div>
+                        )}
+
+                        {webSearchAvailable && promptInjectionCheckOffered && (
+                          <div className="mt-4 flex items-start justify-between border-t border-border-subtle pt-4">
+                            <div className="mr-3 flex-1">
+                              <div className="font-aeonik text-sm font-medium text-content-primary">
+                                Prompt Injection Protection
+                              </div>
+                              <div className="font-aeonik-fono text-xs text-content-muted">
+                                Screen web results for instructions aimed at the
+                                assistant. Web search fails if screening
+                                can&apos;t run.
+                              </div>
+                            </div>
+                            <ToggleSwitch
+                              aria-label="Prompt Injection Protection"
+                              checked={promptInjectionCheckEnabled}
+                              onChange={setPromptInjectionCheckEnabled}
+                            />
+                          </div>
+                        )}
+
+                        {webSearchAvailable && webFetchMaxCharsOffered && (
+                          <div className="mt-4 space-y-2 border-t border-border-subtle pt-4">
+                            <div>
+                              <label
+                                htmlFor={webFetchMaxCharsId}
+                                className="block font-aeonik text-sm font-medium text-content-primary"
+                              >
+                                Page truncation limit
+                              </label>
+                              <div className="font-aeonik-fono text-xs text-content-muted">
+                                Maximum text read from each fetched web page.
+                              </div>
+                            </div>
+                            <SettingsPicker
+                              id={webFetchMaxCharsId}
+                              label="Page truncation limit"
+                              value={webFetchMaxChars}
+                              onChange={setWebFetchMaxChars}
+                              options={includingCurrent(
+                                WEB_FETCH_MAX_CHAR_OPTIONS,
+                                webFetchMaxChars,
+                              ).map((limit) => ({
+                                value: limit,
+                                label: formatWebFetchMaxChars(limit),
+                              }))}
                             />
                           </div>
                         )}
@@ -2774,7 +2933,7 @@ ${encryptionKey.replace('key_', '')}
                         </div>
                       </div>
                     </div>
-                  </div>
+                  </fieldset>
                 </>
               )}
 
@@ -3028,37 +3187,22 @@ ${encryptionKey.replace('key_', '')}
                             You can still switch prompts in any chat.
                           </div>
                         </div>
-                        <select
+                        <SettingsPicker
+                          label="Default prompt for new chats"
                           value={defaultPreset?.id ?? ''}
-                          onChange={(e) =>
-                            setDefaultPreset(e.target.value || null)
-                          }
-                          aria-label="Default prompt for new chats"
-                          className={cn(
-                            'w-full rounded-md border py-2 pl-3 pr-8 text-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-border-strong',
-                            isDarkMode
-                              ? 'border-border-strong bg-surface-chat text-content-secondary'
-                              : 'border-border-subtle bg-surface-sidebar text-content-primary',
-                          )}
-                        >
-                          <option value="">Tinfoil default</option>
-                          {userPresets.length > 0 && (
-                            <optgroup label="Your prompts">
-                              {userPresets.map((preset) => (
-                                <option key={preset.id} value={preset.id}>
-                                  {preset.name}
-                                </option>
-                              ))}
-                            </optgroup>
-                          )}
-                          <optgroup label="Built-in">
-                            {builtInPresets.map((preset) => (
-                              <option key={preset.id} value={preset.id}>
-                                {preset.name}
-                              </option>
-                            ))}
-                          </optgroup>
-                        </select>
+                          onChange={(id) => setDefaultPreset(id || null)}
+                          options={[{ value: '', label: 'Tinfoil default' }]}
+                          groups={[
+                            {
+                              name: 'Your prompts',
+                              options: userPresets.map(promptOption),
+                            },
+                            {
+                              name: 'Built-in',
+                              options: builtInPresets.map(promptOption),
+                            },
+                          ]}
+                        />
                       </div>
                     </div>
                   </div>
@@ -3444,6 +3588,8 @@ ${encryptionKey.replace('key_', '')}
                     </div>
                   )}
 
+                  <RetiredKeys isDarkMode={isDarkMode} />
+
                   {/* Passkey Section */}
                   {cloudSyncEnabled &&
                     (passkeyActive ||
@@ -3503,9 +3649,9 @@ ${encryptionKey.replace('key_', '')}
                               if (removingPasskeyId !== null) return
                               setRemovingPasskeyId(credentialId)
                               try {
-                                const ok =
+                                const removal =
                                   await deletePasskeyCredential(credentialId)
-                                if (ok) {
+                                if (removal === 'removed') {
                                   toast({
                                     title: 'Passkey recovery removed',
                                     description:
@@ -3515,7 +3661,14 @@ ${encryptionKey.replace('key_', '')}
                                   if (onRefreshBundleState) {
                                     await onRefreshBundleState()
                                   }
-                                } else {
+                                } else if (removal === 'unproven') {
+                                  toast({
+                                    title: 'Use That Passkey to Remove It',
+                                    description:
+                                      "Removing a passkey takes the passkey itself. Use it on the device or security key it's saved on.",
+                                    variant: 'destructive',
+                                  })
+                                } else if (removal === 'failed') {
                                   toast({
                                     title: 'Could not remove passkey',
                                     description:
@@ -3561,15 +3714,15 @@ ${encryptionKey.replace('key_', '')}
                                     })
                                   }
                                 } catch (error) {
+                                  const described =
+                                    describePasskeySetupFailure(error)
                                   toast({
                                     title:
-                                      error instanceof PrfNotSupportedError
-                                        ? 'Passkey provider not supported'
-                                        : 'Passkey setup failed',
+                                      described?.title ??
+                                      'Passkey setup failed',
                                     description:
-                                      error instanceof PrfNotSupportedError
-                                        ? error.message
-                                        : 'Could not create passkey backup. You can try again later.',
+                                      described?.description ??
+                                      'Could not create passkey backup. You can try again later.',
                                     variant: 'destructive',
                                   })
                                 } finally {
@@ -3665,7 +3818,7 @@ ${encryptionKey.replace('key_', '')}
                     )}
 
                   {/* Local Chats Section */}
-                  {cloudSyncEnabled && (
+                  {cloudSyncEnabled && localChatsEnabled && (
                     <div className="space-y-3">
                       <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                         Local Chats
@@ -3683,24 +3836,22 @@ ${encryptionKey.replace('key_', '')}
                                 Enable local chats
                               </div>
                               <div className="font-aeonik-fono text-xs text-content-muted">
-                                Enable to create chats that stay only on this
-                                device and are never synced to the cloud.
+                                Turning this off hides the Local tab. You can’t
+                                turn local chats back on.
                               </div>
                             </div>
                             <ToggleSwitch
                               aria-label="Enable local chats"
                               checked={localChatsEnabled}
-                              onChange={setLocalOnlyModeEnabled}
+                              onChange={() => setLocalOnlyModeEnabled(false)}
                             />
                           </div>
-                          {localChatsEnabled && (
-                            <div className="rounded-md border border-highlight/30 bg-primary/10 px-3 py-2">
-                              <p className="text-xs font-medium text-highlight">
-                                Local chats will be permanently erased when you
-                                sign out. Treat local chats as temporary.
-                              </p>
-                            </div>
-                          )}
+                          <div className="rounded-md border border-highlight/30 bg-primary/10 px-3 py-2">
+                            <p className="text-xs font-medium text-highlight">
+                              Local chats will be permanently erased when you
+                              sign out. Treat local chats as temporary.
+                            </p>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -4086,8 +4237,8 @@ ${encryptionKey.replace('key_', '')}
                             >
                               <div className="font-aeonik-fono text-xs text-content-muted">
                                 {importsOnDevice
-                                  ? 'Re-import a Tinfoil conversations export. When cloud sync is off, chats and attachments stay in this browser.'
-                                  : 'Re-import a Tinfoil conversations export or backup archive into your encrypted account.'}
+                                  ? 'Import a Tinfoil export or recovery ZIP. Chats and available files stay in this browser.'
+                                  : 'Import a Tinfoil export, backup, or recovery ZIP with its available files into your encrypted account.'}
                               </div>
                               <input
                                 ref={tinfoilFileInputRef}
@@ -4142,8 +4293,8 @@ ${encryptionKey.replace('key_', '')}
                     >
                       <div className="font-aeonik-fono text-xs text-content-muted">
                         {isSignedIn
-                          ? 'Export all your conversations as a ZIP archive. This format can be re-imported into Tinfoil Chat.'
-                          : 'Export the chats in this browser tab as a ZIP archive. This format can be re-imported into Tinfoil Chat.'}
+                          ? 'Export your conversations and available attachments as a re-importable ZIP. Anyone with the ZIP can read the chats and original uploads.'
+                          : 'Export the guest chats in this browser as a ZIP archive. This format can be re-imported into Tinfoil Chat.'}
                       </div>
                       <button
                         onClick={handleExportAllChats}
@@ -4243,6 +4394,10 @@ ${encryptionKey.replace('key_', '')}
                 </>
               )}
 
+              {activeTab === PLUGINS_TAB && isSignedIn && connectorsOffered && (
+                <ConnectorsSettings isDarkMode={isDarkMode} />
+              )}
+
               {activeTab === 'safeguards' && isSignedIn && (
                 <SafeguardsSettings
                   isDarkMode={isDarkMode}
@@ -4323,14 +4478,17 @@ ${encryptionKey.replace('key_', '')}
                           <div className="flex items-start justify-between gap-3">
                             <div>
                               <div className="font-aeonik text-sm font-medium text-content-primary">
-                                {isPremium ? 'Premium' : 'Free Tier'}
+                                {agentPlan?.plan_name ??
+                                  (isPremium ? 'Premium' : 'Free Tier')}
                               </div>
                               <div className="mt-1 font-aeonik-fono text-xs text-content-muted">
                                 {workspace
                                   ? `Plan provided by ${workspace.name}. Seats are managed by its admins.`
-                                  : isPremium
-                                    ? 'You have access to all premium features'
-                                    : 'Upgrade to unlock premium features'}
+                                  : agentPlan
+                                    ? 'Usage is shared with connected apps, including OpenCode, Pi, Kilo Code, omp, and Hermes Agent.'
+                                    : isPremium
+                                      ? 'You have access to all premium features'
+                                      : 'Upgrade to unlock premium features'}
                               </div>
                             </div>
                             <div
@@ -4348,6 +4506,9 @@ ${encryptionKey.replace('key_', '')}
                                 : 'Free'}
                             </div>
                           </div>
+                          {hasUsageWindows && (
+                            <RateLimitUsage isPremium={isPremium} />
+                          )}
                           {!isPremium && (
                             <button
                               type="button"
@@ -4368,9 +4529,9 @@ ${encryptionKey.replace('key_', '')}
                           )}
                         </div>
 
-                        {ownPlanSource === 'ios_revenuecat' && (
+                        {ownPlanStore && (
                           <a
-                            href={APP_STORE_SUBSCRIPTIONS_URL}
+                            href={ownPlanStore.url}
                             target="_blank"
                             rel="noopener noreferrer"
                             className={cn(
@@ -4385,12 +4546,11 @@ ${encryptionKey.replace('key_', '')}
                                   aria-hidden="true"
                                 />
                                 <div className="font-aeonik text-sm font-medium text-content-primary">
-                                  App Store Billing
+                                  {ownPlanStore.heading}
                                 </div>
                               </div>
                               <div className="mt-1 font-aeonik-fono text-xs text-content-muted">
-                                Billed through the App Store. Manage or cancel
-                                it from your Apple account.
+                                {ownPlanStore.description}
                               </div>
                             </div>
                             <TfExternalLinkAnimated
@@ -4400,7 +4560,7 @@ ${encryptionKey.replace('key_', '')}
                           </a>
                         )}
 
-                        {offersWebSubscription && (
+                        {offersWebSubscription && ownPlanStore && (
                           <button
                             type="button"
                             onClick={() => {
@@ -4426,8 +4586,8 @@ ${encryptionKey.replace('key_', '')}
                                 </div>
                               </div>
                               <div className="mt-1 font-aeonik-fono text-xs text-content-muted">
-                                Your App Store subscription ends on{' '}
-                                {ownPlanEndDate}. Subscribing here starts web
+                                Your {ownPlanStore.storeName} subscription ends
+                                on {ownPlanEndDate}. Subscribing here starts web
                                 billing now.
                               </div>
                             </div>

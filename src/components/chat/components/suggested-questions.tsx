@@ -1,6 +1,4 @@
 import { cn } from '@/components/ui/utils'
-import { TfTools } from '@tinfoilsh/tinfoil-icons'
-import { CONSTANTS } from '../constants'
 import type { SuggestedQuestion } from '../hooks/use-suggested-questions'
 
 const chipClassName =
@@ -10,7 +8,6 @@ type SuggestedQuestionsProps = {
   questions: readonly SuggestedQuestion[]
   onAsk: (question: string) => void
   // Without it, the Prompts chip is left out.
-  onOpenLibrary?: () => void
   // Hides the suggestions but keeps their space, so what is around them
   // stays put.
   hidden?: boolean
@@ -20,43 +17,27 @@ type SuggestedQuestionsProps = {
 export function SuggestedQuestions({
   questions,
   onAsk,
-  onOpenLibrary,
   hidden = false,
   className,
 }: SuggestedQuestionsProps) {
   return (
-    <div
-      className={cn('flex flex-col items-start gap-2', className)}
+    <ul
+      aria-label="Suggested questions"
+      className={cn('flex max-w-full flex-col items-start gap-2', className)}
       style={hidden ? { visibility: 'hidden' } : undefined}
     >
-      <ul
-        aria-label="Suggested questions"
-        className="flex max-w-full flex-col items-start gap-2"
-      >
-        {questions.map(({ id, text, Icon }) => (
-          <li key={id} className="max-w-full">
-            <button
-              type="button"
-              onClick={() => onAsk(text)}
-              className={chipClassName}
-            >
-              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{text}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {onOpenLibrary && (
-        <button
-          type="button"
-          onClick={onOpenLibrary}
-          aria-haspopup="dialog"
-          className={chipClassName}
-        >
-          <TfTools className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{CONSTANTS.PROMPT_LIBRARY_LABEL}</span>
-        </button>
-      )}
-    </div>
+      {questions.map(({ id, text, Icon }) => (
+        <li key={id} className="max-w-full">
+          <button
+            type="button"
+            onClick={() => onAsk(text)}
+            className={chipClassName}
+          >
+            <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{text}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
   )
 }

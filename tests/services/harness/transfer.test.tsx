@@ -1,3 +1,5 @@
+import { AUTH_ACTIVE_USER_ID } from '@/constants/storage-keys'
+import { claimGuestChats } from '@/services/harness/guest-history'
 import { localThreadStore } from '@/services/harness/local-threads'
 import { REJOIN_DELAYS_MS } from '@/services/harness/run-controller'
 import { HarnessError } from '@/services/harness/sse'
@@ -124,7 +126,225 @@ async function renderThreads(cloud: ThreadSummary[]) {
 
 resetChatStoresAroundEachTest()
 
+describe('signing in with guest chats', () => {
+  const guest = localThreadStore('guest')
+
+  it('keeps the open guest chat, its original photo and the other chats in the personal database', async () => {
+    const originals = new Map([
+      ['a'.repeat(36), { mimeType: 'image/png', base64: 'b3JpZ2luYWw=' }],
+    ])
+    await guest.add(deviceCopy, originals)
+    const other = storedThread(OTHER_ID, { title: 'Another guest chat' })
+    await guest.add(other)
+    signIn()
+    const { result } = renderHook(() =>
+      useThread(CHAT_ID, null, { local: true }),
+    )
+    await waitFor(() =>
+      expect(
+        result.current.chat.messages.map(({ content }) => content),
+      ).toEqual(['Look at these', 'Nice beds']),
+    )
+    await waitFor(async () => expect(await guest.list()).toEqual([]))
+    expect(await stored(CHAT_ID)).toEqual(deviceCopy)
+    expect(await stored(OTHER_ID)).toEqual(other)
+    expect(
+      await localThreadStore('device').originals(CHAT_ID, [
+        ...originals.keys(),
+      ]),
+    ).toEqual(originals)
+    expect(transfers()).toEqual([])
+  })
+
+  it('leaves guest chats intact if the active account changes before the local copy is made', async () => {
+    await guest.add(deviceCopy)
+    const api = signIn()
+    const read = guest.originals.bind(guest)
+    vi.spyOn(guest, 'originals').mockImplementationOnce(async (...args) => {
+      const originals = await read(...args)
+      localStorage.setItem(AUTH_ACTIVE_USER_ID, 'bob')
+      return originals
+    })
+    await expect(claimGuestChats(api)).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    expect(await guest.get(CHAT_ID)).toEqual(deviceCopy)
+    expect(await stored(CHAT_ID)).toBeNull()
+  })
+
+  it('finishes removing the guest copy if the owner changes just after the personal save commits', async () => {
+    await guest.add(deviceCopy)
+    const api = signIn()
+    const personal = localThreadStore('device')
+    const add = personal.add.bind(personal)
+    vi.spyOn(personal, 'add').mockImplementationOnce(async (...args) => {
+      const saved = await add(...args)
+      localStorage.setItem(AUTH_ACTIVE_USER_ID, 'bob')
+      return saved
+    })
+
+    await expect(claimGuestChats(api)).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    expect(await stored(CHAT_ID)).toEqual(deviceCopy)
+    expect(await guest.get(CHAT_ID)).toBeNull()
+  })
+
+  it('retries an unsaved guest chat on the same account after a failed write', async () => {
+    await guest.add(deviceCopy)
+    const api = signIn()
+    vi.spyOn(indexedDBStorage, 'saveChat').mockRejectedValueOnce(
+      new DOMException('Full', 'QuotaExceededError'),
+    )
+    await claimGuestChats(api)
+    expect(await guest.get(CHAT_ID)).toEqual(deviceCopy)
+    expect(await stored(CHAT_ID)).toBeNull()
+
+    await claimGuestChats(api)
+    expect(await stored(CHAT_ID)).toEqual(deviceCopy)
+    expect(await guest.get(CHAT_ID)).toBeNull()
+  })
+
+  it('never claims a guest chat into an organization or overwrites an existing personal chat', async () => {
+    await guest.add(deviceCopy)
+    const api = signIn()
+    client.workspace = 'org_acme'
+    await claimGuestChats(api)
+    expect(await guest.get(CHAT_ID)).toEqual(deviceCopy)
+    expect(await stored(CHAT_ID)).toBeNull()
+    client.workspace = null
+    const other = storedThread(CHAT_ID, { title: 'Already mine' })
+    await localThreadStore('device').add(other)
+    await claimGuestChats(api)
+    expect(await guest.get(CHAT_ID)).toEqual(deviceCopy)
+    expect(await stored(CHAT_ID)).toEqual(other)
+  })
+
+  it('preserves the full device copy when cloud storage does not confirm the imported ID', async () => {
+    await guest.add(deviceCopy)
+    const local = storedThread(OTHER_ID, { title: 'Keep local' })
+    await localThreadStore('device').add(local)
+    signIn({ cloud: true })
+    client.post.mockImplementation(async (path) => {
+      if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+      if (path === '/v1/threads/import') return summary(OTHER_ID, 'Wrong chat')
+      throw new Error(`Unexpected ${path}`)
+    })
+    const { result } = renderHook(() => useThread())
+    await waitFor(() =>
+      expect(transfers()).toEqual([
+        [
+          '/v1/threads/import',
+          { key: KEY, threadId: CHAT_ID, thread: deviceCopy },
+        ],
+      ]),
+    )
+    expect(await guest.get(CHAT_ID)).toBeNull()
+    expect(await stored(CHAT_ID)).toEqual(deviceCopy)
+    expect(await stored(OTHER_ID)).toEqual(local)
+    expect(result.current.chats.filter((chat) => !chat.isLocalOnly)).toEqual([])
+  })
+})
+
 describe('moving a stored chat to this device', () => {
+  const cached = {
+    id: CHAT_ID,
+    title: 'Outdated cloud copy',
+    createdAt: '2026-04-01T09:00:00Z',
+    updatedAt: '2026-04-01T09:00:01Z',
+    isLocalOnly: false,
+    syncUserId: 'alice',
+    messages: [],
+  }
+
+  it.each([
+    { name: 'a cached cloud row', messages: [] },
+    {
+      name: 'a cloud row missing its cached image',
+      messages: [
+        {
+          role: 'user' as const,
+          content: 'Old photo',
+          timestamp: new Date(cached.createdAt),
+          attachments: [
+            {
+              id: 'old-photo',
+              type: 'image' as const,
+              fileName: 'old.png',
+              mimeType: 'image/png',
+            },
+          ],
+        },
+      ],
+    },
+  ])('replaces $name with the downloaded transcript', async ({ messages }) => {
+    signIn({ cloud: true })
+    await indexedDBStorage.saveChat({ ...cached, messages })
+    expect(await indexedDBStorage.getChatSummaries()).toMatchObject([
+      { id: CHAT_ID, title: cached.title, isLocalOnly: false },
+    ])
+    const cloud = [summary(CHAT_ID, 'Garden plans')]
+    client.post.mockImplementation(async (path) => {
+      if (path === '/v1/threads/list')
+        return { threads: cloud, nextCursor: null }
+      if (path === '/v1/threads/transcript') return transcript()
+      if (path === '/v1/threads/delete') return {}
+      throw new Error(`Unexpected ${path}`)
+    })
+    const { result } = await renderThreads(cloud)
+
+    await act(() => result.current.moveToDevice(CHAT_ID))
+
+    expect(await stored(CHAT_ID)).toEqual(deviceCopy)
+    expect(transfers()).toEqual([
+      ['/v1/threads/transcript', { key: KEY, threadId: CHAT_ID }],
+      [
+        '/v1/threads/delete',
+        { key: KEY, id: CHAT_ID, revision: 'transfer-revision' },
+      ],
+    ])
+  })
+
+  it.each([
+    { syncUserId: undefined },
+    { syncUserId: 'bob' },
+    { locallyModified: true },
+    { projectLocallyModified: true },
+    { pendingUpload: 1 },
+    { syncPending: 1 },
+    { pendingGuestSync: 'alice' },
+    { isLocalOnly: true },
+  ])('keeps a concurrent save with %o and the cloud chat', async (fields) => {
+    signIn({ cloud: true })
+    const cloud = [summary(CHAT_ID, 'Garden plans')]
+    client.post.mockImplementation(async (path) => {
+      if (path === '/v1/threads/list')
+        return { threads: cloud, nextCursor: null }
+      if (path === '/v1/threads/transcript') return transcript()
+      throw new Error(`Unexpected ${path}`)
+    })
+    const { result } = await renderThreads(cloud)
+
+    // A second tab saves the same ID after the local read, before the insert.
+    const concurrent = { ...cached, ...fields, title: 'From another tab' }
+    const save = indexedDBStorage.saveChat.bind(indexedDBStorage)
+    vi.spyOn(indexedDBStorage, 'saveChat').mockImplementationOnce(
+      async (...args) => {
+        await save(concurrent)
+        return save(...args)
+      },
+    )
+    await expect(
+      act(() => result.current.moveToDevice(CHAT_ID)),
+    ).rejects.toMatchObject({
+      code: 'THREAD_EXISTS',
+    })
+    expect(await indexedDBStorage.getChat(CHAT_ID)).toEqual(concurrent)
+    expect(transfers()).toEqual([
+      ['/v1/threads/transcript', { key: KEY, threadId: CHAT_ID }],
+    ])
+  })
+
   it('stores the transcript under the same id and then deletes the cloud copy', async () => {
     signIn({ cloud: true })
     const cloud = [summary(CHAT_ID, 'Garden plans'), summary(OTHER_ID, 'Other')]

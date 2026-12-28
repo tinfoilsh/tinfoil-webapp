@@ -1,8 +1,10 @@
-import { API_BASE_URL } from '@/config'
+import { API_BASE_URL, APP_VERSION } from '@/config'
 import { HarnessClient, REQUEST_TIMEOUT_MS } from '@/services/harness/client'
 import {
+  APP_HEADER,
   CHAT_END,
   INFERENCE_KEY_HEADER,
+  ROUTES,
   WORKSPACE_HEADER,
   type HarnessRoute,
 } from '@/services/harness/protocol'
@@ -1268,6 +1270,32 @@ describe('attested harness transport', () => {
       ),
     ).toBe(true)
   })
+  it('names the app and its version as it opens a session, and with no other request', async () => {
+    const secure = transport()
+    secure.fetch.mockImplementation(async () => new Response('{}'))
+    const client = new HarnessClient(
+      'https://harness.example',
+      async () => 'clerk',
+      async () => secure,
+    )
+    await client.post(ROUTES.session, {})
+    await client.post(ROUTES.changes, {})
+    // The client another workspace is reached with is the same app.
+    await client.forWorkspace(null).post(ROUTES.session, {})
+    client.app = null
+    await client.post(ROUTES.session, {})
+    expect(
+      secure.fetch.mock.calls.map((call) => [
+        new URL(call[0]).pathname,
+        new Headers(call[1].headers).get(APP_HEADER),
+      ]),
+    ).toEqual([
+      [ROUTES.session, `web/${APP_VERSION}`],
+      [ROUTES.changes, null],
+      [ROUTES.session, `web/${APP_VERSION}`],
+      [ROUTES.session, null],
+    ])
+  })
   it('reads a token for each request', async () => {
     const secure = transport()
     secure.fetch.mockImplementation(async () => new Response('{}'))
@@ -1585,6 +1613,12 @@ describe('attested harness transport', () => {
       threadId: 't',
       queueId: 'q',
     })
+    await client.post('/v1/threads/approve', {
+      threadId: 't',
+      runId: 'r',
+      approvalId: 'a',
+      approved: true,
+    })
     await client.post('/v1/threads/cancel', { threadId: 'other', runId: 'o' })
     expect(
       await typesOf(
@@ -1608,10 +1642,35 @@ describe('attested harness transport', () => {
       ['/v1/threads/notify', 'instance-1'],
       ['/v1/threads/queue/send', 'instance-1'],
       ['/v1/threads/queue/remove', 'instance-1'],
+      ['/v1/threads/approve', 'instance-1'],
       ['/v1/threads/cancel', null],
       ['/v1/threads/follow', 'instance-1'],
       ['/v1/threads/cancel', 'instance-2'],
       ['/v1/threads/cancel', 'instance-3'],
+    ])
+  })
+  it("sends requests about a voice session's runs to the instance that holds it", async () => {
+    const secure = transport()
+    const client = new HarnessClient(
+      'https://harness.example',
+      async () => 'clerk',
+      async () => secure,
+    )
+    secure.fetch.mockImplementation(async () => Response.json({ runId: null }))
+    const instanceOf = (call: number) =>
+      new Headers(secure.fetch.mock.calls[call][1].headers).get(
+        'X-Tinfoil-Harness-Instance',
+      )
+
+    await client.post('/v1/voice/runs', { ticket: 'ticket-1' })
+    client.locate('ticket-1', 'instance-7')
+    await client.post('/v1/voice/runs', { ticket: 'ticket-1' })
+    await client.post('/v1/voice/runs', { ticket: 'ticket-2' })
+
+    expect([instanceOf(0), instanceOf(1), instanceOf(2)]).toEqual([
+      null,
+      'instance-7',
+      null,
     ])
   })
   it("presents the free key a signed-out chat's turn was sent with in requests about its runs", async () => {
@@ -1775,7 +1834,7 @@ describe('attested harness transport', () => {
     ])
     expect(await (form.get('original') as File).text()).toBe('source photo')
   })
-  it('verifies the enclave of the chat service against the release of the harness', async () => {
+  it('verifies the enclave of the chat service against the release or the registry project of the harness', async () => {
     const secure = transport()
     secure.fetch.mockImplementation(async () => new Response('{"ok":true}'))
     const create = vi.mocked(EnclaveHTTPClient.create)
@@ -1790,7 +1849,11 @@ describe('attested harness transport', () => {
 
     expect(create).toHaveBeenCalledExactlyOnceWith(
       'harness.example:8443',
-      { kind: 'repoPin', repo: 'tinfoilsh/confidential-tinfoil-harness' },
+      {
+        kind: 'eitherPin',
+        repo: 'tinfoilsh/confidential-tinfoil-harness',
+        project: 'tinfoil/chat-harness',
+      },
       {
         signal: expect.any(AbortSignal),
         onVerificationAttempt: expect.any(Function),
@@ -1971,6 +2034,8 @@ describe('attested harness transport', () => {
     }
 
     it.each([
+      { path: '/v1/voice/session', input: { threadId: 't' } },
+      { path: '/v1/voice/runs', input: { ticket: 'ticket-1' } },
       { path: '/v1/threads/delete', input: { id: 't' } },
       { path: '/v1/threads/search', input: { query: 'peroxide', limit: 20 } },
       { path: '/v1/metadata/image', input: { url: 'https://a.example/p' } },
@@ -2141,7 +2206,89 @@ describe('chat access a signed-in client mints', () => {
       { status: 401, headers: SEALED },
     )
 
-  it('mints a subscriber token once while it lasts and reports its quota', async () => {
+  it('publishes Pro and standard Chat usage windows and clears them on a token-only plan', async () => {
+    const proWindows = ['session', 'day', 'month'].map((id, index) => ({
+      id,
+      used_percent: [15, 30, 80][index],
+      resets_at: '2030-01-01T00:00:00Z',
+    }))
+    const chatWindows = [
+      {
+        id: 'session',
+        window_hours: 3,
+        used_percent: 25,
+        resets_at: '2030-01-01T03:00:00Z',
+        resets_in_full: true,
+      },
+      {
+        id: 'day',
+        window_hours: 24,
+        used_percent: 12.5,
+        resets_at: '2030-01-02T00:00:00Z',
+        resets_in_full: true,
+      },
+      {
+        id: 'month',
+        used_percent: 4,
+        resets_at: '2030-02-01T00:00:00Z',
+        resets_in_full: true,
+      },
+    ]
+    let rateLimit: Record<string, unknown> = {
+      plan: 'pro',
+      plan_name: ' Tinfoil Plus ',
+      windows: [...proWindows].reverse(),
+    }
+    vi.stubGlobal('fetch', async () =>
+      Response.json({
+        key: 'chat-token',
+        expires_at: expiresAt(),
+        rate_limit: rateLimit,
+      }),
+    )
+    const { client, reported } = connect(transport())
+    await client.refreshUsage()
+    expect(reported.at(-1)).toEqual({
+      kind: 'hourly',
+      plan: 'pro',
+      plan_name: 'Tinfoil Plus',
+      windows: proWindows,
+    })
+    rateLimit = { plan: 'chat', windows: [...chatWindows].reverse() }
+    await client.refreshUsage()
+    expect(reported.at(-1)).toEqual({
+      kind: 'hourly',
+      plan: 'chat',
+      windows: chatWindows,
+    })
+    rateLimit = { plan: 'max', windows: proWindows }
+    await client.refreshUsage()
+    expect(reported.at(-1)).toEqual({ kind: 'hourly' })
+
+    // Organization workspaces accept standard Chat windows, never Max.
+    const workspaceReported: RateLimit[] = []
+    const workspaceClient = new HarnessClient(
+      'https://harness.example',
+      async () => 'clerk',
+      async () => transport(),
+      'org_acme',
+    )
+    workspaceClient.onRateLimit = (limit) => workspaceReported.push(limit)
+    rateLimit = { plan: 'chat', windows: chatWindows }
+    await workspaceClient.refreshUsage()
+    expect(workspaceReported.at(-1)).toEqual({
+      kind: 'hourly',
+      plan: 'chat',
+      windows: chatWindows,
+    })
+    rateLimit = { plan: 'pro', plan_name: 'Tinfoil Plus', windows: proWindows }
+    const count = workspaceReported.length
+    await workspaceClient.refreshUsage()
+    expect(workspaceReported.slice(count)).toEqual([{ kind: 'hourly' }])
+    workspaceClient.dispose()
+  })
+
+  it('reuses subscriber access until a refill needs a fresh count', async () => {
     const controlplane = vi.fn<typeof fetch>(async () =>
       Response.json({
         key: 'chat-token',
@@ -2151,6 +2298,7 @@ describe('chat access a signed-in client mints', () => {
           max_input_tokens: 1000,
           input_tokens_used: 10,
           input_tokens_remaining: 990,
+          window_hours: 5,
           resets_at: '2026-10-23T00:00:00Z',
         },
       }),
@@ -2173,9 +2321,32 @@ describe('chat access a signed-in client mints', () => {
       {
         kind: 'hourly',
         inputTokens: { max: 1000, used: 10, remaining: 990 },
+        windowHours: 5,
         resetsAt: '2026-10-23T00:00:00Z',
       },
     ])
+
+    controlplane.mockImplementation(async () =>
+      Response.json({
+        key: 'renewed-token',
+        expires_at: expiresAt(),
+        rate_limit: {
+          window_hours: 5,
+          max_input_tokens: 1000,
+          input_tokens_used: 4,
+          input_tokens_remaining: 996,
+          resets_at: '2026-10-23T02:00:00Z',
+        },
+      }),
+    )
+    await Promise.all([client.refreshUsage(), client.refreshUsage()])
+    expect(controlplane).toHaveBeenCalledTimes(2)
+    expect(reported.at(-1)).toEqual({
+      kind: 'hourly',
+      windowHours: 5,
+      inputTokens: { max: 1000, used: 4, remaining: 996 },
+      resetsAt: '2026-10-23T02:00:00Z',
+    })
   })
 
   it("sends the account's free key only without a subscription", async () => {
@@ -2264,6 +2435,7 @@ describe('chat access a signed-in client mints', () => {
           code: 'HOURLY_LIMIT_REACHED',
           resets_at: resetsAt,
           rate_limit: {
+            window_hours: 4,
             max_output_tokens: 100,
             output_tokens_used: 100,
             output_tokens_remaining: 0,
@@ -2287,7 +2459,7 @@ describe('chat access a signed-in client mints', () => {
       detail: {
         kind: 'hourly',
         resetsAt,
-        message: 'You have reached your 3-hour usage limit.',
+        message: 'You have reached your 4-hour usage limit.',
       },
     })
     // Neither asked again with each request nor downgraded to a free key.
@@ -2295,6 +2467,7 @@ describe('chat access a signed-in client mints', () => {
     expect(reported).toEqual([
       {
         kind: 'hourly',
+        windowHours: 4,
         outputTokens: { max: 100, used: 100, remaining: 0 },
         maxRequests: 0,
         remaining: 0,

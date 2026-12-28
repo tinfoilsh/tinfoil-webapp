@@ -1,4 +1,5 @@
 import { GenUIToolCallRenderer } from '@/components/chat/genui/GenUIToolCallRenderer'
+import type { TimelineConnectorCallBlock } from '@/components/chat/types'
 import { cn } from '@/components/ui/utils'
 import {
   ArrowUturnLeftIcon,
@@ -10,19 +11,29 @@ import {
   MessageMetadata,
   USER_MESSAGE_BUBBLE_CLASS_NAME,
 } from '@tinfoil/chat-ui/message'
-import { TfBoxCheckmark, TfFork, TfTrash } from '@tinfoilsh/tinfoil-icons'
+import { TimerCallStep } from '@tinfoil/chat-ui/timer-banner'
+import {
+  TfBoxCheckmark,
+  TfFlag,
+  TfFork,
+  TfTrash,
+} from '@tinfoilsh/tinfoil-icons'
 import {
   TfChevronDownAnimated,
   TfCopyAnimated,
   TfRefreshTwoArrowsAnimated,
   TfWritingAnimated,
 } from '@tinfoilsh/tinfoil-icons/animated'
+import dynamic from 'next/dynamic'
 import React, { memo, useState, type JSX } from 'react'
 import { ConfirmDialog } from '../../components/confirm-dialog'
 import { CONSTANTS } from '../../constants'
 import { useEnterToNewline } from '../../hooks/use-enter-to-newline'
 import { useListEditing } from '../../hooks/use-list-editing'
 import { isImeComposition, isSubmitShortcut } from '../../keyboard-utils'
+import { addCitationSource } from '../components/citation-url'
+import { ConnectorApprovalCard } from '../components/ConnectorApprovalCard'
+import { ConnectorCallProcess } from '../components/ConnectorCallProcess'
 import { DocumentList } from '../components/DocumentList'
 import { MessageActions } from '../components/MessageActions'
 import {
@@ -45,8 +56,17 @@ import {
   isInvisibleBlock,
   isRunningStep,
   segmentTimeline,
+  visibleOutputContent,
   withoutRetriedWidgetCalls,
 } from './timeline-segments'
+
+const ReportReplyModalLazy = dynamic(
+  () =>
+    import('@/components/modals/report-reply-modal').then(
+      (m) => m.ReportReplyModal,
+    ),
+  { ssr: false },
+)
 
 const hasVisibleAssistantMessage = (message: MessageRenderProps['message']) =>
   !!message.content || !!message.timeline?.length
@@ -57,8 +77,11 @@ const DefaultMessageComponent = ({
   isDarkMode,
   isLastMessage,
   isStreaming,
+  isSpeaking,
   activeArtifactToolCallId,
+  priorCitationEntries,
   hideActions,
+  allowReport,
   onEditMessage,
   onRegenerateMessage,
   onDeleteMessage,
@@ -76,6 +99,7 @@ const DefaultMessageComponent = ({
   const handleListKeyDown = useListEditing(editContent, setEditContent)
   const [copiedUser, setCopiedUser] = React.useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = React.useState(false)
+  const [isReporting, setIsReporting] = React.useState(false)
   const [isUserMessageExpanded, setIsUserMessageExpanded] =
     React.useState(false)
   const [isUserMessageOverflowing, setIsUserMessageOverflowing] =
@@ -101,6 +125,23 @@ const DefaultMessageComponent = ({
   const timelineSegments = React.useMemo(
     () => segmentTimeline(displayTimeline, message.research),
     [displayTimeline, message.research],
+  )
+  const outputContent = React.useMemo(
+    () =>
+      isUser
+        ? message.content
+        : visibleOutputContent(timelineSegments, message.content),
+    [isUser, timelineSegments, message.content],
+  )
+  // The calls the reply waits on the user to approve, whose cards follow
+  // its steps.
+  const awaitingApproval = React.useMemo(
+    () =>
+      displayTimeline.filter(
+        (block): block is TimelineConnectorCallBlock =>
+          block.type === 'connector_call' && !!block.approval,
+      ),
+    [displayTimeline],
   )
   // A reply that searched lists its last search's results and what it
   // cites; earlier searches and read pages list theirs in their own rows. A
@@ -145,9 +186,16 @@ const DefaultMessageComponent = ({
           : [],
       ),
     ])
-      if (url && !titles.get(url)) titles.set(url, title || '')
+      addCitationSource(titles, url, title)
+    if (priorCitationEntries) {
+      for (const [url, title] of JSON.parse(priorCitationEntries) as [
+        string,
+        string,
+      ][])
+        addCitationSource(titles, url, title)
+    }
     return JSON.stringify([...titles])
-  }, [displayTimeline, message.annotations])
+  }, [displayTimeline, message.annotations, priorCitationEntries])
   const citationUrlTitles = React.useMemo(() => {
     const entries: [string, string][] = JSON.parse(citationEntries)
     return entries.length > 0 ? new Map(entries) : undefined
@@ -289,6 +337,10 @@ const DefaultMessageComponent = ({
     setShowDeleteConfirm(false)
   }, [])
 
+  const handleReport = React.useCallback(() => setIsReporting(true), [])
+
+  const handleCloseReport = React.useCallback(() => setIsReporting(false), [])
+
   const handleFork = React.useCallback(() => {
     onForkMessage?.(messageIndex)
   }, [messageIndex, onForkMessage])
@@ -331,6 +383,20 @@ const DefaultMessageComponent = ({
   }, [message.timestamp])
   const showAssistantFooter =
     !isUser && showMetadata && !(isStreaming && isLastMessage)
+  // A reply without text, as one holding only a widget, can be reported too.
+  const canReport =
+    !!allowReport && !isUser && showMetadata && !isStreaming && !message.isError
+  const reportItem = React.useMemo<MessageOverflowMenuItem | null>(
+    () =>
+      canReport
+        ? {
+            label: 'Report this reply',
+            icon: <TfFlag className="h-4 w-4" aria-hidden="true" />,
+            onSelect: handleReport,
+          }
+        : null,
+    [canReport, handleReport],
+  )
 
   const assistantOverflowItems = React.useMemo<
     MessageOverflowMenuItem[]
@@ -360,6 +426,7 @@ const DefaultMessageComponent = ({
         onSelect: handleFork,
       })
     }
+    if (reportItem) items.push(reportItem)
     if (onDeleteMessage) {
       items.push({
         label: 'Delete',
@@ -375,6 +442,7 @@ const DefaultMessageComponent = ({
     onEditAssistantMessage,
     onForkMessage,
     onDeleteMessage,
+    reportItem,
     handleContinue,
     handleStartEdit,
     handleFork,
@@ -487,6 +555,18 @@ const DefaultMessageComponent = ({
                   />
                 </div>
               )
+            case 'connector_call':
+              return (
+                <div key={block.id} className="no-scroll-anchoring w-full px-4">
+                  <ConnectorCallProcess call={block} />
+                </div>
+              )
+            case 'timer_call':
+              return (
+                <div key={block.id} className="w-full px-4">
+                  <TimerCallStep name={block.name} result={block.result} />
+                </div>
+              )
             case 'tool_call': {
               return (
                 <div key={block.id} className="w-full px-4">
@@ -554,8 +634,17 @@ const DefaultMessageComponent = ({
         })}
 
       {!isUser &&
+        !isEditing &&
+        awaitingApproval.map((call) => (
+          <div key={`approval-${call.id}`} className="w-full px-4 py-2">
+            <ConnectorApprovalCard call={call} />
+          </div>
+        ))}
+
+      {!isUser &&
         isStreaming &&
         isLastMessage &&
+        !isSpeaking &&
         (() => {
           const lastSegment = timelineSegments.at(-1)
           // A group of steps working, or a step running, shows the reply's
@@ -680,7 +769,11 @@ const DefaultMessageComponent = ({
                               content={message.content}
                               isDarkMode={isDarkMode}
                               isUser={isUser}
-                              isStreaming={isStreaming}
+                              // A user's message is written before it is
+                              // sent, unless it is being heard.
+                              isStreaming={
+                                isUser ? !!message.isBeingHeard : isStreaming
+                              }
                               citationUrlTitles={citationUrlTitles}
                             />
                           )}
@@ -961,9 +1054,13 @@ const DefaultMessageComponent = ({
       {showAssistantFooter && (
         <div className="mt-4 flex w-full flex-col items-start gap-2 px-4 md:flex-row-reverse md:items-center md:justify-between md:gap-3">
           <MessageMetadata modelDisplayName={modelDisplayName} />
+          {/* A reply without text has only its report, which shows once the
+              reply has finished. */}
           <div
             className={`flex items-center gap-1 transition-opacity duration-500 ease-in-out ${
-              showActions ? 'opacity-100' : 'pointer-events-none opacity-0'
+              showActions || !message.content
+                ? 'opacity-100'
+                : 'pointer-events-none opacity-0'
             }`}
           >
             {!hideActions && !isEditing && message.content && (
@@ -971,23 +1068,20 @@ const DefaultMessageComponent = ({
                 {!(isStreaming && isLastMessage) && (
                   <SourcesButton sources={sources} />
                 )}
-                <MessageActions
-                  content={message.content}
-                  isDarkMode={isDarkMode}
-                />
+                {outputContent && <MessageActions content={outputContent} />}
               </>
             )}
             {/* Whether a reply can be read aloud depends on its chat's
                 speech provider, not on whether its other actions show. */}
             {!isEditing &&
-              message.content &&
+              outputContent &&
               !isStreaming &&
               !message.isThinking &&
               !message.isError &&
               message.id && (
                 <ReadAloudButton
                   messageId={message.id}
-                  content={message.content}
+                  content={outputContent}
                 />
               )}
             {!hideActions && !isEditing && message.content && (
@@ -1020,8 +1114,22 @@ const DefaultMessageComponent = ({
                 />
               </>
             )}
+            {(hideActions || !message.content) && !isEditing && reportItem && (
+              <MessageOverflowMenu
+                isDarkMode={isDarkMode}
+                items={[reportItem]}
+                triggerRef={editButtonRef}
+              />
+            )}
           </div>
         </div>
+      )}
+      {isReporting && (
+        <ReportReplyModalLazy
+          reply={message}
+          isDarkMode={isDarkMode}
+          onClose={handleCloseReport}
+        />
       )}
       <ConfirmDialog
         isOpen={showDeleteConfirm}

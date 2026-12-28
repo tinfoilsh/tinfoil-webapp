@@ -13,7 +13,13 @@ import {
   type OpenChatResult,
   type PresetChoice,
 } from './open-chat'
-import { ERROR_ACTIONS, ERROR_CODES, ROUTES } from './protocol'
+import {
+  ERROR_ACTIONS,
+  ERROR_CODES,
+  ROUTES,
+  TIMERS_FEATURE,
+  VOICE_STORED_FEATURE,
+} from './protocol'
 import type { AnswerSaves } from './question-answers'
 import {
   isRunning,
@@ -22,7 +28,7 @@ import {
   withoutSending,
   withSending,
 } from './reducer'
-import type { RunController } from './run-controller'
+import { interrupted, pause, type RunController } from './run-controller'
 import { getView, type HarnessAPI, type Profile } from './runtime'
 import { HarnessError } from './sse'
 import type { Store } from './store'
@@ -34,6 +40,9 @@ import type {
   Session,
   ThreadMessage,
   Turn,
+  VoiceRun,
+  VoiceSession,
+  VoiceSessionRequest,
 } from './types'
 import { shownMessages } from './view-model'
 
@@ -76,6 +85,26 @@ export interface TurnContext {
   // Opens the chat the route names again, when nothing else reconnects.
   reopen(): Promise<OpenChatResult> | undefined
 }
+
+// A spoken conversation in a chat: the session the harness opened for it at
+// the voice harness beside it, and what the chat shows of it.
+export interface VoiceChat {
+  session: VoiceSession
+  // Shows the words heard so far of the turn the caller is saying, as the
+  // message they will be, or takes the message back when there are none.
+  hear(words: string): void
+  // Shows the conversation's replies, each a run of the chat the harness
+  // starts when a turn was heard, until the signal aborts or the session is
+  // over.
+  follow(signal: AbortSignal): Promise<void>
+  // Aborts when the chat takes a turn that is not the conversation's, which
+  // ends it.
+  left: AbortSignal
+}
+
+// How long after a request for a voice session's runs got no answer the
+// next one is made.
+const VOICE_RUNS_RETRY_MS = 1_000
 
 // The turns a research may answer: those that answer a question anew.
 const RESEARCH_KINDS: readonly Turn['kind'][] = [
@@ -142,6 +171,12 @@ export function chatTurns({
       ...(choice.webSearchEnabled !== undefined
         ? { webSearch: choice.webSearchEnabled }
         : {}),
+      ...(choice.reasoningEffort !== undefined
+        ? { reasoningEffort: choice.reasoningEffort }
+        : {}),
+      ...(choice.thinkingEnabled !== undefined
+        ? { thinkingEnabled: choice.thinkingEnabled }
+        : {}),
       id: threadId,
       unsaved: threadId,
     })
@@ -153,12 +188,19 @@ export function chatTurns({
   const leaveToPreset = (
     options: Turn['options'],
     choice: PresetChoice,
+    thinkingChosen: boolean,
   ): Turn['options'] => {
     if (!options) return options
     const left = { ...options }
     if (choice.model) delete left.model
     if (choice.webSearchEnabled !== undefined && left.webSearch !== false)
       delete left.webSearch
+    if (choice.reasoningEffort !== undefined) delete left.reasoningEffort
+    if (
+      choice.thinkingEnabled !== undefined ||
+      (choice.reasoningEffort !== undefined && !thinkingChosen)
+    )
+      delete left.thinking
     return left
   }
   // A turn the open chat researches says so, while the session offers it
@@ -167,6 +209,13 @@ export function chatTurns({
     options: Turn['options'],
     research: boolean,
   ): Turn['options'] => (research ? { ...options, research: true } : options)
+  const withTimers = (
+    options: Turn['options'],
+    allowTimers: boolean,
+  ): Turn['options'] =>
+    allowTimers && session?.features?.[TIMERS_FEATURE]
+      ? { ...options, timers: true }
+      : options
   // The message a turn adds, under the id the harness stores it with. A
   // message queued behind a running reply shows in the queue instead.
   function sentMessage(input: Turn): ThreadMessage | null {
@@ -281,6 +330,7 @@ export function chatTurns({
     const current = open.get()
     if (current.loadingId || (current.id && moving.has(current.id))) return
     patch({ failure: null })
+    controller.spoken?.abort()
     // A file attached before its chat became one this device keeps names
     // where the harness kept it, which the chat leaves out.
     if (threads.local && fields.attachments)
@@ -298,6 +348,7 @@ export function chatTurns({
     }
     const settings = turnSettings(current)
     const choice = presetChoice()
+    const thinkingChosen = current.thinkingChosen
     const research =
       current.research &&
       !!session?.features.research &&
@@ -308,6 +359,12 @@ export function chatTurns({
     // first and through an edit or regeneration of the question.
     if (research) patch({ research: false })
     const threadId = startChat(choice)
+    const kind = fields.kind ?? 'send'
+    const allowTimers =
+      !research &&
+      kind !== 'compact' &&
+      kind !== 'ask' &&
+      kind !== 'retryToolCall'
     const defaults = turnDefaults(threadId)
     const shown = controller.track()
     const before = controller.view.get().messages
@@ -367,18 +424,24 @@ export function chatTurns({
           {
             defaults: {
               ...defaults,
-              options: researched(
-                leaveToPreset(defaults.options, choice),
-                research,
+              options: withTimers(
+                researched(
+                  leaveToPreset(defaults.options, choice, thinkingChosen),
+                  research,
+                ),
+                allowTimers,
               ),
             },
             fields: {
               ...fields,
               ...(fields.options
                 ? {
-                    options: researched(
-                      leaveToPreset(fields.options, choice),
-                      research,
+                    options: withTimers(
+                      researched(
+                        leaveToPreset(fields.options, choice, thinkingChosen),
+                        research,
+                      ),
+                      allowTimers,
                     ),
                   }
                 : {}),
@@ -606,8 +669,151 @@ export function chatTurns({
     threadId: open.get().id,
     queueId,
   })
+  // Answers a call of the open chat's run that waits for the user's
+  // approval. Only the run streaming now takes an answer.
+  async function approve(approvalId: string, approved: boolean) {
+    const state = controller.view.get()
+    const threadId = open.get().id
+    const runId = state.runId ?? state.snapshot.thread?.activeRun?.runId
+    if (!threadId || !runId || !isRunning(state))
+      throw new HarnessError({
+        code: ERROR_CODES.runNotFound,
+        action: ERROR_ACTIONS.reload,
+        message: 'This reply is no longer running.',
+      })
+    await controller.approve({
+      ...openStore().runKey(),
+      threadId,
+      runId,
+      approvalId,
+      approved,
+    })
+  }
+  // Opens a spoken conversation in the open chat, as a turn would start it:
+  // a new chat takes its id and its prompt's settings. The harness answers
+  // what is heard on a chat this device keeps as the device sends it here,
+  // and on a chat it stores itself where the session says it can. None
+  // opens while the chat takes no turn. The signal ends the opening.
+  async function converse(
+    fields: Pick<Turn, 'options'>,
+    signal: AbortSignal,
+  ): Promise<VoiceChat | null> {
+    const threads = openStore()
+    const current = open.get()
+    if (
+      (!threads.local && !session?.features[VOICE_STORED_FEATURE]) ||
+      isRunning(controller.view.get()) ||
+      (threads.local && controller.startingThread() !== undefined) ||
+      current.loadingId ||
+      (current.id && moving.has(current.id))
+    )
+      return null
+    patch({ failure: null })
+    controller.spoken?.abort()
+    const spoken = new AbortController()
+    controller.spoken = spoken
+    const { first, presetChosen, presetId, profile, projectId } =
+      turnSettings(current)
+    const choice = presetChoice()
+    const threadId = startChat(choice)
+    const shown = controller.track()
+    // A chat on this device is sent with its profile; a stored chat is named
+    // by its key, which the request adds, and a new one by its project.
+    const chat = threads.local
+      ? {
+          thread: (await threads.askContext(threadId, profile)).thread,
+          profile,
+        }
+      : { projectId: first ? projectId : undefined }
+    // Voice sessions cannot pause for tool approvals or run deep research.
+    const options = { ...turnDefaults(threadId).options, ...fields.options }
+    delete options.connectors
+    delete options.research
+    const request: VoiceSessionRequest = {
+      threadId,
+      ...chat,
+      presetId: first && presetChosen ? presetId : undefined,
+      options: leaveToPreset(options, choice, current.thinkingChosen),
+    }
+    // The opening ends as the conversation would: with its signal, or with
+    // a turn the chat takes meanwhile.
+    const opening = AbortSignal.any([signal, spoken.signal])
+    let opened: VoiceSession
+    try {
+      opened = await api.post<VoiceSession>(ROUTES.voiceSession, request, {
+        signal: opening,
+        keyless: threads.local,
+      })
+    } catch (cause) {
+      if (opening.aborted) return null
+      throw cause
+    }
+    if (!shown() || opening.aborted) return null
+    api.client.locate(opened.ticket, opened.instance)
+    // The message of the turn the caller is saying, while the chat shows it.
+    let hearing: Message | null = null
+    return {
+      session: opened,
+      left: spoken.signal,
+      hear(words) {
+        if (!shown()) return
+        const before = hearing
+        hearing = words
+          ? {
+              id: before?.id ?? crypto.randomUUID(),
+              role: 'user',
+              createdAt: before?.createdAt ?? now(),
+              content: words,
+            }
+          : null
+        const said = hearing
+        // A reply's run shows the chat as the harness answers it, with the
+        // turn under its own id: the message is then no longer in the chat.
+        controller.view.update((state) => {
+          const at = state.messages.findIndex(({ id }) => id === before?.id)
+          const messages =
+            at < 0 ? state.messages : state.messages.toSpliced(at, 1)
+          return { ...state, messages: said ? [...messages, said] : messages }
+        })
+      },
+      async follow(signal) {
+        let after: string | undefined
+        // A reply stopped for the next one ends its stream first, so each
+        // run stores the chat after the one before it.
+        let reading: Promise<unknown> = Promise.resolve()
+        while (!signal.aborted && shown()) {
+          let runId: string | null
+          try {
+            ;({ runId } = await api.post<VoiceRun>(
+              ROUTES.voiceRuns,
+              { ticket: opened.ticket, ...(after ? { after } : {}) },
+              { signal, keyless: true },
+            ))
+          } catch (cause) {
+            // The harness refuses the ticket of a session that is over. A
+            // request it gave no answer to is made again.
+            if (!interrupted(cause)) return
+            await pause(VOICE_RUNS_RETRY_MS, signal)
+            continue
+          }
+          if (!runId) continue
+          after = runId
+          await reading
+          if (signal.aborted || !shown()) return
+          hearing = null
+          api.client.locate(threadId, opened.instance)
+          const { input, device } = await threads.follow(threadId, runId)
+          reading = controller.run(ROUTES.follow, input, {
+            device,
+            quiet: true,
+          })
+        }
+      },
+    }
+  }
   return {
     send,
+    converse,
     cancel,
     regenerate,
     continueReply,
@@ -615,6 +821,7 @@ export function chatTurns({
     retry,
     compact,
     retryToolCall,
+    approve,
     sendQueued: async (queueId: string) =>
       controller.sendQueued(queueInput(queueId)),
     removeQueued: async (queueId: string) =>

@@ -1,4 +1,5 @@
 import { ChatInterface } from '@/components/chat/chat-interface'
+import { CONSTANTS } from '@/components/chat/constants'
 import { ProjectProvider } from '@/components/project/project-provider'
 import { Toaster } from '@/components/ui/toaster'
 import {
@@ -10,6 +11,7 @@ import { localThreadStore } from '@/services/harness/local-threads'
 import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import type { Frame, StoredThread, Turn } from '@/services/harness/types'
+import { prepareInitialUrl } from '@/utils/initial-url'
 import {
   act,
   fireEvent,
@@ -85,6 +87,9 @@ vi.mock(
   async () => (await import('./chat-page-mocks')).errorHandling,
 )
 
+const SIGNED_IN = { isLoaded: true, isSignedIn: true, userId: 'alice' }
+const SIGNED_OUT = { isLoaded: true, isSignedIn: false, userId: null }
+
 resetChatStoresAroundEachTest()
 // The lazy settings modal loads before the tests, so opening it is not timed
 // with loading its module.
@@ -102,6 +107,7 @@ beforeEach(() => {
     null,
   )
   vi.stubGlobal('innerWidth', 1440)
+  chatPage.auth = SIGNED_IN
   chatPage.premium = false
   chatPage.router.pathname = '/'
   chatPage.router.query = {}
@@ -197,6 +203,113 @@ function openInputOptions() {
   fireEvent.click(screen.getByRole('button', { name: 'Input options' }))
   return screen.getByRole('menu', { name: 'Input options' })
 }
+
+it('waits for the signed-in user before offering voice on the welcome screen', async () => {
+  chatPage.premium = true
+  chatPage.auth = { ...SIGNED_OUT, isLoaded: false }
+  signIn({
+    session: {
+      ...testSession,
+      features: { ...testSession.features, voice: true },
+    },
+  })
+  const { rerender } = render(view())
+  const draft = await screen.findByRole('textbox', { name: 'Message' })
+  const start = { name: 'Start voice conversation' }
+  expect(screen.queryByRole('button', start)).not.toBeInTheDocument()
+  fireEvent.change(draft, { target: { value: 'A typed question' } })
+  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+  fireEvent.change(draft, { target: { value: '' } })
+  chatPage.auth = SIGNED_IN
+  rerender(view())
+  expect(screen.getByRole('button', start)).toBeEnabled()
+  expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument()
+})
+
+it('moves the draft to the bottom on voice entry and can stop before the first word', async () => {
+  chatPage.premium = true
+  chatPage.metadata = { has_completed_voice_onboarding: true }
+  onTestFinished(() => {
+    chatPage.metadata = {}
+  })
+  signIn({
+    session: {
+      ...testSession,
+      features: { ...testSession.features, voice: true },
+    },
+  })
+  const request = Promise.withResolvers<AbortSignal>()
+  client.post.mockImplementation(
+    (path: string, _input, signal: AbortSignal) => {
+      if (path !== '/v1/voice/session') throw new Error(`Unexpected ${path}`)
+      request.resolve(signal)
+      return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), {
+          once: true,
+        })
+      })
+    },
+  )
+  render(view())
+  const draft = await screen.findByRole('textbox', { name: 'Message' })
+  expect(screen.getByRole('button', { name: 'Start recording' })).toBeEnabled()
+  expect(
+    screen.getByRole('button', { name: 'Start voice conversation' }),
+  ).toBeEnabled()
+  expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument()
+  fireEvent.change(draft, { target: { value: 'Keep this draft' } })
+  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+  expect(document.querySelector('[data-chat-input-area]')).toBeNull()
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Start voice conversation' }),
+  )
+
+  const stop = screen.getByRole('button', { name: 'Stop voice conversation' })
+  expect(stop.closest('[data-chat-input-area]')).not.toBeNull()
+  expect(draft).not.toBeInTheDocument()
+  const signal = await request.promise
+  expect(signal.aborted).toBe(false)
+  fireEvent.click(stop)
+  expect(signal.aborted).toBe(true)
+  expect(await screen.findByRole('textbox', { name: 'Message' })).toHaveValue(
+    'Keep this draft',
+  )
+  expect(document.querySelector('[data-chat-input-area]')).toBeNull()
+})
+
+it('keeps dictation, voice and Send together after the first message', async () => {
+  chatPage.premium = true
+  signIn({
+    session: {
+      ...testSession,
+      features: { ...testSession.features, voice: true },
+    },
+  })
+  answerTurns()
+  render(view())
+  const draft = await screen.findByRole('textbox', { name: 'Message' })
+  fireEvent.change(draft, { target: { value: 'A draft' } })
+  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+  fireEvent.change(draft, { target: { value: '   ' } })
+  expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument()
+  await send('Start with text')
+  await screen.findByRole('article', { name: 'Al said' })
+  expect(sentTurns()[0].content).toBe('Start with text')
+  const controls = screen.getAllByRole('button', {
+    name: /^(Start recording|Start voice conversation|Send)$/,
+  })
+  expect(controls.map((button) => button.getAttribute('aria-label'))).toEqual([
+    'Start recording',
+    'Start voice conversation',
+    'Send',
+  ])
+  expect(controls[1]).toBeEnabled()
+  expect(controls[2]).toBeDisabled()
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+    target: { value: 'Follow-up' },
+  })
+  expect(controls[2]).toBeEnabled()
+})
 
 const turnOptions = (webSearch: boolean) => ({
   model: testSession.defaultModel,
@@ -359,7 +472,14 @@ it('shows web search on while deep research is, and turns deep research off with
     return checked
   }
 
-  toggle('Deep research')
+  const menu = openInputOptions()
+  fireEvent.keyDown(menu, { key: 'ArrowUp' })
+  const research = within(menu).getByRole('menuitemcheckbox', {
+    name: 'Deep research',
+    checked: false,
+  })
+  expect(research).toHaveFocus()
+  fireEvent.click(research)
   expect(shown()).toEqual(['true', 'true'])
   toggle('Web search')
   expect(shown()).toEqual(['false', 'false'])
@@ -380,6 +500,40 @@ it('shows web search on while deep research is, and turns deep research off with
     research: true,
   })
   expect(shown()).toEqual(['false', 'false'])
+})
+
+it('asks the harness for connectors in cloud chats alone, while the session offers them', async () => {
+  const session = {
+    ...testSession,
+    features: { ...testSession.features, connectors: true },
+  }
+  signIn({ cloud: true, session })
+  client.post.mockImplementation(async (path: string) => {
+    if (path === '/v1/connectors/list') return { connectors: [] }
+    if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+    if (path === '/v1/projects/list') return { projects: [], nextCursor: null }
+    throw new Error(`Unexpected ${path}`)
+  })
+  answerTurns()
+  const cloud = render(view())
+
+  await send('Find my notes')
+  await waitFor(() => expect(sentTurns()).toHaveLength(1))
+  expect(sentTurns()[0].options).toMatchObject({ connectors: true })
+  expect(
+    client.post.mock.calls.some(([path]) => path === '/v1/connectors/list'),
+  ).toBe(true)
+  cloud.unmount()
+
+  signIn({ session })
+  answerTurns()
+  render(view())
+  await send('Find my notes')
+  await waitFor(() => expect(sentTurns()).toHaveLength(1))
+  expect(sentTurns()[0].options).not.toHaveProperty('connectors')
+  expect(
+    client.post.mock.calls.some(([path]) => path === '/v1/connectors/list'),
+  ).toBe(false)
 })
 
 it('stops a streaming reply when Escape is pressed in the composer', async () => {
@@ -751,7 +905,7 @@ it('puts held messages back in the composer when the chat refuses the first as i
   )
 
   expect(
-    await screen.findByRole('dialog', { name: 'No more free requests' }),
+    await screen.findByRole('dialog', { name: 'Upgrade to Premium' }),
   ).toBeVisible()
   expect(heldMessages()).toEqual([])
   expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
@@ -875,16 +1029,14 @@ it('puts a held message back in the composer when its chat is left, sending it n
   )
   expect(screen.getByRole('button', { name: 'Remove quote' })).toBeVisible()
   expect(screen.getByText('First')).toBeInTheDocument()
+  const preview = screen.getByRole('button', {
+    name: `Preview ${reportUpload.fileName}`,
+  })
+  expect(preview).toBeDisabled()
   await act(async () =>
     uploads.get(reportUpload.fileName)!.finish(reportUpload),
   )
-  await waitFor(() =>
-    expect(
-      within(composerFile(reportUpload.fileName)!.parentElement!).getByText(
-        'Document',
-      ),
-    ).toBeInTheDocument(),
-  )
+  await waitFor(() => expect(preview).toBeEnabled())
   expect(client.events).not.toHaveBeenCalled()
 })
 
@@ -1159,7 +1311,7 @@ it('asks a free account out of daily requests to subscribe once per exhaustion, 
   render(view())
   const composer = await screen.findByRole('textbox', { name: 'Message' })
   const prompt = () =>
-    screen.queryByRole('dialog', { name: 'No more free requests' })
+    screen.queryByRole('dialog', { name: 'Upgrade to Premium' })
   const dismiss = async () => {
     fireEvent.click(within(prompt()!).getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(prompt()).not.toBeInTheDocument())
@@ -1168,7 +1320,7 @@ it('asks a free account out of daily requests to subscribe once per exhaustion, 
   fireEvent.blur(composer)
   fireEvent.focus(composer)
   expect(
-    await screen.findByRole('dialog', { name: 'No more free requests' }),
+    await screen.findByRole('dialog', { name: 'Upgrade to Premium' }),
   ).toBeVisible()
   await dismiss()
   fireEvent.blur(composer)
@@ -1176,7 +1328,7 @@ it('asks a free account out of daily requests to subscribe once per exhaustion, 
   expect(prompt()).not.toBeInTheDocument()
   await send('Keep this question')
   expect(
-    await screen.findByRole('dialog', { name: 'No more free requests' }),
+    await screen.findByRole('dialog', { name: 'Upgrade to Premium' }),
   ).toBeVisible()
   await dismiss()
   expect(composer).toHaveValue('Keep this question')
@@ -1195,7 +1347,7 @@ it('asks a free account out of daily requests to subscribe once per exhaustion, 
   fireEvent.blur(composer)
   fireEvent.focus(composer)
   expect(
-    await screen.findByRole('dialog', { name: 'No more free requests' }),
+    await screen.findByRole('dialog', { name: 'Upgrade to Premium' }),
   ).toBeVisible()
   await dismiss()
 
@@ -1221,7 +1373,7 @@ it('does not ask a subscriber at the hourly cap to subscribe', async () => {
   await send('Hourly question')
   await waitFor(() => expect(sentTurns()).toHaveLength(1))
   expect(
-    screen.queryByRole('dialog', { name: 'No more free requests' }),
+    screen.queryByRole('dialog', { name: 'Upgrade to Premium' }),
   ).not.toBeInTheDocument()
 })
 
@@ -1233,7 +1385,7 @@ it.each(['projects', 'premium'])(
     chatPage.router.query = { upgrade }
     render(view())
     expect(
-      await screen.findByRole('dialog', { name: 'No more free requests' }),
+      await screen.findByRole('dialog', { name: 'Upgrade to Premium' }),
     ).toBeVisible()
     expect(chatPage.router.replace).toHaveBeenCalledWith('/chat', undefined, {
       shallow: true,
@@ -1254,7 +1406,7 @@ it('clears a link that asks for Premium without offering it to a subscriber', as
   )
   await screen.findByRole('textbox', { name: 'Message' })
   expect(
-    screen.queryByRole('dialog', { name: 'No more free requests' }),
+    screen.queryByRole('dialog', { name: 'Upgrade to Premium' }),
   ).not.toBeInTheDocument()
 })
 
@@ -1265,7 +1417,7 @@ it('leaves a link with an upgrade value it does not know alone', async () => {
   render(view())
   await screen.findByRole('textbox', { name: 'Message' })
   expect(
-    screen.queryByRole('dialog', { name: 'No more free requests' }),
+    screen.queryByRole('dialog', { name: 'Upgrade to Premium' }),
   ).not.toBeInTheDocument()
   expect(chatPage.router.replace).not.toHaveBeenCalledWith('/chat', undefined, {
     shallow: true,
@@ -1302,7 +1454,7 @@ it('asks a free account out of daily requests to subscribe instead of regenerati
   )
 
   expect(
-    await screen.findByRole('dialog', { name: 'No more free requests' }),
+    await screen.findByRole('dialog', { name: 'Upgrade to Premium' }),
   ).toBeVisible()
   expect(client.events).not.toHaveBeenCalled()
 })
@@ -1453,6 +1605,7 @@ const otherModel = {
   id: 'other-model',
   label: 'Other model',
   shortLabel: 'Other',
+  compactLabel: 'Other',
 }
 const sessionWithOtherModel = {
   ...testSession,
@@ -1541,6 +1694,21 @@ it('starts a new chat on the model picked last once the synced profile loads', a
   await send('Which model is this?')
   await waitFor(() => expect(sentTurns()).toHaveLength(1))
   expect(sentTurns()[0].options?.model).toBe(otherModel.id)
+})
+
+it('sends a guest prompt from the address without requiring sign-in', async () => {
+  chatPage.auth = SIGNED_OUT
+  signIn({ userId: null })
+  answerTurns()
+  window.history.replaceState(null, '', '/?q=What+is+two+plus+two%3F')
+  onTestFinished(() => window.history.replaceState(null, '', '/'))
+  prepareInitialUrl()
+  expect(window.location.search).toBe('')
+
+  render(view())
+
+  await waitFor(() => expect(sentTurns()).toHaveLength(1))
+  expect(sentTurns()[0].content).toBe('What is two plus two?')
 })
 
 it('sends a message from the address on the model picked last', async () => {
@@ -1898,8 +2066,9 @@ async function suggestedQuestions() {
     .map((question) => question.textContent)
 }
 
-it('suggests three different questions for each new chat, the same while it stays open', async () => {
-  signIn()
+it('suggests three different questions for each new guest chat, the same while it stays open', async () => {
+  chatPage.auth = SIGNED_OUT
+  signIn({ userId: null })
   answerTurns()
   // Every draw lands at the end of what is left to pick from, which gives
   // three different questions only if none is picked twice.
@@ -1936,7 +2105,8 @@ it('suggests three different questions for each new chat, the same while it stay
 })
 
 it('sends a suggested question as the composer sends the same words typed', async () => {
-  signIn()
+  chatPage.auth = SIGNED_OUT
+  signIn({ userId: null })
   answerTurns()
   vi.spyOn(Math, 'random').mockReturnValue(0)
   render(view())
@@ -1969,38 +2139,50 @@ it('sends a suggested question as the composer sends the same words typed', asyn
   ).toHaveTextContent(question)
 })
 
-it('asks a free account out of daily requests to subscribe instead of sending a suggested question', async () => {
-  signIn()
-  answerTurns()
-  publish({ rateLimit: { kind: 'free_daily', maxRequests: 10, remaining: 0 } })
-  vi.spyOn(Math, 'random').mockReturnValue(0)
-  render(view())
-  const composer = await screen.findByRole('textbox', { name: 'Message' })
-  const prompt = () =>
-    screen.queryByRole('dialog', { name: 'No more free requests' })
-  fireEvent.blur(composer)
-  fireEvent.focus(composer)
-  expect(
-    await screen.findByRole('dialog', { name: 'No more free requests' }),
-  ).toBeVisible()
-  fireEvent.click(within(prompt()!).getByRole('button', { name: 'Close' }))
-  await waitFor(() => expect(prompt()).not.toBeInTheDocument())
-
-  fireEvent.click(
-    screen.getByRole('button', { name: "What's the weather near me today?" }),
+it('shows mobile starter questions only while signed out', async () => {
+  vi.stubGlobal('innerWidth', CONSTANTS.MOBILE_BREAKPOINT - 1)
+  chatPage.auth = { ...SIGNED_OUT, isLoaded: false }
+  signIn({ userId: null })
+  const { rerender } = render(view())
+  const mobile = within(
+    document.querySelector<HTMLElement>('[data-chat-input-area]')!,
   )
+  const questions = { name: 'Suggested questions' }
+  expect(mobile.getByRole('textbox', { name: 'Message' })).toBeEnabled()
+  expect(screen.queryAllByRole('list', questions)).toHaveLength(0)
 
+  chatPage.auth = SIGNED_OUT
+  rerender(view())
+  expect(await mobile.findByRole('list', questions)).toBeInTheDocument()
   expect(
-    await screen.findByRole('dialog', { name: 'No more free requests' }),
-  ).toBeVisible()
-  expect(client.events).not.toHaveBeenCalled()
+    screen.queryByRole('button', { name: 'Prompt library' }),
+  ).not.toBeInTheDocument()
+
+  chatPage.auth = SIGNED_IN
+  act(() => {
+    signIn()
+  })
+  rerender(view())
+  expect(mobile.getByRole('textbox', { name: 'Message' })).toBeEnabled()
+  expect(screen.queryAllByRole('list', questions)).toHaveLength(0)
 })
 
-it('opens the prompt library from the new chat screen', async () => {
+it('offers the prompt library through input options on a signed-in empty chat', async () => {
   signIn()
   render(view())
+  await screen.findByRole('textbox', { name: 'Message' })
+  expect(
+    screen.queryByRole('list', { name: 'Suggested questions' }),
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Prompt library' }),
+  ).not.toBeInTheDocument()
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Prompt library' }))
+  fireEvent.click(
+    within(openInputOptions()).getByRole('menuitem', {
+      name: 'Prompt library',
+    }),
+  )
 
   expect(
     await screen.findByRole('dialog', { name: 'Prompt library' }),

@@ -1,4 +1,5 @@
 import { UrlHashMessageHandler } from '@/components/url-hash-message-handler'
+import { prepareInitialUrl } from '@/utils/initial-url'
 import { render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -25,6 +26,58 @@ afterEach(() => {
 })
 
 describe('UrlHashMessageHandler', () => {
+  it('removes both markers before chat loads and sends the fragment only once', async () => {
+    setLocation('/newchat?storage=local&q=ignored#send=aGVsbG8=')
+    await import('@/instrumentation-client')
+    expect(window.location.search).toBe('?storage=local')
+    expect(window.location.hash).toBe('')
+
+    const onSubmit = vi.fn()
+    const { rerender, unmount } = render(
+      <UrlHashMessageHandler onSubmit={onSubmit} isReady={false} />,
+    )
+    expect(onSubmit).not.toHaveBeenCalled()
+    rerender(<UrlHashMessageHandler onSubmit={onSubmit} isReady />)
+    unmount()
+    render(<UrlHashMessageHandler onSubmit={onSubmit} isReady />)
+
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ text: 'hello' })
+    expect(routerReplace).not.toHaveBeenCalled()
+  })
+
+  it('discards the initial message when a different chat opens before it is ready', () => {
+    setLocation('/?q=first')
+    prepareInitialUrl()
+    const onSubmit = vi.fn()
+    const { rerender } = render(
+      <UrlHashMessageHandler onSubmit={onSubmit} isReady={false} />,
+    )
+    setLocation('/chat/local/another')
+    rerender(<UrlHashMessageHandler onSubmit={onSubmit} isReady />)
+    setLocation('/')
+    rerender(<UrlHashMessageHandler onSubmit={onSubmit} isReady />)
+
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('retries a failed submission from memory without restoring the prompt to the URL', () => {
+    setLocation('/?q=retry#send=invalid!')
+    prepareInitialUrl()
+    const onSubmit = vi.fn().mockImplementationOnce(() => {
+      throw new Error('Queue unavailable')
+    })
+    const { rerender } = render(
+      <UrlHashMessageHandler onSubmit={onSubmit} isReady />,
+    )
+    expect(window.location.search + window.location.hash).toBe('')
+    rerender(<UrlHashMessageHandler onSubmit={onSubmit} isReady={false} />)
+    rerender(<UrlHashMessageHandler onSubmit={onSubmit} isReady />)
+    expect(onSubmit.mock.calls).toEqual([
+      [{ text: 'retry' }],
+      [{ text: 'retry' }],
+    ])
+  })
+
   it('sends the ?q= message and clears the marker through the router', () => {
     setLocation('/newchat?q=hello+world&view=compact')
     const onSubmit = vi.fn()

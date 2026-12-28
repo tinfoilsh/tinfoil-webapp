@@ -16,10 +16,20 @@ export type Annotation = {
   url_citation: URLCitation
 }
 
+export type PromptInjectionCheckStatus =
+  'passed' | 'blocked' | 'unavailable' | 'disabled'
+
+export type PromptInjectionSummary = {
+  status: PromptInjectionCheckStatus
+  passed?: number
+  blocked?: number
+}
+
 export type WebSearchSource = {
   title: string
   url: string
   snippet?: string
+  injectionCheck?: PromptInjectionCheckStatus
 }
 
 export type WebSearchState = {
@@ -27,13 +37,15 @@ export type WebSearchState = {
   status: 'searching' | 'completed' | 'failed' | 'blocked'
   sources?: WebSearchSource[]
   reason?: string
+  promptInjection?: PromptInjectionSummary
 }
 
 export type URLFetchState = {
   id: string
   url: string
-  status: 'fetching' | 'completed' | 'failed'
+  status: 'fetching' | 'completed' | 'failed' | 'blocked'
   sources?: WebSearchSource[]
+  injectionCheck?: PromptInjectionCheckStatus
 }
 
 // Wall-clock stamps (epoch ms) recorded while streaming so a running step
@@ -93,12 +105,45 @@ export type TimelineToolCallBlock = TimelineTiming & {
   written?: WrittenAnswers
 }
 
+// How a call to a connector's tool went: whether it ran, or the user
+// declined it or did not answer in time.
+export type ConnectorCallStatus =
+  'running' | 'completed' | 'failed' | 'declined' | 'expired'
+
+// A call to a tool of a server the user connected.
+export type TimelineConnectorCallBlock = TimelineTiming & {
+  type: 'connector_call'
+  id: string
+  toolCallId: string
+  connector: { id: string; name: string; url: string }
+  // The tool's name on its server, and its title when the server gives one.
+  tool: string
+  title?: string
+  status: ConnectorCallStatus
+  // The call's arguments as the model wrote them, a JSON string.
+  arguments: string
+  // What the tool returned, once it ran.
+  output?: string
+  // The approval the call waits for while its reply runs.
+  approval?: { id: string; expiresAt?: string }
+}
+
+export type TimelineTimerCallBlock = TimelineTiming & {
+  type: 'timer_call'
+  id: string
+  toolCallId: string
+  name: string
+  result?: unknown
+}
+
 export type TimelineBlock =
   | TimelineThinkingBlock
   | TimelineWebSearchBlock
   | TimelineURLFetchBlock
   | TimelineContentBlock
   | TimelineToolCallBlock
+  | TimelineConnectorCallBlock
+  | TimelineTimerCallBlock
 
 export type DocumentPage = {
   page: number
@@ -114,6 +159,9 @@ export type Attachment = {
   mimeType?: string
   base64?: string
   thumbnailBase64?: string
+  // The GIF the user picked, while this page holds it, which plays in place
+  // of the still thumbnail before the chat shows the image.
+  pickedGif?: Blob
   textContent?: string
   description?: string
   fileSize?: number
@@ -124,6 +172,9 @@ export type Attachment = {
   hasOriginal?: boolean
   originalFileName?: string
   originalMimeType?: string
+  // A GIF the chat can load plays in place of the image's still thumbnail:
+  // the image itself, or the file it was uploaded as.
+  animated?: boolean
 }
 
 export type Message = {
@@ -138,6 +189,8 @@ export type Message = {
   role: 'user' | 'assistant'
   content: string
   turnId?: string
+  // The id of the model that wrote this reply: for Auto, the model it chose.
+  model?: string
   modelDisplayName?: string
   attachments?: Attachment[]
   // Legacy fields — kept for reading old messages, not written for new ones
@@ -161,6 +214,9 @@ export type Message = {
   research?: boolean
   searchReasoning?: string // Search agent's reasoning for multi-turn context
   quote?: string // Highlighted text the user is replying to
+  // The caller of a voice conversation is still saying this message: its
+  // words show as they are heard. Never stored.
+  isBeingHeard?: boolean
   // The answers to questions widgets a user message sent the model.
   answers?: WidgetAnswers[]
   timeline?: TimelineBlock[] // Chronological sequence of blocks for rendering

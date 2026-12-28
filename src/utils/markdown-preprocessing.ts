@@ -106,6 +106,31 @@ export function indentCodeBlocksInLists(content: string): string {
 
 const CODE_PLACEHOLDER_PREFIX = '__MARKDOWN_CODE_'
 
+export interface CodeFence {
+  char: string
+  length: number
+}
+
+// Returns the fence a line opens, if any
+export function matchOpeningFence(line: string): CodeFence | null {
+  const openMatch = line.match(/^((?:\s*>)* {0,3})(`{3,}|~{3,})/)
+  if (!openMatch) return null
+  // Per CommonMark, backtick fence info strings must not contain backticks
+  const infoStr = line.slice(openMatch[1].length + openMatch[2].length)
+  if (openMatch[2][0] === '`' && infoStr.includes('`')) return null
+  return { char: openMatch[2][0], length: openMatch[2].length }
+}
+
+// A closing fence must use the same char and be >= the opening fence length (CommonMark spec)
+export function closesFence(line: string, fence: CodeFence): boolean {
+  const closeMatch = line.match(/^(?:\s*>)* {0,3}(`{3,}|~{3,})\s*$/)
+  return (
+    !!closeMatch &&
+    closeMatch[1][0] === fence.char &&
+    closeMatch[1].length >= fence.length
+  )
+}
+
 function extractFencedCodeBlocks(
   text: string,
   codeBlocks: string[],
@@ -116,24 +141,13 @@ function extractFencedCodeBlocks(
   let i = 0
 
   while (i < lines.length) {
-    const openMatch = lines[i].match(/^((?:\s*>)* {0,3})(`{3,}|~{3,})/)
-    // Per CommonMark, backtick fence info strings must not contain backticks
-    const infoStr = openMatch
-      ? lines[i].slice(openMatch[1].length + openMatch[2].length)
-      : ''
-    if (openMatch && !(openMatch[2][0] === '`' && infoStr.includes('`'))) {
-      const fenceChar = openMatch[2][0]
-      const fenceLen = openMatch[2].length
+    const fence = matchOpeningFence(lines[i])
+    if (fence) {
       const blockLines = [lines[i]]
       i++
       while (i < lines.length) {
         blockLines.push(lines[i])
-        const closeMatch = lines[i].match(/^(?:\s*>)* {0,3}(`{3,}|~{3,})\s*$/)
-        if (
-          closeMatch &&
-          closeMatch[1][0] === fenceChar &&
-          closeMatch[1].length >= fenceLen
-        ) {
+        if (closesFence(lines[i], fence)) {
           i++
           break
         }

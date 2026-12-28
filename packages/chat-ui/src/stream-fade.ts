@@ -2,15 +2,18 @@ import type { Element, ElementContent, Root, RootContent } from 'hast'
 
 // Fades a word in as it first shows. A word keeps its element while the text
 // goes on, so only the words new to an update fade.
-const FADE_CLASS_NAMES = ['animate-stream-fade', 'motion-reduce:animate-none']
+export const FADE_CLASS_NAMES = [
+  'animate-stream-fade',
+  'motion-reduce:animate-none',
+]
 // Elements that lay out their own text, whose text stays whole: a code
 // block's highlighter reads its code, and math and SVG place each glyph.
 const WHOLE_ELEMENTS = new Set(['pre', 'svg', 'math', 'annotation'])
 const KATEX_CLASS_NAME = 'katex'
 // A word and the space after it, so a link's underline never shows under
 // the space before its next word has faded in.
-const WORD = /\S+\s*/g
-const LEADING_SPACE = /^\s*/
+export const WORD = /\S+\s*/g
+export const LEADING_SPACE = /^\s*/
 
 const keepsWhole = (element: Element) =>
   WHOLE_ELEMENTS.has(element.tagName) ||
