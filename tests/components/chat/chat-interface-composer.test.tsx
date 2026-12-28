@@ -1605,6 +1605,7 @@ const otherModel = {
   id: 'other-model',
   label: 'Other model',
   shortLabel: 'Other',
+  compactLabel: 'Other',
 }
 const sessionWithOtherModel = {
   ...testSession,

@@ -2530,11 +2530,12 @@ components:
 
     SessionModel:
       type: object
-      required: [id, label, shortLabel, icon, description, badges, reasoning, deprecated, multimodal]
+      required: [id, label, shortLabel, compactLabel, icon, description, badges, reasoning, deprecated, multimodal]
       properties:
         id: {type: string}
         label: {type: string}
         shortLabel: {type: string}
+        compactLabel: {type: string}
         icon: {type: string}
         description: {type: string}
         badges:

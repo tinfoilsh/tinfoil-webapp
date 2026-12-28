@@ -33,6 +33,7 @@ const model: BaseModel = {
   id: 'gpt-oss-120b',
   label: 'GPT-OSS',
   shortLabel: 'GPT-OSS',
+  compactLabel: 'GPT-OSS',
   icon: '',
   description: '',
   badges: [],

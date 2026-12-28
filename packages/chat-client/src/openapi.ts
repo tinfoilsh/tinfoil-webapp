@@ -1700,6 +1700,7 @@ export interface components {
       id: string
       label: string
       shortLabel: string
+      compactLabel: string
       icon: string
       description: string
       badges: {
