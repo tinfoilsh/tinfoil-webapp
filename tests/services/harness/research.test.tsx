@@ -675,6 +675,101 @@ describe('deep research', () => {
       .clientRequestId
     expect(editedId).not.toBe(nhId)
 
+    // Navigating away (reset) and returning to the active research run preserves the pending nonce on retry,
+    // whereas an unretriable refusal clears it.
+    let steerError: HarnessError | null = new HarnessError({
+      code: 'CONNECTION',
+      action: 'retry',
+      message: 'Network dropped',
+    })
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/session') return structuredClone(bunkerResearching)
+      if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+      if (path === '/v1/threads/get')
+        return {
+          ...structuredClone(stored),
+          activeRun: { runId: 'run-idempotent-1', instance: 'instance-3' },
+        }
+      if (path === '/v1/threads/steer') {
+        if (steerError) throw steerError
+        return { accepted: true }
+      }
+      throw new Error(`Unexpected ${path}`)
+    })
+    client.events.mockImplementationOnce(async function* () {
+      yield {
+        id: 0,
+        event: {
+          type: 'RUN_STARTED',
+          threadId: THREAD_ID,
+          runId: 'run-idempotent-1',
+          instance: 'instance-3',
+        },
+      }
+      yield {
+        id: 1,
+        event: {
+          type: 'MESSAGES_SNAPSHOT',
+          messages: [
+            ...stored.messages,
+            {
+              id: 'u_res',
+              role: 'user',
+              createdAt: '2026-04-01T09:10:00Z',
+              content: 'Audit beacons.',
+              research: { version: 3 },
+            },
+          ],
+          hasOlder: false,
+        },
+      }
+      await finishGate
+      yield {
+        id: 2,
+        event: {
+          type: 'RUN_FINISHED',
+          threadId: THREAD_ID,
+          runId: 'run-idempotent-1',
+          metadata: {},
+        },
+      }
+    })
+
+    await expect(
+      hook.result.current.steer('Preserve across navigation'),
+    ).rejects.toMatchObject({ code: 'CONNECTION' })
+    const navNonce = (steerPosts()[5][1] as { clientRequestId: string })
+      .clientRequestId
+
+    act(() => hook.result.current.newChat())
+    await act(async () => {
+      await hook.result.current.open(THREAD_ID)
+    })
+    await waitFor(() => expect(hook.result.current.canSteerResearch).toBe(true))
+
+    steerError = new HarnessError({
+      code: 'REVISION_CONFLICT',
+      action: 'reload',
+      message: 'Nonce already used for different content',
+    })
+    await expect(
+      hook.result.current.steer('Preserve across navigation'),
+    ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' })
+    const afterNavNonce = (steerPosts()[6][1] as { clientRequestId: string })
+      .clientRequestId
+    expect(afterNavNonce).toBe(navNonce)
+
+    steerError = null
+    await act(async () => {
+      await expect(
+        hook.result.current.steer('Preserve across navigation'),
+      ).resolves.toBe(true)
+    })
+    const postConflictNonce = (
+      steerPosts()[7][1] as { clientRequestId: string }
+    ).clientRequestId
+    expect(postConflictNonce).not.toBe(navNonce)
+
     await act(async () => {
       releaseFinish()
       await running

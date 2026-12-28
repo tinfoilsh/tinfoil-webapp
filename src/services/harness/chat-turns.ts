@@ -748,33 +748,39 @@ export function chatTurns({
       })
     let clientRequestId = explicitRequestId
     if (!clientRequestId) {
-      const pending = controller.pendingSteer
-      if (
-        pending &&
-        pending.threadId === threadId &&
-        pending.runId === runId &&
-        pending.content === trimmed
-      ) {
+      const pending = controller.getPendingSteer(threadId)
+      if (pending && pending.runId === runId && pending.content === trimmed) {
         clientRequestId = pending.clientRequestId
       } else {
         clientRequestId = crypto.randomUUID()
-        controller.pendingSteer = {
+        controller.setPendingSteer({
           threadId,
           runId,
           content: trimmed,
           clientRequestId,
-        }
+        })
       }
     }
-    await controller.steer({
-      ...openStore().runKey(),
-      threadId,
-      runId,
-      clientRequestId,
-      content: trimmed,
-    })
-    if (controller.pendingSteer?.clientRequestId === clientRequestId)
-      controller.pendingSteer = null
+    try {
+      await controller.steer({
+        ...openStore().runKey(),
+        threadId,
+        runId,
+        clientRequestId,
+        content: trimmed,
+      })
+    } catch (cause) {
+      if (
+        cause instanceof HarnessError &&
+        (cause.detail.action === ERROR_ACTIONS.stop ||
+          cause.detail.action === ERROR_ACTIONS.revise ||
+          cause.detail.action === ERROR_ACTIONS.reload)
+      ) {
+        controller.clearPendingSteer(threadId, clientRequestId)
+      }
+      throw cause
+    }
+    controller.clearPendingSteer(threadId, clientRequestId)
     return true
   }
   // Opens a spoken conversation in the open chat, as a turn would start it:

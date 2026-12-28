@@ -209,6 +209,15 @@ const BUNKER_TOOL_NAMES: ReadonlySet<string> = new Set(
   Object.values(BUNKER_TOOLS),
 )
 
+const MAX_PENDING_STEERS = 16
+
+export interface PendingSteer {
+  threadId: string
+  runId: string
+  content: string
+  clientRequestId: string
+}
+
 const hasBunkerToolCall = (
   message: ChatState['messages'][number] | undefined,
 ) =>
@@ -246,12 +255,7 @@ export class RunController {
   pending: { input: Turn; run?: DeviceRun } | null = null
   // The live research steering note awaiting confirmation, kept so a retry of
   // the same note reuses its idempotency nonce until accepted.
-  pendingSteer: {
-    threadId: string
-    runId: string
-    content: string
-    clientRequestId: string
-  } | null = null
+  private readonly pendingSteers = new Map<string, PendingSteer>()
   submission: Submission | null = null
   // A turn sent while the open chat's reply stops waits for it to stop.
   holding = false
@@ -304,7 +308,6 @@ export class RunController {
     this.followers.clear()
     this.starting = null
     this.pending = null
-    this.pendingSteer = null
     this.submission = null
     this.retryPreparation = null
     this.spoken?.abort()
@@ -860,8 +863,31 @@ export class RunController {
     }
   }
 
+  getPendingSteer(threadId: string): PendingSteer | undefined {
+    return this.pendingSteers.get(threadId)
+  }
+
+  setPendingSteer(entry: PendingSteer) {
+    this.pendingSteers.delete(entry.threadId)
+    if (this.pendingSteers.size >= MAX_PENDING_STEERS) {
+      const oldest = this.pendingSteers.keys().next().value
+      if (oldest !== undefined) this.pendingSteers.delete(oldest)
+    }
+    this.pendingSteers.set(entry.threadId, entry)
+  }
+
+  clearPendingSteer(threadId: string, clientRequestId: string) {
+    if (this.pendingSteers.get(threadId)?.clientRequestId === clientRequestId)
+      this.pendingSteers.delete(threadId)
+  }
+
   // A run that ended is not followed again after a reload.
   private forgetReceipt(runId?: string) {
+    if (runId) {
+      for (const [threadId, entry] of this.pendingSteers) {
+        if (entry.runId === runId) this.pendingSteers.delete(threadId)
+      }
+    }
     if (runId && this.receipt()?.runId === runId) this.clearReceipt()
   }
 

@@ -422,11 +422,11 @@ function subtopicTasksFromArgs(
   const tasks = isRecord(args) && Array.isArray(args.tasks) ? args.tasks : []
   return tasks.flatMap((entry, index) => {
     if (!isRecord(entry)) return []
-    const title =
+    const rawTitle =
       (typeof entry.title === 'string' && entry.title.trim()) ||
-      (typeof entry.question === 'string' &&
-        entry.question.trim().slice(0, SUBTOPIC_TITLE_LIMIT)) ||
+      (typeof entry.question === 'string' && entry.question.trim()) ||
       ''
+    const title = Array.from(rawTitle).slice(0, SUBTOPIC_TITLE_LIMIT).join('')
     if (!title) return []
     const id =
       (typeof entry.id === 'string' && entry.id.trim()) ||
@@ -512,10 +512,13 @@ function researchSubtopicsBlock(
     ? resultTasks.flatMap((entry, index) => {
         if (!isRecord(entry)) return []
         const fallback = argTasks[index]
-        const title =
+        const rawTitle =
           (typeof entry.title === 'string' && entry.title.trim()) ||
           fallback?.title ||
           ''
+        const title = Array.from(rawTitle)
+          .slice(0, SUBTOPIC_TITLE_LIMIT)
+          .join('')
         if (!title) return []
         const id =
           (typeof entry.id === 'string' && entry.id.trim()) ||
@@ -714,7 +717,7 @@ function toolBlock(
               : [],
           )
         : []
-    const sources = display
+    const sources = display?.sources?.length
       ? mapDisplaySources(display.sources)
       : mapDisplaySources(resultPages)
     const resultFailedEntries =

@@ -867,6 +867,53 @@ describe('Bunker deep research timeline steps', () => {
         ],
       },
     ])
+
+    const fallbackView = messageView(
+      reply([
+        {
+          id: 'd_fallback',
+          type: 'tool_call',
+          toolCallId: 'd_fallback',
+          name: 'web_download',
+          arguments: '{"url":"https://uscg.test/chart.pdf"}',
+          display: {
+            url: 'https://uscg.test/chart.pdf',
+            status: 'completed',
+            sources: [],
+          },
+          result: {
+            pages: [
+              {
+                url: 'https://uscg.test/chart.pdf',
+                title: 'USCG Chart',
+                injectionCheck: 'passed',
+              },
+            ],
+          },
+        },
+      ]),
+    )
+    expect(fallbackView.timeline).toEqual([
+      {
+        type: 'web_download',
+        id: 'd_fallback',
+        downloads: [
+          {
+            id: 'd_fallback',
+            url: 'https://uscg.test/chart.pdf',
+            status: 'completed',
+            injectionCheck: 'passed',
+            sources: [
+              {
+                url: 'https://uscg.test/chart.pdf',
+                title: 'USCG Chart',
+                injectionCheck: 'passed',
+              },
+            ],
+          },
+        ],
+      },
+    ])
   })
 
   it('tracks research_subtopics live progress notes while streaming and final task outcomes once completed', () => {
@@ -995,6 +1042,43 @@ describe('Bunker deep research timeline steps', () => {
           },
         ],
       },
+    ])
+
+    const longExplicitTitle = 'T'.repeat(140)
+    const truncatedTitle = 'T'.repeat(120)
+    const longTitleView = messageView(
+      reply([
+        {
+          id: 'sub_long',
+          type: 'tool_call',
+          toolCallId: 'sub_long',
+          name: 'research_subtopics',
+          arguments: JSON.stringify({
+            tasks: [
+              {
+                id: 'long-1',
+                title: longExplicitTitle,
+                question: 'Investigate beacons.',
+              },
+            ],
+          }),
+          progress: [`[${truncatedTitle}] completed (2 searches, 3 pages)`],
+        },
+      ]),
+      true,
+    )
+    expect(longTitleView.timeline).toEqual([
+      expect.objectContaining({
+        type: 'research_subtopics',
+        tasks: [
+          {
+            id: 'long-1',
+            title: truncatedTitle,
+            status: 'completed',
+            latestNote: 'completed (2 searches, 3 pages)',
+          },
+        ],
+      }),
     ])
   })
 
