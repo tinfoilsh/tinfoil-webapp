@@ -234,7 +234,10 @@ export class PanelConnection {
         }
         // A panel out of sight waits to be looked at, as it would only wake
         // a worker that is stopped again before anyone sees it.
-        if (document.visibilityState === 'hidden')
+        if (
+          document.visibilityState === 'hidden' &&
+          !this.view.task?.timer?.repeat
+        )
           document.addEventListener('visibilitychange', open)
         else
           waiting = setTimeout(
@@ -250,6 +253,7 @@ export class PanelConnection {
         owner: this.owner,
         windowId: this.windowId,
         ...(shown ? { shown } : {}),
+        ...(shown && reconnecting ? { reconnecting } : {}),
       })
       if (reconnecting && this.pendingDraft) {
         this.preservingOnReconnect = true

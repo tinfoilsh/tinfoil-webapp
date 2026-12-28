@@ -901,7 +901,13 @@ test('a connection the worker closed is made again, and what waited on the old o
   disconnect()
   await vi.waitFor(() => expect(connections).toBe(3))
   expect(sent).toEqual([
-    { type: 'hello', owner: 'alice', windowId: WINDOW, shown: 'task' },
+    {
+      type: 'hello',
+      owner: 'alice',
+      windowId: WINDOW,
+      shown: 'task',
+      reconnecting: true,
+    },
   ])
   close()
 })
@@ -1038,6 +1044,34 @@ test('a panel out of sight connects again only once it is looked at', async () =
   // Looking at it again later connects no second time.
   document.dispatchEvent(new Event('visibilitychange'))
   expect(connections).toBe(2)
+  close()
+})
+
+test('a hidden panel reconnects for a recurring check without waiting for visibility', async () => {
+  vi.useFakeTimers()
+  const { close } = connected()
+  const view = askedView({})
+  view.task!.timer = {
+    id: 'timer',
+    reason: 'Check delivery',
+    fireAt: new Date(Date.now() + 60_000).toISOString(),
+    repeat: true,
+    delaySeconds: 60,
+  }
+  answer({ type: 'state', view })
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  disconnect()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(connections).toBe(2)
+  expect(sent).toEqual([
+    {
+      type: 'hello',
+      owner: 'alice',
+      windowId: WINDOW,
+      shown: view.task!.id,
+      reconnecting: true,
+    },
+  ])
   close()
 })
 

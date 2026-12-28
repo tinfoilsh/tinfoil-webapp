@@ -189,7 +189,7 @@ test('extension controller schedules, fires, repeats, cancels, and clears timers
   const sentTurns: Turn[] = []
   let runSeq = 0
   let scheduleNext = true
-  const fireAt = new Date(Date.now() + 60_000).toISOString()
+  const fireAt = new Date().toISOString()
 
   client.events.mockImplementation(async function* (
     _path: string,
@@ -288,6 +288,22 @@ test('extension controller schedules, fires, repeats, cancels, and clears timers
   const taskId = afterFirst.task!.id
   expect(afterFirst.task?.timer?.reason).toBe('Check NVDA price')
 
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  await controller.refreshTimer()
+  expect(scheduled.at(-1)!.fireAtMs).toBeGreaterThan(Date.parse(fireAt))
+  await controller.fireTimer(taskId)
+  expect(cleared).toEqual([])
+  expect(scheduled).toHaveLength(3)
+  expect(scheduled.at(-1)!.fireAtMs).toBeGreaterThan(Date.now())
+  expect(sentTurns).toHaveLength(1)
+  expect((await store.get('alice', taskId))?.timer).toEqual(
+    afterFirst.task?.timer,
+  )
+  online.mockReturnValue(true)
+  await controller.refreshTimer()
+  expect(scheduled.at(-1)).toEqual({ taskId, fireAtMs: Date.parse(fireAt) })
+  scheduled.length = 0
+
   // Firing the repeating timer triggers a wake-up turn and re-arms the alarm.
   await controller.fireTimer(taskId)
   await until(
@@ -299,7 +315,8 @@ test('extension controller schedules, fires, repeats, cancels, and clears timers
   )
   expect(sentTurns).toHaveLength(2)
   expect(sentTurns[1].content).toBe('[Scheduled timer] Check NVDA price')
-  expect(scheduled).toHaveLength(2)
+  expect(scheduled).toHaveLength(1)
+  expect(scheduled.at(-1)!.fireAtMs).toBeGreaterThan(Date.parse(fireAt))
 
   // Explicit cancellation clears the alarm and removes the timer from the view.
   await controller.command({ kind: 'cancelTimer' })
