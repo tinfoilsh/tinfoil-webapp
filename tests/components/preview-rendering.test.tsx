@@ -143,6 +143,15 @@ describe('message formatting', () => {
   })
 })
 
+function previewedSvg(code: string) {
+  const { getByRole } = render(<CodeBlock code={code} language="svg" />)
+  const image = getByRole('img', { name: 'SVG preview' }) as HTMLImageElement
+  return new DOMParser().parseFromString(
+    decodeURIComponent(image.src.slice(image.src.indexOf(',') + 1)),
+    'image/svg+xml',
+  )
+}
+
 describe('code previews', () => {
   it.each([
     ['json', '{\n  "answer": 42,\n  "ready": true\n}'],
@@ -224,12 +233,7 @@ describe('code previews', () => {
  </g>
  <script>alert(1)</script>
 </svg>`
-    const { getByRole } = render(<CodeBlock code={code} language="svg" />)
-    const image = getByRole('img', { name: 'SVG preview' }) as HTMLImageElement
-    const document = new DOMParser().parseFromString(
-      decodeURIComponent(image.src.slice(image.src.indexOf(',') + 1)),
-      'image/svg+xml',
-    )
+    const document = previewedSvg(code)
     expect(document.querySelector('parsererror')).toBeNull()
     expect(
       [...document.querySelectorAll('use')].map((use) => [
@@ -245,29 +249,36 @@ describe('code previews', () => {
     expect(document.querySelector('script')).toBeNull()
   })
 
-  it('drops SVG copies that multiply, and keeps plain ones', () => {
-    const levels = [1, 2, 3].map(
-      (level) =>
-        `<g id="l${level}">${`<use href="#l${level - 1}"/>`.repeat(10)}</g>`,
+  it.each([
+    ['nested groups', '', '#l0', '#l1'],
+    [
+      'a harmless element with the same id first',
+      '<use href="#l0"><path id="l1" d="M0 0"/></use>',
+      '#l0',
+      '#l1',
+    ],
+    ['an escaped link', '<path id="%6c1" d="M0 0"/>', '#l0', '#%6c1'],
+    ['a second link', '', '#l0" xlink:href="#l0', '#l1" xlink:href="#l0'],
+  ])('drops SVG copies that multiply through %s', (_, decoy, inner, outer) => {
+    const document = previewedSvg(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path id="l0" d="M0 0L1 1"/>${decoy}<g id="l1"><use class="inner" href="${inner}"/></g><use class="outer" href="${outer}"/></svg>`,
     )
-    const code = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">
-<path id="l0" d="M0 0L1 1"/><use id="copy" href="#l0" x="5"/>
-<defs>${levels.join('')}</defs>
-<use href="#l3"/><use href="#copy"/><use href="#%6c3"/><use href="#l0" xlink:href="#l3"/>
-</svg>`
-    const { getByRole } = render(<CodeBlock code={code} language="svg" />)
-    const image = getByRole('img', { name: 'SVG preview' }) as HTMLImageElement
-    const document = new DOMParser().parseFromString(
-      decodeURIComponent(image.src.slice(image.src.indexOf(',') + 1)),
-      'image/svg+xml',
-    )
-    // The ten copies in the first level are of a plain path.
+    // Either end of the chain may go, but never may both stay.
     expect(
-      [...document.querySelectorAll('use')].map((use) => [
-        use.getAttribute('href'),
-        use.parentElement?.id,
-      ]),
-    ).toEqual([['#l0', ''], ...Array(10).fill(['#l0', 'l1'])])
+      document.querySelectorAll('use.inner, use.outer').length,
+    ).toBeLessThan(2)
+  })
+
+  it('keeps a marker that a chart defines as a copy of another marker', () => {
+    // Gnuplot defines its filled circle this way.
+    const document = previewedSvg(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><circle id="gpPt5" r="1"/><use xlink:href="#gpPt5" id="gpPt6" fill="blue"/></defs><g id="plot"><use xlink:href="#gpPt6" x="3" y="4"/></g></svg>`,
+    )
+    expect(
+      [...document.querySelectorAll('use')].map((use) =>
+        use.getAttributeNS('http://www.w3.org/1999/xlink', 'href'),
+      ),
+    ).toEqual(['#gpPt5', '#gpPt6'])
   })
 
   it('runs HTML previews on the sandbox origin, only after it is ready', () => {

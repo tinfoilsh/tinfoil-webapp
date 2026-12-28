@@ -1,8 +1,6 @@
 /** Render SVG in an image context so its layout stays within the preview. */
 import DOMPurify from 'isomorphic-dompurify'
 
-const MAX_COPIED_ELEMENTS = 50_000
-
 interface SvgPreviewProps {
   code: string
   className?: string
@@ -10,30 +8,32 @@ interface SvgPreviewProps {
 }
 
 /**
- * Keeps each <use> that copies plain shapes, as charts do for letters and
- * markers. A copy of a copy multiplies at every level, so a short SVG could
- * freeze the page.
+ * Charts place each letter and marker with <use>. A <use> inside something that
+ * is itself copied multiplies at every level, so a short SVG could freeze the
+ * page. Matching every element with a copied id, not only the first, leaves no
+ * duplicate id to hide behind.
  */
 function dropMultiplyingCopies(svg: Element) {
-  const byId = new Map<string, Element>()
-  for (const element of svg.querySelectorAll('[id]')) {
-    if (!byId.has(element.id)) byId.set(element.id, element)
-  }
-  let copied = 0
-  const dropped = [...svg.querySelectorAll('use')].filter((use) => {
-    if (copied > MAX_COPIED_ELEMENTS) return true
-    const links = [use.getAttribute('href'), use.getAttribute('xlink:href')]
-    const [link, ...others] = links.filter((value) => value !== null)
-    // Escapes and spaces could name an element this lookup misses.
-    if (!link || others.length > 0 || !/^#[\w.:-]+$/.test(link)) return true
-    const target = byId.get(link.slice(1))
-    if (!target || target.matches('use') || target.querySelector('use')) {
-      return true
+  const copiedIds = new Set<string>()
+  const placed: Element[] = []
+  for (const use of svg.querySelectorAll('use')) {
+    const links = [
+      use.getAttribute('href'),
+      use.getAttribute('xlink:href'),
+    ].filter((link) => link !== null)
+    // A browser would decode escapes and trim spaces before matching an id.
+    if (links.every((link) => /^#[\w.:-]+$/.test(link))) {
+      links.forEach((link) => copiedIds.add(link.slice(1)))
+      placed.push(use)
+    } else {
+      use.remove()
     }
-    copied += target.getElementsByTagName('*').length + 1
-    return copied > MAX_COPIED_ELEMENTS
-  })
-  dropped.forEach((use) => use.remove())
+  }
+  for (const use of placed) {
+    let parent = use.parentElement
+    while (parent && !copiedIds.has(parent.id)) parent = parent.parentElement
+    if (parent) use.remove()
+  }
 }
 
 export function SvgPreview({
@@ -43,8 +43,7 @@ export function SvgPreview({
 }: SvgPreviewProps) {
   const svg = DOMPurify.sanitize(code, {
     USE_PROFILES: { svg: true, svgFilters: true },
-    // Charts draw letters and shapes with <use>. In an <img> it runs no scripts
-    // and loads nothing from outside.
+    // In an <img>, <use> runs no scripts and loads nothing from outside.
     ADD_TAGS: ['style', 'use'],
     RETURN_DOM_FRAGMENT: true,
   })?.querySelector('svg')
