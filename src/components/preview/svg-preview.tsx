@@ -7,6 +7,9 @@ interface SvgPreviewProps {
   imageClassName?: string
 }
 
+// Gnuplot places a filled diamond as a copy of a copy of a copy of a square.
+const MAX_CHAINED_COPIES = 3
+
 /**
  * Charts place each letter and marker with <use>. A <use> inside something that
  * is itself copied multiplies at every level, and a long chain of them is slow
@@ -27,14 +30,20 @@ function dropRunawayCopies(svg: Element) {
     return []
   })
   const copiedIds = new Set(copies.flatMap(({ linkedIds }) => linkedIds))
-  const copyIds = new Set(copies.map(({ use }) => use.id))
-  for (const { use, linkedIds } of copies) {
-    const linksChain =
-      copiedIds.has(use.id) && linkedIds.some((id) => copyIds.has(id))
+  for (const { use } of copies) {
     let parent = use.parentElement
     while (parent && !copiedIds.has(parent.id)) parent = parent.parentElement
-    if (linksChain || parent) use.remove()
+    if (parent) use.remove()
   }
+  // Each pass keeps only the copies that link to one still in the list.
+  let chained = copies
+  for (let links = 0; links < MAX_CHAINED_COPIES; links++) {
+    const chainedIds = new Set(chained.map(({ use }) => use.id))
+    chained = chained.filter(({ linkedIds }) =>
+      linkedIds.some((id) => chainedIds.has(id)),
+    )
+  }
+  chained.forEach(({ use }) => use.remove())
 }
 
 export function SvgPreview({

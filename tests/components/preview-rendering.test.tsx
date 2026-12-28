@@ -289,23 +289,22 @@ describe('code previews', () => {
     const document = previewedSvg(
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path id="c0" d="M0 0L1 1"/>${chain.join('')}</svg>`,
     )
-    // The first copy is of a plain path. The last is copied by nothing.
     expect([...document.querySelectorAll('use')].map((use) => use.id)).toEqual([
       'c1',
-      'c400',
+      'c2',
+      'c3',
     ])
   })
 
-  it('keeps a marker that a chart defines as a copy of another marker', () => {
-    // Gnuplot defines its filled circle this way.
+  it('keeps the markers that gnuplot defines as copies of other markers', () => {
     const document = previewedSvg(
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><circle id="gpPt5" r="1"/><use xlink:href="#gpPt5" id="gpPt6" fill="blue"/></defs><g id="plot"><use xlink:href="#gpPt6" x="3" y="4"/></g></svg>`,
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><rect id="gpPt3" x="-1" y="-1" width="2" height="2"/><use xlink:href="#gpPt3" id="gpPt11" transform="rotate(45)"/><use xlink:href="#gpPt11" id="gpPt12" fill="blue"/></defs><g id="plot"><use xlink:href="#gpPt12" x="3" y="4"/></g></svg>`,
     )
     expect(
       [...document.querySelectorAll('use')].map((use) =>
         use.getAttributeNS('http://www.w3.org/1999/xlink', 'href'),
       ),
-    ).toEqual(['#gpPt5', '#gpPt6'])
+    ).toEqual(['#gpPt3', '#gpPt11', '#gpPt12'])
   })
 
   it('runs HTML previews on the sandbox origin, only after it is ready', () => {
