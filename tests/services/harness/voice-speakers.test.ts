@@ -104,7 +104,7 @@ describe('keptParts', () => {
     expect(
       keptParts([
         { speaker: 2, text: 'Hey. Are you still coming for dinner tonight?' },
-        { speaker: 1, text: 'Yes, I will be there at 8.' },
+        { speaker: 1, text: ' Yes, I will be there at 8. ' },
         { speaker: 1, text: 'Should I bring some wine?' },
       ]),
     ).toEqual([
@@ -129,70 +129,13 @@ describe('keptParts', () => {
     ])
   })
 
-  it('gives a sentence split between two voices to the one who said most of it', () => {
-    expect(
-      keptParts([
-        { speaker: 2, text: 'Tinfoil.' },
-        { speaker: 1, text: 'How far is' },
-        { speaker: 2, text: 'Sydney from Canberra?' },
-      ]),
-    ).toEqual([
-      { speaker: 2, text: 'Tinfoil. How far is Sydney from Canberra?' },
-    ])
-  })
+  it('leaves a sentence to the voices it came with: the harness says whose it is', () => {
+    const heard = [
+      { speaker: 1, text: 'Tin, how far is Sydney' },
+      { speaker: 2, text: 'from Canberra?' },
+    ]
 
-  it('counts words, not letters, for who said most of a sentence', () => {
-    expect(
-      keptParts([
-        { speaker: 1, text: 'Is it far to' },
-        { speaker: 2, text: 'Johannesburg international?' },
-      ]),
-    ).toEqual([
-      { speaker: 1, text: 'Is it far to Johannesburg international?' },
-    ])
-  })
-
-  it('leaves a whole sentence with its speaker when the next one is split', () => {
-    expect(
-      keptParts([
-        { speaker: 1, text: 'Hello there. I think' },
-        { speaker: 2, text: 'we should really go now.' },
-        { speaker: 2, text: 'Come on.' },
-      ]),
-    ).toEqual([
-      { speaker: 1, text: 'Hello there.' },
-      { speaker: 2, text: 'I think we should really go now. Come on.' },
-    ])
-  })
-
-  it('keeps a number with a point in it whole', () => {
-    expect(
-      keptParts([
-        { speaker: 1, text: 'It costs 1.5 dollars. Is that' },
-        { speaker: 2, text: 'fine with you now?' },
-      ]),
-    ).toEqual([
-      { speaker: 1, text: 'It costs 1.5 dollars.' },
-      { speaker: 2, text: 'Is that fine with you now?' },
-    ])
-  })
-
-  it('reads a long run of marks that close nothing in one pass', () => {
-    const marks = '!'.repeat(200_000)
-
-    expect(keptParts([{ speaker: 1, text: `${marks}a` }])).toEqual([
-      { speaker: 1, text: `${marks}a` },
-    ])
-  })
-
-  it('gives an evenly split sentence to the speaker before it', () => {
-    expect(
-      keptParts([
-        { speaker: 1, text: 'Okay.' },
-        { speaker: 2, text: 'one' },
-        { speaker: 1, text: 'two' },
-      ]),
-    ).toEqual([{ speaker: 1, text: 'Okay. one two' }])
+    expect(keptParts(heard)).toEqual(heard)
   })
 
   it('holds nothing without words', () => {

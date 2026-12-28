@@ -12,13 +12,8 @@ export interface SpokenPart {
 const SPEAKER_LABEL = /^Speaker (\d{1,3})$/
 // What sets the words of two speakers apart in a spoken question's content.
 const SPEAKER_BREAK = '\n\n'
-// What closes a sentence, and what may follow it before the next one.
-const SENTENCE_CLOSERS = '.?!…'
-const AFTER_A_CLOSER = `${SENTENCE_CLOSERS}"')]`
-const SPACE = /\s/u
 
 const wordList = (text: string) => text.split(/\s+/u).filter(Boolean)
-const wordsOf = (text: string) => wordList(text).length
 
 /**
  * A part of a turn as the voice session reports it, with the number of the
@@ -85,75 +80,21 @@ export function partsAfter(parts: HeardPart[], shown: string): HeardPart[] {
 }
 
 /**
- * A text cut into its sentences, and whether each is closed: by a point or
- * the like that a space or the end of the text follows. A point inside a
- * word or a number, as in 1.5, closes nothing.
- */
-function sentencesOf(text: string): { text: string; closed: boolean }[] {
-  const sentences: { text: string; closed: boolean }[] = []
-  let start = 0
-  for (let at = 0; at < text.length; at++) {
-    if (!SENTENCE_CLOSERS.includes(text[at])) continue
-    let end = at + 1
-    while (end < text.length && AFTER_A_CLOSER.includes(text[end])) end++
-    if (end === text.length || SPACE.test(text[end])) {
-      sentences.push({ text: text.slice(start, end).trim(), closed: true })
-      start = end
-    }
-    at = end - 1
-  }
-  const rest = text.slice(start).trim()
-  if (rest) sentences.push({ text: rest, closed: false })
-  return sentences
-}
-
-/** Who said most words of a sentence, or the speaker before it on a tie. */
-function mostSaid(pieces: SpokenPart[], before: number | undefined): number {
-  const said = new Map<number, number>()
-  for (const { speaker, text } of pieces)
-    said.set(speaker, (said.get(speaker) ?? 0) + wordsOf(text))
-  const most = Math.max(...said.values())
-  const leading = [...said.keys()].filter(
-    (speaker) => said.get(speaker) === most,
-  )
-  return before !== undefined && leading.includes(before) ? before : leading[0]
-}
-
-/**
- * Gives each sentence to one speaker. A short turn can come split in the
- * middle of a sentence: such a sentence goes whole to the speaker who said
- * most of its words, and the sentences around it stay whose they were.
- */
-function settled(parts: SpokenPart[]): SpokenPart[] {
-  const pieces = parts.flatMap(({ speaker, text }) =>
-    sentencesOf(text).map((sentence) => ({ speaker, ...sentence })),
-  )
-  const whole: SpokenPart[] = []
-  for (let at = 0; at < pieces.length;) {
-    let end = at
-    while (end < pieces.length - 1 && !pieces[end].closed) end++
-    const sentence = pieces.slice(at, end + 1)
-    const last = whole.at(-1)
-    const speaker = mostSaid(sentence, last?.speaker)
-    const text = sentence.map((piece) => piece.text).join(' ')
-    if (last?.speaker === speaker) last.text += ` ${text}`
-    else whole.push({ speaker, text })
-    at = end + 1
-  }
-  return whole
-}
-
-/**
  * The parts of a spoken question that different people said, in order, or
  * null when it holds no words. A part of no known speaker goes on with the
- * one before it.
+ * one before it, and what one speaker said in a row is one part.
  */
 export function keptParts(spoken: HeardPart[]): SpokenPart[] | null {
   const parts: SpokenPart[] = []
-  for (const { speaker, text } of spoken)
-    if (text.trim())
-      parts.push({ speaker: speaker ?? parts.at(-1)?.speaker ?? 1, text })
-  return parts.length > 0 ? settled(parts) : null
+  for (const part of spoken) {
+    const text = part.text.trim()
+    if (!text) continue
+    const last = parts.at(-1)
+    const speaker = part.speaker ?? last?.speaker ?? 1
+    if (last?.speaker === speaker) last.text += ` ${text}`
+    else parts.push({ speaker, text })
+  }
+  return parts.length > 0 ? parts : null
 }
 
 // The shades that set speakers apart, in the order they are given: blue,
