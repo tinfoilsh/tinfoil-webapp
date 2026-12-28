@@ -3226,6 +3226,7 @@ export class BrowserDriver {
         this.send(session, 'Runtime.callFunctionOn', {
           objectId,
           functionDeclaration: selectText.toString(),
+          awaitPromise: true,
           returnByValue: true,
         }),
       )
