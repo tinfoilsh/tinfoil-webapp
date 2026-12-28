@@ -32,9 +32,9 @@ import {
   TfTinSad,
 } from '@tinfoilsh/tinfoil-icons'
 import {
-  TfCloudFaceAnimated,
   TfCopyAnimated,
   TfLockLockedAnimated,
+  TfRefreshTwoArrowsAnimated,
   TfShieldCheckAnimated,
 } from '@tinfoilsh/tinfoil-icons/animated'
 import { AnimatePresence, motion } from 'framer-motion'
@@ -495,7 +495,7 @@ ${generatedKey.replace('key_', '')}
 
   const renderIntroStep = () => (
     <div className="flex h-full flex-col gap-6">
-      <TfCloudFaceAnimated
+      <TfRefreshTwoArrowsAnimated
         animation="appear"
         className={ILLUSTRATION_ICON_CLASS_NAME}
         aria-hidden="true"
