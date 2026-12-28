@@ -728,12 +728,16 @@ export class HarnessClient {
         throw cause
       }
     }
+    // The harness cleans up every stored chat, even before the session
+    // advertises Bunker support. Unflagged bulk requests have no deadline.
     const bunkerDelete =
-      (path === ROUTES.delete || path === ROUTES.deleteAll) &&
       typeof input === 'object' &&
       input !== null &&
-      'bunker' in input &&
-      input.bunker === true
+      ((path === ROUTES.delete &&
+        !('local' in input && input.local === true)) ||
+        (path === ROUTES.deleteAll &&
+          'bunker' in input &&
+          input.bunker === true))
     return bunkerDelete || PROMPT_ROUTES.has(path)
       ? withDeadline(
           (bunkerDelete ? BUNKER_DELETE_TIMEOUT_MS : REQUEST_TIMEOUT_MS) +
