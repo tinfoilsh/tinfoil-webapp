@@ -352,6 +352,7 @@ export function usePasskeyBackup({
       backupWarningDismissedFlag.clear()
       passkeyChoiceRef.current = null
       if (isMountedRef.current) {
+        setSettledSnapshot(null)
         setState({
           passkeyActive: false,
           passkeyRecoveryNeeded: false,
@@ -897,6 +898,7 @@ export function usePasskeyBackup({
       encryptionKey: initializationEncryptionKey,
     }
     initializedPasskeySnapshotRef.current = initializationSnapshot
+    setSettledSnapshot(null)
 
     const isCurrentInitialization = () =>
       isMountedRef.current &&
@@ -1777,7 +1779,7 @@ export function usePasskeyBackup({
     initialized &&
     !!isSignedIn &&
     !!user?.id &&
-    (settledSnapshot === null ||
+    (settledSnapshot?.userId !== user.id ||
       settledSnapshot.encryptionKey !== encryptionKey)
 
   return {

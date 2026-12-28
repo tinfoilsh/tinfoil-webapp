@@ -648,6 +648,9 @@ describe('usePasskeyBackup', () => {
 
   it('reports passkeyCheckPending until passkey initialization settles', async () => {
     let resolvePrf!: (supported: boolean) => void
+    let resolveDeviceState!: (
+      state: 'this-device' | 'other-device-only' | 'empty',
+    ) => void
     mocks.isPrfSupported.mockReturnValueOnce(
       new Promise<boolean>((resolve) => {
         resolvePrf = resolve
@@ -657,7 +660,11 @@ describe('usePasskeyBackup', () => {
       canWrite: true,
       remoteState: 'exists',
     })
-    mocks.getPasskeyDeviceState.mockResolvedValueOnce('this-device')
+    mocks.getPasskeyDeviceState.mockReturnValueOnce(
+      new Promise<'this-device' | 'other-device-only' | 'empty'>((resolve) => {
+        resolveDeviceState = resolve
+      }),
+    )
 
     const { result } = renderHook(() =>
       usePasskeyBackup({ ...baseOptions, encryptionKey: 'key_existing' }),
@@ -666,6 +673,14 @@ describe('usePasskeyBackup', () => {
 
     await act(async () => {
       resolvePrf(true)
+    })
+    await waitFor(() =>
+      expect(mocks.getPasskeyDeviceState).toHaveBeenCalledOnce(),
+    )
+    expect(result.current.passkeyCheckPending).toBe(true)
+
+    await act(async () => {
+      resolveDeviceState('this-device')
     })
 
     await waitFor(() => {
