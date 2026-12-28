@@ -642,7 +642,8 @@ it('sends a live note without replacing the running Bunker reply or its earlier 
   const basePost = client.post.getMockImplementation()
   client.post.mockImplementation(
     async (path: string, body: unknown, signal?: AbortSignal) => {
-      if (path === '/v1/threads/steer') return { accepted: true }
+      if (path === '/v1/threads/steer')
+        return { accepted: true, toolCallId: 'steer-1' }
       if (basePost) return basePost(path, body, signal)
       throw new Error(`Unexpected POST ${path}`)
     },

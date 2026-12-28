@@ -6,6 +6,10 @@ info:
   description: |
     The protocol between Tinfoil Chat clients and the harness enclave.
 
+    Model selections in chats, profiles and presets use the current model ID.
+    The harness accepts `deepseek-v4-1-flash-1214` as `deepseek-v4-1-flash`.
+    Earlier replies keep the model ID recorded when they were generated.
+
     Every chat request is a POST through an attested, EHBP-sealed transport, so
     bodies are end-to-end encrypted between the client and the enclave while
     headers are visible to the gateway. Headers carry only what is not private:
@@ -245,7 +249,7 @@ paths:
       operationId: turn
       summary: Run a turn
       tags: [runs]
-      description: Starts a run that carries out one user action on a chat, and streams it. A run lasts at most thirty minutes; one whose time runs out ends with RUN_TIMEOUT, keeping what it replied. While the enclave is low on memory, a new turn is refused with SERVICE_BUSY and a retryAfter, so the replies already running can finish; a request sent again for a turn already started still follows its run. First-party Chat allows four active replies per user across devices and workspaces. Once reported uncached input and output reach 512,000 tokens in a clock minute across models, new replies wait until the next minute. Either limit refuses a new start with HTTP 429, RATE_LIMITED and retryAfter. Queued turns are checked when they start and report a refusal through RUN_ERROR.
+      description: Starts a run that carries out one user action on a chat, and streams it. A non-research run lasts at most thirty minutes; one whose time runs out ends with RUN_TIMEOUT, keeping what it replied. While the enclave is low on memory, a new turn is refused with SERVICE_BUSY and a retryAfter, so the replies already running can finish; a request sent again for a turn already started still follows its run. First-party Chat allows four active replies per user across devices and workspaces. Once reported uncached input and output reach 512,000 tokens in a clock minute across models, new replies wait until the next minute. Either limit refuses a new start with HTTP 429, RATE_LIMITED and retryAfter. Queued turns are checked when they start and report a refusal through RUN_ERROR.
       requestBody:
         required: true
         content:
@@ -342,14 +346,15 @@ paths:
             schema: {$ref: "#/components/schemas/SteerInput"}
       responses:
         "200":
-          description: The steering instruction was accepted.
+          description: The steering instruction was accepted. An identical retry returns the same toolCallId.
           content:
             application/json:
               schema:
                 type: object
-                required: [accepted]
+                required: [accepted, toolCallId]
                 properties:
                   accepted: {const: true}
+                  toolCallId: {type: string, minLength: 1, description: "The ID of the research_steer timeline block emitted when the instruction is applied."}
         default: {$ref: "#/components/responses/Error"}
 
   /v1/threads/follow:
@@ -2505,6 +2510,7 @@ components:
             - CONNECTOR_UNSUPPORTED
             - CONTEXT_TOO_LARGE
             - CREDENTIAL_REQUIRED
+            - EMPTY_REPLY
             - IMPORT_INVALID
             - IMPORT_TOO_LARGE
             - KEY_MISMATCH
@@ -2835,7 +2841,7 @@ components:
         local: {type: boolean, description: "The chat is kept on the device, which sends it as thread."}
         thread: {$ref: "#/components/schemas/ThreadInput"}
         profile: {$ref: "#/components/schemas/ProfileInput"}
-        projectId: {type: [string, "null"]}
+        projectId: {type: [string, "null"], description: "The project a new stored chat is filed under, whose instructions and documents its replies read. It is read only from the turn that creates the chat: a chat that exists keeps its own project, which /v1/threads/update changes, and an ask reads the project of the chat it asks about. A turn with local that names a project is refused, as device chats are in no project."}
         presetId: {type: [string, "null"]}
         content: {type: string, description: "A send without content, a quote or an attachment sends only the answers the user changed since their last question, and is refused when there are none. At most 1 MiB of UTF-8."}
         quote: {type: string, description: "At most 1 MiB of UTF-8."}
