@@ -622,7 +622,7 @@ test('a panel that picks a chat no panel shows opens it for itself, leaving the 
   expect(left.task?.id).toBe(later.turn!.threadId)
 })
 
-test('an alarm that wakes the worker before its panel returns runs once in the original tab', async () => {
+async function savedCheck() {
   const store = new TaskStore(crypto.randomUUID())
   const owner = 'alice'
   const id = 'watch'
@@ -646,6 +646,29 @@ test('an alarm that wakes the worker before its panel returns runs once in the o
     model: MODEL,
     effort: 'low',
   })
+  return { store, owner, id, tab }
+}
+
+test('opening a stored chat in a new panel discards its old timer and tab', async () => {
+  const { store, owner, id } = await savedCheck()
+  const { host, opened } = setup(store)
+  const panel = openedOn(host, id)
+  await panel.until((view) => !!view.session)
+  await host.fireTimer(owner, id)
+  expect((await store.get(owner, id))?.timer).toBeUndefined()
+  expect(opened[0].browsers).toEqual([])
+  const run = heldRun(opened[0].service)
+  panel.say({ type: 'command', id: 'resume', command: { kind: 'resume' } })
+  await panel.until((view) => view.task?.phase === 'running' && !!run.turn)
+  expect(opened[0].browsers).toEqual([
+    { windowId: WINDOW, tab: shownIn(WINDOW), chat: id },
+  ])
+  run.finish()
+  await panel.until((view) => view.task?.phase === 'completed')
+})
+
+test('an alarm that wakes the worker before its panel returns runs once in the original tab', async () => {
+  const { store, owner, id, tab } = await savedCheck()
   const alarms = new Map<string, number>()
   vi.stubGlobal('chrome', {
     alarms: {
@@ -660,7 +683,14 @@ test('an alarm that wakes the worker before its panel returns runs once in the o
   )
   const { host, opened } = setup(store, scheduler)
   await host.fireTimer(owner, id)
-  const panel = openedOn(host, id)
+  const panel = connect(host)
+  panel.say({
+    type: 'hello',
+    owner,
+    windowId: WINDOW,
+    shown: id,
+    reconnecting: true,
+  })
   const run = heldRun(opened[0].service)
   await panel.until((view) => view.task?.phase === 'running' && !!run.turn)
   expect(run.turn?.content).toBe('[Scheduled timer] Check build')

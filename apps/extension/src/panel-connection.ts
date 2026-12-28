@@ -253,6 +253,7 @@ export class PanelConnection {
         owner: this.owner,
         windowId: this.windowId,
         ...(shown ? { shown } : {}),
+        ...(shown && reconnecting ? { reconnecting } : {}),
       })
       if (reconnecting && this.pendingDraft) {
         this.preservingOnReconnect = true

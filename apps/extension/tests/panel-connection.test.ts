@@ -901,7 +901,13 @@ test('a connection the worker closed is made again, and what waited on the old o
   disconnect()
   await vi.waitFor(() => expect(connections).toBe(3))
   expect(sent).toEqual([
-    { type: 'hello', owner: 'alice', windowId: WINDOW, shown: 'task' },
+    {
+      type: 'hello',
+      owner: 'alice',
+      windowId: WINDOW,
+      shown: 'task',
+      reconnecting: true,
+    },
   ])
   close()
 })
@@ -1058,7 +1064,13 @@ test('a hidden panel reconnects for a recurring check without waiting for visibi
   await vi.advanceTimersByTimeAsync(0)
   expect(connections).toBe(2)
   expect(sent).toEqual([
-    { type: 'hello', owner: 'alice', windowId: WINDOW, shown: view.task!.id },
+    {
+      type: 'hello',
+      owner: 'alice',
+      windowId: WINDOW,
+      shown: view.task!.id,
+      reconnecting: true,
+    },
   ])
   close()
 })

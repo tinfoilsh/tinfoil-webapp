@@ -262,17 +262,22 @@ export class TaskController {
   initialize(
     after: Promise<void> = Promise.resolve(),
     shown?: string,
+    reconnecting = false,
   ): Promise<void> {
     // A task stopped while its chat opens is not taken up again.
     const generation = this.generation
     const pending = this.transitions
       .then(() => after)
-      .then(() => this.load(generation, shown))
+      .then(() => this.load(generation, reconnecting, shown))
     this.transitions = pending.catch(() => undefined)
     return pending
   }
 
-  private async load(generation: number, shown?: string) {
+  private async load(
+    generation: number,
+    reconnecting: boolean,
+    shown?: string,
+  ) {
     await this.chats.read()
     // A chat closed while it opened has left the account's chats, and opens
     // none of them: one it opened now would stay open for no panel.
@@ -285,8 +290,12 @@ export class TaskController {
         ? await this.store.get(this.owner, shown)
         : undefined
     if (this.task?.timer && !this.disposed) {
-      this.tab = this.task.tab
-      await this.restoreTaskTimer(this.task)
+      // Only a surviving panel knows this timer belongs to the same browser
+      // session. A stored chat can outlive its tab numbers.
+      if (reconnecting) {
+        this.tab = this.task.tab
+        await this.restoreTaskTimer(this.task)
+      } else await this.cancelLeavingTimer(this.task)
     }
     // The panel is still open on the task, so the task goes on in it.
     const left = cutOff ? this.task : undefined
@@ -649,7 +658,10 @@ export class TaskController {
             ? await this.store.get(this.owner, command.id)
             : undefined
         // The task of another chat starts in a tab of its own.
-        this.tab = undefined
+        if (this.task?.id !== left?.id) {
+          this.tab = undefined
+          if (this.task?.timer) await this.cancelLeavingTimer(this.task)
+        }
         await this.emit()
       }
     }
