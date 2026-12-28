@@ -598,7 +598,7 @@ export function useThread(
   const state = useStore(controller.view)
   const [steering, setSteering] = useState<{
     runId: string
-    notes: (TimelineResearchSteerBlock & { occurrence: number })[]
+    notes: TimelineResearchSteerBlock[]
   } | null>(null)
   if (
     steering &&
@@ -1125,14 +1125,13 @@ export function useThread(
   const canSteerResearch = steerKind === 'research'
   // The server records each accepted note at the next tool boundary. Until
   // then show it on the same reply, without changing the stream or its cursor.
-  const appliedCount = (text: string) =>
-    streamingTimeline.filter(
-      (block) => block.type === 'research_steer' && block.content === text,
-    ).length
   if (streamingReplyView && steering && steering.runId === state.runId) {
-    const waiting = steering.notes.filter(
-      (note) => appliedCount(note.content) < note.occurrence,
+    const applied = new Set(
+      streamingTimeline.flatMap((block) =>
+        block.type === 'research_steer' ? [block.id] : [],
+      ),
     )
+    const waiting = steering.notes.filter((note) => !applied.has(note.id))
     if (waiting.length) {
       messages[messages.length - 1] = {
         ...streamingReplyView,
@@ -1142,23 +1141,21 @@ export function useThread(
   }
   async function steer(content: string, explicitRequestId?: string) {
     const runId = state.runId
-    const text = content.trim()
-    const applied = appliedCount(text)
     const shown = controller.track()
-    const accepted = await turns.steer(content, explicitRequestId)
+    const receipt = await turns.steer(content, explicitRequestId)
+    if (!receipt?.accepted) return false
+    const id = receipt.toolCallId
     if (
-      accepted &&
+      id &&
       steerKind === 'bunker' &&
       runId &&
       shown() &&
       controller.view.get().runId === runId &&
       controller.view.get().status === 'streaming'
     ) {
-      const id = crypto.randomUUID()
       setSteering((current) => {
         const notes = current?.runId === runId ? current.notes : []
-        const previous = notes.findLast((note) => note.content === text)
-        const occurrence = Math.max(applied, previous?.occurrence ?? 0) + 1
+        if (notes.some((note) => note.id === id)) return current
         return {
           runId,
           notes: [
@@ -1166,15 +1163,14 @@ export function useThread(
             {
               type: 'research_steer',
               id,
-              content: text,
-              occurrence,
+              content: content.trim(),
               awaitingStep: true,
             },
           ],
         }
       })
     }
-    return accepted
+    return true
   }
   // The open chat is as recent as the latest message it shows, as one just
   // sent, before the list reports it.

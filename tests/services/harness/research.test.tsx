@@ -1,5 +1,11 @@
 import { HarnessError } from '@/services/harness/sse'
-import type { Frame, Session, Thread, Turn } from '@/services/harness/types'
+import type {
+  Frame,
+  Session,
+  SteerInput,
+  Thread,
+  Turn,
+} from '@/services/harness/types'
 import { useThread } from '@/services/harness/use-thread'
 import { setCloudSyncEnabled } from '@/utils/cloud-sync-settings'
 import { act, renderHook, waitFor } from '@testing-library/react'
@@ -117,6 +123,162 @@ async function openCloud(
 }
 
 resetChatStoresAroundEachTest()
+
+it('matches a retried Bunker note to its streamed ID and keeps a new identical note separate', async () => {
+  const hook = await openCloud({
+    ...bunkerResearching,
+    features: { ...bunkerResearching.features, bunkerSteer: true },
+  })
+  const text = 'Keep the original format'
+  const runId = 'live-bunker'
+  let applyFirst!: () => void
+  const first = new Promise<void>((resolve) => {
+    applyFirst = resolve
+  })
+  let finish!: () => void
+  const last = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  client.events.mockImplementationOnce(async function* () {
+    let id = 0
+    yield {
+      id: id++,
+      event: {
+        type: 'RUN_STARTED',
+        threadId: THREAD_ID,
+        runId,
+        instance: 'instance-1',
+      },
+    }
+    yield {
+      id: id++,
+      event: {
+        type: 'TOOL_CALL_START',
+        toolCallId: 'command',
+        toolCallName: 'remote_bash',
+        parentMessageId: 'answer',
+      },
+    }
+    yield {
+      id: id++,
+      event: {
+        type: 'TOOL_CALL_ARGS',
+        toolCallId: 'command',
+        delta: '{"script":"ls","summary":"Checking files"}',
+      },
+    }
+    yield { id: id++, event: { type: 'TOOL_CALL_END', toolCallId: 'command' } }
+    await first
+    yield {
+      id: id++,
+      event: {
+        type: 'TOOL_CALL_RESULT',
+        toolCallId: 'command',
+        messageId: 'result',
+        role: 'tool',
+        content: '{"exitCode":0}',
+      },
+    }
+    for (const toolCallId of ['one', 'two']) {
+      if (toolCallId === 'two') await last
+      yield {
+        id: id++,
+        event: {
+          type: 'TOOL_CALL_START',
+          toolCallId,
+          toolCallName: 'research_steer',
+          parentMessageId: 'answer',
+        },
+      }
+      yield {
+        id: id++,
+        event: {
+          type: 'TOOL_CALL_ARGS',
+          toolCallId,
+          delta: JSON.stringify({ content: text }),
+        },
+      }
+      yield { id: id++, event: { type: 'TOOL_CALL_END', toolCallId } }
+      yield {
+        id: id++,
+        event: {
+          type: 'TOOL_CALL_RESULT',
+          toolCallId,
+          messageId: `result-${toolCallId}`,
+          role: 'tool',
+          content: '{"status":"applied"}',
+        },
+      }
+    }
+    yield {
+      id,
+      event: {
+        type: 'RUN_FINISHED',
+        threadId: THREAD_ID,
+        runId,
+        metadata: { messages: [{ id: 'answer' }] },
+      },
+    }
+  })
+  let sending!: Promise<boolean> | undefined
+  act(() => {
+    sending = hook.result.current.send({ content: 'Review my files', options })
+  })
+  await waitFor(() => expect(hook.result.current.steerKind).toBe('bunker'))
+  const requests: string[] = []
+  const basePost = client.post.getMockImplementation()
+  client.post.mockImplementation(
+    async (path: string, body: unknown, signal?: AbortSignal) => {
+      if (path !== '/v1/threads/steer') {
+        if (basePost) return basePost(path, body, signal)
+        throw new Error(`Unexpected ${path}`)
+      }
+      const { clientRequestId } = body as SteerInput
+      requests.push(clientRequestId)
+      if (requests.length === 1)
+        throw new HarnessError({
+          code: 'CONNECTION',
+          action: 'retry',
+          message: 'Lost acknowledgment',
+        })
+      return {
+        accepted: true,
+        toolCallId: clientRequestId === requests[0] ? 'one' : 'two',
+      }
+    },
+  )
+  const notes = () =>
+    hook.result.current.chat.messages
+      .at(-1)
+      ?.timeline?.filter((block) => block.type === 'research_steer')
+      .map((block) => [block.id, block.content, !!block.awaitingStep])
+  await expect(hook.result.current.steer(text)).rejects.toMatchObject({
+    code: 'CONNECTION',
+  })
+  applyFirst()
+  await waitFor(() => expect(notes()).toEqual([['one', text, false]]))
+  await act(async () => {
+    await hook.result.current.steer(text)
+  })
+  expect(requests[1]).toEqual(requests[0])
+  expect(notes()).toEqual([['one', text, false]])
+  await act(async () => {
+    await hook.result.current.steer(text)
+  })
+  expect(requests[2]).not.toEqual(requests[0])
+  expect(notes()).toEqual([
+    ['one', text, false],
+    ['two', text, true],
+  ])
+  await act(async () => {
+    finish()
+    await sending
+  })
+  expect(notes()).toEqual([
+    ['one', text, false],
+    ['two', text, false],
+  ])
+})
 
 describe('deep research', () => {
   it('asks for deep research once, with the question it was turned on for', async () => {

@@ -89,7 +89,7 @@ export interface paths {
     put?: never
     /**
      * Run a turn
-     * @description Starts a run that carries out one user action on a chat, and streams it. A run lasts at most thirty minutes; one whose time runs out ends with RUN_TIMEOUT, keeping what it replied. While the enclave is low on memory, a new turn is refused with SERVICE_BUSY and a retryAfter, so the replies already running can finish; a request sent again for a turn already started still follows its run. First-party Chat allows four active replies per user across devices and workspaces. Once reported uncached input and output reach 512,000 tokens in a clock minute across models, new replies wait until the next minute. Either limit refuses a new start with HTTP 429, RATE_LIMITED and retryAfter. Queued turns are checked when they start and report a refusal through RUN_ERROR.
+     * @description Starts a run that carries out one user action on a chat, and streams it. A non-research run lasts at most thirty minutes; one whose time runs out ends with RUN_TIMEOUT, keeping what it replied. While the enclave is low on memory, a new turn is refused with SERVICE_BUSY and a retryAfter, so the replies already running can finish; a request sent again for a turn already started still follows its run. First-party Chat allows four active replies per user across devices and workspaces. Once reported uncached input and output reach 512,000 tokens in a clock minute across models, new replies wait until the next minute. Either limit refuses a new start with HTTP 429, RATE_LIMITED and retryAfter. Queued turns are checked when they start and report a refusal through RUN_ERROR.
      */
     post: operations['turn']
     delete?: never
@@ -1665,6 +1665,7 @@ export interface components {
           | 'CONNECTOR_UNSUPPORTED'
           | 'CONTEXT_TOO_LARGE'
           | 'CREDENTIAL_REQUIRED'
+          | 'EMPTY_REPLY'
           | 'IMPORT_INVALID'
           | 'IMPORT_TOO_LARGE'
           | 'KEY_MISMATCH'
@@ -1948,6 +1949,7 @@ export interface components {
       local?: boolean
       thread?: components['schemas']['ThreadInput']
       profile?: components['schemas']['ProfileInput']
+      /** @description The project a new stored chat is filed under, whose instructions and documents its replies read. It is read only from the turn that creates the chat: a chat that exists keeps its own project, which /v1/threads/update changes, and an ask reads the project of the chat it asks about. A turn with local that names a project is refused, as device chats are in no project. */
       projectId?: string | null
       presetId?: string | null
       /** @description A send without content, a quote or an attachment sends only the answers the user changed since their last question, and is refused when there are none. At most 1 MiB of UTF-8. */
@@ -3817,7 +3819,7 @@ export interface operations {
       }
     }
     responses: {
-      /** @description The steering instruction was accepted. */
+      /** @description The steering instruction was accepted. An identical retry returns the same toolCallId. */
       200: {
         headers: {
           [name: string]: unknown
@@ -3826,6 +3828,8 @@ export interface operations {
           'application/json': {
             /** @constant */
             accepted: true
+            /** @description The ID of the research_steer timeline block emitted when the instruction is applied. */
+            toolCallId: string
           }
         }
       }

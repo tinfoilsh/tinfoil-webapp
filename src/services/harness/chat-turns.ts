@@ -726,7 +726,7 @@ export function chatTurns({
   // run, without stopping it or starting another turn.
   async function steer(content: string, explicitRequestId?: string) {
     const trimmed = content.trim()
-    if (!trimmed) return false
+    if (!trimmed) return null
     const threads = openStore()
     const current = open.get()
     const state = controller.view.get()
@@ -764,13 +764,15 @@ export function chatTurns({
       }
     }
     try {
-      await controller.steer({
+      const receipt = await controller.steer({
         ...openStore().runKey(),
         threadId,
         runId,
         clientRequestId,
         content: trimmed,
       })
+      controller.clearPendingSteer(threadId, clientRequestId)
+      return receipt
     } catch (cause) {
       if (
         cause instanceof HarnessError &&
@@ -782,8 +784,6 @@ export function chatTurns({
       }
       throw cause
     }
-    controller.clearPendingSteer(threadId, clientRequestId)
-    return true
   }
   // Opens a spoken conversation in the open chat, as a turn would start it:
   // a new chat takes its id and its prompt's settings. The harness answers
