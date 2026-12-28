@@ -174,23 +174,49 @@ test('moves the welcome voice button off the primary fill without a background t
   )
   expect(primaryBg).not.toBe('rgba(0, 0, 0, 0)')
 
+  await page.evaluate(() => {
+    const win = window as Window & { __voiceTransitions?: string[] }
+    win.__voiceTransitions = []
+    document.addEventListener('transitionrun', (event) => {
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.getAttribute('aria-label') === 'Start voice conversation'
+      ) {
+        win.__voiceTransitions?.push(event.propertyName)
+      }
+    })
+  })
+
+  const waitFramesAndRead = () =>
+    voice.evaluate(
+      (el) =>
+        new Promise<{ backgroundColor: string; transitions: string[] }>(
+          (resolve) =>
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() =>
+                resolve({
+                  backgroundColor: getComputedStyle(el).backgroundColor,
+                  transitions: [
+                    ...((window as Window & { __voiceTransitions?: string[] })
+                      .__voiceTransitions ?? []),
+                  ],
+                }),
+              ),
+            ),
+        ),
+    )
+
   await draft.fill('a')
   await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
 
-  const afterTyping = await voice.evaluate((el) => ({
-    backgroundColor: getComputedStyle(el).backgroundColor,
-    animations: el.getAnimations().length,
-  }))
+  const afterTyping = await waitFramesAndRead()
   expect(afterTyping.backgroundColor).toBe('rgba(0, 0, 0, 0)')
-  expect(afterTyping.animations).toBe(0)
+  expect(afterTyping.transitions).toEqual([])
 
   await draft.fill('')
   await expect(page.getByRole('button', { name: 'Send' })).toBeHidden()
 
-  const afterClearing = await voice.evaluate((el) => ({
-    backgroundColor: getComputedStyle(el).backgroundColor,
-    animations: el.getAnimations().length,
-  }))
+  const afterClearing = await waitFramesAndRead()
   expect(afterClearing.backgroundColor).toBe(primaryBg)
-  expect(afterClearing.animations).toBe(0)
+  expect(afterClearing.transitions).toEqual([])
 })
