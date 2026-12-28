@@ -186,6 +186,28 @@ it.each([
   ).toBe(shown)
 })
 
+function openAnnouncementChat({
+  cloud = true,
+  features = {},
+}: {
+  cloud?: boolean
+  features?: Record<string, boolean>
+} = {}) {
+  const session = {
+    ...testSession,
+    features: { ...testSession.features, ...features },
+  }
+  account.unsafeMetadata.has_completed_onboarding = true
+  keepChosenWorkspace('alice', null)
+  signIn({ cloud, session })
+  client.post.mockImplementation(async (path) => {
+    if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+    if (path === '/v1/projects/list') return { projects: [], nextCursor: null }
+    if (path === '/v1/connectors/list') return { connectors: [] }
+    throw new Error(`Unexpected harness request: ${path}`)
+  })
+}
+
 describe('plugins announcement', () => {
   const explore = { name: /Plugins are here/ }
 
@@ -194,20 +216,7 @@ describe('plugins announcement', () => {
   })
 
   function openChat() {
-    const session = {
-      ...testSession,
-      features: { ...testSession.features, connectors: true },
-    }
-    account.unsafeMetadata.has_completed_onboarding = true
-    keepChosenWorkspace('alice', null)
-    signIn({ cloud: true, session })
-    client.post.mockImplementation(async (path) => {
-      if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
-      if (path === '/v1/projects/list')
-        return { projects: [], nextCursor: null }
-      if (path === '/v1/connectors/list') return { connectors: [] }
-      throw new Error(`Unexpected harness request: ${path}`)
-    })
+    openAnnouncementChat({ features: { connectors: true } })
   }
 
   it('marks the first display and opens the Plugins settings from the card', async () => {
@@ -302,24 +311,9 @@ describe('Bunker announcement', () => {
     cloud?: boolean
     features?: Record<string, boolean>
   } = {}) {
-    const session = {
-      ...testSession,
-      features: {
-        ...testSession.features,
-        bunker: true,
-        bunkerManagedKeys: true,
-        ...features,
-      },
-    }
-    account.unsafeMetadata.has_completed_onboarding = true
-    keepChosenWorkspace('alice', null)
-    signIn({ cloud, session })
-    client.post.mockImplementation(async (path) => {
-      if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
-      if (path === '/v1/projects/list')
-        return { projects: [], nextCursor: null }
-      if (path === '/v1/connectors/list') return { connectors: [] }
-      throw new Error(`Unexpected harness request: ${path}`)
+    openAnnouncementChat({
+      cloud,
+      features: { bunker: true, bunkerManagedKeys: true, ...features },
     })
   }
 
