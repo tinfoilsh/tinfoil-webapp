@@ -905,8 +905,13 @@ function PlanUpgradeLink({ isPremium }: { isPremium: boolean }) {
   // Settings opened may predate a plan change in the dashboard.
   const [initialLimit] = useState(rateLimit)
   const plan = usageWindows(rateLimit)?.plan
-  const capped = rateLimit?.kind === 'hourly' && rateLimit.remaining === 0
+  const capped =
+    rateLimit?.kind === 'hourly' &&
+    rateLimit.remaining !== undefined &&
+    rateLimit.remaining <= 0
+  const [billingVisit, setBillingVisit] = useState<typeof api | null>(null)
   const refreshPlan = useCallback(async () => {
+    setBillingVisit(null)
     try {
       if (!isPremium) {
         // A new subscription changes Clerk metadata, which triggers renewal.
@@ -926,6 +931,15 @@ function PlanUpgradeLink({ isPremium }: { isPremium: boolean }) {
     }
   }, [api, capped, isPremium, user])
 
+  useEffect(() => {
+    if (billingVisit !== api) return
+    window.addEventListener('focus', refreshPlan, {
+      once: true,
+      signal: api.lifetime.signal,
+    })
+    return () => window.removeEventListener('focus', refreshPlan)
+  }, [api, billingVisit, refreshPlan])
+
   if (isPremium && plan !== CHAT_PLAN && plan !== PRO_PLAN) return null
   if (isPremium && rateLimit === initialLimit && !capped) return null
 
@@ -935,12 +949,7 @@ function PlanUpgradeLink({ isPremium }: { isPremium: boolean }) {
       href={PERSONAL_SUBSCRIPTIONS_URL}
       target="_blank"
       rel="noopener noreferrer"
-      onClick={() => {
-        window.addEventListener('focus', refreshPlan, {
-          once: true,
-          signal: api.lifetime.signal,
-        })
-      }}
+      onClick={() => setBillingVisit(api)}
     >
       {isPremium && capped
         ? 'View plans'

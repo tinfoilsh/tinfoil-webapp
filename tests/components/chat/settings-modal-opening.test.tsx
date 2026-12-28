@@ -1020,16 +1020,35 @@ describe('settings billing', () => {
     expect(mint).toHaveBeenCalledTimes(2)
   })
 
-  it('drops a pending plan check when the account changes', () => {
-    const { unmount } = render(
-      <Harness initialTab="account" isSignedIn isPremium={false} />,
-    )
-    clickLink(screen.getByRole('link', { name: /Compare Pro and Ultra/ }))
-    unmount()
-    signIn({ userId: 'bob' })
-    fireEvent.focus(window)
-    expect(authState.reload).not.toHaveBeenCalled()
+  it('offers plans when a cached Pro balance is below zero', () => {
+    authState.publicMetadata = {
+      chat_subscription_status: 'active',
+      chat_subscription_source: 'stripe',
+    }
+    const overLimit = { ...standardUsage, plan: 'pro', remaining: -1 }
+    publish({ rateLimit: overLimit })
+    render(<Harness initialTab="account" isSignedIn isPremium />)
+    expect(upgradeLink()).toHaveAccessibleName('View plans')
   })
+
+  it.each(['settings close', 'the account changes'])(
+    'drops a pending plan check when %s',
+    (change) => {
+      const { unmount } = render(
+        <Harness initialTab="account" isSignedIn isPremium={false} />,
+      )
+      clickLink(screen.getByRole('link', { name: /Compare Pro and Ultra/ }))
+      if (change === 'settings close') {
+        unmount()
+      } else {
+        act(() => {
+          signIn({ userId: 'bob' })
+        })
+      }
+      fireEvent.focus(window)
+      expect(authState.reload).not.toHaveBeenCalled()
+    },
+  )
 
   it('shows a plan that changed outside this tab once the account tab is open', async () => {
     authState.publicMetadata = {
