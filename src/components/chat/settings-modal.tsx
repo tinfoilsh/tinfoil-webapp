@@ -899,12 +899,49 @@ function getAddPasskeyErrorDescription(error: unknown): string {
 }
 
 function PlanUpgradeLink({ isPremium }: { isPremium: boolean }) {
-  const rateLimit = useRateLimit()
+  const { api, rateLimit } = useHarness()
+  const { user } = useUser()
   // Each credential refresh publishes a new snapshot. The one cached when
   // Settings opened may predate a plan change in the dashboard.
   const [initialLimit] = useState(rateLimit)
-  const plan = rateLimit !== initialLimit ? usageWindows(rateLimit)?.plan : null
+  const plan = usageWindows(rateLimit)?.plan
+  const capped =
+    rateLimit?.kind === 'hourly' &&
+    rateLimit.remaining !== undefined &&
+    rateLimit.remaining <= 0
+  const [billingVisit, setBillingVisit] = useState<typeof api | null>(null)
+  const refreshPlan = useCallback(async () => {
+    setBillingVisit(null)
+    try {
+      if (!isPremium) {
+        // A new subscription changes Clerk metadata, which triggers renewal.
+        await user?.reload()
+      } else if (capped) {
+        // A normal usage refresh keeps a quota refusal until its reset.
+        await api.client.renewCredential(api.lifetime.signal)
+      } else {
+        await api.client.refreshUsage()
+      }
+    } catch (cause) {
+      if (api.lifetime.signal.aborted || cause instanceof HarnessError) return
+      logError('Failed to refresh the plan after visiting billing', cause, {
+        component: 'PlanUpgradeLink',
+        action: 'refreshPlan',
+      })
+    }
+  }, [api, capped, isPremium, user])
+
+  useEffect(() => {
+    if (billingVisit !== api) return
+    window.addEventListener('focus', refreshPlan, {
+      once: true,
+      signal: api.lifetime.signal,
+    })
+    return () => window.removeEventListener('focus', refreshPlan)
+  }, [api, billingVisit, refreshPlan])
+
   if (isPremium && plan !== CHAT_PLAN && plan !== PRO_PLAN) return null
+  if (isPremium && rateLimit === initialLimit && !capped) return null
 
   return (
     <a
@@ -912,10 +949,13 @@ function PlanUpgradeLink({ isPremium }: { isPremium: boolean }) {
       href={PERSONAL_SUBSCRIPTIONS_URL}
       target="_blank"
       rel="noopener noreferrer"
+      onClick={() => setBillingVisit(api)}
     >
-      {isPremium && plan === PRO_PLAN
-        ? 'Upgrade to Ultra'
-        : 'Compare Pro and Ultra for Chat and coding agents'}
+      {isPremium && capped
+        ? 'View plans'
+        : isPremium && plan === PRO_PLAN
+          ? 'Upgrade to Ultra'
+          : 'Compare Pro and Ultra for Chat and coding agents'}
     </a>
   )
 }

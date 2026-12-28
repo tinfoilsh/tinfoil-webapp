@@ -14,6 +14,7 @@ import {
   USER_PREFS_LOCAL_PROFILE,
 } from '@/constants/storage-keys'
 import { authTokenManager } from '@/services/auth'
+import { HarnessClient } from '@/services/harness/client'
 import { getView, harnessAPI, publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import { keepVoiceChoice, voiceChoice } from '@/services/harness/voice'
@@ -53,6 +54,7 @@ const authState = vi.hoisted(() => ({
   isSignedIn: false,
   token: null as string | null,
   publicMetadata: {} as Record<string, unknown>,
+  reload: vi.fn(async () => {}),
 }))
 const toasts = vi.hoisted(() => vi.fn())
 const signOut = vi.hoisted(() => vi.fn(async () => {}))
@@ -71,7 +73,11 @@ vi.mock('@clerk/react', () => ({
   }),
   useUser: () => ({
     user: authState.isSignedIn
-      ? { id: 'settings-user', publicMetadata: authState.publicMetadata }
+      ? {
+          id: 'settings-user',
+          publicMetadata: authState.publicMetadata,
+          reload: authState.reload,
+        }
       : null,
   }),
 }))
@@ -835,7 +841,7 @@ describe('settings billing', () => {
     'https://dash.tinfoil.sh/?tab=billing&account=personal#subscriptions'
   const upgradeLink = () =>
     screen.queryByRole('link', {
-      name: /Compare Pro and Ultra|Upgrade to Ultra/,
+      name: /Compare Pro and Ultra|Upgrade to Ultra|View plans/,
     })
   const standardUsage = {
     kind: 'hourly' as const,
@@ -856,6 +862,7 @@ describe('settings billing', () => {
     })
     authState.isSignedIn = true
     authState.token = 'alice-token'
+    authState.reload.mockReset()
     signIn({ cloud: true })
   })
 
@@ -884,12 +891,11 @@ describe('settings billing', () => {
 
   // Keeps the test browser from following a link once the page's own click
   // handlers have run.
-  function stayOnPage() {
-    const preventNavigation = (event: Event) => event.preventDefault()
-    document.addEventListener('click', preventNavigation)
-    onTestFinished(() =>
-      document.removeEventListener('click', preventNavigation),
-    )
+  function clickLink(link: HTMLElement) {
+    link.addEventListener('click', (event) => event.preventDefault(), {
+      once: true,
+    })
+    fireEvent.click(link)
   }
 
   it.each([
@@ -947,13 +953,102 @@ describe('settings billing', () => {
     },
   )
 
-  it('lets free users compare plans without starting checkout', () => {
+  it('checks for a new subscription when a free user returns from comparing plans', () => {
     render(<Harness initialTab="account" isSignedIn isPremium={false} />)
     expect(upgradeLink()).toHaveAttribute('href', PERSONAL_SUBSCRIPTIONS)
     expect(
       screen.getByRole('button', { name: 'Subscribe to Premium' }),
     ).toBeEnabled()
+    clickLink(screen.getByRole('link', { name: /Compare Pro and Ultra/ }))
+    expect(authState.reload).not.toHaveBeenCalled()
+    fireEvent.focus(window)
+    expect(authState.reload).toHaveBeenCalledOnce()
   })
+
+  it('keeps a plan link through a cached cap and rechecks once on return', async () => {
+    authState.publicMetadata = {
+      chat_subscription_status: 'active',
+      chat_subscription_source: 'stripe',
+    }
+    const access = new HarnessClient(
+      'https://harness.example',
+      async () => authState.token,
+    )
+    onTestFinished(() => access.dispose())
+    access.onRateLimit = client.onRateLimit
+    client.refreshUsage.mockImplementation(access.refreshUsage.bind(access))
+    client.renewCredential.mockImplementation(
+      access.renewCredential.bind(access),
+    )
+    const mint = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            code: 'HOURLY_LIMIT_REACHED',
+            resets_at: PERIOD_END,
+            rate_limit: standardUsage,
+          },
+          { status: 429 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          key: 'upgraded-token',
+          expires_at: PERIOD_END,
+          rate_limit: {
+            ...standardUsage,
+            plan: 'pro',
+            plan_name: 'Tinfoil Pro',
+          },
+        }),
+      )
+    vi.stubGlobal('fetch', mint)
+    await access.refreshUsage()
+    expect(getView().rateLimit?.remaining).toBe(0)
+    render(<Harness initialTab="account" isSignedIn isPremium />)
+
+    await act(async () => fireEvent.focus(window))
+    const link = screen.getByRole('link', { name: 'View plans' })
+    expect(link).toHaveAttribute('href', PERSONAL_SUBSCRIPTIONS)
+    clickLink(link)
+    expect(mint).toHaveBeenCalledTimes(1)
+    await act(async () => fireEvent.focus(window))
+    expect(upgradeLink()).toHaveAccessibleName('Upgrade to Ultra')
+    expect(screen.getAllByText('Tinfoil Pro')).not.toHaveLength(0)
+    await act(async () => fireEvent.focus(window))
+    expect(mint).toHaveBeenCalledTimes(2)
+  })
+
+  it('offers plans when a cached Pro balance is below zero', () => {
+    authState.publicMetadata = {
+      chat_subscription_status: 'active',
+      chat_subscription_source: 'stripe',
+    }
+    const overLimit = { ...standardUsage, plan: 'pro', remaining: -1 }
+    publish({ rateLimit: overLimit })
+    render(<Harness initialTab="account" isSignedIn isPremium />)
+    expect(upgradeLink()).toHaveAccessibleName('View plans')
+  })
+
+  it.each(['settings close', 'the account changes'])(
+    'drops a pending plan check when %s',
+    (change) => {
+      const { unmount } = render(
+        <Harness initialTab="account" isSignedIn isPremium={false} />,
+      )
+      clickLink(screen.getByRole('link', { name: /Compare Pro and Ultra/ }))
+      if (change === 'settings close') {
+        unmount()
+      } else {
+        act(() => {
+          signIn({ userId: 'bob' })
+        })
+      }
+      fireEvent.focus(window)
+      expect(authState.reload).not.toHaveBeenCalled()
+    },
+  )
 
   it('shows a plan that changed outside this tab once the account tab is open', async () => {
     authState.publicMetadata = {
@@ -992,9 +1087,14 @@ describe('settings billing', () => {
       ...proUsage,
       plan: 'ultra',
       plan_name: 'Tinfoil Ultra',
+      remaining: 0,
       windows: proUsage.windows.filter(({ id }) => id !== 'session'),
     }
-    act(() => publish({ rateLimit: ultraUsage }))
+    client.refreshUsage.mockImplementationOnce(async () => {
+      publish({ rateLimit: ultraUsage })
+    })
+    clickLink(screen.getByRole('link', { name: 'Upgrade to Ultra' }))
+    fireEvent.focus(window)
     expect(screen.getAllByText('Tinfoil Ultra')).not.toHaveLength(0)
     expect(upgradeLink()).not.toBeInTheDocument()
   })
@@ -1087,7 +1187,6 @@ describe('settings billing', () => {
       }
       const controlplane = vi.fn()
       vi.stubGlobal('fetch', controlplane)
-      stayOnPage()
       render(<Harness initialTab="account" isSignedIn isPremium />)
       act(() => publish({ rateLimit: standardUsage }))
       expect(upgradeLink()).not.toBeInTheDocument()
@@ -1103,7 +1202,7 @@ describe('settings billing', () => {
       expect(storeLink).toHaveAttribute('rel', 'noopener noreferrer')
       expect(screen.getByText(description)).toBeInTheDocument()
 
-      fireEvent.click(storeLink)
+      clickLink(storeLink)
       await act(async () => {})
 
       expect(controlplane).not.toHaveBeenCalled()
