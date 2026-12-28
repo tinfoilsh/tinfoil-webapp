@@ -811,46 +811,59 @@ describe('SignInPage', () => {
     },
   )
 
-  it('sends explicit consent when starting Google sign-up', async () => {
-    auth.router.query = { redirect_url: '/project/example' }
-    render(<SignInPage initialMode="signup" />)
+  it.each([
+    ['Google', 'oauth_google'],
+    ['Apple', 'oauth_apple'],
+  ] as const)(
+    'sends explicit consent when starting %s sign-up',
+    async (provider, strategy) => {
+      auth.router.query = { redirect_url: '/project/example' }
+      render(<SignInPage initialMode="signup" />)
 
-    fireEvent.click(screen.getByRole('checkbox'))
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Continue with Google' }),
-    )
+      fireEvent.click(screen.getByRole('checkbox'))
+      fireEvent.click(
+        screen.getByRole('button', { name: `Continue with ${provider}` }),
+      )
 
-    await waitFor(() => {
-      expect(auth.signUp.sso).toHaveBeenCalledWith({
-        strategy: 'oauth_google',
-        redirectCallbackUrl: '/sso-callback?redirect_url=%2Fproject%2Fexample',
-        redirectUrl: '/project/example',
-        legalAccepted: true,
+      await waitFor(() => {
+        expect(auth.signUp.sso).toHaveBeenCalledWith({
+          strategy,
+          redirectCallbackUrl:
+            '/sso-callback?redirect_url=%2Fproject%2Fexample',
+          redirectUrl: '/project/example',
+          legalAccepted: true,
+        })
+        expect(auth.signIn.sso).not.toHaveBeenCalled()
       })
-      expect(auth.signIn.sso).not.toHaveBeenCalled()
-    })
-  })
+    },
+  )
 
-  it('starts Google sign-up unchecked and leaves consent for after SSO', async () => {
-    render(<SignInPage initialMode="signup" />)
-    expect(screen.getByRole('checkbox')).not.toBeChecked()
-    const providerButton = screen.getByRole('button', {
-      name: 'Continue with Google',
-    })
-    expect(providerButton).toBeEnabled()
-    fireEvent.click(providerButton)
-
-    await waitFor(() => {
-      expect(auth.signUp.sso).toHaveBeenCalledExactlyOnceWith({
-        strategy: 'oauth_google',
-        redirectCallbackUrl: '/sso-callback',
-        redirectUrl: '/',
-        legalAccepted: false,
+  it.each([
+    ['Google', 'oauth_google'],
+    ['Apple', 'oauth_apple'],
+  ] as const)(
+    'starts %s sign-up unchecked and leaves consent for after SSO',
+    async (provider, strategy) => {
+      render(<SignInPage initialMode="signup" />)
+      expect(screen.getByRole('checkbox')).not.toBeChecked()
+      const providerButton = screen.getByRole('button', {
+        name: `Continue with ${provider}`,
       })
-    })
-    expect(auth.signUp.password).not.toHaveBeenCalled()
-    expect(auth.signUp.finalize).not.toHaveBeenCalled()
-  })
+      expect(providerButton).toBeEnabled()
+      fireEvent.click(providerButton)
+
+      await waitFor(() => {
+        expect(auth.signUp.sso).toHaveBeenCalledExactlyOnceWith({
+          strategy,
+          redirectCallbackUrl: '/sso-callback',
+          redirectUrl: '/',
+          legalAccepted: false,
+        })
+      })
+      expect(auth.signUp.password).not.toHaveBeenCalled()
+      expect(auth.signUp.finalize).not.toHaveBeenCalled()
+    },
+  )
 
   it('keeps the email consent checkbox separate from SSO buttons', () => {
     render(<SignInPage initialMode="signup" />)

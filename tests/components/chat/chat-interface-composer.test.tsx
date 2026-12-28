@@ -2097,7 +2097,7 @@ it('suggests three different questions for each new guest chat, the same while i
   const nextChatQuestions = await suggestedQuestions()
   expect(nextChatQuestions).toHaveLength(3)
   expect(new Set(nextChatQuestions).size).toBe(3)
-  expect(nextChatQuestions).not.toEqual(firstChatQuestions)
+  expect(new Set(nextChatQuestions)).not.toEqual(new Set(firstChatQuestions))
 })
 
 it('sends a suggested question as the composer sends the same words typed', async () => {
