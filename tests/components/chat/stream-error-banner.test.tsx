@@ -561,30 +561,40 @@ describe('StreamErrorBanner', () => {
     }
   })
 
-  it('uses the next available research slot without blocking ordinary messages', () => {
-    const resetsAt = '2026-07-24T11:00:00Z'
-    const label = new Date(resetsAt).toLocaleTimeString([], {
-      hour: 'numeric',
-      minute: '2-digit',
-    })
-    render(
-      <StreamErrorBanner
-        error={{
-          code: 'RESEARCH_LIMIT_REACHED',
-          action: 'wait',
-          resetsAt,
-          message: 'Hourly Deep Research limit reached',
-        }}
-        isDarkMode={false}
-        onDismiss={vi.fn()}
-        onRetry={vi.fn()}
-      />,
-    )
-    const alert = screen.getByRole('alert')
-    expect(alert).toHaveTextContent(`at ${label}`)
-    expect(alert).toHaveTextContent('Turn off Deep Research to keep chatting.')
-    expect(alert).not.toHaveTextContent(/one deep research/i)
-  })
+  it.each([
+    {
+      name: 'with resetsAt',
+      resetsAt: RESETS_AT,
+      expected: `Deep research limit reachedYou can start one deep research an hour, and the next at ${resetLabel}. You can still send regular messages.`,
+    },
+    {
+      name: 'without resetsAt',
+      resetsAt: undefined,
+      expected:
+        'Deep research limit reachedYou can start one deep research an hour. You can still send regular messages.',
+    },
+  ])(
+    'explains the hourly research limit ($name) without offering retry',
+    ({ resetsAt, expected }) => {
+      render(
+        <StreamErrorBanner
+          error={{
+            code: 'RESEARCH_LIMIT_REACHED',
+            action: 'wait',
+            ...(resetsAt ? { resetsAt } : {}),
+            message: 'Hourly Deep Research limit reached',
+          }}
+          isDarkMode={false}
+          onDismiss={vi.fn()}
+          onRetry={vi.fn()}
+        />,
+      )
+      expect(screen.getByRole('alert')).toHaveTextContent(expected)
+      expect(
+        screen.queryByRole('button', { name: /Resend|Try again/ }),
+      ).not.toBeInTheDocument()
+    },
+  )
 
   it('names when an hourly cap resets and offers no retry', () => {
     const resetsAt = '2026-07-24T11:00:00Z'
