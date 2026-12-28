@@ -2020,10 +2020,10 @@ it('uploads a file of an unlisted type and marks one the harness cannot read', a
 
 const MB = 1024 * 1024
 it.each([
-  ['report.pdf', 33 * MB, 'File size exceeds the limit of 32MB.'],
+  ['report.pdf', 50 * MB, 'File size exceeds the limit of 50MB.'],
   ['notes.md', 50 * MB, 'Text file exceeds the limit of 50MB.'],
 ])(
-  'explains %s over its size limit before uploading it',
+  'explains %s over its size limit inline before uploading it',
   async (name, limit, explanation) => {
     signIn({
       session: {
@@ -2032,18 +2032,13 @@ it.each([
           ...testSession.composer,
           // The harness's limits for text and for documents.
           attachments: [
-            { accept: ['.txt', '.md'], maxBytes: 50 * MB },
-            { accept: ['.pdf'], maxBytes: 33 * MB },
+            { accept: ['.txt', '.md'], maxBytes: 50 * MB, bunker: true },
+            { accept: ['.pdf'], maxBytes: 50 * MB, bunker: true },
           ],
         },
       },
     })
-    render(
-      <>
-        {view()}
-        <Toaster />
-      </>,
-    )
+    render(view())
     await screen.findByRole('textbox', { name: 'Message' })
     const file = new File(['too large'], name)
     Object.defineProperty(file, 'size', { value: limit + 1 })
@@ -2052,11 +2047,20 @@ it.each([
       target: { files: [file] },
     })
 
-    expect(await screen.findByText('Processing failed')).toBeInTheDocument()
-    expect(screen.getByText(explanation)).toBeInTheDocument()
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('Processing failed')).toBeInTheDocument()
+    expect(within(alert).getByText(explanation)).toBeInTheDocument()
     expect(client.upload).not.toHaveBeenCalled()
   },
 )
+
+const TEST_BUNKER_CONFIG = {
+  runTimeoutSeconds: 1800,
+  commandTimeoutSeconds: 300,
+  maxFileBytes: 50 * MB,
+  maxExportBytes: 50 * MB,
+  dedicatedUrl: 'https://tinfoil.sh/bunkers',
+}
 
 it.each<
   [
@@ -2064,16 +2068,61 @@ it.each<
     string,
     { premium?: boolean; bunker?: boolean; cloud?: boolean },
     boolean,
+    string,
   ]
 >([
-  ['a data file in a chat with a Bunker', 'sales.csv', {}, true],
-  ['a document', 'report.pdf', {}, false],
-  ['a data file on the free plan', 'sales.csv', { premium: false }, false],
-  ['a data file without a Bunker', 'sales.csv', { bunker: false }, false],
-  ['a data file in a local chat', 'sales.csv', { cloud: false }, false],
+  [
+    'a data file in a chat with a Bunker',
+    'sales.csv',
+    {},
+    true,
+    'Text file exceeds the limit of 50MB. For larger files, use a Bunker of your own.',
+  ],
+  [
+    'a spreadsheet in a chat with a Bunker',
+    'sales.xlsx',
+    {},
+    true,
+    'File size exceeds the limit of 50MB. For larger files, use a Bunker of your own.',
+  ],
+  ['an image', 'photo.png', {}, false, 'File size exceeds the limit of 50MB.'],
+  [
+    'an unknown binary extension',
+    'archive.zip',
+    {},
+    false,
+    'Text file exceeds the limit of 50MB.',
+  ],
+  [
+    'a data file on the free plan',
+    'sales.csv',
+    { premium: false },
+    false,
+    'Text file exceeds the limit of 50MB.',
+  ],
+  [
+    'a data file without a Bunker',
+    'sales.csv',
+    { bunker: false },
+    false,
+    'Text file exceeds the limit of 50MB.',
+  ],
+  [
+    'a data file in a local chat',
+    'sales.csv',
+    { cloud: false },
+    false,
+    'Text file exceeds the limit of 50MB.',
+  ],
 ])(
-  'points to a Bunker of your own only for a large data file one could hold: %s',
-  async (_, name, { premium = true, bunker = true, cloud = true }, points) => {
+  'shows an inline error and points to a dedicated Bunker only for harness-marked Bunker files: %s',
+  async (
+    _,
+    name,
+    { premium = true, bunker = true, cloud = true },
+    points,
+    expectedText,
+  ) => {
     chatPage.premium = premium
     signIn({
       cloud,
@@ -2084,22 +2133,19 @@ it.each<
           bunker,
           bunkerManagedKeys: bunker,
         },
+        ...(bunker ? { bunker: TEST_BUNKER_CONFIG } : {}),
         composer: {
           ...testSession.composer,
           attachments: [
-            { accept: ['.txt', '.csv'], maxBytes: 50 * MB },
-            { accept: ['.pdf'], maxBytes: 33 * MB },
+            { accept: ['.txt', '.csv'], maxBytes: 50 * MB, bunker: true },
+            { accept: ['.pdf', '.xlsx'], maxBytes: 50 * MB, bunker: true },
+            { accept: ['.png'], maxBytes: 50 * MB },
           ],
         },
       },
     })
     answerCloudRequests()
-    render(
-      <>
-        {view()}
-        <Toaster />
-      </>,
-    )
+    render(view())
     await screen.findByRole('textbox', { name: 'Message' })
     const file = new File(['too large'], name)
     Object.defineProperty(file, 'size', { value: 50 * MB + 1 })
@@ -2108,13 +2154,13 @@ it.each<
       target: { files: [file] },
     })
 
-    await screen.findByText('Processing failed')
-    const link = screen.queryByRole('link', { name: 'a Bunker of your own' })
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(expectedText)
+    const link = within(alert).queryByRole('link', {
+      name: 'a Bunker of your own',
+    })
     if (points) {
-      expect(link).toHaveAttribute('href', 'https://tinfoil.sh/bunkers')
-      expect(link!.parentElement).toHaveTextContent(
-        'Text file exceeds the limit of 50MB. For larger files, use a Bunker of your own.',
-      )
+      expect(link).toHaveAttribute('href', TEST_BUNKER_CONFIG.dedicatedUrl)
     } else expect(link).not.toBeInTheDocument()
     expect(client.upload).not.toHaveBeenCalled()
   },

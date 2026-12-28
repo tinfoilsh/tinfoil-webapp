@@ -27,13 +27,7 @@ import {
   TfChevronDownAnimated,
   TfRefreshTwoArrowsAnimated,
 } from '@tinfoilsh/tinfoil-icons/animated'
-import {
-  useEffect,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from 'react'
-import { OwnBunkerLink } from './own-bunker-link'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 
 export type StreamErrorInfo = {
   message: string
@@ -57,8 +51,6 @@ export type StreamErrorInfo = {
   timestamp?: number
   // The chat held messages before the one the error refused.
   hasEarlierMessages?: boolean
-  // The reply that failed had used the chat's Bunker.
-  usedBunker?: boolean
 }
 
 interface StreamErrorBannerProps {
@@ -89,14 +81,13 @@ type ErrorKind =
   | 'storage'
   | 'revise'
   | 'refused'
-  | 'time-limit'
   // A limit of the free plan, which only Premium lifts.
   | 'free-plan'
 
 type ErrorClassification = {
   kind: ErrorKind
   title: string
-  suggestion: ReactNode
+  suggestion: string
 }
 
 function subscribeToConnectivity(onChange: () => void): () => void {
@@ -142,16 +133,6 @@ const CLASSIFICATIONS: Record<
     kind: 'refused',
     title: 'This request could not be completed',
     suggestion: 'Sending it again would not help. The details below say why.',
-  },
-  'time-limit': {
-    kind: 'time-limit',
-    title: 'This job reached the 30-minute limit',
-    suggestion: (
-      <>
-        Files made so far are still in this chat, so you can ask Chat to
-        continue. For longer jobs, use <OwnBunkerLink />.
-      </>
-    ),
   },
   auth: {
     kind: 'auth',
@@ -323,10 +304,6 @@ function classifyError(error: StreamErrorInfo): ErrorClassification {
         suggestion: `You can start another Deep Research request ${resetLabel ? `at ${resetLabel}` : 'later'}. Turn off Deep Research to keep chatting.`,
       }
     }
-    case ERROR_CODES.runTimeout:
-      return error.usedBunker
-        ? CLASSIFICATIONS['time-limit']
-        : actionClassification(error)
     case ERROR_CODES.rateLimited:
       return CLASSIFICATIONS.busy
     case ERROR_CODES.queueFull:
@@ -435,8 +412,7 @@ export function StreamErrorBanner({
   const isResend = isConnectionError || kind === 'busy' || kind === 'queue-full'
   // A request refused for an exhausted quota, the chat's size or a locked
   // key fails identically until that changes, so a retry button is just an
-  // invitation to frustration. Retrying a job that ran out of time starts it
-  // over, while a new message carries it on.
+  // invitation to frustration.
   const showRetry =
     !!onRetry &&
     kind !== 'rate-limit' &&
@@ -445,7 +421,6 @@ export function StreamErrorBanner({
     kind !== 'storage' &&
     kind !== 'revise' &&
     kind !== 'refused' &&
-    kind !== 'time-limit' &&
     kind !== 'free-plan'
   // A free plan limit is a notice that offers Premium, whose fixed copy
   // says all there is to say.

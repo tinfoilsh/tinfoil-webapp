@@ -4,6 +4,7 @@ import { ProjectProvider } from '@/components/project/project-provider'
 import type {
   MessageAttachment as AttachmentDescriptor,
   Frame,
+  Session,
 } from '@/services/harness/types'
 import {
   act,
@@ -15,7 +16,7 @@ import {
   within,
 } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { client, KEY, signIn } from '../../harness-fixture'
+import { client, KEY, signIn, testSession } from '../../harness-fixture'
 import {
   resetChatStoresAroundEachTest,
   storedThread,
@@ -112,8 +113,12 @@ const exported: Block = {
 }
 
 // Opens a stored chat whose reply works in the Bunker with these blocks.
-function openChat(timeline: Block[], attachments?: AttachmentDescriptor[]) {
-  signIn({ cloud: true })
+function openChat(
+  timeline: Block[],
+  attachments?: AttachmentDescriptor[],
+  session?: Session,
+) {
+  signIn({ cloud: true, ...(session ? { session } : {}) })
   client.download.mockResolvedValue(
     new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }),
   )
@@ -460,8 +465,12 @@ it('shows inspected image and published artifact steps in the Bunker panel', asy
 })
 
 // Sends a message whose reply works in the Bunker until its time runs out.
-async function runOutOfTime(research = false) {
-  openChat([])
+async function runOutOfTime({
+  research = false,
+  structured = true,
+  session,
+}: { research?: boolean; structured?: boolean; session?: Session } = {}) {
+  openChat([], undefined, session)
   await screen.findByText('There are 41 rows.')
   client.events.mockImplementationOnce(async function* () {
     const frames: Frame['event'][] = [
@@ -504,8 +513,24 @@ async function runOutOfTime(research = false) {
         threadId: CHAT_ID,
         runId: 'run-long',
         code: 'RUN_TIMEOUT',
-        message: 'The reply ran out of time',
-        action: 'retry',
+        ...(structured && !research
+          ? {
+              kind: 'bunker',
+              action: 'stop',
+              message: 'This job reached the 45-minute limit',
+              display: {
+                title: 'This job reached the 45-minute limit',
+                suggestion:
+                  'Files made so far are still in this chat, so you can ask Chat to continue.',
+              },
+              metadata: {
+                messages: [{ id: 'a2', isError: true, isInterrupted: true }],
+              },
+            }
+          : {
+              message: 'The reply ran out of time',
+              action: 'retry',
+            }),
       },
     ]
     for (const [id, event] of frames.entries()) yield { id, event }
@@ -516,13 +541,31 @@ async function runOutOfTime(research = false) {
   return screen.findByRole('alert')
 }
 
-it('says a reply that ran out of time while working in the Bunker can be continued, and does not offer to start it over', async () => {
-  expect(await runOutOfTime()).toHaveTextContent('you can ask Chat to continue')
+it('shows the harness Bunker timeout inline under the reply without a retry button or banner', async () => {
+  const alert = await runOutOfTime({
+    session: {
+      ...testSession,
+      bunker: {
+        runTimeoutSeconds: 2700,
+        commandTimeoutSeconds: 300,
+        maxFileBytes: 50 * 1024 * 1024,
+        maxExportBytes: 50 * 1024 * 1024,
+        dedicatedUrl: 'https://tinfoil.sh/bunkers',
+      },
+    },
+  })
+  expect(alert).toHaveTextContent('This job reached the 45-minute limit.')
+  expect(alert).toHaveTextContent('you can ask Chat to continue')
+  expect(
+    within(alert).getByRole('link', { name: 'a Bunker of your own' }),
+  ).toHaveAttribute('href', 'https://tinfoil.sh/bunkers')
   expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  expect(screen.queryByText('Something went wrong')).toBeNull()
 })
 
-it('leaves the 30-minute limit out of a deep research that ran out of time, which has a limit of its own', async () => {
-  const alert = await runOutOfTime(true)
-  expect(alert).not.toHaveTextContent('30-minute limit')
+it('leaves the Bunker timeout notice off a deep research that ran out of time', async () => {
+  const alert = await runOutOfTime({ research: true })
+  expect(alert).not.toHaveTextContent('45-minute limit')
   expect(alert).not.toHaveTextContent('a Bunker of your own')
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
 })

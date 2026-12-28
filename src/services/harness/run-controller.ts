@@ -2,7 +2,14 @@ import type { ImagesById } from '@tinfoil/chat-client/held-images'
 import type { FollowRequest } from './client'
 import type { LocalThreadStore, Originals } from './local-threads'
 import { scopedTurn } from './prompt-cache-secret'
-import { ERROR_ACTIONS, ERROR_CODES, ROUTES, type RunRoute } from './protocol'
+import {
+  BUNKER_TIMEOUT_KIND,
+  BUNKER_TOOLS,
+  ERROR_ACTIONS,
+  ERROR_CODES,
+  ROUTES,
+  type RunRoute,
+} from './protocol'
 import {
   canceledBy,
   initialChat,
@@ -192,6 +199,25 @@ export interface Receipt {
   changed?: string[]
 }
 
+export type BunkerTimeoutDetail = {
+  title?: string
+  suggestion?: string
+}
+
+const BUNKER_TOOL_NAMES: ReadonlySet<string> = new Set(
+  Object.values(BUNKER_TOOLS),
+)
+
+const hasBunkerToolCall = (
+  message: ChatState['messages'][number] | undefined,
+) =>
+  !!message?.timeline?.some(
+    (block) =>
+      block.type === 'tool_call' &&
+      typeof block.name === 'string' &&
+      BUNKER_TOOL_NAMES.has(block.name),
+  )
+
 // Streams the runs of the chat a view shows: a turn's run, or a live run it
 // follows again, which replays from its first frame while the view skips
 // the frames it applied. A run whose stream drops is rejoined, backing off
@@ -206,6 +232,11 @@ export class RunController {
   // The replies on this page the model ran out of room for, which keep
   // saying so as the chat is read again.
   readonly truncated = createStore<ReadonlySet<string>>(new Set())
+  // The replies on this page that reached the chat Bunker's run time limit,
+  // shown inline under the reply like a stopped response.
+  readonly bunkerTimeouts = createStore<
+    ReadonlyMap<string, BunkerTimeoutDetail>
+  >(new Map())
   // When the open chat's error happened, so a wait the harness asks for
   // counts from then.
   errorAt = 0
@@ -354,6 +385,8 @@ export class RunController {
     options: RunOptions = {},
   ): Promise<boolean> {
     const { device, quiet = false, widgetRetry } = options
+    const isContinue = 'kind' in input && input.kind === 'continue'
+    const askedResearch = 'options' in input && !!input.options?.research
     let started = options.started ?? 'runId' in input
     const controller = new AbortController()
     if (!device) this.followers.set(controller, options.submission)
@@ -424,6 +457,7 @@ export class RunController {
           if (isTerminal(event)) {
             this.markCanceled(canceledBy(base, event))
             this.noteTruncation(event)
+            this.noteBunkerTimeout(event, next, isContinue, askedResearch)
           }
           progressed = true
           view = next
@@ -698,6 +732,51 @@ export class RunController {
         else next.delete(id)
       }
       return next
+    })
+  }
+
+  // Records whether a reply ended because its Bunker job reached the run time
+  // limit, clearing any prior notice once the reply is continued.
+  noteBunkerTimeout(
+    event: TerminalEvent,
+    state: ChatState,
+    isContinue: boolean,
+    askedResearch: boolean,
+  ) {
+    const committedIds = event.metadata?.messages?.map(({ id }) => id) ?? []
+    const lastMessage = state.messages.at(-1)
+    const replies = committedIds.length
+      ? committedIds
+      : event.type === 'RUN_ERROR' && lastMessage?.role === 'assistant'
+        ? [lastMessage.id]
+        : []
+    if (!replies.length) return
+    const lastQuestion = state.messages.findLast(({ role }) => role === 'user')
+    const isResearchRun =
+      !isContinue && (askedResearch || !!lastQuestion?.research)
+    const byId = new Map(state.messages.map((message) => [message.id, message]))
+    const isBunkerTimeout = (id: string) => {
+      if (event.type !== 'RUN_ERROR' || event.code !== ERROR_CODES.runTimeout)
+        return false
+      if (event.kind === BUNKER_TIMEOUT_KIND) return true
+      if (event.kind) return false
+      return !isResearchRun && hasBunkerToolCall(byId.get(id))
+    }
+    this.bunkerTimeouts.update((current) => {
+      let changed = false
+      const next = new Map(current)
+      for (const id of replies) {
+        if (isBunkerTimeout(id) && event.type === 'RUN_ERROR') {
+          next.set(id, {
+            title: event.display?.title,
+            suggestion: event.display?.suggestion,
+          })
+          changed = true
+        } else if (next.delete(id)) {
+          changed = true
+        }
+      }
+      return changed ? next : current
     })
   }
 

@@ -1542,7 +1542,7 @@ export interface components {
       message: string
       display?: components['schemas']['ErrorDisplay']
       action: components['schemas']['ErrorAction']
-      /** @description For QUOTA_EXHAUSTED, the kind of quota: free_daily, hourly, or credits for a chat paid with API credits that can no longer pay. For CONTEXT_TOO_LARGE, ATTACHMENT_TOO_LARGE, MODEL_UNAVAILABLE or SUBSCRIPTION_REQUIRED, free_chat identifies a free plan restriction. Shorten the full prompt (including history, attachments and tools), choose a model the session offers, or start a new chat instead of compacting. */
+      /** @description For QUOTA_EXHAUSTED, the kind of quota: free_daily, hourly, or credits for a chat paid with API credits that can no longer pay. For CONTEXT_TOO_LARGE, ATTACHMENT_TOO_LARGE, MODEL_UNAVAILABLE or SUBSCRIPTION_REQUIRED, free_chat identifies a free plan restriction. For RUN_TIMEOUT, bunker identifies a non-research run that used the chat's Bunker, whose partial files remain in the chat. Shorten the full prompt (including history, attachments and tools), choose a model the session offers, or start a new chat instead of compacting. */
       kind?: string
       /** @description Seconds to wait before retrying. */
       retryAfter?: number
@@ -1691,6 +1691,7 @@ export interface components {
       composer: components['schemas']['Composer']
       presets: components['schemas']['Preset'][]
       voiceCatalog?: components['schemas']['VoiceCatalog']
+      bunker?: components['schemas']['BunkerConfig']
       /** @description Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key. connectorCatalog is true while /v1/connectors/catalog lists the directory of connectors clients offer for discovery. githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App. promptPresetReasoning is true while saved prompts keep thinkingEnabled and reasoningEffort overrides, which apply to a chat when selected. projectExport is true while /v1/export accepts format project with a projectId for a signed-in caller. timers is true while a turn with options.timers offers set_timer and cancel_timer so web and browser extension clients can schedule follow-up wake-up turns locally. */
       features: {
         [key: string]: boolean
@@ -1747,6 +1748,21 @@ export interface components {
       imageMaxSide?: number
       /** @description With imageMaxSide, how far a client scales an image of the group down before it uploads it: by min(1, imageMaxSide / its shorter side, imageMaxLongSide / its longer side), keeping its proportions, each side rounded down and at least 1. An image that scale leaves as it is uploads as it is. The harness makes the copy models read of what is uploaded, which keeps a long screenshot's width so its text stays legible. */
       imageMaxLongSide?: number
+      /** @description Files of this group can be worked on in a Bunker, so an oversized upload may point a subscriber to a dedicated Bunker. */
+      bunker?: boolean
+    }
+    /** @description Limits and destination URL for the chat's Bunker, present when features.bunker is true. */
+    BunkerConfig: {
+      /** @description How long a non-research run may work before ending with RUN_TIMEOUT. */
+      runTimeoutSeconds: number
+      /** @description How long a single remote_bash command may run before being stopped. */
+      commandTimeoutSeconds: number
+      /** @description Maximum size in bytes of a file copied into the chat's Bunker. */
+      maxFileBytes: number
+      /** @description Maximum size in bytes of a file exported from the chat's Bunker. */
+      maxExportBytes: number
+      /** @description Where to point subscribers who need longer runs or larger files in a dedicated Bunker. */
+      dedicatedUrl: string
     }
     /** @description A free key's daily request quota, or a subscriber's hourly token budgets. */
     RateLimit: {
@@ -2449,7 +2465,7 @@ export interface components {
       message: string
       display?: components['schemas']['ErrorDisplay']
       action: components['schemas']['ErrorAction']
-      /** @description As on a refusal, free_chat identifies a free plan restriction. */
+      /** @description As on a refusal, free_chat identifies a free plan restriction, and bunker identifies a RUN_TIMEOUT on a non-research run that used the chat's Bunker. */
       kind?: string
       retryAfter?: number
       resetsAt?: components['schemas']['Timestamp']

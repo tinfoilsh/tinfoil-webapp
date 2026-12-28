@@ -67,7 +67,11 @@ import {
   withReplies,
   type ChatState,
 } from './reducer'
-import { RunController, type DeviceRun } from './run-controller'
+import {
+  RunController,
+  type BunkerTimeoutDetail,
+  type DeviceRun,
+} from './run-controller'
 import { getView, reportHarnessError } from './runtime'
 import { HarnessError } from './sse'
 import { createStore, useStore } from './store'
@@ -76,6 +80,7 @@ import type {
   AttachmentDescriptor,
   GivenAnswers,
   QueueItem,
+  Session,
   Thread,
   Turn,
   Message as WireMessage,
@@ -158,6 +163,19 @@ export function useThread(
   const [followed] = useState(() => new FollowedArtifacts(api))
   // How many times the open chat was read again as its revision changed.
   const [rereads, setRereads] = useState(0)
+  const SECONDS_PER_MINUTE = 60
+  const SECONDS_PER_HOUR = 3600
+
+  function bunkerTimeoutTitle(runTimeoutSeconds?: number): string {
+    if (!runTimeoutSeconds || runTimeoutSeconds <= 0)
+      return 'This job reached the time limit'
+    if (runTimeoutSeconds % SECONDS_PER_HOUR === 0)
+      return `This job reached the ${runTimeoutSeconds / SECONDS_PER_HOUR}-hour limit`
+    if (runTimeoutSeconds % SECONDS_PER_MINUTE === 0)
+      return `This job reached the ${runTimeoutSeconds / SECONDS_PER_MINUTE}-minute limit`
+    return `This job reached the ${runTimeoutSeconds}-second limit`
+  }
+
   // The view of each message, kept until the message, whether it streams,
   // the reasoning summaries, why its reply stopped or whether it researches
   // change, so a message that did not change keeps its view.
@@ -170,6 +188,8 @@ export function useThread(
           summaries: ChatState['summaries']
           canceled: boolean
           truncated: boolean
+          bunkerTimeout: BunkerTimeoutDetail | undefined
+          bunkerConfig: Session['bunker']
           research: boolean
           view: Message
         }
@@ -593,6 +613,7 @@ export function useThread(
   )
   const canceledMessages = useStore(controller.canceled)
   const truncatedMessages = useStore(controller.truncated)
+  const bunkerTimeouts = useStore(controller.bunkerTimeouts)
   const answerSaves = useStore(answers.status)
   // What the open chat's questions last sent the model of each widget's
   // answers, the same while that does not change.
@@ -923,6 +944,8 @@ export function useThread(
         (message.role === 'user' || !!message.isInterrupted))
     const truncated =
       !canceled && truncatedMessages.has(message.id) && !!message.isInterrupted
+    const bunkerTimeout = !canceled ? bunkerTimeouts.get(message.id) : undefined
+    const bunkerConfig = session?.bunker
     const research = message === researching
     const kept = views.get(message)
     if (
@@ -930,6 +953,8 @@ export function useThread(
       kept.summaries === state.summaries &&
       kept.canceled === canceled &&
       kept.truncated === truncated &&
+      kept.bunkerTimeout === bunkerTimeout &&
+      kept.bunkerConfig === bunkerConfig &&
       kept.research === research
     )
       return kept.view
@@ -937,14 +962,31 @@ export function useThread(
     const shown = research ? { ...viewed, research: true } : viewed
     const view = canceled
       ? { ...shown, canceledByUser: true }
-      : truncated
-        ? { ...shown, truncated: true }
-        : shown
+      : bunkerTimeout
+        ? {
+            ...shown,
+            bunkerTimeout: {
+              title:
+                bunkerTimeout.title ||
+                bunkerTimeoutTitle(bunkerConfig?.runTimeoutSeconds),
+              suggestion:
+                bunkerTimeout.suggestion ||
+                'Files made so far are still in this chat, so you can ask Chat to continue.',
+              ...(bunkerConfig?.dedicatedUrl
+                ? { dedicatedUrl: bunkerConfig.dedicatedUrl }
+                : {}),
+            },
+          }
+        : truncated
+          ? { ...shown, truncated: true }
+          : shown
     views.set(message, {
       streaming,
       summaries: state.summaries,
       canceled,
       truncated,
+      bunkerTimeout,
+      bunkerConfig,
       research,
       view,
     })

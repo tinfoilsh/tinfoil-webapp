@@ -32,6 +32,7 @@ import { CONSTANTS } from '../../constants'
 import { useEnterToNewline } from '../../hooks/use-enter-to-newline'
 import { useListEditing } from '../../hooks/use-list-editing'
 import { isImeComposition, isSubmitShortcut } from '../../keyboard-utils'
+import { OwnBunkerLink } from '../../own-bunker-link'
 import { BunkerStepProcess } from '../components/BunkerStepProcess'
 import { addCitationSource } from '../components/citation-url'
 import { ConnectorApprovalCard } from '../components/ConnectorApprovalCard'
@@ -1045,18 +1046,43 @@ const DefaultMessageComponent = ({
           who stopped it: the service stops replies when it restarts too, and
           when the model runs out of room for them, which says so. */}
       {!(isStreaming && isLastMessage) &&
-        (message.canceledByUser || (!isUser && message.isInterrupted)) && (
-          <div className="flex w-full items-center gap-2 px-4 pt-2">
+        (message.canceledByUser ||
+          message.bunkerTimeout ||
+          (!isUser && message.isInterrupted)) && (
+          <div
+            role={message.bunkerTimeout ? 'alert' : undefined}
+            className="flex w-full items-center gap-2 px-4 pt-2"
+          >
             <p className="text-left text-xs text-content-muted">
-              {message.canceledByUser
-                ? 'Response canceled by user'
-                : message.truncated
-                  ? 'Response reached the length limit'
-                  : 'Response stopped'}
+              {message.canceledByUser ? (
+                'Response canceled by user'
+              ) : message.bunkerTimeout ? (
+                <>
+                  <span className="font-medium text-destructive">
+                    {message.bunkerTimeout.title}.
+                  </span>{' '}
+                  {message.bunkerTimeout.suggestion}
+                  {message.bunkerTimeout.dedicatedUrl && (
+                    <>
+                      {' '}
+                      For longer jobs, use{' '}
+                      <OwnBunkerLink
+                        href={message.bunkerTimeout.dedicatedUrl}
+                      />
+                      .
+                    </>
+                  )}
+                </>
+              ) : message.truncated ? (
+                'Response reached the length limit'
+              ) : (
+                'Response stopped'
+              )}
             </p>
             {/* The last reply the service stopped goes on where it stopped,
                 even one the model ran out of room for as it reasoned. */}
             {!message.canceledByUser &&
+              !message.bunkerTimeout &&
               isLastMessage &&
               onContinueAssistantMessage &&
               !hideActions &&

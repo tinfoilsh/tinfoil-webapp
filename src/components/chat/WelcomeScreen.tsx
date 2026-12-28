@@ -15,6 +15,7 @@ import {
   type ComposerVoice,
 } from './chat-input'
 import { SuggestedQuestions } from './components/suggested-questions'
+import type { UploadError } from './components/upload-error-notice'
 import { ComposerModelSelector } from './composer-model-selector'
 import { ConnectorsAnnouncement } from './connectors-announcement'
 import { CONSTANTS } from './constants'
@@ -270,6 +271,8 @@ interface WelcomeScreenProps {
   onAskSuggestedQuestion?: (question: string) => void
   hasDraft?: boolean
   composerNotice?: React.ReactNode
+  uploadError?: UploadError | null
+  onDismissUploadError?: () => void
   quote?: string | null
   onClearQuote?: () => void
 }
@@ -317,6 +320,8 @@ export const WelcomeScreen = memo(function WelcomeScreen({
   onAskSuggestedQuestion,
   hasDraft = false,
   composerNotice,
+  uploadError,
+  onDismissUploadError,
   quote,
   onClearQuote,
 }: WelcomeScreenProps) {
@@ -434,6 +439,8 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                   handleDocumentUpload={handleDocumentUpload}
                   processedDocuments={processedDocuments}
                   removeDocument={removeDocument}
+                  uploadError={uploadError}
+                  onDismissUploadError={onDismissUploadError}
                   isPremium={isPremium}
                   quote={quote}
                   onClearQuote={onClearQuote}

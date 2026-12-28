@@ -294,6 +294,10 @@ export const QUOTA_KINDS = {
 // Premium lifts.
 export const FREE_CHAT_KIND = 'free_chat'
 
+// The kind of a RUN_TIMEOUT error from a non-research run that used the chat's
+// Bunker, whose partial files remain in the chat.
+export const BUNKER_TIMEOUT_KIND = 'bunker'
+
 // What this client does about an error it has no handling of its own for.
 export const ERROR_ACTIONS = {
   reauthenticate: 'reauthenticate',
