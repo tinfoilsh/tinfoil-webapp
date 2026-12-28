@@ -77,7 +77,20 @@ vi.mock(
   async () => (await import('./chat-page-mocks')).passkeyBackup,
 )
 vi.mock('@/components/chat/sidebar-account-menu', () => ({
-  SidebarAccountMenu: () => null,
+  SidebarAccountMenu: ({
+    variant,
+    onOpenSettings,
+  }: {
+    variant?: 'sidebar' | 'rail'
+    onOpenSettings?: () => void
+  }) =>
+    variant === 'rail' ? (
+      <button
+        type="button"
+        aria-label="Settings"
+        onClick={() => onOpenSettings?.()}
+      />
+    ) : null,
 }))
 vi.mock('@/hooks/use-upgrade-to-pro', () => ({
   useUpgradeToPro: () => ({ startUpgrade: vi.fn() }),

@@ -226,7 +226,7 @@ it('honors the Settings shortcut tab', async () => {
   })
   await screen.findByRole('dialog', { name: 'Settings' })
   expect(
-    await screen.findByRole('checkbox', { name: 'Redact sidebar chat titles' }),
+    await screen.findByRole('checkbox', { name: 'Web Search' }),
   ).toBeInTheDocument()
 })
 

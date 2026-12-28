@@ -251,6 +251,7 @@ const MOBILE_STORE_BILLING: Record<
 // save while the account's key is refused.
 const PROFILE_SETTINGS_TABS: readonly SettingsTab[] = [
   'general',
+  'privacy',
   'chat',
   'personalization',
   'prompts',
@@ -2251,6 +2252,11 @@ ${encryptionKey.replace('key_', '')}
       icon: TfAdjustmentToggleAnimated,
     },
     {
+      id: 'privacy' as const,
+      label: 'Privacy',
+      icon: TfShieldCheckAnimated,
+    },
+    {
       id: 'chat' as const,
       label: 'Chat Settings',
       icon: TfChat2Animated,
@@ -2458,7 +2464,7 @@ ${encryptionKey.replace('key_', '')}
             )}
             <fieldset
               disabled={
-                profileLocked && activeTab !== 'chat' && activeTab !== 'general'
+                profileLocked && activeTab !== 'chat' && activeTab !== 'privacy'
               }
               className="relative z-10 min-w-0 space-y-6 disabled:opacity-60"
             >
@@ -2466,10 +2472,7 @@ ${encryptionKey.replace('key_', '')}
               {activeTab === 'general' && (
                 <>
                   {/* Appearance */}
-                  <fieldset
-                    disabled={profileLocked}
-                    className="min-w-0 space-y-3 disabled:opacity-60"
-                  >
+                  <div className="space-y-3">
                     <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                       Appearance
                     </h3>
@@ -2550,57 +2553,207 @@ ${encryptionKey.replace('key_', '')}
                         onChange={setAccent}
                       />
                     </div>
-                    <div
-                      className={cn(
-                        'rounded-lg border border-border-subtle p-4',
-                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-                      )}
-                    >
-                      <div className="flex items-start justify-between">
-                        <div className="mr-3 flex-1">
-                          <div className="font-aeonik text-sm font-medium text-content-primary">
-                            Redact sidebar chat titles
+                  </div>
+
+                  {/* Advanced Settings */}
+                  <fieldset
+                    disabled={profileLocked}
+                    className="min-w-0 space-y-3 disabled:opacity-60"
+                  >
+                    <h3 className="font-aeonik text-sm font-medium text-content-secondary">
+                      Advanced Settings
+                    </h3>
+                    <div className="space-y-4">
+                      <div
+                        className={cn(
+                          'rounded-lg border border-border-subtle p-4',
+                          isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                        )}
+                      >
+                        <div className="flex items-start justify-between">
+                          <div className="mr-3 flex-1">
+                            <div className="font-aeonik text-sm font-medium text-content-primary">
+                              Web Search
+                            </div>
+                            <div className="font-aeonik-fono text-xs text-content-muted">
+                              Show web search controls and allow chats to search
+                              the web.
+                            </div>
                           </div>
-                          <div className="font-aeonik-fono text-xs text-content-muted">
-                            Cover inactive chat titles until you hover over
-                            them.
-                          </div>
+                          <ToggleSwitch
+                            aria-label="Web Search"
+                            checked={webSearchAvailable}
+                            onChange={setWebSearchAvailable}
+                          />
                         </div>
-                        <ToggleSwitch
-                          aria-label="Redact sidebar chat titles"
-                          checked={pixelateSidebarChatTitles}
-                          onChange={setPixelateSidebarChatTitles}
-                        />
+
+                        {/* Web Search sub-settings - indented to show they belong to Web Search */}
+                        {webSearchAvailable && (
+                          <div className="ml-3 mt-4 space-y-4 border-l-2 border-border-subtle pl-4">
+                            <div className="flex items-start justify-between">
+                              <div className="mr-3 flex-1">
+                                <div className="font-aeonik text-sm font-medium text-content-primary">
+                                  Automatic PII Blocking
+                                </div>
+                                <div className="font-aeonik-fono text-xs text-content-muted">
+                                  Remove personal information from web search
+                                  queries. Web search fails if the check
+                                  can&apos;t run.
+                                </div>
+                              </div>
+                              <ToggleSwitch
+                                aria-label="Automatic PII Blocking"
+                                checked={piiCheckEnabled}
+                                onChange={setPiiCheckEnabled}
+                              />
+                            </div>
+
+                            {promptInjectionCheckOffered && (
+                              <div className="flex items-start justify-between border-t border-border-subtle pt-4">
+                                <div className="mr-3 flex-1">
+                                  <div className="font-aeonik text-sm font-medium text-content-primary">
+                                    Prompt Injection Protection
+                                  </div>
+                                  <div className="font-aeonik-fono text-xs text-content-muted">
+                                    Screen web results for instructions aimed at
+                                    the assistant. Web search fails if screening
+                                    can&apos;t run.
+                                  </div>
+                                </div>
+                                <ToggleSwitch
+                                  aria-label="Prompt Injection Protection"
+                                  checked={promptInjectionCheckEnabled}
+                                  onChange={setPromptInjectionCheckEnabled}
+                                />
+                              </div>
+                            )}
+
+                            {webFetchMaxCharsOffered && (
+                              <div className="space-y-2 border-t border-border-subtle pt-4">
+                                <div>
+                                  <label
+                                    htmlFor={webFetchMaxCharsId}
+                                    className="block font-aeonik text-sm font-medium text-content-primary"
+                                  >
+                                    Page truncation limit
+                                  </label>
+                                  <div className="font-aeonik-fono text-xs text-content-muted">
+                                    Maximum text read from each fetched web
+                                    page.
+                                  </div>
+                                </div>
+                                <SettingsPicker
+                                  id={webFetchMaxCharsId}
+                                  label="Page truncation limit"
+                                  value={webFetchMaxChars}
+                                  onChange={setWebFetchMaxChars}
+                                  options={includingCurrent(
+                                    WEB_FETCH_MAX_CHAR_OPTIONS,
+                                    webFetchMaxChars,
+                                  ).map((limit) => ({
+                                    value: limit,
+                                    label: formatWebFetchMaxChars(limit),
+                                  }))}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
-                    </div>
-                    <div
-                      className={cn(
-                        'rounded-lg border border-border-subtle p-4',
-                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-                      )}
-                    >
-                      <div className="flex items-start justify-between">
-                        <div className="mr-3 flex-1">
-                          <div className="font-aeonik text-sm font-medium text-content-primary">
-                            Show chat title in browser tab
+
+                      {/* Generative UI */}
+                      <div
+                        className={cn(
+                          'rounded-lg border border-border-subtle p-4',
+                          isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                        )}
+                      >
+                        <div className="flex items-start justify-between">
+                          <div className="mr-3 flex-1">
+                            <div className="font-aeonik text-sm font-medium text-content-primary">
+                              Generative UI
+                            </div>
+                            <div className="font-aeonik-fono text-xs text-content-muted">
+                              Let Al render interactive widgets like charts and
+                              timelines. When off, no tool capabilities are sent
+                              to the model.
+                            </div>
                           </div>
-                          <div className="font-aeonik-fono text-xs text-content-muted">
-                            When off, the tab shows only &ldquo;
-                            {CONSTANTS.BASE_DOCUMENT_TITLE}&rdquo;.
-                          </div>
+                          <ToggleSwitch
+                            aria-label="Generative UI"
+                            checked={genUIEnabled}
+                            onChange={setGenUIEnabled}
+                          />
                         </div>
-                        <ToggleSwitch
-                          aria-label="Show chat title in browser tab"
-                          checked={browserTabChatTitle}
-                          onChange={setBrowserTabChatTitle}
-                        />
                       </div>
                     </div>
                   </fieldset>
-                  <AutoLockSettings
-                    isDarkMode={isDarkMode}
-                    isSignedIn={Boolean(isSignedIn)}
-                  />
+                </>
+              )}
+
+              {/* Privacy Tab */}
+              {activeTab === 'privacy' && (
+                <>
+                  <div className="space-y-3">
+                    <h3 className="font-aeonik text-sm font-medium text-content-secondary">
+                      Privacy
+                    </h3>
+                    <fieldset
+                      disabled={profileLocked}
+                      className="min-w-0 space-y-3 disabled:opacity-60"
+                    >
+                      <div
+                        className={cn(
+                          'rounded-lg border border-border-subtle p-4',
+                          isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                        )}
+                      >
+                        <div className="flex items-start justify-between">
+                          <div className="mr-3 flex-1">
+                            <div className="font-aeonik text-sm font-medium text-content-primary">
+                              Redact sidebar chat titles
+                            </div>
+                            <div className="font-aeonik-fono text-xs text-content-muted">
+                              Cover inactive chat titles until you hover over
+                              them.
+                            </div>
+                          </div>
+                          <ToggleSwitch
+                            aria-label="Redact sidebar chat titles"
+                            checked={pixelateSidebarChatTitles}
+                            onChange={setPixelateSidebarChatTitles}
+                          />
+                        </div>
+                      </div>
+                      <div
+                        className={cn(
+                          'rounded-lg border border-border-subtle p-4',
+                          isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                        )}
+                      >
+                        <div className="flex items-start justify-between">
+                          <div className="mr-3 flex-1">
+                            <div className="font-aeonik text-sm font-medium text-content-primary">
+                              Show chat title in browser tab
+                            </div>
+                            <div className="font-aeonik-fono text-xs text-content-muted">
+                              When off, the tab shows only &ldquo;
+                              {CONSTANTS.BASE_DOCUMENT_TITLE}&rdquo;.
+                            </div>
+                          </div>
+                          <ToggleSwitch
+                            aria-label="Show chat title in browser tab"
+                            checked={browserTabChatTitle}
+                            onChange={setBrowserTabChatTitle}
+                          />
+                        </div>
+                      </div>
+                    </fieldset>
+                    <AutoLockSettings
+                      isDarkMode={isDarkMode}
+                      isSignedIn={Boolean(isSignedIn)}
+                    />
+                  </div>
                 </>
               )}
 
@@ -2879,137 +3032,6 @@ ${encryptionKey.replace('key_', '')}
                   </fieldset>
 
                   {voicePreferences && <VoiceSettings {...voicePreferences} />}
-
-                  {/* Advanced Settings */}
-                  <fieldset
-                    disabled={profileLocked}
-                    className="min-w-0 space-y-3 disabled:opacity-60"
-                  >
-                    <h3 className="font-aeonik text-sm font-medium text-content-secondary">
-                      Advanced Settings
-                    </h3>
-                    <div className="space-y-4">
-                      <div
-                        className={cn(
-                          'rounded-lg border border-border-subtle p-4',
-                          isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-                        )}
-                      >
-                        <div className="flex items-start justify-between">
-                          <div className="mr-3 flex-1">
-                            <div className="font-aeonik text-sm font-medium text-content-primary">
-                              Web Search
-                            </div>
-                            <div className="font-aeonik-fono text-xs text-content-muted">
-                              Show web search controls and allow chats to search
-                              the web.
-                            </div>
-                          </div>
-                          <ToggleSwitch
-                            aria-label="Web Search"
-                            checked={webSearchAvailable}
-                            onChange={setWebSearchAvailable}
-                          />
-                        </div>
-
-                        {/* Web Search PII Detection - only meaningful while web search is on */}
-                        {webSearchAvailable && (
-                          <div className="mt-4 flex items-start justify-between border-t border-border-subtle pt-4">
-                            <div className="mr-3 flex-1">
-                              <div className="font-aeonik text-sm font-medium text-content-primary">
-                                Automatic PII Blocking
-                              </div>
-                              <div className="font-aeonik-fono text-xs text-content-muted">
-                                Remove personal information from web search
-                                queries. Web search fails if the check
-                                can&apos;t run.
-                              </div>
-                            </div>
-                            <ToggleSwitch
-                              aria-label="Automatic PII Blocking"
-                              checked={piiCheckEnabled}
-                              onChange={setPiiCheckEnabled}
-                            />
-                          </div>
-                        )}
-
-                        {webSearchAvailable && promptInjectionCheckOffered && (
-                          <div className="mt-4 flex items-start justify-between border-t border-border-subtle pt-4">
-                            <div className="mr-3 flex-1">
-                              <div className="font-aeonik text-sm font-medium text-content-primary">
-                                Prompt Injection Protection
-                              </div>
-                              <div className="font-aeonik-fono text-xs text-content-muted">
-                                Screen web results for instructions aimed at the
-                                assistant. Web search fails if screening
-                                can&apos;t run.
-                              </div>
-                            </div>
-                            <ToggleSwitch
-                              aria-label="Prompt Injection Protection"
-                              checked={promptInjectionCheckEnabled}
-                              onChange={setPromptInjectionCheckEnabled}
-                            />
-                          </div>
-                        )}
-
-                        {webSearchAvailable && webFetchMaxCharsOffered && (
-                          <div className="mt-4 space-y-2 border-t border-border-subtle pt-4">
-                            <div>
-                              <label
-                                htmlFor={webFetchMaxCharsId}
-                                className="block font-aeonik text-sm font-medium text-content-primary"
-                              >
-                                Page truncation limit
-                              </label>
-                              <div className="font-aeonik-fono text-xs text-content-muted">
-                                Maximum text read from each fetched web page.
-                              </div>
-                            </div>
-                            <SettingsPicker
-                              id={webFetchMaxCharsId}
-                              label="Page truncation limit"
-                              value={webFetchMaxChars}
-                              onChange={setWebFetchMaxChars}
-                              options={includingCurrent(
-                                WEB_FETCH_MAX_CHAR_OPTIONS,
-                                webFetchMaxChars,
-                              ).map((limit) => ({
-                                value: limit,
-                                label: formatWebFetchMaxChars(limit),
-                              }))}
-                            />
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Generative UI */}
-                      <div
-                        className={cn(
-                          'rounded-lg border border-border-subtle p-4',
-                          isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-                        )}
-                      >
-                        <div className="flex items-start justify-between">
-                          <div className="mr-3 flex-1">
-                            <div className="font-aeonik text-sm font-medium text-content-primary">
-                              Generative UI
-                            </div>
-                            <div className="font-aeonik-fono text-xs text-content-muted">
-                              Let Al render interactive widgets like charts and
-                              timelines. When off, no tool capabilities are sent
-                              to the model.
-                            </div>
-                          </div>
-                          <ToggleSwitch
-                            aria-label="Generative UI"
-                            checked={genUIEnabled}
-                            onChange={setGenUIEnabled}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </fieldset>
                 </>
               )}
 
@@ -3434,24 +3456,6 @@ ${encryptionKey.replace('key_', '')}
                         }
                       />
                     )}
-                    <NativeBackupExport
-                      available={Boolean(
-                        isSignedIn &&
-                        canTransferProjectData(Boolean(isPremium)) &&
-                        encryptionKey,
-                      )}
-                    />
-                    <NativeBackupRestore
-                      available={Boolean(
-                        isSignedIn &&
-                        canTransferProjectData(Boolean(isPremium)) &&
-                        user?.id &&
-                        encryptionKey,
-                      )}
-                      ownerId={user?.id}
-                      onChatsUpdated={onChatsUpdated}
-                      onProjectsUpdated={refreshProjects}
-                    />
                   </div>
 
                   {/* Your Personal Encryption Key - Collapsible */}
@@ -3940,97 +3944,19 @@ ${encryptionKey.replace('key_', '')}
                 <>
                   <div className="space-y-3">
                     <h3 className="font-aeonik text-sm font-medium text-content-secondary">
-                      Delete
-                    </h3>
-                    <>
-                      {/* Delete all saved chats */}
-                      <div
-                        className={cn(
-                          'rounded-lg border border-border-subtle p-4',
-                          isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-                        )}
-                      >
-                        <div className="space-y-3">
-                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-                            <div>
-                              <div className="font-aeonik text-sm font-medium text-content-primary">
-                                Delete all saved chats
-                              </div>
-                              <div className="font-aeonik-fono text-xs text-content-muted">
-                                {deleteAllChatsDescription}
-                              </div>
-                            </div>
-                            <ConfirmedDeleteButton
-                              label="Delete all saved chats"
-                              pendingLabel="Deleting…"
-                              title="Delete all saved chats?"
-                              message={deleteAllChatsDescription}
-                              isPending={isDeletingAllChats}
-                              isDarkMode={isDarkMode}
-                              onConfirm={() => void handleDeleteAllChats()}
-                            />
-                          </div>
-                          {canKeepFavorites && (
-                            <label className="flex w-fit cursor-pointer items-center gap-2">
-                              <span className="relative flex items-center">
-                                <input
-                                  type="checkbox"
-                                  checked={keepFavoritesOnDelete}
-                                  disabled={isDeletingAllChats}
-                                  onChange={(e) =>
-                                    setKeepFavoritesOnDelete(e.target.checked)
-                                  }
-                                  className="peer h-4 w-4 cursor-pointer appearance-none rounded border border-border-subtle bg-surface-chat transition-all checked:border-primary checked:bg-primary disabled:cursor-not-allowed disabled:opacity-60"
-                                />
-                                <TfBoxCheckmark
-                                  className="pointer-events-none absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 text-primary-foreground opacity-0 peer-checked:opacity-100"
-                                  aria-hidden="true"
-                                />
-                              </span>
-                              <span className="font-aeonik-fono text-xs text-content-secondary">
-                                Keep favorites
-                              </span>
-                            </label>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Delete all projects remains available for account data control. */}
-                      {canDeleteAllProjects(Boolean(isSignedIn)) && (
-                        <div
-                          className={cn(
-                            'rounded-lg border border-border-subtle p-4',
-                            isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-                          )}
-                        >
-                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-                            <div>
-                              <div className="font-aeonik text-sm font-medium text-content-primary">
-                                Delete all projects
-                              </div>
-                              <div className="font-aeonik-fono text-xs text-content-muted">
-                                {DELETE_ALL_PROJECTS_DESCRIPTION}
-                              </div>
-                            </div>
-                            <ConfirmedDeleteButton
-                              label="Delete all projects"
-                              pendingLabel="Deleting…"
-                              title="Delete all projects?"
-                              message={DELETE_ALL_PROJECTS_DESCRIPTION}
-                              isPending={isDeletingAllProjects}
-                              isDarkMode={isDarkMode}
-                              onConfirm={() => void handleDeleteAllProjects()}
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </>
-                  </div>
-
-                  <div className="space-y-3">
-                    <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                       Import
                     </h3>
+                    <NativeBackupRestore
+                      available={Boolean(
+                        isSignedIn &&
+                        canTransferProjectData(Boolean(isPremium)) &&
+                        user?.id &&
+                        encryptionKey,
+                      )}
+                      ownerId={user?.id}
+                      onChatsUpdated={onChatsUpdated}
+                      onProjectsUpdated={refreshProjects}
+                    />
                     {!importsOffered && (
                       <div className="font-aeonik-fono text-xs text-content-muted">
                         Importing chats from ChatGPT, Claude or Tinfoil requires
@@ -4356,11 +4282,18 @@ ${encryptionKey.replace('key_', '')}
                     )}
                   </div>
 
-                  {/* Export Chats */}
+                  {/* Export */}
                   <div className="space-y-3">
                     <h3 className="font-aeonik text-sm font-medium text-content-secondary">
-                      Export Chats
+                      Export
                     </h3>
+                    <NativeBackupExport
+                      available={Boolean(
+                        isSignedIn &&
+                        canTransferProjectData(Boolean(isPremium)) &&
+                        encryptionKey,
+                      )}
+                    />
                     <div
                       className={cn(
                         'space-y-3 rounded-lg border border-border-subtle p-4',
@@ -4467,6 +4400,96 @@ ${encryptionKey.replace('key_', '')}
                       </div>
                     </div>
                   )}
+
+                  {/* Delete */}
+                  <div className="space-y-3">
+                    <h3 className="font-aeonik text-sm font-medium text-content-secondary">
+                      Delete
+                    </h3>
+                    <>
+                      {/* Delete all saved chats */}
+                      <div
+                        className={cn(
+                          'rounded-lg border border-border-subtle p-4',
+                          isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                        )}
+                      >
+                        <div className="space-y-3">
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+                            <div>
+                              <div className="font-aeonik text-sm font-medium text-content-primary">
+                                Delete all saved chats
+                              </div>
+                              <div className="font-aeonik-fono text-xs text-content-muted">
+                                {deleteAllChatsDescription}
+                              </div>
+                            </div>
+                            <ConfirmedDeleteButton
+                              label="Delete all saved chats"
+                              pendingLabel="Deleting…"
+                              title="Delete all saved chats?"
+                              message={deleteAllChatsDescription}
+                              isPending={isDeletingAllChats}
+                              isDarkMode={isDarkMode}
+                              onConfirm={() => void handleDeleteAllChats()}
+                            />
+                          </div>
+                          {canKeepFavorites && (
+                            <label className="flex w-fit cursor-pointer items-center gap-2">
+                              <span className="relative flex items-center">
+                                <input
+                                  type="checkbox"
+                                  checked={keepFavoritesOnDelete}
+                                  disabled={isDeletingAllChats}
+                                  onChange={(e) =>
+                                    setKeepFavoritesOnDelete(e.target.checked)
+                                  }
+                                  className="peer h-4 w-4 cursor-pointer appearance-none rounded border border-border-subtle bg-surface-chat transition-all checked:border-primary checked:bg-primary disabled:cursor-not-allowed disabled:opacity-60"
+                                />
+                                <TfBoxCheckmark
+                                  className="pointer-events-none absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 text-primary-foreground opacity-0 peer-checked:opacity-100"
+                                  aria-hidden="true"
+                                />
+                              </span>
+                              <span className="font-aeonik-fono text-xs text-content-secondary">
+                                Keep favorites
+                              </span>
+                            </label>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Delete all projects remains available for account data control. */}
+                      {canDeleteAllProjects(Boolean(isSignedIn)) && (
+                        <div
+                          className={cn(
+                            'rounded-lg border border-border-subtle p-4',
+                            isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
+                          )}
+                        >
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+                            <div>
+                              <div className="font-aeonik text-sm font-medium text-content-primary">
+                                Delete all projects
+                              </div>
+                              <div className="font-aeonik-fono text-xs text-content-muted">
+                                {DELETE_ALL_PROJECTS_DESCRIPTION}
+                              </div>
+                            </div>
+                            <ConfirmedDeleteButton
+                              label="Delete all projects"
+                              pendingLabel="Deleting…"
+                              title="Delete all projects?"
+                              message={DELETE_ALL_PROJECTS_DESCRIPTION}
+                              isPending={isDeletingAllProjects}
+                              isDarkMode={isDarkMode}
+                              onConfirm={() => void handleDeleteAllProjects()}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  </div>
                 </>
               )}
 

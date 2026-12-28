@@ -359,7 +359,7 @@ it('hides the web search control and has the harness leave search out once Setti
   })
   const settings = await screen.findByRole('dialog', { name: 'Settings' })
   fireEvent.click(
-    within(settings).getAllByRole('button', { name: 'Chat Settings' })[0],
+    within(settings).getAllByRole('button', { name: 'General' })[0],
   )
   expect(within(settings).getByText('Automatic PII Blocking')).toBeVisible()
   const available = within(settings).getByRole('checkbox', {
