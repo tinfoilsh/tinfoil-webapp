@@ -459,7 +459,8 @@ it('shows inspected image and published artifact steps in the Bunker panel', asy
   expect(within(shown).getByText('html · 4.0 KB')).toBeInTheDocument()
 })
 
-it('says a reply that ran out of time while working in the Bunker can be continued, and does not offer to start it over', async () => {
+// Sends a message whose reply works in the Bunker until its time runs out.
+async function runOutOfTime(research = false) {
   openChat([])
   await screen.findByText('There are 41 rows.')
   client.events.mockImplementationOnce(async function* () {
@@ -469,6 +470,19 @@ it('says a reply that ran out of time while working in the Bunker can be continu
         threadId: CHAT_ID,
         runId: 'run-long',
         instance: 'instance-1',
+      },
+      {
+        type: 'MESSAGES_SNAPSHOT',
+        messages: [
+          {
+            id: 'u2',
+            role: 'user',
+            createdAt: '2026-10-22T12:01:00Z',
+            content: 'Run the simulation',
+            ...(research ? { research: { version: 2 } } : {}),
+          },
+        ],
+        hasOlder: false,
       },
       {
         type: 'TOOL_CALL_START',
@@ -499,9 +513,16 @@ it('says a reply that ran out of time while working in the Bunker can be continu
   const input = screen.getByRole('textbox', { name: /message/i })
   fireEvent.change(input, { target: { value: 'Run the simulation' } })
   fireEvent.submit(input.closest('form')!)
+  return screen.findByRole('alert')
+}
 
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    'you can ask Chat to continue',
-  )
+it('says a reply that ran out of time while working in the Bunker can be continued, and does not offer to start it over', async () => {
+  expect(await runOutOfTime()).toHaveTextContent('you can ask Chat to continue')
   expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+})
+
+it('leaves the 30-minute limit out of a deep research that ran out of time, which has a limit of its own', async () => {
+  const alert = await runOutOfTime(true)
+  expect(alert).not.toHaveTextContent('30-minute limit')
+  expect(alert).not.toHaveTextContent('a Bunker of your own')
 })
