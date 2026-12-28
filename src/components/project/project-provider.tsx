@@ -227,6 +227,19 @@ export function ProjectProvider({
       await reloadProject(projectId)
       return doc
     },
+    promoteDocument: async (source, options) => {
+      requirePremiumAccess()
+      if (!activeProject) throw new Error('Select a project first.')
+      const projectId = activeProject.id
+      const doc = await projects.promoteProjectDocument(
+        api,
+        projectId,
+        source,
+        options,
+      )
+      await reloadProject(projectId)
+      return doc
+    },
     replaceDocument: async (documentId, file) => {
       requirePremiumAccess()
       if (!activeProject) throw new Error('Select a project first.')

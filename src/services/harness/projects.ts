@@ -56,6 +56,24 @@ export const uploadProjectDocument = (
     ...(documentId ? { documentId } : {}),
   })
 
+export type PromoteProjectDocumentSource =
+  | { threadId: string; attachmentId: string }
+  | { artifactId: string }
+  | { threadId: string; messageId: string; toolCallId: string }
+
+export const promoteProjectDocument = (
+  api: HarnessAPI,
+  projectId: string,
+  source: PromoteProjectDocumentSource,
+  options?: { documentId?: string; filename?: string },
+) =>
+  api.post<ProjectDocument>(ROUTES.projectDocumentPromote, {
+    projectId,
+    ...source,
+    ...(options?.documentId ? { documentId: options.documentId } : {}),
+    ...(options?.filename ? { filename: options.filename } : {}),
+  })
+
 const MARKDOWN_EXTENSION = '.md'
 // The names whose documents are text already, and the type each saves as.
 const TEXT_FILE_TYPES: Record<string, string> = {

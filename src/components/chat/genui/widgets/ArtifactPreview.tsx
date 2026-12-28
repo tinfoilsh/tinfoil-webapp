@@ -24,6 +24,7 @@ import {
 } from '@/components/preview/sandbox-frame'
 import { SvgPreview } from '@/components/preview/svg-preview'
 import { usePreviewInstanceId } from '@/components/preview/use-preview-messages'
+import { useOptionalProject } from '@/components/project/project-context'
 import {
   Card,
   CardContent,
@@ -35,10 +36,20 @@ import { cn } from '@/components/ui/utils'
 import { DEFAULT_CHAT_TITLE } from '@/constants/chat'
 import { getArtifact } from '@/services/harness/artifacts'
 import { drawingKey } from '@/services/harness/followed-artifacts'
+import type { PromoteProjectDocumentSource } from '@/services/harness/projects'
+import { PROJECT_DOCUMENT_PROMOTE_FEATURE } from '@/services/harness/protocol'
+import { useSessionFeature } from '@/services/harness/provider'
 import type { HarnessAPI } from '@/services/harness/runtime'
+import { HarnessError } from '@/services/harness/sse'
 import { logError, logWarning } from '@/utils/error-handling'
 import { sanitizeUrl } from '@braintree/sanitize-url'
-import { TfDownload, TfEye, type IconType } from '@tinfoilsh/tinfoil-icons'
+import {
+  TfBoxCheckmark,
+  TfDocumentPlus,
+  TfDownload,
+  TfEye,
+  type IconType,
+} from '@tinfoilsh/tinfoil-icons'
 import {
   TfCode2Animated,
   TfExternalLinkAnimated,
@@ -53,6 +64,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { PiSpinner } from 'react-icons/pi'
 import { ArtifactVersionsContext } from '../artifact-versions-context'
 import { defineGenUIWidget } from '../types'
 import type { RenderArtifactPreviewArgs } from '../widget-args'
@@ -79,6 +91,7 @@ export interface ArtifactPreviewSidebarDetail {
 export interface OpenedArtifactPreview {
   artifact: ArtifactPreviewSidebarDetail
   latestArtifactId?: string
+  promoteSource?: PromoteProjectDocumentSource
 }
 
 export interface ArtifactPreviewSidebarEventDetail extends OpenedArtifactPreview {
@@ -91,6 +104,7 @@ export function openArtifactPreviewSidebar(
   action: ArtifactPreviewSidebarEventDetail['action'] = 'toggle',
   toolCallId?: string,
   latestArtifactId?: string,
+  promoteSource?: PromoteProjectDocumentSource,
 ): void {
   if (typeof window === 'undefined') return
   window.dispatchEvent(
@@ -102,6 +116,7 @@ export function openArtifactPreviewSidebar(
           action,
           toolCallId,
           ...(latestArtifactId ? { latestArtifactId } : {}),
+          ...(promoteSource ? { promoteSource } : {}),
         },
       },
     ),
@@ -545,6 +560,7 @@ interface ArtifactPreviewPanelProps extends ArtifactPreviewSidebarDetail {
   isDarkMode?: boolean
   className?: string
   layout?: ArtifactPreviewPanelLayout
+  onPromoteToProject?: () => Promise<void>
 }
 
 /**
@@ -559,17 +575,50 @@ export function ArtifactPreviewPanel({
   isDarkMode = true,
   className,
   layout = 'card',
+  onPromoteToProject,
 }: ArtifactPreviewPanelProps) {
   // The view is tied to the artifact it was chosen for and derived during
   // render, so a new artifact never renders a frame with the previous view.
   const [view, setView] = useState<ArtifactView>(() => initialView(source))
   const currentView = view.source === source ? view : initialView(source)
   const { mode } = currentView
+  const [promoteState, setPromoteState] = useState<{
+    source: ArtifactSource
+    status: 'idle' | 'loading' | 'saved' | 'failed'
+    message?: string
+  }>({ source, status: 'idle' })
+  const currentPromote =
+    promoteState.source === source
+      ? promoteState
+      : { source, status: 'idle' as const }
   const isSidebarLayout = layout === 'sidebar'
   const copyText = sourceToCopyString(source)
   const tabsId = useId()
   const panelId = `${tabsId}-panel`
   const tabId = (tabMode: ViewMode) => `${tabsId}-${tabMode}-tab`
+  const canPromote = Boolean(onPromoteToProject) && source.type !== 'url'
+
+  const handlePromote = async () => {
+    if (!onPromoteToProject || currentPromote.status === 'loading') return
+    setPromoteState({ source, status: 'loading' })
+    try {
+      await onPromoteToProject()
+      setPromoteState({ source, status: 'saved' })
+    } catch (cause) {
+      logError('Failed to add artifact to project files', cause, {
+        component: 'ArtifactPreviewPanel',
+        action: 'promote',
+      })
+      setPromoteState({
+        source,
+        status: 'failed',
+        message:
+          cause instanceof HarnessError
+            ? cause.message
+            : 'Could not add artifact to project files.',
+      })
+    }
+  }
 
   return (
     <Card
@@ -628,9 +677,63 @@ export function ArtifactPreviewPanel({
                 <span>Open</span>
               </a>
             )}
+            {canPromote && (
+              <button
+                type="button"
+                onClick={() => void handlePromote()}
+                disabled={currentPromote.status === 'loading'}
+                aria-busy={currentPromote.status === 'loading' || undefined}
+                title={
+                  currentPromote.status === 'saved'
+                    ? 'Added to project files'
+                    : 'Add to project files'
+                }
+                aria-label={
+                  currentPromote.status === 'saved'
+                    ? 'Added to project files'
+                    : 'Add to project files'
+                }
+                className={cn(
+                  'flex h-6 items-center gap-1 rounded px-2 text-xs transition-colors hover:bg-surface-card disabled:opacity-60',
+                  currentPromote.status === 'saved'
+                    ? 'text-highlight'
+                    : 'text-content-muted hover:text-content-primary',
+                )}
+              >
+                {currentPromote.status === 'loading' ? (
+                  <PiSpinner
+                    className="h-3.5 w-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : currentPromote.status === 'saved' ? (
+                  <TfBoxCheckmark className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <TfDocumentPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>
+                  {currentPromote.status === 'saved'
+                    ? 'Added'
+                    : 'Add to project'}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => downloadArtifact(source, title)}
+              title="Download"
+              className="flex h-6 items-center gap-1 rounded px-2 text-xs text-content-muted hover:bg-surface-card hover:text-content-primary"
+            >
+              <TfDownload className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Download</span>
+            </button>
             <CopyButton text={copyText} />
           </div>
         </div>
+        {currentPromote.status === 'failed' && currentPromote.message && (
+          <p role="alert" className="mt-2 text-xs text-content-muted">
+            {currentPromote.message}
+          </p>
+        )}
       </div>
       <CardContent
         id={panelId}
@@ -712,6 +815,8 @@ function ArtifactPreviewInlineCard({
     [description, footer, source, title],
   )
   const versions = useContext(ArtifactVersionsContext)
+  const project = useOptionalProject()
+  const promoteOffered = useSessionFeature(PROJECT_DOCUMENT_PROMOTE_FEATURE)
   // A card drawn before its artifact changed shows the artifact's latest
   // version. A card of a reply that streams shows what it draws.
   const drawing =
@@ -720,6 +825,18 @@ function ArtifactPreviewInlineCard({
       : undefined
   const latest = drawing?.latest
   const followedArtifactId = latest && drawing.artifactId
+  const promoteSource: PromoteProjectDocumentSource | undefined =
+    drawing?.artifactId
+      ? { artifactId: drawing.artifactId }
+      : versions?.threadId && messageId && toolCallId
+        ? { threadId: versions.threadId, messageId, toolCallId }
+        : undefined
+  const canPromote =
+    !isStreaming &&
+    source.type !== 'url' &&
+    Boolean(project?.isProjectMode && project.activeProject) &&
+    promoteOffered &&
+    Boolean(promoteSource)
   const displayTitle = latest
     ? latest.title || artifactSourceLabel(latest.sourceType)
     : (title ?? getSourceLabel(source))
@@ -730,6 +847,36 @@ function ArtifactPreviewInlineCard({
     : (description ?? getSourceLabel(source))
   const [downloading, setDownloading] = useState(false)
   const [latestFailed, setLatestFailed] = useState(false)
+  const [promoteState, setPromoteState] = useState<
+    | { status: 'idle' | 'loading' | 'saved' }
+    | { status: 'failed'; message: string }
+  >({ status: 'idle' })
+
+  const promote = async () => {
+    if (
+      !promoteSource ||
+      !project?.promoteDocument ||
+      promoteState.status === 'loading'
+    )
+      return
+    setPromoteState({ status: 'loading' })
+    try {
+      await project.promoteDocument(promoteSource)
+      setPromoteState({ status: 'saved' })
+    } catch (cause) {
+      logError('Failed to add artifact to project files', cause, {
+        component: 'ArtifactPreviewInlineCard',
+        action: 'promote',
+      })
+      setPromoteState({
+        status: 'failed',
+        message:
+          cause instanceof HarnessError
+            ? cause.message
+            : 'Could not add artifact to project files.',
+      })
+    }
+  }
 
   const download = async () => {
     if (!followedArtifactId || !versions) {
@@ -774,7 +921,13 @@ function ArtifactPreviewInlineCard({
   }, [detail, shouldAutoOpen, toolCallId])
 
   const toggle = () =>
-    openArtifactPreviewSidebar(detail, 'toggle', toolCallId, followedArtifactId)
+    openArtifactPreviewSidebar(
+      detail,
+      'toggle',
+      toolCallId,
+      followedArtifactId,
+      promoteSource,
+    )
 
   if (!latest && source.type === 'mermaid') {
     return (
@@ -837,21 +990,59 @@ function ArtifactPreviewInlineCard({
             </span>
           </span>
         </button>
-        <button
-          type="button"
-          onClick={() => void download()}
-          disabled={downloading}
-          aria-busy={downloading || undefined}
-          className="mr-4 inline-flex flex-shrink-0 items-center gap-1.5 rounded-md border border-border-subtle bg-surface-chat-background px-3 py-1.5 text-xs font-medium text-content-primary transition-colors hover:bg-surface-card disabled:opacity-60"
-          aria-label="Download artifact"
-        >
-          <TfDownload className="h-3.5 w-3.5" />
-          Download
-        </button>
+        <div className="mr-4 flex flex-shrink-0 items-center gap-1.5">
+          {canPromote && (
+            <button
+              type="button"
+              onClick={() => void promote()}
+              disabled={promoteState.status === 'loading'}
+              aria-busy={promoteState.status === 'loading' || undefined}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface-chat-background px-3 py-1.5 text-xs font-medium transition-colors hover:bg-surface-card disabled:opacity-60',
+                promoteState.status === 'saved'
+                  ? 'text-highlight'
+                  : 'text-content-primary',
+              )}
+              aria-label={
+                promoteState.status === 'saved'
+                  ? 'Added to project files'
+                  : 'Add to project files'
+              }
+            >
+              {promoteState.status === 'loading' ? (
+                <PiSpinner
+                  className="h-3.5 w-3.5 animate-spin"
+                  aria-hidden="true"
+                />
+              ) : promoteState.status === 'saved' ? (
+                <TfBoxCheckmark className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <TfDocumentPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {promoteState.status === 'saved' ? 'Added' : 'Add to project'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void download()}
+            disabled={downloading}
+            aria-busy={downloading || undefined}
+            className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-md border border-border-subtle bg-surface-chat-background px-3 py-1.5 text-xs font-medium text-content-primary transition-colors hover:bg-surface-card disabled:opacity-60"
+            aria-label="Download artifact"
+          >
+            <TfDownload className="h-3.5 w-3.5" />
+            Download
+          </button>
+        </div>
       </div>
       {latestFailed && (
         <p role="alert" className="-mt-2 mb-3 px-1 text-xs text-content-muted">
           {LATEST_VERSION_FAILED}
+        </p>
+      )}
+      {promoteState.status === 'failed' && (
+        <p role="alert" className="-mt-2 mb-3 px-1 text-xs text-content-muted">
+          {promoteState.message}
         </p>
       )}
     </>

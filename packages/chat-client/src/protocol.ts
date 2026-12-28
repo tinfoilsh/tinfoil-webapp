@@ -55,6 +55,7 @@ export const ROUTES = {
   projectsDelete: '/v1/projects/delete',
   projectsDeleteAll: '/v1/projects/delete-all',
   projectDocumentUpload: '/v1/projects/documents/upload',
+  projectDocumentPromote: '/v1/projects/documents/promote',
   projectDocumentGet: '/v1/projects/documents/get',
   projectDocumentDownload: '/v1/projects/documents/download',
   projectDocumentDelete: '/v1/projects/documents/delete',
@@ -110,6 +111,7 @@ export const CHAT_END = ''
 export const PARTIAL_THREAD_FEATURE = 'partialThread'
 
 export const PROJECT_DOCUMENT_METADATA_FEATURE = 'projectDocumentMetadata'
+export const PROJECT_DOCUMENT_PROMOTE_FEATURE = 'projectDocumentPromote'
 // The session feature under which a signed-in account may connect servers,
 // whose tools its stored chats' replies call.
 export const CONNECTORS_FEATURE = 'connectors'

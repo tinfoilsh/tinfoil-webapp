@@ -40,6 +40,7 @@ type ArtifactSidebarProps = {
   width: number
   onWidthChange: (width: number) => void
   isResizable: boolean
+  onPromoteToProject?: () => Promise<void>
 }
 
 export function ArtifactSidebar({
@@ -52,6 +53,7 @@ export function ArtifactSidebar({
   width,
   onWidthChange,
   isResizable,
+  onPromoteToProject,
 }: ArtifactSidebarProps) {
   const startXRef = useRef(0)
   const startWidthRef = useRef(width)
@@ -201,6 +203,7 @@ export function ArtifactSidebar({
                 isDarkMode={isDarkMode}
                 className="min-h-0 w-full flex-1"
                 layout="sidebar"
+                onPromoteToProject={onPromoteToProject}
               />
             </div>
           ) : (
