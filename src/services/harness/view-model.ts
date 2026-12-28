@@ -757,31 +757,27 @@ function toolBlock(
       unread.size > 0 ||
       (isRecord(resultValue) && resultValue.error !== undefined) ||
       (!hasResultPages && !hasNoResultFailed)
+    const hasBlockedCheck =
+      failedCheck === 'blocked' ||
+      batchInjection?.status === 'blocked' ||
+      sources.some((source) => source.injectionCheck === 'blocked')
+    const hasUnavailableCheck =
+      failedCheck === 'unavailable' ||
+      batchInjection?.status === 'unavailable' ||
+      sources.some((source) => source.injectionCheck === 'unavailable')
     let downloadStatus: WebDownloadState['status']
     let check: PromptInjectionCheckStatus | undefined
     if (downloadToolStatus === 'running') {
       downloadStatus = DOWNLOAD_STATUS.running
-    } else if (downloadToolStatus === 'failed' || isFailed) {
-      if (failedCheck === 'blocked' || batchInjection?.status === 'blocked') {
-        downloadStatus = 'blocked'
-        check = 'blocked'
-      } else {
-        downloadStatus = 'failed'
-        check =
-          batchInjection?.status === 'unavailable' ? 'unavailable' : failedCheck
-      }
-    } else if (
-      batchInjection?.status === 'blocked' ||
-      sources.some((source) => source.injectionCheck === 'blocked')
-    ) {
+    } else if (hasBlockedCheck) {
       downloadStatus = 'blocked'
       check = 'blocked'
-    } else if (
-      batchInjection?.status === 'unavailable' ||
-      sources.some((source) => source.injectionCheck === 'unavailable')
-    ) {
+    } else if (hasUnavailableCheck) {
       downloadStatus = 'failed'
       check = 'unavailable'
+    } else if (downloadToolStatus === 'failed' || isFailed) {
+      downloadStatus = 'failed'
+      check = failedCheck
     } else {
       downloadStatus = 'completed'
       check =

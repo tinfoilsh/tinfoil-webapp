@@ -759,6 +759,46 @@ describe('Bunker deep research timeline steps', () => {
           startedAt: 410,
           endedAt: 500,
         },
+        {
+          id: 'd4',
+          type: 'tool_call',
+          toolCallId: 'd4',
+          name: 'web_download',
+          arguments: '{"url":"https://evil.test/source-blocked.pdf"}',
+          display: {
+            url: 'https://evil.test/source-blocked.pdf',
+            status: 'failed',
+            sources: [
+              {
+                url: 'https://evil.test/source-blocked.pdf',
+                title: 'Blocked source',
+                injectionCheck: 'blocked',
+              },
+            ],
+          },
+          startedAt: 510,
+          endedAt: 550,
+        },
+        {
+          id: 'd5',
+          type: 'tool_call',
+          toolCallId: 'd5',
+          name: 'web_download',
+          arguments: '{"url":"https://sec.test/source-unavail.pdf"}',
+          display: {
+            url: 'https://sec.test/source-unavail.pdf',
+            status: 'failed',
+            sources: [
+              {
+                url: 'https://sec.test/source-unavail.pdf',
+                title: 'Unscreened source',
+                injectionCheck: 'unavailable',
+              },
+            ],
+          },
+          startedAt: 560,
+          endedAt: 600,
+        },
       ]),
     )
 
@@ -767,7 +807,7 @@ describe('Bunker deep research timeline steps', () => {
         type: 'web_download',
         id: 'd1',
         startedAt: 100,
-        endedAt: 500,
+        endedAt: 600,
         downloads: [
           {
             id: 'd1',
@@ -797,6 +837,32 @@ describe('Bunker deep research timeline steps', () => {
             status: 'failed',
             injectionCheck: 'unavailable',
             sources: [],
+          },
+          {
+            id: 'd4',
+            url: 'https://evil.test/source-blocked.pdf',
+            status: 'blocked',
+            injectionCheck: 'blocked',
+            sources: [
+              {
+                url: 'https://evil.test/source-blocked.pdf',
+                title: 'Blocked source',
+                injectionCheck: 'blocked',
+              },
+            ],
+          },
+          {
+            id: 'd5',
+            url: 'https://sec.test/source-unavail.pdf',
+            status: 'failed',
+            injectionCheck: 'unavailable',
+            sources: [
+              {
+                url: 'https://sec.test/source-unavail.pdf',
+                title: 'Unscreened source',
+                injectionCheck: 'unavailable',
+              },
+            ],
           },
         ],
       },

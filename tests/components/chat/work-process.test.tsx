@@ -493,9 +493,11 @@ describe('WorkProcess once the run has finished', () => {
         research
       />,
     )
-    expect(
-      screen.getByRole('button', { name: 'Download blocked' }),
-    ).toBeInTheDocument()
+    const blockedToggle = screen.getByRole('button', {
+      name: 'Download blocked',
+    })
+    fireEvent.click(blockedToggle)
+    expect(blockedToggle).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByText('evil.test/sneaky.pdf')).toHaveClass('line-through')
 
     rerender(
