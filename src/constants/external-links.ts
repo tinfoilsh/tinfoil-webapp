@@ -1,7 +1,6 @@
 export const TERMS_URL = 'https://tinfoil.sh/terms'
 export const PRIVACY_POLICY_URL = 'https://tinfoil.sh/privacy'
 export const DASHBOARD_URL = 'https://dash.tinfoil.sh'
-export const BUNKERS_URL = 'https://tinfoil.sh/bunkers'
 export const APP_STORE_SUBSCRIPTIONS_URL =
   'https://apps.apple.com/account/subscriptions'
 export const PLAY_STORE_SUBSCRIPTIONS_URL =

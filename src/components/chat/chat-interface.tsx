@@ -109,6 +109,7 @@ import {
 import { ChatSidebar } from './chat-sidebar'
 import { CompactedNotice, CompactionStatus } from './compaction-status'
 import { SuggestedQuestions } from './components/suggested-questions'
+import type { UploadError } from './components/upload-error-notice'
 import { ComposerModelSelector } from './composer-model-selector'
 import { CONSTANTS } from './constants'
 import { DragProvider } from './drag-context'
@@ -208,7 +209,7 @@ import {
   verifyChatService,
   watchChatService,
 } from '@/services/harness/attestation'
-import { uploadsAsText } from '@/services/harness/composer'
+import { uploadsForBunker } from '@/services/harness/composer'
 import {
   BUNKER_FEATURE,
   BUNKER_MANAGED_KEYS_FEATURE,
@@ -221,7 +222,7 @@ import { reportProfileError, useHarness } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
 import { createStore, useStore } from '@/services/harness/store'
 import { isAttachmentsUnavailable } from '@/services/harness/transfer'
-import type { Turn } from '@/services/harness/types'
+import type { FileGroup, Turn } from '@/services/harness/types'
 import { useThread } from '@/services/harness/use-thread'
 import { voiceOffered } from '@/services/harness/voice'
 import {
@@ -469,27 +470,25 @@ export function ChatInterface({
   const lastSentIndex = currentChat.messages.findLastIndex(
     ({ role }) => role === 'user',
   )
-  const streamError = thread.error
-    ? {
-        message: thread.error,
-        code: failure?.code,
-        kind: failure?.kind,
-        windowHours: failure?.rateLimit?.windowHours,
-        resetsAt: failure?.resetsAt,
-        retryAfter: failure?.retryAfter,
-        upstreamCode: failure?.upstreamCode,
-        action: failure?.action,
-        timestamp: thread.errorAt,
-        compactTurn: thread.compactTurn,
-        hasEarlierMessages: thread.hasOlder || lastSentIndex > 0,
-        // Deep research has a time limit of its own.
-        usedBunker:
-          !currentChat.messages[lastSentIndex]?.research &&
-          currentChat.messages
-            .at(-1)
-            ?.timeline?.some(({ type }) => type === 'bunker_step'),
-      }
-    : null
+  const inlineBunkerTimeout =
+    failure?.code === ERROR_CODES.runTimeout &&
+    !!currentChat.messages.at(-1)?.bunkerTimeout
+  const streamError =
+    thread.error && !inlineBunkerTimeout
+      ? {
+          message: thread.error,
+          code: failure?.code,
+          kind: failure?.kind,
+          windowHours: failure?.rateLimit?.windowHours,
+          resetsAt: failure?.resetsAt,
+          retryAfter: failure?.retryAfter,
+          upstreamCode: failure?.upstreamCode,
+          action: failure?.action,
+          timestamp: thread.errorAt,
+          compactTurn: thread.compactTurn,
+          hasEarlierMessages: thread.hasOlder || lastSentIndex > 0,
+        }
+      : null
   // A capped subscriber's cap may lift before it resets.
   const checkQuota = () => api.refresh({ credentials: true })
   const credits = useChatCredits()
@@ -528,6 +527,11 @@ export function ChatInterface({
   const cloudSyncReset =
     !encryptionKey && encryptionService.getRetiredKeys().length > 0
   const [input, setInput] = useState('')
+  const [uploadError, setUploadError] = useState<UploadError | null>(null)
+  const dismissUploadError = useCallback(() => setUploadError(null), [])
+  useEffect(() => {
+    setUploadError(null)
+  }, [currentChat.id])
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const [expandedLabel, setExpandedLabel] = useState<
     'model' | 'verify' | 'info' | null
@@ -950,6 +954,7 @@ export function ChatInterface({
     const text = draft.trim()
     if (isChatHydrating || (!text && !quote?.trim() && !documents.length))
       return
+    setUploadError(null)
     // A message whose files still upload waits for them, and one sent while
     // a message waits goes after it; the composer clears at once either way.
     if (documents.some((d) => d.isUploading) || heldStore.get().length) {
@@ -1788,24 +1793,37 @@ export function ChatInterface({
       ...held.slice(index + 1),
     ])
     if (!isAbort(cause))
-      toast({
+      setUploadError({
         title: 'Processing failed',
         description: `${uploadErrorMessage(cause)} Your message is back in the message box without ${fileName}.`,
-        variant: 'destructive',
-        position: 'top-right',
       })
     return true
   }
-  // Data files upload as text. One over the limit fits in a Bunker of the
-  // user's own, which means something only where the chat has a Bunker, and
-  // not on the free plan, whose smaller limit Premium lifts.
-  const pointsToOwnBunker = (file: File, cause: unknown) =>
-    bunkerAvailable &&
-    isPremium &&
-    cause instanceof HarnessError &&
-    cause.code === ERROR_CODES.attachmentTooLarge &&
-    uploadsAsText(file, session?.composer.attachments)
+  const uploadErrorDescription = (
+    file: File,
+    cause: unknown,
+    groups: readonly FileGroup[] | undefined,
+    fallback?: string,
+  ) => {
+    const dedicatedUrl = session?.bunker?.dedicatedUrl
+    const pointsToOwnBunker =
+      bunkerAvailable &&
+      isPremium &&
+      !!dedicatedUrl &&
+      cause instanceof HarnessError &&
+      cause.code === ERROR_CODES.attachmentTooLarge &&
+      uploadsForBunker(file, groups)
+    return pointsToOwnBunker ? (
+      <>
+        {uploadErrorMessage(cause, fallback)} For larger files, use{' '}
+        <OwnBunkerLink href={dedicatedUrl} />.
+      </>
+    ) : (
+      uploadErrorMessage(cause, fallback)
+    )
+  }
   async function processFileForChat(file: File) {
+    setUploadError(null)
     const localId = crypto.randomUUID()
     const upload = new AbortController()
     uploadsRef.current.set(localId, upload)
@@ -1854,17 +1872,13 @@ export function ChatInterface({
         previous.filter((d) => d.id !== localId),
       )
       if (cause instanceof DOMException && cause.name === 'AbortError') return
-      toast({
+      setUploadError({
         title: 'Processing failed',
-        description: pointsToOwnBunker(file, cause) ? (
-          <>
-            {uploadErrorMessage(cause)} For larger files, use <OwnBunkerLink />.
-          </>
-        ) : (
-          uploadErrorMessage(cause)
+        description: uploadErrorDescription(
+          file,
+          cause,
+          session?.composer.attachments,
         ),
-        variant: 'destructive',
-        position: 'top-right',
       })
     } finally {
       uploadsRef.current.delete(localId)
@@ -1920,19 +1934,20 @@ export function ChatInterface({
   }, [activeProject, loadingProject, pendingProjectUpload, projectError])
   // A document being added shows uploading among the project's documents.
   const addFileToProject = async (file: File) => {
+    setUploadError(null)
     const uploadId = crypto.randomUUID()
     addUploadingFile({ id: uploadId, name: file.name, size: file.size })
     try {
       await uploadDocument(file, '')
     } catch (cause) {
-      toast({
+      setUploadError({
         title: 'Upload failed',
-        description: uploadErrorMessage(
+        description: uploadErrorDescription(
+          file,
           cause,
+          session?.composer.projectDocuments,
           'Failed to add document to project context.',
         ),
-        variant: 'destructive',
-        position: 'top-right',
       })
     } finally {
       removeUploadingFile(uploadId)
@@ -3667,6 +3682,8 @@ export function ChatInterface({
                             {messageQueue}
                           </>
                         }
+                        uploadError={uploadError}
+                        onDismissUploadError={dismissUploadError}
                         quote={quote}
                         onClearQuote={() => setQuote(null)}
                       />
@@ -3769,6 +3786,8 @@ export function ChatInterface({
                         handleDocumentUpload={composerActions.uploadFile}
                         processedDocuments={processedDocuments}
                         removeDocument={composerActions.removeDocument}
+                        uploadError={uploadError}
+                        onDismissUploadError={dismissUploadError}
                         isPremium={showPremiumComposerControls}
                         contextUsage={contextUsage}
                         canCompact={thread.canCompact && !generationBlocked}

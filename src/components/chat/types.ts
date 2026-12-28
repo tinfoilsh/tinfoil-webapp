@@ -236,6 +236,12 @@ export type Attachment = {
   animated?: boolean
 }
 
+export type BunkerTimeoutNotice = {
+  title: string
+  suggestion: string
+  dedicatedUrl?: string
+}
+
 export type Message = {
   id?: string
   isInterrupted?: boolean
@@ -245,6 +251,8 @@ export type Message = {
   // The model ran out of room for this reply in its context window, which
   // stopped it here.
   truncated?: boolean
+  // The reply reached the chat Bunker's run time limit and kept its files.
+  bunkerTimeout?: BunkerTimeoutNotice
   role: 'user' | 'assistant'
   content: string
   turnId?: string

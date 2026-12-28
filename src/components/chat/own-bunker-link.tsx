@@ -1,10 +1,8 @@
-import { BUNKERS_URL } from '@/constants/external-links'
-
 // Where a job or a file too large for the chat's own Bunker can go.
-export function OwnBunkerLink() {
+export function OwnBunkerLink({ href }: { href: string }) {
   return (
     <a
-      href={BUNKERS_URL}
+      href={href}
       target="_blank"
       rel="noopener noreferrer"
       onClick={(e) => e.stopPropagation()}

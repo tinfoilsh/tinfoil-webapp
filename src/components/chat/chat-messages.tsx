@@ -22,6 +22,7 @@ import {
   getChatPromptScrollTop,
 } from './chat-scroll'
 import { UnsavedImagesProvider } from './components/unsaved-images-notice'
+import type { UploadError } from './components/upload-error-notice'
 import { CONSTANTS } from './constants'
 import {
   DocumentTextProvider,
@@ -148,6 +149,8 @@ type ChatMessagesProps = {
   hasDraft?: boolean
   // Shown above the welcome screen's composer, as an error from a send.
   composerNotice?: React.ReactNode
+  uploadError?: UploadError | null
+  onDismissUploadError?: () => void
   quote?: string | null
   onClearQuote?: () => void
 }
@@ -391,6 +394,8 @@ export function ChatMessages({
   onAskSuggestedQuestion,
   hasDraft,
   composerNotice,
+  uploadError,
+  onDismissUploadError,
   quote,
   onClearQuote,
 }: ChatMessagesProps) {
@@ -615,6 +620,8 @@ export function ChatMessages({
         onAskSuggestedQuestion={readOnly ? undefined : onAskSuggestedQuestion}
         hasDraft={hasDraft}
         composerNotice={composerNotice}
+        uploadError={uploadError}
+        onDismissUploadError={onDismissUploadError}
         quote={quote}
         onClearQuote={onClearQuote}
       />
