@@ -26,6 +26,7 @@ const MODELS: BaseModel[] = [
     id: 'auto',
     label: 'Auto',
     shortLabel: 'Auto',
+    compactLabel: 'Auto',
     icon: '',
     description: '',
     badges: [],
@@ -38,10 +39,47 @@ const MODELS: BaseModel[] = [
     id: 'deep-model',
     label: 'Deep model',
     shortLabel: 'Deep',
+    compactLabel: 'Deep',
     icon: '',
     description: '',
     badges: [],
     reasoning: null,
+    deprecated: false,
+    multimodal: false,
+  },
+  {
+    id: 'reasoning-both',
+    label: 'Reasoning Both',
+    shortLabel: 'Both',
+    compactLabel: 'Both',
+    icon: '',
+    description: '',
+    badges: [],
+    reasoning: { toggle: true, effort: true, defaultEnabled: true },
+    deprecated: false,
+    multimodal: false,
+  },
+  {
+    id: 'effort-only',
+    label: 'Effort Only',
+    shortLabel: 'Effort',
+    compactLabel: 'Effort',
+    icon: '',
+    description: '',
+    badges: [],
+    reasoning: { toggle: false, effort: true, defaultEnabled: true },
+    deprecated: false,
+    multimodal: false,
+  },
+  {
+    id: 'toggle-only',
+    label: 'Toggle Only',
+    shortLabel: 'Toggle',
+    compactLabel: 'Toggle',
+    icon: '',
+    description: '',
+    badges: [],
+    reasoning: { toggle: true, effort: false, defaultEnabled: true },
     deprecated: false,
     multimodal: false,
   },
@@ -208,5 +246,90 @@ describe('PromptLibraryModal default prompt', () => {
     expect(
       screen.getByText('Chat settings').nextElementSibling,
     ).toHaveTextContent('ModelNo override setWeb searchOff')
+  })
+
+  it('adapts Thinking and Reasoning effort overrides to the selected model and saves them', async () => {
+    withDefaults({ customPromptPresets: [] })
+    renderModal()
+
+    fireEvent.click(screen.getByRole('button', { name: 'New' }))
+    fireEvent.change(screen.getByLabelText('Name'), {
+      target: { value: 'Deep Reviewer' },
+    })
+    fireEvent.change(screen.getByLabelText(/^System prompt/), {
+      target: { value: 'Review carefully.' },
+    })
+
+    // With no model override, both Thinking and Reasoning effort are offered.
+    const modelSelect = screen.getByRole('combobox', { name: 'Model' })
+    expect(
+      screen.getByRole('combobox', { name: 'Thinking' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('combobox', { name: 'Reasoning effort' }),
+    ).toBeEnabled()
+
+    // Turning Thinking off clears and disables Reasoning effort.
+    fireEvent.change(
+      screen.getByRole('combobox', { name: 'Reasoning effort' }),
+      { target: { value: 'high' } },
+    )
+    fireEvent.change(screen.getByRole('combobox', { name: 'Thinking' }), {
+      target: { value: 'off' },
+    })
+    expect(
+      screen.getByRole('combobox', { name: 'Reasoning effort' }),
+    ).toBeDisabled()
+    expect(
+      screen.getByRole('combobox', { name: 'Reasoning effort' }),
+    ).toHaveValue('')
+
+    // Switching to Auto hides both and clears Thinking.
+    fireEvent.change(modelSelect, { target: { value: 'auto' } })
+    expect(screen.queryByRole('combobox', { name: 'Thinking' })).toBeNull()
+    expect(
+      screen.queryByRole('combobox', { name: 'Reasoning effort' }),
+    ).toBeNull()
+
+    // Effort-only model shows only Reasoning effort; toggle-only shows only Thinking.
+    fireEvent.change(modelSelect, { target: { value: 'effort-only' } })
+    expect(screen.queryByRole('combobox', { name: 'Thinking' })).toBeNull()
+    expect(
+      screen.getByRole('combobox', { name: 'Reasoning effort' }),
+    ).toBeEnabled()
+
+    fireEvent.change(modelSelect, { target: { value: 'toggle-only' } })
+    expect(
+      screen.getByRole('combobox', { name: 'Thinking' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('combobox', { name: 'Reasoning effort' }),
+    ).toBeNull()
+
+    // Model supporting both shows both and saves both cleanly.
+    fireEvent.change(modelSelect, { target: { value: 'reasoning-both' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Thinking' }), {
+      target: { value: 'on' },
+    })
+    fireEvent.change(
+      screen.getByRole('combobox', { name: 'Reasoning effort' }),
+      { target: { value: 'high' } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await screen.findByText('Chat settings')
+    expect(getView().profile.customPromptPresets).toEqual([
+      expect.objectContaining({
+        name: 'Deep Reviewer',
+        model: 'reasoning-both',
+        thinkingEnabled: true,
+        reasoningEffort: 'high',
+      }),
+    ])
+    expect(
+      screen.getByText('Chat settings').nextElementSibling,
+    ).toHaveTextContent(
+      'ModelReasoning BothWeb searchNo override setThinkingOnReasoning effortHigh',
+    )
   })
 })

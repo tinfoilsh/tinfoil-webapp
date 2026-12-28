@@ -106,7 +106,7 @@ import {
 } from '@tinfoil/chat-client/response-language'
 import {
   CHAT_PLAN,
-  usagePlanTitle,
+  CHAT_PLANS,
   usageWindows,
 } from '@tinfoil/chat-client/usage-limit'
 import { DEFAULT_ACCENT, normalizeAccent } from '@tinfoil/chat-ui/accent'
@@ -216,7 +216,7 @@ const MAX_LISTED_IMPORT_WARNINGS = 3
 const IMPORT_PROCESSING_SHARE = 0.5
 // The plan the control plane reports for every tier of Chat, including Max,
 // whose product has another name.
-const CHAT_SUBSCRIPTION_PLAN = 'chat'
+const CHAT_SUBSCRIPTION_PLANS = new Set<string>(CHAT_PLANS)
 // Subscriptions from before plans were reported that way are told by what
 // their product's name contains.
 const CHAT_PRODUCT_NAME_PART = 'chat'
@@ -928,9 +928,9 @@ export function SettingsModal({
   const subscription = useSubscriptionDetails()
   const rateLimit = useRateLimit()
   const usage = isPremium
-    ? usageWindows(rateLimit, { allowMax: !workspace })
+    ? usageWindows(rateLimit, { allowAgentPlans: !workspace })
     : undefined
-  const agentPlan = usage && usage.plan !== CHAT_PLAN ? usage.plan : undefined
+  const agentPlan = usage && usage.plan !== CHAT_PLAN ? usage : undefined
   const hasUsageWindows = isPremium && !!usage
   // The prompt new chats start with replaces the custom default prompt, as
   // on main.
@@ -1500,7 +1500,7 @@ export function SettingsModal({
       const data = await response.json()
       const chatSubscription = data.subscriptions?.find(
         (sub: { plan?: string; product_name?: string; manage_url: string }) =>
-          sub.plan === CHAT_SUBSCRIPTION_PLAN ||
+          (sub.plan && CHAT_SUBSCRIPTION_PLANS.has(sub.plan)) ||
           sub.product_name?.toLowerCase().includes(CHAT_PRODUCT_NAME_PART),
       )
 
@@ -4478,11 +4478,8 @@ ${encryptionKey.replace('key_', '')}
                           <div className="flex items-start justify-between gap-3">
                             <div>
                               <div className="font-aeonik text-sm font-medium text-content-primary">
-                                {agentPlan
-                                  ? usagePlanTitle(agentPlan)
-                                  : isPremium
-                                    ? 'Premium'
-                                    : 'Free Tier'}
+                                {agentPlan?.plan_name ??
+                                  (isPremium ? 'Premium' : 'Free Tier')}
                               </div>
                               <div className="mt-1 font-aeonik-fono text-xs text-content-muted">
                                 {workspace

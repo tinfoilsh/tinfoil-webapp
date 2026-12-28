@@ -25,6 +25,12 @@ import {
   reviewActions,
 } from '../settings'
 import { TaskStore } from '../storage'
+import {
+  chromeTimerScheduler,
+  clearAllTimerAlarms,
+  parseTimerAlarmName,
+  timerAlarmName,
+} from '../timers'
 
 // The chat service's client, which names the extension and its version to
 // the chat service.
@@ -41,6 +47,28 @@ function harnessClient(getToken: GetToken) {
 
 export default defineBackground(() => {
   const store = new TaskStore()
+  const dispatchTimer = (owner: string, taskId: string) => {
+    const alarmName = timerAlarmName(owner, taskId)
+    const clearStale = async () => {
+      await chrome.alarms.clear(alarmName)
+      const stored = await store.get(owner, taskId)
+      if (stored?.timer) {
+        stored.timer = undefined
+        await store.put(stored)
+      }
+    }
+    void panels
+      .fireTimer(owner, taskId)
+      .then(async (handled) => {
+        if (!handled) await clearStale()
+      })
+      .catch(async (cause) => {
+        logError('Unable to fire scheduled timer', cause)
+        await clearStale().catch((cleanupErr) =>
+          logError('Unable to clear failed timer state', cleanupErr),
+        )
+      })
+  }
   const panels = new PanelHost(
     (owner) => {
       const chats = new AccountChats(store, owner)
@@ -81,6 +109,7 @@ export default defineBackground(() => {
           async () =>
             (await chrome.tabs.query({ active: true, windowId: window() }))[0]
               ?.id,
+          chromeTimerScheduler(owner, (taskId) => dispatchTimer(owner, taskId)),
         )
     },
     ({ session, verified }) =>
@@ -156,6 +185,17 @@ export default defineBackground(() => {
       .catch((cause) =>
         logError('Unable to stop the tasks of the window in front', cause),
       )
+  })
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    const target = parseTimerAlarmName(alarm.name)
+    if (!target) return
+    dispatchTimer(target.owner, target.taskId)
+  })
+  self.addEventListener('offline', () => {
+    panels.clearTimers()
+    void clearAllTimerAlarms().catch((cause) =>
+      logError('Unable to clear timer alarms offline', cause),
+    )
   })
   chrome.runtime.onConnect.addListener((port) => {
     const sender = port.sender

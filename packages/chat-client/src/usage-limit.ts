@@ -12,28 +12,15 @@ export function usageLimit(windowHours?: number): string {
   return `${usageLabel(windowHours).toLowerCase()} limit`
 }
 
-export const MAX_PLAN = 'max'
 export const PRO_PLAN = 'pro'
 export const ULTRA_PLAN = 'ultra'
 export const CHAT_PLAN = 'chat'
+export const CHAT_PLANS = [CHAT_PLAN, PRO_PLAN, ULTRA_PLAN] as const
 export const USAGE_WINDOW_IDS = ['session', 'day', 'month'] as const
 const ULTRA_WINDOW_IDS = ['day', 'month'] as const
-export type UsagePlan =
-  typeof MAX_PLAN | typeof PRO_PLAN | typeof ULTRA_PLAN | typeof CHAT_PLAN
+export type UsagePlan = (typeof CHAT_PLANS)[number]
 export type UsageWindowID = (typeof USAGE_WINDOW_IDS)[number]
 
-const USAGE_PLANS: ReadonlySet<string> = new Set([
-  MAX_PLAN,
-  PRO_PLAN,
-  ULTRA_PLAN,
-  CHAT_PLAN,
-])
-const DEFAULT_MAX_SESSION_HOURS = 5
-const DEFAULT_CHAT_SESSION_HOURS = 3
-const DEFAULT_DAY_HOURS = 24
-const MAX_PLAN_TITLE = 'Tinfoil Pro'
-const ULTRA_PLAN_TITLE = 'Tinfoil Ultra'
-const CHAT_USAGE_TITLE = 'Usage'
 const FULL_PERCENT = 100
 const MS_PER_SECOND = 1000
 
@@ -48,30 +35,18 @@ export type UsageWindow = {
 
 export type PlanUsageWindows = {
   plan: UsagePlan
+  plan_name?: string
   windows: UsageWindow[]
-}
-
-export function usagePlanTitle(plan: UsagePlan): string {
-  if (plan === ULTRA_PLAN) return ULTRA_PLAN_TITLE
-  return plan === MAX_PLAN || plan === PRO_PLAN
-    ? MAX_PLAN_TITLE
-    : CHAT_USAGE_TITLE
 }
 
 export function usageWindowLabel(
   window: Pick<UsageWindow, 'id' | 'window_hours'>,
-  plan: UsagePlan,
 ): string {
   if (window.id === 'month') {
     return 'Billing month'
   }
-  const hours = isUsageWindow(window.window_hours)
-    ? window.window_hours
-    : window.id === 'session'
-      ? plan === MAX_PLAN || plan === PRO_PLAN
-        ? DEFAULT_MAX_SESSION_HOURS
-        : DEFAULT_CHAT_SESSION_HOURS
-      : DEFAULT_DAY_HOURS
+  const hours = window.window_hours
+  if (!isUsageWindow(hours)) return window.id === 'session' ? 'Session' : 'Day'
   return `${hours} ${hours === 1 ? 'hour' : 'hours'}`
 }
 
@@ -86,22 +61,28 @@ export function usageResetTime(resetsAt: string): Date {
 // harness protocol. Only display a complete, valid set of windows.
 export function usageWindows(
   value: unknown,
-  options?: { allowMax?: boolean },
+  options?: { allowAgentPlans?: boolean },
 ): PlanUsageWindows | undefined {
   if (
     !value ||
     typeof value !== 'object' ||
     !('plan' in value) ||
-    typeof value.plan !== 'string' ||
-    !USAGE_PLANS.has(value.plan) ||
-    (options?.allowMax === false && value.plan !== CHAT_PLAN) ||
     !('windows' in value) ||
     !Array.isArray(value.windows)
   )
     return undefined
+  const plan = CHAT_PLANS.find((id) => id === value.plan)
+  if (!plan || (options?.allowAgentPlans === false && plan !== CHAT_PLAN))
+    return undefined
   const windows: unknown[] = value.windows
-  const ids = value.plan === ULTRA_PLAN ? ULTRA_WINDOW_IDS : USAGE_WINDOW_IDS
+  const ids = plan === ULTRA_PLAN ? ULTRA_WINDOW_IDS : USAGE_WINDOW_IDS
   if (windows.length !== ids.length) return undefined
+  const planName =
+    plan !== CHAT_PLAN &&
+    'plan_name' in value &&
+    typeof value.plan_name === 'string'
+      ? value.plan_name.trim()
+      : undefined
   const sorted = ids.map((id) =>
     windows.find(
       (item) =>
@@ -128,6 +109,10 @@ export function usageWindows(
       typeof item.resets_at === 'string' &&
       Number.isFinite(Date.parse(item.resets_at)),
   )
-    ? { plan: value.plan as UsagePlan, windows: sorted }
+    ? {
+        plan,
+        ...(planName && { plan_name: planName }),
+        windows: sorted,
+      }
     : undefined
 }

@@ -17,6 +17,7 @@ import {
   ERROR_ACTIONS,
   ERROR_CODES,
   ROUTES,
+  TIMERS_FEATURE,
   VOICE_STORED_FEATURE,
 } from './protocol'
 import type { AnswerSaves } from './question-answers'
@@ -170,6 +171,12 @@ export function chatTurns({
       ...(choice.webSearchEnabled !== undefined
         ? { webSearch: choice.webSearchEnabled }
         : {}),
+      ...(choice.reasoningEffort !== undefined
+        ? { reasoningEffort: choice.reasoningEffort }
+        : {}),
+      ...(choice.thinkingEnabled !== undefined
+        ? { thinkingEnabled: choice.thinkingEnabled }
+        : {}),
       id: threadId,
       unsaved: threadId,
     })
@@ -181,12 +188,19 @@ export function chatTurns({
   const leaveToPreset = (
     options: Turn['options'],
     choice: PresetChoice,
+    thinkingChosen: boolean,
   ): Turn['options'] => {
     if (!options) return options
     const left = { ...options }
     if (choice.model) delete left.model
     if (choice.webSearchEnabled !== undefined && left.webSearch !== false)
       delete left.webSearch
+    if (choice.reasoningEffort !== undefined) delete left.reasoningEffort
+    if (
+      choice.thinkingEnabled !== undefined ||
+      (choice.reasoningEffort !== undefined && !thinkingChosen)
+    )
+      delete left.thinking
     return left
   }
   // A turn the open chat researches says so, while the session offers it
@@ -195,6 +209,13 @@ export function chatTurns({
     options: Turn['options'],
     research: boolean,
   ): Turn['options'] => (research ? { ...options, research: true } : options)
+  const withTimers = (
+    options: Turn['options'],
+    allowTimers: boolean,
+  ): Turn['options'] =>
+    allowTimers && session?.features?.[TIMERS_FEATURE]
+      ? { ...options, timers: true }
+      : options
   // The message a turn adds, under the id the harness stores it with. A
   // message queued behind a running reply shows in the queue instead.
   function sentMessage(input: Turn): ThreadMessage | null {
@@ -327,6 +348,7 @@ export function chatTurns({
     }
     const settings = turnSettings(current)
     const choice = presetChoice()
+    const thinkingChosen = current.thinkingChosen
     const research =
       current.research &&
       !!session?.features.research &&
@@ -337,6 +359,12 @@ export function chatTurns({
     // first and through an edit or regeneration of the question.
     if (research) patch({ research: false })
     const threadId = startChat(choice)
+    const kind = fields.kind ?? 'send'
+    const allowTimers =
+      !research &&
+      kind !== 'compact' &&
+      kind !== 'ask' &&
+      kind !== 'retryToolCall'
     const defaults = turnDefaults(threadId)
     const shown = controller.track()
     const before = controller.view.get().messages
@@ -396,18 +424,24 @@ export function chatTurns({
           {
             defaults: {
               ...defaults,
-              options: researched(
-                leaveToPreset(defaults.options, choice),
-                research,
+              options: withTimers(
+                researched(
+                  leaveToPreset(defaults.options, choice, thinkingChosen),
+                  research,
+                ),
+                allowTimers,
               ),
             },
             fields: {
               ...fields,
               ...(fields.options
                 ? {
-                    options: researched(
-                      leaveToPreset(fields.options, choice),
-                      research,
+                    options: withTimers(
+                      researched(
+                        leaveToPreset(fields.options, choice, thinkingChosen),
+                        research,
+                      ),
+                      allowTimers,
                     ),
                   }
                 : {}),
@@ -701,7 +735,7 @@ export function chatTurns({
       threadId,
       ...chat,
       presetId: first && presetChosen ? presetId : undefined,
-      options: leaveToPreset(options, choice),
+      options: leaveToPreset(options, choice, current.thinkingChosen),
     }
     // The opening ends as the conversation would: with its signal, or with
     // a turn the chat takes meanwhile.

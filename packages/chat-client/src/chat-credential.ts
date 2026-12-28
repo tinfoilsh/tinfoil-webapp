@@ -95,13 +95,13 @@ function budget(
 function rateLimitOf(
   value: unknown,
   kind: 'hourly' | 'free_daily',
-  allowMax = true,
+  allowAgentPlans = true,
 ): RateLimit {
   const raw = obj(value)
   const limit: RateLimit = { kind }
-  const parsed = kind === 'hourly' ? usageWindows(raw, { allowMax }) : undefined
-  if (parsed)
-    Object.assign(limit, { plan: parsed.plan, windows: parsed.windows })
+  const parsed =
+    kind === 'hourly' ? usageWindows(raw, { allowAgentPlans }) : undefined
+  if (parsed) Object.assign(limit, parsed)
   const maxRequests = num(raw.max_requests)
   const remaining = num(raw.remaining)
   if (maxRequests && maxRequests > 0 && remaining !== undefined)

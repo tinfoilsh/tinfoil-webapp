@@ -6,11 +6,13 @@ import {
   ForwardIcon,
   InformationCircleIcon,
 } from '@heroicons/react/24/outline'
+import { isTimerWakeupMessage } from '@tinfoil/chat-client/timers'
 import {
   MESSAGE_PROSE_CLASS_NAME,
   MessageMetadata,
   USER_MESSAGE_BUBBLE_CLASS_NAME,
 } from '@tinfoil/chat-ui/message'
+import { TimerCallStep, TimerWakeupLabel } from '@tinfoil/chat-ui/timer-banner'
 import {
   TfBoxCheckmark,
   TfFlag,
@@ -451,6 +453,10 @@ const DefaultMessageComponent = ({
     handleDelete,
   ])
 
+  if (isTimerWakeupMessage(message)) {
+    return <TimerWakeupLabel timestamp={message.timestamp} />
+  }
+
   return (
     <div
       className={`relative mx-auto flex w-full max-w-3xl flex-col ${isUser ? 'items-end' : 'items-start'} group mb-6`}
@@ -567,6 +573,12 @@ const DefaultMessageComponent = ({
               return (
                 <div key={block.id} className="no-scroll-anchoring w-full px-4">
                   <ConnectorCallProcess call={block} />
+                </div>
+              )
+            case 'timer_call':
+              return (
+                <div key={block.id} className="w-full px-4">
+                  <TimerCallStep name={block.name} result={block.result} />
                 </div>
               )
             case 'tool_call': {

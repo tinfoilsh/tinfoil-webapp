@@ -2232,8 +2232,8 @@ describe('chat access a signed-in client mints', () => {
       { status: 401, headers: SEALED },
     )
 
-  it('publishes Max and standard Chat usage windows and clears them on a token-only plan', async () => {
-    const maxWindows = ['session', 'day', 'month'].map((id, index) => ({
+  it('publishes Pro and standard Chat usage windows and clears them on a token-only plan', async () => {
+    const proWindows = ['session', 'day', 'month'].map((id, index) => ({
       id,
       used_percent: [15, 30, 80][index],
       resets_at: '2030-01-01T00:00:00Z',
@@ -2261,8 +2261,9 @@ describe('chat access a signed-in client mints', () => {
       },
     ]
     let rateLimit: Record<string, unknown> = {
-      plan: 'max',
-      windows: [...maxWindows].reverse(),
+      plan: 'pro',
+      plan_name: ' Tinfoil Plus ',
+      windows: [...proWindows].reverse(),
     }
     vi.stubGlobal('fetch', async () =>
       Response.json({
@@ -2275,8 +2276,9 @@ describe('chat access a signed-in client mints', () => {
     await client.refreshUsage()
     expect(reported.at(-1)).toEqual({
       kind: 'hourly',
-      plan: 'max',
-      windows: maxWindows,
+      plan: 'pro',
+      plan_name: 'Tinfoil Plus',
+      windows: proWindows,
     })
     rateLimit = { plan: 'chat', windows: [...chatWindows].reverse() }
     await client.refreshUsage()
@@ -2285,7 +2287,7 @@ describe('chat access a signed-in client mints', () => {
       plan: 'chat',
       windows: chatWindows,
     })
-    rateLimit = { plan: 'legacy', windows: chatWindows }
+    rateLimit = { plan: 'max', windows: proWindows }
     await client.refreshUsage()
     expect(reported.at(-1)).toEqual({ kind: 'hourly' })
 
@@ -2305,9 +2307,10 @@ describe('chat access a signed-in client mints', () => {
       plan: 'chat',
       windows: chatWindows,
     })
-    rateLimit = { plan: 'max', windows: maxWindows }
+    rateLimit = { plan: 'pro', plan_name: 'Tinfoil Plus', windows: proWindows }
+    const count = workspaceReported.length
     await workspaceClient.refreshUsage()
-    expect(workspaceReported.at(-1)).toEqual({ kind: 'hourly' })
+    expect(workspaceReported.slice(count)).toEqual([{ kind: 'hourly' }])
     workspaceClient.dispose()
   })
 

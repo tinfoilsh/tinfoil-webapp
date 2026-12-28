@@ -27,6 +27,7 @@ const model: BaseModel = {
   id: 'test-model',
   label: 'Test model',
   shortLabel: 'Test',
+  compactLabel: 'Test',
   icon: '',
   description: '',
   badges: [],

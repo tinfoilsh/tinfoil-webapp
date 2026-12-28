@@ -26,6 +26,7 @@ const models: BaseModel[] = [
     id: 'test-model',
     label: 'Test model',
     shortLabel: 'Test',
+    compactLabel: 'Test',
     icon: '',
     description: '',
     badges: [],
@@ -366,20 +367,15 @@ describe('a streamed reply', () => {
       }),
     )
 
-    expect(
-      await screen.findByRole('link', { name: 'tinfoil' }),
-    ).toHaveAttribute('href', 'https://tinfoil.sh/')
-    expect(screen.getByRole('link', { name: 'docs' })).toHaveAttribute(
-      'href',
-      'https://docs.example/page',
-    )
-    expect(screen.getByRole('link', { name: 'elsewhere' })).toHaveAttribute(
-      'href',
-      'https://other.example/',
-    )
-    expect(
-      screen.queryByRole('link', { name: 'Tinfoil' }),
-    ).not.toBeInTheDocument()
+    const tinfoil = await screen.findByRole('link', { name: 'Tinfoil' })
+    expect(tinfoil).toHaveAttribute('href', 'https://tinfoil.sh/')
+    expect(tinfoil).toHaveClass('align-middle', 'rounded-full')
+    const docs = screen.getByRole('link', { name: 'the docs' })
+    expect(docs).toHaveAttribute('href', 'https://docs.example/page')
+    expect(docs).toHaveClass('align-middle', 'rounded-full')
+    const elsewhere = screen.getByRole('link', { name: 'elsewhere' })
+    expect(elsewhere).toHaveAttribute('href', 'https://other.example/')
+    expect(elsewhere).not.toHaveClass('align-middle')
 
     await act(async () => {
       finish()
@@ -466,16 +462,14 @@ describe('a streamed reply', () => {
       sending = send!()
     })
 
-    const pills = await screen.findAllByRole('link', { name: 'hutchpad' })
+    const pills = await screen.findAllByRole('link', { name: 'Hutchpad' })
     expect(pills).toHaveLength(2)
+    expect(pills[0]).toHaveClass('align-middle', 'rounded-full')
     expect(pills[1]).toHaveAttribute('href', 'https://hutchpad.test/post/')
-    expect(screen.getByRole('link', { name: 'Unrelated' })).toHaveAttribute(
-      'href',
-      'https://other.example/',
-    )
-    expect(
-      screen.queryByRole('link', { name: 'Hutchpad' }),
-    ).not.toBeInTheDocument()
+    expect(pills[1]).toHaveClass('align-middle', 'rounded-full')
+    const unrelated = screen.getByRole('link', { name: 'Unrelated' })
+    expect(unrelated).toHaveAttribute('href', 'https://other.example/')
+    expect(unrelated).not.toHaveClass('align-middle')
 
     await act(async () => {
       finish()

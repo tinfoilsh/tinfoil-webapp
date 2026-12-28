@@ -35,6 +35,7 @@ const model = {
   id: 'current-model',
   label: 'Current Model',
   shortLabel: 'Current',
+  compactLabel: 'Current',
   icon: '',
   description: '',
   badges: [],
@@ -664,6 +665,13 @@ describe('DefaultMessageRenderer message actions', () => {
 describe('DefaultMessageRenderer edit keyboard shortcuts', () => {
   const IPHONE_USER_AGENT =
     'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'
+
+  function mockPhone() {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_USER_AGENT)
+    vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: false,
+    } as MediaQueryList)
+  }
   const messageIndex = 3
 
   describe.each<{
@@ -739,7 +747,7 @@ describe('DefaultMessageRenderer edit keyboard shortcuts', () => {
     })
 
     it('inserts a new line on plain Enter on phones', () => {
-      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_USER_AGENT)
+      mockPhone()
       const { onSave, textbox } = openEditorWithRevision()
 
       const notCancelled = fireEvent.keyDown(textbox, { key: 'Enter' })
@@ -751,7 +759,7 @@ describe('DefaultMessageRenderer edit keyboard shortcuts', () => {
     })
 
     it('saves on Cmd+Enter on phones', () => {
-      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_USER_AGENT)
+      mockPhone()
       const { onSave, textbox } = openEditorWithRevision()
 
       fireEvent.keyDown(textbox, { key: 'Enter', metaKey: true })
@@ -791,9 +799,7 @@ describe('DefaultMessageRenderer edit keyboard shortcuts', () => {
       'continues and exits a bullet list with %s',
       (mode) => {
         if (mode === 'phone') {
-          vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
-            IPHONE_USER_AGENT,
-          )
+          mockPhone()
         } else if (mode === 'Enter for new lines') {
           publish({ profile: { enterToNewlineEnabled: true } })
         }
@@ -1339,13 +1345,9 @@ describe('DefaultMessageRenderer work traces', () => {
       false,
     )
 
-    expect(screen.getByRole('link', { name: 'tinfoil' })).toHaveAttribute(
-      'href',
-      'https://tinfoil.sh/',
-    )
-    expect(
-      screen.queryByRole('link', { name: 'Tinfoil' }),
-    ).not.toBeInTheDocument()
+    const citation = screen.getByRole('link', { name: 'Tinfoil' })
+    expect(citation).toHaveAttribute('href', 'https://tinfoil.sh/')
+    expect(citation).toHaveClass('align-middle', 'rounded-full')
   })
 
   it('does not treat an earlier run as active when answer text follows it', () => {

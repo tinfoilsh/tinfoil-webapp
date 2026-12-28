@@ -498,6 +498,101 @@ export interface RenderQuestionsArgs {
   }[]
 }
 
+export interface RenderStockArgs {
+  /**
+   * Ticker symbol, e.g. "NVDA", "AAPL", "BTC-USD", or "^GSPC"
+   */
+  symbol: string
+  /**
+   * Company, fund, index, or asset name, e.g. "NVIDIA Corporation"
+   */
+  name?: string
+  /**
+   * Exchange label, e.g. "NASDAQ", "NYSE", or "CRYPTO"
+   */
+  exchange?: string
+  /**
+   * Currency code, e.g. "USD" or "EUR" (defaults to "USD")
+   */
+  currency?: string
+  /**
+   * Current or latest traded price
+   */
+  price: number
+  /**
+   * Absolute price change over the period, e.g. 4.12 or -2.35
+   */
+  change?: number
+  /**
+   * Percentage change over the period, e.g. 2.84 for +2.84%
+   */
+  changePercent?: number
+  /**
+   * Market session status
+   */
+  marketState?: 'open' | 'closed' | 'pre' | 'post'
+  /**
+   * Timeframe label for the price change and graph, e.g. "1D", "5D", "1M", "6M", "YTD", "1Y", "5Y"
+   */
+  range?: string
+  /**
+   * Human-readable quote timestamp or date, e.g. "Dec 27, 4:00 PM EST"
+   */
+  updatedAt?: string
+  /**
+   * Previous closing price
+   */
+  previousClose?: number
+  /**
+   * Opening price for the session
+   */
+  open?: number
+  /**
+   * Intraday high price
+   */
+  dayHigh?: number
+  /**
+   * Intraday low price
+   */
+  dayLow?: number
+  /**
+   * 52-week high price
+   */
+  fiftyTwoWeekHigh?: number
+  /**
+   * 52-week low price
+   */
+  fiftyTwoWeekLow?: number
+  /**
+   * Formatted trading volume, e.g. "42.8M"
+   */
+  volume?: string
+  /**
+   * Formatted market capitalization, e.g. "$3.42T"
+   */
+  marketCap?: string
+  /**
+   * Price-to-earnings ratio
+   */
+  peRatio?: number
+  /**
+   * Ordered price points plotted on the interactive price graph, oldest to newest
+   *
+   * @minItems 2
+   * @maxItems 200
+   */
+  points?: {
+    /**
+     * Time or date label for this point, e.g. "10:00 AM" or "Dec 20"
+     */
+    label: string
+    /**
+     * Price at this point
+     */
+    price: number
+  }[]
+}
+
 // The arguments of each widget, by its tool name.
 export interface WidgetArgs {
   render_stat_cards: RenderStatCardsArgs
@@ -513,4 +608,5 @@ export interface WidgetArgs {
   render_weather: RenderWeatherArgs
   render_map: RenderMapArgs
   render_questions: RenderQuestionsArgs
+  render_stock: RenderStockArgs
 }

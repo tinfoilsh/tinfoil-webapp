@@ -9,10 +9,19 @@ export function inspectElement(this: Element) {
     /(?:^|\s)(?:cc-|one-time-code|current-password|new-password)/i.test(
       this.getAttribute('autocomplete') || '',
     )
+  const visibleLeft = Math.max(0, box.left)
+  const visibleRight = Math.min(innerWidth, box.right)
+  const visibleTop = Math.max(0, box.top)
+  const visibleBottom = Math.min(innerHeight, box.bottom)
+  const inViewport = visibleRight > visibleLeft && visibleBottom > visibleTop
   const centerX = box.left + box.width / 2
   const centerY = box.top + box.height / 2
-  const x = Math.max(0, Math.min(innerWidth - 1, centerX))
-  const y = Math.max(0, Math.min(innerHeight - 1, centerY))
+  const x = inViewport
+    ? (visibleLeft + visibleRight) / 2
+    : Math.max(0, Math.min(innerWidth - 1, centerX))
+  const y = inViewport
+    ? (visibleTop + visibleBottom) / 2
+    : Math.max(0, Math.min(innerHeight - 1, centerY))
   let hit = this.ownerDocument.elementFromPoint(x, y)
   const roots: ShadowRoot[] = []
   for (
@@ -42,11 +51,7 @@ export function inspectElement(this: Element) {
   }
   return {
     connected: this.isConnected,
-    inViewport:
-      centerX >= 0 &&
-      centerX < innerWidth &&
-      centerY >= 0 &&
-      centerY < innerHeight,
+    inViewport,
     visible:
       box.width > 0 &&
       box.height > 0 &&
@@ -68,7 +73,7 @@ export function includesHit(this: Element, node: Node | null): boolean {
   return false
 }
 
-export function selectText(this: Element): boolean {
+export async function selectText(this: Element): Promise<boolean> {
   if (
     (this instanceof HTMLInputElement &&
       /^(?:text|search|url|tel|email|password|number)$/.test(this.type)) ||
@@ -80,8 +85,10 @@ export function selectText(this: Element): boolean {
   }
   if (this instanceof HTMLElement && this.isContentEditable) {
     const selection = this.ownerDocument.getSelection()
-    selection?.selectAllChildren(this)
-    return !!selection
+    if (!selection) return false
+    selection.selectAllChildren(this)
+    await new Promise<number>((resolve) => requestAnimationFrame(resolve))
+    return true
   }
   return false
 }
@@ -97,15 +104,26 @@ export async function holdsText(this: Element, text: string) {
 
   // Chrome can represent a blank line as a block containing a br. Both
   // contribute a line break to innerText, and spaces may be nonbreaking.
-  const rendered = this.innerText.replaceAll('\u00a0', ' ')
-  const plain = expected.replaceAll('\u00a0', ' ')
+  const rendered = this.innerText
+    .replaceAll('\u200b', '')
+    .replaceAll('\u00a0', ' ')
+  const plain = expected.replaceAll('\u200b', '').replaceAll('\u00a0', ' ')
+  const trimmed = rendered.replace(/\n$/, '')
+  if (plain === '') return trimmed === ''
   return (
     rendered === plain ||
+    trimmed === plain ||
     rendered ===
       plain
         .split('\n')
         .map((line) => line || '\n')
-        .join('\n')
+        .join('\n') ||
+    trimmed === plain.split('\n').join('\n\n') ||
+    trimmed ===
+      plain
+        .split('\n')
+        .map((line) => line || '\n')
+        .join('\n\n')
   )
 }
 
@@ -240,6 +258,29 @@ export function setValue(this: Element, value: string): string | undefined {
 // Writes a text input or textarea without focusing it, for fields where focus
 // triggers another extension's autofill frame and detaches the debugger.
 export function setTextValue(this: Element, value: string): boolean {
+  if (this instanceof HTMLElement && this.isContentEditable) {
+    const inputType = value ? 'insertText' : 'deleteContentBackward'
+    const allowed = this.dispatchEvent(
+      new InputEvent('beforeinput', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        inputType,
+        data: value || null,
+      }),
+    )
+    if (!allowed) return true
+    this.textContent = value
+    this.dispatchEvent(
+      new InputEvent('input', {
+        bubbles: true,
+        composed: true,
+        inputType,
+        data: value || null,
+      }),
+    )
+    return true
+  }
   if (
     !(
       (this instanceof HTMLInputElement &&
@@ -752,6 +793,14 @@ export function topmostModal(this: Document): Element | null {
 
 // A heading reads as its section, up to the next heading of its level or above.
 export function nodeText(this: HTMLElement) {
+  if (this instanceof HTMLTextAreaElement || this instanceof HTMLInputElement) {
+    const sensitive =
+      (this instanceof HTMLInputElement && this.type === 'password') ||
+      /(?:^|\s)(?:cc-|one-time-code|current-password|new-password)/i.test(
+        this.getAttribute('autocomplete') || '',
+      )
+    return sensitive ? '' : this.value
+  }
   const doc = this.ownerDocument
   const headings = Array.from(
     doc.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]'),

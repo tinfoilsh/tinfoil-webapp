@@ -890,6 +890,8 @@ describe('settings billing', () => {
   it.each([
     { source: 'stripe', plan: 'chat', product_name: 'Tinfoil Chat' },
     { source: 'stripe', plan: 'chat', product_name: 'Tinfoil Pro' },
+    { source: 'stripe', plan: 'pro', product_name: 'Tinfoil Pro' },
+    { source: 'stripe', plan: 'ultra', product_name: 'Tinfoil Ultra' },
     {
       source: 'stripe',
       plan: 'chat_subscription',
@@ -946,9 +948,10 @@ describe('settings billing', () => {
       chat_subscription_source: 'stripe',
     }
     // The control plane attaches Max usage outside the harness protocol.
-    const maxUsage = {
+    const proUsage = {
       kind: 'hourly',
-      plan: 'max',
+      plan: 'pro',
+      plan_name: 'Tinfoil Plus',
       windows: ['session', 'day', 'month'].map((id) => ({
         id,
         used_percent: 10,
@@ -960,7 +963,7 @@ describe('settings billing', () => {
       () =>
         new Promise<void>((resolve) => {
           answer = () => {
-            publish({ rateLimit: maxUsage })
+            publish({ rateLimit: proUsage })
             resolve()
           }
         }),
@@ -971,7 +974,7 @@ describe('settings billing', () => {
     act(() => answer())
 
     expect(screen.queryByText('Premium')).not.toBeInTheDocument()
-    expect(screen.getAllByText('Tinfoil Pro')).not.toHaveLength(0)
+    expect(screen.getAllByText('Tinfoil Plus')).not.toHaveLength(0)
   })
 
   it('keeps standard Chat labeled Premium while displaying its usage windows', () => {
@@ -982,6 +985,7 @@ describe('settings billing', () => {
     const chatUsage = {
       kind: 'hourly' as const,
       plan: 'chat',
+      plan_name: 'Tinfoil Chat',
       windows: [
         {
           id: 'session',

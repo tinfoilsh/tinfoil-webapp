@@ -195,6 +195,14 @@ export type TimelineConnectorCallBlock = TimelineTiming & {
   approval?: { id: string; expiresAt?: string }
 }
 
+export type TimelineTimerCallBlock = TimelineTiming & {
+  type: 'timer_call'
+  id: string
+  toolCallId: string
+  name: string
+  result?: unknown
+}
+
 export type TimelineBlock =
   | TimelineThinkingBlock
   | TimelineWebSearchBlock
@@ -203,6 +211,7 @@ export type TimelineBlock =
   | TimelineContentBlock
   | TimelineToolCallBlock
   | TimelineConnectorCallBlock
+  | TimelineTimerCallBlock
 
 export type DocumentPage = {
   page: number

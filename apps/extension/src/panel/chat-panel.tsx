@@ -42,6 +42,7 @@ import { timeOfDayGreeting } from '@tinfoil/chat-ui/greeting'
 import { MessageQueue } from '@tinfoil/chat-ui/message-queue'
 import { RecordingWaveform } from '@tinfoil/chat-ui/recording-waveform'
 import { useResetCountdown } from '@tinfoil/chat-ui/reset-countdown'
+import { TimerBanner } from '@tinfoil/chat-ui/timer-banner'
 import { useDictation } from '@tinfoil/chat-ui/use-dictation'
 import { StepDetails, StepHeader } from '@tinfoil/chat-ui/WorkStep'
 import { TfAttachment, TfClock } from '@tinfoilsh/tinfoil-icons'
@@ -372,8 +373,15 @@ export function ChatPanel({
     [owner, windowId, getToken, opens],
   )
   const view = useSyncExternalStore(connection.subscribe, connection.snapshot)
+  const input = useSyncExternalStore(
+    connection.subscribe,
+    connection.draftSnapshot,
+  )
+  const setInput = useCallback(
+    (value: string) => connection.setDraft(value),
+    [connection],
+  )
   const { user } = useUser()
-  const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const [model, setModel] = useSetting(chosenModel)
@@ -662,7 +670,7 @@ export function ChatPanel({
         : {}),
     })
     if (!taken) return
-    setInput('')
+    if (connection.draftSnapshot() === draft) setInput('')
     setPromptChoice(undefined)
     tabs.clear()
     drafted.take(attached)
@@ -962,6 +970,14 @@ export function ChatPanel({
                 })
               }
             />
+          )}
+          {task?.timer && (
+            <div className="px-3">
+              <TimerBanner
+                timer={task.timer}
+                onCancel={() => void command({ kind: 'cancelTimer' })}
+              />
+            </div>
           )}
           <MessageQueue
             queue={(task?.queue ?? []).map(({ id, content, attachments }) => ({

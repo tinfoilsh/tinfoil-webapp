@@ -15,6 +15,8 @@ import {
   QUESTIONS_WIDGET,
   QUOTA_KINDS,
   ROUTES,
+  STOCK_WIDGET,
+  TIMERS_FEATURE,
   WRITTEN_ANSWERS_FEATURE,
 } from '@tinfoil/chat-client/protocol'
 import {
@@ -28,6 +30,11 @@ import {
   reduceEvent,
 } from '@tinfoil/chat-client/reducer'
 import { HarnessError } from '@tinfoil/chat-client/sse'
+import {
+  extractLatestTimerDirective,
+  nextTimerFireAt,
+  timerWakeupPrompt,
+} from '@tinfoil/chat-client/timers'
 import type {
   AttachmentDescriptor,
   BrowserResult,
@@ -69,6 +76,7 @@ import {
 } from './questions'
 import type { PromptLibrary } from './settings'
 import { TaskStore, type QueuedMessage, type Task } from './storage'
+import { NOOP_TIMER_SCHEDULER, type TimerScheduler } from './timers'
 
 const TITLE_CHARS = 80
 const CANCEL_TIMEOUT_MS = 15_000
@@ -111,7 +119,7 @@ const NO_SAVES: Record<string, AnswerSaveStatus> = {}
 const PAGE_ACCESS_INSTRUCTIONS =
   'The user writes to you from a panel beside their active browser tab, and what they ask is often about the page they have open. When a request may refer to that page, look at it first with browser_action using action "text" (for what the page says) or "read" (for controls) and no tabId; do not answer from memory or ask the user to paste what you can read yourself. When a task needs a website or URL (including when the active tab is not controllable, such as a new tab or chrome:// page), open a new tab yourself with browser_action action "open" and the URL rather than asking the user to navigate first — "open" works even from internal Chrome pages where read, text, and navigate cannot run. Only if the user specifically asked about the current page itself and Chrome blocks reading it should you stop and report the reason the browser returned instead of guessing. Answer without calling the browser only when the request plainly needs no web page.'
 const FORM_INSTRUCTIONS =
-  'When filling a form, continue through the requested sections without pausing for progress reports. Check values with interactive read; never infer that an omitted field is empty. Refresh stale refs before acting. Use select with the dropdown ref and exact label in text even for custom comboboxes. List hidden choices with read using the dropdown ref as selector. For long reads, follow the continuation ref in the read or text header with the same options.'
+  'When filling a form, continue through the requested sections without pausing for progress reports. Check values with interactive read; never infer that an omitted field is empty. When asked to write, draft, or edit text on the open page, use interactive read to find the page editor or textbox and update it directly with fill instead of pasting the text into chat; only place the text in chat if the page has no editable field or the browser refuses the edit, and explain why. Refresh stale refs before acting. Use select with the dropdown ref and exact label in text even for custom comboboxes. List hidden choices with read using the dropdown ref as selector. For long reads, follow the continuation ref in the read or text header with the same options.'
 // What the model is told of a task it cannot finish alone: a model not told
 // to ask fills in what it does not know, or stops without saying what it
 // needs.
@@ -238,6 +246,7 @@ export class TaskController {
     // The tab the user is looking at in the window the chat was last written
     // to from, where it shows one.
     private readonly lookedAt: () => Promise<number | undefined>,
+    private readonly timers: TimerScheduler = NOOP_TIMER_SCHEDULER,
   ) {
     client.onCredits = (credits) => {
       this.credits = credits ?? undefined
@@ -358,6 +367,7 @@ export class TaskController {
         resumes: task.resumes ?? [],
         answerable: [...this.answerable(task).keys()],
         answerSaves: this.answers.status.get()[task.id] ?? NO_SAVES,
+        timer: task.timer,
         error: task.error,
         quota: this.quotaOf(task),
         resetsAt: this.stoppedBy(task)?.resetsAt,
@@ -596,6 +606,13 @@ export class TaskController {
         if (this.task)
           this.keepAnswers(this.task, this.answers.flush(this.task.id))
         return
+      case 'cancelTimer':
+        if (this.task?.timer) {
+          this.task.timer = undefined
+          await this.timers.clear(this.task.id)
+          await this.save(this.task)
+        }
+        return
       case 'new':
       case 'select':
       case 'delete': {
@@ -616,6 +633,7 @@ export class TaskController {
         if (this.task && this.task.id !== opened)
           this.chats.close(this.task.id, this)
         if (command.kind === 'delete') {
+          await this.timers.clear(command.id)
           await this.store.delete(this.owner, command.id)
           this.chats.deleted(command.id, this)
         }
@@ -945,15 +963,19 @@ export class TaskController {
           .filter(Boolean)
           .join('\n\n'),
       },
-      widgets: asksInCard ? [QUESTIONS_WIDGET] : [],
+      widgets: [
+        ...(asksInCard ? [QUESTIONS_WIDGET] : []),
+        ...(this.session?.widgets.includes(STOCK_WIDGET) ? [STOCK_WIDGET] : []),
+      ],
       options: {
         model: input.model,
         reasoningEffort: input.effort,
         ...(autoIntelligence ? { autoIntelligence } : {}),
         webSearch: false,
-        genUI: asksInCard,
+        genUI: asksInCard || !!this.session?.widgets.includes(STOCK_WIDGET),
         locale: navigator.language,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        ...(this.session?.features?.[TIMERS_FEATURE] ? { timers: true } : {}),
         ...(cacheSecret ? { cacheSecret } : {}),
       },
       browser: { executorId: crypto.randomUUID(), token: randomSecret() },
@@ -991,6 +1013,7 @@ export class TaskController {
       this.review = undefined
       this.consent = undefined
       if (this.active === active) this.active = undefined
+      await this.syncTaskTimer(task)
       await this.save(task)
     })
     void active.done.then(
@@ -1495,10 +1518,113 @@ export class TaskController {
       active.abort.abort()
     await active.done
   }
+  private async syncTaskTimer(task: Task) {
+    if (task.phase !== 'completed') return
+    const directive = extractLatestTimerDirective(task.state.messages)
+    if (!directive) return
+    if (directive.kind === 'cancel') {
+      task.timer = undefined
+      await this.timers.clear(task.id)
+      return
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      task.timer = undefined
+      await this.timers.clear(task.id)
+      return
+    }
+    task.timer = directive.timer
+    await this.timers.schedule(task.id, Date.parse(directive.timer.fireAt))
+  }
+
+  fireTimer(taskId: string): Promise<boolean> {
+    const generation = this.generation
+    const pending = this.transitions.then(async () => {
+      if (this.disposed || this.task?.id !== taskId) {
+        await this.timers.clear(taskId)
+        return false
+      }
+      const task = this.task
+      const timer = task.timer
+      if (!timer) {
+        await this.timers.clear(taskId)
+        return true
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        task.timer = undefined
+        await this.timers.clear(task.id)
+        await this.save(task)
+        return true
+      }
+      if (this.active) {
+        if (timer.repeat) {
+          const next = { ...timer, fireAt: nextTimerFireAt(timer, Date.now()) }
+          task.timer = next
+          await this.timers.schedule(task.id, Date.parse(next.fireAt))
+          await this.save(task)
+        } else {
+          task.timer = undefined
+          await this.timers.clear(task.id)
+          await this.save(task)
+        }
+        return true
+      }
+      if (timer.repeat) {
+        const next = { ...timer, fireAt: nextTimerFireAt(timer, Date.now()) }
+        task.timer = next
+        await this.timers.schedule(task.id, Date.parse(next.fireAt))
+      } else {
+        task.timer = undefined
+        await this.timers.clear(task.id)
+      }
+      await this.save(task)
+      if (
+        this.disposed ||
+        generation !== this.generation ||
+        this.task?.id !== taskId
+      )
+        return true
+      await this.handle(
+        {
+          kind: 'send',
+          content: timerWakeupPrompt(timer.reason),
+          model: task.model,
+          effort: task.effort,
+          ...(task.autoIntelligence
+            ? { autoIntelligence: task.autoIntelligence }
+            : {}),
+        },
+        generation,
+      )
+      return true
+    })
+    this.transitions = pending.then(
+      () => undefined,
+      () => undefined,
+    )
+    return pending
+  }
+
+  clearTimer(): Promise<void> {
+    const pending = this.transitions.then(async () => {
+      if (!this.task?.timer) return
+      this.task.timer = undefined
+      await this.timers.clear(this.task.id)
+      if (!this.disposed) await this.save(this.task)
+    })
+    this.transitions = pending.catch(() => undefined)
+    return pending
+  }
+
   async dispose() {
     this.disposed = true
     try {
       await this.stop()
+      if (this.task?.timer) {
+        const task = this.task
+        task.timer = undefined
+        await this.timers.clear(task.id)
+        await this.store.put(task)
+      }
     } finally {
       this.chats.leave(this)
     }

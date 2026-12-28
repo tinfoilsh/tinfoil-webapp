@@ -17,6 +17,7 @@ import {
   GIF_IMAGE_TYPE,
   PLACEHOLDER_CHAT_TITLE,
 } from '@/constants/chat'
+import { isTimerTool } from '@tinfoil/chat-client/timers'
 import {
   BUNKER_FAILURE_CODES,
   BUNKER_TOOLS,
@@ -113,6 +114,7 @@ const BUNKER_TOOL_NAMES: ReadonlySet<string> = new Set(
 const isShownTool = (name = '') =>
   name === 'web_search' ||
   name === 'web_fetch' ||
+  isTimerTool(name) ||
   name.startsWith(WIDGET_PREFIX) ||
   BUNKER_TOOL_NAMES.has(name)
 
@@ -463,6 +465,16 @@ function toolBlock(
           ...(check ? { injectionCheck: check } : {}),
         }
       }),
+    }
+  }
+  if (isTimerTool(block.name)) {
+    return {
+      type: 'timer_call',
+      id: block.id,
+      toolCallId,
+      name: block.name ?? '',
+      ...(block.result !== undefined ? { result: block.result } : {}),
+      ...timing,
     }
   }
   return {

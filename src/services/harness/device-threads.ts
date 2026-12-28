@@ -67,6 +67,8 @@ const USER_SETTINGS = [
   'model',
   'presetId',
   'webSearchEnabled',
+  'reasoningEffort',
+  'thinkingEnabled',
   'pinned',
 ] as const
 type UserSetting = (typeof USER_SETTINGS)[number]

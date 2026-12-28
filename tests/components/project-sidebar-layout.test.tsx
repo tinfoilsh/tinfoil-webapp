@@ -9,6 +9,7 @@ import {
   within,
 } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { client, KEY, signIn, testSession } from '../harness-fixture'
 
 const projectContext = vi.hoisted(() => ({
   projectDocuments: [],
@@ -178,6 +179,73 @@ describe('project sidebar layout', () => {
       'Draft instructions',
     )
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled()
+  })
+
+  it('exports the project from Project Settings when offered and keeps unsaved edits', async () => {
+    signIn({
+      cloud: true,
+      session: {
+        ...testSession,
+        features: { ...testSession.features, projectExport: true },
+      },
+    })
+    let resolveExport!: (response: Response) => void
+    client.multipart.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveExport = resolve
+        }),
+    )
+    const createObjectURL = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:exported-project')
+    const revokeObjectURL = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => {})
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {})
+
+    try {
+      renderSidebar()
+      fireEvent.click(screen.getByRole('button', { name: 'Project Settings' }))
+      const dialog = within(
+        screen.getByRole('dialog', { name: 'Project Settings' }),
+      )
+      fireEvent.change(dialog.getByLabelText('Response instructions'), {
+        target: { value: 'Keep my draft' },
+      })
+      const exportButton = dialog.getByRole('button', { name: 'Export' })
+      fireEvent.click(exportButton)
+      expect(dialog.getByRole('button', { name: 'Exporting…' })).toBeDisabled()
+
+      resolveExport(
+        new Response(new Uint8Array([0x50, 0x4b, 0x05, 0x06]), {
+          headers: {
+            'Content-Type': 'application/zip',
+            'Content-Disposition': 'attachment; filename="research-export.zip"',
+          },
+        }),
+      )
+
+      await waitFor(() =>
+        expect(dialog.getByRole('button', { name: 'Export' })).toBeEnabled(),
+      )
+      const [path, form] = client.multipart.mock.calls[0] as [string, FormData]
+      expect(path).toBe('/v1/export')
+      expect(JSON.parse(form.get('options') as string)).toEqual({
+        format: 'project',
+        projectId: project.id,
+        key: KEY,
+      })
+      expect(dialog.getByLabelText('Response instructions')).toHaveValue(
+        'Keep my draft',
+      )
+    } finally {
+      createObjectURL.mockRestore()
+      revokeObjectURL.mockRestore()
+      click.mockRestore()
+    }
   })
 
   it('orders project chats by conversation activity instead of rename time', () => {

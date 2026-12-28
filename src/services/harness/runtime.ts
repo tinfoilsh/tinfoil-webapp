@@ -984,6 +984,9 @@ export function activateAPI(api: HarnessAPI) {
     }
   }
 }
+export function activeHarnessAPI(): HarnessAPI | undefined {
+  return active
+}
 export function harnessAPI(): HarnessAPI {
   if (!active)
     throw new HarnessError({

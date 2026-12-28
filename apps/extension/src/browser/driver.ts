@@ -2200,6 +2200,73 @@ export class BrowserDriver {
       )
     let x = (q[0] + q[2] + q[4] + q[6]) / 4
     let y = (q[1] + q[3] + q[5] + q[7]) / 4
+    const frameViewport = (
+      await this.send(target.session, 'Page.getLayoutMetrics')
+    ).cssLayoutViewport
+    if (
+      x < 0 ||
+      x >= frameViewport.clientWidth ||
+      y < 0 ||
+      y >= frameViewport.clientHeight
+    ) {
+      // Clip the content quad against the viewport so transformed quads still
+      // yield a point inside both the element and the visible viewport.
+      let polygon: Point[] = [
+        { x: q[0], y: q[1] },
+        { x: q[2], y: q[3] },
+        { x: q[4], y: q[5] },
+        { x: q[6], y: q[7] },
+      ]
+      const clip = (
+        points: Point[],
+        inside: (point: Point) => boolean,
+        intersect: (a: Point, b: Point) => Point,
+      ) => {
+        const result: Point[] = []
+        for (let i = 0; i < points.length; i++) {
+          const current = points[i]
+          const previous = points[(i + points.length - 1) % points.length]
+          const currentIn = inside(current)
+          const previousIn = inside(previous)
+          if (currentIn !== previousIn)
+            result.push(intersect(previous, current))
+          if (currentIn) result.push(current)
+        }
+        return result
+      }
+      const clipX = (edge: number, keep: (value: number) => boolean) =>
+        clip(
+          polygon,
+          (point) => keep(point.x),
+          (a, b) => ({
+            x: edge,
+            y: a.y + ((edge - a.x) / (b.x - a.x)) * (b.y - a.y),
+          }),
+        )
+      const clipY = (edge: number, keep: (value: number) => boolean) =>
+        clip(
+          polygon,
+          (point) => keep(point.y),
+          (a, b) => ({
+            x: a.x + ((edge - a.y) / (b.y - a.y)) * (b.x - a.x),
+            y: edge,
+          }),
+        )
+      polygon = clipX(0, (value) => value >= 0)
+      polygon = clipX(
+        frameViewport.clientWidth,
+        (value) => value <= frameViewport.clientWidth,
+      )
+      polygon = clipY(0, (value) => value >= 0)
+      polygon = clipY(
+        frameViewport.clientHeight,
+        (value) => value <= frameViewport.clientHeight,
+      )
+      if (polygon.length > 0) {
+        x = polygon.reduce((sum, point) => sum + point.x, 0) / polygon.length
+        y = polygon.reduce((sum, point) => sum + point.y, 0) / polygon.length
+      }
+    }
     await this.assertHit(entry, x, y)
     let current = target
     while (current.parent) {
@@ -2827,6 +2894,7 @@ export class BrowserDriver {
                   {
                     objectId: target.objectId,
                     functionDeclaration: selectText.toString(),
+                    awaitPromise: true,
                     returnByValue: true,
                   },
                   false,
@@ -2852,12 +2920,32 @@ export class BrowserDriver {
                 await this.dispatched(async () => {
                   let expected = text
                   if (typed) {
-                    await this.send(
-                      session,
-                      'Input.insertText',
-                      { text },
-                      false,
-                    )
+                    if (text === '') {
+                      const backspace = {
+                        key: 'Backspace',
+                        code: 'Backspace',
+                        windowsVirtualKeyCode: KEY_CODES.Backspace,
+                      }
+                      await this.send(
+                        session,
+                        'Input.dispatchKeyEvent',
+                        { type: 'keyDown', ...backspace },
+                        false,
+                      )
+                      await this.send(
+                        session,
+                        'Input.dispatchKeyEvent',
+                        { type: 'keyUp', ...backspace },
+                        false,
+                      )
+                    } else {
+                      await this.send(
+                        session,
+                        'Input.insertText',
+                        { text },
+                        false,
+                      )
+                    }
                   } else {
                     const set = await this.send(
                       session,
