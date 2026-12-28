@@ -116,6 +116,7 @@ export type TimelineResearchSteerBlock = TimelineTiming & {
   type: 'research_steer'
   id: string
   content: string
+  awaitingStep?: boolean
 }
 
 // What a command printed, as the Bunker returned it.

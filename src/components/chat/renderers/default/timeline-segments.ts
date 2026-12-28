@@ -209,6 +209,11 @@ export function segmentTimeline(
         for (const entry of pendingText) run.push(entry.block)
         pendingText = []
       }
+      if (block.type === 'research_steer') {
+        flush()
+        segments.push({ kind: 'block', block, blockIndex })
+        return
+      }
       if (run.length === 0) runStartIndex = blockIndex
       run.push(block)
       return

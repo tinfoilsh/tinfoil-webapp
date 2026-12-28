@@ -62,8 +62,20 @@ export function BunkerStepLabel({
 
 interface BunkerStepProcessProps {
   step: TimelineBunkerStepBlock
+  runningSteps?: number
   // Whether the step stands outside a group of work.
   alone?: boolean
+}
+
+export function bunkerStepBadge(count: number) {
+  if (count < 2) return undefined
+  return (
+    <span className="tabular-nums text-content-muted">
+      {' '}
+      <span aria-hidden="true">· </span>
+      {count} steps
+    </span>
+  )
 }
 
 // A Bunker tool's call as one step of the reply's work, with the model's
@@ -71,12 +83,14 @@ interface BunkerStepProcessProps {
 // reply's Bunker panel at the step where the chat has one.
 export const BunkerStepProcess = memo(function BunkerStepProcess({
   step,
+  runningSteps = 0,
   alone = false,
 }: BunkerStepProcessProps) {
   const panel = useBunkerPanel()
   return (
     <StepHeader
       label={<BunkerStepLabel step={step} alone={alone} />}
+      extra={bunkerStepBadge(runningSteps)}
       detail={step.summary}
       isRunning={step.status === 'running'}
       startedAt={step.startedAt}

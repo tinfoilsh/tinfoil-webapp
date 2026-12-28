@@ -44,7 +44,6 @@ import {
   type MessageOverflowMenuItem,
 } from '../components/MessageOverflowMenu'
 import { ReadAloudButton } from '../components/ReadAloudButton'
-import { ResearchSteerProcess } from '../components/ResearchSteerProcess'
 import { ResearchSubtopicsProcess } from '../components/ResearchSubtopicsProcess'
 import { ResearchTab } from '../components/ResearchTab'
 import { SentAnswers } from '../components/SentAnswers'
@@ -148,6 +147,11 @@ const DefaultMessageComponent = ({
     () => segmentTimeline(displayTimeline, message.research),
     [displayTimeline, message.research],
   )
+  // Steering separates groups of work, but the counter follows the whole reply.
+  const runningSteps =
+    isStreaming && isLastMessage && !message.research
+      ? displayTimeline.filter((block) => block.type === 'bunker_step').length
+      : 0
   const outputContent = React.useMemo(
     () =>
       isUser
@@ -537,6 +541,7 @@ const DefaultMessageComponent = ({
                 <WorkProcess
                   blocks={segment.blocks}
                   isActive={isActive}
+                  runningSteps={runningSteps}
                   isDarkMode={isDarkMode}
                   research={message.research}
                 />
@@ -593,14 +598,38 @@ const DefaultMessageComponent = ({
               )
             case 'research_steer':
               return (
-                <div key={block.id} className="no-scroll-anchoring w-full px-4">
-                  <ResearchSteerProcess step={block} />
+                <div
+                  key={block.id}
+                  role="group"
+                  aria-label="Your steering message"
+                  className="no-scroll-anchoring flex w-full flex-col items-end gap-1 px-4 py-3"
+                >
+                  <div
+                    className={cn(
+                      USER_MESSAGE_BUBBLE_CLASS_NAME,
+                      'max-w-[95%] whitespace-pre-wrap break-words',
+                    )}
+                  >
+                    {block.content}
+                  </div>
+                  <span className="px-1 text-xs text-content-secondary">
+                    Steering{block.awaitingStep && ' · Waiting for next step'}
+                  </span>
                 </div>
               )
             case 'bunker_step':
               return (
                 <div key={block.id} className="no-scroll-anchoring w-full px-4">
-                  <BunkerStepProcess step={block} alone />
+                  <BunkerStepProcess
+                    step={block}
+                    alone
+                    runningSteps={
+                      segmentIndex === timelineSegments.length - 1 ||
+                      isRunningStep(block)
+                        ? runningSteps
+                        : 0
+                    }
+                  />
                 </div>
               )
             case 'connector_call':
