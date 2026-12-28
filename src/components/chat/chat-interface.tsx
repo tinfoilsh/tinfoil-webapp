@@ -480,6 +480,9 @@ export function ChatInterface({
         timestamp: thread.errorAt,
         compactTurn: thread.compactTurn,
         hasEarlierMessages: thread.hasOlder || lastSentIndex > 0,
+        usedBunker: currentChat.messages
+          .at(-1)
+          ?.timeline?.some(({ type }) => type === 'bunker_step'),
       }
     : null
   // A capped subscriber's cap may lift before it resets.

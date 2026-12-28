@@ -1,7 +1,10 @@
 import { useBunkerPanelState } from '@/components/chat/bunker-panel'
 import { ChatInterface } from '@/components/chat/chat-interface'
 import { ProjectProvider } from '@/components/project/project-provider'
-import type { MessageAttachment as AttachmentDescriptor } from '@/services/harness/types'
+import type {
+  MessageAttachment as AttachmentDescriptor,
+  Frame,
+} from '@/services/harness/types'
 import {
   act,
   fireEvent,
@@ -459,4 +462,51 @@ it('shows inspected image and published artifact steps in the Bunker panel', asy
   expect(within(shown).getByText('800×600 · 2.0 KB')).toBeInTheDocument()
   expect(within(shown).getByText('Published Q4 Dashboard')).toBeInTheDocument()
   expect(within(shown).getByText('html · 4.0 KB')).toBeInTheDocument()
+})
+
+it('says a reply that ran out of time while working in the Bunker can be continued, and does not offer to start it over', async () => {
+  openChat([])
+  await screen.findByText('There are 41 rows.')
+  client.events.mockImplementationOnce(async function* () {
+    const frames: Frame['event'][] = [
+      {
+        type: 'RUN_STARTED',
+        threadId: CHAT_ID,
+        runId: 'run-long',
+        instance: 'instance-1',
+      },
+      {
+        type: 'TOOL_CALL_START',
+        toolCallId: 'simulate',
+        toolCallName: 'remote_bash',
+        parentMessageId: 'a2',
+      },
+      {
+        type: 'TOOL_CALL_ARGS',
+        toolCallId: 'simulate',
+        delta: JSON.stringify({
+          script: 'python simulate.py',
+          summary: 'Running the simulation',
+        }),
+      },
+      { type: 'TOOL_CALL_END', toolCallId: 'simulate' },
+      {
+        type: 'RUN_ERROR',
+        threadId: CHAT_ID,
+        runId: 'run-long',
+        code: 'RUN_TIMEOUT',
+        message: 'The reply ran out of time',
+        action: 'retry',
+      },
+    ]
+    for (const [id, event] of frames.entries()) yield { id, event }
+  })
+  const input = screen.getByRole('textbox', { name: /message/i })
+  fireEvent.change(input, { target: { value: 'Run the simulation' } })
+  fireEvent.submit(input.closest('form')!)
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'you can ask Chat to continue',
+  )
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
 })
