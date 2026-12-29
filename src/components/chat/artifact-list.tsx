@@ -125,7 +125,7 @@ export function ArtifactList({
       openArtifactPreviewSidebar(
         { ...preview, drawing: artifactDrawing(opened.artifact) },
         'open',
-        artifact.toolCallId,
+        opened.artifact.toolCallId,
       )
       onOpenArtifact?.()
     } catch (cause) {

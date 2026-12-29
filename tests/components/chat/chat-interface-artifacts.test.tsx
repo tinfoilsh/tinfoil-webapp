@@ -312,6 +312,63 @@ it('lists each artifact once by its id, and opens its latest version, from a har
   ])
 })
 
+it('offers the new drawing for saving when a listed artifact changes', async () => {
+  signInTo({ artifactVersions: true, projectDocumentPromote: true })
+  const previous = {
+    threadId: survey.id,
+    messageId: findings.messageId,
+    toolCallId: findings.toolCallId,
+  }
+  const revised = {
+    ...findings,
+    messageId: 'edited',
+    toolCallId: 'new-drawing',
+    title: 'Revised findings',
+  }
+  const doc = {
+    id: 'report',
+    projectId: project.id,
+    filename: 'report.md',
+    contentType: 'text/markdown',
+    sizeBytes: 42,
+    promotedFrom: previous,
+  }
+  routes['/v1/projects/get'] = () => ({ ...project, documents: [doc] })
+  routes['/v1/artifacts/list'] = () => listing([findings])
+  render(page(project.id))
+  fireEvent.click(await screen.findByRole('button', { name: 'Artifacts' }))
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Project artifacts',
+  })
+  expect(
+    await within(dialog).findByRole('button', {
+      name: 'Added Findings to project files',
+    }),
+  ).toBeDisabled()
+  routes['/v1/artifacts/list'] = () => listing([revised])
+  const promotedFrom = {
+    threadId: survey.id,
+    messageId: revised.messageId,
+    toolCallId: revised.toolCallId,
+  }
+  routes['/v1/projects/documents/promote'] = () => ({
+    ...doc,
+    id: 'revised',
+    promotedFrom,
+  })
+  await act(async () => publish({ chatRevision: 'updated' }))
+  fireEvent.click(
+    await within(dialog).findByRole('button', {
+      name: 'Add Revised findings to project files',
+    }),
+  )
+  await waitFor(() =>
+    expect(requested('/v1/projects/documents/promote')).toEqual([
+      { key: KEY, projectId: project.id, ...promotedFrom },
+    ]),
+  )
+})
+
 it('opens an artifact from the list in the artifact sidebar, leaving the open chat', async () => {
   routes['/v1/artifacts/list'] = () => listing([packing])
   routes['/v1/artifacts/get'] = () =>
