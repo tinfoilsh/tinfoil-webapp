@@ -13,7 +13,6 @@ const LIST_FAILED = 'The artifacts could not be loaded.'
 // lists changes.
 export function useArtifacts(projectId: string | undefined, versions: boolean) {
   const { api, chatRevision } = useHarness()
-  const revision = versions ? chatRevision : undefined
   // The pages read so far, the cursor of the page after them, and whether
   // the harness was still finding the artifacts of older chats when it
   // listed the first page.
@@ -63,7 +62,7 @@ export function useArtifacts(projectId: string | undefined, versions: boolean) {
       if (!signal.aborted) failed(cause)
     })
     return () => controller.abort()
-  }, [api, projectId, versions, revision, retries, failed])
+  }, [api, projectId, versions, chatRevision, retries, failed])
 
   // A page after the first is offered only once the first stops changing.
   const nextCursor = listed?.indexing ? undefined : listed?.nextCursor
