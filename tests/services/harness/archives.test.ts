@@ -6,6 +6,7 @@ import {
   type ImportStatusResponse,
 } from '@/services/harness/archives'
 import { localThreadStore } from '@/services/harness/local-threads'
+import { harnessAPI } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import type { StoredThread } from '@/services/harness/types'
 import { indexedDBStorage } from '@/services/storage/indexed-db'
@@ -368,6 +369,23 @@ describe('runImports', () => {
       interrupted: false,
       warnings: ['user.json had a note'],
     })
+  })
+
+  it('does not upload the next part after Cloud Sync invalidates the key', async () => {
+    statuses = { 'job-1': [job('running'), job('completed', 2)] }
+    const result = runImports(
+      'cloud',
+      [namedFile('conversations-000.zip'), namedFile('conversations-001.zip')],
+      { wait: async () => harnessAPI().invalidateKey() },
+    )
+    await expect(result).rejects.toMatchObject({
+      name: 'ImportSequenceError',
+      cause: { name: 'AbortError' },
+    })
+    expect(events).toEqual([
+      'upload conversations-000.zip as job-1',
+      'status job-1 running',
+    ])
   })
 
   it('reports a job that was lost as interrupted without starting the next', async () => {

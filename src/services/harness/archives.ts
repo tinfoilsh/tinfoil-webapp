@@ -602,7 +602,13 @@ export async function runImports(
 ): Promise<ImportSequenceResult> {
   if (files.length === 0) throw new Error('No export files were selected')
   const api = harnessAPI()
-  const wait = options.wait ?? ((ms: number) => pause(ms, options.signal))
+  // Keep the entire selection bound to the account and key that confirmed
+  // it, including the gaps between uploads while a cloud job finishes.
+  const signal = api.signal({
+    signal: options.signal,
+    keyless: target === 'device',
+  })
+  const wait = options.wait ?? ((ms: number) => pause(ms, signal))
   let imported = 0
   let projectsImported = 0
   let skipped = 0
@@ -611,13 +617,14 @@ export async function runImports(
     const isLast = fileIndex === files.length - 1
     let status: ImportStatusResponse | null = null
     try {
+      signal.throwIfAborted()
       options.onUpload?.(fileIndex)
       // Counted as each is stored, so a file that fails partway still counts
       // the chats it kept.
       const file = await importFile(
         files[fileIndex],
         target,
-        options.signal,
+        signal,
         (stored) => {
           imported++
           options.onStored?.(fileIndex, stored)
@@ -626,15 +633,15 @@ export async function runImports(
       warnings.push(...file.warnings)
       skipped += file.skipped
       if (file.jobId) {
-        status = await jobStatus(api, file.jobId, options.signal)
+        status = await jobStatus(api, file.jobId, signal)
         if (!isLast && !isImportJobFinished(status))
           options.onProcessing?.(fileIndex, status)
         let consecutiveFailures = 0
         while (!isLast && !isImportJobFinished(status)) {
           await wait(IMPORT_STATUS_POLL_MS)
-          options.signal?.throwIfAborted()
+          signal.throwIfAborted()
           try {
-            status = await jobStatus(api, file.jobId, options.signal)
+            status = await jobStatus(api, file.jobId, signal)
             consecutiveFailures = 0
           } catch (cause) {
             if (isImportJobGone(cause))
@@ -648,7 +655,7 @@ export async function runImports(
                 warnings: [...warnings, ...(status.warnings ?? [])],
               }
             if (
-              options.signal?.aborted ||
+              signal.aborted ||
               ++consecutiveFailures >= MAX_CONSECUTIVE_STATUS_FAILURES
             )
               throw cause
