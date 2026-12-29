@@ -24,7 +24,10 @@ import {
 } from '@/components/preview/sandbox-frame'
 import { SvgPreview } from '@/components/preview/svg-preview'
 import { usePreviewInstanceId } from '@/components/preview/use-preview-messages'
-import { useOptionalProject } from '@/components/project/project-context'
+import {
+  useOptionalProject,
+  type ProjectFileSave,
+} from '@/components/project/project-context'
 import {
   Card,
   CardContent,
@@ -34,13 +37,11 @@ import {
 } from '@/components/ui/card'
 import { cn } from '@/components/ui/utils'
 import { DEFAULT_CHAT_TITLE } from '@/constants/chat'
-import { getArtifact } from '@/services/harness/artifacts'
+import { artifactDrawing, getArtifact } from '@/services/harness/artifacts'
 import { drawingKey } from '@/services/harness/followed-artifacts'
-import type { PromoteProjectDocumentSource } from '@/services/harness/projects'
 import { PROJECT_DOCUMENT_PROMOTE_FEATURE } from '@/services/harness/protocol'
 import { useSessionFeature } from '@/services/harness/provider'
 import type { HarnessAPI } from '@/services/harness/runtime'
-import { HarnessError } from '@/services/harness/sse'
 import { logError, logWarning } from '@/utils/error-handling'
 import { sanitizeUrl } from '@braintree/sanitize-url'
 import {
@@ -83,6 +84,7 @@ export interface ArtifactPreviewSidebarDetail {
   description?: string
   source: ArtifactSource
   footer?: string
+  drawing?: ReturnType<typeof artifactDrawing>
 }
 
 // What a card or list opens in the sidebar: the version it drew, and, when
@@ -91,7 +93,6 @@ export interface ArtifactPreviewSidebarDetail {
 export interface OpenedArtifactPreview {
   artifact: ArtifactPreviewSidebarDetail
   latestArtifactId?: string
-  promoteSource?: PromoteProjectDocumentSource
 }
 
 export interface ArtifactPreviewSidebarEventDetail extends OpenedArtifactPreview {
@@ -104,7 +105,6 @@ export function openArtifactPreviewSidebar(
   action: ArtifactPreviewSidebarEventDetail['action'] = 'toggle',
   toolCallId?: string,
   latestArtifactId?: string,
-  promoteSource?: PromoteProjectDocumentSource,
 ): void {
   if (typeof window === 'undefined') return
   window.dispatchEvent(
@@ -116,7 +116,6 @@ export function openArtifactPreviewSidebar(
           action,
           toolCallId,
           ...(latestArtifactId ? { latestArtifactId } : {}),
-          ...(promoteSource ? { promoteSource } : {}),
         },
       },
     ),
@@ -215,61 +214,11 @@ export const PROMOTABLE_ARTIFACT_TYPES: ReadonlySet<string> = new Set([
   'code',
 ])
 
-type ArtifactPromoteState =
-  | { status: 'idle' | 'loading' | 'saved' }
-  | { status: 'failed'; message: string }
-
-function useArtifactPromote(
-  resetKey: unknown,
-  onPromote: (() => Promise<void>) | undefined,
-  component: string,
-) {
-  const [state, setState] = useState<{
-    key: unknown
-    promote: ArtifactPromoteState
-  }>({ key: resetKey, promote: { status: 'idle' } })
-  const current: ArtifactPromoteState =
-    state.key === resetKey ? state.promote : { status: 'idle' }
-
-  const run = async () => {
-    if (
-      !onPromote ||
-      current.status === 'loading' ||
-      current.status === 'saved'
-    )
-      return
-    setState({ key: resetKey, promote: { status: 'loading' } })
-    try {
-      await onPromote()
-      setState({ key: resetKey, promote: { status: 'saved' } })
-    } catch (cause) {
-      logError('Failed to add artifact to project files', cause, {
-        component,
-        action: 'promote',
-      })
-      setState({
-        key: resetKey,
-        promote: {
-          status: 'failed',
-          message:
-            cause instanceof HarnessError
-              ? cause.message
-              : 'Could not add artifact to project files.',
-        },
-      })
-    }
-  }
-
-  return { state: current, promote: run }
-}
-
 function PromoteArtifactButton({
   state,
-  onClick,
   variant,
 }: {
-  state: ArtifactPromoteState
-  onClick: () => void
+  state: ProjectFileSave
   variant: 'panel' | 'card'
 }) {
   const saved = state.status === 'saved'
@@ -277,7 +226,7 @@ function PromoteArtifactButton({
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={() => void state.save()}
       disabled={loading || saved}
       aria-busy={loading || undefined}
       title={saved ? 'Added to project files' : 'Add to project files'}
@@ -367,7 +316,8 @@ export async function loadLatestArtifact(
   signal?: AbortSignal,
 ): Promise<ArtifactPreviewSidebarDetail | null> {
   const opened = await getArtifact(api, { artifactId }, signal)
-  return artifactPreviewFromArguments(opened.arguments)
+  const preview = artifactPreviewFromArguments(opened.arguments)
+  return preview && { ...preview, drawing: artifactDrawing(opened.artifact) }
 }
 
 function sourceToCopyString(source: ArtifactSource): string {
@@ -658,7 +608,7 @@ interface ArtifactPreviewPanelProps extends ArtifactPreviewSidebarDetail {
   isDarkMode?: boolean
   className?: string
   layout?: ArtifactPreviewPanelLayout
-  onPromoteToProject?: () => Promise<void>
+  fileSave?: ProjectFileSave
 }
 
 /**
@@ -673,25 +623,18 @@ export function ArtifactPreviewPanel({
   isDarkMode = true,
   className,
   layout = 'card',
-  onPromoteToProject,
+  fileSave,
 }: ArtifactPreviewPanelProps) {
   // The view is tied to the artifact it was chosen for and derived during
   // render, so a new artifact never renders a frame with the previous view.
   const [view, setView] = useState<ArtifactView>(() => initialView(source))
   const currentView = view.source === source ? view : initialView(source)
   const { mode } = currentView
-  const { state: currentPromote, promote: handlePromote } = useArtifactPromote(
-    source,
-    onPromoteToProject,
-    'ArtifactPreviewPanel',
-  )
   const isSidebarLayout = layout === 'sidebar'
   const copyText = sourceToCopyString(source)
   const tabsId = useId()
   const panelId = `${tabsId}-panel`
   const tabId = (tabMode: ViewMode) => `${tabsId}-${tabMode}-tab`
-  const canPromote =
-    Boolean(onPromoteToProject) && PROMOTABLE_ARTIFACT_TYPES.has(source.type)
 
   return (
     <Card
@@ -750,12 +693,8 @@ export function ArtifactPreviewPanel({
                 <span>Open</span>
               </a>
             )}
-            {canPromote && (
-              <PromoteArtifactButton
-                state={currentPromote}
-                onClick={() => void handlePromote()}
-                variant="panel"
-              />
+            {fileSave && PROMOTABLE_ARTIFACT_TYPES.has(source.type) && (
+              <PromoteArtifactButton state={fileSave} variant="panel" />
             )}
             <button
               type="button"
@@ -769,9 +708,9 @@ export function ArtifactPreviewPanel({
             <CopyButton text={copyText} />
           </div>
         </div>
-        {currentPromote.status === 'failed' && currentPromote.message && (
+        {fileSave?.status === 'failed' && (
           <p role="alert" className="mt-2 text-xs text-content-muted">
-            {currentPromote.message}
+            {fileSave.message}
           </p>
         )}
       </div>
@@ -850,36 +789,39 @@ function ArtifactPreviewInlineCard({
   messageId?: string
 }) {
   const hasAutoOpenedRef = useRef(false)
-  const detail = useMemo<ArtifactPreviewSidebarDetail>(
-    () => ({ title, description, source, footer }),
-    [description, footer, source, title],
-  )
   const versions = useContext(ArtifactVersionsContext)
+  const threadId = versions?.threadId
+  const detail = useMemo<ArtifactPreviewSidebarDetail>(
+    () => ({
+      title,
+      description,
+      source,
+      footer,
+      ...(threadId && messageId && toolCallId
+        ? { drawing: { threadId, messageId, toolCallId } }
+        : {}),
+    }),
+    [description, footer, source, title, threadId, messageId, toolCallId],
+  )
   const project = useOptionalProject()
   const promoteOffered = useSessionFeature(PROJECT_DOCUMENT_PROMOTE_FEATURE)
   // A card drawn before its artifact changed shows the artifact's latest
   // version. A card of a reply that streams shows what it draws.
   const drawing =
     !isStreaming && versions && messageId && toolCallId
-      ? versions.drawings[drawingKey(messageId, toolCallId)]
+      ? versions.drawings?.[drawingKey(messageId, toolCallId)]
       : undefined
   const latest = drawing?.latest
   const followedArtifactId = latest && drawing.artifactId
-  const promoteSource = useMemo<PromoteProjectDocumentSource | undefined>(
-    () =>
-      drawing?.artifactId
-        ? { artifactId: drawing.artifactId }
-        : versions?.threadId && messageId && toolCallId
-          ? { threadId: versions.threadId, messageId, toolCallId }
-          : undefined,
-    [drawing?.artifactId, messageId, toolCallId, versions?.threadId],
-  )
-  const canPromote =
+  const promoteSource = latest ? artifactDrawing(latest) : detail.drawing
+  const promoteState =
     !isStreaming &&
     PROMOTABLE_ARTIFACT_TYPES.has(latest?.sourceType ?? source.type) &&
-    Boolean(project?.isProjectMode && project.activeProject) &&
+    project?.isProjectMode &&
     promoteOffered &&
-    Boolean(promoteSource)
+    promoteSource
+      ? project.fileSave(promoteSource)
+      : undefined
   const displayTitle = latest
     ? latest.title || artifactSourceLabel(latest.sourceType)
     : (title ?? getSourceLabel(source))
@@ -890,19 +832,6 @@ function ArtifactPreviewInlineCard({
     : (description ?? getSourceLabel(source))
   const [downloading, setDownloading] = useState(false)
   const [latestFailed, setLatestFailed] = useState(false)
-  const promoteTargetKey =
-    promoteSource && 'artifactId' in promoteSource
-      ? promoteSource.artifactId
-      : `${messageId ?? ''}:${toolCallId ?? ''}`
-  const { state: promoteState, promote } = useArtifactPromote(
-    promoteTargetKey,
-    promoteSource && project?.promoteDocument
-      ? async () => {
-          await project.promoteDocument(promoteSource)
-        }
-      : undefined,
-    'ArtifactPreviewInlineCard',
-  )
 
   const download = async () => {
     if (!followedArtifactId || !versions) {
@@ -943,23 +872,11 @@ function ArtifactPreviewInlineCard({
       return
     }
     hasAutoOpenedRef.current = true
-    openArtifactPreviewSidebar(
-      detail,
-      'open',
-      toolCallId,
-      followedArtifactId,
-      promoteSource,
-    )
-  }, [detail, followedArtifactId, promoteSource, shouldAutoOpen, toolCallId])
+    openArtifactPreviewSidebar(detail, 'open', toolCallId, followedArtifactId)
+  }, [detail, followedArtifactId, shouldAutoOpen, toolCallId])
 
   const toggle = () =>
-    openArtifactPreviewSidebar(
-      detail,
-      'toggle',
-      toolCallId,
-      followedArtifactId,
-      promoteSource,
-    )
+    openArtifactPreviewSidebar(detail, 'toggle', toolCallId, followedArtifactId)
 
   if (!latest && source.type === 'mermaid') {
     return (
@@ -1023,12 +940,8 @@ function ArtifactPreviewInlineCard({
           </span>
         </button>
         <div className="mr-4 flex flex-shrink-0 items-center gap-1.5">
-          {canPromote && (
-            <PromoteArtifactButton
-              state={promoteState}
-              onClick={() => void promote()}
-              variant="card"
-            />
+          {promoteState && (
+            <PromoteArtifactButton state={promoteState} variant="card" />
           )}
           <button
             type="button"
@@ -1048,7 +961,7 @@ function ArtifactPreviewInlineCard({
           {LATEST_VERSION_FAILED}
         </p>
       )}
-      {promoteState.status === 'failed' && (
+      {promoteState?.status === 'failed' && (
         <p role="alert" className="-mt-2 mb-3 px-1 text-xs text-content-muted">
           {promoteState.message}
         </p>

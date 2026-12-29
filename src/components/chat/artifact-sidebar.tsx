@@ -12,6 +12,7 @@ import {
   LATEST_VERSION_FAILED,
   type ArtifactPreviewSidebarDetail,
 } from '@/components/chat/genui/widgets/ArtifactPreview'
+import type { ProjectFileSave } from '@/components/project/project-context'
 import { cn } from '@/components/ui/utils'
 import { TfBoxX, TfEye } from '@tinfoilsh/tinfoil-icons'
 import {
@@ -40,7 +41,7 @@ type ArtifactSidebarProps = {
   width: number
   onWidthChange: (width: number) => void
   isResizable: boolean
-  onPromoteToProject?: () => Promise<void>
+  fileSave?: ProjectFileSave
 }
 
 export function ArtifactSidebar({
@@ -53,7 +54,7 @@ export function ArtifactSidebar({
   width,
   onWidthChange,
   isResizable,
-  onPromoteToProject,
+  fileSave,
 }: ArtifactSidebarProps) {
   const startXRef = useRef(0)
   const startWidthRef = useRef(width)
@@ -185,16 +186,15 @@ export function ArtifactSidebar({
               <PiSpinner className="h-4 w-4 animate-spin" aria-hidden="true" />
               {LOADING_LATEST_VERSION}
             </p>
+          ) : latestFailed ? (
+            <p
+              role="alert"
+              className="flex flex-1 items-center justify-center px-6 text-sm text-content-muted"
+            >
+              {LATEST_VERSION_FAILED}
+            </p>
           ) : artifact ? (
             <div className="flex min-h-0 w-full flex-col">
-              {latestFailed && (
-                <p
-                  role="alert"
-                  className="flex-shrink-0 border-b border-border-subtle px-4 py-2 text-xs text-content-muted"
-                >
-                  {LATEST_VERSION_FAILED}
-                </p>
-              )}
               <ArtifactPreviewPanel
                 title={artifact.title}
                 description={artifact.description}
@@ -203,7 +203,7 @@ export function ArtifactSidebar({
                 isDarkMode={isDarkMode}
                 className="min-h-0 w-full flex-1"
                 layout="sidebar"
-                onPromoteToProject={onPromoteToProject}
+                fileSave={fileSave}
               />
             </div>
           ) : (

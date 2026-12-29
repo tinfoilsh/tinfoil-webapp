@@ -57,5 +57,5 @@ export function useOpenedArtifact(opened: OpenedArtifactPreview | null): {
     return { artifact: null, loading: true, latestFailed: false }
   return loaded.latest
     ? { artifact: loaded.latest, loading: false, latestFailed: false }
-    : { artifact: opened.artifact, loading: false, latestFailed: true }
+    : { artifact: null, loading: false, latestFailed: true }
 }

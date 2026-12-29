@@ -33,6 +33,7 @@ export interface ProjectDocument {
   // document stored before files were kept has only its text.
   hasFile?: StoredProjectDocument['hasFile']
   hasText?: StoredProjectDocument['hasText']
+  promotedFrom?: StoredProjectDocument['promotedFrom']
 }
 
 export interface CreateProjectData {

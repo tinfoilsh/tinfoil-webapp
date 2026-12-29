@@ -1,9 +1,10 @@
+import type { ProjectFileSave } from '@/components/project/project-context'
 import { createContext, useContext, type ReactNode } from 'react'
 import type { Attachment } from './types'
 
 export type LoadDocumentText = (attachment: Attachment) => Promise<string>
 export type LoadOriginalFile = (attachment: Attachment) => Promise<Blob>
-export type PromoteAttachment = (attachment: Attachment) => Promise<void>
+export type PromoteAttachment = (attachment: Attachment) => ProjectFileSave
 
 const DocumentTextContext = createContext<LoadDocumentText | null>(null)
 const OriginalFileContext = createContext<LoadOriginalFile | null>(null)
