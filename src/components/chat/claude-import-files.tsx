@@ -8,6 +8,46 @@ const PROJECT_FILE = /^projects(?:-\d+)?(?: \(\d+\))?\.(json|zip)$/i
 const CONVERSATIONS_FILE = /^conversations(?:-\d+)?(?: \(\d+\))?\.(json|zip)$/i
 const OTHER_CLAUDE_ZIP =
   /^(?:light_metadata|memories|feedback|frames|design_chats|claude_code_cloud)-\d+(?: \(\d+\))?\.zip$/i
+const PROJECT_ENTRY = /(?:^|\/)(?:projects\.json|projects\/[^/.][^/]*\.json)$/
+const ZIP_TYPE = 'application/zip'
+
+// The cloud import reads every supported record it receives. Copy only
+// project entries out of a combined ZIP, keeping their compressed bytes.
+async function projectArchive(file: File): Promise<File | null> {
+  const { BlobReader, BlobWriter, ZipWriter } = await import('@zip.js/zip.js')
+  const writer = new ZipWriter(new BlobWriter(ZIP_TYPE), {
+    useWebWorkers: false,
+  })
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let hasProjects = false
+  await writer.appendZip(new BlobReader(file), {
+    readerOptions: { strictness: 'strict', useWebWorkers: false },
+    filter(entry) {
+      if (
+        entry.directory ||
+        !PROJECT_ENTRY.test(entry.filename) ||
+        CONVERSATIONS_FILE.test(
+          entry.filename.slice(entry.filename.lastIndexOf('/') + 1),
+        )
+      )
+        return false
+      if (
+        entry.encrypted ||
+        decoder.decode(entry.rawFilename) !== entry.filename
+      )
+        throw new Error('Unreadable project entry')
+      hasProjects = true
+      return true
+    },
+  })
+  const archive = await writer.close()
+  return hasProjects
+    ? new File([archive], file.name, {
+        type: ZIP_TYPE,
+        lastModified: file.lastModified,
+      })
+    : null
+}
 
 function ClaudeDownloads({
   manifest,
@@ -105,7 +145,31 @@ export function ClaudeImportFiles({
         excluded = true
         continue
       }
-      files.push(file)
+      if (
+        kind === 'claude-projects' &&
+        (file.type === ZIP_TYPE || /\.zip$/i.test(file.name))
+      ) {
+        try {
+          const projects = await projectArchive(file)
+          if (!input.isConnected) return
+          if (!projects) {
+            setNotice(
+              `No project files found in ${file.name}. No files were added. Select a ZIP containing projects.json or a projects folder.`,
+            )
+            setReading(false)
+            return
+          }
+          files.push(projects)
+        } catch {
+          setNotice(
+            `Could not read ${file.name}. No files were added. Unzip it and select projects.json or the JSON files in the projects folder.`,
+          )
+          setReading(false)
+          return
+        }
+      } else {
+        files.push(file)
+      }
     }
     if (guide) setManifest(guide)
     if (excluded)

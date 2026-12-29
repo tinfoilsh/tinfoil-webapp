@@ -695,6 +695,16 @@ const tinfoilBackup = new File([ARCHIVE], 'tinfoil-backup.zip', {
   type: 'application/zip',
 })
 
+async function claudeZip(name: string, entries: Record<string, unknown>) {
+  const { BlobWriter, TextReader, ZipWriter } = await import('@zip.js/zip.js')
+  const zip = new ZipWriter(new BlobWriter('application/zip'), {
+    useWebWorkers: false,
+  })
+  for (const [filename, data] of Object.entries(entries))
+    await zip.add(filename, new TextReader(JSON.stringify(data)))
+  return new File([await zip.close()], name, { type: 'application/zip' })
+}
+
 function connectForImport() {
   connect({ cloud: true })
   client.post.mockImplementation(async (path: string) => {
@@ -1043,6 +1053,89 @@ describe('importing chats from the Data tab', () => {
     ])
   })
 
+  it('sends only the projects in a combined ZIP through the Projects picker', async () => {
+    connect({ cloud: true })
+    localStorage.setItem(SETTINGS_LOCAL_ONLY_MODE_ENABLED, 'true')
+    renderData({ isPremium: true })
+    const projects = [
+      {
+        uuid: 'a',
+        name: 'Recipes',
+        docs: [{ filename: 'pie.txt', content: 'Apples' }],
+      },
+    ]
+    const chats = [
+      {
+        uuid: 'c',
+        name: 'Other chats',
+        chat_messages: [{ sender: 'human', text: 'A separate chat' }],
+      },
+    ]
+    const combined = await claudeZip('export.zip', {
+      'conversations.json': chats,
+      'conversations-001.json': chats,
+      'projects/conversations.json': chats,
+      '__MACOSX/projects/._project.json': {},
+      'user.json': { name: 'Account' },
+      'projects.json': projects,
+    })
+    answerImport([], { jobId: 'project-job', warnings: [] })
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/projects/list')
+        return { projects: [], nextCursor: null }
+      if (path !== '/v1/import/status') throw new Error(`Unexpected ${path}`)
+      return {
+        status: 'completed',
+        imported: 2,
+        total: 2,
+        failed: 0,
+        counts: { project: { imported: 1 }, document: { imported: 1 } },
+      }
+    })
+    pickFiles('Claude', [combined], 1)
+    await importStaged('Import projects')
+    expect(client.multipart).toHaveBeenCalledOnce()
+    const [path, form] = client.multipart.mock.calls[0] as [string, FormData]
+    expect(path).toBe('/v1/import')
+    expect(JSON.parse(form.get('options') as string)).toEqual({
+      target: 'cloud',
+      key: KEY,
+    })
+    const { BlobReader, TextWriter, ZipReader } = await import('@zip.js/zip.js')
+    const zip = new ZipReader(new BlobReader(form.get('file') as File), {
+      useWebWorkers: false,
+    })
+    try {
+      const entries = await zip.getEntries()
+      expect(entries.map((e) => e.filename)).toEqual(['projects.json'])
+      const entry = entries[0]
+      if (entry.directory) throw new Error('Expected a project file')
+      expect(JSON.parse(await entry.getData(new TextWriter()))).toEqual(
+        projects,
+      )
+    } finally {
+      await zip.close()
+    }
+    expect(screen.getByRole('status')).toHaveTextContent('1 project imported')
+  })
+
+  it('declines a chat-only or damaged ZIP under Projects, without uploading it', async () => {
+    connect({ cloud: true })
+    renderData({ isPremium: true })
+    const chats = await claudeZip('projects-000.zip', {
+      'conversations.json': [{ chat_messages: [] }],
+    })
+    pickFiles('Claude', [chats], 1)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No project files found',
+    )
+    expect(screen.queryByRole('button', { name: 'Import projects' })).toBeNull()
+    pickFiles('Claude', [new File(['broken'], 'projects-000.zip')], 1)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not read')
+    expect(screen.queryByRole('button', { name: 'Import projects' })).toBeNull()
+    expect(client.multipart).not.toHaveBeenCalled()
+  })
+
   it.each(['completed', 'failed'])(
     'keeps earlier project totals and refreshes stored projects when the last job is %s',
     async (finalStatus) => {
@@ -1080,7 +1173,13 @@ describe('importing chats from the Data tab', () => {
       const names = ['projects-000.zip', 'projects-001.zip']
       pickFiles(
         'Claude',
-        names.map((name) => new File(['projects'], name)),
+        await Promise.all(
+          names.map((name) =>
+            claudeZip(name, {
+              [`projects/${name}.json`]: { uuid: name, name, docs: [] },
+            }),
+          ),
+        ),
         1,
       )
       await importStaged('Import projects')
