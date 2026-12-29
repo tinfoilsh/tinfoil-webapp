@@ -450,6 +450,52 @@ function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
 }
 
+function removeCloudCache(
+  db: IDBDatabase,
+  userId: string,
+  canWrite: () => boolean,
+) {
+  const stores = LOCAL_STORES.filter((name) =>
+    db.objectStoreNames.contains(name),
+  )
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(stores, 'readwrite')
+    tx.oncomplete = () => resolve()
+    tx.onabort = () =>
+      reject(tx.error ?? new Error('Could not clear cached chats.'))
+    const chats = tx.objectStore(CHATS_STORE)
+    const read = chats.getAll()
+    read.onsuccess = () => {
+      if (!canWrite()) return
+      const removableChatIds = new Set<string>()
+      for (const chat of read.result as StoredChat[]) {
+        if (
+          !chat?.id ||
+          isSealedRecord(chat) ||
+          !replaceableCloudCache(chat, userId)
+        )
+          continue
+        removableChatIds.add(chat.id)
+        chats.delete(chat.id)
+        if (stores.includes(CHAT_SUMMARIES_STORE))
+          tx.objectStore(CHAT_SUMMARIES_STORE).delete(chat.id)
+      }
+      if (!removableChatIds.size) return
+      // Drop attachments belonging to cloud-cached chats we deleted above.
+      for (const name of stores) {
+        if (name === CHATS_STORE || name === CHAT_SUMMARIES_STORE) continue
+        const rows = tx.objectStore(name).openCursor()
+        rows.onsuccess = () => {
+          const cursor = rows.result
+          if (!cursor) return
+          if (removableChatIds.has(cursor.value.chatId)) cursor.delete()
+          cursor.continue()
+        }
+      }
+    }
+  })
+}
+
 async function sweepDatabaseOnLock(
   dbName: string,
   userId: string,
@@ -462,10 +508,12 @@ async function sweepDatabaseOnLock(
 
   // A different tab can restore the database while this tab seals a row.
   // Serialize just the writes with restoration and discard stale snapshots.
+  const canWrite = () =>
+    !signal.aborted && localStorage.getItem(AUTO_LOCK_STATE) === lockRecord
   const writeWhileLocked = (
     storeName: string,
     key: IDBValidKey,
-    envelope?: SealedIndexedDBRecord,
+    envelope: SealedIndexedDBRecord,
   ) =>
     new Promise<boolean>((resolve, reject) => {
       let written = false
@@ -475,15 +523,8 @@ async function sweepDatabaseOnLock(
       // A restore that begins after this check reads the result of this write.
       const present = store.getKey(key)
       present.onsuccess = () => {
-        if (
-          signal.aborted ||
-          localStorage.getItem(AUTO_LOCK_STATE) !== lockRecord
-        )
-          return
-        if (present.result !== undefined) {
-          if (envelope) store.put(envelope)
-          else store.delete(key)
-        }
+        if (!canWrite()) return
+        if (present.result !== undefined) store.put(envelope)
         written = true
       }
       tx.oncomplete = () => resolve(written)
@@ -492,30 +533,8 @@ async function sweepDatabaseOnLock(
     })
 
   try {
-    const removableChatIds = new Set<string>()
     if (db.objectStoreNames.contains(CHATS_STORE)) {
-      const rows = await readAllStoreRecords(db, CHATS_STORE)
-      for (const row of rows) {
-        if (signal.aborted) return
-        if (isSealedRecord(row)) continue
-        const chat = row as StoredChat & {
-          syncUserId?: string
-          locallyModified?: boolean
-          projectLocallyModified?: boolean
-          pendingUpload?: number
-          syncPending?: number
-        }
-        if (chat?.id && replaceableCloudCache(chat, userId)) {
-          removableChatIds.add(chat.id)
-          if (!(await writeWhileLocked(CHATS_STORE, chat.id))) return
-          if (
-            db.objectStoreNames.contains(CHAT_SUMMARIES_STORE) &&
-            !(await writeWhileLocked(CHAT_SUMMARIES_STORE, chat.id))
-          )
-            return
-          await yieldToEventLoop()
-        }
-      }
+      await removeCloudCache(db, userId, canWrite)
     }
 
     for (const storeName of LOCAL_STORES) {
@@ -528,16 +547,6 @@ async function sweepDatabaseOnLock(
         const record = row as Record<string, unknown>
         const primaryKey = recordKeyForStore(storeName, record)
         if (primaryKey === null) continue
-
-        // Drop attachments belonging to cloud-cached chats we deleted above.
-        if (
-          typeof record.chatId === 'string' &&
-          removableChatIds.has(record.chatId)
-        ) {
-          if (!(await writeWhileLocked(storeName, primaryKey))) return
-          await yieldToEventLoop()
-          continue
-        }
 
         const serialized = serializeIndexedDBRecord(storeName, record)
         const sealed = await sealForPinLock(publicKeyHex, serialized)
@@ -563,12 +572,18 @@ export function startLazyIndexedDBSweep(
   publicKeyHex: string,
 ): Promise<void> {
   if (activeSweepPromise) return activeSweepPromise
-  const lockRecord = localStorage.getItem(AUTO_LOCK_STATE)
+  let lockRecord = localStorage.getItem(AUTO_LOCK_STATE)
   const state = readAutoLockState(userId)
   if (!lockRecord || state?.publicKeyHex !== publicKeyHex)
     return Promise.resolve()
   indexedDBStorage.setWritesLocked(true)
-  if (state.restoreId) return Promise.resolve()
+  // A tab may have closed partway through restoring the database. A new
+  // page must seal any plaintext left behind while the lock still exists.
+  if (state.restoreId) {
+    delete state.restoreId
+    lockRecord = JSON.stringify(state)
+    localStorage.setItem(AUTO_LOCK_STATE, lockRecord)
+  }
   const controller = new AbortController()
   activeSweepController = controller
   const promise = (async () => {
@@ -664,9 +679,7 @@ async function restoreDatabaseOnUnlock(
           row.sealed,
         )
         const restored = deserializeIndexedDBRecord(storeName, plaintext)
-        if (localStorage.getItem(AUTO_LOCK_STATE) !== restoring) {
-          throw new Error('The lock changed. Reload to continue.')
-        }
+        if (localStorage.getItem(AUTO_LOCK_STATE) !== restoring) return
         await putStoreRecord(db, storeName, restored)
       }
     }
@@ -717,8 +730,6 @@ export async function unlockAccountStorage(
     ) {
       throw new Error('The lock changed. Reload to continue.')
     }
-    // Stop writes from all tabs before opening the first restore transaction.
-    localStorage.setItem(AUTO_LOCK_STATE, restoring)
     const vault = readAutoLockVault(userId)
     let entries: Record<string, string> = {}
     if (vault && vault.publicKeyHex === effectiveBundle.publicKeyHex) {
@@ -733,14 +744,26 @@ export async function unlockAccountStorage(
       >
     }
 
-    for (const dbName of accountDatabaseNames(userId)) {
-      await restoreDatabaseOnUnlock(
-        dbName,
-        privateKey,
-        effectiveBundle.publicKeyHex,
-        restoring,
-      )
-    }
+    // A page opening during a live restore can restart the sweep for this
+    // same vault. Re-read its committed rows before releasing the lock.
+    const sealed = JSON.stringify({ ...state, restoreId: undefined })
+    let expected = lockRecord
+    do {
+      if (localStorage.getItem(AUTO_LOCK_STATE) !== expected) {
+        throw new Error('The lock changed. Reload to continue.')
+      }
+      // Stop writes from all tabs before opening the first restore transaction.
+      localStorage.setItem(AUTO_LOCK_STATE, restoring)
+      for (const dbName of accountDatabaseNames(userId)) {
+        await restoreDatabaseOnUnlock(
+          dbName,
+          privateKey,
+          effectiveBundle.publicKeyHex,
+          restoring,
+        )
+      }
+      expected = sealed
+    } while (localStorage.getItem(AUTO_LOCK_STATE) === sealed)
 
     if (localStorage.getItem(AUTO_LOCK_STATE) !== restoring) {
       throw new Error('The lock changed. Reload to continue.')
@@ -759,9 +782,6 @@ export async function unlockAccountStorage(
     await encryptionService.initialize()
   } catch (error) {
     if (state && localStorage.getItem(AUTO_LOCK_STATE) === restoring) {
-      const retry = { ...state }
-      delete retry.restoreId
-      localStorage.setItem(AUTO_LOCK_STATE, JSON.stringify(retry))
       void startLazyIndexedDBSweep(userId, state.publicKeyHex)
     }
     logError('Failed to unlock auto-lock vault', error, {

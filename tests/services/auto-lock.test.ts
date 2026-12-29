@@ -222,6 +222,55 @@ describe('auto-lock config and vault', () => {
     db.close()
   })
 
+  it('reseals a partially restored vault on startup and recovers when another page opens during unlock', async () => {
+    const pin = '7391'
+    const bundle = await createPinLockBundle(pin, {
+      kdfIterations: PIN_LOCK_MIN_KDF_ITERATIONS,
+    })
+    await indexedDBStorage.putDictationSegment({
+      id: 'interrupted',
+      chatId: 'chat',
+      dictationId: 'dictation',
+      index: 0,
+      startedAt: Date.now(),
+      mimeType: 'audio/webm',
+      audio: new Uint8Array([1]).buffer,
+      text: 'partial restore',
+    })
+    const locked = await lockAccountStorage(TEST_USER_ID, bundle)
+    localStorage.setItem(
+      AUTO_LOCK_STATE,
+      JSON.stringify({ ...locked, restoreId: 'closed-tab' }),
+    )
+    await startLazyIndexedDBSweep(TEST_USER_ID, bundle.publicKeyHex)
+    const db = await openRawDatabase(DB_NAME)
+    const [sealed] = await getAllFromStore(db, 'dictationSegments')
+    db.close()
+    expect(sealed).toMatchObject({ id: 'interrupted', __autoLockSealed: true })
+    expect(sealed).not.toHaveProperty('text')
+    expect(readAutoLockState(TEST_USER_ID)?.restoreId).toBeUndefined()
+
+    const write = localStorage.setItem.bind(localStorage)
+    let restarted = false
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      write(key, value)
+      if (
+        key === AUTO_LOCK_STATE &&
+        !restarted &&
+        readAutoLockState(TEST_USER_ID)?.restoreId
+      ) {
+        restarted = true
+        write(key, JSON.stringify(locked))
+      }
+    })
+    await unlockAccountStorage(TEST_USER_ID, bundle, { kind: 'pin', pin })
+    expect(restarted).toBe(true)
+    expect(readAutoLockState(TEST_USER_ID)).toBeNull()
+    expect(await indexedDBStorage.getDictationSegments()).toMatchObject([
+      { id: 'interrupted', text: 'partial restore' },
+    ])
+  })
+
   it('lazily deletes cloud-cached chats, encrypts local-only chats & dictation audio, and restores via recovery DEK', async () => {
     const generatedKey = await encryptionService.generateKey()
     await encryptionService.setKey(generatedKey)
@@ -263,7 +312,13 @@ describe('auto-lock config and vault', () => {
     const rawDbBefore = await openRawDatabase(DB_NAME)
     await new Promise<void>((resolve, reject) => {
       const tx = rawDbBefore.transaction(
-        ['chats', 'chatSummaries'],
+        [
+          'chats',
+          'chatSummaries',
+          'attachmentPayloads',
+          'attachmentOriginals',
+          'dictationSegments',
+        ],
         'readwrite',
       )
       const cloudRow = {
@@ -277,6 +332,18 @@ describe('auto-lock config and vault', () => {
       }
       tx.objectStore('chats').put(cloudRow)
       tx.objectStore('chatSummaries').put({ ...cloudRow, isMetadataOnly: true })
+      tx.objectStore('attachmentPayloads').put({
+        id: 'cached-payload',
+        chatId: cloudRow.id,
+      })
+      tx.objectStore('attachmentOriginals').put({
+        attachmentId: 'cached-original',
+        chatId: cloudRow.id,
+      })
+      tx.objectStore('dictationSegments').put({
+        id: 'cached-segment',
+        chatId: cloudRow.id,
+      })
       tx.oncomplete = () => resolve()
       tx.onerror = () => reject(tx.error)
     })
@@ -295,6 +362,29 @@ describe('auto-lock config and vault', () => {
     })
 
     await lockAccountStorage(TEST_USER_ID, bundle)
+    const remove = IDBObjectStore.prototype.delete
+    let interrupted = false
+    const fault = vi
+      .spyOn(IDBObjectStore.prototype, 'delete')
+      .mockImplementation(function (this: IDBObjectStore, key) {
+        const request = remove.call(this, key)
+        if (this.name === 'chatSummaries' && key === 'cloud-cache-1') {
+          interrupted = true
+          this.transaction.abort()
+        }
+        return request
+      })
+    await startLazyIndexedDBSweep(TEST_USER_ID, bundle.publicKeyHex)
+    fault.mockRestore()
+    expect(interrupted).toBe(true)
+    const rolledBack = await openRawDatabase(DB_NAME)
+    expect(await getAllFromStore(rolledBack, 'chats')).toContainEqual(
+      expect.objectContaining({ id: 'cloud-cache-1' }),
+    )
+    expect(await getAllFromStore(rolledBack, 'chatSummaries')).toContainEqual(
+      expect.objectContaining({ id: 'cloud-cache-1' }),
+    )
+    rolledBack.close()
     await startLazyIndexedDBSweep(TEST_USER_ID, bundle.publicKeyHex)
 
     // Verify cloud cache was deleted and local-only chat + dictation were sealed in IndexedDB.
@@ -314,6 +404,10 @@ describe('auto-lock config and vault', () => {
       rawDbLocked,
       'attachmentOriginals',
     )) as Array<Record<string, unknown>>
+    const payloads = await getAllFromStore(rawDbLocked, 'attachmentPayloads')
+    expect(payloads).not.toContainEqual(
+      expect.objectContaining({ id: 'cached-payload' }),
+    )
     rawDbLocked.close()
 
     expect(lockedChats.map((row) => row.id)).toEqual(['local-chat-1'])
