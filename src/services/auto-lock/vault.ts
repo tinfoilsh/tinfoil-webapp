@@ -593,6 +593,25 @@ export async function stopLazyIndexedDBSweep(): Promise<void> {
   }
 }
 
+export async function resumeStorageAfterRemoteUnlock(userId: string) {
+  await stopLazyIndexedDBSweep()
+  if (readAutoLockState(userId)) return false
+  indexedDBStorage.setWritesLocked(false)
+  indexedDBStorage.closeConnection()
+  return true
+}
+
+export async function verifyRecoveryKey(
+  bundle: PinLockBundle,
+  recoveryKey: Uint8Array,
+) {
+  const privateKey = await unwrapPinLockPrivateKeyWithRecoveryKey(
+    bundle,
+    recoveryKey,
+  )
+  privateKey.fill(0)
+}
+
 async function restoreDatabaseOnUnlock(
   dbName: string,
   privateKey: Uint8Array,
@@ -630,6 +649,7 @@ export async function unlockAccountStorage(
   userId: string,
   bundle: PinLockBundle,
   credentials: UnlockCredentials,
+  beforeRelease?: () => void,
 ): Promise<void> {
   // Always unwrap using the exact bundle that sealed this device's vault when
   // available, so rotating or disabling auto-lock on another device never
@@ -674,6 +694,8 @@ export async function unlockAccountStorage(
       )
     }
 
+    // Other tabs resume their idle timers as soon as the lock disappears.
+    beforeRelease?.()
     localStorage.removeItem(AUTO_LOCK_VAULT)
     localStorage.removeItem(AUTO_LOCK_STATE)
     // Lift the write fence and reset IndexedDB's cached connection so decrypted

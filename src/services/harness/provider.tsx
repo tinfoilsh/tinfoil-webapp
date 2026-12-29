@@ -21,6 +21,7 @@ import {
 import {
   lockAccountStorage,
   readAutoLockState,
+  resumeStorageAfterRemoteUnlock,
   startLazyIndexedDBSweep,
 } from '@/services/auto-lock/vault'
 import {
@@ -314,13 +315,21 @@ export function HarnessProvider({
     if (anonymous || !userId) return
 
     let active = true
+    let resuming = false
     const unsubscribe = subscribeAutoLockEvents(userId, {
       onLocked: () => {
         encryptionService.clearKey({ persist: false })
         setLockedUserId(userId)
       },
       onUnlocked: () => {
-        setLockedUserId(null)
+        if (!isAutoLocked || resuming || readAutoLockState(userId)) return
+        resuming = true
+        void resumeStorageAfterRemoteUnlock(userId).then((resumed) => {
+          resuming = false
+          if (!active || !resumed || readAutoLockState(userId)) return
+          void refreshAutoLock(() => {})
+          setLockedUserId(null)
+        })
       },
       onActivity: (at) => {
         if (at > lastActivityRef.current) lastActivityRef.current = at

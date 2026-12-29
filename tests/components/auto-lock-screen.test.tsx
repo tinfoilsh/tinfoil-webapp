@@ -1,5 +1,5 @@
 import { AutoLockScreen } from '@/components/auto-lock/auto-lock-screen'
-import { USER_ENCRYPTION_KEY } from '@/constants/storage-keys'
+import { AUTO_LOCK_STATE, USER_ENCRYPTION_KEY } from '@/constants/storage-keys'
 import { authTokenManager } from '@/services/auth'
 import {
   readLastActivityAt,
@@ -126,6 +126,8 @@ describe('AutoLockScreen', () => {
       expect.objectContaining({ method: 'DELETE' }),
     )
     expect(readLastActivityAt(USER_ID)).toBeNull()
+    expect(readAutoLockState(USER_ID)).toBeNull()
+    expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBe(dek)
   })
 
   it('recovers via encryption key (DEK), advances to confirm PIN after 4 digits, saves to controlplane, and unlocks without logout', async () => {
@@ -137,6 +139,15 @@ describe('AutoLockScreen', () => {
       kdfIterations: PIN_LOCK_MIN_KDF_ITERATIONS,
     })
     await lockAccountStorage(USER_ID, bundle)
+    const idleSince = Date.now() - 2 * 60_000
+    recordActivity(USER_ID, { force: true, now: idleSince })
+    const remove = localStorage.removeItem.bind(localStorage)
+    let activityAtUnlock: number | null = null
+    vi.spyOn(localStorage, 'removeItem').mockImplementation((key) => {
+      if (key === AUTO_LOCK_STATE)
+        activityAtUnlock = readLastActivityAt(USER_ID)
+      remove(key)
+    })
 
     let savedPayload: {
       timeout_minutes: number
@@ -184,6 +195,8 @@ describe('AutoLockScreen', () => {
     // Step 1 shows only the initial New PIN entry, not Confirm yet.
     const pinInput = await screen.findByLabelText('New PIN')
     expect(screen.queryByLabelText('Confirm new PIN')).not.toBeInTheDocument()
+    expect(readAutoLockState(USER_ID)?.publicKeyHex).toBe(bundle.publicKeyHex)
+    expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBeNull()
 
     fireEvent.change(pinInput, { target: { value: '8888' } })
 
@@ -199,11 +212,22 @@ describe('AutoLockScreen', () => {
     )
     expect(confirmInput).toHaveValue('')
 
+    vi.mocked(fetch).mockResolvedValueOnce(
+      Response.json({ error: 'Try again' }, { status: 503 }),
+    )
+    fireEvent.change(confirmInput, { target: { value: '8888' } })
+    await screen.findByText('Try again')
+    expect(onUnlocked).not.toHaveBeenCalled()
+    expect(readAutoLockState(USER_ID)?.publicKeyHex).toBe(bundle.publicKeyHex)
+    expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBeNull()
+    expect(activityAtUnlock).toBeNull()
+
     // Matching confirm PIN saves and unlocks automatically.
     fireEvent.change(confirmInput, { target: { value: '8888' } })
 
     await waitFor(() => expect(onUnlocked).toHaveBeenCalledOnce())
     expect(reloadMock).toHaveBeenCalledOnce()
+    expect(activityAtUnlock).toBeGreaterThan(idleSince)
     expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBe(dek)
     expect(seenRequest).toMatchObject({
       method: 'PUT',

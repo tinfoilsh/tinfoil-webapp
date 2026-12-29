@@ -894,6 +894,7 @@ describe('organization workspaces', () => {
       fireEvent.click(verify)
       await screen.findByLabelText('New PIN')
       expect(get).toHaveBeenCalledOnce()
+      expect(readAutoLockState(userId)?.publicKeyHex).toBe(bundle.publicKeyHex)
       expect(activeHarnessAPI()).toBeUndefined()
       expect(localStorage.getItem(SECRET_PASSKEY_PRF_OUTPUT)).toBeNull()
     } finally {
