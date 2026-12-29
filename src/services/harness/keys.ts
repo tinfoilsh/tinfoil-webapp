@@ -245,9 +245,9 @@ export async function removeBundle(
  */
 export async function keyCurrent(
   signal?: AbortSignal,
+  client = keyClient,
 ): Promise<KeyCurrentResponse> {
   signal?.throwIfAborted()
-  const client = keyClient
   const resp = await client.post<KeyCurrentResponse>(
     ROUTES.keysCurrent,
     {},

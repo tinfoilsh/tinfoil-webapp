@@ -338,10 +338,18 @@ export class HarnessClient {
   // limit from now on, as the user accepted the control plane's offer, and
   // mints the account's chat access again. Returns whether the offer was
   // still live, which only then is accepted.
-  async acceptCredits(signal?: AbortSignal): Promise<boolean> {
-    const accepted = this.chat.consent()
-    await this.renewCredential(signal)
-    return accepted
+  async acceptCredits(until: number, signal?: AbortSignal): Promise<boolean> {
+    const token = await this.getToken()
+    signal?.throwIfAborted()
+    if (!token) return false
+    try {
+      if (await this.chat.consent(until, token, signal)) return true
+      await this.chat.renew(token, signal)
+      return false
+    } catch (cause) {
+      this.noticeSeatLoss(cause)
+      throw cause
+    }
   }
 
   // Whether the user lets the workspace owner's API credits pay past the

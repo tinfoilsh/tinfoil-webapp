@@ -1,5 +1,5 @@
 import { AutoLockScreen } from '@/components/auto-lock/auto-lock-screen'
-import { USER_ENCRYPTION_KEY } from '@/constants/storage-keys'
+import { AUTO_LOCK_STATE, USER_ENCRYPTION_KEY } from '@/constants/storage-keys'
 import { authTokenManager } from '@/services/auth'
 import {
   readLastActivityAt,
@@ -60,6 +60,7 @@ describe('AutoLockScreen', () => {
     render(
       <AutoLockScreen
         userId={USER_ID}
+        loadPasskeys={async () => []}
         config={{ timeout_minutes: 5, pin_bundle: bundle }}
         onUnlocked={onUnlocked}
       />,
@@ -86,6 +87,50 @@ describe('AutoLockScreen', () => {
     expect(readLastActivityAt(USER_ID)).not.toBeNull()
   })
 
+  it('retries a failed passkey lookup and cancels the pending lookup on return to PIN entry', async () => {
+    const bundle = await createPinLockBundle('4321', {
+      recoveryKey: crypto.getRandomValues(new Uint8Array(32)),
+      kdfIterations: PIN_LOCK_MIN_KDF_ITERATIONS,
+    })
+    await lockAccountStorage(USER_ID, bundle)
+    const loadPasskeys = vi
+      .fn<(signal: AbortSignal) => Promise<[]>>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(
+        (signal) =>
+          new Promise((_, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), {
+              once: true,
+            })
+          }),
+      )
+      .mockResolvedValueOnce([])
+    render(
+      <AutoLockScreen
+        userId={USER_ID}
+        loadPasskeys={loadPasskeys}
+        config={{ timeout_minutes: 5, pin_bundle: bundle }}
+        onUnlocked={vi.fn()}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot PIN?' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Retry passkey lookup' }),
+    )
+    expect(
+      screen.getByRole('button', { name: /Checking passkeys/ }),
+    ).toBeDisabled()
+    const retry = loadPasskeys.mock.calls[1][0]
+    expect(retry.aborted).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Back to PIN entry' }))
+    expect(retry.aborted).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot PIN?' }))
+    expect(
+      await screen.findByText(/No passkey is registered/),
+    ).toBeInTheDocument()
+    expect(readAutoLockState(USER_ID)?.publicKeyHex).toBe(bundle.publicKeyHex)
+  })
+
   it('clears existing activity when turning off auto-lock after recovery', async () => {
     const dek = await encryptionService.generateKey()
     await encryptionService.setKey(dek)
@@ -104,6 +149,7 @@ describe('AutoLockScreen', () => {
     render(
       <AutoLockScreen
         userId={USER_ID}
+        loadPasskeys={async () => []}
         config={{ timeout_minutes: 5, pin_bundle: bundle }}
         onUnlocked={onUnlocked}
       />,
@@ -124,6 +170,8 @@ describe('AutoLockScreen', () => {
       expect.objectContaining({ method: 'DELETE' }),
     )
     expect(readLastActivityAt(USER_ID)).toBeNull()
+    expect(readAutoLockState(USER_ID)).toBeNull()
+    expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBe(dek)
   })
 
   it('recovers via encryption key (DEK), advances to confirm PIN after 4 digits, saves to controlplane, and unlocks without logout', async () => {
@@ -135,6 +183,15 @@ describe('AutoLockScreen', () => {
       kdfIterations: PIN_LOCK_MIN_KDF_ITERATIONS,
     })
     await lockAccountStorage(USER_ID, bundle)
+    const idleSince = Date.now() - 2 * 60_000
+    recordActivity(USER_ID, { force: true, now: idleSince })
+    const remove = localStorage.removeItem.bind(localStorage)
+    let activityAtUnlock: number | null = null
+    vi.spyOn(localStorage, 'removeItem').mockImplementation((key) => {
+      if (key === AUTO_LOCK_STATE)
+        activityAtUnlock = readLastActivityAt(USER_ID)
+      remove(key)
+    })
 
     let savedPayload: {
       timeout_minutes: number
@@ -165,6 +222,7 @@ describe('AutoLockScreen', () => {
     render(
       <AutoLockScreen
         userId={USER_ID}
+        loadPasskeys={async () => []}
         config={{ timeout_minutes: 5, pin_bundle: bundle }}
         onUnlocked={onUnlocked}
       />,
@@ -181,6 +239,8 @@ describe('AutoLockScreen', () => {
     // Step 1 shows only the initial New PIN entry, not Confirm yet.
     const pinInput = await screen.findByLabelText('New PIN')
     expect(screen.queryByLabelText('Confirm new PIN')).not.toBeInTheDocument()
+    expect(readAutoLockState(USER_ID)?.publicKeyHex).toBe(bundle.publicKeyHex)
+    expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBeNull()
 
     fireEvent.change(pinInput, { target: { value: '8888' } })
 
@@ -196,11 +256,27 @@ describe('AutoLockScreen', () => {
     )
     expect(confirmInput).toHaveValue('')
 
-    // Matching confirm PIN saves and unlocks automatically.
+    vi.mocked(fetch).mockResolvedValueOnce(
+      Response.json({ error: 'Try again' }, { status: 503 }),
+    )
     fireEvent.change(confirmInput, { target: { value: '8888' } })
+    await screen.findByText('Try again')
+    expect(onUnlocked).not.toHaveBeenCalled()
+    expect(readAutoLockState(USER_ID)?.publicKeyHex).toBe(bundle.publicKeyHex)
+    expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBeNull()
+    expect(activityAtUnlock).toBeNull()
 
+    // Matching confirm PIN saves and unlocks automatically.
+    const refresh = Promise.withResolvers<void>()
+    reloadMock.mockReturnValueOnce(refresh.promise)
+    fireEvent.change(confirmInput, { target: { value: '8888' } })
+    await waitFor(() => expect(reloadMock).toHaveBeenCalledOnce())
+    expect(readAutoLockState(USER_ID)?.publicKeyHex).toBe(bundle.publicKeyHex)
+    expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBeNull()
+    expect(activityAtUnlock).toBeNull()
+    refresh.resolve()
     await waitFor(() => expect(onUnlocked).toHaveBeenCalledOnce())
-    expect(reloadMock).toHaveBeenCalledOnce()
+    expect(activityAtUnlock).toBeGreaterThan(idleSince)
     expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBe(dek)
     expect(seenRequest).toMatchObject({
       method: 'PUT',

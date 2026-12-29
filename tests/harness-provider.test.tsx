@@ -5,6 +5,8 @@ import { AUTH_ACTIVE_USER_CHANGED_EVENT } from '@/constants/auth-events'
 import {
   AUTH_ACTIVE_USER_ID,
   AUTO_LOCK_LAST_ACTIVITY,
+  AUTO_LOCK_STATE,
+  SECRET_PASSKEY_PRF_OUTPUT,
   SETTINGS_CLOUD_SYNC_ENABLED,
   SETTINGS_CLOUD_SYNC_EXPLICITLY_DISABLED,
   USER_ENCRYPTION_KEY,
@@ -19,6 +21,7 @@ import { authTokenManager } from '@/services/auth'
 import { AUTO_LOCK_METADATA_KEY } from '@/services/auto-lock/config'
 import {
   readLastActivityAt,
+  recordActivity,
   resetAutoLockCoordinatorForTests,
 } from '@/services/auto-lock/coordinator'
 import {
@@ -26,6 +29,7 @@ import {
   lockAccountStorage,
   readAutoLockState,
   stopLazyIndexedDBSweep,
+  unlockAccountStorage,
 } from '@/services/auto-lock/vault'
 import { encryptionService } from '@/services/encryption/encryption-service'
 import { localThreadStore } from '@/services/harness/local-threads'
@@ -38,7 +42,8 @@ import {
   SESSION_RETRY_DELAYS_MS,
   useHarness,
 } from '@/services/harness/provider'
-import { harnessAPI } from '@/services/harness/runtime'
+import { activeHarnessAPI, harnessAPI } from '@/services/harness/runtime'
+import { passkeyKeyManager } from '@/services/passkey/kit'
 import { indexedDBStorage } from '@/services/storage/indexed-db'
 import { useCurrentWorkspace } from '@/services/workspaces'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -729,6 +734,42 @@ describe('organization workspaces', () => {
       expect(readAutoLockState(userId)?.lockedAt).toBe(Date.now())
     })
 
+    it('resumes after another tab recovers a PIN and uses the new PIN on the next idle lock', async () => {
+      await act(() => vi.advanceTimersByTimeAsync(2 * minute))
+      await screen.findByLabelText('Unlock PIN')
+      const original = readAutoLockState(userId)!.bundle!
+      const replacement = await createPinLockBundle('4567', {
+        kdfIterations: PIN_LOCK_MIN_KDF_ITERATIONS,
+      })
+      const oldValue = localStorage.getItem(AUTO_LOCK_STATE)
+      account.publicMetadata[AUTO_LOCK_METADATA_KEY] = {
+        timeout_minutes: 1,
+        pin_bundle: replacement,
+      }
+      await unlockAccountStorage(
+        userId,
+        original,
+        { kind: 'pin', pin: '0123' },
+        () => recordActivity(userId, { force: true }),
+      )
+      fireEvent(
+        window,
+        new StorageEvent('storage', {
+          key: AUTO_LOCK_STATE,
+          oldValue,
+          newValue: null,
+        }),
+      )
+      await screen.findByText('Personal session for no organization')
+      expect(account.reload).toHaveBeenCalledOnce()
+      expect(readAutoLockState(userId)).toBeNull()
+      await act(() => vi.advanceTimersByTimeAsync(minute))
+      await screen.findByLabelText('Unlock PIN')
+      expect(readAutoLockState(userId)?.publicKeyHex).toBe(
+        replacement.publicKeyHex,
+      )
+    })
+
     function clearActivityInAnotherTab() {
       const oldValue = localStorage.getItem(AUTO_LOCK_LAST_ACTIVITY)
       localStorage.removeItem(AUTO_LOCK_LAST_ACTIVITY)
@@ -808,6 +849,132 @@ describe('organization workspaces', () => {
       expect(await store.get(thread.id)).toEqual(thread)
     })
   })
+
+  it.each([null, ACME])(
+    'recovers a locked passkey in workspace %j without activating chat',
+    async (workspace) => {
+      vi.stubGlobal('indexedDB', new IDBFactory())
+      vi.stubGlobal('IDBKeyRange', IDBKeyRange)
+      const userId = 'user_alice'
+      if (workspace)
+        sessionStorage.setItem(
+          WORKSPACE_SELECTED,
+          JSON.stringify({ userId, workspace }),
+        )
+      const key = encryptionService.getAlternativeKeyBytes(
+        workspace ? ACME_KEY : PERSONAL_KEY,
+      )!
+      const output = crypto.getRandomValues(new Uint8Array(32))
+      const wrapped = await passkeyKeyManager.wrapKeyWithPRFResult({
+        credentialId: 'AQID',
+        keyMaterial: key,
+        prfResult: { output },
+      })
+      const bundle = await createPinLockBundle('0123', {
+        recoveryKey: key,
+        kdfIterations: PIN_LOCK_MIN_KDF_ITERATIONS,
+      })
+      account.publicMetadata[AUTO_LOCK_METADATA_KEY] = {
+        timeout_minutes: 1,
+        pin_bundle: bundle,
+      }
+      const original = Object.getOwnPropertyDescriptor(navigator, 'credentials')
+      const get = vi.fn(async () => ({
+        rawId: new Uint8Array([1, 2, 3]).buffer,
+        authenticatorAttachment: 'platform',
+        getClientExtensionResults: () => ({
+          prf: { results: { first: output.buffer } },
+        }),
+      }))
+      Object.defineProperty(navigator, 'credentials', {
+        configurable: true,
+        value: { get, create: vi.fn() },
+      })
+      const view = render(
+        <HarnessProvider>
+          <WorkspaceStatus />
+          <AutoLockSettings isDarkMode isSignedIn />
+        </HarnessProvider>,
+      )
+      try {
+        await screen.findByText(
+          workspace
+            ? 'Acme session for org_acme'
+            : 'Personal session for no organization',
+        )
+        fireEvent.click(screen.getByRole('button', { name: 'Lock now' }))
+        await screen.findByLabelText('Unlock PIN')
+        expect(activeHarnessAPI()).toBeUndefined()
+        secure.fetch.mockClear()
+        if (workspace)
+          secure.fetch.mockImplementationOnce(async () =>
+            Response.json({
+              ...testSession,
+              user: { id: userId, anonymous: false, org: workspace.org },
+            }),
+          )
+        secure.fetch.mockImplementationOnce(async () =>
+          Response.json({
+            key_id: 'current',
+            bundles: {
+              AQID: {
+                credential_id: 'AQID',
+                kek_iv: wrapped.kekIvHex,
+                encrypted_keys: wrapped.wrappedKeyHex,
+              },
+            },
+          }),
+        )
+        fireEvent.click(screen.getByRole('button', { name: 'Forgot PIN?' }))
+        const verify = await screen.findByRole('button', {
+          name: 'Verify with passkey',
+        })
+        expect(sent()).toEqual(
+          workspace
+            ? [
+                [
+                  'https://harness.example/v1/session',
+                  ACME.org,
+                  'org_acme-token',
+                ],
+                [
+                  'https://harness.example/v1/keys/current',
+                  ACME.org,
+                  'org_acme-token',
+                ],
+              ]
+            : [
+                [
+                  'https://harness.example/v1/keys/current',
+                  null,
+                  'personal-token',
+                ],
+              ],
+        )
+        const request = secure.fetch.mock.calls.at(-1)![1]
+        expect(new Headers(request.headers).get('Authorization')).toBe(
+          'Bearer clerk',
+        )
+        expect(JSON.parse(String(request.body))).toEqual({})
+        expect(get).not.toHaveBeenCalled()
+        fireEvent.click(verify)
+        await screen.findByLabelText('New PIN')
+        expect(get).toHaveBeenCalledOnce()
+        expect(readAutoLockState(userId)?.publicKeyHex).toBe(
+          bundle.publicKeyHex,
+        )
+        expect(activeHarnessAPI()).toBeUndefined()
+        expect(localStorage.getItem(SECRET_PASSKEY_PRF_OUTPUT)).toBeNull()
+      } finally {
+        view.unmount()
+        if (original) Object.defineProperty(navigator, 'credentials', original)
+        else Reflect.deleteProperty(navigator, 'credentials')
+        await stopLazyIndexedDBSweep()
+        clearAutoLockStateSync()
+        resetAutoLockCoordinatorForTests()
+      }
+    },
+  )
 
   it('opens the same PIN lock and waits for chat before fading it out without another loading screen', async () => {
     vi.stubGlobal('indexedDB', new IDBFactory())
@@ -896,7 +1063,7 @@ describe('organization workspaces', () => {
     expect(account.reload).toHaveBeenCalledTimes(2)
   })
 
-  it('defaults to credits, then follows an opt-out and re-enable for the current workspace only', async () => {
+  it('does not request paid access solely because the switch defaults on or is re-enabled', async () => {
     const { rerender } = render(
       <HarnessProvider>
         <WorkspaceStatus />
@@ -905,7 +1072,7 @@ describe('organization workspaces', () => {
     await screen.findByText('Personal session for no organization')
     const mints = () =>
       controlplane.mock.calls.map(([url]) => new URL(String(url)).search)
-    expect(mints()).toEqual(['?billing=credits'])
+    expect(mints()).toEqual([''])
     account.metadata = {
       api_credits_enabled_personal: false,
       api_credits_enabled_org_acme: true,
@@ -927,10 +1094,10 @@ describe('organization workspaces', () => {
       </HarnessProvider>,
     )
     await act(() => harnessAPI().client.renewCredential())
-    expect(mints().at(-1)).toBe('?billing=credits')
+    expect(mints()).toEqual(['', '', ''])
   })
 
-  it('asks for chat access paid with API credits from the start in the workspace the account allows them, and only there', async () => {
+  it('requires confirmation even in a workspace on the legacy allowlist', async () => {
     account.metadata = { api_credits_workspaces: ['org_acme'] }
     const { unmount } = render(
       <HarnessProvider>
@@ -958,7 +1125,7 @@ describe('organization workspaces', () => {
     )
     const mints = () =>
       controlplane.mock.calls.map(([url]) => new URL(String(url)).search)
-    expect(mints()).toEqual(['', '?org_id=org_acme&billing=credits'])
+    expect(mints()).toEqual(['', '?org_id=org_acme'])
 
     // The user turns them off, as in settings on another device.
     account.metadata = { api_credits_workspaces: [] }

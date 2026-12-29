@@ -582,8 +582,12 @@ export class TaskController {
         // The offer accepted is kept before the task goes on, whose turn
         // reads it, so the choice holds before the account's metadata says
         // so.
-        if (await this.client.acceptCredits())
-          await this.settings.allowCredits()
+        if (!(await this.client.acceptCredits(command.until)))
+          throw new Error(
+            'This API credit offer has expired. Check your usage limit again.',
+          )
+        this.checkGeneration(generation)
+        await this.settings.allowCredits()
         this.checkGeneration(generation)
         // The task the hourly limit stopped goes on.
         const task = this.task

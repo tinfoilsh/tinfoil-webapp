@@ -12,15 +12,15 @@ import {
   recordActivity,
   useAutoLockConfig,
 } from '@/services/auto-lock/coordinator'
-import { verifyCurrentPinForAccount } from '@/services/auto-lock/vault'
+import {
+  verifyCurrentPinForAccount,
+  verifyRecoveryKey,
+} from '@/services/auto-lock/vault'
 import { encryptionService } from '@/services/encryption/encryption-service'
 import { useAutoLockControl } from '@/services/harness/provider'
 import { logError } from '@/utils/error-handling'
 import { useUser } from '@clerk/react'
-import {
-  createPinLockBundle,
-  unwrapPinLockPrivateKeyWithRecoveryKey,
-} from '@tinfoilsh/passkey-kit'
+import { createPinLockBundle } from '@tinfoilsh/passkey-kit'
 import { TfLock, TfPersonKey } from '@tinfoilsh/tinfoil-icons'
 import { useState } from 'react'
 import { PinCodeInput } from './pin-code-input'
@@ -101,11 +101,7 @@ export function AutoLockSettings({
     if (!config?.pin_bundle.recovery) {
       throw new Error('Recovery is not available for this PIN.')
     }
-    const privateKey = await unwrapPinLockPrivateKeyWithRecoveryKey(
-      config.pin_bundle,
-      dekBytes,
-    )
-    privateKey.fill(0)
+    await verifyRecoveryKey(config.pin_bundle, dekBytes)
   }
 
   const onRecoveryVerified = () => {

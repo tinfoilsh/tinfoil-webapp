@@ -17,14 +17,20 @@ import {
   disableAutoLock,
   recordActivity,
 } from '@/services/auto-lock/coordinator'
-import { unlockAccountStorage } from '@/services/auto-lock/vault'
+import {
+  readAutoLockState,
+  unlockAccountStorage,
+  verifyRecoveryKey,
+  type UnlockCredentials,
+} from '@/services/auto-lock/vault'
 import { encryptionService } from '@/services/encryption/encryption-service'
+import type { PasskeyCredentialEntry } from '@/services/passkey/passkey-key-storage'
 import { logError } from '@/utils/error-handling'
 import { useUser } from '@clerk/react'
 import { createPinLockBundle } from '@tinfoilsh/passkey-kit'
 import { TfKey, TfPersonKey } from '@tinfoilsh/tinfoil-icons'
 import { motion, useReducedMotion } from 'framer-motion'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { PinCodeInput } from './pin-code-input'
 
 const LOADING_RING_SIZE = 64
@@ -36,6 +42,7 @@ type ResetStep = 'enter' | 'confirm'
 interface AutoLockScreenProps {
   userId: string
   config: ChatAutoLockConfig
+  loadPasskeys: (signal: AbortSignal) => Promise<PasskeyCredentialEntry[]>
   onUnlocked: () => void
   transition?: { ready: boolean; onFinished: () => void }
   onSignOut?: () => void
@@ -44,6 +51,7 @@ interface AutoLockScreenProps {
 export function AutoLockScreen({
   userId,
   config,
+  loadPasskeys,
   onUnlocked,
   transition,
   onSignOut,
@@ -56,7 +64,12 @@ export function AutoLockScreen({
   const [resetPinInput, setResetPinInput] = useState('')
   const [firstNewPin, setFirstNewPin] = useState('')
   const [manualKey, setManualKey] = useState('')
-  const [recoveredDek, setRecoveredDek] = useState<Uint8Array | null>(null)
+  const [passkeys, setPasskeys] = useState<
+    PasskeyCredentialEntry[] | 'failed' | null
+  >(null)
+  const [lookupAttempt, setLookupAttempt] = useState(0)
+  const lookup = useRef<AbortController | null>(null)
+  const recoveredDek = useRef<Uint8Array | null>(null)
   const [working, setBusy] = useState(false)
   const [lockClosed, setLockClosed] = useState(true)
   const reducedMotion = useReducedMotion()
@@ -66,8 +79,51 @@ export function AutoLockScreen({
 
   const hasRecovery = Boolean(config.pin_bundle.recovery)
 
-  const finishUnlock = (mode: 'enabled' | 'disabled') => {
-    if (mode === 'enabled') recordActivity(userId, { force: true })
+  // Discover credentials before the click so the passkey prompt can use
+  // the button's user activation even on a slow connection.
+  useEffect(() => {
+    if (view !== 'forgot' || transition) return
+    const controller = new AbortController()
+    lookup.current = controller
+    const { signal } = controller
+    void loadPasskeys(signal).then(
+      (entries) => {
+        if (!signal.aborted) setPasskeys(entries)
+      },
+      (cause) => {
+        if (signal.aborted) return
+        logError('Failed to load passkeys for PIN recovery', cause, {
+          component: 'AutoLockScreen',
+          action: 'loadPasskeys',
+        })
+        setPasskeys('failed')
+      },
+    )
+    return () => controller.abort()
+  }, [view, loadPasskeys, lookupAttempt, transition])
+
+  useEffect(
+    () => () => {
+      recoveredDek.current?.fill(0)
+      recoveredDek.current = null
+    },
+    [],
+  )
+
+  const finishUnlock = async (
+    credentials: UnlockCredentials,
+    mode: 'enabled' | 'disabled',
+  ) => {
+    await unlockAccountStorage(
+      userId,
+      config.pin_bundle,
+      credentials,
+      mode === 'enabled'
+        ? () => recordActivity(userId, { force: true })
+        : undefined,
+    )
+    recoveredDek.current?.fill(0)
+    recoveredDek.current = null
     broadcastAutoLockEvent({ type: 'unlocked', userId })
     onUnlocked()
   }
@@ -77,11 +133,7 @@ export function AutoLockScreen({
     setBusy(true)
     setError(null)
     try {
-      await unlockAccountStorage(userId, config.pin_bundle, {
-        kind: 'pin',
-        pin: enteredPin,
-      })
-      finishUnlock('enabled')
+      await finishUnlock({ kind: 'pin', pin: enteredPin }, 'enabled')
     } catch {
       setPin('')
       setError('Incorrect PIN. Please try again.')
@@ -90,60 +142,59 @@ export function AutoLockScreen({
     }
   }
 
-  const unlockWithRecoveryDek = async (dekBytes: Uint8Array) => {
-    const dekCopy = dekBytes.slice()
-    try {
-      await unlockAccountStorage(userId, config.pin_bundle, {
-        kind: 'recoveryKey',
-        recoveryKey: dekCopy,
-      })
-      setRecoveredDek(dekCopy)
-      setError(null)
-      setResetStep('enter')
-      setSlideDirection(1)
-      setResetPinInput('')
-      setFirstNewPin('')
-      setView('reset-pin')
-    } catch (cause) {
-      dekCopy.fill(0)
-      throw cause
+  const verifyRecovery = async (dekBytes: Uint8Array) => {
+    await verifyRecoveryKey(config.pin_bundle, dekBytes)
+    if (lookup.current?.signal.aborted) return
+    recoveredDek.current = dekBytes.slice()
+    setManualKey('')
+    setError(null)
+    setResetStep('enter')
+    setSlideDirection(1)
+    setResetPinInput('')
+    setFirstNewPin('')
+    setView('reset-pin')
+  }
+
+  const recoveryKeyForLock = () => {
+    const state = readAutoLockState(userId)
+    if (
+      !recoveredDek.current ||
+      state?.publicKeyHex !== config.pin_bundle.publicKeyHex
+    ) {
+      throw new Error('The lock changed. Reload to continue.')
     }
+    return recoveredDek.current
   }
 
   const handlePasskeyReset = async () => {
-    if (busy) return
+    const signal = lookup.current?.signal
+    if (busy || !signal || signal.aborted || !passkeys) return
+    if (passkeys === 'failed') {
+      setPasskeys(null)
+      setLookupAttempt((attempt) => attempt + 1)
+      return
+    }
     setBusy(true)
     setError(null)
     try {
-      const { loadPasskeyCredentials, recoverPasskeyKeyBundle } =
+      const { recoverLockedPasskey } =
         await import('@/services/passkey/passkey-key-storage')
-      const entries = await loadPasskeyCredentials()
-      if (!entries.length) {
-        setError(
-          'No passkey is registered on this account. Enter your encryption key instead.',
-        )
-        return
-      }
-      const recovered = await recoverPasskeyKeyBundle(entries)
-      if (!recovered) {
+      signal.throwIfAborted()
+      const dekBytes = await recoverLockedPasskey(passkeys, signal)
+      if (!dekBytes) {
         setError(
           'Passkey verification was canceled or could not recover your key.',
         )
         return
       }
-      const dekBytes = encryptionService.getAlternativeKeyBytes(
-        recovered.keyBundle.primary,
-      )
-      if (!dekBytes) {
-        setError('Recovered encryption key had an unexpected format.')
-        return
-      }
       try {
-        await unlockWithRecoveryDek(dekBytes)
+        signal.throwIfAborted()
+        await verifyRecovery(dekBytes)
       } finally {
         dekBytes.fill(0)
       }
     } catch (cause) {
+      if (signal.aborted) return
       logError('Failed to reset auto-lock PIN with passkey', cause, {
         component: 'AutoLockScreen',
         action: 'passkeyReset',
@@ -173,8 +224,7 @@ export function AutoLockScreen({
         setError('That encryption key is not valid.')
         return
       }
-      await unlockWithRecoveryDek(dekBytes)
-      setManualKey('')
+      await verifyRecovery(dekBytes)
     } catch {
       setError('That encryption key did not match this account.')
     } finally {
@@ -186,21 +236,20 @@ export function AutoLockScreen({
   const saveResetPin = async (confirmedPin: string) => {
     setBusy(true)
     setError(null)
-    let currentDek: Uint8Array | null = null
     try {
-      currentDek = encryptionService.getCurrentKeyBytes()
-      const recoveryKey = currentDek ?? recoveredDek ?? undefined
       const pinBundle = await createPinLockBundle(confirmedPin, {
-        recoveryKey,
+        recoveryKey: recoveryKeyForLock(),
       })
+      recoveryKeyForLock()
       await saveChatAutoLock({
         timeout_minutes: config.timeout_minutes,
         pin_bundle: pinBundle,
       })
-      recoveredDek?.fill(0)
-      setRecoveredDek(null)
       await user?.reload()
-      finishUnlock('enabled')
+      await finishUnlock(
+        { kind: 'recoveryKey', recoveryKey: recoveryKeyForLock() },
+        'enabled',
+      )
     } catch (cause) {
       logError('Failed to save reset PIN', cause, {
         component: 'AutoLockScreen',
@@ -211,7 +260,6 @@ export function AutoLockScreen({
         cause instanceof Error ? cause.message : 'Failed to save new PIN.',
       )
     } finally {
-      currentDek?.fill(0)
       setBusy(false)
     }
   }
@@ -239,15 +287,17 @@ export function AutoLockScreen({
     setBusy(true)
     setError(null)
     try {
+      recoveryKeyForLock()
       await disableAutoLock(userId, config.pin_bundle.publicKeyHex)
-      recoveredDek?.fill(0)
-      setRecoveredDek(null)
       await user?.reload().catch((cause) =>
         logError('Failed to refresh account after disabling auto-lock', cause, {
           component: 'AutoLockScreen',
         }),
       )
-      finishUnlock('disabled')
+      await finishUnlock(
+        { kind: 'recoveryKey', recoveryKey: recoveryKeyForLock() },
+        'disabled',
+      )
     } catch (cause) {
       logError('Failed to disable auto-lock after recovery', cause, {
         component: 'AutoLockScreen',
@@ -351,6 +401,7 @@ export function AutoLockScreen({
                     disabled={busy}
                     onClick={() => {
                       setError(null)
+                      setPasskeys(null)
                       setView('forgot')
                     }}
                     className="font-aeonik text-xs text-content-secondary underline-offset-4 transition-colors hover:text-content-primary hover:underline disabled:opacity-50"
@@ -386,13 +437,32 @@ export function AutoLockScreen({
 
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || !passkeys || passkeys.length === 0}
                 onClick={() => void handlePasskeyReset()}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 font-aeonik text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:opacity-50"
               >
                 <TfPersonKey className="h-4 w-4" aria-hidden="true" />
-                {busy ? 'Verifying...' : 'Verify with passkey'}
+                {!passkeys
+                  ? 'Checking passkeys…'
+                  : passkeys === 'failed'
+                    ? 'Retry passkey lookup'
+                    : 'Verify with passkey'}
               </button>
+              {passkeys === 'failed' && (
+                <p
+                  role="alert"
+                  className="text-center font-aeonik text-xs text-red-500"
+                >
+                  Couldn’t load your passkeys. Try again or use your encryption
+                  key.
+                </p>
+              )}
+              {passkeys?.length === 0 && (
+                <p className="text-center font-aeonik text-xs text-content-secondary">
+                  No passkey is registered for this workspace. Enter your
+                  encryption key instead.
+                </p>
+              )}
 
               <div className="flex items-center gap-3">
                 <div className="h-px flex-1 bg-border-subtle" />
@@ -467,8 +537,8 @@ export function AutoLockScreen({
                   Choose a new PIN
                 </h1>
                 <p className="font-aeonik-fono text-xs text-content-muted">
-                  Your chats are unlocked. Set a new 4-digit PIN or turn off
-                  auto-lock.
+                  Set a new 4-digit PIN or turn off auto-lock to unlock your
+                  chats.
                 </p>
               </div>
 
