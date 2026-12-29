@@ -28,6 +28,7 @@ import {
   stopLazyIndexedDBSweep,
 } from '@/services/auto-lock/vault'
 import { encryptionService } from '@/services/encryption/encryption-service'
+import { localThreadStore } from '@/services/harness/local-threads'
 import {
   INFERENCE_KEY_HEADER,
   WORKSPACE_HEADER,
@@ -38,6 +39,7 @@ import {
   useHarness,
 } from '@/services/harness/provider'
 import { harnessAPI } from '@/services/harness/runtime'
+import { indexedDBStorage } from '@/services/storage/indexed-db'
 import { useCurrentWorkspace } from '@/services/workspaces'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import * as passkeyKit from '@tinfoilsh/passkey-kit'
@@ -49,6 +51,7 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeTimeouts, SEALED, testSession } from './harness-fixture'
+import { storedThread } from './services/harness/thread-fixture'
 
 const { auth, account, secure, controlplane } = vi.hoisted(() => ({
   auth: {
@@ -670,6 +673,7 @@ describe('organization workspaces', () => {
       vi.useRealTimers()
       await stopLazyIndexedDBSweep()
       clearAutoLockStateSync()
+      indexedDBStorage.closeConnection()
       resetAutoLockCoordinatorForTests()
     })
 
@@ -738,7 +742,7 @@ describe('organization workspaces', () => {
       )
     }
 
-    it('refreshes the PIN setting when another tab clears this account’s activity', async () => {
+    async function reachIdleDeadlineDuringRefresh() {
       const check =
         Promise.withResolvers<Awaited<ReturnType<typeof account.reload>>>()
       account.reload.mockReturnValueOnce(check.promise)
@@ -747,6 +751,11 @@ describe('organization workspaces', () => {
       await act(() => vi.advanceTimersByTimeAsync(1))
       expect(screen.getByRole('button', { name: 'Lock now' })).toBeEnabled()
       expect(readAutoLockState(userId)).toBeNull()
+      return check
+    }
+
+    it('refreshes the PIN setting when another tab clears this account’s activity', async () => {
+      const check = await reachIdleDeadlineDuringRefresh()
       await act(async () => check.resolve({ id: userId, publicMetadata: {} }))
       await screen.findByRole('button', { name: 'Set up auto-lock PIN' })
       await act(() => vi.advanceTimersByTimeAsync(minute * 2))
@@ -757,14 +766,7 @@ describe('organization workspaces', () => {
     it.each(['enabled', 'offline'])(
       'rechecks an overdue lock after a pending refresh ends (%s)',
       async (state) => {
-        const check =
-          Promise.withResolvers<Awaited<ReturnType<typeof account.reload>>>()
-        account.reload.mockReturnValueOnce(check.promise)
-        await act(() => vi.advanceTimersByTimeAsync(minute - 1))
-        clearActivityInAnotherTab()
-        await act(() => vi.advanceTimersByTimeAsync(1))
-        expect(screen.getByRole('button', { name: 'Lock now' })).toBeEnabled()
-        expect(readAutoLockState(userId)).toBeNull()
+        const check = await reachIdleDeadlineDuringRefresh()
         await act(async () => {
           if (state === 'offline') check.reject(new Error('Offline'))
           else
@@ -800,6 +802,10 @@ describe('organization workspaces', () => {
       expect(readAutoLockState(userId)).toBeNull()
       expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBe(PERSONAL_KEY)
       expect(screen.queryByLabelText('Unlock PIN')).toBeNull()
+      const store = localThreadStore('device')
+      const thread = storedThread('after-cancellation')
+      await store.add(thread, new Map())
+      expect(await store.get(thread.id)).toEqual(thread)
     })
   })
 
