@@ -39,8 +39,20 @@ export function creditsAllowed(metadata: unknown, workspace: string | null) {
 // everything else as it was: Clerk replaces the whole of it on update.
 // Use Clerk's partial updateMetadata endpoint so concurrent workspace edits merge.
 export function creditsMetadataPatch(
+  metadata: Record<string, unknown>,
   workspace: string | null,
   allowed: boolean,
 ) {
-  return { unsafeMetadata: { [choiceKey(workspace)]: allowed } }
+  const unsafeMetadata: Record<string, boolean | string[]> = {
+    [choiceKey(workspace)]: allowed,
+  }
+  const legacy = metadata[API_CREDITS_METADATA_KEY]
+  const payer = workspaceKey(workspace)
+  if (!allowed && Array.isArray(legacy) && legacy.includes(payer)) {
+    // Older clients only consult the allowlist. Never create it for new accounts.
+    unsafeMetadata[API_CREDITS_METADATA_KEY] = legacy.filter(
+      (entry): entry is string => typeof entry === 'string' && entry !== payer,
+    )
+  }
+  return { unsafeMetadata }
 }

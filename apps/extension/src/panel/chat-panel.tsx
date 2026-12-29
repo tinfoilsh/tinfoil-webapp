@@ -606,7 +606,9 @@ export function ChatPanel({
     try {
       const kept = await apiCreditsAllowed.getValue()
       if (user?.id !== owner || kept?.owner !== owner || !kept.allowed) return
-      await user.updateMetadata(creditsMetadataPatch(null, true))
+      await user.updateMetadata(
+        creditsMetadataPatch(user.unsafeMetadata, null, true),
+      )
     } catch (cause) {
       logError('Unable to remember the choice to use API credits', cause)
       setError(

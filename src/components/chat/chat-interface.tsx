@@ -1097,7 +1097,7 @@ export function ChatInterface({
     if (!accepted || !user) return
     try {
       await user.updateMetadata(
-        creditsMetadataPatch(api.client.workspace, true),
+        creditsMetadataPatch(user.unsafeMetadata, api.client.workspace, true),
       )
     } catch (cause) {
       logError('Failed to remember the choice to use API credits', cause, {

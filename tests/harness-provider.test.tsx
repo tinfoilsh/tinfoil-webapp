@@ -44,7 +44,10 @@ const { auth, account, secure, controlplane } = vi.hoisted(() => ({
     getToken: vi.fn<() => Promise<string | null>>(),
   },
   // The signed-in account's Clerk metadata.
-  account: { metadata: {} as Record<string, unknown> },
+  account: {
+    metadata: {} as Record<string, unknown>,
+    reload: vi.fn(async () => {}),
+  },
   secure: {
     fetch: vi.fn<(url: string, init: RequestInit) => Promise<Response>>(),
     ensureVerified: vi.fn(),
@@ -59,7 +62,7 @@ vi.mock('@clerk/react', () => ({
       ? {
           id: auth.userId,
           unsafeMetadata: account.metadata,
-          reload: vi.fn(async () => {}),
+          reload: account.reload,
         }
       : null,
   }),
@@ -111,6 +114,7 @@ beforeEach(() => {
   auth.isLoaded = true
   auth.userId = null
   account.metadata = {}
+  account.reload.mockReset().mockResolvedValue(undefined)
   auth.getToken.mockReset().mockResolvedValue(null)
   secure.ensureVerified.mockReset().mockResolvedValue(undefined)
   secure.fetch.mockReset().mockImplementation(async (_url, init) => {
@@ -675,6 +679,22 @@ describe('organization workspaces', () => {
       ['https://harness.example/v1/session', 'org_acme', 'org_acme-token'],
     ])
     expect(localStorage.getItem(AUTH_ACTIVE_USER_ID)).toBe('user_alice')
+  })
+
+  it('refreshes choices on window focus and stops when the account leaves', async () => {
+    const { unmount } = render(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await screen.findByText('Personal session for no organization')
+    fireEvent.focus(window)
+    fireEvent(document, new Event('visibilitychange'))
+    expect(account.reload).toHaveBeenCalledOnce()
+    unmount()
+    await act(async () => {})
+    fireEvent.focus(window)
+    expect(account.reload).toHaveBeenCalledOnce()
   })
 
   it('defaults to credits, then follows an opt-out and re-enable for the current workspace only', async () => {

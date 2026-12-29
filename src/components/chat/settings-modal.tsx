@@ -1028,7 +1028,11 @@ export function SettingsModal({
     setSavingCreditsChoice(true)
     try {
       await user.updateMetadata(
-        creditsMetadataPatch(api.client.workspace, allowed),
+        creditsMetadataPatch(
+          user.unsafeMetadata,
+          api.client.workspace,
+          allowed,
+        ),
       )
     } catch (cause) {
       logError('Failed to save the choice to use API credits', cause, {

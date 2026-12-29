@@ -310,16 +310,27 @@ export function HarnessProvider({
     creditsAllowed(metadata.current, sessionAPI.client.workspace)
   useEffect(() => {
     if (!userId || user?.id !== userId) return
+    let refreshing = false
     const refresh = () => {
-      if (document.hidden) return
-      void user.reload().catch((cause) =>
-        logError('Failed to refresh account settings', cause, {
-          component: 'HarnessProvider',
-        }),
-      )
+      if (document.hidden || refreshing) return
+      refreshing = true
+      void user
+        .reload()
+        .catch((cause) =>
+          logError('Failed to refresh account settings', cause, {
+            component: 'HarnessProvider',
+          }),
+        )
+        .finally(() => {
+          refreshing = false
+        })
     }
     document.addEventListener('visibilitychange', refresh)
-    return () => document.removeEventListener('visibilitychange', refresh)
+    window.addEventListener('focus', refresh)
+    return () => {
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('focus', refresh)
+    }
   }, [user, userId])
   useEffect(() => {
     sessionAPI?.client.allowCredits(paysWithCredits)

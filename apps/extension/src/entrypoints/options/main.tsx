@@ -36,7 +36,9 @@ function SignedSettings() {
               // The account keeps the choice, and the extension's storage
               // tells the worker at once.
               allowCredits: async (allowed) => {
-                await user.updateMetadata(creditsMetadataPatch(null, allowed))
+                await user.updateMetadata(
+                  creditsMetadataPatch(user.unsafeMetadata, null, allowed),
+                )
                 await apiCreditsAllowed.setValue({ owner: user.id, allowed })
               },
             }
