@@ -20,6 +20,7 @@ import { HarnessError } from './sse'
 import type {
   AttachmentDescriptor,
   HarnessErrorBody,
+  ImportTarget,
   StoredThread,
 } from './types'
 export type ImportFailureReason =
@@ -320,7 +321,11 @@ export async function exportProjectArchive(
   return { warnings }
 }
 
-export type ImportTarget = 'cloud' | 'device'
+export type { ImportTarget }
+
+export function importedChats(status: ImportStatusResponse) {
+  return status.counts ? (status.counts.chat?.imported ?? 0) : status.imported
+}
 
 // The chat service's last line for an imported file: the cloud job it
 // started, if any, and what it could not import as it was.
@@ -447,7 +452,7 @@ async function importFile(
       message: 'Sign in to import chats.',
     })
   const store = deviceStore(api)
-  const key = target === 'cloud' ? api.key() : undefined
+  const key = target === 'device' ? undefined : api.key()
   const form = new FormData()
   form.append('options', JSON.stringify({ target, ...(key ? { key } : {}) }))
   form.append('file', file)
@@ -548,6 +553,7 @@ export class ImportSequenceError extends Error {
     readonly fileIndex: number,
     readonly imported: number,
     readonly warnings: string[],
+    readonly projectsImported = 0,
   ) {
     super(cause instanceof Error ? cause.message : 'Failed to start import')
     this.name = 'ImportSequenceError'
@@ -568,6 +574,7 @@ export interface ImportSequenceResult {
    * earlier files, and every chat stored on this device.
    */
   imported: number
+  projectsImported: number
   /** Chats for this device it held already, which were kept as they were. */
   skipped: number
   /** The job at `fileIndex` was lost while it was processing. */
@@ -597,6 +604,7 @@ export async function runImports(
   const api = harnessAPI()
   const wait = options.wait ?? ((ms: number) => pause(ms, options.signal))
   let imported = 0
+  let projectsImported = 0
   let skipped = 0
   const warnings: string[] = []
   for (let fileIndex = 0; ; fileIndex++) {
@@ -634,6 +642,7 @@ export async function runImports(
                 status,
                 fileIndex,
                 imported,
+                projectsImported,
                 skipped,
                 interrupted: true,
                 warnings: [...warnings, ...(status.warnings ?? [])],
@@ -654,17 +663,24 @@ export async function runImports(
           status,
           fileIndex,
           imported,
+          projectsImported,
           skipped,
           interrupted: false,
           warnings,
         }
     } catch (cause) {
-      throw new ImportSequenceError(cause, fileIndex, imported, [
-        ...warnings,
-        ...(status?.warnings ?? []),
-      ])
+      throw new ImportSequenceError(
+        cause,
+        fileIndex,
+        imported,
+        [...warnings, ...(status?.warnings ?? [])],
+        projectsImported,
+      )
     }
-    imported += status?.imported ?? 0
+    if (status) {
+      imported += importedChats(status)
+      projectsImported += status.counts?.project?.imported ?? 0
+    }
   }
 }
 

@@ -11,6 +11,7 @@ import {
 import { logError } from '@/utils/error-handling'
 import { ArrowUpTrayIcon } from '@heroicons/react/24/outline'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { isExportManifest } from './import-manifest'
 
 const INITIAL_RESTORE_PHASE = 'uploading'
 // The kinds of cloud data a restore's job counts, as the user reads them.
@@ -102,6 +103,12 @@ export function TinfoilImport({
 
   const restore = async (file: File) => {
     if (!ownerId || disabled || busy) return
+    if (isExportManifest(file)) {
+      if (input.current) input.current.value = ''
+      setResult(null)
+      setMessage('Select a Tinfoil export or open your Claude manifest under Import from Claude.')
+      return
+    }
     const current = new AbortController()
     controller.current = current
     const isCurrent = () =>
