@@ -1689,10 +1689,10 @@ export function SettingsModal({
   const importFiles = async (
     source: ImportSourceKey,
     files: readonly File[],
-    sourceLabel: string,
-    target: Exclude<ImportTarget, 'device'> = 'cloud',
   ) => {
     if (!canImportChats || files.length === 0) return
+    const target = 'cloud'
+    const sourceLabel = source === 'chatgpt' ? 'ChatGPT' : 'Claude'
     const fileNames = files.map((file) => file.name)
     setIsImportingFiles(true)
     setImportSource(source)
@@ -1836,19 +1836,8 @@ export function SettingsModal({
     const staged = stagedImports[source]
     if (!staged) return
     if (!canImportChats) return requestImportSync()
-    const { kind, files } = staged
     clearStagedImport(source)
-    switch (kind) {
-      case 'chatgpt':
-        await importFiles('chatgpt', files, 'ChatGPT')
-        break
-      case 'claude-projects':
-        await importFiles('claude', files, 'Claude', 'projects')
-        break
-      case 'claude-conversations':
-        await importFiles('claude', files, 'Claude')
-        break
-    }
+    await importFiles(source, staged.files)
   }
 
   const stagedImportSource = (kind: StagedImportKind): ImportSourceKey =>
@@ -4217,8 +4206,7 @@ ${encryptionKey.replace('key_', '')}
                                 >
                                   open manifest.json
                                 </button>{' '}
-                                to see the download links. The manifest stays in
-                                this browser.
+                                to see the download links.
                               </ImportStep>
                               <ImportStep step={4}>
                                 Choose Conversations for the full ZIP or all

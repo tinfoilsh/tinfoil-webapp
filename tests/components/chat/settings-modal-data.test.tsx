@@ -1089,7 +1089,7 @@ describe('importing chats from the Data tab', () => {
           JSON.parse(form.get('options') as string),
           (form.get('file') as File).name,
         ]),
-      ).toEqual(names.map((name) => [{ target: 'projects', key: KEY }, name]))
+      ).toEqual(names.map((name) => [{ target: 'cloud', key: KEY }, name]))
       expect(screen.getByRole('status')).toHaveTextContent(
         '2 projects imported',
       )
@@ -1371,6 +1371,7 @@ describe('importing chats from the Data tab', () => {
 
   it('offers project downloads and imports just projects when sync is enabled', async () => {
     connect({ cloud: true })
+    localStorage.setItem(SETTINGS_LOCAL_ONLY_MODE_ENABLED, 'true')
     answerImport([], { jobId: 'job-1', warnings: [] })
     client.post.mockImplementation(async (path: string) => {
       if (path === '/v1/projects/list')
@@ -1389,7 +1390,7 @@ describe('importing chats from the Data tab', () => {
 
     expect((await sentForm()).parts[0]).toEqual([
       'options',
-      { target: 'projects', key: KEY },
+      { target: 'cloud', key: KEY },
     ])
     // The imported projects are listed once the job completes.
     await waitFor(() =>
