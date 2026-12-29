@@ -827,7 +827,7 @@ export interface paths {
     put?: never
     /**
      * Promote an exported file or artifact into a project's documents
-     * @description Copies a stored chat attachment (such as a bunker_export file) or a rendered/published artifact into a project's documents without routing the file through the client. Name either an attachment (threadId and attachmentId) or an artifact (artifactId alone, or threadId, messageId, and toolCallId). With documentId, replaces that existing project document as a new version. URL artifacts and unsupported binary types are refused with ATTACHMENT_UNSUPPORTED.
+     * @description Copies a stored chat attachment (such as a bunker_export file) or a rendered/published artifact into a project's documents without routing the file through the client. Name either an attachment (threadId and attachmentId) or an artifact (artifactId alone, or threadId, messageId, and toolCallId). Without documentId, saving the same attachment or exact artifact version again returns the existing project document, preserving its name. With documentId, replaces that existing project document as a new version. URL artifacts and unsupported binary types are refused with ATTACHMENT_UNSUPPORTED.
      */
     post: operations['projectDocumentPromote']
     delete?: never
@@ -4839,7 +4839,7 @@ export interface operations {
           /** @description The account's content key, base64. */
           key: string
           projectId: components['schemas']['Identifier']
-          /** @description The existing project document to replace. Omit to create a new document. */
+          /** @description The existing project document to replace. Omit to add the source once. */
           documentId?: components['schemas']['Identifier']
           /** @description Optional filename override for the saved project document. */
           filename?: string

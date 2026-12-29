@@ -1207,7 +1207,9 @@ paths:
         rendered/published artifact into a project's documents without routing
         the file through the client. Name either an attachment (threadId and
         attachmentId) or an artifact (artifactId alone, or threadId, messageId,
-        and toolCallId). With documentId, replaces that existing project
+        and toolCallId). Without documentId, saving the same attachment or
+        exact artifact version again returns the existing project document,
+        preserving its name. With documentId, replaces that existing project
         document as a new version. URL artifacts and unsupported binary types
         are refused with ATTACHMENT_UNSUPPORTED.
       requestBody:
@@ -1220,7 +1222,7 @@ paths:
               properties:
                 key: {type: string, description: "The account's content key, base64."}
                 projectId: {$ref: "#/components/schemas/Identifier"}
-                documentId: {$ref: "#/components/schemas/Identifier", description: "The existing project document to replace. Omit to create a new document."}
+                documentId: {$ref: "#/components/schemas/Identifier", description: "The existing project document to replace. Omit to add the source once."}
                 filename: {type: string, description: "Optional filename override for the saved project document."}
                 threadId: {$ref: "#/components/schemas/Identifier", description: "The stored chat holding the attachment or unversioned artifact."}
                 attachmentId: {$ref: "#/components/schemas/Identifier", description: "The attachment in threadId to promote."}
