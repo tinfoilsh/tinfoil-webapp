@@ -1629,23 +1629,30 @@ export function SettingsModal({
   )
   const canImportChats =
     importsOffered && cloudSyncEnabled && keyReady && !keyLocked
+  const checkingImportKey =
+    cloudSyncEnabled && !keyReady && !keyLocked && !sessionError
   const requestImportSync = () => {
-    if (cloudSyncEnabled) setActiveTab('cloud-sync')
-    else setShowImportSyncPrompt(true)
+    if (!cloudSyncEnabled) setShowImportSyncPrompt(true)
+    else if (keyLocked) setActiveTab('cloud-sync')
+    else if (sessionError) void api.refreshProfile().catch(reportHarnessError)
   }
   const importSyncStep = (
     <ImportStep step={1}>
       {canImportChats ? (
         'Cloud Sync is enabled.'
+      ) : checkingImportKey ? (
+        'Checking Cloud Sync…'
       ) : (
         <button
           type="button"
           className="text-link underline"
           onClick={requestImportSync}
         >
-          {cloudSyncEnabled
-            ? 'Unlock your encryption key'
-            : 'Enable Cloud Sync'}
+          {!cloudSyncEnabled
+            ? 'Enable Cloud Sync'
+            : keyLocked
+              ? 'Unlock your encryption key'
+              : 'Retry Cloud Sync'}
         </button>
       )}
     </ImportStep>
@@ -1655,6 +1662,7 @@ export function SettingsModal({
       type="button"
       className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
       onClick={requestImportSync}
+      disabled={checkingImportKey}
     >
       Import chats
     </button>
@@ -4195,7 +4203,7 @@ ${encryptionKey.replace('key_', '')}
                                 If you get a manifest,{' '}
                                 <button
                                   type="button"
-                                  disabled={isImporting}
+                                  disabled={isImporting || checkingImportKey}
                                   className="text-link underline"
                                   onClick={() =>
                                     canImportChats

@@ -1481,6 +1481,28 @@ describe('settings while the key is refused', () => {
     toasts.mockReset()
   })
 
+  it('offers key recovery or a retry before starting an import', async () => {
+    signIn({ cloud: true })
+    act(() => publish({ keyReady: false, keyLocked: false, error: 'Offline' }))
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/profile/get') return { nickname: 'Alice' }
+      throw new Error(`Unexpected ${path}`)
+    })
+    render(<Harness isSignedIn isPremium initialTab="data" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Import from ChatGPT' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Cloud Sync' }))
+    expect(
+      await screen.findByRole('button', { name: 'Select File' }),
+    ).toBeEnabled()
+    act(() => publish({ keyReady: false, keyLocked: true }))
+    expect(screen.queryByRole('button', { name: 'Select File' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Import chats' }))
+    expect(
+      screen.getByRole('checkbox', { name: 'Encrypted Cloud Sync' }),
+    ).toBeChecked()
+    expect(client.multipart).not.toHaveBeenCalled()
+  })
+
   it('saves voice changes inline while the synced chat settings stay locked', () => {
     signIn({
       cloud: true,
