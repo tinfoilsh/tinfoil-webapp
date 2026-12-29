@@ -79,7 +79,7 @@ export function ArtifactLookupError({ retry }: { retry: () => void }) {
   return (
     <div
       role="alert"
-      className="flex items-center justify-center gap-2 p-4 text-sm text-content-muted"
+      className="flex w-full items-center justify-center gap-2 p-4 text-sm text-content-muted"
     >
       {LATEST_VERSION_FAILED}
       <button
@@ -826,9 +826,9 @@ function ArtifactPreviewInlineCard({
   const promoteOffered = useSessionFeature(PROJECT_DOCUMENT_PROMOTE_FEATURE)
   // A card drawn before its artifact changed shows the artifact's latest
   // version. A card of a reply that streams shows what it draws.
-  const lookup = !isStreaming ? versions?.lookup : undefined
+  const lookup = versions?.lookup
   const drawing =
-    lookup?.status === 'ready' && messageId && toolCallId
+    !isStreaming && lookup?.status === 'ready' && messageId && toolCallId
       ? lookup.drawings[drawingKey(messageId, toolCallId)]
       : undefined
   const latest = drawing?.latest
@@ -884,6 +884,7 @@ function ArtifactPreviewInlineCard({
   useEffect(() => {
     if (
       !shouldAutoOpen ||
+      (lookup && lookup.status !== 'ready') ||
       isPicture(detail.source) ||
       detail.source.type === 'mermaid' ||
       hasAutoOpenedRef.current ||
@@ -893,7 +894,7 @@ function ArtifactPreviewInlineCard({
     }
     hasAutoOpenedRef.current = true
     openArtifactPreviewSidebar(detail, 'open', toolCallId, followedArtifactId)
-  }, [detail, followedArtifactId, shouldAutoOpen, toolCallId])
+  }, [detail, followedArtifactId, lookup, shouldAutoOpen, toolCallId])
 
   const toggle = () =>
     openArtifactPreviewSidebar(detail, 'toggle', toolCallId, followedArtifactId)

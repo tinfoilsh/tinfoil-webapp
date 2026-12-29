@@ -48,6 +48,7 @@ export class FollowedArtifacts {
   async read(threadId: string): Promise<void> {
     this.reading.get(threadId)?.abort()
     const controller = new AbortController()
+    const signal = this.api.signal({ signal: controller.signal })
     this.reading.set(threadId, controller)
     const publish = (lookup: ArtifactLookup) =>
       this.chats.update((chats) => ({ ...chats, [threadId]: lookup }))
@@ -58,7 +59,7 @@ export class FollowedArtifacts {
         threadId,
         controller.signal,
       )
-      if (controller.signal.aborted) return
+      if (signal.aborted) return
       const drawings: Record<string, ThreadArtifact> = {}
       for (const artifact of artifacts)
         drawings[drawingKey(artifact.messageId, artifact.toolCallId)] = artifact
@@ -66,7 +67,7 @@ export class FollowedArtifacts {
     } catch (cause) {
       // A read ends unanswered once another takes its place, or once the
       // content key it was sent with changes.
-      if (controller.signal.aborted) return
+      if (signal.aborted) return
       publish({ status: 'failed', retry: () => void this.read(threadId) })
       logError("Failed to follow a chat's artifacts", cause, {
         component: 'FollowedArtifacts',
