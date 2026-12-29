@@ -1,3 +1,5 @@
+import { LOCK_FRAMES } from '@/components/onboarding/lock-frames'
+import { LogoLoading } from '@/components/ui/logo-loading'
 import { AUTH_ACTIVE_USER_CHANGED_EVENT } from '@/constants/auth-events'
 import {
   AUTH_ACTIVE_USER_ID,
@@ -12,6 +14,7 @@ import {
 } from '@/constants/storage-keys'
 import { useToast } from '@/hooks/use-toast'
 import { authTokenManager } from '@/services/auth'
+import { lockAccountStorage } from '@/services/auto-lock/vault'
 import { encryptionService } from '@/services/encryption/encryption-service'
 import {
   INFERENCE_KEY_HEADER,
@@ -24,7 +27,13 @@ import {
 } from '@/services/harness/provider'
 import { harnessAPI } from '@/services/harness/runtime'
 import { useCurrentWorkspace } from '@/services/workspaces'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  createPinLockBundle,
+  PIN_LOCK_MIN_KDF_ITERATIONS,
+} from '@tinfoilsh/passkey-kit'
+import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeTimeouts, SEALED, testSession } from './harness-fixture'
 
@@ -35,7 +44,10 @@ const { auth, account, secure, controlplane } = vi.hoisted(() => ({
     getToken: vi.fn<() => Promise<string | null>>(),
   },
   // The signed-in account's Clerk metadata.
-  account: { metadata: {} as Record<string, unknown> },
+  account: {
+    metadata: {} as Record<string, unknown>,
+    reload: vi.fn(async () => {}),
+  },
   secure: {
     fetch: vi.fn<(url: string, init: RequestInit) => Promise<Response>>(),
     ensureVerified: vi.fn(),
@@ -46,11 +58,14 @@ const { auth, account, secure, controlplane } = vi.hoisted(() => ({
 vi.mock('@clerk/react', () => ({
   useAuth: () => ({ ...auth }),
   useUser: () => ({
-    user: auth.userId ? { unsafeMetadata: account.metadata } : null,
+    user: auth.userId
+      ? {
+          id: auth.userId,
+          unsafeMetadata: account.metadata,
+          reload: account.reload,
+        }
+      : null,
   }),
-}))
-vi.mock('@/components/ui/logo-loading', () => ({
-  LogoLoading: () => <div data-testid="logo-loading" />,
 }))
 vi.mock('@/services/harness/client', async (importOriginal) => {
   const { HarnessClient } =
@@ -99,6 +114,7 @@ beforeEach(() => {
   auth.isLoaded = true
   auth.userId = null
   account.metadata = {}
+  account.reload.mockReset().mockResolvedValue(undefined)
   auth.getToken.mockReset().mockResolvedValue(null)
   secure.ensureVerified.mockReset().mockResolvedValue(undefined)
   secure.fetch.mockReset().mockImplementation(async (_url, init) => {
@@ -213,8 +229,10 @@ it('shows the loader without contacting services until Clerk loads', async () =>
     </HarnessProvider>,
   )
   expect(
-    screen.getByRole('status', { name: 'Loading your session' }),
-  ).toContainElement(screen.getByTestId('logo-loading'))
+    screen
+      .getByRole('status', { name: 'Loading your session' })
+      .querySelector('svg'),
+  ).toBeInTheDocument()
   expect(screen.queryByText('Connecting')).not.toBeInTheDocument()
   expect(controlplane).not.toHaveBeenCalled()
   expect(secure.fetch).not.toHaveBeenCalled()
@@ -597,6 +615,53 @@ describe('organization workspaces', () => {
       ]
     })
 
+  it('opens the same PIN lock and waits for chat before fading it out without another loading screen', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    vi.stubGlobal('IDBKeyRange', IDBKeyRange)
+    const bundle = await createPinLockBundle('0123', {
+      kdfIterations: PIN_LOCK_MIN_KDF_ITERATIONS,
+    })
+    await lockAccountStorage('user_alice', bundle)
+    const pending = Promise.withResolvers<Response>()
+    secure.fetch.mockImplementationOnce(() => pending.promise)
+    function Chat() {
+      const { session } = useHarness()
+      const [ready, setReady] = useState(false)
+      return ready ? (
+        <p>Chats ready</p>
+      ) : (
+        <LogoLoading isLoading={!session} onFinished={() => setReady(true)} />
+      )
+    }
+    const { container } = render(
+      <HarnessProvider>
+        <Chat />
+      </HarnessProvider>,
+    )
+    const lock = container.querySelector('path')!
+    const input = screen.getByLabelText('Unlock PIN')
+    expect(lock).toHaveAttribute('d', LOCK_FRAMES.at(-1))
+    expect(secure.fetch).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: '0123' } })
+    await waitFor(() => expect(secure.fetch).toHaveBeenCalledOnce())
+    await waitFor(() => expect(lock).toHaveAttribute('d', LOCK_FRAMES[0]))
+    expect(input).toBeDisabled()
+    expect(container.querySelectorAll('.app-shell')).toHaveLength(1)
+    expect(screen.queryByText('Chats ready')).not.toBeInTheDocument()
+    await act(async () =>
+      pending.resolve(
+        Response.json({
+          ...testSession,
+          user: { id: 'user_alice', anonymous: false },
+        }),
+      ),
+    )
+    await screen.findByText('Chats ready')
+    await waitFor(() => expect(lock).not.toBeInTheDocument())
+    expect(input).not.toBeInTheDocument()
+    expect(container.querySelector('.app-shell')).toBeNull()
+  })
+
   it('opens the workspace the tab chose with its seat’s chat access', async () => {
     sessionStorage.setItem(
       WORKSPACE_SELECTED,
@@ -614,6 +679,61 @@ describe('organization workspaces', () => {
       ['https://harness.example/v1/session', 'org_acme', 'org_acme-token'],
     ])
     expect(localStorage.getItem(AUTH_ACTIVE_USER_ID)).toBe('user_alice')
+  })
+
+  it('refreshes choices on window focus and stops when the account leaves', async () => {
+    const { unmount } = render(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await screen.findByText('Personal session for no organization')
+    fireEvent.focus(window)
+    expect(account.reload).toHaveBeenCalledOnce()
+    fireEvent(document, new Event('visibilitychange'))
+    expect(account.reload).toHaveBeenCalledOnce()
+    await act(async () => {})
+    fireEvent(document, new Event('visibilitychange'))
+    expect(account.reload).toHaveBeenCalledTimes(2)
+    unmount()
+    await act(async () => {})
+    fireEvent.focus(window)
+    fireEvent(document, new Event('visibilitychange'))
+    expect(account.reload).toHaveBeenCalledTimes(2)
+  })
+
+  it('defaults to credits, then follows an opt-out and re-enable for the current workspace only', async () => {
+    const { rerender } = render(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await screen.findByText('Personal session for no organization')
+    const mints = () =>
+      controlplane.mock.calls.map(([url]) => new URL(String(url)).search)
+    expect(mints()).toEqual(['?billing=credits'])
+    account.metadata = {
+      api_credits_enabled_personal: false,
+      api_credits_enabled_org_acme: true,
+    }
+    rerender(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await act(() => harnessAPI().client.renewCredential())
+    expect(mints().at(-1)).toBe('')
+    account.metadata = {
+      api_credits_enabled_personal: true,
+      api_credits_enabled_org_acme: false,
+    }
+    rerender(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await act(() => harnessAPI().client.renewCredential())
+    expect(mints().at(-1)).toBe('?billing=credits')
   })
 
   it('asks for chat access paid with API credits from the start in the workspace the account allows them, and only there', async () => {

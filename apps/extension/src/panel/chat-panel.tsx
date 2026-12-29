@@ -1,7 +1,7 @@
 import { useUser } from '@clerk/chrome-extension'
 import {
   creditsAllowed,
-  withCreditsAllowed,
+  saveCreditsChoice,
 } from '@tinfoil/chat-client/api-credits-consent'
 import type { CreditsOffer } from '@tinfoil/chat-client/chat-credential'
 import { acceptOf } from '@tinfoil/chat-client/composer'
@@ -485,9 +485,10 @@ export function ChatPanel({
 
   // The worker reads whether the account lets API credits pay past the
   // hourly limit from the extension's storage, as Clerk keeps it.
-  const paysWithCredits = user
-    ? creditsAllowed(user.unsafeMetadata, null)
-    : undefined
+  const paysWithCredits =
+    user && user.id === owner
+      ? creditsAllowed(user.unsafeMetadata, null)
+      : undefined
   useEffect(() => {
     if (paysWithCredits === undefined) return
     apiCreditsAllowed
@@ -604,10 +605,8 @@ export function ChatPanel({
   const rememberCredits = async () => {
     try {
       const kept = await apiCreditsAllowed.getValue()
-      if (!user || kept?.owner !== owner || !kept.allowed) return
-      await user.update({
-        unsafeMetadata: withCreditsAllowed(user.unsafeMetadata, null, true),
-      })
+      if (user?.id !== owner || kept?.owner !== owner || !kept.allowed) return
+      await saveCreditsChoice(user, null, true)
     } catch (cause) {
       logError('Unable to remember the choice to use API credits', cause)
       setError(
