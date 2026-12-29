@@ -24,6 +24,7 @@ import {
   API_CREDITS_URL,
   apiCreditsIndicator,
   apiCreditsTerms,
+  CONTINUE_WITH_CREDITS,
   creditsUnavailableNote,
   DECLINE_API_CREDITS,
   USE_API_CREDITS,
@@ -307,7 +308,7 @@ function CreditsCard({
           disabled={accepting}
           onClick={() => onAnswer(true)}
         >
-          {USE_API_CREDITS}
+          {CONTINUE_WITH_CREDITS}
         </Button>
       </div>
     </section>
@@ -406,7 +407,7 @@ export function ChatPanel({
   const [verificationOpen, setVerificationOpen] = useState(false)
   // The user is asked to accept the offer of API credits until this reset,
   // as long as the control plane still makes it.
-  const [creditsAsked, setCreditsAsked] = useState<number | null>(null)
+  const [dismissedCredits, setDismissedCredits] = useState<number | null>(null)
   const [acceptingCredits, setAcceptingCredits] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const composerRef = useRef<ComposerHandle>(null)
@@ -463,7 +464,7 @@ export function ChatPanel({
       ? creditsUnavailableNote(credits.reason)
       : undefined
   const creditsOffer =
-    credits?.mode === 'offered' && credits.until === creditsAsked
+    credits?.mode === 'offered' && credits.until !== dismissedCredits
       ? credits
       : undefined
   // The hourly limit gives way to the question of paying past it with API
@@ -609,14 +610,16 @@ export function ChatPanel({
       await saveCreditsChoice(user, null, true)
     } catch (cause) {
       logError('Unable to remember the choice to use API credits', cause)
-      setError(
-        'Your choice to use API credits was not saved, so other devices will ask again.',
-      )
+      setError('Couldn’t save your API credit setting. Try again in Settings.')
     }
   }
   // Returns whether the worker took the offer up.
   const acceptCredits = async () => {
-    if (!(await command({ kind: 'acceptCredits' }))) return false
+    if (
+      !creditsOffer ||
+      !(await command({ kind: 'acceptCredits', until: creditsOffer.until }))
+    )
+      return false
     void rememberCredits()
     return true
   }
@@ -899,7 +902,7 @@ export function ChatPanel({
                     <button
                       type="button"
                       className={NOTICE_BUTTON_CLASS_NAME}
-                      onClick={() => setCreditsAsked(offer.until)}
+                      onClick={() => setDismissedCredits(null)}
                     >
                       {USE_API_CREDITS}
                     </button>
@@ -946,14 +949,14 @@ export function ChatPanel({
               accepting={acceptingCredits}
               onAnswer={(accept) => {
                 if (!accept) {
-                  setCreditsAsked(null)
+                  setDismissedCredits(creditsOffer.until)
                   return
                 }
                 setAcceptingCredits(true)
                 // An offer that could not be taken up stays, to try again.
                 void acceptCredits().then((accepted) => {
                   setAcceptingCredits(false)
-                  if (accepted) setCreditsAsked(null)
+                  if (accepted) setDismissedCredits(creditsOffer.until)
                 })
               }}
             />

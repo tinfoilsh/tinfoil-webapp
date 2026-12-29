@@ -505,9 +505,14 @@ export function ChatInterface({
   const credits = useChatCredits()
   // The user is asked to accept the offer of API credits until this reset,
   // as long as the control plane still makes it.
-  const [creditsAsked, setCreditsAsked] = useState<number | null>(null)
+  const [dismissedCredits, setDismissedCredits] = useState<number | null>(null)
+  const [acceptingCredits, setAcceptingCredits] = useState(false)
+  const [creditFailure, setCreditFailure] = useState<{
+    until: number
+    message: string
+  } | null>(null)
   const creditsOffer =
-    credits?.mode === 'offered' && credits.until === creditsAsked
+    credits?.mode === 'offered' && credits.until !== dismissedCredits
       ? credits
       : null
   const dismissStreamError = thread.dismissError
@@ -1068,45 +1073,41 @@ export function ChatInterface({
   // Once the API credits are accepted, the send the hourly limit refused
   // goes again.
   const acceptCredits = async () => {
-    setCreditsAsked(null)
-    let accepted: boolean
+    if (!creditsOffer || acceptingCredits || !user || user.id !== api.userId)
+      return
+    const { until } = creditsOffer
+    if (until <= Date.now()) return
+    setAcceptingCredits(true)
+    setCreditFailure(null)
     try {
-      accepted = await api.acceptCredits()
+      // The account keeps the choice of the offer accepted, so no device asks
+      // again in this workspace.
+      // Permission to spend still expires at the specific reset shown here.
+      await saveCreditsChoice(user, api.client.workspace, true)
+      if (api.lifetime.signal.aborted || !(await api.acceptCredits(until)))
+        return
+      setDismissedCredits(until)
+      if (
+        streamError?.code === ERROR_CODES.quotaExhausted &&
+        streamError.kind === QUOTA_KINDS.hourly &&
+        openChatIdRef.current === currentChat.id
+      )
+        retryLastMessage()
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === 'AbortError') return
       logError('Failed to keep chatting with API credits', cause, {
         component: 'ChatInterface',
         action: 'acceptCredits',
       })
-      toast({
-        title: 'Failed to keep chatting with API credits',
-        description:
-          cause instanceof HarnessError ? cause.message : 'Please try again.',
-        variant: 'destructive',
+      setCreditFailure({
+        until,
+        message:
+          cause instanceof HarnessError
+            ? cause.message
+            : 'Failed to keep chatting with API credits. Try again.',
       })
-      return
-    }
-    if (
-      streamError?.code === ERROR_CODES.quotaExhausted &&
-      streamError.kind === QUOTA_KINDS.hourly
-    )
-      retryLastMessage()
-    // The account keeps the choice of the offer accepted, so no device asks
-    // again in this workspace.
-    if (!accepted || !user) return
-    try {
-      await saveCreditsChoice(user, api.client.workspace, true)
-    } catch (cause) {
-      logError('Failed to remember the choice to use API credits', cause, {
-        component: 'ChatInterface',
-        action: 'acceptCredits',
-      })
-      toast({
-        title: 'Your choice to use API credits was not saved',
-        description:
-          'API credits pay here, but other devices and later visits will ask again.',
-        variant: 'destructive',
-      })
+    } finally {
+      setAcceptingCredits(false)
     }
   }
   const compactChat = () => {
@@ -2895,8 +2896,24 @@ export function ChatInterface({
 
   const showChatLoading = isChatHydrating && !historyProblem
   // The hourly limit, or the API credits that pay past it in its place.
+  const creditPrompt = creditsOffer && (
+    <ApiCreditsConfirmation
+      offer={creditsOffer}
+      busy={acceptingCredits}
+      error={
+        creditFailure?.until === creditsOffer.until
+          ? creditFailure.message
+          : null
+      }
+      onConfirm={() => void acceptCredits()}
+      onCancel={() => {
+        setDismissedCredits(creditsOffer.until)
+        setCreditFailure(null)
+      }}
+    />
+  )
   const quotaNotice = (className: string, pillClassName?: string) =>
-    credits?.mode === 'credits' ? (
+    creditsOffer ? null : credits?.mode === 'credits' ? (
       <ApiCreditsIndicator
         until={credits.until}
         className={className}
@@ -2909,7 +2926,7 @@ export function ChatInterface({
         credits={credits}
         onUseCredits={
           credits?.mode === 'offered'
-            ? () => setCreditsAsked(credits.until)
+            ? () => setDismissedCredits(null)
             : undefined
         }
         className={className}
@@ -3859,6 +3876,8 @@ export function ChatInterface({
                               cloudSyncPrompt}
                             {showKeyErrorOnWelcome && streamErrorBanner}
                             {messageQueue}
+                            {windowWidth >= CONSTANTS.MOBILE_BREAKPOINT &&
+                              creditPrompt}
                           </>
                         }
                         uploadError={uploadError}
@@ -3957,6 +3976,7 @@ export function ChatInterface({
                         />
                       )}
                       {messageQueue}
+                      {creditPrompt}
                       <ChatInput
                         key={isChatHydrating ? 'loading' : 'ready'}
                         chatId={currentChat.id}
@@ -4145,11 +4165,6 @@ export function ChatInterface({
         isOpen={isSubscribePromptOpen}
         onClose={handleCloseSubscribePrompt}
         isSignedIn={!!isSignedIn}
-      />
-      <ApiCreditsConfirmation
-        offer={creditsOffer}
-        onConfirm={() => void acceptCredits()}
-        onCancel={() => setCreditsAsked(null)}
       />
     </div>
   )

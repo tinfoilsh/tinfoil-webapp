@@ -413,11 +413,10 @@ test('the hourly limit gives way to the offer of API credits, and comes back onl
     },
   })
   const offer = () =>
-    screen.queryByRole('region', { name: 'Keep chatting with API credits?' })
+    screen.queryByRole('region', { name: /continue with API credits/i })
   act(() =>
     answer({ type: 'state', view: limited({ mode: 'offered', until }) }),
   )
-  fireEvent.click(screen.getByRole('button', { name: 'Use API credits' }))
   expect(offer()).toBeInTheDocument()
   expect(screen.queryByText(error)).toBeNull()
 
@@ -427,16 +426,14 @@ test('the hourly limit gives way to the offer of API credits, and comes back onl
 
   fireEvent.click(screen.getByRole('button', { name: 'Use API credits' }))
   const accept = () =>
-    fireEvent.click(
-      within(offer()!).getByRole('button', { name: 'Use API credits' }),
-    )
+    fireEvent.click(within(offer()!).getByRole('button', { name: 'Continue' }))
   const accepted = () => {
     const commands = sent.filter((entry) => entry.type === 'command')
     return commands.at(-1)!
   }
   accept()
   expect(toWorkerSchema.parse(accepted())).toMatchObject({
-    command: { kind: 'acceptCredits' },
+    command: { kind: 'acceptCredits', until },
   })
   // The offer stays answered while the worker takes it up.
   const declining = () =>

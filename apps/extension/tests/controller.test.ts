@@ -1621,7 +1621,7 @@ test('a task the hourly limit stops is offered API credits, and goes on once the
     client.onCredits?.({ mode: 'credits', until: resetsAt })
     return true
   })
-  await controller.command({ kind: 'acceptCredits' })
+  await controller.command({ kind: 'acceptCredits', until: resetsAt })
   const resumed = await until((view) => view.task?.phase === 'completed')
   expect(client.acceptCredits).toHaveBeenCalledOnce()
   expect(turns).toHaveLength(2)

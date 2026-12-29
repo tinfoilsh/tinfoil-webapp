@@ -994,7 +994,7 @@ describe('organization workspaces', () => {
     expect(account.reload).toHaveBeenCalledTimes(2)
   })
 
-  it('defaults to credits, then follows an opt-out and re-enable for the current workspace only', async () => {
+  it('does not request paid access solely because the switch defaults on or is re-enabled', async () => {
     const { rerender } = render(
       <HarnessProvider>
         <WorkspaceStatus />
@@ -1003,7 +1003,7 @@ describe('organization workspaces', () => {
     await screen.findByText('Personal session for no organization')
     const mints = () =>
       controlplane.mock.calls.map(([url]) => new URL(String(url)).search)
-    expect(mints()).toEqual(['?billing=credits'])
+    expect(mints()).toEqual([''])
     account.metadata = {
       api_credits_enabled_personal: false,
       api_credits_enabled_org_acme: true,
@@ -1025,10 +1025,10 @@ describe('organization workspaces', () => {
       </HarnessProvider>,
     )
     await act(() => harnessAPI().client.renewCredential())
-    expect(mints().at(-1)).toBe('?billing=credits')
+    expect(mints()).toEqual(['', '', ''])
   })
 
-  it('asks for chat access paid with API credits from the start in the workspace the account allows them, and only there', async () => {
+  it('requires confirmation even in a workspace on the legacy allowlist', async () => {
     account.metadata = { api_credits_workspaces: ['org_acme'] }
     const { unmount } = render(
       <HarnessProvider>
@@ -1056,7 +1056,7 @@ describe('organization workspaces', () => {
     )
     const mints = () =>
       controlplane.mock.calls.map(([url]) => new URL(String(url)).search)
-    expect(mints()).toEqual(['', '?org_id=org_acme&billing=credits'])
+    expect(mints()).toEqual(['', '?org_id=org_acme'])
 
     // The user turns them off, as in settings on another device.
     account.metadata = { api_credits_workspaces: [] }

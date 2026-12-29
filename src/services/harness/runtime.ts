@@ -654,8 +654,8 @@ export class HarnessAPI {
 
   // Pays for chat with the workspace owner's API credits past the hourly
   // limit from now on, as the user accepted the control plane's offer.
-  acceptCredits() {
-    return this.client.acceptCredits(this.lifetime.signal)
+  acceptCredits(until: number) {
+    return this.client.acceptCredits(until, this.lifetime.signal)
   }
 
   // Sends a report of a reply as this API's account, or signed out. It ends
