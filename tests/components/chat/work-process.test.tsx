@@ -708,4 +708,52 @@ describe('WorkProcess while the run is active', () => {
       '[EU filings] Searching: AI Act Annex III',
     )
   })
+
+  it('places a center dot on both sides of the Bunker step count beside elapsed time', () => {
+    vi.useFakeTimers({ now: 25_000 })
+    const { rerender } = render(
+      <WorkProcess
+        blocks={[
+          {
+            type: 'bunker_step',
+            id: 'b1',
+            tool: 'remote_bash',
+            summary: 'Checking a wave interference frame',
+            status: 'running',
+            startedAt: 2_000,
+          },
+        ]}
+        isActive={true}
+        runningSteps={6}
+        isDarkMode={false}
+      />,
+    )
+    const header = getHeader()
+    expect(header.textContent).toBe(
+      'Working within a Tinfoil Bunker ·6 steps· 23s',
+    )
+    expect(header).toHaveAccessibleName(
+      'Working within a Tinfoil Bunker 6 steps 23s',
+    )
+
+    rerender(
+      <WorkProcess
+        blocks={[
+          {
+            type: 'bunker_step',
+            id: 'b1',
+            tool: 'remote_bash',
+            summary: 'Checking a wave interference frame',
+            status: 'completed',
+            startedAt: 2_000,
+            endedAt: 25_000,
+          },
+        ]}
+        isActive={false}
+        runningSteps={6}
+        isDarkMode={false}
+      />,
+    )
+    expect(getHeader().textContent).not.toContain('·')
+  })
 })

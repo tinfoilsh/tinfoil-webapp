@@ -298,7 +298,7 @@ export const WorkProcess = memo(function WorkProcess({
         )
       }
       detail={activity?.kind === 'action' ? activity.detail : undefined}
-      extra={isActive && bunkerStep && bunkerStepBadge(runningSteps)}
+      extra={isActive && bunkerStep && bunkerStepBadge(runningSteps, isActive)}
       isRunning={isActive}
       runningIcon={
         research ? (
