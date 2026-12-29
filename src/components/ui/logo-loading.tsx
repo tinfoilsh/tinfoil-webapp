@@ -3,12 +3,23 @@
 import { Logo } from '@/components/logo'
 import { PrivacyLock } from '@/components/onboarding/privacy-lock'
 import { motion, useReducedMotion } from 'framer-motion'
-import { useId, useState, type CSSProperties } from 'react'
+import {
+  createContext,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useState,
+  type CSSProperties,
+} from 'react'
 
 const OPEN_HOLD_S = 0.1
-const LOCK_CLOSE_DURATION_S = 0.25
-const ZOOM_OUT_DURATION_S = 0.15
-const ZOOM_OUT_SCALE = 0.25
+export const LOCK_SWING_DURATION_S = 0.25
+export const ZOOM_OUT_DURATION_S = 0.15
+export const ZOOM_OUT_SCALE = 0.25
+
+export const UnlockLoadingContext = createContext<(() => () => void) | null>(
+  null,
+)
 const LOADING_RING_SIZE = 64
 const LOADING_LOCK_SIZE = 32
 const RING_DASH_COUNT = 12
@@ -102,7 +113,7 @@ function LockAnimation({
         locked={!isLoading}
         startOpen={!reducedMotion}
         delay={OPEN_HOLD_S}
-        duration={LOCK_CLOSE_DURATION_S}
+        duration={LOCK_SWING_DURATION_S}
         onSettled={setClosed}
         className="h-8 w-8 text-content-primary"
       />
@@ -117,6 +128,14 @@ export function LogoLoading({
   isLoading?: boolean
   onFinished?: () => void
 }) {
+  const holdUnlock = useContext(UnlockLoadingContext)
+  useLayoutEffect(() => {
+    if (!holdUnlock) return
+    if (isLoading) return holdUnlock()
+    onFinished?.()
+  }, [holdUnlock, isLoading, onFinished])
+  if (holdUnlock) return null
+
   return (
     // The stylesheet's flex display reveals the lock once it can be centered.
     <div

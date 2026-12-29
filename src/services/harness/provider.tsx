@@ -1,9 +1,12 @@
 import { AutoLockScreen } from '@/components/auto-lock/auto-lock-screen'
-import { LogoLoading } from '@/components/ui/logo-loading'
+import { LogoLoading, UnlockLoadingContext } from '@/components/ui/logo-loading'
 import { AUTH_ACTIVE_USER_CHANGED_EVENT } from '@/constants/auth-events'
 import { toast } from '@/hooks/use-toast'
 import { authTokenManager, AuthTokenUnavailableError } from '@/services/auth'
-import { parseChatAutoLockMetadata } from '@/services/auto-lock/config'
+import {
+  parseChatAutoLockMetadata,
+  type ChatAutoLockConfig,
+} from '@/services/auto-lock/config'
 import {
   broadcastAutoLockEvent,
   hasAutoLockActivityHold,
@@ -178,6 +181,16 @@ export function HarnessProvider({
   const isAutoLocked = Boolean(
     !anonymous && userId && (lockedUserId === userId || persistedLockState),
   )
+  const [unlock, setUnlock] = useState<{
+    owner: string
+    config: ChatAutoLockConfig
+  } | null>(null)
+  const [loadingScreens, setLoadingScreens] = useState(0)
+  const holdUnlock = useCallback(() => {
+    setLoadingScreens((count) => count + 1)
+    return () => setLoadingScreens((count) => count - 1)
+  }, [])
+  if (unlock && (unlock.owner !== owner || isAutoLocked)) setUnlock(null)
   const lockingRef = useRef(false)
   const lastActivityRef = useRef(Date.now())
 
@@ -450,9 +463,13 @@ export function HarnessProvider({
         <LogoLoading />
       </div>
     )
-  if (isAutoLocked && userId) {
+  const active = !isAutoLocked && account === owner && sessionAPI
+  let lockScreen: ReactNode = null
+  if ((isAutoLocked || unlock) && userId) {
     const activeLockBundle =
-      persistedLockState?.bundle ?? autoLockConfig?.pin_bundle
+      persistedLockState?.bundle ??
+      unlock?.config.pin_bundle ??
+      autoLockConfig?.pin_bundle
     if (!activeLockBundle) {
       return (
         <div role="status" aria-label="Loading your session">
@@ -460,15 +477,28 @@ export function HarnessProvider({
         </div>
       )
     }
-    const effectiveConfig = {
+    const effectiveConfig = unlock?.config ?? {
       timeout_minutes: autoLockConfig?.timeout_minutes ?? 5,
       pin_bundle: activeLockBundle,
     }
-    return (
+    lockScreen = (
       <AutoLockScreen
+        key={owner}
         userId={userId}
         config={effectiveConfig}
-        onUnlocked={() => setLockedUserId(null)}
+        onUnlocked={() => {
+          if (identity.current !== userId) return
+          setUnlock({ owner, config: effectiveConfig })
+          setLockedUserId(null)
+        }}
+        transition={
+          unlock
+            ? {
+                ready: !!active && loadingScreens === 0,
+                onFinished: () => setUnlock(null),
+              }
+            : undefined
+        }
         onSignOut={
           auth.signOut
             ? () => {
@@ -488,18 +518,25 @@ export function HarnessProvider({
       />
     )
   }
-  if (account !== owner || !sessionAPI)
+  if (!active && !lockScreen)
     return (
       <div role="status" aria-label="Loading your session">
         <LogoLoading />
       </div>
     )
   return (
-    <AutoLockControlContext.Provider value={autoLockControlValue}>
-      <HarnessContext.Provider key={account} value={sessionAPI}>
-        {children}
-      </HarnessContext.Provider>
-    </AutoLockControlContext.Provider>
+    <>
+      {lockScreen}
+      {active && (
+        <AutoLockControlContext.Provider value={autoLockControlValue}>
+          <HarnessContext.Provider key={account} value={active}>
+            <UnlockLoadingContext.Provider value={unlock ? holdUnlock : null}>
+              {children}
+            </UnlockLoadingContext.Provider>
+          </HarnessContext.Provider>
+        </AutoLockControlContext.Provider>
+      )}
+    </>
   )
 }
 // The harness's view, with the profile's unset fields shown at the

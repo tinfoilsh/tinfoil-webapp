@@ -3,6 +3,11 @@
 import { Logo } from '@/components/logo'
 import { PrivacyLock } from '@/components/onboarding/privacy-lock'
 import {
+  LOCK_SWING_DURATION_S,
+  ZOOM_OUT_DURATION_S,
+  ZOOM_OUT_SCALE,
+} from '@/components/ui/logo-loading'
+import {
   clearChatAutoLock,
   isValidFourDigitPin,
   saveChatAutoLock,
@@ -19,6 +24,7 @@ import { logError } from '@/utils/error-handling'
 import { useUser } from '@clerk/react'
 import { createPinLockBundle } from '@tinfoilsh/passkey-kit'
 import { TfKey, TfPersonKey } from '@tinfoilsh/tinfoil-icons'
+import { motion, useReducedMotion } from 'framer-motion'
 import { useState } from 'react'
 import { PinCodeInput } from './pin-code-input'
 
@@ -32,6 +38,7 @@ interface AutoLockScreenProps {
   userId: string
   config: ChatAutoLockConfig
   onUnlocked: () => void
+  transition?: { ready: boolean; onFinished: () => void }
   onSignOut?: () => void
 }
 
@@ -39,6 +46,7 @@ export function AutoLockScreen({
   userId,
   config,
   onUnlocked,
+  transition,
   onSignOut,
 }: AutoLockScreenProps) {
   const { user } = useUser()
@@ -50,7 +58,11 @@ export function AutoLockScreen({
   const [firstNewPin, setFirstNewPin] = useState('')
   const [manualKey, setManualKey] = useState('')
   const [recoveredDek, setRecoveredDek] = useState<Uint8Array | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [working, setBusy] = useState(false)
+  const [lockClosed, setLockClosed] = useState(true)
+  const reducedMotion = useReducedMotion()
+  const busy = working || !!transition
+  const fading = transition?.ready && !lockClosed
   const [error, setError] = useState<string | null>(null)
 
   const hasRecovery = Boolean(config.pin_bundle.recovery)
@@ -248,10 +260,33 @@ export function AutoLockScreen({
   }
 
   return (
-    <div className="app-shell flex overflow-hidden bg-surface-chat-background">
+    <motion.div
+      className="app-shell z-[9999] flex overflow-hidden bg-surface-chat-background"
+      initial={false}
+      animate={fading ? 'finished' : 'waiting'}
+      variants={{ waiting: { opacity: 1 }, finished: { opacity: 0 } }}
+      transition={{
+        duration: reducedMotion ? 0 : ZOOM_OUT_DURATION_S,
+        ease: 'easeIn',
+      }}
+      onAnimationComplete={(state) => {
+        if (state === 'finished' && fading) transition?.onFinished()
+      }}
+      inert={!!transition}
+    >
       <div className="flex flex-1 flex-col items-center justify-center px-6">
         <div className="flex w-full max-w-sm flex-col items-center gap-6">
-          <div className="relative flex h-16 w-16 items-center justify-center text-content-primary">
+          <motion.div
+            className="relative flex h-16 w-16 items-center justify-center text-content-primary"
+            variants={{
+              waiting: { scale: 1 },
+              finished: { scale: reducedMotion ? 1 : ZOOM_OUT_SCALE },
+            }}
+            transition={{
+              duration: reducedMotion ? 0 : ZOOM_OUT_DURATION_S,
+              ease: 'easeIn',
+            }}
+          >
             <svg
               aria-hidden="true"
               viewBox="0 0 64 64"
@@ -270,10 +305,12 @@ export function AutoLockScreen({
             </svg>
             <PrivacyLock
               size={LOADING_LOCK_SIZE}
-              locked
+              locked={!transition}
+              duration={LOCK_SWING_DURATION_S}
+              onSettled={setLockClosed}
               className="h-8 w-8 text-content-primary"
             />
-          </div>
+          </motion.div>
 
           {view === 'pin' && (
             <div className="flex w-full flex-col items-center gap-4 text-center">
@@ -505,6 +542,6 @@ export function AutoLockScreen({
         <Logo className="h-5 w-auto dark:hidden" />
         <Logo dark className="hidden h-5 w-auto dark:block" />
       </div>
-    </div>
+    </motion.div>
   )
 }
