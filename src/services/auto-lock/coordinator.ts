@@ -2,7 +2,13 @@ import {
   AUTO_LOCK_LAST_ACTIVITY,
   AUTO_LOCK_STATE,
 } from '@/constants/storage-keys'
-import { useEffect } from 'react'
+import { createStore } from '@tinfoil/chat-client/store'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import {
+  AUTO_LOCK_METADATA_KEY,
+  clearChatAutoLock,
+  parseChatAutoLockMetadata,
+} from './config'
 import { readAutoLockState } from './vault'
 
 const CHANNEL_NAME = 'tinfoil-auto-lock'
@@ -21,6 +27,48 @@ interface StoredActivityRecord {
 let activeWorkCount = 0
 let lastWrittenActivityUserId: string | null = null
 let lastWrittenActivityAt = 0
+
+// A successful deletion takes effect even while Clerk still shows the old
+// bundle. Setting up another PIN creates a different public key.
+const disabledPin = createStore<{
+  userId: string
+  publicKeyHex: string
+} | null>(null)
+
+export function markPinDisabled(userId: string, publicKeyHex: string) {
+  disabledPin.set({ userId, publicKeyHex })
+}
+
+export function isPinDisabled(userId: string, publicKeyHex: string) {
+  const disabled = disabledPin.get()
+  return disabled?.userId === userId && disabled.publicKeyHex === publicKeyHex
+}
+
+export async function disableAutoLock(userId: string, publicKeyHex: string) {
+  await clearChatAutoLock()
+  markPinDisabled(userId, publicKeyHex)
+  clearLastActivity()
+}
+
+export function useAutoLockConfig(
+  user:
+    { id: string; publicMetadata: Record<string, unknown> } | null | undefined,
+) {
+  const raw = user?.publicMetadata?.[AUTO_LOCK_METADATA_KEY]
+  const config = useMemo(
+    () => parseChatAutoLockMetadata({ [AUTO_LOCK_METADATA_KEY]: raw }),
+    [raw],
+  )
+  const disabled = useSyncExternalStore(
+    disabledPin.subscribe,
+    () =>
+      !!user &&
+      !!config &&
+      isPinDisabled(user.id, config.pin_bundle.publicKeyHex),
+    () => false,
+  )
+  return disabled ? null : config
+}
 
 /**
  * Mark an ongoing activity (e.g., streaming response or voice conversation)
@@ -48,10 +96,8 @@ export function useAutoLockActivityHold(active: boolean): void {
   }, [active])
 }
 
-export function readLastActivityAt(userId: string): number | null {
-  if (typeof localStorage === 'undefined') return null
+function activityTime(userId: string, raw: string | null): number | null {
   try {
-    const raw = localStorage.getItem(AUTO_LOCK_LAST_ACTIVITY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<StoredActivityRecord>
     if (parsed.userId !== userId || typeof parsed.at !== 'number') return null
@@ -61,7 +107,16 @@ export function readLastActivityAt(userId: string): number | null {
   }
 }
 
-export function clearLastActivity(): void {
+export function readLastActivityAt(userId: string): number | null {
+  if (typeof localStorage === 'undefined') return null
+  try {
+    return activityTime(userId, localStorage.getItem(AUTO_LOCK_LAST_ACTIVITY))
+  } catch {
+    return null
+  }
+}
+
+function clearLastActivity(): void {
   lastWrittenActivityUserId = null
   lastWrittenActivityAt = 0
   if (typeof localStorage === 'undefined') return
@@ -115,6 +170,7 @@ export function subscribeAutoLockEvents(
     onLocked: () => void
     onUnlocked: () => void
     onActivity: (at: number) => void
+    onActivityCleared: () => void
   },
 ): () => void {
   const onStorage = (event: StorageEvent) => {
@@ -122,6 +178,13 @@ export function subscribeAutoLockEvents(
       if (readAutoLockState(userId)) handlers.onLocked()
       else handlers.onUnlocked()
     } else if (event.key === AUTO_LOCK_LAST_ACTIVITY) {
+      if (
+        event.newValue === null &&
+        activityTime(userId, event.oldValue) !== null
+      ) {
+        handlers.onActivityCleared()
+        return
+      }
       const at = readLastActivityAt(userId)
       if (at !== null) handlers.onActivity(at)
     }
@@ -151,6 +214,7 @@ export function subscribeAutoLockEvents(
 }
 
 export function resetAutoLockCoordinatorForTests(): void {
+  disabledPin.set(null)
   activeWorkCount = 0
   lastWrittenActivityUserId = null
   lastWrittenActivityAt = 0

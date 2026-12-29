@@ -8,14 +8,13 @@ import {
   ZOOM_OUT_SCALE,
 } from '@/components/ui/logo-loading'
 import {
-  clearChatAutoLock,
   isValidFourDigitPin,
   saveChatAutoLock,
   type ChatAutoLockConfig,
 } from '@/services/auto-lock/config'
 import {
   broadcastAutoLockEvent,
-  clearLastActivity,
+  disableAutoLock,
   recordActivity,
 } from '@/services/auto-lock/coordinator'
 import { unlockAccountStorage } from '@/services/auto-lock/vault'
@@ -69,7 +68,6 @@ export function AutoLockScreen({
 
   const finishUnlock = (mode: 'enabled' | 'disabled') => {
     if (mode === 'enabled') recordActivity(userId, { force: true })
-    else clearLastActivity()
     broadcastAutoLockEvent({ type: 'unlocked', userId })
     onUnlocked()
   }
@@ -241,10 +239,14 @@ export function AutoLockScreen({
     setBusy(true)
     setError(null)
     try {
-      await clearChatAutoLock()
+      await disableAutoLock(userId, config.pin_bundle.publicKeyHex)
       recoveredDek?.fill(0)
       setRecoveredDek(null)
-      await user?.reload()
+      await user?.reload().catch((cause) =>
+        logError('Failed to refresh account after disabling auto-lock', cause, {
+          component: 'AutoLockScreen',
+        }),
+      )
       finishUnlock('disabled')
     } catch (cause) {
       logError('Failed to disable auto-lock after recovery', cause, {

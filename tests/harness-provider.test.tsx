@@ -1,8 +1,10 @@
+import { AutoLockSettings } from '@/components/auto-lock/auto-lock-settings'
 import { LOCK_FRAMES } from '@/components/onboarding/lock-frames'
 import { LogoLoading } from '@/components/ui/logo-loading'
 import { AUTH_ACTIVE_USER_CHANGED_EVENT } from '@/constants/auth-events'
 import {
   AUTH_ACTIVE_USER_ID,
+  AUTO_LOCK_LAST_ACTIVITY,
   SETTINGS_CLOUD_SYNC_ENABLED,
   SETTINGS_CLOUD_SYNC_EXPLICITLY_DISABLED,
   USER_ENCRYPTION_KEY,
@@ -14,8 +16,19 @@ import {
 } from '@/constants/storage-keys'
 import { useToast } from '@/hooks/use-toast'
 import { authTokenManager } from '@/services/auth'
-import { lockAccountStorage } from '@/services/auto-lock/vault'
+import { AUTO_LOCK_METADATA_KEY } from '@/services/auto-lock/config'
+import {
+  readLastActivityAt,
+  resetAutoLockCoordinatorForTests,
+} from '@/services/auto-lock/coordinator'
+import {
+  clearAutoLockStateSync,
+  lockAccountStorage,
+  readAutoLockState,
+  stopLazyIndexedDBSweep,
+} from '@/services/auto-lock/vault'
 import { encryptionService } from '@/services/encryption/encryption-service'
+import { localThreadStore } from '@/services/harness/local-threads'
 import {
   INFERENCE_KEY_HEADER,
   WORKSPACE_HEADER,
@@ -26,8 +39,10 @@ import {
   useHarness,
 } from '@/services/harness/provider'
 import { harnessAPI } from '@/services/harness/runtime'
+import { indexedDBStorage } from '@/services/storage/indexed-db'
 import { useCurrentWorkspace } from '@/services/workspaces'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import * as passkeyKit from '@tinfoilsh/passkey-kit'
 import {
   createPinLockBundle,
   PIN_LOCK_MIN_KDF_ITERATIONS,
@@ -36,6 +51,7 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeTimeouts, SEALED, testSession } from './harness-fixture'
+import { storedThread } from './services/harness/thread-fixture'
 
 const { auth, account, secure, controlplane } = vi.hoisted(() => ({
   auth: {
@@ -46,7 +62,11 @@ const { auth, account, secure, controlplane } = vi.hoisted(() => ({
   // The signed-in account's Clerk metadata.
   account: {
     metadata: {} as Record<string, unknown>,
-    reload: vi.fn(async () => {}),
+    publicMetadata: {} as Record<string, unknown>,
+    reload:
+      vi.fn<
+        () => Promise<{ id: string; publicMetadata: Record<string, unknown> }>
+      >(),
   },
   secure: {
     fetch: vi.fn<(url: string, init: RequestInit) => Promise<Response>>(),
@@ -55,6 +75,9 @@ const { auth, account, secure, controlplane } = vi.hoisted(() => ({
   controlplane: vi.fn<typeof fetch>(),
 }))
 
+vi.mock('@tinfoilsh/passkey-kit', async (original) => ({
+  ...(await original<typeof import('@tinfoilsh/passkey-kit')>()),
+}))
 vi.mock('@clerk/react', () => ({
   useAuth: () => ({ ...auth }),
   useUser: () => ({
@@ -62,6 +85,7 @@ vi.mock('@clerk/react', () => ({
       ? {
           id: auth.userId,
           unsafeMetadata: account.metadata,
+          publicMetadata: account.publicMetadata,
           reload: account.reload,
         }
       : null,
@@ -114,7 +138,11 @@ beforeEach(() => {
   auth.isLoaded = true
   auth.userId = null
   account.metadata = {}
-  account.reload.mockReset().mockResolvedValue(undefined)
+  account.publicMetadata = {}
+  account.reload.mockReset().mockImplementation(async () => ({
+    id: auth.userId!,
+    publicMetadata: account.publicMetadata,
+  }))
   auth.getToken.mockReset().mockResolvedValue(null)
   secure.ensureVerified.mockReset().mockResolvedValue(undefined)
   secure.fetch.mockReset().mockImplementation(async (_url, init) => {
@@ -614,6 +642,172 @@ describe('organization workspaces', () => {
         headers.get(INFERENCE_KEY_HEADER),
       ]
     })
+
+  describe('idle PIN lock', () => {
+    const userId = 'user_alice'
+    const minute = 60_000
+    const chat = () => (
+      <HarnessProvider>
+        <WorkspaceStatus />
+        <AutoLockSettings isDarkMode isSignedIn />
+      </HarnessProvider>
+    )
+    let view: ReturnType<typeof render>
+
+    beforeEach(async () => {
+      vi.stubGlobal('indexedDB', new IDBFactory())
+      vi.stubGlobal('IDBKeyRange', IDBKeyRange)
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+      account.publicMetadata[AUTO_LOCK_METADATA_KEY] = {
+        timeout_minutes: 1,
+        pin_bundle: await createPinLockBundle('0123', {
+          kdfIterations: PIN_LOCK_MIN_KDF_ITERATIONS,
+        }),
+      }
+      view = render(chat())
+      await screen.findByText('Personal session for no organization')
+      expect(readLastActivityAt(userId)).toBe(Date.now())
+    })
+
+    afterEach(async () => {
+      vi.useRealTimers()
+      await stopLazyIndexedDBSweep()
+      clearAutoLockStateSync()
+      indexedDBStorage.closeConnection()
+      resetAutoLockCoordinatorForTests()
+    })
+
+    function turnOff() {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Turn off auto-lock' }),
+      )
+      fireEvent.change(screen.getByLabelText('Current PIN'), {
+        target: { value: '0123' },
+      })
+    }
+
+    it('stops the one-minute timer even if Clerk still shows the disabled PIN', async () => {
+      controlplane.mockResolvedValueOnce(Response.json({ auto_lock: null }))
+      turnOff()
+      await screen.findByText('Auto-lock disabled.')
+      expect(readLastActivityAt(userId)).toBeNull()
+
+      await act(() => vi.advanceTimersByTimeAsync(minute * 2))
+      fireEvent(document, new Event('visibilitychange'))
+      fireEvent.keyDown(window, { key: 'a' })
+      expect(readLastActivityAt(userId)).toBeNull()
+      expect(readAutoLockState(userId)).toBeNull()
+      expect(screen.queryByLabelText('Unlock PIN')).toBeNull()
+      expect(
+        screen.getByRole('button', { name: 'Set up auto-lock PIN' }),
+      ).toBeEnabled()
+
+      const replacement = await createPinLockBundle('5678', {
+        kdfIterations: PIN_LOCK_MIN_KDF_ITERATIONS,
+      })
+      account.publicMetadata[AUTO_LOCK_METADATA_KEY] = {
+        timeout_minutes: 1,
+        pin_bundle: replacement,
+      }
+      view.rerender(chat())
+      expect(readLastActivityAt(userId)).toBe(Date.now())
+      await act(() => vi.advanceTimersByTimeAsync(minute))
+      expect(await screen.findByLabelText('Unlock PIN')).toBeEnabled()
+      expect(readAutoLockState(userId)?.publicKeyHex).toBe(
+        replacement.publicKeyHex,
+      )
+    })
+
+    it('keeps the one-minute lock armed if the server refuses to disable it', async () => {
+      controlplane.mockResolvedValueOnce(
+        Response.json({ error: 'Change refused' }, { status: 403 }),
+      )
+      turnOff()
+      await screen.findByText('Change refused')
+      await act(() => vi.advanceTimersByTimeAsync(minute))
+      expect(await screen.findByLabelText('Unlock PIN')).toBeEnabled()
+      expect(readAutoLockState(userId)?.lockedAt).toBe(Date.now())
+    })
+
+    function clearActivityInAnotherTab() {
+      const oldValue = localStorage.getItem(AUTO_LOCK_LAST_ACTIVITY)
+      localStorage.removeItem(AUTO_LOCK_LAST_ACTIVITY)
+      fireEvent(
+        window,
+        new StorageEvent('storage', {
+          key: AUTO_LOCK_LAST_ACTIVITY,
+          oldValue,
+          newValue: null,
+        }),
+      )
+    }
+
+    async function reachIdleDeadlineDuringRefresh() {
+      const check =
+        Promise.withResolvers<Awaited<ReturnType<typeof account.reload>>>()
+      account.reload.mockReturnValueOnce(check.promise)
+      await act(() => vi.advanceTimersByTimeAsync(minute - 1))
+      clearActivityInAnotherTab()
+      await act(() => vi.advanceTimersByTimeAsync(1))
+      expect(screen.getByRole('button', { name: 'Lock now' })).toBeEnabled()
+      expect(readAutoLockState(userId)).toBeNull()
+      return check
+    }
+
+    it('refreshes the PIN setting when another tab clears this account’s activity', async () => {
+      const check = await reachIdleDeadlineDuringRefresh()
+      await act(async () => check.resolve({ id: userId, publicMetadata: {} }))
+      await screen.findByRole('button', { name: 'Set up auto-lock PIN' })
+      await act(() => vi.advanceTimersByTimeAsync(minute * 2))
+      expect(readAutoLockState(userId)).toBeNull()
+      expect(screen.queryByLabelText('Unlock PIN')).toBeNull()
+    })
+
+    it.each(['enabled', 'offline'])(
+      'rechecks an overdue lock after a pending refresh ends (%s)',
+      async (state) => {
+        const check = await reachIdleDeadlineDuringRefresh()
+        await act(async () => {
+          if (state === 'offline') check.reject(new Error('Offline'))
+          else
+            check.resolve({
+              id: userId,
+              publicMetadata: account.publicMetadata,
+            })
+        })
+        expect(await screen.findByLabelText('Unlock PIN')).toBeEnabled()
+        expect(readAutoLockState(userId)?.lockedAt).toBe(Date.now())
+      },
+    )
+
+    it('discards an unfinished lock before it can write a vault for a disabled PIN', async () => {
+      const started = Promise.withResolvers<void>()
+      const resume = Promise.withResolvers<void>()
+      const seal = passkeyKit.sealForPinLock
+      vi.spyOn(passkeyKit, 'sealForPinLock').mockImplementationOnce(
+        async (...args) => {
+          const sealed = await seal(...args)
+          started.resolve()
+          await resume.promise
+          return sealed
+        },
+      )
+      localStorage.setItem(USER_ENCRYPTION_KEY, PERSONAL_KEY)
+      account.reload.mockResolvedValueOnce({ id: userId, publicMetadata: {} })
+      await act(() => vi.advanceTimersByTimeAsync(minute))
+      await started.promise
+      clearActivityInAnotherTab()
+      await screen.findByRole('button', { name: 'Set up auto-lock PIN' })
+      await act(async () => resume.resolve())
+      expect(readAutoLockState(userId)).toBeNull()
+      expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBe(PERSONAL_KEY)
+      expect(screen.queryByLabelText('Unlock PIN')).toBeNull()
+      const store = localThreadStore('device')
+      const thread = storedThread('after-cancellation')
+      await store.add(thread, new Map())
+      expect(await store.get(thread.id)).toEqual(thread)
+    })
+  })
 
   it('opens the same PIN lock and waits for chat before fading it out without another loading screen', async () => {
     vi.stubGlobal('indexedDB', new IDBFactory())

@@ -3,15 +3,14 @@
 import { cn } from '@/components/ui/utils'
 import {
   AUTO_LOCK_TIMEOUT_OPTIONS,
-  clearChatAutoLock,
   isValidFourDigitPin,
-  parseChatAutoLockMetadata,
   saveChatAutoLock,
   type AutoLockTimeoutMinutes,
 } from '@/services/auto-lock/config'
 import {
-  clearLastActivity,
+  disableAutoLock,
   recordActivity,
+  useAutoLockConfig,
 } from '@/services/auto-lock/coordinator'
 import { verifyCurrentPinForAccount } from '@/services/auto-lock/vault'
 import { encryptionService } from '@/services/encryption/encryption-service'
@@ -46,9 +45,7 @@ export function AutoLockSettings({
 }: AutoLockSettingsProps) {
   const { user } = useUser()
   const autoLockControl = useAutoLockControl()
-  const config = isSignedIn
-    ? parseChatAutoLockMetadata(user?.publicMetadata)
-    : null
+  const config = useAutoLockConfig(isSignedIn ? user : null)
 
   const [flow, setFlow] = useState<SettingsFlow>('idle')
   const [pinStep, setPinStep] = useState<PinStep>('enter')
@@ -228,15 +225,19 @@ export function AutoLockSettings({
   }
 
   const performDisable = async () => {
+    if (!user || !config) return
     setBusy(true)
     setError(null)
     setNotice(null)
     try {
-      await clearChatAutoLock()
-      clearLastActivity()
-      await user?.reload()
+      await disableAutoLock(user.id, config.pin_bundle.publicKeyHex)
       resetForm()
       setNotice('Auto-lock disabled.')
+      await user.reload().catch((cause) =>
+        logError('Failed to refresh account after disabling auto-lock', cause, {
+          component: 'AutoLockSettings',
+        }),
+      )
     } catch (cause) {
       logError('Failed to disable auto-lock', cause, {
         component: 'AutoLockSettings',

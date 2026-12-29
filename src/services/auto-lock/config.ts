@@ -12,7 +12,7 @@ export const AUTO_LOCK_PIN_LENGTH = 4
 export const AUTO_LOCK_METADATA_KEY = 'chat_auto_lock'
 
 const AUTO_LOCK_PATH = '/api/app/auto-lock'
-const AUTO_LOCK_REQUEST_TIMEOUT_MS = 15_000
+export const AUTO_LOCK_REQUEST_TIMEOUT_MS = 15_000
 const FOUR_DIGIT_PIN_PATTERN = /^\d{4}$/
 
 export interface ChatAutoLockConfig {
