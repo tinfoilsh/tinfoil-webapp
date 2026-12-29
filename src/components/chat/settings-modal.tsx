@@ -4210,10 +4210,10 @@ ${encryptionKey.replace('key_', '')}
                               </ImportStep>
                               <ImportStep step={4}>
                                 Choose Conversations for the full ZIP or all
-                                conversation ZIPs. You can also select the JSON
-                                files inside. Choose Projects for separate
-                                project files. Project chats import as regular
-                                chats.
+                                conversation ZIPs. Choose Projects to import
+                                only projects from a ZIP. You can also select
+                                the JSON files inside. Project chats import as
+                                regular chats.
                               </ImportStep>
                               <ClaudeImportFiles
                                 conversationsRef={
