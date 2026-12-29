@@ -3017,13 +3017,20 @@ describe('chat paid with API credits past the hourly limit', () => {
       code: 'QUOTA_EXHAUSTED',
     })
     await expect(client.acceptCredits(until)).rejects.toThrow(/expired/)
+    controlplane.mockImplementationOnce(async () =>
+      capped(until, { available: true }),
+    )
+    await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
     expect(mints(controlplane)).toEqual([
       '',
       '?billing=credits',
       '',
       '?billing=credits',
+      '',
     ])
-    expect(access(secure)).not.toContain('expired')
+    expect(access(secure)).toEqual([null, null])
   })
 
   it('allows no credits for an offer that lapsed before it was accepted', async () => {
