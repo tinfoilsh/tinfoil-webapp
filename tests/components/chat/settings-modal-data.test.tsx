@@ -1,4 +1,5 @@
 import { SettingsModal } from '@/components/chat/settings-modal'
+import { SETTINGS_LOCAL_ONLY_MODE_ENABLED } from '@/constants/storage-keys'
 import { localThreadStore } from '@/services/harness/local-threads'
 import { HarnessError } from '@/services/harness/sse'
 import type { ErrorAction, ErrorCode } from '@/services/harness/types'
@@ -740,6 +741,75 @@ describe('importing chats from the Data tab', () => {
     fireEvent.click(screen.getByRole('button', { name: label }))
     await waitFor(() => expect(page.toast).toHaveBeenCalled())
   }
+
+  it('uses one Tinfoil picker and imports to the cloud even when the Local tab is enabled', async () => {
+    connect({ cloud: true })
+    localStorage.setItem(SETTINGS_LOCAL_ONLY_MODE_ENABLED, 'true')
+    answerImport([], { jobId: 'cloud-import', warnings: [] })
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/projects/list')
+        return { projects: [], nextCursor: null }
+      if (path !== '/v1/import/status') throw new Error(`Unexpected ${path}`)
+      return { status: 'completed', imported: 1, failed: 0, total: 1 }
+    })
+    renderData({ isPremium: true, encryptionKey: KEY })
+    const toggle = screen.getByRole('button', { name: /^Import from Tinfoil/ })
+    fireEvent.click(toggle)
+    const panel = document.getElementById(
+      toggle.getAttribute('aria-controls')!,
+    )!
+    expect(within(panel).queryByRole('checkbox')).toBeNull()
+    const inputs =
+      panel.querySelectorAll<HTMLInputElement>('input[type="file"]')
+    expect(inputs).toHaveLength(1)
+    expect(inputs[0].accept.split(',')).toEqual(
+      expect.arrayContaining(['.zip', '.json']),
+    )
+    const file = new File(['[{"title":"Plants"}]'], 'tinfoil.json', {
+      type: 'application/json',
+    })
+    pickFiles('Tinfoil', [file])
+
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('Import complete.'),
+    )
+    expect(await sentForm()).toEqual({
+      path: '/v1/import',
+      parts: [
+        ['options', { target: 'cloud', key: KEY }],
+        ['file', file.name, file.type, await file.text()],
+      ],
+    })
+    expect(
+      client.post.mock.calls.map(([path, input]) => [path, input]),
+    ).toEqual([
+      ['/v1/import/status', { jobId: 'cloud-import' }],
+      ['/v1/projects/list', { key: KEY, cursor: null }],
+    ])
+  })
+
+  it('keeps a Tinfoil import on this device when sync is off despite having a key', async () => {
+    connect()
+    answerImport([importedLine], { jobId: null, warnings: [] })
+    renderData({ isPremium: true, encryptionKey: KEY })
+
+    pickFiles('Tinfoil', [
+      new File(['archive'], 'tinfoil-chats.zip', { type: 'application/zip' }),
+    ])
+
+    expect(
+      await screen.findByText('chats on this device: 1 imported, 0 skipped'),
+    ).toBeVisible()
+    expect(await sentForm()).toEqual({
+      path: '/v1/import',
+      parts: [
+        ['options', { target: 'device' }],
+        ['file', 'tinfoil-chats.zip', 'application/zip', 'archive'],
+      ],
+    })
+    expect(await localThreadStore('device').get(imported.id)).toEqual(imported)
+    expect(client.post).not.toHaveBeenCalled()
+  })
 
   it('stores the chats the chat service returns on this device without cloud sync', async () => {
     connect()

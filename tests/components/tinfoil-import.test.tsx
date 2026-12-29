@@ -1,4 +1,4 @@
-import { NativeBackupRestore } from '@/components/chat/native-backup-restore'
+import { TinfoilImport } from '@/components/chat/tinfoil-import'
 import { localThreadStore } from '@/services/harness/local-threads'
 import type { StoredThread } from '@/services/harness/types'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -105,19 +105,15 @@ async function sentOptions() {
 const listed = () =>
   screen.getAllByRole('listitem').map((item) => item.textContent)
 
-describe('NativeBackupRestore', () => {
-  it('honors its availability gate without displaying a plaintext warning', () => {
+describe('TinfoilImport', () => {
+  it('waits for the account before offering a file picker', () => {
     signIn()
-    const { rerender } = render(
-      <NativeBackupRestore available={false} ownerId="alice" />,
-    )
+    const { rerender } = render(<TinfoilImport destination="cloud" />)
     expect(
-      screen.queryByRole('button', { name: 'Restore Tinfoil Backup' }),
+      screen.queryByRole('button', { name: 'Select File' }),
     ).not.toBeInTheDocument()
-    rerender(<NativeBackupRestore available ownerId="alice" />)
-    expect(
-      screen.getByRole('button', { name: 'Restore Tinfoil Backup' }),
-    ).toBeVisible()
+    rerender(<TinfoilImport destination="cloud" ownerId="alice" />)
+    expect(screen.getByRole('button', { name: 'Select File' })).toBeVisible()
     expect(screen.queryByText(/plaintext backup/i)).not.toBeInTheDocument()
   })
 
@@ -143,8 +139,8 @@ describe('NativeBackupRestore', () => {
     const chatsUpdated = vi.fn()
     const projectsUpdated = vi.fn()
     const { container } = render(
-      <NativeBackupRestore
-        available
+      <TinfoilImport
+        destination="cloud"
         ownerId="alice"
         onChatsUpdated={chatsUpdated}
         onProjectsUpdated={projectsUpdated}
@@ -154,7 +150,7 @@ describe('NativeBackupRestore', () => {
     selectArchive(container)
 
     expect(
-      await screen.findByText('Backup restored with warnings.'),
+      await screen.findByText('Import finished with warnings.'),
     ).toBeVisible()
     expect(await sentOptions()).toEqual({
       path: '/v1/import',
@@ -201,20 +197,18 @@ describe('NativeBackupRestore', () => {
       },
     })
     const { container } = render(
-      <NativeBackupRestore available ownerId="alice" />,
+      <TinfoilImport destination="cloud" ownerId="alice" />,
     )
 
     selectArchive(container)
 
-    expect(
-      await screen.findByText('Backup restored successfully.'),
-    ).toBeVisible()
+    expect(await screen.findByText('Import complete.')).toBeVisible()
     expect(listed()).toEqual([
       'cloud chats: 2 imported, 0 skipped, 0 failed, 0 blocked',
     ])
   })
 
-  it('restores to the cloud without cloud sync, as with it, skipping device chats it holds', async () => {
+  it('restores to the cloud on request without sync, skipping device chats it holds', async () => {
     signIn()
     answerRestore([deviceChat], { jobId: 'job-1', warnings: [] })
     answerStatus({
@@ -225,14 +219,15 @@ describe('NativeBackupRestore', () => {
       counts: { project: { imported: 1, skipped: 0, failed: 0, blocked: 0 } },
     })
     const { container } = render(
-      <NativeBackupRestore available ownerId="alice" />,
+      <TinfoilImport destination="choice" ownerId="alice" />,
     )
 
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: 'Import to my encrypted account' }),
+    )
     selectArchive(container)
 
-    expect(
-      await screen.findByText('Backup restored successfully.'),
-    ).toBeVisible()
+    expect(await screen.findByText('Import complete.')).toBeVisible()
     expect((await sentOptions()).options).toEqual({
       target: 'cloud',
       key: KEY,
@@ -266,7 +261,7 @@ describe('NativeBackupRestore', () => {
       failureReason: 'timeout',
     })
     const { container } = render(
-      <NativeBackupRestore available ownerId="alice" />,
+      <TinfoilImport destination="cloud" ownerId="alice" />,
     )
 
     selectArchive(container)
@@ -285,16 +280,16 @@ describe('NativeBackupRestore', () => {
     signIn({ cloud: true })
     holdRestore()
     const { container } = render(
-      <NativeBackupRestore available ownerId="alice" />,
+      <TinfoilImport destination="cloud" ownerId="alice" />,
     )
     selectArchive(container)
-    expect(screen.getByText('Uploading backup...')).toBeVisible()
+    expect(screen.getByText('Uploading file...')).toBeVisible()
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
     await waitFor(() => expect(requestSignal().aborted).toBe(true))
     expect(
-      await screen.findByRole('button', { name: 'Restore Tinfoil Backup' }),
+      await screen.findByRole('button', { name: 'Select File' }),
     ).toBeEnabled()
   })
 
@@ -308,7 +303,7 @@ describe('NativeBackupRestore', () => {
       failed: 0,
       total: 1,
     })
-    const view = render(<NativeBackupRestore available ownerId="alice" />)
+    const view = render(<TinfoilImport destination="cloud" ownerId="alice" />)
     selectArchive(view.container)
 
     expect(
@@ -320,27 +315,29 @@ describe('NativeBackupRestore', () => {
     expect(screen.getByRole('status')).toHaveTextContent(
       "The enclave restore continues. We'll email you when it finishes.",
     )
-    view.rerender(<NativeBackupRestore available={false} ownerId="alice" />)
+    view.rerender(<TinfoilImport destination="cloud" />)
     expect(requestSignal().aborted).toBe(true)
   })
 
   it("ends a restore when the account changes, clearing the old account's selection", async () => {
     signIn({ cloud: true })
     holdRestore()
-    const view = render(<NativeBackupRestore available ownerId="alice" />)
+    const view = render(<TinfoilImport destination="choice" ownerId="alice" />)
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: 'Import to my encrypted account' }),
+    )
     const input = selectArchive(view.container)
     await waitFor(() => expect(client.multipart).toHaveBeenCalledOnce())
     expect(input.value).not.toBe('')
-    expect(
-      screen.getByRole('button', { name: 'Restore Tinfoil Backup' }),
-    ).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Select File' })).toBeDisabled()
 
-    view.rerender(<NativeBackupRestore available ownerId="bob" />)
+    view.rerender(<TinfoilImport destination="choice" ownerId="bob" />)
 
     expect(requestSignal().aborted).toBe(true)
     expect(input.value).toBe('')
     expect(
-      screen.getByRole('button', { name: 'Restore Tinfoil Backup' }),
-    ).toBeEnabled()
+      screen.getByRole('checkbox', { name: 'Import to my encrypted account' }),
+    ).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Select File' })).toBeEnabled()
   })
 })
