@@ -3490,6 +3490,11 @@ export interface components {
     }
     /** @description Where a reseal stands. A client treats a status it does not know as running. */
     ResealStatus: ('running' | 'complete' | 'failed') | string
+    /**
+     * @description Use projects with a content key to store only Claude projects and their documents in the cloud. This target never imports chats, even from a combined export.
+     * @enum {string}
+     */
+    ImportTarget: 'device' | 'cloud' | 'projects'
     /** @description One line of a device import. */
     ImportLine: {
       /** @description A device chat. Attachments carry available originals as originalBase64. */

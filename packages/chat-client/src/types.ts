@@ -18,6 +18,7 @@ export type RecordValue = { [key: string]: Json }
 
 export type ErrorCode = Schemas['ErrorCode']
 export type ErrorAction = Schemas['ErrorAction']
+export type ImportTarget = Schemas['ImportTarget']
 
 // The codes of errors this client meets on its own, which the harness never
 // sends.

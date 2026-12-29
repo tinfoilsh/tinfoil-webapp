@@ -58,7 +58,7 @@ const ARCHIVE_ERROR_COPY: Record<string, string> = {
   [ERROR_CODES.tempSpaceBusy]:
     'The chat service is busy with other archives. Try again shortly.',
   [ERROR_CODES.projectsRequireCloud]:
-    'This file includes projects, which are kept in the cloud. Turn on cloud sync, then try again.',
+    'This import accepts chats only. Select the conversations ZIP or JSON files.',
   [ERROR_CODES.importInvalid]:
     'This file could not be read. Select a Tinfoil backup or a ChatGPT, Claude, or Tinfoil export as you downloaded it.',
   [ERROR_CODES.importTooLarge]:

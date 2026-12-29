@@ -6,6 +6,7 @@ import {
   type ImportStatusResponse,
 } from '@/services/harness/archives'
 import { localThreadStore } from '@/services/harness/local-threads'
+import { harnessAPI } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import type { StoredThread } from '@/services/harness/types'
 import { indexedDBStorage } from '@/services/storage/indexed-db'
@@ -297,6 +298,7 @@ describe('runImports', () => {
       status: { ...job('running'), jobId: 'job-3' },
       fileIndex: 2,
       imported: 7,
+      projectsImported: 0,
       skipped: 0,
       interrupted: false,
       warnings: [
@@ -362,10 +364,28 @@ describe('runImports', () => {
       status: { ...failed, jobId: 'job-1' },
       fileIndex: 0,
       imported: 0,
+      projectsImported: 0,
       skipped: 0,
       interrupted: false,
       warnings: ['user.json had a note'],
     })
+  })
+
+  it('does not upload the next part after Cloud Sync invalidates the key', async () => {
+    statuses = { 'job-1': [job('running'), job('completed', 2)] }
+    const result = runImports(
+      'cloud',
+      [namedFile('conversations-000.zip'), namedFile('conversations-001.zip')],
+      { wait: async () => harnessAPI().invalidateKey() },
+    )
+    await expect(result).rejects.toMatchObject({
+      name: 'ImportSequenceError',
+      cause: { name: 'AbortError' },
+    })
+    expect(events).toEqual([
+      'upload conversations-000.zip as job-1',
+      'status job-1 running',
+    ])
   })
 
   it('reports a job that was lost as interrupted without starting the next', async () => {
@@ -395,6 +415,7 @@ describe('runImports', () => {
       status: { ...running, jobId: 'job-1' },
       fileIndex: 0,
       imported: 0,
+      projectsImported: 0,
       skipped: 0,
       interrupted: true,
       warnings: ['conversations.json had a note', 'a chat had no messages'],
@@ -440,7 +461,14 @@ describe('runImports', () => {
     )
     statuses = {
       'job-1': [
-        job('running', 0, { warnings: ['a chat had no messages'] }),
+        job('running', 6, {
+          counts: {
+            chat: { imported: 1, skipped: 0, failed: 0, blocked: 0 },
+            project: { imported: 2, skipped: 0, failed: 0, blocked: 0 },
+            document: { imported: 3, skipped: 0, failed: 0, blocked: 0 },
+          },
+          warnings: ['a chat had no messages'],
+        }),
         ...Array.from({ length: 5 }, () => unreachable),
       ],
     }
@@ -457,7 +485,8 @@ describe('runImports', () => {
     expect(error).toBeInstanceOf(ImportSequenceError)
     expect(error).toMatchObject({
       fileIndex: 0,
-      imported: 0,
+      imported: 1,
+      projectsImported: 2,
       warnings: ['conversations-000.json had a note', 'a chat had no messages'],
     })
     expect((error as Error).cause).toBe(unreachable)
@@ -538,6 +567,7 @@ describe('runImports', () => {
       status: null,
       fileIndex: 1,
       imported: 2,
+      projectsImported: 0,
       skipped: 0,
       interrupted: false,
       warnings: [],
