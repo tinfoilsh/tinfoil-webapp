@@ -613,24 +613,28 @@ export function ChatPanel({
   // The account keeps the choice of an offer the worker took up, which it
   // keeps itself, so no device or client asks again.
   const rememberCredits = async () => {
+    if (user?.id !== owner) {
+      setError('Sign in again to use API credits.')
+      return false
+    }
     try {
-      const kept = await apiCreditsAllowed.getValue()
-      if (user?.id !== owner || kept?.owner !== owner || !kept.allowed) return
       await saveCreditsChoice(user, null, true)
+      return true
     } catch (cause) {
       logError('Unable to remember the choice to use API credits', cause)
-      setError('Couldn’t save your API credit setting. Try again in Settings.')
+      setError('Couldn’t save your API credit setting. Try again.')
+      return false
     }
   }
   // Returns whether the worker took the offer up.
   const acceptCredits = async () => {
     if (
       !creditsOffer ||
-      !(await command({ kind: 'acceptCredits', until: creditsOffer.until }))
+      creditsOffer.until <= Date.now() ||
+      !(await rememberCredits())
     )
       return false
-    void rememberCredits()
-    return true
+    return command({ kind: 'acceptCredits', until: creditsOffer.until })
   }
   // Has the worker send a message as the chat's next turn. Returns whether
   // it took the message.
