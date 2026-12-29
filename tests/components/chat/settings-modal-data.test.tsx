@@ -999,6 +999,16 @@ describe('importing chats from the Data tab', () => {
     expect(
       await screen.findByText(/no conversations or projects/),
     ).toBeInTheDocument()
+    pickFiles('Claude', [
+      new File(
+        [JSON.stringify({ created_at: 'unknown', data_files: [part] })],
+        'manifest.json',
+      ),
+    ])
+    expect(await screen.findByText(/Could not verify/)).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: `Download ${part.filename}` }),
+    ).toBeNull()
     pickFiles('Claude', [manifestFile([part])])
     expect(
       await screen.findByRole('button', { name: `Download ${part.filename}` }),
@@ -1033,57 +1043,70 @@ describe('importing chats from the Data tab', () => {
     ])
   })
 
-  it('keeps earlier project totals while checking the last part and never counts documents as chats', async () => {
-    connect({ cloud: true })
-    renderData({ isPremium: true })
-    let id = 0
-    client.multipart.mockImplementation(
-      async () =>
-        new Response(
-          `${JSON.stringify({ done: { jobId: `job-${++id}`, warnings: [] } })}\n`,
-        ),
-    )
-    let running = true
-    client.post.mockImplementation(
-      async (path: string, { jobId }: { jobId: string }) => {
-        if (path === '/v1/projects/list')
-          return { projects: [], nextCursor: null }
-        if (path !== '/v1/import/status') throw new Error(`Unexpected ${path}`)
-        if (jobId === 'job-2' && running)
-          return { status: 'running', imported: 0, failed: 0, total: 1 }
-        const projects = jobId === 'job-1' ? 2 : 1
-        return {
-          status: 'completed',
-          imported: projects + 3,
-          failed: 0,
-          total: projects + 3,
-          counts: {
-            project: { imported: projects },
-            document: { imported: 3 },
-          },
-        }
-      },
-    )
-    const names = ['projects-000.zip', 'projects-001.zip']
-    pickFiles(
-      'Claude',
-      names.map((name) => new File(['projects'], name)),
-      1,
-    )
-    await importStaged('Import projects')
-    expect(
-      client.multipart.mock.calls.map(([, form]) => [
-        JSON.parse(form.get('options') as string),
-        (form.get('file') as File).name,
-      ]),
-    ).toEqual(names.map((name) => [{ target: 'projects', key: KEY }, name]))
-    expect(screen.getByRole('status')).toHaveTextContent('2 projects imported')
-    running = false
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Check import progress' }),
-    )
-    expect(await screen.findByText('3 projects imported')).toBeInTheDocument()
-  })
+  it.each(['completed', 'failed'])(
+    'keeps earlier project totals and refreshes stored projects when the last job is %s',
+    async (finalStatus) => {
+      connect({ cloud: true })
+      renderData({ isPremium: true })
+      let id = 0
+      client.multipart.mockImplementation(
+        async () =>
+          new Response(
+            `${JSON.stringify({ done: { jobId: `job-${++id}`, warnings: [] } })}\n`,
+          ),
+      )
+      let running = true
+      client.post.mockImplementation(
+        async (path: string, { jobId }: { jobId: string }) => {
+          if (path === '/v1/projects/list')
+            return { projects: [], nextCursor: null }
+          if (path !== '/v1/import/status')
+            throw new Error(`Unexpected ${path}`)
+          if (jobId === 'job-2' && running)
+            return { status: 'running', imported: 0, failed: 0, total: 1 }
+          const projects = jobId === 'job-1' ? 2 : 1
+          return {
+            status: jobId === 'job-1' ? 'completed' : finalStatus,
+            imported: projects + 3,
+            failed: 0,
+            total: projects + 3,
+            counts: {
+              project: { imported: projects },
+              document: { imported: 3 },
+            },
+          }
+        },
+      )
+      const names = ['projects-000.zip', 'projects-001.zip']
+      pickFiles(
+        'Claude',
+        names.map((name) => new File(['projects'], name)),
+        1,
+      )
+      await importStaged('Import projects')
+      expect(
+        client.multipart.mock.calls.map(([, form]) => [
+          JSON.parse(form.get('options') as string),
+          (form.get('file') as File).name,
+        ]),
+      ).toEqual(names.map((name) => [{ target: 'projects', key: KEY }, name]))
+      expect(screen.getByRole('status')).toHaveTextContent(
+        '2 projects imported',
+      )
+      running = false
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Check import progress' }),
+      )
+      expect(await screen.findByText('3 projects imported')).toBeInTheDocument()
+      await waitFor(() =>
+        expect(
+          client.post.mock.calls.filter(
+            ([path]) => path === '/v1/projects/list',
+          ),
+        ).toHaveLength(2),
+      )
+    },
+  )
 
   it('keeps device records returned by a Tinfoil backup separate from cloud chats', async () => {
     connectForImport()

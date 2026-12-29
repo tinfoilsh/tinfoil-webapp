@@ -461,7 +461,14 @@ describe('runImports', () => {
     )
     statuses = {
       'job-1': [
-        job('running', 0, { warnings: ['a chat had no messages'] }),
+        job('running', 6, {
+          counts: {
+            chat: { imported: 1, skipped: 0, failed: 0, blocked: 0 },
+            project: { imported: 2, skipped: 0, failed: 0, blocked: 0 },
+            document: { imported: 3, skipped: 0, failed: 0, blocked: 0 },
+          },
+          warnings: ['a chat had no messages'],
+        }),
         ...Array.from({ length: 5 }, () => unreachable),
       ],
     }
@@ -478,7 +485,8 @@ describe('runImports', () => {
     expect(error).toBeInstanceOf(ImportSequenceError)
     expect(error).toMatchObject({
       fileIndex: 0,
-      imported: 0,
+      imported: 1,
+      projectsImported: 2,
       warnings: ['conversations-000.json had a note', 'a chat had no messages'],
     })
     expect((error as Error).cause).toBe(unreachable)

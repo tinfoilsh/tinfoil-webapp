@@ -1770,8 +1770,12 @@ export function SettingsModal({
           ],
         }
       })
-      if (status.status === 'completed' || status.status === 'partial') {
-        await onChatsUpdated?.()
+      if (
+        status.status === 'completed' ||
+        status.status === 'partial' ||
+        (status.status === 'failed' && status.imported > 0)
+      ) {
+        await refreshChatsAfter('checkImportProgress')
         await refreshProjects()
       }
     } catch (cause) {

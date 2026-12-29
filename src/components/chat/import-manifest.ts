@@ -15,7 +15,7 @@ export function isExportManifest(file: File) {
 
 const manifestSchema = z.object({
   version: z.literal('1.0').optional(),
-  created_at: z.string().optional(),
+  created_at: z.iso.datetime({ offset: true }).optional(),
   total_files: z.int().nonnegative().optional(),
   data_files: z.array(
     z.object({
@@ -40,14 +40,15 @@ function claudeManifest(value: unknown): ClaudeManifest {
   const { data_files, total_files, created_at } = result.data
   if (total_files !== undefined && total_files !== data_files.length)
     return { error: INVALID_MANIFEST }
-  if (
-    created_at &&
-    Date.parse(created_at) + CLAUDE_LINK_LIFETIME_MS <= Date.now()
-  )
-    return {
-      error:
-        'These Claude links have expired. Select the ZIPs you already downloaded or request a new export.',
-    }
+  if (created_at !== undefined) {
+    const created = Date.parse(created_at)
+    if (!Number.isFinite(created)) return { error: INVALID_MANIFEST }
+    if (created + CLAUDE_LINK_LIFETIME_MS <= Date.now())
+      return {
+        error:
+          'These Claude links have expired. Select the ZIPs you already downloaded or request a new export.',
+      }
+  }
 
   const downloads: ClaudeDownload[] = []
   const names = new Set<string>()

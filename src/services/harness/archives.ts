@@ -679,9 +679,9 @@ export async function runImports(
       throw new ImportSequenceError(
         cause,
         fileIndex,
-        imported,
+        imported + (status ? importedChats(status) : 0),
         [...warnings, ...(status?.warnings ?? [])],
-        projectsImported,
+        projectsImported + (status?.counts?.project?.imported ?? 0),
       )
     }
     if (status) {
