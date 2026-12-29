@@ -37,9 +37,6 @@ vi.mock('@/hooks/use-projects', () => ({
 vi.mock('@/hooks/use-upgrade-to-pro', () => ({
   useUpgradeToPro: () => ({ startUpgrade: vi.fn() }),
 }))
-vi.mock('@/components/chat/sidebar-account-menu', () => ({
-  SidebarAccountMenu: () => null,
-}))
 
 const pinnedChat: Chat = {
   id: 'pinned-chat',

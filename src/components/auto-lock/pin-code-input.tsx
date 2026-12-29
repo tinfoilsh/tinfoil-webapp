@@ -2,7 +2,18 @@
 
 import { cn } from '@/components/ui/utils'
 import { AUTO_LOCK_PIN_LENGTH } from '@/services/auto-lock/config'
-import { useEffect, useRef } from 'react'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
+import { useEffect, useRef, useState } from 'react'
+
+const SLIDE_OFFSET_PX = 28
+const SLIDE_DURATION_S = 0.2
+
+function moveCaretToEnd(input: HTMLInputElement) {
+  const end = input.value.length
+  if (input.selectionStart !== end || input.selectionEnd !== end) {
+    input.setSelectionRange(end, end)
+  }
+}
 
 interface PinCodeInputProps {
   value: string
@@ -12,6 +23,12 @@ interface PinCodeInputProps {
   autoFocus?: boolean
   error?: boolean
   label: string
+  /** Optional prompt displayed above the slots; slides together with the slots when stepKey changes. */
+  prompt?: string
+  /** Changing this key slides the prompt and visual slots without unmounting the underlying input. */
+  stepKey?: string
+  /** Slide direction: 1 slides forward (right-to-left), -1 slides back (left-to-right). */
+  slideDirection?: 1 | -1
 }
 
 export function PinCodeInput({
@@ -22,139 +39,116 @@ export function PinCodeInput({
   autoFocus = false,
   error = false,
   label,
+  prompt,
+  stepKey = 'default',
+  slideDirection = 1,
 }: PinCodeInputProps) {
-  const inputRefs = useRef<Array<HTMLInputElement | null>>([])
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const [focused, setFocused] = useState(false)
+  const prefersReducedMotion = useReducedMotion()
 
   useEffect(() => {
     if (autoFocus && !disabled) {
-      inputRefs.current[0]?.focus()
+      inputRef.current?.focus()
     }
-  }, [autoFocus, disabled])
+  }, [autoFocus, disabled, stepKey])
 
-  const updateValue = (nextRaw: string) => {
-    const digits = nextRaw.replace(/\D/g, '').slice(0, AUTO_LOCK_PIN_LENGTH)
-    onChange(digits)
-    if (digits.length === AUTO_LOCK_PIN_LENGTH) {
-      onComplete?.(digits)
-    }
-  }
+  const activeIndex = Math.min(value.length, AUTO_LOCK_PIN_LENGTH - 1)
 
   return (
     <div
-      role="group"
-      aria-label={label}
-      className="flex items-center justify-center gap-3"
+      className="relative mx-auto w-full overflow-hidden py-1"
+      aria-live="polite"
     >
-      {Array.from({ length: AUTO_LOCK_PIN_LENGTH }, (_, index) => {
-        const digit = value[index] ?? ''
-        return (
-          <input
-            key={index}
-            ref={(el) => {
-              inputRefs.current[index] = el
-            }}
-            type="password"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            aria-label={`${label} digit ${index + 1}`}
-            disabled={disabled}
-            value={digit}
-            onFocus={(event) => {
-              // Keep typing sequential when clicking past the current end.
-              if (index > value.length) {
-                inputRefs.current[value.length]?.focus()
-                return
-              }
-              event.currentTarget.select()
-            }}
-            onChange={(event) => {
-              const typed = event.target.value.replace(/\D/g, '')
-              const targetIndex = Math.min(index, value.length)
-              if (!typed) {
-                const nextValue =
-                  value.slice(0, targetIndex) + value.slice(targetIndex + 1)
-                updateValue(nextValue)
-                return
-              }
-              // Replacing an existing single digit in place when the browser
-              // appends after it instead of overwriting the selected character.
-              if (digit && typed.length === 2 && typed.startsWith(digit)) {
-                const replacement = typed[1]
-                const nextValue =
-                  value.slice(0, targetIndex) +
-                  replacement +
-                  value.slice(targetIndex + 1)
-                updateValue(nextValue)
-                if (targetIndex < AUTO_LOCK_PIN_LENGTH - 1) {
-                  inputRefs.current[targetIndex + 1]?.focus()
-                }
-                return
-              }
-              if (typed.length > 1) {
-                const combined = (
-                  value.slice(0, targetIndex) +
-                  typed +
-                  value.slice(targetIndex + typed.length)
-                ).slice(0, AUTO_LOCK_PIN_LENGTH)
-                updateValue(combined)
-                const nextFocus = Math.min(
-                  targetIndex + typed.length,
-                  AUTO_LOCK_PIN_LENGTH - 1,
-                )
-                inputRefs.current[nextFocus]?.focus()
-                return
-              }
-              const nextValue = (
-                value.slice(0, targetIndex) +
-                typed +
-                value.slice(targetIndex + 1)
-              ).slice(0, AUTO_LOCK_PIN_LENGTH)
-              updateValue(nextValue)
-              if (targetIndex < AUTO_LOCK_PIN_LENGTH - 1) {
-                inputRefs.current[targetIndex + 1]?.focus()
-              }
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Backspace' && !digit && index > 0) {
-                event.preventDefault()
-                const prevIndex = Math.min(index - 1, value.length - 1)
-                if (prevIndex >= 0) {
-                  const nextValue =
-                    value.slice(0, prevIndex) + value.slice(prevIndex + 1)
-                  updateValue(nextValue)
-                  inputRefs.current[prevIndex]?.focus()
-                }
-              } else if (event.key === 'ArrowLeft' && index > 0) {
-                event.preventDefault()
-                inputRefs.current[index - 1]?.focus()
-              } else if (
-                event.key === 'ArrowRight' &&
-                index < Math.min(value.length, AUTO_LOCK_PIN_LENGTH - 1)
-              ) {
-                event.preventDefault()
-                inputRefs.current[index + 1]?.focus()
-              }
-            }}
-            onPaste={(event) => {
-              event.preventDefault()
-              const pasted = event.clipboardData
-                .getData('text')
-                .replace(/\D/g, '')
-                .slice(0, AUTO_LOCK_PIN_LENGTH)
-              if (!pasted) return
-              updateValue(pasted)
-              const focusIdx = Math.min(pasted.length, AUTO_LOCK_PIN_LENGTH - 1)
-              inputRefs.current[focusIdx]?.focus()
-            }}
-            className={cn(
-              'h-12 w-12 rounded-lg border bg-surface-raised text-center font-aeonik-fono text-xl font-medium text-content-primary transition-colors focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50',
-              error
-                ? 'border-red-500 focus:ring-red-500'
-                : 'border-border-subtle focus:border-highlight',
-            )}
-          />
-        )
-      })}
+      <AnimatePresence initial={false}>
+        <motion.div
+          key={stepKey}
+          initial={
+            prefersReducedMotion
+              ? false
+              : { opacity: 0, x: slideDirection * SLIDE_OFFSET_PX }
+          }
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: SLIDE_DURATION_S, ease: 'easeOut' }}
+          className="flex flex-col items-center gap-3"
+        >
+          {prompt && (
+            <div className="font-aeonik text-xs font-medium text-content-secondary">
+              {prompt}
+            </div>
+          )}
+          <div
+            aria-hidden="true"
+            className="flex items-center justify-center gap-3"
+          >
+            {Array.from({ length: AUTO_LOCK_PIN_LENGTH }, (_, index) => {
+              const filled = index < value.length
+              const isActive = focused && !disabled && index === activeIndex
+              return (
+                <div
+                  key={index}
+                  className={cn(
+                    'flex h-12 w-12 items-center justify-center rounded-xl border bg-surface-raised transition-colors',
+                    error
+                      ? 'border-red-500'
+                      : isActive
+                        ? 'border-highlight ring-2 ring-ring/40'
+                        : filled
+                          ? 'border-border-strong'
+                          : 'border-border-subtle',
+                    disabled && 'opacity-50',
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'h-2.5 w-2.5 rounded-full bg-content-primary transition-transform duration-150',
+                      filled ? 'scale-100' : 'scale-0',
+                    )}
+                  />
+                </div>
+              )
+            })}
+          </div>
+        </motion.div>
+      </AnimatePresence>
+
+      {/* Single persistent input overlaid across the slots keeps focus and the
+          iOS Safari numeric keypad open seamlessly across every digit and step. */}
+      <input
+        ref={inputRef}
+        type="text"
+        inputMode="numeric"
+        pattern="[0-9]*"
+        autoComplete="off"
+        data-1p-ignore
+        data-lpignore="true"
+        data-bwignore="true"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        maxLength={AUTO_LOCK_PIN_LENGTH}
+        aria-label={label}
+        aria-invalid={error}
+        disabled={disabled}
+        value={value}
+        onFocus={(event) => {
+          moveCaretToEnd(event.currentTarget)
+          setFocused(true)
+        }}
+        onClick={(event) => moveCaretToEnd(event.currentTarget)}
+        onSelect={(event) => moveCaretToEnd(event.currentTarget)}
+        onBlur={() => setFocused(false)}
+        onChange={(event) => {
+          const digits = event.target.value
+            .replace(/\D/g, '')
+            .slice(0, AUTO_LOCK_PIN_LENGTH)
+          onChange(digits)
+          if (digits.length === AUTO_LOCK_PIN_LENGTH) {
+            onComplete?.(digits)
+          }
+        }}
+        className="absolute inset-0 h-full w-full cursor-text select-none text-base text-transparent caret-transparent opacity-0 [-webkit-text-security:disc]"
+      />
     </div>
   )
 }

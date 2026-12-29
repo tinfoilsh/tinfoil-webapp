@@ -10,6 +10,7 @@ import {
 } from '@/services/auto-lock/config'
 import {
   broadcastAutoLockEvent,
+  clearLastActivity,
   recordActivity,
 } from '@/services/auto-lock/coordinator'
 import { unlockAccountStorage } from '@/services/auto-lock/vault'
@@ -25,6 +26,7 @@ const LOADING_RING_SIZE = 64
 const LOADING_LOCK_SIZE = 32
 
 type LockView = 'pin' | 'forgot' | 'reset-pin'
+type ResetStep = 'enter' | 'confirm'
 
 interface AutoLockScreenProps {
   userId: string
@@ -42,8 +44,10 @@ export function AutoLockScreen({
   const { user } = useUser()
   const [view, setView] = useState<LockView>('pin')
   const [pin, setPin] = useState('')
-  const [newPin, setNewPin] = useState('')
-  const [confirmPin, setConfirmPin] = useState('')
+  const [resetStep, setResetStep] = useState<ResetStep>('enter')
+  const [slideDirection, setSlideDirection] = useState<1 | -1>(1)
+  const [resetPinInput, setResetPinInput] = useState('')
+  const [firstNewPin, setFirstNewPin] = useState('')
   const [manualKey, setManualKey] = useState('')
   const [recoveredDek, setRecoveredDek] = useState<Uint8Array | null>(null)
   const [busy, setBusy] = useState(false)
@@ -51,8 +55,9 @@ export function AutoLockScreen({
 
   const hasRecovery = Boolean(config.pin_bundle.recovery)
 
-  const finishUnlock = () => {
-    recordActivity(userId, { force: true })
+  const finishUnlock = (mode: 'enabled' | 'disabled') => {
+    if (mode === 'enabled') recordActivity(userId, { force: true })
+    else clearLastActivity()
     broadcastAutoLockEvent({ type: 'unlocked', userId })
     onUnlocked()
   }
@@ -66,7 +71,7 @@ export function AutoLockScreen({
         kind: 'pin',
         pin: enteredPin,
       })
-      finishUnlock()
+      finishUnlock('enabled')
     } catch {
       setPin('')
       setError('Incorrect PIN. Please try again.')
@@ -84,6 +89,10 @@ export function AutoLockScreen({
       })
       setRecoveredDek(dekCopy)
       setError(null)
+      setResetStep('enter')
+      setSlideDirection(1)
+      setResetPinInput('')
+      setFirstNewPin('')
       setView('reset-pin')
     } catch (cause) {
       dekCopy.fill(0)
@@ -164,25 +173,14 @@ export function AutoLockScreen({
     }
   }
 
-  const handleSaveNewPin = async (event: React.FormEvent) => {
-    event.preventDefault()
-    if (busy) return
-    if (!isValidFourDigitPin(newPin)) {
-      setError('Enter a 4-digit PIN.')
-      return
-    }
-    if (newPin !== confirmPin) {
-      setConfirmPin('')
-      setError('PINs do not match.')
-      return
-    }
+  const saveResetPin = async (confirmedPin: string) => {
     setBusy(true)
     setError(null)
     let currentDek: Uint8Array | null = null
     try {
       currentDek = encryptionService.getCurrentKeyBytes()
       const recoveryKey = currentDek ?? recoveredDek ?? undefined
-      const pinBundle = await createPinLockBundle(newPin, {
+      const pinBundle = await createPinLockBundle(confirmedPin, {
         recoveryKey,
       })
       await saveChatAutoLock({
@@ -192,12 +190,13 @@ export function AutoLockScreen({
       recoveredDek?.fill(0)
       setRecoveredDek(null)
       await user?.reload()
-      finishUnlock()
+      finishUnlock('enabled')
     } catch (cause) {
       logError('Failed to save reset PIN', cause, {
         component: 'AutoLockScreen',
         action: 'saveNewPin',
       })
+      setResetPinInput('')
       setError(
         cause instanceof Error ? cause.message : 'Failed to save new PIN.',
       )
@@ -205,6 +204,24 @@ export function AutoLockScreen({
       currentDek?.fill(0)
       setBusy(false)
     }
+  }
+
+  const handleResetPinComplete = async (digits: string) => {
+    if (busy || !isValidFourDigitPin(digits)) return
+    if (resetStep === 'enter') {
+      setFirstNewPin(digits)
+      setResetPinInput('')
+      setError(null)
+      setSlideDirection(1)
+      setResetStep('confirm')
+      return
+    }
+    if (digits !== firstNewPin) {
+      setResetPinInput('')
+      setError('PINs do not match. Try again.')
+      return
+    }
+    await saveResetPin(digits)
   }
 
   const handleDisableAfterReset = async () => {
@@ -216,7 +233,7 @@ export function AutoLockScreen({
       recoveredDek?.fill(0)
       setRecoveredDek(null)
       await user?.reload()
-      finishUnlock()
+      finishUnlock('disabled')
     } catch (cause) {
       logError('Failed to disable auto-lock after recovery', cause, {
         component: 'AutoLockScreen',
@@ -405,10 +422,7 @@ export function AutoLockScreen({
           )}
 
           {view === 'reset-pin' && (
-            <form
-              onSubmit={(e) => void handleSaveNewPin(e)}
-              className="flex w-full flex-col items-center gap-4 text-center"
-            >
+            <div className="flex w-full flex-col items-center gap-4 text-center">
               <div className="space-y-1">
                 <h1 className="font-aeonik text-lg font-medium text-content-primary">
                   Choose a new PIN
@@ -419,37 +433,36 @@ export function AutoLockScreen({
                 </p>
               </div>
 
-              <div className="space-y-2">
-                <p className="font-aeonik text-xs text-content-secondary">
-                  New PIN
-                </p>
-                <PinCodeInput
-                  label="New PIN"
-                  value={newPin}
-                  onChange={(next) => {
-                    setError(null)
-                    setNewPin(next)
-                  }}
-                  disabled={busy}
-                  autoFocus
-                />
-              </div>
+              <PinCodeInput
+                label={resetStep === 'enter' ? 'New PIN' : 'Confirm new PIN'}
+                prompt={
+                  resetStep === 'enter'
+                    ? 'Enter your new 4-digit PIN'
+                    : 'Confirm your new 4-digit PIN'
+                }
+                stepKey={`reset-${resetStep}`}
+                slideDirection={slideDirection}
+                value={resetPinInput}
+                onChange={(next) => {
+                  setError(null)
+                  setResetPinInput(next)
+                }}
+                onComplete={(completed) =>
+                  void handleResetPinComplete(completed)
+                }
+                disabled={busy}
+                autoFocus
+                error={Boolean(error)}
+              />
 
-              <div className="space-y-2">
-                <p className="font-aeonik text-xs text-content-secondary">
-                  Confirm new PIN
+              {busy && (
+                <p
+                  role="status"
+                  className="font-aeonik-fono text-xs text-content-muted"
+                >
+                  Saving...
                 </p>
-                <PinCodeInput
-                  label="Confirm new PIN"
-                  value={confirmPin}
-                  onChange={(next) => {
-                    setError(null)
-                    setConfirmPin(next)
-                  }}
-                  disabled={busy}
-                  error={Boolean(error)}
-                />
-              </div>
+              )}
 
               {error && (
                 <p role="alert" className="font-aeonik text-xs text-red-500">
@@ -457,28 +470,33 @@ export function AutoLockScreen({
                 </p>
               )}
 
-              <div className="flex w-full flex-col gap-2 pt-1">
-                <button
-                  type="submit"
-                  disabled={
-                    busy ||
-                    !isValidFourDigitPin(newPin) ||
-                    !isValidFourDigitPin(confirmPin)
-                  }
-                  className="w-full rounded-lg bg-primary px-4 py-2.5 font-aeonik text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:opacity-50"
-                >
-                  {busy ? 'Saving...' : 'Save new PIN & unlock'}
-                </button>
+              <div className="flex items-center gap-4 pt-1">
+                {resetStep === 'confirm' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setError(null)
+                      setResetPinInput('')
+                      setFirstNewPin('')
+                      setSlideDirection(-1)
+                      setResetStep('enter')
+                    }}
+                    className="font-aeonik text-xs text-content-secondary underline-offset-4 transition-colors hover:text-content-primary hover:underline disabled:opacity-50"
+                  >
+                    Back
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => void handleDisableAfterReset()}
-                  className="w-full rounded-lg border border-border-subtle px-4 py-2 font-aeonik text-xs text-content-secondary transition-colors hover:bg-surface-chat hover:text-content-primary disabled:opacity-50"
+                  className="font-aeonik text-xs text-content-muted underline-offset-4 transition-colors hover:text-content-primary hover:underline disabled:opacity-50"
                 >
                   Turn off auto-lock instead
                 </button>
               </div>
-            </form>
+            </div>
           )}
         </div>
       </div>

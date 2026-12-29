@@ -556,9 +556,28 @@ describe('settings opening', () => {
       ).toBe(isPremium)
       expect(
         Boolean(
-          screen.queryByRole('button', { name: 'Restore Tinfoil Backup' }),
+          screen.queryByRole('button', { name: 'Import from Tinfoil archive' }),
         ),
       ).toBe(isPremium)
+      if (isPremium) {
+        const archive = screen.getByRole('button', {
+          name: 'Import from Tinfoil archive',
+        })
+        expect(archive).toHaveAttribute('aria-expanded', 'false')
+        expect(
+          screen.queryByRole('button', { name: 'Restore Tinfoil Backup' }),
+        ).not.toBeInTheDocument()
+        fireEvent.click(archive)
+        expect(archive).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.queryByRole('button', { name: 'Projects' })).toBeNull()
+        expect(
+          screen.getByRole('button', { name: 'Restore Tinfoil Backup' }),
+        ).toBeVisible()
+        fireEvent.click(archive)
+        expect(
+          screen.queryByRole('button', { name: 'Restore Tinfoil Backup' }),
+        ).not.toBeInTheDocument()
+      }
       const importHeading = screen.getByRole('heading', { name: 'Import' })
       const exportHeading = screen.getByRole('heading', { name: 'Export' })
       const deleteHeading = screen.getByRole('heading', { name: 'Delete' })
@@ -575,7 +594,7 @@ describe('settings opening', () => {
         screen.queryByRole('button', { name: 'Create Tinfoil Backup' }),
       ).not.toBeInTheDocument()
       expect(
-        screen.queryByRole('button', { name: 'Restore Tinfoil Backup' }),
+        screen.queryByRole('button', { name: 'Import from Tinfoil archive' }),
       ).not.toBeInTheDocument()
     },
   )
@@ -732,16 +751,36 @@ describe('settings opening', () => {
             encryptionKey={key ? `key_${'ab'.repeat(32)}` : null}
           />,
         )
-        for (const name of ['Create Tinfoil Backup', 'Restore Tinfoil Backup'])
-          expect(Boolean(screen.queryByRole('button', { name }))).toBe(
-            available,
+        expect(
+          Boolean(
+            screen.queryByRole('button', { name: 'Create Tinfoil Backup' }),
+          ),
+        ).toBe(available)
+        expect(
+          Boolean(
+            screen.queryByRole('button', {
+              name: 'Import from Tinfoil archive',
+            }),
+          ),
+        ).toBe(available)
+        if (available) {
+          expect(
+            screen.queryByRole('button', { name: 'Restore Tinfoil Backup' }),
+          ).not.toBeInTheDocument()
+          fireEvent.click(
+            screen.getByRole('button', {
+              name: 'Import from Tinfoil archive',
+            }),
           )
-        if (available)
+          expect(
+            screen.getByRole('button', { name: 'Restore Tinfoil Backup' }),
+          ).toBeVisible()
           expect(
             screen.getByText(
               'Export your cloud and local data as a portable ZIP archive.',
             ),
           ).toBeInTheDocument()
+        }
       },
     )
 
@@ -1533,9 +1572,12 @@ it('keeps custom chat settings selectable and saves a numeric page limit', async
   fireEvent.keyDown(language, { key: 'Escape' })
   expect(screen.queryByRole('listbox')).toBeNull()
   fireEvent.click(screen.getAllByRole('button', { name: 'General' })[0])
-  fireEvent.click(
-    screen.getByRole('button', { name: /Page truncation limit:/ }),
-  )
+  const limit = screen.getByRole('button', { name: /Page truncation limit:/ })
+  const pii = screen.getByRole('checkbox', { name: 'Automatic PII Blocking' })
+  expect(
+    limit.compareDocumentPosition(pii) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy()
+  fireEvent.click(limit)
   expect(
     await screen.findByRole('option', { selected: true }),
   ).toHaveTextContent(`${profile.webFetchMaxChars.toLocaleString()} characters`)

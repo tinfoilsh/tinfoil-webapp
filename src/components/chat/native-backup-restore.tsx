@@ -1,8 +1,10 @@
+import { cn } from '@/components/ui/utils'
 import { restoreBackup, type RestoreResult } from '@/services/harness/archives'
 import {
   describeArchiveError,
   describeImportFailure,
 } from '@/services/harness/import-failure-copy'
+import { ArrowUpTrayIcon } from '@heroicons/react/24/outline'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 const INITIAL_RESTORE_PHASE = 'uploading'
@@ -38,11 +40,13 @@ function restoreMessage(result: RestoreResult, refreshFailed: boolean) {
 export function NativeBackupRestore({
   available,
   ownerId,
+  isDarkMode = true,
   onChatsUpdated,
   onProjectsUpdated,
 }: {
   available?: boolean
   ownerId?: string
+  isDarkMode?: boolean
   onChatsUpdated?: () => void | Promise<void>
   // A backup can restore projects as well as chats.
   onProjectsUpdated?: () => void | Promise<void>
@@ -130,10 +134,10 @@ export function NativeBackupRestore({
   if (!available) return null
 
   return (
-    <div className="rounded-lg border border-border-subtle bg-surface-sidebar p-4">
-      <p className="font-aeonik-fono text-xs text-highlight">
-        Warning: plaintext backup with sensitive data. Use a trusted archive.
-      </p>
+    <div className="space-y-3">
+      <div className="font-aeonik-fono text-xs text-content-muted">
+        Restore chats, projects, and files from a Tinfoil backup ZIP.
+      </div>
       <input
         ref={input}
         type="file"
@@ -148,8 +152,15 @@ export function NativeBackupRestore({
         type="button"
         disabled={busy}
         onClick={() => input.current?.click()}
-        className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors hover:bg-surface-chat disabled:cursor-not-allowed disabled:opacity-60"
+        className={cn(
+          'flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
+          busy ? 'cursor-not-allowed opacity-50' : 'hover:bg-surface-chat',
+          isDarkMode
+            ? 'bg-surface-chat text-content-primary'
+            : 'bg-surface-sidebar text-content-primary',
+        )}
       >
+        <ArrowUpTrayIcon className="h-4 w-4" aria-hidden="true" />
         Restore Tinfoil Backup
       </button>
       {busy && !dismissed.current && (
