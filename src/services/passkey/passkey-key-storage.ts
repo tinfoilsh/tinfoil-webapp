@@ -26,6 +26,7 @@ import {
   type WrappedKey,
 } from '@tinfoilsh/passkey-kit'
 import { encryptionService } from '../encryption/encryption-service'
+import type { HarnessClient } from '../harness/client'
 import {
   bytesToBase64,
   addBundle as enclaveAddBundle,
@@ -57,6 +58,7 @@ import type { PasskeyWrappedKey } from './existing-passkey'
 import {
   classifyTinfoilPasskeyError,
   evaluateTinfoilCredential,
+  lockedPasskeyKeyManager,
   passkeyKeyManager,
   PasskeyRemovalNotProvenError,
   removalSecretFor,
@@ -98,7 +100,7 @@ export interface PasskeyCredentialEntry {
   bundle_version?: number
 }
 
-export type PasskeyCredentialState = 'exists' | 'empty' | 'unknown'
+export type PasskeyCredentialState = 'exists' | 'manual' | 'empty' | 'unknown'
 
 /**
  * Per-device classification of the user's passkey bundle state.
@@ -235,9 +237,10 @@ function reshapeBundleToEntry(bundle: {
 export async function loadPasskeyCredentials(
   options: {
     signal?: AbortSignal
+    client?: Pick<HarnessClient, 'post'>
   } = {},
 ): Promise<PasskeyCredentialEntry[]> {
-  const resp = await enclaveKeyCurrent(options.signal)
+  const resp = await enclaveKeyCurrent(options.signal, options.client)
   if (!resp.key_id) return []
   return Object.values(resp.bundles).map(reshapeBundleToEntry)
 }
@@ -318,8 +321,10 @@ export async function deletePasskeyCredential(
 
 export async function getPasskeyCredentialState(): Promise<PasskeyCredentialState> {
   try {
-    const entries = await loadPasskeyCredentials()
-    return entries.length > 0 ? 'exists' : 'empty'
+    const current = await enclaveKeyCurrent()
+    if (current.key_id && Object.keys(current.bundles).length > 0)
+      return 'exists'
+    return current.key_id || current.has_data ? 'manual' : 'empty'
   } catch {
     return 'unknown'
   }
@@ -573,14 +578,35 @@ async function recoverGenericCandidateFromManagerCache(
   }
 }
 
+function recoveryCandidates(entries: PasskeyCredentialEntry[]) {
+  return entries
+    .map(parseRecoveryCandidate)
+    .filter((candidate): candidate is RecoveryCandidate => candidate !== null)
+}
+
+export async function recoverLockedPasskey(
+  entries: PasskeyCredentialEntry[],
+  signal: AbortSignal,
+): Promise<Uint8Array | null> {
+  const candidates = recoveryCandidates(entries)
+  if (!candidates.length) throw new Error('No usable passkey bundle was found.')
+  try {
+    const recovered = await lockedPasskeyKeyManager.recoverKey({
+      wrappedKeys: candidates.map(({ wrappedKey }) => wrappedKey),
+      signal,
+    })
+    return recovered.key
+  } catch (cause) {
+    if (classifyTinfoilPasskeyError(cause) === 'cancelled') return null
+    throw cause
+  }
+}
+
 export async function recoverPasskeyKeyBundle(
   entries: PasskeyCredentialEntry[],
   options: { cachedOnly?: boolean } = {},
 ): Promise<RecoveredPasskeyKeyBundle | null> {
-  if (entries.length === 0) return null
-  const candidates = entries
-    .map(parseRecoveryCandidate)
-    .filter((candidate): candidate is RecoveryCandidate => candidate !== null)
+  const candidates = recoveryCandidates(entries)
   if (candidates.length === 0) return null
 
   if (options.cachedOnly) {

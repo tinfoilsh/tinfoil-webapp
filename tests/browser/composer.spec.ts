@@ -132,3 +132,91 @@ test('centers single-line text against the compact composer controls across text
     .poll(async () => (await draft.boundingBox())!.height)
     .toBeGreaterThanOrEqual(INPUT_MIN_HEIGHT_PX)
 })
+
+test('moves the welcome voice button off the primary fill without a background transition flicker', async ({
+  page,
+}) => {
+  await previewPage(
+    page,
+    `
+    import { createRoot } from 'react-dom/client'
+    import { useRef, useState } from 'react'
+    import { Composer } from '@tinfoil/chat-ui/composer'
+    import { VoiceButton } from '@tinfoil/chat-ui/voice-bar'
+
+    function WelcomeComposer() {
+      const [input, setInput] = useState('')
+      return (
+        <Composer
+          input={input}
+          setInput={setInput}
+          onSubmit={(e) => e.preventDefault()}
+          busy={false}
+          onCancel={() => {}}
+          inputRef={useRef<HTMLTextAreaElement>(null)}
+          inputMinHeight="${WELCOME_INPUT_MIN_HEIGHT_PX}px"
+          renderVoiceButton={(primary) => (
+            <VoiceButton primary={primary} onStart={() => {}} />
+          )}
+        />
+      )
+    }
+
+    createRoot(document.querySelector('main')!).render(<WelcomeComposer />)
+  `,
+  )
+
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  const voice = page.getByRole('button', { name: 'Start voice conversation' })
+
+  const primaryBg = await voice.evaluate(
+    (el) => getComputedStyle(el).backgroundColor,
+  )
+  expect(primaryBg).not.toBe('rgba(0, 0, 0, 0)')
+
+  await page.evaluate(() => {
+    const win = window as Window & { __voiceTransitions?: string[] }
+    win.__voiceTransitions = []
+    document.addEventListener('transitionrun', (event) => {
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.getAttribute('aria-label') === 'Start voice conversation'
+      ) {
+        win.__voiceTransitions?.push(event.propertyName)
+      }
+    })
+  })
+
+  const waitFramesAndRead = () =>
+    voice.evaluate(
+      (el) =>
+        new Promise<{ backgroundColor: string; transitions: string[] }>(
+          (resolve) =>
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() =>
+                resolve({
+                  backgroundColor: getComputedStyle(el).backgroundColor,
+                  transitions: [
+                    ...((window as Window & { __voiceTransitions?: string[] })
+                      .__voiceTransitions ?? []),
+                  ],
+                }),
+              ),
+            ),
+        ),
+    )
+
+  await draft.fill('a')
+  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
+
+  const afterTyping = await waitFramesAndRead()
+  expect(afterTyping.backgroundColor).toBe('rgba(0, 0, 0, 0)')
+  expect(afterTyping.transitions).toEqual([])
+
+  await draft.fill('')
+  await expect(page.getByRole('button', { name: 'Send' })).toBeHidden()
+
+  const afterClearing = await waitFramesAndRead()
+  expect(afterClearing.backgroundColor).toBe(primaryBg)
+  expect(afterClearing.transitions).toEqual([])
+})

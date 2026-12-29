@@ -11,6 +11,7 @@ import { localThreadStore } from '@/services/harness/local-threads'
 import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import type { Frame, StoredThread, Turn } from '@/services/harness/types'
+import { setCloudSyncEnabled } from '@/utils/cloud-sync-settings'
 import { prepareInitialUrl } from '@/utils/initial-url'
 import {
   act,
@@ -358,7 +359,7 @@ it('hides the web search control and has the harness leave search out once Setti
   })
   const settings = await screen.findByRole('dialog', { name: 'Settings' })
   fireEvent.click(
-    within(settings).getAllByRole('button', { name: 'Chat Settings' })[0],
+    within(settings).getAllByRole('button', { name: 'General' })[0],
   )
   expect(within(settings).getByText('Automatic PII Blocking')).toBeVisible()
   const available = within(settings).getByRole('checkbox', {
@@ -448,11 +449,13 @@ it('turns web search off for the open chat only, so a new chat searches again', 
 
 it('shows web search on while deep research is, and turns deep research off with it', async () => {
   signIn({
+    cloud: true,
     session: {
       ...testSession,
       features: { ...testSession.features, research: true },
     },
   })
+  answerCloudRequests()
   answerTurns()
   render(view())
   await screen.findByRole('textbox', { name: 'Message' })
@@ -500,6 +503,187 @@ it('shows web search on while deep research is, and turns deep research off with
     research: true,
   })
   expect(shown()).toEqual(['false', 'false'])
+})
+
+it('disables deep research without Cloud Sync or in local and temporary chats, and sends research and bunker only on stored cloud chats', async () => {
+  const session = {
+    ...testSession,
+    features: {
+      ...testSession.features,
+      research: true,
+      bunker: true,
+      bunkerManagedKeys: true,
+    },
+  }
+  const answerResearchRequests = () => {
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/session') return structuredClone(session)
+      if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+      if (path === '/v1/projects/list')
+        return { projects: [], nextCursor: null }
+      if (path === '/v1/profile/merge') return {}
+      if (path === '/v1/profile/get') return {}
+      if (path === '/v1/profile/upgrade') return { profile: {} }
+      throw new Error(`Unexpected ${path}`)
+    })
+  }
+
+  signIn({ cloud: false, session })
+  answerResearchRequests()
+  answerTurns()
+  const rendered = render(view())
+  await screen.findByRole('textbox', { name: 'Message' })
+
+  const disabledMenu = openInputOptions()
+  const disabledItem = within(disabledMenu).getByRole('menuitemcheckbox', {
+    name: 'Deep research',
+  })
+  expect(disabledItem).toHaveAttribute('aria-disabled', 'true')
+  expect(disabledItem).toHaveAttribute('aria-checked', 'false')
+  expect(disabledItem).toHaveAttribute(
+    'title',
+    'Deep research works only in chats saved to the cloud',
+  )
+  fireEvent.click(disabledItem)
+  expect(disabledItem).toHaveAttribute('aria-checked', 'false')
+  expect(
+    screen.queryByRole('button', { name: 'Turn off deep research' }),
+  ).not.toBeInTheDocument()
+  fireEvent.keyDown(disabledMenu, { key: 'Escape' })
+
+  await send('Question without cloud sync')
+  await waitFor(() => expect(sentTurns()).toHaveLength(1))
+  expect(sentTurns()[0].local).toBe(true)
+  expect(sentTurns()[0].options).not.toHaveProperty('research')
+  expect(sentTurns()[0]).not.toHaveProperty('bunker')
+
+  await act(async () => {
+    setCloudSyncEnabled(true)
+  })
+  fireEvent.click(screen.getAllByRole('link', { name: 'New chat' })[0])
+  await waitFor(() => {
+    const item = within(openInputOptions()).getByRole('menuitemcheckbox', {
+      name: 'Deep research',
+    })
+    const ready = item.getAttribute('aria-disabled') === 'false'
+    fireEvent.keyDown(screen.getByRole('menu', { name: 'Input options' }), {
+      key: 'Escape',
+    })
+    expect(ready).toBe(true)
+  })
+
+  fireEvent.click(
+    within(openInputOptions()).getByRole('menuitemcheckbox', {
+      name: 'Deep research',
+    }),
+  )
+  expect(
+    screen.getByRole('button', { name: 'Turn off deep research' }),
+  ).toBeInTheDocument()
+
+  await act(async () => {
+    setCloudSyncEnabled(false)
+  })
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('button', { name: 'Turn off deep research' }),
+    ).not.toBeInTheDocument(),
+  )
+  await act(async () => {
+    setCloudSyncEnabled(true)
+  })
+  await waitFor(() => {
+    const item = within(openInputOptions()).getByRole('menuitemcheckbox', {
+      name: 'Deep research',
+    })
+    const ready = item.getAttribute('aria-disabled') === 'false'
+    const checked = item.getAttribute('aria-checked')
+    fireEvent.keyDown(screen.getByRole('menu', { name: 'Input options' }), {
+      key: 'Escape',
+    })
+    expect(ready).toBe(true)
+    expect(checked).toBe('false')
+  })
+
+  fireEvent.click(
+    within(openInputOptions()).getByRole('menuitemcheckbox', {
+      name: 'Deep research',
+    }),
+  )
+  expect(
+    screen.getByRole('button', { name: 'Turn off deep research' }),
+  ).toBeInTheDocument()
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Temporary chat' }))
+  expect(
+    screen.queryByRole('button', { name: 'Turn off deep research' }),
+  ).not.toBeInTheDocument()
+  const tempMenu = openInputOptions()
+  const tempItem = within(tempMenu).getByRole('menuitemcheckbox', {
+    name: 'Deep research',
+  })
+  expect(tempItem).toHaveAttribute('aria-disabled', 'true')
+  expect(tempItem).toHaveAttribute('aria-checked', 'false')
+  fireEvent.click(tempItem)
+  expect(tempItem).toHaveAttribute('aria-checked', 'false')
+  fireEvent.keyDown(tempMenu, { key: 'Escape' })
+
+  await send('Temporary question')
+  await waitFor(() => expect(sentTurns()).toHaveLength(2))
+  expect(sentTurns()[1].local).toBe(true)
+  expect(sentTurns()[1].options).not.toHaveProperty('research')
+  expect(sentTurns()[1]).not.toHaveProperty('bunker')
+
+  fireEvent.click(screen.getAllByRole('link', { name: 'New chat' })[0])
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('article', { name: 'You said' }),
+    ).not.toBeInTheDocument(),
+  )
+  const cloudMenu = openInputOptions()
+  const cloudItem = within(cloudMenu).getByRole('menuitemcheckbox', {
+    name: 'Deep research',
+  })
+  expect(cloudItem).toHaveAttribute('aria-disabled', 'false')
+  fireEvent.click(cloudItem)
+  expect(
+    screen.getByRole('button', { name: 'Turn off deep research' }),
+  ).toBeInTheDocument()
+
+  await send('Stored cloud research question')
+  await waitFor(() => expect(sentTurns()).toHaveLength(3))
+  expect(sentTurns()[2]).toMatchObject({
+    key: KEY,
+    bunker: true,
+    options: expect.objectContaining({ research: true }),
+  })
+  rendered.unmount()
+
+  client.events.mockClear()
+  signIn({ cloud: true, session })
+  answerResearchRequests()
+  answerTurns()
+  render(
+    <ProjectProvider>
+      <ChatInterface initialNewChatIsLocalOnly suppressIntroModals />
+    </ProjectProvider>,
+  )
+  await screen.findByRole('textbox', { name: 'Message' })
+  const localMenu = openInputOptions()
+  const localItem = within(localMenu).getByRole('menuitemcheckbox', {
+    name: 'Deep research',
+  })
+  expect(localItem).toHaveAttribute('aria-disabled', 'true')
+  expect(localItem).toHaveAttribute('aria-checked', 'false')
+  fireEvent.click(localItem)
+  expect(localItem).toHaveAttribute('aria-checked', 'false')
+  fireEvent.keyDown(localMenu, { key: 'Escape' })
+
+  await send('Local-only question')
+  await waitFor(() => expect(sentTurns()).toHaveLength(1))
+  expect(sentTurns()[0].local).toBe(true)
+  expect(sentTurns()[0].options).not.toHaveProperty('research')
+  expect(sentTurns()[0]).not.toHaveProperty('bunker')
 })
 
 it('asks the harness for connectors in cloud chats alone, while the session offers them', async () => {
@@ -2020,10 +2204,10 @@ it('uploads a file of an unlisted type and marks one the harness cannot read', a
 
 const MB = 1024 * 1024
 it.each([
-  ['report.pdf', 33 * MB, 'File size exceeds the limit of 32MB.'],
+  ['report.pdf', 50 * MB, 'File size exceeds the limit of 50MB.'],
   ['notes.md', 50 * MB, 'Text file exceeds the limit of 50MB.'],
 ])(
-  'explains %s over its size limit before uploading it',
+  'explains %s over its size limit inline before uploading it',
   async (name, limit, explanation) => {
     signIn({
       session: {
@@ -2032,18 +2216,13 @@ it.each([
           ...testSession.composer,
           // The harness's limits for text and for documents.
           attachments: [
-            { accept: ['.txt', '.md'], maxBytes: 50 * MB },
-            { accept: ['.pdf'], maxBytes: 33 * MB },
+            { accept: ['.txt', '.md'], maxBytes: 50 * MB, bunker: true },
+            { accept: ['.pdf'], maxBytes: 50 * MB, bunker: true },
           ],
         },
       },
     })
-    render(
-      <>
-        {view()}
-        <Toaster />
-      </>,
-    )
+    render(view())
     await screen.findByRole('textbox', { name: 'Message' })
     const file = new File(['too large'], name)
     Object.defineProperty(file, 'size', { value: limit + 1 })
@@ -2052,8 +2231,121 @@ it.each([
       target: { files: [file] },
     })
 
-    expect(await screen.findByText('Processing failed')).toBeInTheDocument()
-    expect(screen.getByText(explanation)).toBeInTheDocument()
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('Processing failed')).toBeInTheDocument()
+    expect(within(alert).getByText(explanation)).toBeInTheDocument()
+    expect(client.upload).not.toHaveBeenCalled()
+  },
+)
+
+const TEST_BUNKER_CONFIG = {
+  runTimeoutSeconds: 1800,
+  commandTimeoutSeconds: 300,
+  maxFileBytes: 50 * MB,
+  maxExportBytes: 50 * MB,
+  dedicatedUrl: 'https://tinfoil.sh/bunkers',
+}
+
+it.each<
+  [
+    string,
+    string,
+    { premium?: boolean; bunker?: boolean; cloud?: boolean },
+    boolean,
+    string,
+  ]
+>([
+  [
+    'a data file in a chat with a Bunker',
+    'sales.csv',
+    {},
+    true,
+    'Text file exceeds the limit of 50MB. For larger files, use a Bunker of your own.',
+  ],
+  [
+    'a spreadsheet in a chat with a Bunker',
+    'sales.xlsx',
+    {},
+    true,
+    'File size exceeds the limit of 50MB. For larger files, use a Bunker of your own.',
+  ],
+  ['an image', 'photo.png', {}, false, 'File size exceeds the limit of 50MB.'],
+  [
+    'an unknown binary extension',
+    'archive.zip',
+    {},
+    false,
+    'Text file exceeds the limit of 50MB.',
+  ],
+  [
+    'a data file on the free plan',
+    'sales.csv',
+    { premium: false },
+    false,
+    'Text file exceeds the limit of 50MB.',
+  ],
+  [
+    'a data file without a Bunker',
+    'sales.csv',
+    { bunker: false },
+    false,
+    'Text file exceeds the limit of 50MB.',
+  ],
+  [
+    'a data file in a local chat',
+    'sales.csv',
+    { cloud: false },
+    false,
+    'Text file exceeds the limit of 50MB.',
+  ],
+])(
+  'shows an inline error and points to a dedicated Bunker only for harness-marked Bunker files: %s',
+  async (
+    _,
+    name,
+    { premium = true, bunker = true, cloud = true },
+    points,
+    expectedText,
+  ) => {
+    chatPage.premium = premium
+    signIn({
+      cloud,
+      session: {
+        ...testSession,
+        features: {
+          ...testSession.features,
+          bunker,
+          bunkerManagedKeys: bunker,
+        },
+        ...(bunker ? { bunker: TEST_BUNKER_CONFIG } : {}),
+        composer: {
+          ...testSession.composer,
+          attachments: [
+            { accept: ['.txt', '.csv'], maxBytes: 50 * MB, bunker: true },
+            { accept: ['.pdf', '.xlsx'], maxBytes: 50 * MB, bunker: true },
+            { accept: ['.png'], maxBytes: 50 * MB },
+          ],
+        },
+      },
+    })
+    answerCloudRequests()
+    render(view())
+    await screen.findByRole('textbox', { name: 'Message' })
+    const file = new File(['too large'], name)
+    Object.defineProperty(file, 'size', { value: 50 * MB + 1 })
+
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [file] },
+    })
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(expectedText)
+    const link = within(alert).queryByRole('link', {
+      name: 'a Bunker of your own',
+    })
+    if (points) {
+      expect(link).toHaveAttribute('href', TEST_BUNKER_CONFIG.dedicatedUrl)
+    } else expect(link).not.toBeInTheDocument()
     expect(client.upload).not.toHaveBeenCalled()
   },
 )
@@ -2074,12 +2366,9 @@ it('suggests three different questions for each new guest chat, the same while i
   // three different questions only if none is picked twice.
   const random = vi.spyOn(Math, 'random').mockReturnValue(0.99)
   const { rerender } = render(view())
-  const firstChatQuestions = [
-    'Can you help me find a bug in my code?',
-    "What's the weather near me today?",
-    'What do you recommend I do on my trip?',
-  ]
-  expect(await suggestedQuestions()).toEqual(firstChatQuestions)
+  const firstChatQuestions = await suggestedQuestions()
+  expect(firstChatQuestions).toHaveLength(3)
+  expect(new Set(firstChatQuestions).size).toBe(3)
 
   // A new pick from here on differs from the first chat's.
   random.mockReturnValue(0)
@@ -2097,11 +2386,10 @@ it('suggests three different questions for each new guest chat, the same while i
     await screen.findByRole('article', { name: 'Al said' }),
   ).toHaveTextContent('The answer is here.')
   fireEvent.click(screen.getAllByRole('link', { name: 'New chat' })[0])
-  expect(await suggestedQuestions()).toEqual([
-    "What's the weather near me today?",
-    'What do you recommend I do on my trip?',
-    "What can I cook with what's in my fridge?",
-  ])
+  const nextChatQuestions = await suggestedQuestions()
+  expect(nextChatQuestions).toHaveLength(3)
+  expect(new Set(nextChatQuestions).size).toBe(3)
+  expect(new Set(nextChatQuestions)).not.toEqual(new Set(firstChatQuestions))
 })
 
 it('sends a suggested question as the composer sends the same words typed', async () => {

@@ -4,6 +4,7 @@ export const CONSTANTS = {
   PROMPT_LIBRARY_LABEL: 'Prompt library',
   PLUGINS_LABEL: 'Plugins',
   CONNECTORS_ANNOUNCEMENT_KEY: 'has_seen_connectors_announcement',
+  BUNKER_ANNOUNCEMENT_KEY: 'has_seen_bunker_announcement',
   MOBILE_BREAKPOINT: 768,
   INPUT_MIN_HEIGHT: '28px',
   // Welcome-screen composer: one comfortable line of text before it grows.
@@ -54,7 +55,7 @@ export const CONSTANTS = {
   // Recent chats listed in the search modal before a term is typed.
   SEARCH_RECENT_CHAT_COUNT: 8,
   // The most chats a user can pin to favorites.
-  MAX_FAVORITE_CHATS: 50,
+  MAX_FAVORITE_CHATS: 100,
   // Separates messages put back into the composer from what it holds.
   RESTORED_MESSAGE_SEPARATOR: '\n\n',
   // Height of a pinned sidebar section header (Projects/Chats). The Chats
@@ -86,6 +87,7 @@ export const CONSTANTS = {
   VERIFICATION_RETRY_BACKOFF_FACTOR: 1.5,
   ASK_SIDEBAR_WIDTH_PX: 420,
   ARTIFACT_SIDEBAR_WIDTH_PX: 420,
+  BUNKER_PANEL_WIDTH_PX: 480,
   ARTIFACT_SIDEBAR_MIN_WIDTH_PX: 360,
   ARTIFACT_SIDEBAR_MAX_WIDTH_PX: 840,
   ARTIFACT_SIDEBAR_RESIZE_STEP_PX: 40,

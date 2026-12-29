@@ -10,7 +10,9 @@ export const API_CREDITS_URL = 'https://dash.tinfoil.sh/?tab=billing#credits'
 export const USE_API_CREDITS = 'Use API credits'
 export const DECLINE_API_CREDITS = 'Not now'
 export const ADD_API_CREDITS = 'Add API credits'
-export const API_CREDITS_TITLE = 'Keep chatting with API credits?'
+export const API_CREDITS_TITLE =
+  'Limit reached. Would you like to continue with API credits?'
+export const CONTINUE_WITH_CREDITS = 'Continue'
 export const API_CREDITS_RAN_OUT = 'API credits ran out'
 export const API_CREDITS_RAN_OUT_SUGGESTION =
   'Add API credits, or wait for your usage limit to reset.'
@@ -38,7 +40,7 @@ export const API_CREDITS_SETTING_LABEL = 'Use API credits past the usage limit'
 export const apiCreditsSettingDetail = (
   organization: { name: string } | null,
 ) =>
-  `When you reach your usage limit, replies are charged to ${payer(organization)} at API rates, including web search, instead of waiting for the limit to reset.`
+  `We’ll ask before charging ${payer(organization)} at each usage limit. Continuing turns this on. Turn it off to stop using credits for the current limit.`
 
 // What the user agrees to by keeping chatting with the API credits offered,
 // which the account keeps until they turn it off.
@@ -46,7 +48,7 @@ export function apiCreditsTerms(
   offer: CreditsOffer,
   organization: { name: string } | null,
 ): string {
-  const terms = `Until ${formatCreditsTime(offer.until)}, and whenever you reach your usage limit again, replies will be charged to ${payer(organization)} at API rates, including web search. You can turn this off in Settings.`
+  const terms = `Until ${formatCreditsTime(offer.until)}, replies will be charged to ${payer(organization)} at API rates, including web search. Continuing turns on API credits for this workspace. We’ll ask again at the next limit.`
   return offer.balanceDollars === undefined
     ? terms
     : `${terms} Balance: ${BALANCE_FORMAT.format(offer.balanceDollars)}`

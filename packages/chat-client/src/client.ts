@@ -41,6 +41,8 @@ import type {
   HarnessErrorBody,
   RateLimit,
   Session,
+  SteerInput,
+  SteerResponse,
   Turn,
 } from './types'
 
@@ -60,6 +62,8 @@ const ATTESTATION_TIMEOUT_MS = 20_000
 // holding it. It also has the time its body takes to send at this many
 // bytes a millisecond, as over a slow connection.
 export const REQUEST_TIMEOUT_MS = 30_000
+// Cleanup can wait for the Bunker to boot, attest and unlock its volume.
+export const BUNKER_DELETE_TIMEOUT_MS = 120_000
 const SLOW_UPLOAD_BYTES_PER_MS = 32
 export type GetToken = (options?: {
   skipCache?: boolean
@@ -107,6 +111,7 @@ const RUN_ROUTES: ReadonlySet<HarnessRoute> = new Set([
   ROUTES.follow,
   ROUTES.cancel,
   ROUTES.approve,
+  ROUTES.steer,
   ROUTES.notify,
   ROUTES.queueSend,
   ROUTES.queueRemove,
@@ -118,7 +123,8 @@ const RUN_ROUTES: ReadonlySet<HarnessRoute> = new Set([
 const SUBSCRIBER_ROUTES: ReadonlySet<HarnessRoute> = new Set([ROUTES.import])
 
 // Non-streaming routes that must answer by a deadline. A search whose index
-// is not ready answers so; the harness rebuilds it in the background.
+// is not ready answers so; the harness rebuilds it in the background. The
+// Bunker's `ensure` starts it without waiting for it to be ready.
 const PROMPT_ROUTES: ReadonlySet<HarnessRoute> = new Set([
   ROUTES.voiceSession,
   ROUTES.voiceRuns,
@@ -132,6 +138,7 @@ const PROMPT_ROUTES: ReadonlySet<HarnessRoute> = new Set([
   ROUTES.messageDelete,
   ROUTES.messageUpdate,
   ROUTES.messageAnswer,
+  ROUTES.steer,
   ROUTES.browserResult,
 ])
 
@@ -331,10 +338,18 @@ export class HarnessClient {
   // limit from now on, as the user accepted the control plane's offer, and
   // mints the account's chat access again. Returns whether the offer was
   // still live, which only then is accepted.
-  async acceptCredits(signal?: AbortSignal): Promise<boolean> {
-    const accepted = this.chat.consent()
-    await this.renewCredential(signal)
-    return accepted
+  async acceptCredits(until: number, signal?: AbortSignal): Promise<boolean> {
+    const token = await this.getToken()
+    signal?.throwIfAborted()
+    if (!token) return false
+    try {
+      if (await this.chat.consent(until, token, signal)) return true
+      await this.chat.renew(token, signal)
+      return false
+    } catch (cause) {
+      this.noticeSeatLoss(cause)
+      throw cause
+    }
   }
 
   // Whether the user lets the workspace owner's API credits pay past the
@@ -721,9 +736,19 @@ export class HarnessClient {
         throw cause
       }
     }
-    return PROMPT_ROUTES.has(path)
+    // The harness cleans up every stored chat, even before the session
+    // advertises Bunker support. Unflagged bulk requests have no deadline.
+    const bunkerDelete =
+      typeof input === 'object' &&
+      input !== null &&
+      ((path === ROUTES.delete &&
+        !('local' in input && input.local === true)) ||
+        (path === ROUTES.deleteAll &&
+          'bunker' in input &&
+          input.bunker === true))
+    return bunkerDelete || PROMPT_ROUTES.has(path)
       ? withDeadline(
-          REQUEST_TIMEOUT_MS +
+          (bunkerDelete ? BUNKER_DELETE_TIMEOUT_MS : REQUEST_TIMEOUT_MS) +
             Math.floor(
               new TextEncoder().encode(body).byteLength /
                 SLOW_UPLOAD_BYTES_PER_MS,
@@ -732,6 +757,14 @@ export class HarnessClient {
           send,
         )
       : send(signal)
+  }
+  // Sends a live steering instruction to an active deep research run on the
+  // instance holding it.
+  steerResearch(
+    input: SteerInput,
+    signal?: AbortSignal,
+  ): Promise<SteerResponse> {
+    return this.post<SteerResponse>(ROUTES.steer, input, signal)
   }
   // Routes requests about a chat's run to the instance a hint names, for a
   // run this client did not see start, and requests about a voice session,

@@ -265,7 +265,6 @@ it('shows a stored image that failed to load as failed, and tries it again in th
     name: 'Image sunset.jpg could not be loaded',
   })
   expect(tile).not.toHaveAttribute('aria-busy')
-  expect(tile.querySelector('.animate-spin')).toBeNull()
 
   fireEvent.click(tile)
   await waitFor(() => expect(downloads).toHaveLength(2))

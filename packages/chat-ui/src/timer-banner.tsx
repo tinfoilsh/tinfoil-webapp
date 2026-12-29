@@ -105,3 +105,34 @@ export function TimerCallStep({
     </div>
   )
 }
+
+function formatWakeupTime(
+  timestamp: Date | string | number | undefined,
+): string | undefined {
+  if (timestamp === undefined) return undefined
+  const date = timestamp instanceof Date ? timestamp : new Date(timestamp)
+  if (!Number.isFinite(date.getTime())) return undefined
+  return new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+  }).format(date)
+}
+
+export function TimerWakeupLabel({
+  timestamp,
+}: {
+  timestamp?: Date | string | number
+}) {
+  const time = formatWakeupTime(timestamp)
+  return (
+    <div className="mx-auto my-2 flex w-full max-w-3xl items-center gap-3 px-4 text-[11px] text-content-muted">
+      <span className="h-px flex-1 bg-border-subtle/70" aria-hidden />
+      <span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
+        <TfClock className="h-3 w-3 opacity-70" aria-hidden />
+        <span>{time ? `Timer · ${time}` : 'Timer'}</span>
+      </span>
+      <span className="h-px flex-1 bg-border-subtle/70" aria-hidden />
+    </div>
+  )
+}

@@ -35,9 +35,8 @@ export async function completeVoiceOnboarding(user: User) {
     })
   }
   try {
-    await user.update({
+    await user.updateMetadata({
       unsafeMetadata: {
-        ...user.unsafeMetadata,
         has_completed_voice_onboarding: true,
       },
     })

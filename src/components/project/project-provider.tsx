@@ -3,9 +3,19 @@ import { PROJECTS_CHANGED } from '@/hooks/use-projects'
 import { useSubscriptionStatus } from '@/hooks/use-subscription-status'
 import * as projects from '@/services/harness/projects'
 import { useHarness } from '@/services/harness/provider'
+import { HarnessError } from '@/services/harness/sse'
+import { createStore, useStore } from '@/services/harness/store'
 import { useReloadHold } from '@/services/reload-when-updated'
 import type { Project, ProjectDocument } from '@/types/project'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { logError } from '@/utils/error-handling'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import {
   ProjectContext,
   type EnterProjectModeOptions,
@@ -15,6 +25,7 @@ import {
 } from './project-context'
 // The name a project shows until it loads.
 const LOADING_PROJECT_NAME = 'Loading...'
+const SAVE_FAILED = 'Could not add the file to project files.'
 export function ProjectProvider({
   children,
   initialProjectId,
@@ -32,6 +43,32 @@ export function ProjectProvider({
   const [projectDocuments, setProjectDocuments] = useState<ProjectDocument[]>(
     [],
   )
+  const savedSources = useMemo(
+    () =>
+      new Set(
+        projectDocuments.flatMap((doc) =>
+          doc.promotedFrom ? [projects.projectSourceKey(doc.promotedFrom)] : [],
+        ),
+      ),
+    [projectDocuments],
+  )
+  const projectId = activeProject?.id
+  const { saves, promote } = useMemo(
+    () => ({
+      promote: projectId
+        ? (source: projects.PromoteProjectDocumentSource) =>
+            projects.promoteProjectDocument(api, projectId, source)
+        : undefined,
+      saves: createStore(
+        new Map<
+          string,
+          { status: 'loading' } | { status: 'failed'; message: string }
+        >(),
+      ),
+    }),
+    [api, projectId],
+  )
+  const saveStates = useStore(saves)
   // A project's route shows it loading until the content key opens it.
   const [loadingProject, setLoadingProject] = useState<LoadingProject | null>(
     initialProjectId
@@ -226,6 +263,55 @@ export function ProjectProvider({
       const doc = await projects.uploadProjectDocument(api, projectId, file)
       await reloadProject(projectId)
       return doc
+    },
+    fileSave: (source) => {
+      const key = projects.projectSourceKey(source)
+      const saved = savedSources.has(key)
+      return {
+        ...(saved
+          ? { status: 'saved' as const }
+          : (saveStates.get(key) ?? { status: 'idle' as const })),
+        save: async () => {
+          if (
+            saved ||
+            saves.get().get(key)?.status === 'loading' ||
+            !promote ||
+            !projectId ||
+            openProjectId.current !== projectId
+          )
+            return
+          saves.update((current) =>
+            new Map(current).set(key, { status: 'loading' }),
+          )
+          try {
+            requirePremiumAccess()
+            const doc = await promote(source)
+            if (committedProjectId.current === projectId) {
+              setProjectDocuments((current) =>
+                current.some((item) => item.id === doc.id)
+                  ? current
+                  : [...current, doc],
+              )
+              await reloadProject(projectId)
+            }
+            saves.update((current) => {
+              const next = new Map(current)
+              next.delete(key)
+              return next
+            })
+          } catch (error) {
+            logError('Failed to add a project file', error, {
+              component: 'ProjectProvider',
+              action: 'promote',
+            })
+            const message =
+              error instanceof HarnessError ? error.message : SAVE_FAILED
+            saves.update((current) =>
+              new Map(current).set(key, { status: 'failed', message }),
+            )
+          }
+        },
+      }
     },
     replaceDocument: async (documentId, file) => {
       requirePremiumAccess()

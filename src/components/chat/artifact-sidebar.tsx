@@ -8,10 +8,12 @@
  * resize handle on the left edge, or stepped via keyboard arrows.
  */
 import {
+  ArtifactLookupError,
   ArtifactPreviewPanel,
   LATEST_VERSION_FAILED,
   type ArtifactPreviewSidebarDetail,
 } from '@/components/chat/genui/widgets/ArtifactPreview'
+import type { ProjectFileSave } from '@/components/project/project-context'
 import { cn } from '@/components/ui/utils'
 import { TfBoxX, TfEye } from '@tinfoilsh/tinfoil-icons'
 import {
@@ -34,12 +36,15 @@ type ArtifactSidebarProps = {
   artifact: ArtifactPreviewSidebarDetail | null
   // The artifact's latest version is loading, in place of the one shown.
   loading?: boolean
+  // Failure case to prevent:
   // The latest version could not load, so the version a card drew shows.
   latestFailed?: boolean
+  retryLookup?: () => void
   isDarkMode: boolean
   width: number
   onWidthChange: (width: number) => void
   isResizable: boolean
+  fileSave?: ProjectFileSave
 }
 
 export function ArtifactSidebar({
@@ -48,10 +53,12 @@ export function ArtifactSidebar({
   artifact,
   loading = false,
   latestFailed = false,
+  retryLookup,
   isDarkMode,
   width,
   onWidthChange,
   isResizable,
+  fileSave,
 }: ArtifactSidebarProps) {
   const startXRef = useRef(0)
   const startWidthRef = useRef(width)
@@ -183,16 +190,17 @@ export function ArtifactSidebar({
               <PiSpinner className="h-4 w-4 animate-spin" aria-hidden="true" />
               {LOADING_LATEST_VERSION}
             </p>
+          ) : retryLookup ? (
+            <ArtifactLookupError retry={retryLookup} />
+          ) : latestFailed ? (
+            <p
+              role="alert"
+              className="flex flex-1 items-center justify-center px-6 text-sm text-content-muted"
+            >
+              {LATEST_VERSION_FAILED}
+            </p>
           ) : artifact ? (
             <div className="flex min-h-0 w-full flex-col">
-              {latestFailed && (
-                <p
-                  role="alert"
-                  className="flex-shrink-0 border-b border-border-subtle px-4 py-2 text-xs text-content-muted"
-                >
-                  {LATEST_VERSION_FAILED}
-                </p>
-              )}
               <ArtifactPreviewPanel
                 title={artifact.title}
                 description={artifact.description}
@@ -201,6 +209,7 @@ export function ArtifactSidebar({
                 isDarkMode={isDarkMode}
                 className="min-h-0 w-full flex-1"
                 layout="sidebar"
+                fileSave={fileSave}
               />
             </div>
           ) : (

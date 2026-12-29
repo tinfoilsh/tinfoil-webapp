@@ -385,6 +385,8 @@ export function deviceThreads({
       )
     },
     runKey: () => ({}),
+    // A device chat never works in the Bunker.
+    bunkerInput: () => ({}),
     // A turn carries the thread and the profile instead of the content key,
     // which it never uses. The harness makes a new chat from its first turn,
     // as it does a stored one.
@@ -409,6 +411,26 @@ export function deviceThreads({
       }
       if (!shown()) return null
       const { first, presetChosen, presetId, profile } = settings
+      const {
+        bunker: _bunker,
+        key: _key,
+        projectId: _projectId,
+        ...deviceFields
+      } = fields
+      const mergedOptions = deviceFields.options ?? defaults.options
+      let localOptions = mergedOptions
+      if (
+        mergedOptions &&
+        (mergedOptions.research !== undefined ||
+          mergedOptions.connectors !== undefined)
+      ) {
+        const {
+          research: _research,
+          connectors: _connectors,
+          ...rest
+        } = mergedOptions
+        localOptions = rest
+      }
       const input: Turn = {
         ...defaults,
         ...(stored
@@ -416,8 +438,8 @@ export function deviceThreads({
               // A retry answers the chat's last question again.
               thread: sendable(
                 stored,
-                fields.messageId ??
-                  (fields.kind === 'retry'
+                deviceFields.messageId ??
+                  (deviceFields.kind === 'retry'
                     ? stored.messages.at(-1)?.id
                     : undefined),
                 true,
@@ -425,7 +447,8 @@ export function deviceThreads({
             }
           : {}),
         presetId: first && presetChosen ? presetId : undefined,
-        ...fields,
+        ...deviceFields,
+        ...(localOptions !== undefined ? { options: localOptions } : {}),
         threadId,
         local: true,
         profile,

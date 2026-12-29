@@ -14,6 +14,7 @@ import {
   type ComposerConnectors,
   type ComposerVoice,
 } from './chat-input'
+import type { ComposerError } from './components/composer-error-notice'
 import { SuggestedQuestions } from './components/suggested-questions'
 import { ComposerModelSelector } from './composer-model-selector'
 import { ConnectorsAnnouncement } from './connectors-announcement'
@@ -250,6 +251,7 @@ interface WelcomeScreenProps {
   webSearchEnabled?: boolean
   onWebSearchToggle?: () => void
   researchEnabled?: boolean
+  researchAvailable?: boolean
   onResearchToggle?: () => void
   connectors?: ComposerConnectors
   voice?: ComposerVoice
@@ -270,6 +272,8 @@ interface WelcomeScreenProps {
   onAskSuggestedQuestion?: (question: string) => void
   hasDraft?: boolean
   composerNotice?: React.ReactNode
+  uploadError?: ComposerError | null
+  onDismissUploadError?: () => void
   quote?: string | null
   onClearQuote?: () => void
 }
@@ -299,6 +303,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
   webSearchEnabled,
   onWebSearchToggle,
   researchEnabled,
+  researchAvailable,
   onResearchToggle,
   connectors,
   voice,
@@ -317,6 +322,8 @@ export const WelcomeScreen = memo(function WelcomeScreen({
   onAskSuggestedQuestion,
   hasDraft = false,
   composerNotice,
+  uploadError,
+  onDismissUploadError,
   quote,
   onClearQuote,
 }: WelcomeScreenProps) {
@@ -434,6 +441,8 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                   handleDocumentUpload={handleDocumentUpload}
                   processedDocuments={processedDocuments}
                   removeDocument={removeDocument}
+                  uploadError={uploadError}
+                  onDismissUploadError={onDismissUploadError}
                   isPremium={isPremium}
                   quote={quote}
                   onClearQuote={onClearQuote}
@@ -463,6 +472,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                   webSearchEnabled={webSearchEnabled}
                   onWebSearchToggle={onWebSearchToggle}
                   researchEnabled={researchEnabled}
+                  researchAvailable={researchAvailable}
                   onResearchToggle={onResearchToggle}
                   connectors={connectors}
                   voice={voice}

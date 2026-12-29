@@ -150,18 +150,16 @@ export class PanelHost {
       .catch((cause) => logError('Unable to stop task', cause))
   }
 
-  async fireTimer(owner: string, taskId: string): Promise<boolean> {
-    if (!this.current || this.current.owner !== owner) return false
-    const chat = this.showing(this.current, taskId)
-    if (!chat) return false
-    return chat.controller.fireTimer(taskId)
+  async fireTimer(owner: string, taskId: string) {
+    if (this.current?.owner !== owner) return
+    await this.showing(this.current, taskId)?.controller.fireTimer(taskId)
   }
 
-  clearTimers() {
+  refreshTimers() {
     for (const chat of this.current?.chats ?? []) {
       void chat.controller
-        .clearTimer()
-        .catch((cause) => logError('Unable to clear timer', cause))
+        .refreshTimer()
+        .catch((cause) => logError('Unable to refresh timer', cause))
     }
   }
 
@@ -199,7 +197,12 @@ export class PanelHost {
 
   // Opens a chat for a panel in a window: a new one, or the one the panel
   // shows.
-  private chat(account: Account, windowId: number, shown?: string) {
+  private chat(
+    account: Account,
+    windowId: number,
+    shown?: string,
+    reconnecting = false,
+  ) {
     // What the settings page shows of the account's session: the models it
     // offers and whether the service was verified, written as they change.
     // The first is always written, over what the tasks open before left.
@@ -248,7 +251,7 @@ export class PanelHost {
     }
     account.chats.add(chat)
     void chat.controller
-      .initialize(this.closing, shown)
+      .initialize(this.closing, shown, reconnecting)
       .catch((cause) =>
         show({ tasks: [], verified: false, error: errorText(cause) }),
       )
@@ -455,7 +458,12 @@ export class PanelHost {
         const chat =
           (message.shown !== undefined &&
             this.showing(account, message.shown)) ||
-          this.chat(account, message.windowId, message.shown)
+          this.chat(
+            account,
+            message.windowId,
+            message.shown,
+            message.reconnecting,
+          )
         chat.panels.set(panel, message.windowId)
         joined = { account, chat, windowId: message.windowId }
         if (chat.view) send({ type: 'state', view: chat.view })

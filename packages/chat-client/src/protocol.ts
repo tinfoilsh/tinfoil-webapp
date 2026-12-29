@@ -23,6 +23,7 @@ export const ROUTES = {
   follow: '/v1/threads/follow',
   cancel: '/v1/threads/cancel',
   approve: '/v1/threads/approve',
+  steer: '/v1/threads/steer',
   notify: '/v1/threads/notify',
   browserResult: '/v1/threads/browser/result',
   queueSend: '/v1/threads/queue/send',
@@ -54,6 +55,8 @@ export const ROUTES = {
   projectsDelete: '/v1/projects/delete',
   projectsDeleteAll: '/v1/projects/delete-all',
   projectDocumentUpload: '/v1/projects/documents/upload',
+  projectDocumentPromote: '/v1/projects/documents/promote',
+  projectDocumentGet: '/v1/projects/documents/get',
   projectDocumentDownload: '/v1/projects/documents/download',
   projectDocumentDelete: '/v1/projects/documents/delete',
   artifactsList: '/v1/artifacts/list',
@@ -106,6 +109,9 @@ export const CHAT_END = ''
 // The session feature under which the harness takes a chat kept on this
 // device from its latest compaction marker on.
 export const PARTIAL_THREAD_FEATURE = 'partialThread'
+
+export const PROJECT_DOCUMENT_METADATA_FEATURE = 'projectDocumentMetadata'
+export const PROJECT_DOCUMENT_PROMOTE_FEATURE = 'projectDocumentPromote'
 // The session feature under which a signed-in account may connect servers,
 // whose tools its stored chats' replies call.
 export const CONNECTORS_FEATURE = 'connectors'
@@ -126,6 +132,39 @@ export const PROMPT_CACHE_SECRET_FEATURE = 'promptCacheSecret'
 // answer to a question; a harness without it refuses an answer that names
 // written.
 export const WRITTEN_ANSWERS_FEATURE = 'writtenAnswers'
+// The session feature under which a signed-in account's stored chats may
+// work in the account's Bunker. A client sends nothing of the Bunker
+// while it is off.
+export const BUNKER_FEATURE = 'bunker'
+export const BUNKER_MANAGED_KEYS_FEATURE = 'bunkerManagedKeys'
+export const BUNKER_STEER_FEATURE = 'bunkerSteer'
+// The tools a reply that works in the Bunker calls: one runs a command in
+// the chat's directory in the Bunker, the other copies a file out of it.
+// Each names a summary the model writes for the user. The harness copies a
+// chat's attachments into the Bunker itself, before the first command.
+export const BUNKER_TOOLS = {
+  remoteBash: 'remote_bash',
+  export: 'bunker_export',
+  viewImage: 'bunker_view_image',
+  publishArtifact: 'bunker_publish_artifact',
+} as const
+// The session feature under which an active deep research run accepts live
+// steering instructions, and the tools a research's timeline records beyond
+// web_search, web_fetch and the Bunker tools.
+export const RESEARCH_STEER_FEATURE = 'researchSteer'
+export const RESEARCH_TOOLS = {
+  webDownload: 'web_download',
+  subtopics: 'research_subtopics',
+  steer: 'research_steer',
+} as const
+// Codes a Bunker tool call's failure carries beyond those ERROR_CODES names.
+export const BUNKER_FAILURE_CODES = {
+  // The reply's stop cut the call off.
+  callStopped: 'BUNKER_CALL_STOPPED',
+  // The connection to the Bunker was lost while the command ran, which may
+  // have partly run.
+  callInterrupted: 'BUNKER_CALL_INTERRUPTED',
+} as const
 
 // The session feature under which the harness carries spoken conversations
 // through the voice harness beside it, and the one under which it carries
@@ -158,6 +197,10 @@ export const ERROR_CODES = {
   // A run's browser did not answer an action in the time the harness waits.
   browserTimeout: 'BROWSER_TIMEOUT',
   runInFlight: 'RUN_IN_FLIGHT',
+  // A run whose time ran out, which keeps what it replied.
+  runTimeout: 'RUN_TIMEOUT',
+  // A run whose model kept calling tools past the step limit.
+  maxTurns: 'MAX_TURNS',
   quotaExhausted: 'QUOTA_EXHAUSTED',
   // A deep research started within the hour of the last one. Only another
   // research waits; the chat is not limited.
@@ -230,6 +273,13 @@ export const ERROR_CODES = {
   // The request needs the chat access the browser mints, which it lacked or
   // which expired.
   credentialRequired: 'CREDENTIAL_REQUIRED',
+  // The Bunker keys sent are not the ones the account stored.
+  bunkerKeyMismatch: 'BUNKER_KEY_MISMATCH',
+  // The account's Bunker is not ready yet; the request may be sent again
+  // after the error's retryAfter.
+  bunkerStarting: 'BUNKER_STARTING',
+  // The account's Bunker could not be started or reached.
+  bunkerUnavailable: 'BUNKER_UNAVAILABLE',
   // Set by this client, not the harness: a reply this device could not store.
   localSaveFailed: 'LOCAL_SAVE_FAILED',
   // Set by this client, not the harness: an old chat on this device that the
@@ -264,6 +314,10 @@ export const QUOTA_KINDS = {
 // The kind of an error that a limit of the free plan left, which only
 // Premium lifts.
 export const FREE_CHAT_KIND = 'free_chat'
+
+// The kind of a RUN_TIMEOUT error from a non-research run that used the chat's
+// Bunker, whose partial files remain in the chat.
+export const BUNKER_TIMEOUT_KIND = 'bunker'
 
 // What this client does about an error it has no handling of its own for.
 export const ERROR_ACTIONS = {

@@ -193,30 +193,31 @@ describe('a turn the harness refuses', () => {
       client.onCredits?.({ mode: 'credits', until: resetsAt })
       return true
     })
-    chatPage.metadata = { has_completed_onboarding: true }
+    chatPage.metadata = {
+      has_completed_onboarding: true,
+      api_credits_enabled_personal: false,
+    }
     render(<ChatInterface />)
     const input = await screen.findByRole('textbox', { name: /message/i })
     fireEvent.change(input, { target: { value: 'One more question' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      '4-hour usage limit reached',
-    )
-
-    fireEvent.click(
-      screen.getAllByRole('button', { name: 'Use API credits' })[0],
-    )
-    const dialog = await screen.findByRole('alertdialog', {
-      name: 'Keep chatting with API credits?',
+    const prompt = await screen.findByRole('region', {
+      name: /continue with API credits/i,
     })
+    expect(screen.queryByText('4-hour usage limit reached')).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(
-      within(dialog).getByText(
-        /^Until \d{1,2}:\d{2}.*, and whenever you reach your usage limit again, replies will be charged to your API credits at API rates, including web search\. You can turn this off in Settings\. Balance: \$12\.34$/,
+      prompt.compareDocumentPosition(
+        screen.getByRole('textbox', { name: /message/i }),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      within(prompt).getByText(
+        /replies will be charged to your API credits at API rates, including web search.*Balance: \$12\.34/,
       ),
     ).toBeInTheDocument()
     expect(client.acceptCredits).not.toHaveBeenCalled()
-    fireEvent.click(
-      within(dialog).getByRole('button', { name: 'Use API credits' }),
-    )
+    fireEvent.click(within(prompt).getByRole('button', { name: 'Continue' }))
 
     await waitFor(() => expect(client.events).toHaveBeenCalledTimes(2))
     expect(client.acceptCredits).toHaveBeenCalledOnce()
@@ -232,10 +233,10 @@ describe('a turn the harness refuses', () => {
     // again, and keeps the rest of its metadata.
     expect(chatPage.updateUser).toHaveBeenCalledExactlyOnceWith({
       unsafeMetadata: {
-        has_completed_onboarding: true,
-        api_credits_workspaces: ['personal'],
+        api_credits_enabled_personal: true,
       },
     })
+    expect(chatPage.metadata.has_completed_onboarding).toBe(true)
     release()
   })
   it('keeps a failed recheck after a subscription change out of the reply error banner', async () => {
@@ -639,8 +640,8 @@ describe('the API credits offered at the hourly limit', () => {
       screen.getAllByRole('button', { name: 'Use API credits' })[0],
     )
   const confirmation = () =>
-    screen.queryByRole('alertdialog', {
-      name: 'Keep chatting with API credits?',
+    screen.queryByRole('region', {
+      name: /continue with API credits/i,
     })
 
   // The toast module keeps its toasts across tests.
@@ -660,22 +661,30 @@ describe('the API credits offered at the hourly limit', () => {
     )
     await screen.findByRole('textbox', { name: /message/i })
     await offer(Date.now() + 30 * MINUTE_MS)
-    askToUseCredits()
     fireEvent.click(
-      within(confirmation()!).getByRole('button', { name: 'Use API credits' }),
+      within(confirmation()!).getByRole('button', { name: 'Continue' }),
     )
 
     expect(
-      await screen.findByText('Failed to keep chatting with API credits'),
+      await within(confirmation()!).findByText(
+        /Failed to keep chatting with API credits/,
+      ),
     ).toBeInTheDocument()
     expect(client.acceptCredits).toHaveBeenCalledOnce()
     expect(client.events).not.toHaveBeenCalled()
   })
 
-  it('withdraws the confirmation with the offer, and does not bring it back for a later one', async () => {
+  it('allows declining and reopening the same offer and asks again at the next limit', async () => {
     render(<ChatInterface />)
     await screen.findByRole('textbox', { name: /message/i })
-    await offer(Date.now() + 30 * MINUTE_MS)
+    const until = Date.now() + 30 * MINUTE_MS
+    await offer(until)
+    fireEvent.click(
+      within(confirmation()!).getByRole('button', { name: 'Not now' }),
+    )
+    await offer(until)
+    expect(confirmation()).toBeNull()
+    expect(chatPage.updateUser).not.toHaveBeenCalled()
     askToUseCredits()
     expect(confirmation()).toBeInTheDocument()
 
@@ -684,10 +693,7 @@ describe('the API credits offered at the hourly limit', () => {
     await waitFor(() => expect(confirmation()).not.toBeInTheDocument())
     await offer(Date.now() + 3 * 60 * MINUTE_MS)
 
-    expect(
-      screen.getAllByRole('button', { name: 'Use API credits' }).length,
-    ).toBeGreaterThan(0)
-    expect(confirmation()).not.toBeInTheDocument()
+    expect(confirmation()).toBeInTheDocument()
     expect(client.acceptCredits).not.toHaveBeenCalled()
   })
 })

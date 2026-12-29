@@ -110,7 +110,10 @@ export const commandSchema = z
     z.object({ kind: z.literal('sendQueued'), id: z.string() }),
     z.object({ kind: z.literal('removeQueued'), id: z.string() }),
     // The user accepted the API credits offered at the hourly limit.
-    z.object({ kind: z.literal('acceptCredits') }),
+    z.object({
+      kind: z.literal('acceptCredits'),
+      until: z.number().int().positive(),
+    }),
     // The user changed their answers in a questions card of a reply: by
     // question id, the options picked or what they wrote, or null to take
     // either back.
@@ -231,6 +234,7 @@ export const toWorkerSchema = z.discriminatedUnion('type', [
     // The chat a panel that lost its connection was showing, or the one a
     // task opened it on.
     shown: z.string().min(1).max(200).optional(),
+    reconnecting: z.boolean().optional(),
   }),
   z.object({
     type: z.literal('token'),

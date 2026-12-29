@@ -44,6 +44,7 @@
     "./ThoughtProcess": "./src/ThoughtProcess.tsx",
     "./toggle-switch": "./src/toggle-switch.tsx",
     "./tooltip": "./src/tooltip.tsx",
+    "./use-dialog-enter": "./src/use-dialog-enter.ts",
     "./use-dictation": "./src/use-dictation.ts",
     "./use-smooth-text": "./src/use-smooth-text.ts",
     "./user-avatar": "./src/user-avatar.tsx",

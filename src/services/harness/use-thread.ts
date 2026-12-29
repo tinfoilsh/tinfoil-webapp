@@ -1,15 +1,23 @@
+import { safeHttpsUrl } from '@/components/chat/own-bunker-link'
 import {
   isPresetModelAvailable,
   isValidReasoningEffort,
 } from '@/components/chat/prompts/preset-settings'
+import {
+  isInvisibleBlock,
+  segmentTimeline,
+  withoutRetriedWidgetCalls,
+} from '@/components/chat/renderers/default/timeline-segments'
 import type {
   Chat,
   Message,
   QueuedMessage,
+  TimelineResearchSteerBlock,
   Attachment as UIAttachment,
 } from '@/components/chat/types'
 import type { ReasoningEffort } from '@/config/models'
 import { DEFAULT_CHAT_TITLE, TEMPORARY_CHAT_TITLE } from '@/constants/chat'
+import { useAutoLockActivityHold } from '@/services/auto-lock/coordinator'
 import {
   ENCRYPTION_KEY_CHANGED_EVENT,
   encryptionService,
@@ -32,7 +40,11 @@ import { useChatOrder } from './chat-order'
 import { chatTurns } from './chat-turns'
 import { uploadsAsImage } from './composer'
 import { deviceThreads, storeCutOff, storeRun } from './device-threads'
-import { drawsArtifact, FollowedArtifacts } from './followed-artifacts'
+import {
+  CHECKING_ARTIFACTS,
+  drawsArtifact,
+  FollowedArtifacts,
+} from './followed-artifacts'
 import { claimGuestChats, useGuestHistory } from './guest-history'
 import {
   localDocumentText,
@@ -49,8 +61,10 @@ import {
 } from './open-chat'
 import {
   ARTIFACT_VERSIONS_FEATURE,
+  BUNKER_STEER_FEATURE,
   ERROR_ACTIONS,
   ERROR_CODES,
+  RESEARCH_STEER_FEATURE,
   ROUTES,
 } from './protocol'
 import { useHarness } from './provider'
@@ -67,7 +81,11 @@ import {
   withReplies,
   type ChatState,
 } from './reducer'
-import { RunController, type DeviceRun } from './run-controller'
+import {
+  RunController,
+  type BunkerTimeoutDetail,
+  type DeviceRun,
+} from './run-controller'
 import { getView, reportHarnessError } from './runtime'
 import { HarnessError } from './sse'
 import { createStore, useStore } from './store'
@@ -76,6 +94,7 @@ import type {
   AttachmentDescriptor,
   GivenAnswers,
   QueueItem,
+  Session,
   Thread,
   Turn,
   Message as WireMessage,
@@ -98,6 +117,28 @@ import { WebTimerManager } from './web-timers'
 // A chat none of whose answers are saving.
 const NO_ANSWER_SAVES: Record<string, AnswerSaveStatus> = {}
 const BROWSER_IMAGE = /^image\/(?:jpeg|png|gif|webp|bmp)$/i
+const ARTIFACT_PREVIEW_WIDGET = 'render_artifact_preview'
+const QUESTIONS_WIDGET = 'render_questions'
+
+function answersResearchQuestions(list: ShownMessage[]): boolean {
+  if (list.at(-1)?.role !== 'user') return false
+  const prior = list.slice(0, -1)
+  const questionIndex = prior.findLastIndex(
+    (message) => message.role === 'user',
+  )
+  if (questionIndex < 0 || !prior[questionIndex].research) return false
+  return prior
+    .slice(questionIndex + 1)
+    .some(
+      (message) =>
+        message.role === 'assistant' &&
+        !message.research &&
+        (message.timeline ?? []).some(
+          (block) =>
+            block.type === 'tool_call' && block.name === QUESTIONS_WIDGET,
+        ),
+    )
+}
 
 export interface ThreadRoute {
   // The route names a chat stored on this device (/chat/local/:id).
@@ -158,6 +199,19 @@ export function useThread(
   const [followed] = useState(() => new FollowedArtifacts(api))
   // How many times the open chat was read again as its revision changed.
   const [rereads, setRereads] = useState(0)
+  const SECONDS_PER_MINUTE = 60
+  const SECONDS_PER_HOUR = 3600
+
+  function bunkerTimeoutTitle(runTimeoutSeconds?: number): string {
+    if (!runTimeoutSeconds || runTimeoutSeconds <= 0)
+      return 'This job reached the time limit'
+    if (runTimeoutSeconds % SECONDS_PER_HOUR === 0)
+      return `This job reached the ${runTimeoutSeconds / SECONDS_PER_HOUR}-hour limit`
+    if (runTimeoutSeconds % SECONDS_PER_MINUTE === 0)
+      return `This job reached the ${runTimeoutSeconds / SECONDS_PER_MINUTE}-minute limit`
+    return `This job reached the ${runTimeoutSeconds}-second limit`
+  }
+
   // The view of each message, kept until the message, whether it streams,
   // the reasoning summaries, why its reply stopped or whether it researches
   // change, so a message that did not change keeps its view.
@@ -170,6 +224,8 @@ export function useThread(
           summaries: ChatState['summaries']
           canceled: boolean
           truncated: boolean
+          bunkerTimeout: BunkerTimeoutDetail | undefined
+          bunkerConfig: Session['bunker']
           research: boolean
           view: Message
         }
@@ -545,6 +601,15 @@ export function useThread(
   })
   const openState = useStore(open)
   const state = useStore(controller.view)
+  const [steering, setSteering] = useState<{
+    runId: string
+    notes: TimelineResearchSteerBlock[]
+  } | null>(null)
+  if (
+    steering &&
+    (steering.runId !== state.runId || state.status !== 'streaming')
+  )
+    setSteering(null)
   const deviceRuns = useStore(controller.deviceRuns)
   const fireTimerRef = useRef<
     (threadId: string, timer: ScheduledTimer) => boolean
@@ -593,6 +658,7 @@ export function useThread(
   )
   const canceledMessages = useStore(controller.canceled)
   const truncatedMessages = useStore(controller.truncated)
+  const bunkerTimeouts = useStore(controller.bunkerTimeouts)
   const answerSaves = useStore(answers.status)
   // What the open chat's questions last sent the model of each widget's
   // answers, the same while that does not change.
@@ -704,7 +770,9 @@ export function useThread(
     // A blank chat follows the storage mode; a stored chat of the harness
     // cannot stay open once cloud sync is off.
     const current = open.get()
-    if (!current.id) patch({ local: !cloud || !!route.newChatLocal })
+    const nextLocal = !cloud || !!route.newChatLocal
+    if (!current.id)
+      patch({ local: nextLocal, ...(nextLocal ? { research: false } : {}) })
     else if (!cloud && !onDevice(current)) {
       reset()
       patch({ local: true })
@@ -923,6 +991,8 @@ export function useThread(
         (message.role === 'user' || !!message.isInterrupted))
     const truncated =
       !canceled && truncatedMessages.has(message.id) && !!message.isInterrupted
+    const bunkerTimeout = !canceled ? bunkerTimeouts.get(message.id) : undefined
+    const bunkerConfig = session?.bunker
     const research = message === researching
     const kept = views.get(message)
     if (
@@ -930,6 +1000,8 @@ export function useThread(
       kept.summaries === state.summaries &&
       kept.canceled === canceled &&
       kept.truncated === truncated &&
+      kept.bunkerTimeout === bunkerTimeout &&
+      kept.bunkerConfig === bunkerConfig &&
       kept.research === research
     )
       return kept.view
@@ -937,14 +1009,31 @@ export function useThread(
     const shown = research ? { ...viewed, research: true } : viewed
     const view = canceled
       ? { ...shown, canceledByUser: true }
-      : truncated
-        ? { ...shown, truncated: true }
-        : shown
+      : bunkerTimeout
+        ? {
+            ...shown,
+            bunkerTimeout: {
+              title:
+                bunkerTimeout.title ||
+                bunkerTimeoutTitle(bunkerConfig?.runTimeoutSeconds),
+              suggestion:
+                bunkerTimeout.suggestion ||
+                'Files made so far are still in this chat, so you can ask Chat to continue.',
+              ...(safeHttpsUrl(bunkerConfig?.dedicatedUrl)
+                ? { dedicatedUrl: safeHttpsUrl(bunkerConfig?.dedicatedUrl) }
+                : {}),
+            },
+          }
+        : truncated
+          ? { ...shown, truncated: true }
+          : shown
     views.set(message, {
       streaming,
       summaries: state.summaries,
       canceled,
       truncated,
+      bunkerTimeout,
+      bunkerConfig,
       research,
       view,
     })
@@ -981,6 +1070,113 @@ export function useThread(
     withHeldImages.set(view, { held, shown })
     return shown
   })
+  const lastShown = shownList.at(-1)
+  const steerableReply =
+    researching && !researching.research && !researching.isInterrupted
+      ? researching
+      : undefined
+  const activeStreamingRun =
+    !!id &&
+    !!state.runId &&
+    state.status === 'streaming' &&
+    !state.stopping &&
+    !compacting
+  const activeResearchRun =
+    activeStreamingRun &&
+    ((lastShown?.role === 'user' &&
+      (!!lastShown.research || answersResearchQuestions(shownList))) ||
+      !!steerableReply)
+  const streamingReplyView =
+    activeStreamingRun && messages.at(-1)?.role === 'assistant'
+      ? messages.at(-1)
+      : undefined
+  const streamingTimeline = streamingReplyView
+    ? withoutRetriedWidgetCalls(streamingReplyView.timeline ?? [])
+    : []
+  const activeBunkerRun =
+    activeStreamingRun &&
+    !activeResearchRun &&
+    streamingTimeline.some((block) => block.type === 'bunker_step')
+  const reportShowing =
+    activeResearchRun && streamingReplyView
+      ? segmentTimeline(streamingTimeline, true).some(
+          (segment) =>
+            segment.kind === 'block' &&
+            (segment.block.type === 'content' ||
+              (segment.block.type === 'tool_call' &&
+                (segment.block.name === ARTIFACT_PREVIEW_WIDGET ||
+                  segment.block.name === QUESTIONS_WIDGET))),
+        )
+      : false
+  const lastVisibleBlock = activeBunkerRun
+    ? streamingTimeline.findLast((block) => !isInvisibleBlock(block))
+    : undefined
+  const bunkerAnswering =
+    lastVisibleBlock?.type === 'content' ||
+    (lastVisibleBlock?.type === 'tool_call' &&
+      lastVisibleBlock.name === QUESTIONS_WIDGET)
+  const steerKind: 'research' | 'bunker' | null =
+    cloud && !onDevice(openState)
+      ? activeResearchRun &&
+        !reportShowing &&
+        session?.features[RESEARCH_STEER_FEATURE] === true
+        ? 'research'
+        : activeBunkerRun &&
+            !bunkerAnswering &&
+            session?.features[BUNKER_STEER_FEATURE] === true
+          ? 'bunker'
+          : null
+      : null
+  const canSteerResearch = steerKind === 'research'
+  // The server records each accepted note at the next tool boundary. Until
+  // then show it on the same reply, without changing the stream or its cursor.
+  if (streamingReplyView && steering && steering.runId === state.runId) {
+    const applied = new Set(
+      streamingTimeline.flatMap((block) =>
+        block.type === 'research_steer' ? [block.id] : [],
+      ),
+    )
+    const waiting = steering.notes.filter((note) => !applied.has(note.id))
+    if (waiting.length) {
+      messages[messages.length - 1] = {
+        ...streamingReplyView,
+        timeline: [...(streamingReplyView.timeline ?? []), ...waiting],
+      }
+    }
+  }
+  async function steer(content: string, explicitRequestId?: string) {
+    const runId = state.runId
+    const shown = controller.track()
+    const receipt = await turns.steer(content, explicitRequestId)
+    if (!receipt?.accepted) return false
+    const id = receipt.toolCallId
+    if (
+      id &&
+      steerKind === 'bunker' &&
+      runId &&
+      shown() &&
+      controller.view.get().runId === runId &&
+      controller.view.get().status === 'streaming'
+    ) {
+      setSteering((current) => {
+        const notes = current?.runId === runId ? current.notes : []
+        if (notes.some((note) => note.id === id)) return current
+        return {
+          runId,
+          notes: [
+            ...notes,
+            {
+              type: 'research_steer',
+              id,
+              content: content.trim(),
+              awaitingStep: true,
+            },
+          ],
+        }
+      })
+    }
+    return true
+  }
   // The open chat is as recent as the latest message it shows, as one just
   // sent, before the list reports it.
   let shownActivity = 0
@@ -1006,6 +1202,7 @@ export function useThread(
       Object.keys(activeTimers).length > 0 ||
       (temporary && messageCount > 0),
   )
+  useAutoLockActivityHold(running || deviceRuns.size > 0)
   // The same list while nothing it shows changes, so a title the user just
   // typed is not animated in again.
   const chats = useMemo(() => {
@@ -1179,10 +1376,12 @@ export function useThread(
     // Deep research searches the web, so turning web search off turns it off.
     setWebSearch: (next: boolean) =>
       patch({ webSearch: next, ...(next ? {} : { research: false }) }),
-    research: openState.research,
-    setResearch: (next: boolean) => patch({ research: next }),
+    research: cloud && !onDevice(openState) && openState.research,
+    setResearch: (next: boolean) =>
+      patch({ research: next && cloud && !onDevice(open.get()) }),
     temporary,
-    setTemporary: (next: boolean) => patch({ temporary: next }),
+    setTemporary: (next: boolean) =>
+      patch({ temporary: next, ...(next ? { research: false } : {}) }),
     local: isLocalChat,
     cloud,
     loading,
@@ -1209,6 +1408,8 @@ export function useThread(
       !compacting
         ? { threadId: id, runId: state.runId }
         : null,
+    canSteerResearch,
+    steerKind,
     // The harness stores the open chat as it shows: it opened from the
     // harness, or its last run ended once the harness saved it.
     synced:
@@ -1250,7 +1451,11 @@ export function useThread(
     sentAnswers: sent,
     // The versions the open stored chat's replies drew, by drawing, as the
     // harness last followed them to their latest versions.
-    artifactVersions: followedChat ? followedChats[followedChat] : undefined,
+    artifactLookup:
+      followedChat && drawn
+        ? (followedChats[followedChat] ??
+          (running ? undefined : CHECKING_ARTIFACTS))
+        : undefined,
     activeTimer: id ? activeTimers[id] : undefined,
     cancelTimer: () => {
       if (id) timers.cancel(id)
@@ -1287,6 +1492,7 @@ export function useThread(
       }
     },
     ...turns,
+    steer,
     send(fields?: Partial<Turn>) {
       const current = open.get()
       if (!current.id && !current.model) patch({ model: pickedModel })

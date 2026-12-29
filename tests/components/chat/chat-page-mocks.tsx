@@ -14,7 +14,8 @@ export const chatPage = {
   metadata: {} as Record<string, unknown>,
   updateUser: vi.fn(
     async ({ unsafeMetadata }: { unsafeMetadata: Record<string, unknown> }) => {
-      chatPage.metadata = unsafeMetadata
+      chatPage.metadata = { ...chatPage.metadata, ...unsafeMetadata }
+      return { id: chatPage.auth.userId, unsafeMetadata: chatPage.metadata }
     },
   ),
   premium: false,
@@ -39,7 +40,7 @@ export const clerk = {
           id: chatPage.auth.userId,
           firstName: 'Ada',
           unsafeMetadata: chatPage.metadata,
-          update: chatPage.updateUser,
+          updateMetadata: chatPage.updateUser,
         }
       : null,
   }),
@@ -80,6 +81,7 @@ export const passkeyBackup = {
     passkeySetupFailed: false,
     passkeyRecoveryFailure: null,
     passkeyFirstTimePromptAvailable: false,
+    passkeyCheckPending: false,
     setupPasskey: vi.fn(),
     setupFirstTimePasskey: vi.fn(),
     dismissFirstTimePasskeyPrompt: vi.fn(),
@@ -89,8 +91,7 @@ export const passkeyBackup = {
     skipPasskeyRecovery: vi.fn(),
     addPasskeyToThisDevice: vi.fn(),
     refreshBundleState: vi.fn(),
-    showPasskeyRecoveryPrompt: vi.fn(async () => false),
-    showFirstTimePasskeyPrompt: vi.fn(async () => false),
+    showCloudSyncPrompt: vi.fn(async () => {}),
     updatePasskeyBackup: vi.fn(async () => {}),
   }),
 }

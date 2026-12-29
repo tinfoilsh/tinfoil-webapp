@@ -1,5 +1,6 @@
 'use client'
 
+import type { PromoteProjectDocumentSource } from '@/services/harness/projects'
 import type {
   CreateProjectData,
   Project,
@@ -23,6 +24,12 @@ export interface EnterProjectModeOptions {
   isCurrent?: () => boolean
 }
 
+export interface ProjectFileSave {
+  status: 'idle' | 'loading' | 'saved' | 'failed'
+  message?: string
+  save: () => Promise<void>
+}
+
 export interface ProjectContextValue {
   activeProject: Project | null
   isProjectMode: boolean
@@ -42,6 +49,7 @@ export interface ProjectContextValue {
   updateProject: (id: string, data: UpdateProjectData) => Promise<void>
   deleteProject: (id: string) => Promise<void>
   uploadDocument: (file: File, content: string) => Promise<ProjectDocument>
+  fileSave: (source: PromoteProjectDocumentSource) => ProjectFileSave
   // Replaces a document with a new version of it, read from the file.
   replaceDocument: (docId: string, file: File) => Promise<ProjectDocument>
   // The document as a file to save: the file it was uploaded as, or its text.
@@ -60,4 +68,8 @@ export function useProject(): ProjectContextValue {
     throw new Error('useProject must be used within a ProjectProvider')
   }
   return context
+}
+
+export function useOptionalProject(): ProjectContextValue | null {
+  return useContext(ProjectContext)
 }

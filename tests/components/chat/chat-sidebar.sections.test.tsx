@@ -11,7 +11,7 @@ import type { Project } from '@/types/project'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { useState, type ComponentProps } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { signIn } from '../../harness-fixture'
+import { signIn, testSession } from '../../harness-fixture'
 
 vi.mock('@clerk/react', () => ({
   useAuth: () => ({ isLoaded: true, isSignedIn: true }),
@@ -36,9 +36,6 @@ vi.mock('@/hooks/use-projects', () => ({
 }))
 vi.mock('@/hooks/use-upgrade-to-pro', () => ({
   useUpgradeToPro: () => ({ startUpgrade: vi.fn() }),
-}))
-vi.mock('@/components/chat/sidebar-account-menu', () => ({
-  SidebarAccountMenu: () => null,
 }))
 
 const pinnedChat: Chat = {
@@ -222,4 +219,29 @@ it('closes a stored Projects section an account without Premium cannot see, open
   expect(
     screen.getByRole('link', { name: recentChat.title }),
   ).toBeInTheDocument()
+})
+
+it('orders rail items to match the sidebar without section separators', () => {
+  signIn({
+    cloud: true,
+    session: {
+      ...testSession,
+      features: { ...testSession.features, artifacts: true },
+    },
+  })
+  const { container } = render(<Sidebar isOpen={false} />)
+  const rail = screen.getByRole('navigation', { name: 'Chat history' })
+  const labels = Array.from(rail.querySelectorAll('a, button')).map((el) =>
+    el.getAttribute('aria-label'),
+  )
+  expect(labels).toEqual([
+    'Expand sidebar',
+    'New chat',
+    'Artifacts',
+    'Favorites',
+    'Projects',
+    'Chats',
+    'Settings',
+  ])
+  expect(container.querySelectorAll('hr')).toHaveLength(0)
 })

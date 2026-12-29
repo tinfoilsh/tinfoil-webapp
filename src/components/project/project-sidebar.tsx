@@ -507,7 +507,12 @@ export const ProjectSidebar = memo(function ProjectSidebar({
     ? projectsByActivity([project], chatsProp ?? [])[0].activityAt
     : undefined
 
-  const resolvedFavoriteChats = favoriteChats.filter(isResolvedFavoriteChat)
+  const resolvedFavoriteChats = favoriteChats.filter(
+    (chat) =>
+      isResolvedFavoriteChat(chat) &&
+      Boolean(resolvedProjectId) &&
+      chat.projectId === resolvedProjectId,
+  )
 
   const favoriteDropChats = [...projectChats, ...resolvedFavoriteChats]
   const { isFavoriteDropTarget, favoriteDropTargetProps } =
@@ -1092,7 +1097,7 @@ export const ProjectSidebar = memo(function ProjectSidebar({
                             ? 'Updating…'
                             : isDownloading
                               ? 'Downloading…'
-                              : !doc.content?.trim()
+                              : !doc.hasText && !doc.content?.trim()
                                 ? 'No readable content'
                                 : formatFileSize(doc.sizeBytes)
                           return (
@@ -1130,7 +1135,10 @@ export const ProjectSidebar = memo(function ProjectSidebar({
                                   type="button"
                                   onClick={() => handleDownloadDocument(doc)}
                                   disabled={
-                                    isBusy || (!doc.hasFile && !doc.content)
+                                    isBusy ||
+                                    (!doc.hasFile &&
+                                      !doc.hasText &&
+                                      !doc.content)
                                   }
                                   title="Download"
                                   aria-label={`Download ${doc.filename || 'unavailable document'}`}

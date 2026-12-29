@@ -44,11 +44,7 @@
             "model": "kimi-k3",
             "webSearchEnabled": true,
             "pinned": false,
-            "contextUsage": {
-              "usedTokens": 486,
-              "limitTokens": 6553,
-              "percentage": 7.416450480695865
-            },
+            "contextUsage": null,
             "activeRun": {
               "runId": "00000000000000000000000000000002",
               "expiresAt": "2026-01-01T00:00:00Z",
@@ -66,35 +62,71 @@
     {
       "id": 3,
       "event": {
-        "type": "TOOL_CALL_START",
+        "type": "STATE_SNAPSHOT",
         "timestamp": "2026-01-01T00:00:03Z",
+        "snapshot": {
+          "thread": {
+            "id": "0000000000001_00000000-0000-4000-8000-000000000001",
+            "title": "New Chat",
+            "titleState": "placeholder",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "updatedAt": "2026-01-01T00:00:00Z",
+            "activityAt": "2026-01-01T00:00:00Z",
+            "projectId": null,
+            "model": "kimi-k3",
+            "webSearchEnabled": true,
+            "pinned": false,
+            "contextUsage": {
+              "usedTokens": 596,
+              "limitTokens": 6553,
+              "percentage": 9.09507095986571
+            },
+            "activeRun": {
+              "runId": "00000000000000000000000000000002",
+              "expiresAt": "2026-01-01T00:00:00Z",
+              "instance": "00000000000000000000000000000003"
+            },
+            "messageCount": 1
+          },
+          "queue": [],
+          "rateLimit": {
+            "kind": null
+          }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "event": {
+        "type": "TOOL_CALL_START",
+        "timestamp": "2026-01-01T00:00:04Z",
         "toolCallId": "s",
         "toolCallName": "web_search",
         "parentMessageId": "msg_00000000000000000000000000000005"
       }
     },
     {
-      "id": 4,
+      "id": 5,
       "event": {
         "type": "TOOL_CALL_ARGS",
-        "timestamp": "2026-01-01T00:00:04Z",
+        "timestamp": "2026-01-01T00:00:05Z",
         "toolCallId": "s",
         "delta": "{\"query\":\"cats\"}"
       }
     },
     {
-      "id": 5,
+      "id": 6,
       "event": {
         "type": "TOOL_CALL_END",
-        "timestamp": "2026-01-01T00:00:05Z",
+        "timestamp": "2026-01-01T00:00:06Z",
         "toolCallId": "s"
       }
     },
     {
-      "id": 6,
+      "id": 7,
       "event": {
         "type": "ACTIVITY_SNAPSHOT",
-        "timestamp": "2026-01-01T00:00:06Z",
+        "timestamp": "2026-01-01T00:00:07Z",
         "messageId": "act_s",
         "activityType": "TOOL",
         "content": {
@@ -111,10 +143,10 @@
       }
     },
     {
-      "id": 7,
+      "id": 8,
       "event": {
         "type": "TOOL_CALL_RESULT",
-        "timestamp": "2026-01-01T00:00:07Z",
+        "timestamp": "2026-01-01T00:00:08Z",
         "messageId": "msg_00000000000000000000000000000006",
         "toolCallId": "s",
         "role": "tool",
@@ -150,20 +182,20 @@
       }
     },
     {
-      "id": 8,
+      "id": 9,
       "event": {
         "type": "TEXT_MESSAGE_CHUNK",
-        "timestamp": "2026-01-01T00:00:08Z",
+        "timestamp": "2026-01-01T00:00:09Z",
         "messageId": "msg_00000000000000000000000000000005",
         "role": "assistant",
         "delta": "done"
       }
     },
     {
-      "id": 9,
+      "id": 10,
       "event": {
         "type": "STATE_SNAPSHOT",
-        "timestamp": "2026-01-01T00:00:09Z",
+        "timestamp": "2026-01-01T00:00:10Z",
         "snapshot": {
           "thread": {
             "id": "0000000000001_00000000-0000-4000-8000-000000000001",
@@ -177,9 +209,9 @@
             "webSearchEnabled": true,
             "pinned": false,
             "contextUsage": {
-              "usedTokens": 486,
+              "usedTokens": 596,
               "limitTokens": 6553,
-              "percentage": 7.416450480695865
+              "percentage": 9.09507095986571
             },
             "activeRun": null,
             "messageCount": 2
@@ -192,10 +224,10 @@
       }
     },
     {
-      "id": 10,
+      "id": 11,
       "event": {
         "type": "RUN_FINISHED",
-        "timestamp": "2026-01-01T00:00:10Z",
+        "timestamp": "2026-01-01T00:00:11Z",
         "threadId": "0000000000001_00000000-0000-4000-8000-000000000001",
         "runId": "00000000000000000000000000000002",
         "metadata": {

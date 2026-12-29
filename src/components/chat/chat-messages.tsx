@@ -21,12 +21,14 @@ import {
   getChatContentBottomScrollTop,
   getChatPromptScrollTop,
 } from './chat-scroll'
+import type { ComposerError } from './components/composer-error-notice'
 import { UnsavedImagesProvider } from './components/unsaved-images-notice'
 import { CONSTANTS } from './constants'
 import {
   DocumentTextProvider,
   type LoadDocumentText,
   type LoadOriginalFile,
+  type PromoteAttachment,
 } from './document-text-context'
 import {
   ArtifactVersionsContext,
@@ -107,6 +109,7 @@ type ChatMessagesProps = {
   loadImage?: (attachment: Attachment, signal: AbortSignal) => Promise<Blob>
   loadDocumentText?: LoadDocumentText
   loadOriginalFile?: LoadOriginalFile
+  promoteAttachment?: PromoteAttachment
   speak?: Speak
   // What the chat's questions widgets can do; without it they take no
   // answers.
@@ -127,6 +130,7 @@ type ChatMessagesProps = {
   webSearchEnabled?: boolean
   onWebSearchToggle?: () => void
   researchEnabled?: boolean
+  researchAvailable?: boolean
   onResearchToggle?: () => void
   connectors?: ComposerConnectors
   voice?: ComposerVoice
@@ -148,6 +152,8 @@ type ChatMessagesProps = {
   hasDraft?: boolean
   // Shown above the welcome screen's composer, as an error from a send.
   composerNotice?: React.ReactNode
+  uploadError?: ComposerError | null
+  onDismissUploadError?: () => void
   quote?: string | null
   onClearQuote?: () => void
 }
@@ -362,6 +368,7 @@ export function ChatMessages({
   loadImage,
   loadDocumentText,
   loadOriginalFile,
+  promoteAttachment,
   speak,
   questions,
   approvals,
@@ -373,6 +380,7 @@ export function ChatMessages({
   webSearchEnabled,
   onWebSearchToggle,
   researchEnabled,
+  researchAvailable,
   onResearchToggle,
   connectors,
   voice,
@@ -391,6 +399,8 @@ export function ChatMessages({
   onAskSuggestedQuestion,
   hasDraft,
   composerNotice,
+  uploadError,
+  onDismissUploadError,
   quote,
   onClearQuote,
 }: ChatMessagesProps) {
@@ -597,6 +607,7 @@ export function ChatMessages({
         webSearchEnabled={webSearchEnabled}
         onWebSearchToggle={onWebSearchToggle}
         researchEnabled={researchEnabled}
+        researchAvailable={researchAvailable}
         onResearchToggle={onResearchToggle}
         connectors={connectors}
         voice={voice}
@@ -615,6 +626,8 @@ export function ChatMessages({
         onAskSuggestedQuestion={readOnly ? undefined : onAskSuggestedQuestion}
         hasDraft={hasDraft}
         composerNotice={composerNotice}
+        uploadError={uploadError}
+        onDismissUploadError={onDismissUploadError}
         quote={quote}
         onClearQuote={onClearQuote}
       />
@@ -649,6 +662,7 @@ export function ChatMessages({
       <DocumentTextProvider
         load={loadDocumentText}
         loadOriginal={loadOriginalFile}
+        promote={readOnly ? undefined : promoteAttachment}
       >
         <SpeechProvider speak={readOnly ? undefined : speak}>
           {/* Not a live region: ChatAnnouncer reads each finished response once.

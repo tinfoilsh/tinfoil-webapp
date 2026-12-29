@@ -143,6 +143,15 @@ describe('message formatting', () => {
   })
 })
 
+function previewedSvg(code: string) {
+  const { getByRole } = render(<CodeBlock code={code} language="svg" />)
+  const image = getByRole('img', { name: 'SVG preview' }) as HTMLImageElement
+  return new DOMParser().parseFromString(
+    decodeURIComponent(image.src.slice(image.src.indexOf(',') + 1)),
+    'image/svg+xml',
+  )
+}
+
 describe('code previews', () => {
   it.each([
     ['json', '{\n  "answer": 42,\n  "ready": true\n}'],
@@ -206,6 +215,128 @@ describe('code previews', () => {
         .querySelectorAll('linearGradient')[1]
         .getAttributeNS('http://www.w3.org/1999/xlink', 'href'),
     ).toBe('#base')
+  })
+
+  it('keeps the letters and shapes a chart draws by reference, without its scripts', () => {
+    // Matplotlib writes each letter once and places it with <use>.
+    const code = `<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="40pt" height="20pt" viewBox="0 0 40 20" version="1.1">
+ <g id="FillBetweenPolyCollection_1">
+  <defs><path id="m1f" d="M 1 -2 L 9 -8 L 9 -2 z" style="stroke: #c9dff2"/></defs>
+  <g><use xlink:href="#m1f" x="0" y="20" style="fill: #c9dff2"/></g>
+ </g>
+ <g id="text_1">
+  <g transform="translate(2 18) scale(0.1 -0.1)">
+   <defs><path id="DejaVuSans-38" d="M 2034 2216 Q 1584 2216 1326 1975 z" transform="scale(0.015625)"/></defs>
+   <use xlink:href="#DejaVuSans-38"/>
+   <use xlink:href="#DejaVuSans-38" transform="translate(63.6 0)"/>
+  </g>
+ </g>
+ <script>alert(1)</script>
+</svg>`
+    const document = previewedSvg(code)
+    expect(document.querySelector('parsererror')).toBeNull()
+    expect(
+      [...document.querySelectorAll('use')].map((use) => [
+        use.getAttributeNS('http://www.w3.org/1999/xlink', 'href'),
+        use.getAttribute('transform'),
+      ]),
+    ).toEqual([
+      ['#m1f', null],
+      ['#DejaVuSans-38', null],
+      ['#DejaVuSans-38', 'translate(63.6 0)'],
+    ])
+    expect(document.getElementById('DejaVuSans-38')?.localName).toBe('path')
+    expect(document.querySelector('script')).toBeNull()
+  })
+
+  // In each, the browser would draw the first <use> again for the second one.
+  it.each([
+    ['a group', '<g id="l1"><use href="#l0"/></g><use href="#l1"/>'],
+    [
+      'a deeper group',
+      '<g id="l1"><g><use href="#l0"/></g></g><use href="#l1"/>',
+    ],
+    [
+      'older links',
+      '<g id="l1"><use xlink:href="#l0"/></g><use xlink:href="#l1"/>',
+    ],
+    [
+      'two links on one copy',
+      '<g id="l1"><use href="#l0"/></g><use href="#l1" xlink:href="#l0"/>',
+    ],
+    [
+      'an escaped link',
+      '<path id="%6c1"/><g id="l1"><use href="#l0"/></g><use href="#%6c1"/>',
+    ],
+    [
+      'a repeated id',
+      '<use href="#none 1"><path id="l1"/></use><g id="l1"><use href="#l0"/></g><use href="#l1"/>',
+    ],
+    ['a cycle', '<use id="a" href="#b"/><use id="b" href="#a"/>'],
+  ])('breaks up SVG copies that run away through %s', (_, body) => {
+    const document = previewedSvg(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path id="l0" d="M0 0L1 1"/>${body}</svg>`,
+    )
+    expect(document.getElementById('l0')).not.toBeNull()
+    expect(document.querySelectorAll('use').length).toBeLessThan(2)
+  })
+
+  it('shortens a long chain of SVG copies', () => {
+    const chain = Array.from(
+      { length: 400 },
+      (_, index) => `<use id="c${index + 1}" href="#c${index}"/>`,
+    )
+    const document = previewedSvg(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path id="c0" d="M0 0L1 1"/>${chain.join('')}</svg>`,
+    )
+    expect([...document.querySelectorAll('use')].map((use) => use.id)).toEqual([
+      'c1',
+      'c2',
+      'c3',
+    ])
+  })
+
+  it('keeps the markers that gnuplot defines as copies of other markers', () => {
+    const document = previewedSvg(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><rect id="gpPt3" x="-1" y="-1" width="2" height="2"/><use xlink:href="#gpPt3" id="gpPt11" transform="rotate(45)"/><use xlink:href="#gpPt11" id="gpPt12" fill="blue"/></defs><g id="plot"><use xlink:href="#gpPt12" x="3" y="4"/></g></svg>`,
+    )
+    expect(
+      [...document.querySelectorAll('use')].map((use) =>
+        use.getAttributeNS('http://www.w3.org/1999/xlink', 'href'),
+      ),
+    ).toEqual(['#gpPt3', '#gpPt11', '#gpPt12'])
+  })
+
+  it('counts only surviving definitions when a removed copy shares a marker id', () => {
+    const document = previewedSvg(`<svg xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <path id="marker" d="M0 0L1 1"/>
+        <g id="legend"><use id="marker" href="#dot"/></g>
+        <use id="rotated" href="#marker" transform="rotate(45)"/>
+        <use id="filled" href="#rotated" fill="blue"/>
+      </defs>
+      <use id="key" href="#legend"/>
+      <use id="point" href="#filled"/>
+    </svg>`)
+    expect([...document.querySelectorAll('use')].map((use) => use.id)).toEqual([
+      'rotated',
+      'filled',
+      'key',
+      'point',
+    ])
+  })
+
+  it('keeps local chart references and drops missing or external links', () => {
+    const document = previewedSvg(`<svg xmlns="http://www.w3.org/2000/svg">
+      <path id="letter" d="M0 0L1 1"/>
+      <use id="local" href="#letter" xlink:href="#letter"/>
+      <use id="empty"/>
+      <use href="https://example.org/chart.svg#letter"/>
+      <use href="#letter" xlink:href="other.svg#letter"/>
+    </svg>`)
+    expect([...document.querySelectorAll('use')].map((use) => use.id)).toEqual([
+      'local',
+    ])
   })
 
   it('runs HTML previews on the sandbox origin, only after it is ready', () => {

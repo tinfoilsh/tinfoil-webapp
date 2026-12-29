@@ -171,6 +171,9 @@ export class ChatCredentialCache {
   // The user lets the owner's API credits pay past the hourly limit, as
   // their account keeps it.
   private creditsAllowed = false
+  // The synced switch cannot authorize spending. Only a live offer that
+  // this user confirmed can add billing=credits, and only until its reset.
+  private confirmedUntil?: number
   // What the control plane last said of paying with API credits, which ends
   // once the hourly limit it was said of resets.
   private credits: ChatCredits | null = null
@@ -206,13 +209,7 @@ export class ChatCredentialCache {
       if (held && !refresh) return held
       throw this.refused.error
     }
-    if (!this.pending) {
-      const pending = this.mint(session, this.generation).finally(() => {
-        if (this.pending === pending) this.pending = undefined
-      })
-      this.pending = pending
-    }
-    const pending = this.pending
+    const pending = this.pending ?? this.startMint(session)
     let onAbort: (() => void) | undefined
     try {
       if (!signal) return (await pending).key
@@ -284,10 +281,23 @@ export class ChatCredentialCache {
 
   // Records that the user accepted the control plane's offer of the owner's
   // API credits. Returns whether the offer was still live to accept.
-  consent(): boolean {
-    if (this.credits?.mode !== 'offered' || this.credits.until <= Date.now())
+  async consent(
+    until: number,
+    session: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    this.lifetime.signal.throwIfAborted()
+    signal?.throwIfAborted()
+    if (
+      this.credits?.mode !== 'offered' ||
+      this.credits.until !== until ||
+      until <= Date.now()
+    )
       return false
     this.allowCredits(true)
+    this.invalidatePending()
+    this.startMint(session, until)
+    await this.get(session, signal, true)
     return true
   }
 
@@ -298,6 +308,7 @@ export class ChatCredentialCache {
   allowCredits(allowed: boolean) {
     if (allowed === this.creditsAllowed) return
     this.creditsAllowed = allowed
+    if (!allowed) this.confirmedUntil = undefined
     if (!allowed && this.cached?.creditsUntil !== undefined) {
       this.cached = undefined
       this.report(null)
@@ -309,6 +320,7 @@ export class ChatCredentialCache {
   // paid for. Access is asked for again with them, which the control plane
   // refuses, saying why, until they can pay again.
   creditsRanOut() {
+    this.confirmedUntil = undefined
     if (this.cached?.creditsUntil !== undefined) this.cached = undefined
     this.supersedePending()
     this.report(null)
@@ -412,10 +424,26 @@ export class ChatCredentialCache {
       throw new DOMException('Chat access was superseded', 'AbortError')
   }
 
-  private async mint(session: string, generation: number): Promise<Credential> {
+  private startMint(session: string, until = this.confirmedUntil) {
+    const pending = this.mint(session, this.generation, until).finally(() => {
+      if (this.pending === pending) this.pending = undefined
+    })
+    this.pending = pending
+    return pending
+  }
+
+  private async mint(
+    session: string,
+    generation: number,
+    until: number | undefined,
+  ): Promise<Credential> {
     const params = new URLSearchParams()
     if (this.org) params.set(ORG_PARAM, this.org)
-    if (this.creditsAllowed) params.set(BILLING_PARAM, CREDITS_BILLING)
+    const confirmed =
+      this.creditsAllowed && until !== undefined && until > Date.now()
+        ? until
+        : undefined
+    if (confirmed !== undefined) params.set(BILLING_PARAM, CREDITS_BILLING)
     const query = params.toString()
     let response = await this.request(
       query ? `/api/chat/token?${query}` : '/api/chat/token',
@@ -468,10 +496,26 @@ export class ChatCredentialCache {
     // Access billed to the owner's API credits lasts until the hourly limit
     // resets, or the access expires where the control plane names no reset.
     // Any other is included access.
-    const creditsUntil =
-      kind === 'hourly' && str(value.billing) === CREDITS_BILLING
-        ? Date.parse(str(obj(value.rate_limit).resets_at)) || expiresAt
-        : undefined
+    let creditsUntil: number | undefined
+    if (kind === 'hourly' && str(value.billing) === CREDITS_BILLING) {
+      const reset = Date.parse(str(obj(value.rate_limit).resets_at))
+      if (
+        confirmed === undefined ||
+        confirmed <= Date.now() ||
+        reset <= Date.now()
+      ) {
+        throw new HarnessError({
+          code: ERROR_CODES.upstreamRefused,
+          action: ERROR_ACTIONS.retry,
+          message:
+            'API credit approval is missing or has expired. Check your usage limit again.',
+        })
+      }
+      creditsUntil = Number.isFinite(reset)
+        ? Math.min(confirmed, reset)
+        : confirmed
+    }
+    this.confirmedUntil = creditsUntil
     this.refused = undefined
     this.cached = {
       key: str(value.key),
@@ -518,6 +562,7 @@ export class ChatCredentialCache {
         ...(resetsAt ? { resetsAt } : {}),
       }
       this.onRateLimit(rateLimit)
+      this.confirmedUntil = undefined
       this.report(creditsAtLimit(value.credits, resetsAt))
       error = new HarnessError(
         {

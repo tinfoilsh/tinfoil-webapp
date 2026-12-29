@@ -1,4 +1,5 @@
 import { SettingsModal } from '@/components/chat/settings-modal'
+import { SETTINGS_LOCAL_ONLY_MODE_ENABLED } from '@/constants/storage-keys'
 import { localThreadStore } from '@/services/harness/local-threads'
 import { HarnessError } from '@/services/harness/sse'
 import type { ErrorAction, ErrorCode } from '@/services/harness/types'
@@ -690,6 +691,60 @@ const chatGptExport = new File(
   { type: 'application/json' },
 )
 
+const tinfoilBackup = new File([ARCHIVE], 'tinfoil-backup.zip', {
+  type: 'application/zip',
+})
+
+async function claudeZip(name: string, entries: Record<string, unknown>) {
+  const { BlobWriter, TextReader, ZipWriter } = await import('@zip.js/zip.js')
+  const zip = new ZipWriter(new BlobWriter('application/zip'), {
+    useWebWorkers: false,
+  })
+  for (const [filename, data] of Object.entries(entries))
+    await zip.add(filename, new TextReader(JSON.stringify(data)))
+  return new File([await zip.close()], name, { type: 'application/zip' })
+}
+
+function connectForImport() {
+  connect({ cloud: true })
+  client.post.mockImplementation(async (path: string) => {
+    if (path === '/v1/projects/list') return { projects: [], nextCursor: null }
+    if (path === '/v1/import/status')
+      return { status: 'completed', imported: 1, failed: 0, total: 1 }
+    throw new Error(`Unexpected ${path}`)
+  })
+}
+
+const claudeExportBase =
+  'https://claude.ai/export/11111111-2222-4333-8444-555555555555/download/'
+
+function claudePart(category: string, part = 0) {
+  return {
+    category,
+    part,
+    filename: `${category}-${String(part).padStart(3, '0')}.zip`,
+    export_url: `${claudeExportBase}example-${category}-${part}`,
+  }
+}
+
+function manifestFile(
+  parts: ReturnType<typeof claudePart>[],
+  name = 'manifest.json',
+) {
+  return new File(
+    [
+      JSON.stringify({
+        version: '1.0',
+        instructions: 'Untrusted text in the manifest',
+        created_at: new Date().toISOString(),
+        total_files: parts.length,
+        data_files: parts,
+      }),
+    ],
+    name,
+  )
+}
+
 // A chat the chat service converted for this device, with its image's copy
 // for models.
 const herbs = {
@@ -737,36 +792,445 @@ function answerImport(threads: object[], done: object) {
 
 describe('importing chats from the Data tab', () => {
   async function importStaged(label = 'Import conversations') {
-    fireEvent.click(screen.getByRole('button', { name: label }))
+    fireEvent.click(await screen.findByRole('button', { name: label }))
     await waitFor(() => expect(page.toast).toHaveBeenCalled())
   }
 
-  it('stores the chats the chat service returns on this device without cloud sync', async () => {
+  it('uses one Tinfoil picker and imports to the cloud even when the Local tab is enabled', async () => {
+    connect({ cloud: true })
+    localStorage.setItem(SETTINGS_LOCAL_ONLY_MODE_ENABLED, 'true')
+    answerImport([], { jobId: 'cloud-import', warnings: [] })
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/projects/list')
+        return { projects: [], nextCursor: null }
+      if (path !== '/v1/import/status') throw new Error(`Unexpected ${path}`)
+      return { status: 'completed', imported: 1, failed: 0, total: 1 }
+    })
+    renderData({ isPremium: true, encryptionKey: KEY })
+    const toggle = screen.getByRole('button', { name: /^Import from Tinfoil/ })
+    fireEvent.click(toggle)
+    const panel = document.getElementById(
+      toggle.getAttribute('aria-controls')!,
+    )!
+    expect(within(panel).queryByRole('checkbox')).toBeNull()
+    const inputs =
+      panel.querySelectorAll<HTMLInputElement>('input[type="file"]')
+    expect(inputs).toHaveLength(1)
+    expect(inputs[0].accept.split(',')).toEqual(
+      expect.arrayContaining(['.zip', '.json']),
+    )
+    const file = new File(['[{"title":"Plants"}]'], 'tinfoil.json', {
+      type: 'application/json',
+    })
+    pickFiles('Tinfoil', [file])
+
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('Import complete.'),
+    )
+    expect(await sentForm()).toEqual({
+      path: '/v1/import',
+      parts: [
+        ['options', { target: 'cloud', key: KEY }],
+        ['file', file.name, file.type, await file.text()],
+      ],
+    })
+    expect(
+      client.post.mock.calls.map(([path, input]) => [path, input]),
+    ).toEqual([
+      ['/v1/import/status', { jobId: 'cloud-import' }],
+      ['/v1/projects/list', { key: KEY, cursor: null }],
+    ])
+  })
+
+  it('requires Cloud Sync for Tinfoil imports even with an existing key', async () => {
     connect()
+    renderData({ isPremium: true, encryptionKey: KEY })
+    fireEvent.click(screen.getByRole('button', { name: 'Import from Tinfoil' }))
+    expect(screen.queryByRole('button', { name: 'Select File' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Import chats' }))
+    expect(
+      await screen.findByRole('dialog', {
+        name: 'Enable Cloud Sync to import chats?',
+      }),
+    ).toBeVisible()
+    expect(client.multipart).not.toHaveBeenCalled()
+  })
+
+  it('routes locked Tinfoil imports to Cloud Sync even when a local key exists', () => {
+    signIn({ userId: 'alice', cloud: true, locked: true })
+    renderData({ isPremium: true, encryptionKey: KEY })
+    const toggle = screen.getByRole('button', { name: 'Import from Tinfoil' })
+    fireEvent.click(toggle)
+    const panel = document.getElementById(
+      toggle.getAttribute('aria-controls')!,
+    )!
+    expect(panel.querySelector('input[type="file"]')).toBeNull()
+    fireEvent.click(
+      within(panel).getByRole('button', { name: 'Unlock your encryption key' }),
+    )
+    expect(
+      screen.getByRole('checkbox', { name: 'Encrypted Cloud Sync' }),
+    ).toBeChecked()
+    expect(client.multipart).not.toHaveBeenCalled()
+  })
+
+  it('opens only the requested Claude part and submits only confirmed archives', async () => {
+    connectForImport()
+    renderData({ isPremium: true })
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const first = claudePart('conversations')
+    const next = claudePart('conversations', 1)
+    const projects = claudePart('projects')
+    const manifest = manifestFile([
+      claudePart('light_metadata'),
+      projects,
+      claudePart('memories'),
+      claudePart('frames'),
+      next,
+      first,
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Import from Claude' }))
+    const picker = screen.getByLabelText('Claude manifest')
+    const choose = vi.spyOn(picker, 'click')
+    fireEvent.click(screen.getByRole('button', { name: 'open manifest.json' }))
+    expect(choose).toHaveBeenCalledOnce()
+    fireEvent.change(picker, { target: { files: [manifest] } })
+    const buttons = await screen.findAllByRole('button', {
+      name: /^Download .*\.zip$/,
+    })
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      'Download conversations-000.zip',
+      'Download conversations-001.zip',
+      'Download projects-000.zip',
+    ])
+    expect(document.body.innerHTML).not.toContain(claudeExportBase)
+    expect(document.body.textContent).not.toContain('Untrusted text')
+    expect(
+      screen.queryByRole('button', { name: 'Import conversations' }),
+    ).toBeNull()
+    expect(open).not.toHaveBeenCalled()
+    fireEvent.click(buttons[1])
+    expect(open).toHaveBeenCalledExactlyOnceWith(
+      next.export_url,
+      '_blank',
+      'noopener,noreferrer',
+    )
+    expect(fetch).not.toHaveBeenCalled()
+    expect(client.multipart).not.toHaveBeenCalled()
+
+    const zip = new File(['chats'], next.filename, { type: 'application/zip' })
+    pickFiles('Claude', [
+      manifest,
+      zip,
+      new File(['other'], 'memories-000.zip'),
+      new File(['other'], projects.filename),
+    ])
+    expect(
+      await screen.findByText('Selected conversations-001.zip'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Download conversations-000.zip' }),
+    ).toBeEnabled()
+    expect(client.multipart).not.toHaveBeenCalled()
+    answerImport([], { jobId: 'job-1', warnings: [] })
+    await importStaged()
+    expect(await sentForm()).toEqual({
+      path: '/v1/import',
+      parts: [
+        ['options', { target: 'cloud', key: KEY }],
+        ['file', next.filename, 'application/zip', 'chats'],
+      ],
+    })
+    expect(await localThreadStore('device').list()).toEqual([])
+  })
+
+  it.each([
+    [
+      'manifest-abc.json',
+      'https://claude.ai.example.org/export/1/download/token',
+    ],
+    ['renamed.json', `${claudeExportBase}token?redirect=https://example.org`],
+    ['manifest (1).json', 'javascript:alert(1)'],
+  ])(
+    'rejects unsafe downloads in %s even through the projects picker',
+    async (name, url) => {
+      connect({ cloud: true })
+      renderData({ isPremium: true })
+      pickFiles(
+        'Claude',
+        [
+          manifestFile(
+            [
+              claudePart('conversations'),
+              { ...claudePart('projects'), export_url: url },
+            ],
+            name,
+          ),
+        ],
+        1,
+      )
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Could not verify',
+      )
+      expect(
+        screen.queryByRole('button', { name: /^Download .*\.zip$/ }),
+      ).toBeNull()
+      expect(
+        screen.queryByRole('button', { name: 'Import projects' }),
+      ).toBeNull()
+      expect(document.body.innerHTML).not.toContain(url)
+      expect(client.multipart).not.toHaveBeenCalled()
+    },
+  )
+
+  it('keeps damaged, expired and unrelated manifests out of uploads and allows a new selection', async () => {
+    connect({ cloud: true })
+    renderData({ isPremium: true })
+    const part = claudePart('conversations')
+    pickFiles('Claude', [new File(['{'], 'manifest.json')])
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not verify',
+    )
+    pickFiles('Claude', [
+      new File(
+        [
+          JSON.stringify({
+            created_at: new Date(0).toISOString(),
+            data_files: [part],
+          }),
+        ],
+        'manifest.json',
+      ),
+    ])
+    expect(await screen.findByText(/links have expired/)).toBeInTheDocument()
+    pickFiles('Claude', [manifestFile([claudePart('frames')])])
+    expect(
+      await screen.findByText(/no conversations or projects/),
+    ).toBeInTheDocument()
+    pickFiles('Claude', [
+      new File(
+        [JSON.stringify({ created_at: 'unknown', data_files: [part] })],
+        'manifest.json',
+      ),
+    ])
+    expect(await screen.findByText(/Could not verify/)).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: `Download ${part.filename}` }),
+    ).toBeNull()
+    pickFiles('Claude', [manifestFile([part])])
+    expect(
+      await screen.findByRole('button', { name: `Download ${part.filename}` }),
+    ).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss manifest' }))
+    expect(
+      screen.queryByRole('button', { name: `Download ${part.filename}` }),
+    ).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: 'Import conversations' }),
+    ).toBeNull()
+    expect(client.multipart).not.toHaveBeenCalled()
+  })
+
+  it('excludes the ChatGPT file index alone and alongside actual conversations', async () => {
+    connectForImport()
+    renderData({ isPremium: true })
+    const index = new File(['{"export_files":[]}'], 'export_manifest.json')
+    pickFiles('ChatGPT', [index])
+    expect(screen.getByRole('alert')).toHaveTextContent('ChatGPT ZIP')
+    expect(
+      screen.queryByRole('button', { name: 'Import conversations' }),
+    ).toBeNull()
+    pickFiles('ChatGPT', [index, chatGptExport])
+    answerImport([], { jobId: 'job-1', warnings: [] })
+    await importStaged()
+    expect((await sentForm()).parts[1]).toEqual([
+      'file',
+      'conversations.json',
+      'application/json',
+      await chatGptExport.text(),
+    ])
+  })
+
+  it('sends only the projects in a combined ZIP through the Projects picker', async () => {
+    connect({ cloud: true })
+    localStorage.setItem(SETTINGS_LOCAL_ONLY_MODE_ENABLED, 'true')
+    renderData({ isPremium: true })
+    const projects = [
+      {
+        uuid: 'a',
+        name: 'Recipes',
+        docs: [{ filename: 'pie.txt', content: 'Apples' }],
+      },
+    ]
+    const chats = [
+      {
+        uuid: 'c',
+        name: 'Other chats',
+        chat_messages: [{ sender: 'human', text: 'A separate chat' }],
+      },
+    ]
+    const combined = await claudeZip('export.zip', {
+      'conversations.json': chats,
+      'conversations-001.json': chats,
+      'projects/conversations.json': chats,
+      '__MACOSX/projects/._project.json': {},
+      'user.json': { name: 'Account' },
+      'projects.json': projects,
+    })
+    answerImport([], { jobId: 'project-job', warnings: [] })
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/projects/list')
+        return { projects: [], nextCursor: null }
+      if (path !== '/v1/import/status') throw new Error(`Unexpected ${path}`)
+      return {
+        status: 'completed',
+        imported: 2,
+        total: 2,
+        failed: 0,
+        counts: { project: { imported: 1 }, document: { imported: 1 } },
+      }
+    })
+    pickFiles('Claude', [combined], 1)
+    await importStaged('Import projects')
+    expect(client.multipart).toHaveBeenCalledOnce()
+    const [path, form] = client.multipart.mock.calls[0] as [string, FormData]
+    expect(path).toBe('/v1/import')
+    expect(JSON.parse(form.get('options') as string)).toEqual({
+      target: 'cloud',
+      key: KEY,
+    })
+    const { BlobReader, TextWriter, ZipReader } = await import('@zip.js/zip.js')
+    const zip = new ZipReader(new BlobReader(form.get('file') as File), {
+      useWebWorkers: false,
+    })
+    try {
+      const entries = await zip.getEntries()
+      expect(entries.map((e) => e.filename)).toEqual(['projects.json'])
+      const entry = entries[0]
+      if (entry.directory) throw new Error('Expected a project file')
+      expect(JSON.parse(await entry.getData(new TextWriter()))).toEqual(
+        projects,
+      )
+    } finally {
+      await zip.close()
+    }
+    expect(screen.getByRole('status')).toHaveTextContent('1 project imported')
+  })
+
+  it('declines a chat-only or damaged ZIP under Projects, without uploading it', async () => {
+    connect({ cloud: true })
+    renderData({ isPremium: true })
+    const chats = await claudeZip('projects-000.zip', {
+      'conversations.json': [{ chat_messages: [] }],
+    })
+    pickFiles('Claude', [chats], 1)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No project files found',
+    )
+    expect(screen.queryByRole('button', { name: 'Import projects' })).toBeNull()
+    pickFiles('Claude', [new File(['broken'], 'projects-000.zip')], 1)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not read')
+    expect(screen.queryByRole('button', { name: 'Import projects' })).toBeNull()
+    expect(client.multipart).not.toHaveBeenCalled()
+  })
+
+  it.each(['completed', 'failed'])(
+    'keeps earlier project totals and refreshes stored projects when the last job is %s',
+    async (finalStatus) => {
+      connect({ cloud: true })
+      renderData({ isPremium: true })
+      let id = 0
+      client.multipart.mockImplementation(
+        async () =>
+          new Response(
+            `${JSON.stringify({ done: { jobId: `job-${++id}`, warnings: [] } })}\n`,
+          ),
+      )
+      let running = true
+      client.post.mockImplementation(
+        async (path: string, { jobId }: { jobId: string }) => {
+          if (path === '/v1/projects/list')
+            return { projects: [], nextCursor: null }
+          if (path !== '/v1/import/status')
+            throw new Error(`Unexpected ${path}`)
+          if (jobId === 'job-2' && running)
+            return { status: 'running', imported: 0, failed: 0, total: 1 }
+          const projects = jobId === 'job-1' ? 2 : 1
+          return {
+            status: jobId === 'job-1' ? 'completed' : finalStatus,
+            imported: projects + 3,
+            failed: 0,
+            total: projects + 3,
+            counts: {
+              project: { imported: projects },
+              document: { imported: 3 },
+            },
+          }
+        },
+      )
+      const names = ['projects-000.zip', 'projects-001.zip']
+      pickFiles(
+        'Claude',
+        await Promise.all(
+          names.map((name) =>
+            claudeZip(name, {
+              [`projects/${name}.json`]: { uuid: name, name, docs: [] },
+            }),
+          ),
+        ),
+        1,
+      )
+      await importStaged('Import projects')
+      expect(
+        client.multipart.mock.calls.map(([, form]) => [
+          JSON.parse(form.get('options') as string),
+          (form.get('file') as File).name,
+        ]),
+      ).toEqual(names.map((name) => [{ target: 'cloud', key: KEY }, name]))
+      expect(screen.getByRole('status')).toHaveTextContent(
+        '2 projects imported',
+      )
+      running = false
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Check import progress' }),
+      )
+      expect(await screen.findByText('3 projects imported')).toBeInTheDocument()
+      await waitFor(() =>
+        expect(
+          client.post.mock.calls.filter(
+            ([path]) => path === '/v1/projects/list',
+          ),
+        ).toHaveLength(2),
+      )
+    },
+  )
+
+  it('keeps device records returned by a Tinfoil backup separate from cloud chats', async () => {
+    connectForImport()
     answerImport([importedLine], {
       jobId: null,
       warnings: ['1 attachment could not be read.'],
     })
-    renderData({ isPremium: true })
+    renderData({ isPremium: true, encryptionKey: KEY })
 
-    pickFiles('ChatGPT', [chatGptExport])
-    await importStaged()
+    pickFiles('Tinfoil', [tinfoilBackup])
+    expect(
+      await screen.findByText('1 attachment could not be read.'),
+    ).toBeVisible()
 
     expect(await sentForm()).toEqual({
       path: '/v1/import',
       parts: [
-        ['options', { target: 'device' }],
+        ['options', { target: 'cloud', key: KEY }],
         [
           'file',
-          'conversations.json',
-          'application/json',
-          await chatGptExport.text(),
+          'tinfoil-backup.zip',
+          'application/zip',
+          await tinfoilBackup.text(),
         ],
       ],
-    })
-    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
-      title: 'Import complete',
-      description: 'Imported 1 chat from ChatGPT',
     })
     expect(await localThreadStore('device').get(imported.id)).toEqual(imported)
     expect(await rawRows('attachmentOriginals')).toEqual([
@@ -777,35 +1241,24 @@ describe('importing chats from the Data tab', () => {
         mimeType: 'image/png',
       },
     ])
-    expect(client.post).not.toHaveBeenCalled()
-    const status = screen.getByRole('status')
-    expect(status).toHaveTextContent('1 chat imported')
-    expect(status).toHaveTextContent('1 attachment could not be read.')
+    expect(client.post.mock.calls.map(([path]) => path)).toEqual([
+      '/v1/projects/list',
+    ])
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Import finished with warnings.',
+    )
   })
 
-  it('reports the chats a repeated import found already on this device', async () => {
-    connect()
-    const renamed = { ...imported, title: 'Plants I renamed' }
-    await localThreadStore('device').update(imported.id, () => renamed)
-    answerImport([importedLine], { jobId: null, warnings: [] })
-    renderData({ isPremium: true })
-
-    pickFiles('ChatGPT', [chatGptExport])
-    await importStaged()
-
-    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
-      title: 'Import complete',
-      description:
-        'Imported 0 chats from ChatGPT. 1 chat already on this device was skipped.',
-    })
-    expect(screen.getByRole('status')).toHaveTextContent(
-      '1 chat already on this device was skipped.',
-    )
-    expect(await localThreadStore('device').get(imported.id)).toEqual(renamed)
+  it('keeps Claude download links out of the Tinfoil importer', async () => {
+    connectForImport()
+    renderData({ isPremium: true, encryptionKey: KEY })
+    pickFiles('Tinfoil', [manifestFile([claudePart('conversations')])])
+    expect(screen.getByRole('status')).toHaveTextContent('Import from Claude')
+    expect(client.multipart).not.toHaveBeenCalled()
   })
 
   it('counts the chats stored on this device while the import runs', async () => {
-    connect()
+    connectForImport()
     const line = (value: object) =>
       new TextEncoder().encode(`${JSON.stringify(value)}\n`)
     let send!: ReadableStreamDefaultController<Uint8Array>
@@ -818,32 +1271,20 @@ describe('importing chats from the Data tab', () => {
         }),
       ),
     )
-    renderData({ isPremium: true })
+    renderData({ isPremium: true, encryptionKey: KEY })
 
-    pickFiles('ChatGPT', [chatGptExport])
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Import conversations' }),
-    )
+    pickFiles('Tinfoil', [tinfoilBackup])
     send.enqueue(line({ thread: importedLine }))
 
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(
-        'Importing chats...1 chat imported so far',
-      ),
-    )
+    expect(await screen.findByText('1 chat imported so far')).toBeVisible()
     expect(page.toast).not.toHaveBeenCalled()
     send.enqueue(line({ done: { jobId: null, warnings: [] } }))
     send.close()
-    await waitFor(() =>
-      expect(page.toast).toHaveBeenCalledExactlyOnceWith({
-        title: 'Import complete',
-        description: 'Imported 1 chat from ChatGPT',
-      }),
-    )
+    expect(await screen.findByText('Import complete.')).toBeVisible()
   })
 
   it('moves the progress bar while a file uploads, before any chat arrives', async () => {
-    connect()
+    connectForImport()
     let answer!: (response: Response) => void
     client.multipart.mockReturnValue(
       new Promise<Response>((resolve) => {
@@ -862,31 +1303,11 @@ describe('importing chats from the Data tab', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Uploading export...')
     expect(uploading).not.toHaveAttribute('aria-valuenow')
 
-    let send!: ReadableStreamDefaultController<Uint8Array>
     answer(
       new Response(
-        new ReadableStream<Uint8Array>({
-          start: (controller) => {
-            send = controller
-          },
-        }),
+        `${JSON.stringify({ done: { jobId: 'job-1', warnings: [] } })}\n`,
       ),
     )
-    await waitFor(() => expect(send).toBeDefined())
-    send.enqueue(
-      new TextEncoder().encode(`${JSON.stringify({ thread: importedLine })}\n`),
-    )
-    await waitFor(() =>
-      expect(
-        screen.getByRole('progressbar', { name: 'Import progress' }),
-      ).toHaveAttribute('aria-valuenow', '100'),
-    )
-    send.enqueue(
-      new TextEncoder().encode(
-        `${JSON.stringify({ done: { jobId: null, warnings: [] } })}\n`,
-      ),
-    )
-    send.close()
     await waitFor(() =>
       expect(page.toast).toHaveBeenCalledExactlyOnceWith({
         title: 'Import complete',
@@ -896,7 +1317,7 @@ describe('importing chats from the Data tab', () => {
   })
 
   it('keeps the chats stored before an import fails partway and shows why', async () => {
-    connect()
+    connectForImport()
     client.multipart.mockResolvedValue(
       new Response(
         [
@@ -913,27 +1334,18 @@ describe('importing chats from the Data tab', () => {
           .join(''),
       ),
     )
-    renderData({ isPremium: true })
+    renderData({ isPremium: true, encryptionKey: KEY })
 
-    pickFiles('ChatGPT', [chatGptExport])
-    await importStaged()
-
-    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
-      title: 'Import failed',
-      description: 'Could not start the ChatGPT import',
-      variant: 'destructive',
-    })
-    expect(
-      within(screen.getByRole('status')).getByText(
-        'Storage refused the chats.',
-      ),
-    ).toBeVisible()
-    expect(screen.getByRole('status')).toHaveTextContent('1 chat imported')
+    pickFiles('Tinfoil', [tinfoilBackup])
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Storage refused the chats. 1 chat was imported before the error.',
+    )
     expect(await localThreadStore('device').get(imported.id)).toEqual(imported)
   })
 
-  it('imports to the cloud with cloud sync and follows the job it started', async () => {
+  it('imports to the cloud when local chats and Cloud Sync are both enabled', async () => {
     connect({ cloud: true })
+    localStorage.setItem(SETTINGS_LOCAL_ONLY_MODE_ENABLED, 'true')
     answerImport([], { jobId: 'job-1', warnings: [] })
     client.post.mockImplementation(async (path: string) => {
       if (path !== '/v1/import/status') throw new Error(`Unexpected ${path}`)
@@ -1056,8 +1468,9 @@ describe('importing chats from the Data tab', () => {
     },
   )
 
-  it("sends Claude's project files to the cloud without cloud sync", async () => {
-    connect()
+  it('offers project downloads and imports just projects when sync is enabled', async () => {
+    connect({ cloud: true })
+    localStorage.setItem(SETTINGS_LOCAL_ONLY_MODE_ENABLED, 'true')
     answerImport([], { jobId: 'job-1', warnings: [] })
     client.post.mockImplementation(async (path: string) => {
       if (path === '/v1/projects/list')
@@ -1067,6 +1480,10 @@ describe('importing chats from the Data tab', () => {
     })
     renderData({ isPremium: true })
 
+    pickFiles('Claude', [manifestFile([claudePart('projects')])], 1)
+    expect(
+      await screen.findByRole('button', { name: 'Download projects-000.zip' }),
+    ).toBeEnabled()
     pickFiles('Claude', [new File(['{}'], 'projects.json')], 1)
     await importStaged('Import projects')
 
@@ -1102,7 +1519,7 @@ describe('importing chats from the Data tab', () => {
       'PROJECTS_REQUIRE_CLOUD',
       'stop',
       400,
-      'This file includes projects, which are kept in the cloud. Turn on cloud sync, then try again.',
+      'This import accepts chats only. Select the conversations ZIP or JSON files.',
     ],
     [
       'IMPORT_INVALID',
@@ -1131,7 +1548,7 @@ describe('importing chats from the Data tab', () => {
   ])(
     'explains an import refused with %s',
     async (code, action, status, copy) => {
-      connect()
+      connect({ cloud: true })
       client.multipart.mockRejectedValue(
         new HarnessError(
           { code, message: `harness says ${code}`, action },
@@ -1162,8 +1579,8 @@ describe('a chat list that fails to reload after an action', () => {
     })
 
   it('reports an import that stored its chats as complete', async () => {
-    connect()
-    answerImport([importedLine], { jobId: null, warnings: [] })
+    connectForImport()
+    answerImport([], { jobId: 'job-1', warnings: [] })
     const onChatsUpdated = failedRefresh()
     renderData({ isPremium: true, onChatsUpdated })
 
@@ -1181,7 +1598,7 @@ describe('a chat list that fails to reload after an action', () => {
       description: 'Imported 1 chat from ChatGPT',
     })
     expect(screen.getByRole('status')).toHaveTextContent('1 chat imported')
-    expect(await localThreadStore('device').get(imported.id)).toEqual(imported)
+    expect(await localThreadStore('device').list()).toEqual([])
   })
 
   it('reports deleted chats as deleted', async () => {

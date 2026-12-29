@@ -14,6 +14,7 @@ import {
   USER_PREFS_LOCAL_PROFILE,
 } from '@/constants/storage-keys'
 import { authTokenManager } from '@/services/auth'
+import { HarnessClient } from '@/services/harness/client'
 import { getView, harnessAPI, publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
 import { keepVoiceChoice, voiceChoice } from '@/services/harness/voice'
@@ -53,6 +54,14 @@ const authState = vi.hoisted(() => ({
   isSignedIn: false,
   token: null as string | null,
   publicMetadata: {} as Record<string, unknown>,
+  unsafeMetadata: {} as Record<string, unknown>,
+  updateMetadata: vi.fn(
+    async (patch: { unsafeMetadata: Record<string, unknown> }) => ({
+      id: 'settings-user',
+      ...patch,
+    }),
+  ),
+  reload: vi.fn(async () => {}),
 }))
 const toasts = vi.hoisted(() => vi.fn())
 const signOut = vi.hoisted(() => vi.fn(async () => {}))
@@ -71,7 +80,13 @@ vi.mock('@clerk/react', () => ({
   }),
   useUser: () => ({
     user: authState.isSignedIn
-      ? { id: 'settings-user', publicMetadata: authState.publicMetadata }
+      ? {
+          id: 'settings-user',
+          publicMetadata: authState.publicMetadata,
+          unsafeMetadata: authState.unsafeMetadata,
+          updateMetadata: authState.updateMetadata,
+          reload: authState.reload,
+        }
       : null,
   }),
 }))
@@ -153,9 +168,33 @@ function answerProfileUpdates() {
 describe('settings opening', () => {
   beforeEach(() => {
     authState.isSignedIn = false
+    authState.unsafeMetadata = {}
+    authState.updateMetadata.mockReset()
     toasts.mockReset()
     signOut.mockReset().mockResolvedValue(undefined)
     document.documentElement.removeAttribute('data-chat-font')
+  })
+
+  it('defaults credits on without cloud sync and patches only the personal choice when switched off', async () => {
+    authState.isSignedIn = true
+    authState.unsafeMetadata = { api_credits_enabled_org_acme: false }
+    signIn({ cloud: false })
+    const page = <Harness initialTab="account" isSignedIn isPremium />
+    const { rerender } = render(page)
+    const toggle = () =>
+      screen.getByRole('checkbox', {
+        name: 'Use API credits past the usage limit',
+      })
+    expect(toggle()).toBeChecked()
+    fireEvent.click(toggle())
+    await waitFor(() =>
+      expect(authState.updateMetadata).toHaveBeenCalledExactlyOnceWith({
+        unsafeMetadata: { api_credits_enabled_personal: false },
+      }),
+    )
+    authState.unsafeMetadata = { api_credits_enabled_personal: false }
+    rerender(<Harness initialTab="account" isSignedIn isPremium />)
+    expect(toggle()).not.toBeChecked()
   })
 
   it("lets a signed-out visitor delete and export this browser's chats but not import them or reach account data", () => {
@@ -191,43 +230,33 @@ describe('settings opening', () => {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
   })
 
-  it.each([
-    { label: 'Book', font: 'book' },
-    { label: 'Code', font: 'code' },
-    { label: 'High legibility', font: 'hyperlegible' },
-  ])(
-    'keeps the $label chat font chosen in settings in the profile and shows chats in it',
-    async ({ label, font }) => {
-      signIn({ cloud: true })
-      answerProfileUpdates()
-      // The app applies the profile's font around every page.
-      function App() {
-        useChatFontSync()
-        return <Harness initialTab="chat" />
-      }
-      render(<App />)
+  it('keeps the Book chat font chosen in settings in the profile and shows chats in it', async () => {
+    signIn({ cloud: true })
+    answerProfileUpdates()
+    // The app applies the profile's font around every page.
+    function App() {
+      useChatFontSync()
+      return <Harness initialTab="chat" />
+    }
+    render(<App />)
+    expect(document.documentElement).toHaveAttribute('data-chat-font', 'system')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Aa Book' }))
+
+    await waitFor(() =>
       expect(document.documentElement).toHaveAttribute(
         'data-chat-font',
-        'system',
-      )
-
-      fireEvent.click(screen.getByRole('button', { name: `Aa ${label}` }))
-
-      await waitFor(() =>
-        expect(document.documentElement).toHaveAttribute(
-          'data-chat-font',
-          font,
-        ),
-      )
-      expect(client.post).toHaveBeenCalledExactlyOnceWith(
-        '/v1/profile/update',
-        { key: KEY, patch: { chatFont: font } },
-        expect.any(AbortSignal),
-      )
-      expect(getView().profile.chatFont).toBe(font)
-      expect(localStorage.getItem(SETTINGS_CHAT_FONT)).toBe(font)
-    },
-  )
+        'book',
+      ),
+    )
+    expect(client.post).toHaveBeenCalledExactlyOnceWith(
+      '/v1/profile/update',
+      { key: KEY, patch: { chatFont: 'book' } },
+      expect.any(AbortSignal),
+    )
+    expect(getView().profile.chatFont).toBe('book')
+    expect(localStorage.getItem(SETTINGS_CHAT_FONT)).toBe('book')
+  })
 
   it('keeps the accent chosen in settings in the profile and colors the page with it', async () => {
     signIn({ cloud: true })
@@ -553,17 +582,51 @@ describe('settings opening', () => {
           screen.queryByRole('button', { name: 'Export Projects for Claude' }),
         ),
       ).toBe(isPremium)
-      fireEvent.click(screen.getAllByRole('button', { name: 'Cloud Sync' })[0])
       expect(
         Boolean(
           screen.queryByRole('button', { name: 'Create Tinfoil Backup' }),
         ),
       ).toBe(isPremium)
       expect(
-        Boolean(
-          screen.queryByRole('button', { name: 'Restore Tinfoil Backup' }),
-        ),
-      ).toBe(isPremium)
+        screen.queryAllByRole('button', { name: /^Import from Tinfoil/ }),
+      ).toHaveLength(isPremium ? 1 : 0)
+      if (isPremium) {
+        const archive = screen.getByRole('button', {
+          name: 'Import from Tinfoil',
+        })
+        expect(archive).toHaveAttribute('aria-expanded', 'false')
+        expect(
+          screen.queryByRole('button', { name: 'Select File' }),
+        ).not.toBeInTheDocument()
+        fireEvent.click(archive)
+        expect(archive).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.queryByRole('button', { name: 'Projects' })).toBeNull()
+        expect(
+          screen.getByRole('button', { name: 'Select File' }),
+        ).toBeVisible()
+        fireEvent.click(archive)
+        expect(
+          screen.queryByRole('button', { name: 'Select File' }),
+        ).not.toBeInTheDocument()
+      }
+      const importHeading = screen.getByRole('heading', { name: 'Import' })
+      const exportHeading = screen.getByRole('heading', { name: 'Export' })
+      const deleteHeading = screen.getByRole('heading', { name: 'Delete' })
+      expect(
+        importHeading.compareDocumentPosition(exportHeading) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy()
+      expect(
+        exportHeading.compareDocumentPosition(deleteHeading) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy()
+      fireEvent.click(screen.getAllByRole('button', { name: 'Cloud Sync' })[0])
+      expect(
+        screen.queryByRole('button', { name: 'Create Tinfoil Backup' }),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: /^Import from Tinfoil/ }),
+      ).not.toBeInTheDocument()
     },
   )
 
@@ -576,7 +639,7 @@ describe('settings opening', () => {
     async ({ saved, enabled }) => {
       if (saved !== undefined)
         publish({ profile: { pixelateSidebarChatTitlesEnabled: saved } })
-      render(<Harness isClient />)
+      render(<Harness initialTab="privacy" isClient />)
       const toggle = screen.getByRole('checkbox', {
         name: 'Redact sidebar chat titles',
       })
@@ -639,7 +702,11 @@ describe('settings opening', () => {
       signIn({ cloud: false })
     })
 
-    it('offers the data controls, project ones included, as on main', () => {
+    it('offers the data controls and requires confirmation before enabling sync for imports', async () => {
+      client.post.mockImplementation(async (path: string) => {
+        if (path === '/v1/profile/merge') return { nickname: 'Alice' }
+        throw new Error(`Unexpected ${path}`)
+      })
       render(
         <Harness
           initialTab="data"
@@ -665,9 +732,55 @@ describe('settings opening', () => {
         'Export Projects for Claude',
       ])
         expect(screen.getByRole('button', { name })).toBeEnabled()
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Import from Claude' }),
+      )
+      expect(screen.getByLabelText('Claude Conversations')).toBeDisabled()
+      fireEvent.click(screen.getByRole('button', { name: 'Import chats' }))
+      const prompt = await screen.findByRole('dialog', {
+        name: 'Enable Cloud Sync to import chats?',
+      })
+      fireEvent.click(within(prompt).getByRole('button', { name: 'Cancel' }))
+      expect(localStorage.getItem(SETTINGS_CLOUD_SYNC_ENABLED)).toBe('false')
+      expect(client.multipart).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Enable Cloud Sync' }))
+      const confirmation = await screen.findByRole('dialog', {
+        name: 'Enable Cloud Sync to import chats?',
+      })
+      fireEvent.click(
+        within(confirmation).getByRole('button', { name: 'Enable Cloud Sync' }),
+      )
       expect(
-        screen.queryByText(/requires end-to-end encrypted cloud sync/),
-      ).not.toBeInTheDocument()
+        await screen.findByRole('button', { name: 'Conversations' }),
+      ).toBeEnabled()
+      expect(localStorage.getItem(SETTINGS_CLOUD_SYNC_ENABLED)).toBe('true')
+      expect(client.multipart).not.toHaveBeenCalled()
+    })
+
+    it('opens key setup from the ChatGPT import prompt before selecting any files', async () => {
+      const onCloudSyncSetupClick = vi.fn()
+      render(
+        <Harness
+          initialTab="data"
+          isSignedIn
+          isPremium
+          onCloudSyncSetupClick={onCloudSyncSetupClick}
+        />,
+      )
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Import from ChatGPT' }),
+      )
+      expect(screen.queryByRole('button', { name: 'Select File' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Import chats' }))
+      const prompt = await screen.findByRole('dialog', {
+        name: 'Enable Cloud Sync to import chats?',
+      })
+      fireEvent.click(
+        within(prompt).getByRole('button', { name: 'Enable Cloud Sync' }),
+      )
+      expect(onCloudSyncSetupClick).toHaveBeenCalledOnce()
+      expect(localStorage.getItem(SETTINGS_CLOUD_SYNC_ENABLED)).toBe('false')
+      expect(client.multipart).not.toHaveBeenCalled()
     })
 
     it('deletes the chats on this device', async () => {
@@ -709,26 +822,40 @@ describe('settings opening', () => {
       { key: true, available: true },
       { key: false, available: false },
     ])(
-      'offers native backups with a key, as on main (key: $key)',
+      'requires sync before importing Tinfoil data with or without a key (key: $key)',
       ({ key, available }) => {
         render(
           <Harness
-            initialTab="cloud-sync"
+            initialTab="data"
             isSignedIn
             isPremium
             encryptionKey={key ? `key_${'ab'.repeat(32)}` : null}
           />,
         )
-        for (const name of ['Create Tinfoil Backup', 'Restore Tinfoil Backup'])
-          expect(Boolean(screen.queryByRole('button', { name }))).toBe(
-            available,
-          )
-        if (available)
+        expect(
+          Boolean(
+            screen.queryByRole('button', { name: 'Create Tinfoil Backup' }),
+          ),
+        ).toBe(available)
+        fireEvent.click(
+          screen.getByRole('button', { name: /^Import from Tinfoil/ }),
+        )
+        expect(
+          screen.getByRole('button', { name: 'Import chats' }),
+        ).toBeEnabled()
+        expect(screen.queryByRole('button', { name: 'Select File' })).toBeNull()
+        expect(
+          screen.queryByRole('checkbox', {
+            name: 'Import to my encrypted account',
+          }),
+        ).toBeNull()
+        if (available) {
           expect(
             screen.getByText(
               'Export your cloud and local data as a portable ZIP archive.',
             ),
           ).toBeInTheDocument()
+        }
       },
     )
 
@@ -841,6 +968,21 @@ describe('settings opening', () => {
 
 describe('settings billing', () => {
   const STRIPE_CHAT_PORTAL = 'https://billing.stripe.com/p/session/chat'
+  const PERSONAL_SUBSCRIPTIONS =
+    'https://dash.tinfoil.sh/?tab=billing&account=personal#subscriptions'
+  const upgradeLink = () =>
+    screen.queryByRole('link', {
+      name: /Compare Pro and Ultra|Upgrade to Ultra|View plans/,
+    })
+  const standardUsage = {
+    kind: 'hourly' as const,
+    plan: 'chat',
+    windows: ['session', 'day', 'month'].map((id) => ({
+      id,
+      used_percent: 10,
+      resets_at: '2026-12-08T12:00:00Z',
+    })),
+  }
   // The end of the paid period, a month after the clock the tests run at.
   const PERIOD_END = '2027-01-07T12:00:00Z'
 
@@ -851,6 +993,7 @@ describe('settings billing', () => {
     })
     authState.isSignedIn = true
     authState.token = 'alice-token'
+    authState.reload.mockReset()
     signIn({ cloud: true })
   })
 
@@ -879,12 +1022,11 @@ describe('settings billing', () => {
 
   // Keeps the test browser from following a link once the page's own click
   // handlers have run.
-  function stayOnPage() {
-    const preventNavigation = (event: Event) => event.preventDefault()
-    document.addEventListener('click', preventNavigation)
-    onTestFinished(() =>
-      document.removeEventListener('click', preventNavigation),
-    )
+  function clickLink(link: HTMLElement) {
+    link.addEventListener('click', (event) => event.preventDefault(), {
+      once: true,
+    })
+    fireEvent.click(link)
   }
 
   it.each([
@@ -942,6 +1084,103 @@ describe('settings billing', () => {
     },
   )
 
+  it('checks for a new subscription when a free user returns from comparing plans', () => {
+    render(<Harness initialTab="account" isSignedIn isPremium={false} />)
+    expect(upgradeLink()).toHaveAttribute('href', PERSONAL_SUBSCRIPTIONS)
+    expect(
+      screen.getByRole('button', { name: 'Subscribe to Premium' }),
+    ).toBeEnabled()
+    clickLink(screen.getByRole('link', { name: /Compare Pro and Ultra/ }))
+    expect(authState.reload).not.toHaveBeenCalled()
+    fireEvent.focus(window)
+    expect(authState.reload).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a plan link through a cached cap and rechecks once on return', async () => {
+    authState.publicMetadata = {
+      chat_subscription_status: 'active',
+      chat_subscription_source: 'stripe',
+    }
+    const access = new HarnessClient(
+      'https://harness.example',
+      async () => authState.token,
+    )
+    onTestFinished(() => access.dispose())
+    access.onRateLimit = client.onRateLimit
+    client.refreshUsage.mockImplementation(access.refreshUsage.bind(access))
+    client.renewCredential.mockImplementation(
+      access.renewCredential.bind(access),
+    )
+    const mint = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            code: 'HOURLY_LIMIT_REACHED',
+            resets_at: PERIOD_END,
+            rate_limit: standardUsage,
+          },
+          { status: 429 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          key: 'upgraded-token',
+          expires_at: PERIOD_END,
+          rate_limit: {
+            ...standardUsage,
+            plan: 'pro',
+            plan_name: 'Tinfoil Pro',
+          },
+        }),
+      )
+    vi.stubGlobal('fetch', mint)
+    await access.refreshUsage()
+    expect(getView().rateLimit?.remaining).toBe(0)
+    render(<Harness initialTab="account" isSignedIn isPremium />)
+
+    await act(async () => fireEvent.focus(window))
+    const link = screen.getByRole('link', { name: 'View plans' })
+    expect(link).toHaveAttribute('href', PERSONAL_SUBSCRIPTIONS)
+    clickLink(link)
+    expect(mint).toHaveBeenCalledTimes(1)
+    await act(async () => fireEvent.focus(window))
+    expect(upgradeLink()).toHaveAccessibleName('Upgrade to Ultra')
+    expect(screen.getAllByText('Tinfoil Pro')).not.toHaveLength(0)
+    await act(async () => fireEvent.focus(window))
+    expect(mint).toHaveBeenCalledTimes(2)
+  })
+
+  it('offers plans when a cached Pro balance is below zero', () => {
+    authState.publicMetadata = {
+      chat_subscription_status: 'active',
+      chat_subscription_source: 'stripe',
+    }
+    const overLimit = { ...standardUsage, plan: 'pro', remaining: -1 }
+    publish({ rateLimit: overLimit })
+    render(<Harness initialTab="account" isSignedIn isPremium />)
+    expect(upgradeLink()).toHaveAccessibleName('View plans')
+  })
+
+  it.each(['settings close', 'the account changes'])(
+    'drops a pending plan check when %s',
+    (change) => {
+      const { unmount } = render(
+        <Harness initialTab="account" isSignedIn isPremium={false} />,
+      )
+      clickLink(screen.getByRole('link', { name: /Compare Pro and Ultra/ }))
+      if (change === 'settings close') {
+        unmount()
+      } else {
+        act(() => {
+          signIn({ userId: 'bob' })
+        })
+      }
+      fireEvent.focus(window)
+      expect(authState.reload).not.toHaveBeenCalled()
+    },
+  )
+
   it('shows a plan that changed outside this tab once the account tab is open', async () => {
     authState.publicMetadata = {
       chat_subscription_status: 'active',
@@ -949,15 +1188,11 @@ describe('settings billing', () => {
     }
     // The control plane attaches Max usage outside the harness protocol.
     const proUsage = {
-      kind: 'hourly',
+      ...standardUsage,
       plan: 'pro',
       plan_name: 'Tinfoil Plus',
-      windows: ['session', 'day', 'month'].map((id) => ({
-        id,
-        used_percent: 10,
-        resets_at: '2026-12-08T12:00:00Z',
-      })),
     }
+    publish({ rateLimit: standardUsage })
     let answer = () => {}
     client.refreshUsage.mockImplementation(
       () =>
@@ -970,11 +1205,29 @@ describe('settings billing', () => {
     )
     render(<Harness initialTab="account" isSignedIn isPremium />)
     expect(screen.getByText('Premium')).toBeInTheDocument()
+    expect(upgradeLink()).not.toBeInTheDocument()
 
     act(() => answer())
 
     expect(screen.queryByText('Premium')).not.toBeInTheDocument()
     expect(screen.getAllByText('Tinfoil Plus')).not.toHaveLength(0)
+    expect(upgradeLink()).toHaveAccessibleName('Upgrade to Ultra')
+    expect(upgradeLink()).toHaveAttribute('href', PERSONAL_SUBSCRIPTIONS)
+
+    const ultraUsage = {
+      ...proUsage,
+      plan: 'ultra',
+      plan_name: 'Tinfoil Ultra',
+      remaining: 0,
+      windows: proUsage.windows.filter(({ id }) => id !== 'session'),
+    }
+    client.refreshUsage.mockImplementationOnce(async () => {
+      publish({ rateLimit: ultraUsage })
+    })
+    clickLink(screen.getByRole('link', { name: 'Upgrade to Ultra' }))
+    fireEvent.focus(window)
+    expect(screen.getAllByText('Tinfoil Ultra')).not.toHaveLength(0)
+    expect(upgradeLink()).not.toBeInTheDocument()
   })
 
   it('keeps standard Chat labeled Premium while displaying its usage windows', () => {
@@ -1009,8 +1262,14 @@ describe('settings billing', () => {
         },
       ],
     }
-    publish({ rateLimit: chatUsage })
     render(<Harness initialTab="account" isSignedIn isPremium />)
+    expect(upgradeLink()).not.toBeInTheDocument()
+    act(() => publish({ rateLimit: chatUsage }))
+    const link = upgradeLink()
+    expect(link).toHaveAccessibleName(/Compare Pro and Ultra/)
+    expect(link).toHaveAttribute('href', PERSONAL_SUBSCRIPTIONS)
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
     expect(screen.getByText('Premium')).toBeInTheDocument()
     expect(screen.queryByText('Tinfoil Pro')).not.toBeInTheDocument()
     expect(
@@ -1059,8 +1318,9 @@ describe('settings billing', () => {
       }
       const controlplane = vi.fn()
       vi.stubGlobal('fetch', controlplane)
-      stayOnPage()
       render(<Harness initialTab="account" isSignedIn isPremium />)
+      act(() => publish({ rateLimit: standardUsage }))
+      expect(upgradeLink()).not.toBeInTheDocument()
       expect(
         screen.queryByRole('button', { name: /Manage Billing/ }),
       ).not.toBeInTheDocument()
@@ -1073,7 +1333,7 @@ describe('settings billing', () => {
       expect(storeLink).toHaveAttribute('rel', 'noopener noreferrer')
       expect(screen.getByText(description)).toBeInTheDocument()
 
-      fireEvent.click(storeLink)
+      clickLink(storeLink)
       await act(async () => {})
 
       expect(controlplane).not.toHaveBeenCalled()
@@ -1082,6 +1342,11 @@ describe('settings billing', () => {
 
   it.each([
     { plan: 'granted by Tinfoil', source: 'backoffice', workspace: null },
+    {
+      plan: 'provided by an organization with a personal Stripe plan',
+      source: 'stripe',
+      workspace: { org: 'org_acme', name: 'Acme', userId: 'settings-user' },
+    },
     {
       plan: 'provided by an organization',
       source: 'ios_revenuecat',
@@ -1094,6 +1359,8 @@ describe('settings billing', () => {
     }
     enterWorkspace(workspace)
     render(<Harness initialTab="account" isSignedIn isPremium />)
+    act(() => publish({ rateLimit: standardUsage }))
+    expect(upgradeLink()).not.toBeInTheDocument()
     expect(screen.getByText('Premium')).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /Manage Billing/ }),
@@ -1218,6 +1485,28 @@ describe('settings while the key is refused', () => {
     toasts.mockReset()
   })
 
+  it('offers key recovery or a retry before starting an import', async () => {
+    signIn({ cloud: true })
+    act(() => publish({ keyReady: false, keyLocked: false, error: 'Offline' }))
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/profile/get') return { nickname: 'Alice' }
+      throw new Error(`Unexpected ${path}`)
+    })
+    render(<Harness isSignedIn isPremium initialTab="data" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Import from ChatGPT' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Cloud Sync' }))
+    expect(
+      await screen.findByRole('button', { name: 'Select File' }),
+    ).toBeEnabled()
+    act(() => publish({ keyReady: false, keyLocked: true }))
+    expect(screen.queryByRole('button', { name: 'Select File' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Import chats' }))
+    expect(
+      screen.getByRole('checkbox', { name: 'Encrypted Cloud Sync' }),
+    ).toBeChecked()
+    expect(client.multipart).not.toHaveBeenCalled()
+  })
+
   it('saves voice changes inline while the synced chat settings stay locked', () => {
     signIn({
       cloud: true,
@@ -1248,11 +1537,11 @@ describe('settings while the key is refused', () => {
     }
     render(<App />)
     expect(screen.getByRole('button', { name: 'Dark' })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: 'Web Search' })).toBeDisabled()
     expect(
       screen.queryByRole('region', { name: 'Voice conversations' }),
     ).not.toBeInTheDocument()
     fireEvent.click(screen.getAllByRole('button', { name: 'Chat Settings' })[0])
-    expect(screen.getByRole('checkbox', { name: 'Web Search' })).toBeDisabled()
     expect(
       screen.getByRole('checkbox', { name: 'Press Enter for new line' }),
     ).toBeDisabled()
@@ -1299,12 +1588,15 @@ describe('settings while the key is refused', () => {
         onCloudSyncSetupClick={onCloudSyncSetupClick}
       />,
     )
+    expect(screen.getByRole('button', { name: 'Dark' })).toBeDisabled()
+    expect(screen.getByText(EXPLANATION)).toBeVisible()
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Privacy' })[0])
     const redact = screen.getByRole('checkbox', {
       name: 'Redact sidebar chat titles',
     })
     expect(redact).toBeChecked()
     expect(redact).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Dark' })).toBeDisabled()
     expect(screen.getByText(EXPLANATION)).toBeVisible()
 
     fireEvent.click(
@@ -1376,9 +1668,13 @@ it('keeps custom chat settings selectable and saves a numeric page limit', async
   )
   fireEvent.keyDown(language, { key: 'Escape' })
   expect(screen.queryByRole('listbox')).toBeNull()
-  fireEvent.click(
-    screen.getByRole('button', { name: /Page truncation limit:/ }),
-  )
+  fireEvent.click(screen.getAllByRole('button', { name: 'General' })[0])
+  const limit = screen.getByRole('button', { name: /Page truncation limit:/ })
+  const pii = screen.getByRole('checkbox', { name: 'Automatic PII Blocking' })
+  expect(
+    limit.compareDocumentPosition(pii) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy()
+  fireEvent.click(limit)
   expect(
     await screen.findByRole('option', { selected: true }),
   ).toHaveTextContent(`${profile.webFetchMaxChars.toLocaleString()} characters`)

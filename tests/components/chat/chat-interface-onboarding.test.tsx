@@ -40,7 +40,11 @@ const account = vi.hoisted(() => ({
   updateMetadata: vi.fn(),
 }))
 // Whether the page last let the passkey hook start.
-const passkeyStart = vi.hoisted(() => ({ initialized: undefined as unknown }))
+const passkeyStart = vi.hoisted(() => ({
+  initialized: undefined as unknown,
+  passkeyCheckPending: false,
+  passkeyRecoveryNeeded: false,
+}))
 
 vi.mock('@clerk/react', async () => {
   const { chatPage } = await import('./chat-page-mocks')
@@ -95,7 +99,11 @@ vi.mock('@/hooks/use-passkey-backup', async () => {
   return {
     usePasskeyBackup: (options: { initialized: boolean }) => {
       passkeyStart.initialized = options.initialized
-      return passkeyBackup.usePasskeyBackup()
+      return {
+        ...passkeyBackup.usePasskeyBackup(),
+        passkeyCheckPending: passkeyStart.passkeyCheckPending,
+        passkeyRecoveryNeeded: passkeyStart.passkeyRecoveryNeeded,
+      }
     },
   }
 })
@@ -133,6 +141,8 @@ beforeEach(async () => {
   account.unsafeMetadata = {}
   account.updateMetadata.mockReset().mockResolvedValue(undefined)
   passkeyStart.initialized = undefined
+  passkeyStart.passkeyCheckPending = false
+  passkeyStart.passkeyRecoveryNeeded = false
   refuseFetch()
   // The onboarding chunk is loaded, so it shows as soon as the page asks.
   await import('@/components/onboarding/onboarding-view')
@@ -181,6 +191,28 @@ it.each([
   ).toBe(shown)
 })
 
+function openAnnouncementChat({
+  cloud = true,
+  features = {},
+}: {
+  cloud?: boolean
+  features?: Record<string, boolean>
+} = {}) {
+  const session = {
+    ...testSession,
+    features: { ...testSession.features, ...features },
+  }
+  account.unsafeMetadata.has_completed_onboarding = true
+  keepChosenWorkspace('alice', null)
+  signIn({ cloud, session })
+  client.post.mockImplementation(async (path) => {
+    if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
+    if (path === '/v1/projects/list') return { projects: [], nextCursor: null }
+    if (path === '/v1/connectors/list') return { connectors: [] }
+    throw new Error(`Unexpected harness request: ${path}`)
+  })
+}
+
 describe('plugins announcement', () => {
   const explore = { name: /Plugins are here/ }
 
@@ -189,20 +221,7 @@ describe('plugins announcement', () => {
   })
 
   function openChat() {
-    const session = {
-      ...testSession,
-      features: { ...testSession.features, connectors: true },
-    }
-    account.unsafeMetadata.has_completed_onboarding = true
-    keepChosenWorkspace('alice', null)
-    signIn({ cloud: true, session })
-    client.post.mockImplementation(async (path) => {
-      if (path === '/v1/threads/list') return { threads: [], nextCursor: null }
-      if (path === '/v1/projects/list')
-        return { projects: [], nextCursor: null }
-      if (path === '/v1/connectors/list') return { connectors: [] }
-      throw new Error(`Unexpected harness request: ${path}`)
-    })
+    openAnnouncementChat({ features: { connectors: true } })
   }
 
   it('marks the first display and opens the Plugins settings from the card', async () => {
@@ -279,6 +298,192 @@ describe('plugins announcement', () => {
     render(view())
     await screen.findByRole('textbox', { name: 'Message' })
     expect(screen.queryByRole('button', explore)).not.toBeInTheDocument()
+    expect(account.updateMetadata).not.toHaveBeenCalled()
+  })
+})
+
+describe('Bunker announcement', () => {
+  const title = { name: 'Introducing Tinfoil Bunkers' }
+
+  afterEach(() => {
+    window.history.replaceState(null, '', '/')
+  })
+
+  function openBunkerChat({
+    cloud = true,
+    features = {},
+  }: {
+    cloud?: boolean
+    features?: Record<string, boolean>
+  } = {}) {
+    openAnnouncementChat({
+      cloud,
+      features: { bunker: true, bunkerManagedKeys: true, ...features },
+    })
+  }
+
+  it('shows the popup with the animated header once, marks it seen, and closes on Get started', async () => {
+    openBunkerChat()
+    render(view())
+
+    const dialog = await screen.findByRole('dialog', title)
+    expect(account.updateMetadata).toHaveBeenCalledExactlyOnceWith({
+      unsafeMetadata: { has_seen_bunker_announcement: true },
+    })
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Get started' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', title)).not.toBeInTheDocument(),
+    )
+  })
+
+  it.each([
+    ['bunker feature off', { features: { bunker: false } }],
+    ['managed keys off', { features: { bunkerManagedKeys: false } }],
+    ['cloud sync off', { cloud: false }],
+  ])('stays hidden when %s', async (_, options) => {
+    openBunkerChat(options)
+    render(view())
+    await settle()
+    expect(screen.queryByRole('dialog', title)).not.toBeInTheDocument()
+    expect(account.updateMetadata).not.toHaveBeenCalled()
+  })
+
+  it('stays dismissed across chats before Clerk refreshes and retries failed saves', async () => {
+    openBunkerChat()
+    account.updateMetadata
+      .mockRejectedValueOnce(new Error('Clerk unavailable'))
+      .mockRejectedValueOnce(new Error('Clerk still unavailable'))
+    errorHandling.logError.mockClear()
+    const chat = render(view())
+
+    const dialog = await screen.findByRole('dialog', title)
+    await waitFor(() =>
+      expect(errorHandling.logError).toHaveBeenCalledWith(
+        'Could not save Bunker announcement',
+        expect.any(Error),
+        expect.anything(),
+      ),
+    )
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', title)).not.toBeInTheDocument(),
+    )
+    await waitFor(() => expect(account.updateMetadata).toHaveBeenCalledTimes(2))
+
+    chat.unmount()
+    render(view())
+    await waitFor(() => expect(account.updateMetadata).toHaveBeenCalledTimes(3))
+    expect(screen.queryByRole('dialog', title)).not.toBeInTheDocument()
+  })
+
+  it('holds the plugins announcement while open even after Clerk refreshes metadata, then releases it on dismiss', async () => {
+    openBunkerChat({ features: { connectors: true } })
+    account.updateMetadata.mockImplementationOnce(
+      async ({
+        unsafeMetadata,
+      }: {
+        unsafeMetadata: Record<string, unknown>
+      }) => {
+        Object.assign(account.unsafeMetadata, unsafeMetadata)
+      },
+    )
+    const chat = render(view())
+
+    const dialog = await screen.findByRole('dialog', title)
+    await waitFor(() =>
+      expect(account.unsafeMetadata.has_seen_bunker_announcement).toBe(true),
+    )
+    chat.rerender(view())
+    expect(screen.getByRole('dialog', title)).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Plugins are here/ }),
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Get started' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', title)).not.toBeInTheDocument(),
+    )
+    expect(
+      await screen.findByRole('button', { name: /Plugins are here/ }),
+    ).toBeInTheDocument()
+  })
+
+  it('waits for an unlocked key and visible tab, and skips accounts that already saw it', async () => {
+    openBunkerChat()
+    publish({ keyReady: false })
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    const chat = render(view())
+
+    await screen.findByRole('textbox', { name: 'Message' })
+    expect(screen.queryByRole('dialog', title)).not.toBeInTheDocument()
+
+    act(() => publish({ keyReady: true }))
+    await screen.findByRole('dialog', title)
+    expect(account.updateMetadata).not.toHaveBeenCalled()
+
+    hidden.mockReturnValue(false)
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() => expect(account.updateMetadata).toHaveBeenCalledOnce())
+    chat.unmount()
+
+    account.unsafeMetadata = { has_seen_bunker_announcement: true }
+    account.updateMetadata.mockClear()
+    openBunkerChat()
+    render(view())
+    await screen.findByRole('textbox', { name: 'Message' })
+    expect(screen.queryByRole('dialog', title)).not.toBeInTheDocument()
+    expect(account.updateMetadata).not.toHaveBeenCalled()
+  })
+
+  it('waits for passkey checks to settle before showing and stays open across a transient keyReady refresh', async () => {
+    openBunkerChat({ features: { connectors: true } })
+    passkeyStart.passkeyCheckPending = true
+    const chat = render(view())
+
+    await screen.findByRole('textbox', { name: 'Message' })
+    expect(screen.queryByRole('dialog', title)).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Plugins are here/ }),
+    ).not.toBeInTheDocument()
+    expect(account.updateMetadata).not.toHaveBeenCalled()
+
+    passkeyStart.passkeyCheckPending = false
+    chat.rerender(view())
+    await screen.findByRole('dialog', title)
+    expect(account.updateMetadata).toHaveBeenCalledOnce()
+
+    act(() => publish({ keyReady: false, keyLocked: false }))
+    expect(screen.getByRole('dialog', title)).toBeInTheDocument()
+
+    act(() => publish({ keyReady: true, keyLocked: false }))
+    expect(screen.getByRole('dialog', title)).toBeInTheDocument()
+
+    act(() => publish({ keyReady: false, keyLocked: true }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', title)).not.toBeInTheDocument(),
+    )
+  })
+
+  it('stays hidden and unburned when passkey checks settle into recovery', async () => {
+    openBunkerChat({ features: { connectors: true } })
+    passkeyStart.passkeyCheckPending = true
+    const chat = render(view())
+
+    await screen.findByRole('textbox', { name: 'Message' })
+    expect(screen.queryByRole('dialog', title)).not.toBeInTheDocument()
+    expect(account.updateMetadata).not.toHaveBeenCalled()
+
+    passkeyStart.passkeyCheckPending = false
+    passkeyStart.passkeyRecoveryNeeded = true
+    chat.rerender(view())
+    await settle()
+    expect(screen.queryByRole('dialog', title)).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Plugins are here/ }),
+    ).not.toBeInTheDocument()
     expect(account.updateMetadata).not.toHaveBeenCalled()
   })
 })

@@ -278,6 +278,39 @@ describe('project sidebar layout', () => {
     ).toEqual(['Recently updated', 'Recently created', 'Older chat'])
     expect(chats.map((chat) => chat.id)).toEqual(['old', 'updated', 'created'])
   })
+  it('lists only favorites that belong to this project', () => {
+    signIn({ cloud: true })
+    renderSidebar({
+      favoriteChats: [
+        {
+          id: 'main-fav',
+          title: 'Main favorite',
+          messageCount: 2,
+        },
+        {
+          id: 'other-project-fav',
+          title: 'Other project favorite',
+          messageCount: 2,
+          projectId: 'other-project',
+        },
+        {
+          id: 'this-project-fav',
+          title: 'Research favorite',
+          messageCount: 2,
+          projectId: project.id,
+        },
+      ],
+      pinnedChatIds: ['main-fav', 'other-project-fav', 'this-project-fav'],
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Favorites' }))
+    const panel = within(
+      document.getElementById('project-sidebar-favorites-panel')!,
+    )
+    expect(panel.getByText('Research favorite')).toBeInTheDocument()
+    expect(panel.queryByText('Main favorite')).toBeNull()
+    expect(panel.queryByText('Other project favorite')).toBeNull()
+  })
 })
 
 describe('project documents picker', () => {

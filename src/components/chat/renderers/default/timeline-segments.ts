@@ -4,7 +4,10 @@ import type {
   TimelineContentBlock,
   TimelineToolCallBlock,
 } from '@/components/chat/types'
-import { isAnyURLFetching } from '../components/URLFetchProcess'
+import {
+  isAnyFileDownloading,
+  isAnyURLFetching,
+} from '../components/URLFetchProcess'
 import type { WorkBlock } from '../components/WorkProcess'
 
 export type TimelineSegment =
@@ -18,6 +21,10 @@ function isTraceBlock(block: TimelineBlock): block is TraceBlock {
     block.type === 'thinking' ||
     block.type === 'web_search' ||
     block.type === 'url_fetches' ||
+    block.type === 'web_download' ||
+    block.type === 'research_subtopics' ||
+    block.type === 'research_steer' ||
+    block.type === 'bunker_step' ||
     block.type === 'connector_call'
   )
 }
@@ -34,6 +41,10 @@ export function isInvisibleBlock(block: TimelineBlock): boolean {
       return !block.content.trim() && !block.isThinking
     case 'url_fetches':
       return block.fetches.length === 0
+    case 'web_download':
+      return block.downloads.length === 0
+    case 'research_steer':
+      return !block.content.trim()
     default:
       return false
   }
@@ -87,6 +98,10 @@ export function isRunningStep(block: TimelineBlock): boolean {
       return block.state.status === 'searching'
     case 'url_fetches':
       return isAnyURLFetching(block.fetches)
+    case 'web_download':
+      return isAnyFileDownloading(block.downloads)
+    case 'research_subtopics':
+    case 'bunker_step':
     case 'connector_call':
       return block.status === 'running'
     default:
@@ -95,8 +110,9 @@ export function isRunningStep(block: TimelineBlock): boolean {
 }
 
 /**
- * Groups consecutive trace blocks (thinking, web search, URL fetches and
- * connector calls) into a single "work" segment so the renderer can collapse them behind one row.
+ * Groups consecutive trace blocks (thinking, web search, URL fetches, Bunker
+ * steps and connector calls) into
+ * a single "work" segment so the renderer can collapse them behind one row.
  * Text blocks between trace blocks (with no GenUI widget in between) fold into
  * the same work segment as intermediate commentary, leaving leading text,
  * final answer text and GenUI widgets outside. Runs of a single block are left
@@ -107,6 +123,53 @@ export function segmentTimeline(
   timeline: TimelineBlock[],
   research = false,
 ): TimelineSegment[] {
+  if (research) {
+    const visible = timeline
+      .map((block, blockIndex) => ({ block, blockIndex }))
+      .filter(({ block }) => !isInvisibleBlock(block))
+    const firstTrace = visible.findIndex(({ block }) => isTraceBlock(block))
+    if (firstTrace < 0) {
+      return visible.map(({ block, blockIndex }) => ({
+        kind: 'block',
+        block,
+        blockIndex,
+      }))
+    }
+    const lastNonAnswer = visible.findLastIndex(
+      ({ block }) => block.type !== 'content',
+    )
+    const leading: TimelineSegment[] = visible
+      .slice(0, firstTrace)
+      .map(({ block, blockIndex }) => ({
+        kind: 'block',
+        block,
+        blockIndex,
+      }))
+    const workBlocks: WorkBlock[] = []
+    const widgets: TimelineSegment[] = []
+    const trailing: TimelineSegment[] = []
+    for (let i = firstTrace; i < visible.length; i++) {
+      const { block, blockIndex } = visible[i]
+      if (isTraceBlock(block)) {
+        workBlocks.push(block)
+      } else if (block.type === 'content') {
+        if (i < lastNonAnswer) {
+          workBlocks.push(block)
+        } else {
+          trailing.push({ kind: 'block', block, blockIndex })
+        }
+      } else {
+        widgets.push({ kind: 'block', block, blockIndex })
+      }
+    }
+    return [
+      ...leading,
+      { kind: 'work', key: `work-${workBlocks[0].id}`, blocks: workBlocks },
+      ...widgets,
+      ...trailing,
+    ]
+  }
+
   const segments: TimelineSegment[] = []
   let run: WorkBlock[] = []
   let runStartIndex = -1
@@ -145,6 +208,11 @@ export function segmentTimeline(
       if (pendingText.length > 0) {
         for (const entry of pendingText) run.push(entry.block)
         pendingText = []
+      }
+      if (block.type === 'research_steer') {
+        flush()
+        segments.push({ kind: 'block', block, blockIndex })
+        return
       }
       if (run.length === 0) runStartIndex = blockIndex
       run.push(block)

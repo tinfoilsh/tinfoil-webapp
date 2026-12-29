@@ -1,7 +1,7 @@
 import { useUser } from '@clerk/chrome-extension'
 import {
   creditsAllowed,
-  withCreditsAllowed,
+  saveCreditsChoice,
 } from '@tinfoil/chat-client/api-credits-consent'
 import type { CreditsOffer } from '@tinfoil/chat-client/chat-credential'
 import { acceptOf } from '@tinfoil/chat-client/composer'
@@ -24,6 +24,7 @@ import {
   API_CREDITS_URL,
   apiCreditsIndicator,
   apiCreditsTerms,
+  CONTINUE_WITH_CREDITS,
   creditsUnavailableNote,
   DECLINE_API_CREDITS,
   USE_API_CREDITS,
@@ -307,7 +308,7 @@ function CreditsCard({
           disabled={accepting}
           onClick={() => onAnswer(true)}
         >
-          {USE_API_CREDITS}
+          {CONTINUE_WITH_CREDITS}
         </Button>
       </div>
     </section>
@@ -406,7 +407,7 @@ export function ChatPanel({
   const [verificationOpen, setVerificationOpen] = useState(false)
   // The user is asked to accept the offer of API credits until this reset,
   // as long as the control plane still makes it.
-  const [creditsAsked, setCreditsAsked] = useState<number | null>(null)
+  const [dismissedCredits, setDismissedCredits] = useState<number | null>(null)
   const [acceptingCredits, setAcceptingCredits] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const composerRef = useRef<ComposerHandle>(null)
@@ -427,7 +428,7 @@ export function ChatPanel({
   const problem = error || view.error || task?.error
   // The quota whose end left the task the error shown, and what the control
   // plane says of paying with API credits past the hourly limit.
-  const quota = problem === task?.error ? task?.quota : undefined
+  const quota = !error && !view.error ? task?.quota : undefined
   // When the hourly or free daily limit that stopped the task resets, even
   // while the panel shows a problem of its own.
   const resetsAt =
@@ -457,15 +458,24 @@ export function ChatPanel({
   const waitingForReset = !!resetCountdown
   const credits = view.credits
   const creditsRanOut = quota === QUOTA_KINDS.credits
-  const offer = hourlyLimit && credits?.mode === 'offered' ? credits : undefined
   const creditsNote =
     hourlyLimit && credits?.mode === 'unavailable'
       ? creditsUnavailableNote(credits.reason)
       : undefined
   const creditsOffer =
-    credits?.mode === 'offered' && credits.until === creditsAsked
+    credits?.mode === 'offered' && credits.until !== dismissedCredits
       ? credits
       : undefined
+  const reopenCredits = credits?.mode === 'offered' &&
+    credits.until === dismissedCredits && (
+      <button
+        type="button"
+        className={NOTICE_BUTTON_CLASS_NAME}
+        onClick={() => setDismissedCredits(null)}
+      >
+        {USE_API_CREDITS}
+      </button>
+    )
   // The hourly limit gives way to the question of paying past it with API
   // credits, and stays away once the user pays with them.
   const limitAnswered =
@@ -485,9 +495,10 @@ export function ChatPanel({
 
   // The worker reads whether the account lets API credits pay past the
   // hourly limit from the extension's storage, as Clerk keeps it.
-  const paysWithCredits = user
-    ? creditsAllowed(user.unsafeMetadata, null)
-    : undefined
+  const paysWithCredits =
+    user && user.id === owner
+      ? creditsAllowed(user.unsafeMetadata, null)
+      : undefined
   useEffect(() => {
     if (paysWithCredits === undefined) return
     apiCreditsAllowed
@@ -602,24 +613,28 @@ export function ChatPanel({
   // The account keeps the choice of an offer the worker took up, which it
   // keeps itself, so no device or client asks again.
   const rememberCredits = async () => {
+    if (user?.id !== owner) {
+      setError('Sign in again to use API credits.')
+      return false
+    }
     try {
-      const kept = await apiCreditsAllowed.getValue()
-      if (!user || kept?.owner !== owner || !kept.allowed) return
-      await user.update({
-        unsafeMetadata: withCreditsAllowed(user.unsafeMetadata, null, true),
-      })
+      await saveCreditsChoice(user, null, true)
+      return true
     } catch (cause) {
       logError('Unable to remember the choice to use API credits', cause)
-      setError(
-        'Your choice to use API credits was not saved, so other devices will ask again.',
-      )
+      setError('Couldn’t save your API credit setting. Try again.')
+      return false
     }
   }
   // Returns whether the worker took the offer up.
   const acceptCredits = async () => {
-    if (!(await command({ kind: 'acceptCredits' }))) return false
-    void rememberCredits()
-    return true
+    if (
+      !creditsOffer ||
+      creditsOffer.until <= Date.now() ||
+      !(await rememberCredits())
+    )
+      return false
+    return command({ kind: 'acceptCredits', until: creditsOffer.until })
   }
   // Has the worker send a message as the chat's next turn. Returns whether
   // it took the message.
@@ -896,15 +911,7 @@ export function ChatPanel({
                       Resume task
                     </button>
                   )}
-                  {offer && (
-                    <button
-                      type="button"
-                      className={NOTICE_BUTTON_CLASS_NAME}
-                      onClick={() => setCreditsAsked(offer.until)}
-                    >
-                      {USE_API_CREDITS}
-                    </button>
-                  )}
+                  {hourlyLimit && reopenCredits}
                   {creditsRanOut && (
                     <a
                       href={API_CREDITS_URL}
@@ -941,20 +948,21 @@ export function ChatPanel({
               onAnswer={(allow) => void command({ kind: 'consent', allow })}
             />
           )}
+          {!hourlyLimit && reopenCredits}
           {creditsOffer && (
             <CreditsCard
               offer={creditsOffer}
               accepting={acceptingCredits}
               onAnswer={(accept) => {
                 if (!accept) {
-                  setCreditsAsked(null)
+                  setDismissedCredits(creditsOffer.until)
                   return
                 }
                 setAcceptingCredits(true)
                 // An offer that could not be taken up stays, to try again.
                 void acceptCredits().then((accepted) => {
                   setAcceptingCredits(false)
-                  if (accepted) setCreditsAsked(null)
+                  if (accepted) setDismissedCredits(creditsOffer.until)
                 })
               }}
             />

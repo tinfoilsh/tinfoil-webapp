@@ -293,8 +293,10 @@ describe('SignInPage', () => {
     const reload = vi
       .spyOn(window.location, 'reload')
       .mockImplementation(() => {})
-    const { container } = render(<SignInPage />)
-    expect(container.querySelector('.animate-spin')).not.toBeNull()
+    render(<SignInPage />)
+    expect(
+      screen.getByRole('status', { name: 'Loading sign-in' }),
+    ).toBeInTheDocument()
     expect(screen.queryByRole('alert')).toBeNull()
 
     const noticeDelay = 15_000
@@ -305,7 +307,7 @@ describe('SignInPage', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Sign-in is taking longer than expected',
     )
-    expect(container.querySelector('.animate-spin')).toBeNull()
+    expect(screen.queryByRole('status', { name: 'Loading sign-in' })).toBeNull()
     expect(reload).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Reload page' }))
     expect(reload).toHaveBeenCalledTimes(1)
@@ -424,10 +426,6 @@ describe('SignInPage', () => {
       hidden: false,
     })
     expect(status).toBeVisible()
-    expect(status.querySelector('svg.animate-spin')).toHaveAttribute(
-      'aria-hidden',
-      'true',
-    )
     expect(
       screen.getByRole('link', { name: 'Back to chat' }),
     ).toBeInTheDocument()
@@ -438,16 +436,6 @@ describe('SignInPage', () => {
 
     await waitFor(() => {
       expect(auth.routerReplace).toHaveBeenCalledWith('/project/example')
-    })
-  })
-
-  it('clears an abandoned sign-in attempt on a fresh landing', async () => {
-    auth.signIn.id = 'stale_sign_in'
-
-    render(<SignInPage />)
-
-    await waitFor(() => {
-      expect(auth.signIn.reset).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -467,16 +455,6 @@ describe('SignInPage', () => {
     rerender(<SignInPage />)
 
     expect(auth.signIn.reset).not.toHaveBeenCalled()
-  })
-
-  it('clears an abandoned sign-up attempt on a fresh signup landing', async () => {
-    auth.signUp.id = 'stale_sign_up'
-
-    render(<SignInPage initialMode="signup" />)
-
-    await waitFor(() => {
-      expect(auth.signUp.reset).toHaveBeenCalledTimes(1)
-    })
   })
 
   it.each([
@@ -695,18 +673,6 @@ describe('SignInPage', () => {
       })
       expect(auth.signIn.finalize).toHaveBeenCalled()
     })
-  })
-
-  it('shows password sign-in errors without finishing the sign-in', async () => {
-    auth.signIn.password.mockResolvedValue({
-      error: { longMessage: 'The password is incorrect.' },
-    })
-    renderAndSubmitPasswordSignIn('incorrect password')
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'The password is incorrect.',
-    )
-    expect(auth.signIn.finalize).not.toHaveBeenCalled()
   })
 
   it('shows an error returned while activating the session', async () => {

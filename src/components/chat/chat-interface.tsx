@@ -23,7 +23,7 @@ import { useWorkspaceChoice } from '@/hooks/use-workspace-choice'
 import { logError } from '@/utils/error-handling'
 import { isPdfFile } from '@/utils/file-types'
 import { useAuth, useUser } from '@clerk/react'
-import { withCreditsAllowed } from '@tinfoil/chat-client/api-credits-consent'
+import { saveCreditsChoice } from '@tinfoil/chat-client/api-credits-consent'
 import {
   TfApplicationWindow,
   TfDocumentPlus,
@@ -81,12 +81,19 @@ import { useRouter } from 'next/router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { TimerBanner } from '@tinfoil/chat-ui/timer-banner'
+import {
+  BunkerAnnouncementModal,
+  isBunkerAnnouncementActive,
+  isBunkerAnnouncementBlocking,
+} from '../modals/bunker-announcement-modal'
 import { SubscribePromptModal } from '../modals/subscribe-prompt-modal'
 import { WorkspaceChoiceScreen } from '../onboarding/workspace-choice-screen'
 import { UrlHashMessageHandler } from '../url-hash-message-handler'
 import { UrlHashSettingsHandler } from '../url-hash-settings-handler'
 import { ArtifactSidebar } from './artifact-sidebar'
 import { AskSidebar } from './ask-sidebar'
+import { BunkerPanel, useBunkerPanelState } from './bunker-panel'
+import { BunkerPanelProvider } from './bunker-panel-context'
 import { ChatAnnouncer } from './chat-announcer'
 import { ChatHeader } from './chat-header'
 import { ChatHeaderMenu } from './chat-header-menu'
@@ -106,7 +113,9 @@ import {
   resizeChatViewport,
 } from './chat-scroll'
 import { ChatSidebar } from './chat-sidebar'
+import { CloudSyncPrompt } from './cloud-sync-prompt'
 import { CompactedNotice, CompactionStatus } from './compaction-status'
+import type { ComposerError } from './components/composer-error-notice'
 import { SuggestedQuestions } from './components/suggested-questions'
 import { ComposerModelSelector } from './composer-model-selector'
 import { CONSTANTS } from './constants'
@@ -136,6 +145,7 @@ import { useStableHandlers } from './hooks/use-stable-handlers'
 import { useSuggestedQuestions } from './hooks/use-suggested-questions'
 import { useVoiceMode, voiceErrorMessage } from './hooks/use-voice-mode'
 import { MessageQueue } from './message-queue'
+import { OwnBunkerLink, safeHttpsUrl } from './own-bunker-link'
 import { PageNotice } from './page-notice'
 import { openProjectChat } from './project-navigation'
 import { QuoteSelectionPopover } from './quote-selection-popover'
@@ -149,7 +159,7 @@ import {
   SIDEBAR_OPEN_OFFSET_PX,
   SIDEBAR_PANEL_ID,
 } from './sidebar-layout'
-import type { Chat } from './types'
+import type { Attachment, Chat } from './types'
 import { uploadErrorMessage } from './upload-error'
 import {
   VerificationStatusButton,
@@ -206,8 +216,12 @@ import {
   verifyChatService,
   watchChatService,
 } from '@/services/harness/attestation'
+import { uploadsForBunker } from '@/services/harness/composer'
 import {
+  BUNKER_FEATURE,
+  BUNKER_MANAGED_KEYS_FEATURE,
   ERROR_CODES,
+  PROJECT_DOCUMENT_PROMOTE_FEATURE,
   QUOTA_KINDS,
   VOICE_FEATURE,
   WRITTEN_ANSWERS_FEATURE,
@@ -216,7 +230,7 @@ import { reportProfileError, useHarness } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
 import { createStore, useStore } from '@/services/harness/store'
 import { isAttachmentsUnavailable } from '@/services/harness/transfer'
-import type { Turn } from '@/services/harness/types'
+import type { FileGroup, Turn } from '@/services/harness/types'
 import { useThread } from '@/services/harness/use-thread'
 import { voiceOffered } from '@/services/harness/voice'
 import {
@@ -325,6 +339,7 @@ export function ChatInterface({
     exitProjectMode,
     createProject,
     uploadDocument,
+    fileSave,
     error: projectError,
     addUploadingFile,
     removeUploadingFile,
@@ -464,30 +479,40 @@ export function ChatInterface({
   const lastSentIndex = currentChat.messages.findLastIndex(
     ({ role }) => role === 'user',
   )
-  const streamError = thread.error
-    ? {
-        message: thread.error,
-        display: failure?.display,
-        code: failure?.code,
-        kind: failure?.kind,
-        windowHours: failure?.rateLimit?.windowHours,
-        resetsAt: failure?.resetsAt,
-        retryAfter: failure?.retryAfter,
-        upstreamCode: failure?.upstreamCode,
-        action: failure?.action,
-        timestamp: thread.errorAt,
-        compactTurn: thread.compactTurn,
-        hasEarlierMessages: thread.hasOlder || lastSentIndex > 0,
-      }
-    : null
+  const inlineBunkerTimeout =
+    (failure?.code === ERROR_CODES.runTimeout ||
+      failure?.code === ERROR_CODES.maxTurns) &&
+    !!currentChat.messages.at(-1)?.bunkerTimeout
+  const streamError =
+    thread.error && !inlineBunkerTimeout
+      ? {
+          message: thread.error,
+          display: failure?.display,
+          code: failure?.code,
+          kind: failure?.kind,
+          windowHours: failure?.rateLimit?.windowHours,
+          resetsAt: failure?.resetsAt,
+          retryAfter: failure?.retryAfter,
+          upstreamCode: failure?.upstreamCode,
+          action: failure?.action,
+          timestamp: thread.errorAt,
+          compactTurn: thread.compactTurn,
+          hasEarlierMessages: thread.hasOlder || lastSentIndex > 0,
+        }
+      : null
   // A capped subscriber's cap may lift before it resets.
   const checkQuota = () => api.refresh({ credentials: true })
   const credits = useChatCredits()
   // The user is asked to accept the offer of API credits until this reset,
   // as long as the control plane still makes it.
-  const [creditsAsked, setCreditsAsked] = useState<number | null>(null)
+  const [dismissedCredits, setDismissedCredits] = useState<number | null>(null)
+  const [acceptingCredits, setAcceptingCredits] = useState(false)
+  const [creditFailure, setCreditFailure] = useState<{
+    until: number
+    message: string
+  } | null>(null)
   const creditsOffer =
-    credits?.mode === 'offered' && credits.until === creditsAsked
+    credits?.mode === 'offered' && credits.until !== dismissedCredits
       ? credits
       : null
   const dismissStreamError = thread.dismissError
@@ -518,6 +543,12 @@ export function ChatInterface({
   const cloudSyncReset =
     !encryptionKey && encryptionService.getRetiredKeys().length > 0
   const [input, setInput] = useState('')
+  const [uploadError, setUploadError] = useState<ComposerError | null>(null)
+  const dismissUploadError = useCallback(() => setUploadError(null), [])
+  useEffect(() => {
+    setUploadError(null)
+    setSteerError(null)
+  }, [currentChat.id])
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const [expandedLabel, setExpandedLabel] = useState<
     'model' | 'verify' | 'info' | null
@@ -620,6 +651,8 @@ export function ChatInterface({
   const [isFirstTimePasskeySetupBusy, setIsFirstTimePasskeySetupBusy] =
     useState(false)
   const [isSubscribePromptOpen, setIsSubscribePromptOpen] = useState(false)
+  const [dismissedBunkerAnnouncementApi, setDismissedBunkerAnnouncementApi] =
+    useState<typeof api | null>(null)
   const [isAskSidebarOpen, setIsAskSidebarOpen] = useState(false)
   const [isArtifactSidebarOpen, setIsArtifactSidebarOpen] = useState(false)
   const [artifactSidebarWidth, setArtifactSidebarWidth] = useState<number>(
@@ -627,7 +660,6 @@ export function ChatInterface({
   )
   const [artifactPreview, setArtifactPreview] =
     useState<OpenedArtifactPreview | null>(null)
-  const openedArtifact = useOpenedArtifact(artifactPreview)
   const [activeArtifactToolCallId, setActiveArtifactToolCallId] = useState<
     string | null
   >(null)
@@ -673,9 +705,11 @@ export function ChatInterface({
   const chatWebSearchEnabled = currentChat.webSearchEnabled ?? true
   // Deep research, which a subscriber's session offers, searches the web, so
   // Settings turning web search off turns it off too.
-  const researchAvailable =
+  const researchOffered =
     (session?.features.research ?? false) &&
     (profile.webSearchAvailable ?? true)
+  const researchAvailable =
+    researchOffered && thread.cloud && !thread.local && !isTemporaryMode
   const researchEnabled = researchAvailable && thread.research
   const { offered: connectorsOffered, list: connectorList } = useConnectors()
   // Connectors run in the chats the harness stores: not in one kept on this
@@ -970,12 +1004,20 @@ export function ChatInterface({
     submitComposer(input)
   }
   const submitComposer = (draft: string) => {
-    if (currentChatIsFlagged) return
+    if (currentChatIsFlagged || isSteering) return
     // Files the harness cannot read are cleared with the message.
     const documents = composerDocuments.get().filter((d) => !d.isUnsupported)
     const text = draft.trim()
     if (isChatHydrating || (!text && !quote?.trim() && !documents.length))
       return
+    setUploadError(null)
+    setSteerError(null)
+    // The live endpoint accepts text only. Keep uploads and quotes intact
+    // on the ordinary queue, which waits for the running reply to finish.
+    if (thread.steerKind === 'bunker' && text && !quote && !documents.length) {
+      void steerActiveRun(text)
+      return
+    }
     // A message whose files still upload waits for them, and one sent while
     // a message waits goes after it; the composer clears at once either way.
     if (documents.some((d) => d.isUploading) || heldStore.get().length) {
@@ -1024,61 +1066,108 @@ export function ChatInterface({
   }
   const retryLastMessage = () => {
     if (generationBlocked) return
+    setSteerError(null)
     void thread.retry({ options }).catch(thread.report)
   }
   // Once the API credits are accepted, the send the hourly limit refused
   // goes again.
   const acceptCredits = async () => {
-    setCreditsAsked(null)
-    let accepted: boolean
+    if (!creditsOffer || acceptingCredits || !user || user.id !== api.userId)
+      return
+    const { until } = creditsOffer
+    if (until <= Date.now()) return
+    setAcceptingCredits(true)
+    setCreditFailure(null)
     try {
-      accepted = await api.acceptCredits()
+      // The account keeps the choice of the offer accepted, so no device asks
+      // again in this workspace.
+      // Permission to spend still expires at the specific reset shown here.
+      await saveCreditsChoice(user, api.client.workspace, true)
+      if (api.lifetime.signal.aborted || !(await api.acceptCredits(until)))
+        return
+      setDismissedCredits(until)
+      if (
+        streamError?.code === ERROR_CODES.quotaExhausted &&
+        streamError.kind === QUOTA_KINDS.hourly &&
+        openChatIdRef.current === currentChat.id
+      )
+        retryLastMessage()
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === 'AbortError') return
       logError('Failed to keep chatting with API credits', cause, {
         component: 'ChatInterface',
         action: 'acceptCredits',
       })
-      toast({
-        title: 'Failed to keep chatting with API credits',
-        description:
-          cause instanceof HarnessError ? cause.message : 'Please try again.',
-        variant: 'destructive',
+      setCreditFailure({
+        until,
+        message:
+          cause instanceof HarnessError
+            ? cause.message
+            : 'Failed to keep chatting with API credits. Try again.',
       })
-      return
-    }
-    if (
-      streamError?.code === ERROR_CODES.quotaExhausted &&
-      streamError.kind === QUOTA_KINDS.hourly
-    )
-      retryLastMessage()
-    // The account keeps the choice of the offer accepted, so no device asks
-    // again in this workspace.
-    if (!accepted || !user) return
-    try {
-      await user.update({
-        unsafeMetadata: withCreditsAllowed(
-          user.unsafeMetadata,
-          api.client.workspace,
-          true,
-        ),
-      })
-    } catch (cause) {
-      logError('Failed to remember the choice to use API credits', cause, {
-        component: 'ChatInterface',
-        action: 'acceptCredits',
-      })
-      toast({
-        title: 'Your choice to use API credits was not saved',
-        description:
-          'API credits pay here, but other devices and later visits will ask again.',
-        variant: 'destructive',
-      })
+    } finally {
+      setAcceptingCredits(false)
     }
   }
   const compactChat = () => {
     if (generationBlocked) return
     void thread.compact({ options })?.catch(thread.report)
+  }
+  const [steeringChatId, setSteeringChatId] = useState<string | null>(null)
+  const [steerError, setSteerError] = useState<{
+    chatId: string
+    title: string
+    description: string
+  } | null>(null)
+  const openChatIdRef = useRef(currentChat.id)
+  openChatIdRef.current = currentChat.id
+  const activeSteerError =
+    steerError?.chatId === currentChat.id ? steerError : null
+  const dismissSteerError = useCallback(() => setSteerError(null), [])
+  const isSteering = !!currentChat.id && steeringChatId === currentChat.id
+  const steerActiveRun = async (text: string) => {
+    const steeredChatId = currentChat.id
+    if (!steeredChatId || currentChatIsFlagged || isSteering) return
+    if (!text) return
+    const kind = thread.steerKind
+    const unsupported = composerDocuments
+      .get()
+      .filter((doc) => doc.isUnsupported)
+    const inChat = thread.track()
+    setSteerError((current) =>
+      current?.chatId === steeredChatId ? null : current,
+    )
+    setSteeringChatId(steeredChatId)
+    try {
+      const steered = await thread.steer(text)
+      if (steered && inChat() && openChatIdRef.current === steeredChatId) {
+        setInput((current) => (current.trim() === text ? '' : current))
+        if (unsupported.length)
+          composerDocuments.update((current) =>
+            current.filter((doc) => !unsupported.includes(doc)),
+          )
+      }
+    } catch (cause) {
+      if (isAbort(cause)) return
+      logError('Failed to steer active run', cause, {
+        component: 'ChatInterface',
+        action: 'steerResearch',
+        metadata: { chatId: steeredChatId, steerKind: kind },
+      })
+      if (inChat() && openChatIdRef.current === steeredChatId) {
+        setSteerError({
+          chatId: steeredChatId,
+          title:
+            kind === 'bunker'
+              ? 'Could not steer Bunker'
+              : 'Could not steer research',
+          description:
+            cause instanceof HarnessError ? cause.message : 'Please try again.',
+        })
+      }
+    } finally {
+      setSteeringChatId((active) => (active === steeredChatId ? null : active))
+    }
   }
   // The open chat's questions widgets take answers while the chat is idle
   // and can change, and their button sends a question of the answers alone.
@@ -1139,15 +1228,26 @@ export function ChatInterface({
   )
   const artifactVersions = useMemo<ArtifactVersions | undefined>(
     () =>
-      thread.artifactVersions && currentChat.id
+      currentChat.id &&
+      !currentChat.isLocalOnly &&
+      !currentChat.isTemporary &&
+      keyReady
         ? {
             threadId: currentChat.id,
-            drawings: thread.artifactVersions,
+            lookup: thread.artifactLookup,
             loadLatest: (artifactId) => loadLatestArtifact(api, artifactId),
           }
         : undefined,
-    [thread.artifactVersions, currentChat.id, api],
+    [
+      thread.artifactLookup,
+      currentChat.id,
+      currentChat.isLocalOnly,
+      currentChat.isTemporary,
+      keyReady,
+      api,
+    ],
   )
+  const openedArtifact = useOpenedArtifact(artifactPreview, artifactVersions)
   // Message actions wait for the reply in progress, as on main.
   const deleteMessage = (index: number) => {
     if (isStreaming || currentChatIsFlagged) return
@@ -1513,13 +1613,17 @@ export function ChatInterface({
         })
         .catch(logSettingError('Failed to save the chat web search setting'))
   }
-  const handleResearchToggle = () => thread.setResearch(!researchEnabled)
+  const handleResearchToggle = () => {
+    if (!researchAvailable) return
+    thread.setResearch(!researchEnabled)
+  }
   const handleOpenVerifierSidebar = () => {
     handleSetVerifierSidebarOpen(!isVerifierSidebarOpen)
     if (!isVerifierSidebarOpen) {
       setIsSettingsModalOpen(false)
       setIsAskSidebarOpen(false)
       setIsArtifactSidebarOpen(false)
+      bunkerPanel.close()
       sidebarChat.reset()
     }
   }
@@ -1540,6 +1644,7 @@ export function ChatInterface({
     setIsVerifierSidebarOpen(false)
     setIsAskSidebarOpen(false)
     setIsArtifactSidebarOpen(false)
+    bunkerPanel.close()
     if (windowWidth < CONSTANTS.SINGLE_SIDEBAR_BREAKPOINT)
       setIsSidebarOpen(false)
   }
@@ -1575,8 +1680,7 @@ export function ChatInterface({
     if (encryptionService.getKey()) return
     setIsCloudSyncRoutePending(true)
     try {
-      if (await showPasskeyRecoveryPrompt()) return
-      await showFirstTimePasskeyPrompt()
+      await showCloudSyncPrompt()
     } finally {
       setIsCloudSyncRoutePending(false)
     }
@@ -1674,6 +1778,22 @@ export function ChatInterface({
     }
   }
   const sidebarChat = useSidebarChat({ context: thread.askContext, options })
+  // A reply's Bunker panel shows beside the chat in place of any other
+  // right-side panel.
+  const bunkerPanel = useBunkerPanelState(
+    currentChat.id,
+    currentChat.messages,
+    () => {
+      setIsVerifierSidebarOpen(false)
+      setIsSettingsModalOpen(false)
+      setIsArtifactSidebarOpen(false)
+      setIsAskSidebarOpen(false)
+      sidebarChat.reset()
+      if (windowWidth < CONSTANTS.SINGLE_SIDEBAR_BREAKPOINT)
+        setIsSidebarOpen(false)
+    },
+  )
+  const closeBunkerPanel = bunkerPanel.close
   // An ask and its answer live only in this page, and only while the
   // sidebar shows them: the next ask replaces one it closed on.
   useReloadHold(isAskSidebarOpen && sidebarChat.messages.length > 0)
@@ -1796,15 +1916,37 @@ export function ChatInterface({
       ...held.slice(index + 1),
     ])
     if (!isAbort(cause))
-      toast({
+      setUploadError({
         title: 'Processing failed',
         description: `${uploadErrorMessage(cause)} Your message is back in the message box without ${fileName}.`,
-        variant: 'destructive',
-        position: 'top-right',
       })
     return true
   }
+  const uploadErrorDescription = (
+    file: File,
+    cause: unknown,
+    groups: readonly FileGroup[] | undefined,
+    fallback?: string,
+  ) => {
+    const dedicatedUrl = safeHttpsUrl(session?.bunker?.dedicatedUrl)
+    const pointsToOwnBunker =
+      bunkerAvailable &&
+      isPremium &&
+      !!dedicatedUrl &&
+      cause instanceof HarnessError &&
+      cause.code === ERROR_CODES.attachmentTooLarge &&
+      uploadsForBunker(file, groups)
+    return pointsToOwnBunker ? (
+      <>
+        {uploadErrorMessage(cause, fallback)} For larger files, use{' '}
+        <OwnBunkerLink href={dedicatedUrl} />.
+      </>
+    ) : (
+      uploadErrorMessage(cause, fallback)
+    )
+  }
   async function processFileForChat(file: File) {
+    setUploadError(null)
     const localId = crypto.randomUUID()
     const upload = new AbortController()
     uploadsRef.current.set(localId, upload)
@@ -1853,11 +1995,13 @@ export function ChatInterface({
         previous.filter((d) => d.id !== localId),
       )
       if (cause instanceof DOMException && cause.name === 'AbortError') return
-      toast({
+      setUploadError({
         title: 'Processing failed',
-        description: uploadErrorMessage(cause),
-        variant: 'destructive',
-        position: 'top-right',
+        description: uploadErrorDescription(
+          file,
+          cause,
+          session?.composer.attachments,
+        ),
       })
     } finally {
       uploadsRef.current.delete(localId)
@@ -1913,19 +2057,20 @@ export function ChatInterface({
   }, [activeProject, loadingProject, pendingProjectUpload, projectError])
   // A document being added shows uploading among the project's documents.
   const addFileToProject = async (file: File) => {
+    setUploadError(null)
     const uploadId = crypto.randomUUID()
     addUploadingFile({ id: uploadId, name: file.name, size: file.size })
     try {
       await uploadDocument(file, '')
     } catch (cause) {
-      toast({
+      setUploadError({
         title: 'Upload failed',
-        description: uploadErrorMessage(
+        description: uploadErrorDescription(
+          file,
           cause,
+          session?.composer.projectDocuments,
           'Failed to add document to project context.',
         ),
-        variant: 'destructive',
-        position: 'top-right',
       })
     } finally {
       removeUploadingFile(uploadId)
@@ -1971,15 +2116,16 @@ export function ChatInterface({
     passkeyActive,
     passkeyRecoveryNeeded,
     manualRecoveryNeeded,
+    cloudSyncCheckFailed,
     passkeySetupAvailable,
     passkeyAddDeviceAvailable,
     passkeySetupFailed,
     passkeyRecoveryFailure,
     passkeyFirstTimePromptAvailable,
+    passkeyCheckPending,
     setupPasskey,
     setupFirstTimePasskey,
-    showFirstTimePasskeyPrompt,
-    showPasskeyRecoveryPrompt,
+    showCloudSyncPrompt,
     dismissFirstTimePasskeyPrompt,
     recoverWithPasskey,
     setupNewKeySplit,
@@ -2042,24 +2188,25 @@ export function ChatInterface({
       if (activeProject) await handleMoveChatToProject(chatId, activeProject.id)
     },
   })
-  useEffect(() => {
-    if (suppressIntroModals) return
-    // Passkey recovery opens because remote chats need unlocking, and a
-    // first passkey setup starts here so the cloud sync intro shows first.
-    // Without cloud sync every chat stays on this device.
-    if (
-      passkeyRecoveryNeeded ||
-      passkeyFirstTimePromptAvailable ||
-      (cloudSyncReset && manualRecoveryNeeded)
-    )
-      setShowCloudSyncSetupModal(true)
-  }, [
-    cloudSyncReset,
-    manualRecoveryNeeded,
-    passkeyFirstTimePromptAvailable,
-    passkeyRecoveryNeeded,
-    suppressIntroModals,
-  ])
+  const promptForManualRecovery = !encryptionKey && manualRecoveryNeeded
+  // Passkey recovery opens because remote chats need unlocking, and a
+  // first passkey setup starts here so the cloud sync intro shows first.
+  // Without cloud sync every chat stays on this device.
+  const cloudSyncPromptAvailable =
+    cloudSyncCheckFailed ||
+    passkeyRecoveryNeeded ||
+    passkeyFirstTimePromptAvailable ||
+    promptForManualRecovery
+  const closeCloudSyncSetup = () => {
+    setShowCloudSyncSetupModal(false)
+    if (passkeyFirstTimePromptAvailable) dismissFirstTimePasskeyPrompt()
+    // The reset is told once, not on every visit.
+    else if (passkeyRecoveryNeeded || manualRecoveryNeeded)
+      skipPasskeyRecovery()
+    if (!encryptionService.getKey() && isCloudSyncEnabled()) {
+      setCloudSyncEnabled(false)
+    }
+  }
   // The chat service's chats close once cloud sync is off, and the page
   // leaves the link of the one that was open.
   const previousCloudSync = useRef(cloudSyncEnabled)
@@ -2296,8 +2443,9 @@ export function ChatInterface({
       setIsVerifierSidebarOpen(false)
       setIsAskSidebarOpen(false)
       setIsArtifactSidebarOpen(false)
+      closeBunkerPanel()
     }
-  }, [windowWidth, isSidebarOpen])
+  }, [windowWidth, isSidebarOpen, closeBunkerPanel])
 
   // Listen for `OPEN_ARTIFACT_PREVIEW_EVENT` dispatched by the
   // `render_artifact_preview` inline card. Shows the artifact in the right
@@ -2333,6 +2481,7 @@ export function ChatInterface({
       setIsVerifierSidebarOpen(false)
       setIsSettingsModalOpen(false)
       setIsAskSidebarOpen(false)
+      closeBunkerPanel()
       if (windowWidth < CONSTANTS.SINGLE_SIDEBAR_BREAKPOINT) {
         setIsSidebarOpen(false)
       }
@@ -2353,6 +2502,7 @@ export function ChatInterface({
     isArtifactSidebarOpen,
     artifactPreview,
     activeArtifactToolCallId,
+    closeBunkerPanel,
   ])
 
   // Global drag and drop handlers
@@ -2476,6 +2626,7 @@ export function ChatInterface({
     selectPromptPreset: handleSetActivePreset,
     toggleWebSearch: handleWebSearchToggle,
     toggleResearch: handleResearchToggle,
+    steerResearch: () => void steerActiveRun(input.trim()),
     manageConnectors: () => handleOpenSettingsModal(PLUGINS_TAB),
     selectModel: handleModelSelect,
     clickLabel: handleLabelClick,
@@ -2487,14 +2638,73 @@ export function ChatInterface({
     enableAlwaysNotify,
     dismissNotifyBanner,
   })
+  const bunkerAvailable =
+    thread.cloud &&
+    !thread.local &&
+    !isTemporaryMode &&
+    session?.features[BUNKER_FEATURE] === true &&
+    session?.features[BUNKER_MANAGED_KEYS_FEATURE] === true
+  const canShowWelcomePrompt =
+    currentChat.isBlankChat &&
+    !hasDraft &&
+    !voice.active &&
+    isOnboardingReady &&
+    !showOnboarding &&
+    !showCloudSyncSetupModal &&
+    !isSettingsModalOpen &&
+    !isShareModalOpen &&
+    !isPromptLibraryModalOpen &&
+    !isSearchModalOpen &&
+    !isReportBugModalOpen &&
+    !showAddToProjectModal &&
+    !isSubscribePromptOpen &&
+    !creditsOffer &&
+    !suppressIntroModals &&
+    !!isSignedIn &&
+    !!user &&
+    user.id === api.userId
+  const cloudSyncPrompt = canShowWelcomePrompt &&
+    cloudSyncPromptAvailable &&
+    !passkeyCheckPending &&
+    showEmptyChatGrid &&
+    !isTemporaryMode &&
+    !streamError && (
+      <CloudSyncPrompt
+        mode={
+          cloudSyncCheckFailed
+            ? 'retry'
+            : passkeyRecoveryNeeded
+              ? 'passkey'
+              : promptForManualRecovery
+                ? 'key'
+                : 'setup'
+        }
+        onOpen={handleOpenCloudSyncSetup}
+        onDismiss={
+          cloudSyncCheckFailed ? dismissBackupWarning : closeCloudSyncSetup
+        }
+      />
+    )
+  const announceBunker =
+    bunkerAvailable &&
+    canShowWelcomePrompt &&
+    !cloudSyncPromptAvailable &&
+    ((!keyLocked && isBunkerAnnouncementActive(api)) ||
+      (keyReady && !passkeyCheckPending))
+  const bunkerAnnouncementBlocking =
+    announceBunker &&
+    dismissedBunkerAnnouncementApi !== api &&
+    isBunkerAnnouncementBlocking(api, user)
   const announceConnectors =
     currentChat.isBlankChat &&
     keyReady &&
     isOnboardingReady &&
     !showOnboarding &&
     !showCloudSyncSetupModal &&
-    !passkeyFirstTimePromptAvailable &&
+    !cloudSyncPromptAvailable &&
+    !passkeyCheckPending &&
     !isSettingsModalOpen &&
+    !bunkerAnnouncementBlocking &&
     !suppressIntroModals
   const composerConnectors = useMemo<ComposerConnectors | undefined>(
     () =>
@@ -2603,6 +2813,24 @@ export function ChatInterface({
     [projects],
   )
 
+  const promoteOffered = Boolean(
+    session?.features[PROJECT_DOCUMENT_PROMOTE_FEATURE],
+  )
+  const canPromoteInProject = Boolean(
+    isProjectMode && activeProject && promoteOffered && !currentChat.flagged,
+  )
+  const promoteAttachment =
+    canPromoteInProject &&
+    currentChat.id &&
+    !currentChat.isLocalOnly &&
+    !currentChat.isTemporary
+      ? (attachment: Attachment) =>
+          fileSave({
+            threadId: currentChat.id,
+            attachmentId: attachment.id,
+          })
+      : undefined
+
   // Chats kept in this browser can be neither read nor saved until the
   // database opens.
   if (databaseAccess === 'outdated') {
@@ -2668,8 +2896,24 @@ export function ChatInterface({
 
   const showChatLoading = isChatHydrating && !historyProblem
   // The hourly limit, or the API credits that pay past it in its place.
+  const creditPrompt = creditsOffer && (
+    <ApiCreditsConfirmation
+      offer={creditsOffer}
+      busy={acceptingCredits}
+      error={
+        creditFailure?.until === creditsOffer.until
+          ? creditFailure.message
+          : null
+      }
+      onConfirm={() => void acceptCredits()}
+      onCancel={() => {
+        setDismissedCredits(creditsOffer.until)
+        setCreditFailure(null)
+      }}
+    />
+  )
   const quotaNotice = (className: string, pillClassName?: string) =>
-    credits?.mode === 'credits' ? (
+    creditsOffer ? null : credits?.mode === 'credits' ? (
       <ApiCreditsIndicator
         until={credits.until}
         className={className}
@@ -2682,7 +2926,7 @@ export function ChatInterface({
         credits={credits}
         onUseCredits={
           credits?.mode === 'offered'
-            ? () => setCreditsAsked(credits.until)
+            ? () => setDismissedCredits(null)
             : undefined
         }
         className={className}
@@ -2690,16 +2934,22 @@ export function ChatInterface({
       />
     ) : null
   // A chat whose history could not open explains why in its place.
-  const streamErrorBanner = streamError && !historyProblem && (
-    <StreamErrorBanner
-      key={streamError.timestamp}
-      error={streamError}
-      onDismiss={dismissStreamError}
-      onRetry={retryLastMessage}
-      onUnlock={handleOpenCloudSyncSetup}
-      isDarkMode={isDarkMode}
-    />
-  )
+  const streamErrorBanner = streamError &&
+    !historyProblem &&
+    !(
+      creditsOffer &&
+      streamError.code === ERROR_CODES.quotaExhausted &&
+      streamError.kind === QUOTA_KINDS.hourly
+    ) && (
+      <StreamErrorBanner
+        key={streamError.timestamp}
+        error={streamError}
+        onDismiss={dismissStreamError}
+        onRetry={retryLastMessage}
+        onUnlock={handleOpenCloudSyncSetup}
+        isDarkMode={isDarkMode}
+      />
+    )
   // On desktop the welcome screen holds the composer until a first message,
   // so a send the locked key refused before showing it is explained there.
   const showKeyErrorOnWelcome =
@@ -2739,24 +2989,38 @@ export function ChatInterface({
       isVerifierSidebarOpen ||
       isSettingsModalOpen ||
       isAskSidebarOpen ||
-      isArtifactSidebarOpen)
+      isArtifactSidebarOpen ||
+      bunkerPanel.isOpen)
 
   // Below the mobile breakpoint the open sidebar covers the chat, so the chat
   // must be unreachable by keyboard and screen readers until it closes.
   const isSidebarCoveringChat =
     isSidebarOpen && windowWidth < CONSTANTS.MOBILE_BREAKPOINT
 
+  // Below the mobile breakpoint the left sidebar covers the chat rather than
+  // reserving space beside it.
+  const chatLeftOffsetPx =
+    windowWidth >= CONSTANTS.MOBILE_BREAKPOINT
+      ? isSidebarOpen
+        ? SIDEBAR_OPEN_OFFSET_PX
+        : windowWidth >= CONSTANTS.SINGLE_SIDEBAR_BREAKPOINT
+          ? SIDEBAR_COLLAPSED_OFFSET_PX
+          : 0
+      : 0
+
   // Below the mobile breakpoint a right sidebar covers the chat instead.
   const chatRightOffsetPx =
     windowWidth < CONSTANTS.MOBILE_BREAKPOINT
       ? 0
-      : isArtifactSidebarOpen
-        ? rightSidebarOffsetPx(artifactSidebarWidth)
-        : isAskSidebarOpen
-          ? rightSidebarOffsetPx(CONSTANTS.ASK_SIDEBAR_WIDTH_PX)
-          : isVerifierSidebarOpen
-            ? rightSidebarOffsetPx(CONSTANTS.VERIFIER_SIDEBAR_WIDTH_PX)
-            : 0
+      : bunkerPanel.isOpen
+        ? rightSidebarOffsetPx(CONSTANTS.BUNKER_PANEL_WIDTH_PX)
+        : isArtifactSidebarOpen
+          ? rightSidebarOffsetPx(artifactSidebarWidth)
+          : isAskSidebarOpen
+            ? rightSidebarOffsetPx(CONSTANTS.ASK_SIDEBAR_WIDTH_PX)
+            : isVerifierSidebarOpen
+              ? rightSidebarOffsetPx(CONSTANTS.VERIFIER_SIDEBAR_WIDTH_PX)
+              : 0
 
   const hasVisibleChatHeader = showChatHeader && !hideTopControlsOnMobile
   const sidebarToggle = windowWidth < CONSTANTS.SINGLE_SIDEBAR_BREAKPOINT &&
@@ -2765,7 +3029,8 @@ export function ChatInterface({
       isVerifierSidebarOpen ||
       isSettingsModalOpen ||
       isAskSidebarOpen ||
-      isArtifactSidebarOpen
+      isArtifactSidebarOpen ||
+      bunkerPanel.isOpen
     ) && (
       <div className="group relative">
         <button
@@ -3210,16 +3475,37 @@ export function ChatInterface({
         isDarkMode={isDarkMode}
       />
 
+      <BunkerPanel
+        isOpen={bunkerPanel.isOpen}
+        onClose={bunkerPanel.close}
+        steps={bunkerPanel.steps}
+        attachments={bunkerPanel.attachments}
+        focusStepId={bunkerPanel.focusStepId}
+        focusRequest={bunkerPanel.focusRequest}
+        isDarkMode={isDarkMode}
+        isMobile={windowWidth < CONSTANTS.MOBILE_BREAKPOINT}
+        loadOriginal={messageActions.loadOriginalFile}
+        onPromoteToProject={promoteAttachment}
+      />
+
       <ArtifactSidebar
         isOpen={isArtifactSidebarOpen}
         onClose={() => setIsArtifactSidebarOpen(false)}
         artifact={openedArtifact.artifact}
         loading={openedArtifact.loading}
         latestFailed={openedArtifact.latestFailed}
+        retryLookup={openedArtifact.retryLookup}
         isDarkMode={isDarkMode}
         width={artifactSidebarWidth}
         onWidthChange={setArtifactSidebarWidth}
         isResizable={windowWidth >= CONSTANTS.MOBILE_BREAKPOINT}
+        fileSave={
+          canPromoteInProject &&
+          !isStreaming &&
+          openedArtifact.artifact?.drawing
+            ? fileSave(openedArtifact.artifact.drawing)
+            : undefined
+        }
       />
 
       {hasMountedSearchModal && (
@@ -3266,7 +3552,8 @@ export function ChatInterface({
             (isVerifierSidebarOpen ||
               isSettingsModalOpen ||
               isAskSidebarOpen ||
-              isArtifactSidebarOpen) &&
+              isArtifactSidebarOpen ||
+              bunkerPanel.isOpen) &&
             windowWidth >= CONSTANTS.MOBILE_BREAKPOINT
           }
           chatTitle={currentChat.title}
@@ -3294,7 +3581,8 @@ export function ChatInterface({
             (isVerifierSidebarOpen ||
               isSettingsModalOpen ||
               isAskSidebarOpen ||
-              isArtifactSidebarOpen) &&
+              isArtifactSidebarOpen ||
+              bunkerPanel.isOpen) &&
             windowWidth >= CONSTANTS.MOBILE_BREAKPOINT
           }
         />
@@ -3363,14 +3651,7 @@ export function ChatInterface({
         style={{
           right: `${chatRightOffsetPx}px`,
           bottom: 0,
-          left:
-            windowWidth >= CONSTANTS.MOBILE_BREAKPOINT
-              ? isSidebarOpen
-                ? `${SIDEBAR_OPEN_OFFSET_PX}px`
-                : windowWidth >= CONSTANTS.SINGLE_SIDEBAR_BREAKPOINT
-                  ? `${SIDEBAR_COLLAPSED_OFFSET_PX}px`
-                  : '0'
-              : '0',
+          left: chatLeftOffsetPx ? `${chatLeftOffsetPx}px` : '0',
           top: 0,
         }}
       >
@@ -3434,6 +3715,7 @@ export function ChatInterface({
                 setIsVerifierSidebarOpen(false)
                 setIsSettingsModalOpen(false)
                 setIsArtifactSidebarOpen(false)
+                bunkerPanel.close()
                 if (
                   windowWidth < CONSTANTS.SINGLE_SIDEBAR_BREAKPOINT &&
                   isSidebarOpen
@@ -3494,109 +3776,123 @@ export function ChatInterface({
                       <PiSpinner className="h-6 w-6 animate-spin" />
                     </div>
                   ) : (
-                    <ChatMessages
-                      messages={printed.messages}
-                      compactions={thread.compactions}
-                      isDarkMode={isDarkMode}
-                      chatId={currentChat.id}
-                      isWaitingForResponse={isWaitingForResponse}
-                      isStreamingResponse={
-                        (isReplyStreaming && !thread.compacting) ||
-                        printed.printing
-                      }
-                      activeArtifactToolCallId={
-                        isArtifactSidebarOpen ? activeArtifactToolCallId : null
-                      }
-                      readOnly={currentChatIsFlagged}
-                      isPremium={showPremiumComposerControls}
-                      models={models}
-                      onSubmit={handleSubmit}
-                      input={input}
-                      setInput={setInput}
-                      loadingState={loadingState}
-                      retryInfo={retryInfo}
-                      cancelGeneration={cancelGenerationAndResumeQueue}
-                      inputRef={inputRef}
-                      handleInputFocus={handleInputFocusWithRateLimitCheck}
-                      handleDocumentUpload={handleFileUpload}
-                      processedDocuments={processedDocuments}
-                      removeDocument={removeDocument}
-                      selectedModel={selectedModel}
-                      handleModelSelect={handleModelSelect}
-                      expandedLabel={expandedLabel}
-                      handleLabelClick={handleLabelClick}
-                      onEditMessage={messageActions.editMessage}
-                      onRegenerateMessage={messageActions.regenerateMessage}
-                      onDeleteMessage={
-                        canChangeShownMessages &&
-                        currentChat.messages.length > 1
-                          ? messageActions.deleteMessage
-                          : undefined
-                      }
-                      onEditAssistantMessage={
-                        canChangeShownMessages
-                          ? messageActions.editAssistantMessage
-                          : undefined
-                      }
-                      onContinueAssistantMessage={
-                        messageActions.continueAssistantMessage
-                      }
-                      onForkMessage={
-                        canFork && !isStreaming && !isForking
-                          ? messageActions.forkMessage
-                          : undefined
-                      }
-                      onRetryToolCall={messageActions.retryToolCall}
-                      loadImage={messageActions.loadImage}
-                      loadDocumentText={messageActions.loadDocumentText}
-                      loadOriginalFile={messageActions.loadOriginalFile}
-                      speak={voice.active ? undefined : messageActions.speak}
-                      questions={questionAnswering}
-                      approvals={connectorApprovals}
-                      artifactVersions={artifactVersions}
-                      imagesUnsaved={storageScope === 'tab' && !isTemporaryMode}
-                      earlierMessageCount={Math.max(
-                        0,
-                        (currentChat.messageCount ?? 0) -
-                          currentChat.messages.length,
-                      )}
-                      loadEarlierMessages={
-                        thread.hasOlder ? loadEarlierMessages : undefined
-                      }
-                      showScrollButton={showScrollButton}
-                      webSearchEnabled={effectiveWebSearchEnabled}
-                      onWebSearchToggle={
-                        webSearchAvailable ? handleWebSearchToggle : undefined
-                      }
-                      researchEnabled={researchEnabled}
-                      onResearchToggle={
-                        researchAvailable ? handleResearchToggle : undefined
-                      }
-                      connectors={composerConnectors}
-                      voice={composerVoice}
-                      reasoningEffort={reasoningEffort}
-                      setReasoningEffort={setReasoningEffort}
-                      thinkingEnabled={thinkingEnabled}
-                      setThinkingEnabled={setThinkingEnabled}
-                      autoIntelligence={autoIntelligence}
-                      setAutoIntelligence={setAutoIntelligence}
-                      isTemporaryMode={isTemporaryMode}
-                      activePromptPreset={activePreset}
-                      promptPresets={allPresets}
-                      onOpenPromptLibrary={handleOpenPromptLibrary}
-                      onSelectPromptPreset={handleSetActivePreset}
-                      suggestedQuestions={suggestedQuestions}
-                      onAskSuggestedQuestion={composerActions.askQuestion}
-                      hasDraft={hasDraft}
-                      composerNotice={
-                        <>
-                          {showKeyErrorOnWelcome && streamErrorBanner}
-                          {messageQueue}
-                        </>
-                      }
-                      quote={quote}
-                      onClearQuote={() => setQuote(null)}
-                    />
+                    <BunkerPanelProvider value={bunkerPanel.context}>
+                      <ChatMessages
+                        messages={printed.messages}
+                        compactions={thread.compactions}
+                        isDarkMode={isDarkMode}
+                        chatId={currentChat.id}
+                        isWaitingForResponse={isWaitingForResponse}
+                        isStreamingResponse={
+                          (isReplyStreaming && !thread.compacting) ||
+                          printed.printing
+                        }
+                        activeArtifactToolCallId={
+                          isArtifactSidebarOpen
+                            ? activeArtifactToolCallId
+                            : null
+                        }
+                        readOnly={currentChatIsFlagged}
+                        isPremium={showPremiumComposerControls}
+                        models={models}
+                        onSubmit={handleSubmit}
+                        input={input}
+                        setInput={setInput}
+                        loadingState={loadingState}
+                        retryInfo={retryInfo}
+                        cancelGeneration={cancelGenerationAndResumeQueue}
+                        inputRef={inputRef}
+                        handleInputFocus={handleInputFocusWithRateLimitCheck}
+                        handleDocumentUpload={handleFileUpload}
+                        processedDocuments={processedDocuments}
+                        removeDocument={removeDocument}
+                        selectedModel={selectedModel}
+                        handleModelSelect={handleModelSelect}
+                        expandedLabel={expandedLabel}
+                        handleLabelClick={handleLabelClick}
+                        onEditMessage={messageActions.editMessage}
+                        onRegenerateMessage={messageActions.regenerateMessage}
+                        onDeleteMessage={
+                          canChangeShownMessages &&
+                          currentChat.messages.length > 1
+                            ? messageActions.deleteMessage
+                            : undefined
+                        }
+                        onEditAssistantMessage={
+                          canChangeShownMessages
+                            ? messageActions.editAssistantMessage
+                            : undefined
+                        }
+                        onContinueAssistantMessage={
+                          messageActions.continueAssistantMessage
+                        }
+                        onForkMessage={
+                          canFork && !isStreaming && !isForking
+                            ? messageActions.forkMessage
+                            : undefined
+                        }
+                        onRetryToolCall={messageActions.retryToolCall}
+                        loadImage={messageActions.loadImage}
+                        loadDocumentText={messageActions.loadDocumentText}
+                        loadOriginalFile={messageActions.loadOriginalFile}
+                        promoteAttachment={promoteAttachment}
+                        speak={voice.active ? undefined : messageActions.speak}
+                        questions={questionAnswering}
+                        approvals={connectorApprovals}
+                        artifactVersions={artifactVersions}
+                        imagesUnsaved={
+                          storageScope === 'tab' && !isTemporaryMode
+                        }
+                        earlierMessageCount={Math.max(
+                          0,
+                          (currentChat.messageCount ?? 0) -
+                            currentChat.messages.length,
+                        )}
+                        loadEarlierMessages={
+                          thread.hasOlder ? loadEarlierMessages : undefined
+                        }
+                        showScrollButton={showScrollButton}
+                        webSearchEnabled={effectiveWebSearchEnabled}
+                        onWebSearchToggle={
+                          webSearchAvailable ? handleWebSearchToggle : undefined
+                        }
+                        researchEnabled={researchEnabled}
+                        researchAvailable={researchAvailable}
+                        onResearchToggle={
+                          researchOffered ? handleResearchToggle : undefined
+                        }
+                        connectors={composerConnectors}
+                        voice={composerVoice}
+                        reasoningEffort={reasoningEffort}
+                        setReasoningEffort={setReasoningEffort}
+                        thinkingEnabled={thinkingEnabled}
+                        setThinkingEnabled={setThinkingEnabled}
+                        autoIntelligence={autoIntelligence}
+                        setAutoIntelligence={setAutoIntelligence}
+                        isTemporaryMode={isTemporaryMode}
+                        activePromptPreset={activePreset}
+                        promptPresets={allPresets}
+                        onOpenPromptLibrary={handleOpenPromptLibrary}
+                        onSelectPromptPreset={handleSetActivePreset}
+                        suggestedQuestions={suggestedQuestions}
+                        onAskSuggestedQuestion={composerActions.askQuestion}
+                        hasDraft={hasDraft}
+                        composerNotice={
+                          <>
+                            {windowWidth >= CONSTANTS.MOBILE_BREAKPOINT &&
+                              cloudSyncPrompt}
+                            {showKeyErrorOnWelcome && streamErrorBanner}
+                            {messageQueue}
+                            {windowWidth >= CONSTANTS.MOBILE_BREAKPOINT &&
+                              creditPrompt}
+                          </>
+                        }
+                        uploadError={uploadError}
+                        onDismissUploadError={dismissUploadError}
+                        quote={quote}
+                        onClearQuote={() => setQuote(null)}
+                      />
+                    </BunkerPanelProvider>
                   )}
                 </div>
               </div>
@@ -3668,6 +3964,7 @@ export function ChatInterface({
                         'rounded-full border',
                       )}
                       {streamErrorBanner}
+                      {cloudSyncPrompt}
                       {isCompacting ? (
                         <CompactionStatus />
                       ) : (
@@ -3686,6 +3983,7 @@ export function ChatInterface({
                         />
                       )}
                       {messageQueue}
+                      {creditPrompt}
                       <ChatInput
                         key={isChatHydrating ? 'loading' : 'ready'}
                         chatId={currentChat.id}
@@ -3701,6 +3999,8 @@ export function ChatInterface({
                         handleDocumentUpload={composerActions.uploadFile}
                         processedDocuments={processedDocuments}
                         removeDocument={composerActions.removeDocument}
+                        uploadError={uploadError}
+                        onDismissUploadError={dismissUploadError}
                         isPremium={showPremiumComposerControls}
                         contextUsage={contextUsage}
                         canCompact={thread.canCompact && !generationBlocked}
@@ -3727,11 +4027,20 @@ export function ChatInterface({
                             : undefined
                         }
                         researchEnabled={researchEnabled}
+                        researchAvailable={researchAvailable}
                         onResearchToggle={
-                          researchAvailable
+                          researchOffered
                             ? composerActions.toggleResearch
                             : undefined
                         }
+                        onSteerResearch={
+                          thread.canSteerResearch && !generationBlocked
+                            ? composerActions.steerResearch
+                            : undefined
+                        }
+                        isSteering={isSteering}
+                        steerError={activeSteerError}
+                        onDismissSteerError={dismissSteerError}
                         connectors={composerConnectors}
                         voice={composerVoice}
                       />
@@ -3747,17 +4056,7 @@ export function ChatInterface({
       {showCloudSyncSetupModal && (
         <CloudSyncSetupModal
           isOpen={showCloudSyncSetupModal}
-          onClose={() => {
-            setShowCloudSyncSetupModal(false)
-            if (passkeyFirstTimePromptAvailable) {
-              dismissFirstTimePasskeyPrompt()
-            }
-            // The reset is told once, not on every visit.
-            if (cloudSyncReset && manualRecoveryNeeded) skipPasskeyRecovery()
-            if (!encryptionService.getKey() && isCloudSyncEnabled()) {
-              setCloudSyncEnabled(false)
-            }
-          }}
+          onClose={closeCloudSyncSetup}
           onSetupComplete={async (key: string, mode, startFresh) => {
             try {
               await handleKeyChanged(key, { mode, startFresh })
@@ -3776,6 +4075,9 @@ export function ChatInterface({
           resetElsewhere={cloudSyncReset}
           passkeyRecoveryFailure={passkeyRecoveryFailure}
           isContinuePending={isCloudSyncRoutePending}
+          onRetryCheck={
+            cloudSyncCheckFailed ? handleOpenCloudSyncSetup : undefined
+          }
           onSetupWithPasskey={
             passkeyFirstTimePromptAvailable
               ? async () => {
@@ -3789,10 +4091,6 @@ export function ChatInterface({
               : undefined
           }
           isPasskeySetupBusy={isFirstTimePasskeySetupBusy}
-          onSkipRecovery={() => {
-            skipPasskeyRecovery()
-            setShowCloudSyncSetupModal(false)
-          }}
           onRecoverWithPasskey={async () => {
             const key = await recoverWithPasskey()
             if (!key) return false
@@ -3859,15 +4157,21 @@ export function ChatInterface({
         )}
       </AnimatePresence>
 
+      {announceBunker && (
+        <BunkerAnnouncementModal
+          key={user.id}
+          api={api}
+          user={user}
+          leftOffsetPx={chatLeftOffsetPx}
+          rightOffsetPx={chatRightOffsetPx}
+          onDismiss={() => setDismissedBunkerAnnouncementApi(api)}
+        />
+      )}
+
       <SubscribePromptModal
         isOpen={isSubscribePromptOpen}
         onClose={handleCloseSubscribePrompt}
         isSignedIn={!!isSignedIn}
-      />
-      <ApiCreditsConfirmation
-        offer={creditsOffer}
-        onConfirm={() => void acceptCredits()}
-        onCancel={() => setCreditsAsked(null)}
       />
     </div>
   )
