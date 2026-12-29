@@ -5,6 +5,7 @@ import { AUTH_ACTIVE_USER_CHANGED_EVENT } from '@/constants/auth-events'
 import {
   AUTH_ACTIVE_USER_ID,
   AUTO_LOCK_LAST_ACTIVITY,
+  SECRET_PASSKEY_PRF_OUTPUT,
   SETTINGS_CLOUD_SYNC_ENABLED,
   SETTINGS_CLOUD_SYNC_EXPLICITLY_DISABLED,
   USER_ENCRYPTION_KEY,
@@ -38,7 +39,8 @@ import {
   SESSION_RETRY_DELAYS_MS,
   useHarness,
 } from '@/services/harness/provider'
-import { harnessAPI } from '@/services/harness/runtime'
+import { activeHarnessAPI, harnessAPI } from '@/services/harness/runtime'
+import { passkeyKeyManager } from '@/services/passkey/kit'
 import { indexedDBStorage } from '@/services/storage/indexed-db'
 import { useCurrentWorkspace } from '@/services/workspaces'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -807,6 +809,101 @@ describe('organization workspaces', () => {
       await store.add(thread, new Map())
       expect(await store.get(thread.id)).toEqual(thread)
     })
+  })
+
+  it('reads the locked workspace registry and opens a real passkey bundle without activating chat', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    vi.stubGlobal('IDBKeyRange', IDBKeyRange)
+    const userId = 'user_alice'
+    sessionStorage.setItem(
+      WORKSPACE_SELECTED,
+      JSON.stringify({ userId, workspace: ACME }),
+    )
+    const key = encryptionService.getAlternativeKeyBytes(ACME_KEY)!
+    const output = crypto.getRandomValues(new Uint8Array(32))
+    const wrapped = await passkeyKeyManager.wrapKeyWithPRFResult({
+      credentialId: 'AQID',
+      keyMaterial: key,
+      prfResult: { output },
+    })
+    const bundle = await createPinLockBundle('0123', {
+      recoveryKey: key,
+      kdfIterations: PIN_LOCK_MIN_KDF_ITERATIONS,
+    })
+    account.publicMetadata[AUTO_LOCK_METADATA_KEY] = {
+      timeout_minutes: 1,
+      pin_bundle: bundle,
+    }
+    const original = Object.getOwnPropertyDescriptor(navigator, 'credentials')
+    const get = vi.fn(async () => ({
+      rawId: new Uint8Array([1, 2, 3]).buffer,
+      authenticatorAttachment: 'platform',
+      getClientExtensionResults: () => ({
+        prf: { results: { first: output.buffer } },
+      }),
+    }))
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      value: { get, create: vi.fn() },
+    })
+    const view = render(
+      <HarnessProvider>
+        <WorkspaceStatus />
+        <AutoLockSettings isDarkMode isSignedIn />
+      </HarnessProvider>,
+    )
+    try {
+      await screen.findByText('Acme session for org_acme')
+      fireEvent.click(screen.getByRole('button', { name: 'Lock now' }))
+      await screen.findByLabelText('Unlock PIN')
+      expect(activeHarnessAPI()).toBeUndefined()
+      secure.fetch.mockClear()
+      secure.fetch
+        .mockImplementationOnce(async () =>
+          Response.json({
+            ...testSession,
+            user: { id: userId, anonymous: false, org: ACME.org },
+          }),
+        )
+        .mockImplementationOnce(async () =>
+          Response.json({
+            key_id: 'current',
+            bundles: {
+              AQID: {
+                credential_id: 'AQID',
+                kek_iv: wrapped.kekIvHex,
+                encrypted_keys: wrapped.wrappedKeyHex,
+              },
+            },
+          }),
+        )
+      fireEvent.click(screen.getByRole('button', { name: 'Forgot PIN?' }))
+      const verify = await screen.findByRole('button', {
+        name: 'Verify with passkey',
+      })
+      expect(sent()).toEqual([
+        ['https://harness.example/v1/session', ACME.org, 'org_acme-token'],
+        ['https://harness.example/v1/keys/current', ACME.org, 'org_acme-token'],
+      ])
+      const request = secure.fetch.mock.calls[1][1]
+      expect(new Headers(request.headers).get('Authorization')).toBe(
+        'Bearer clerk',
+      )
+      expect(JSON.parse(String(request.body))).toEqual({})
+      expect(get).not.toHaveBeenCalled()
+      fireEvent.click(verify)
+      await screen.findByLabelText('New PIN')
+      expect(get).toHaveBeenCalledOnce()
+      expect(activeHarnessAPI()).toBeUndefined()
+      expect(localStorage.getItem(SECRET_PASSKEY_PRF_OUTPUT)).toBeNull()
+    } finally {
+      view.unmount()
+      if (original) Object.defineProperty(navigator, 'credentials', original)
+      else Reflect.deleteProperty(navigator, 'credentials')
+      await stopLazyIndexedDBSweep()
+      clearAutoLockStateSync()
+      resetAutoLockCoordinatorForTests()
+    }
   })
 
   it('opens the same PIN lock and waits for chat before fading it out without another loading screen', async () => {

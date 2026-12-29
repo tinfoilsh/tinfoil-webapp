@@ -19,12 +19,13 @@ import {
 } from '@/services/auto-lock/coordinator'
 import { unlockAccountStorage } from '@/services/auto-lock/vault'
 import { encryptionService } from '@/services/encryption/encryption-service'
+import type { PasskeyCredentialEntry } from '@/services/passkey/passkey-key-storage'
 import { logError } from '@/utils/error-handling'
 import { useUser } from '@clerk/react'
 import { createPinLockBundle } from '@tinfoilsh/passkey-kit'
 import { TfKey, TfPersonKey } from '@tinfoilsh/tinfoil-icons'
 import { motion, useReducedMotion } from 'framer-motion'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { PinCodeInput } from './pin-code-input'
 
 const LOADING_RING_SIZE = 64
@@ -36,6 +37,7 @@ type ResetStep = 'enter' | 'confirm'
 interface AutoLockScreenProps {
   userId: string
   config: ChatAutoLockConfig
+  loadPasskeys: (signal: AbortSignal) => Promise<PasskeyCredentialEntry[]>
   onUnlocked: () => void
   transition?: { ready: boolean; onFinished: () => void }
   onSignOut?: () => void
@@ -44,6 +46,7 @@ interface AutoLockScreenProps {
 export function AutoLockScreen({
   userId,
   config,
+  loadPasskeys,
   onUnlocked,
   transition,
   onSignOut,
@@ -56,6 +59,11 @@ export function AutoLockScreen({
   const [resetPinInput, setResetPinInput] = useState('')
   const [firstNewPin, setFirstNewPin] = useState('')
   const [manualKey, setManualKey] = useState('')
+  const [passkeys, setPasskeys] = useState<
+    PasskeyCredentialEntry[] | 'failed' | null
+  >(null)
+  const [lookupAttempt, setLookupAttempt] = useState(0)
+  const lookup = useRef<AbortController | null>(null)
   const [recoveredDek, setRecoveredDek] = useState<Uint8Array | null>(null)
   const [working, setBusy] = useState(false)
   const [lockClosed, setLockClosed] = useState(true)
@@ -65,6 +73,29 @@ export function AutoLockScreen({
   const [error, setError] = useState<string | null>(null)
 
   const hasRecovery = Boolean(config.pin_bundle.recovery)
+
+  // Discover credentials before the click so the passkey prompt can use
+  // the button's user activation even on a slow connection.
+  useEffect(() => {
+    if (view !== 'forgot' || transition) return
+    const controller = new AbortController()
+    lookup.current = controller
+    const { signal } = controller
+    void loadPasskeys(signal).then(
+      (entries) => {
+        if (!signal.aborted) setPasskeys(entries)
+      },
+      (cause) => {
+        if (signal.aborted) return
+        logError('Failed to load passkeys for PIN recovery', cause, {
+          component: 'AutoLockScreen',
+          action: 'loadPasskeys',
+        })
+        setPasskeys('failed')
+      },
+    )
+    return () => controller.abort()
+  }, [view, loadPasskeys, lookupAttempt, transition])
 
   const finishUnlock = (mode: 'enabled' | 'disabled') => {
     if (mode === 'enabled') recordActivity(userId, { force: true })
@@ -111,39 +142,34 @@ export function AutoLockScreen({
   }
 
   const handlePasskeyReset = async () => {
-    if (busy) return
+    const signal = lookup.current?.signal
+    if (busy || !signal || signal.aborted || !passkeys) return
+    if (passkeys === 'failed') {
+      setPasskeys(null)
+      setLookupAttempt((attempt) => attempt + 1)
+      return
+    }
     setBusy(true)
     setError(null)
     try {
-      const { loadPasskeyCredentials, recoverPasskeyKeyBundle } =
+      const { recoverLockedPasskey } =
         await import('@/services/passkey/passkey-key-storage')
-      const entries = await loadPasskeyCredentials()
-      if (!entries.length) {
-        setError(
-          'No passkey is registered on this account. Enter your encryption key instead.',
-        )
-        return
-      }
-      const recovered = await recoverPasskeyKeyBundle(entries)
-      if (!recovered) {
+      signal.throwIfAborted()
+      const dekBytes = await recoverLockedPasskey(passkeys, signal)
+      if (!dekBytes) {
         setError(
           'Passkey verification was canceled or could not recover your key.',
         )
         return
       }
-      const dekBytes = encryptionService.getAlternativeKeyBytes(
-        recovered.keyBundle.primary,
-      )
-      if (!dekBytes) {
-        setError('Recovered encryption key had an unexpected format.')
-        return
-      }
       try {
+        signal.throwIfAborted()
         await unlockWithRecoveryDek(dekBytes)
       } finally {
         dekBytes.fill(0)
       }
     } catch (cause) {
+      if (signal.aborted) return
       logError('Failed to reset auto-lock PIN with passkey', cause, {
         component: 'AutoLockScreen',
         action: 'passkeyReset',
@@ -351,6 +377,7 @@ export function AutoLockScreen({
                     disabled={busy}
                     onClick={() => {
                       setError(null)
+                      setPasskeys(null)
                       setView('forgot')
                     }}
                     className="font-aeonik text-xs text-content-secondary underline-offset-4 transition-colors hover:text-content-primary hover:underline disabled:opacity-50"
@@ -386,13 +413,32 @@ export function AutoLockScreen({
 
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || !passkeys || passkeys.length === 0}
                 onClick={() => void handlePasskeyReset()}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 font-aeonik text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:opacity-50"
               >
                 <TfPersonKey className="h-4 w-4" aria-hidden="true" />
-                {busy ? 'Verifying...' : 'Verify with passkey'}
+                {!passkeys
+                  ? 'Checking passkeys…'
+                  : passkeys === 'failed'
+                    ? 'Retry passkey lookup'
+                    : 'Verify with passkey'}
               </button>
+              {passkeys === 'failed' && (
+                <p
+                  role="alert"
+                  className="text-center font-aeonik text-xs text-red-500"
+                >
+                  Couldn’t load your passkeys. Try again or use your encryption
+                  key.
+                </p>
+              )}
+              {passkeys?.length === 0 && (
+                <p className="text-center font-aeonik text-xs text-content-secondary">
+                  No passkey is registered for this workspace. Enter your
+                  encryption key instead.
+                </p>
+              )}
 
               <div className="flex items-center gap-3">
                 <div className="h-px flex-1 bg-border-subtle" />

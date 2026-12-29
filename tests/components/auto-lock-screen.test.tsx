@@ -60,6 +60,7 @@ describe('AutoLockScreen', () => {
     render(
       <AutoLockScreen
         userId={USER_ID}
+        loadPasskeys={async () => []}
         config={{ timeout_minutes: 5, pin_bundle: bundle }}
         onUnlocked={onUnlocked}
       />,
@@ -104,6 +105,7 @@ describe('AutoLockScreen', () => {
     render(
       <AutoLockScreen
         userId={USER_ID}
+        loadPasskeys={async () => []}
         config={{ timeout_minutes: 5, pin_bundle: bundle }}
         onUnlocked={onUnlocked}
       />,
@@ -165,6 +167,7 @@ describe('AutoLockScreen', () => {
     render(
       <AutoLockScreen
         userId={USER_ID}
+        loadPasskeys={async () => []}
         config={{ timeout_minutes: 5, pin_bundle: bundle }}
         onUnlocked={onUnlocked}
       />,

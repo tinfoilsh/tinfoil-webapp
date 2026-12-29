@@ -134,6 +134,8 @@ const ACTIVITY_EVENTS = [
 // with a signed-out account's.
 const SIGNED_OUT_ACCOUNT = 'anonymous'
 const VISITOR_ACCOUNT = 'visitor'
+const harnessURL = () =>
+  process.env.NEXT_PUBLIC_HARNESS_ENCLAVE_URL || 'https://chat-api.tinfoil.sh'
 
 export function HarnessProvider({
   children,
@@ -164,6 +166,40 @@ export function HarnessProvider({
   identity.current = userId
   const token = useRef(getToken)
   token.current = getToken
+  const getter = useCallback(
+    async (options?: { skipCache?: boolean }) => {
+      if (identity.current !== userId)
+        throw new DOMException('Account changed', 'AbortError')
+      const jwt = userId ? await token.current(options) : null
+      if (identity.current !== userId)
+        throw new DOMException('Account changed', 'AbortError')
+      if (userId && !jwt) throw new AuthTokenUnavailableError('unavailable')
+      return jwt
+    },
+    [userId],
+  )
+  const loadRecoveryPasskeys = useCallback(
+    async (signal: AbortSignal) => {
+      const { loadPasskeyCredentials } =
+        await import('@/services/passkey/passkey-key-storage')
+      signal.throwIfAborted()
+      if (!userId || identity.current !== userId)
+        throw new AuthTokenUnavailableError('unavailable')
+      // Only the registry lookup needs an enclave connection while the chat is locked.
+      const client = new HarnessClient(
+        harnessURL(),
+        getter,
+        undefined,
+        workspace?.org ?? null,
+      )
+      try {
+        return await loadPasskeyCredentials({ client, signal })
+      } finally {
+        client.dispose()
+      }
+    },
+    [getter, userId, workspace],
+  )
   const [account, setAccount] = useState<string>()
   const [sessionAPI, setSessionAPI] = useState<HarnessAPI | null>(null)
   const [error, setError] = useState('')
@@ -395,20 +431,8 @@ export function HarnessProvider({
   }, [sessionAPI, paysWithCredits])
   useEffect(() => {
     if (!isLoaded) return
-    const url =
-      process.env.NEXT_PUBLIC_HARNESS_ENCLAVE_URL ||
-      'https://chat-api.tinfoil.sh'
     let release: (() => void) | undefined
     try {
-      const getter = async (options?: { skipCache?: boolean }) => {
-        if (identity.current !== userId)
-          throw new DOMException('Account changed', 'AbortError')
-        const jwt = userId ? await token.current(options) : null
-        if (identity.current !== userId)
-          throw new DOMException('Account changed', 'AbortError')
-        if (userId && !jwt) throw new AuthTokenUnavailableError('unavailable')
-        return jwt
-      }
       // A null getter records a confirmed signed-out session for account
       // APIs, which a visitor's page does not know.
       if (!anonymous) authTokenManager.initialize(userId ? getter : null)
@@ -444,7 +468,7 @@ export function HarnessProvider({
       if (!opened) enterWorkspace(null)
       if (userId) keepWorkspaceInTab(userId, opened)
       const client = new HarnessClient(
-        url,
+        harnessURL(),
         getter,
         undefined,
         opened?.org ?? null,
@@ -510,7 +534,7 @@ export function HarnessProvider({
       )
       release?.()
     }
-  }, [isLoaded, userId, anonymous, owner, workspace, isAutoLocked])
+  }, [isLoaded, userId, anonymous, owner, workspace, isAutoLocked, getter])
 
   const autoLockControlValue = useMemo(
     () => ({ lockNow, isLocking }),
@@ -554,6 +578,7 @@ export function HarnessProvider({
       <AutoLockScreen
         key={owner}
         userId={userId}
+        loadPasskeys={loadRecoveryPasskeys}
         config={effectiveConfig}
         onUnlocked={() => {
           if (identity.current !== userId) return
