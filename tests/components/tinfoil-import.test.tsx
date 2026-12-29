@@ -108,11 +108,11 @@ const listed = () =>
 describe('TinfoilImport', () => {
   it('waits for the account before offering a file picker', () => {
     signIn()
-    const { rerender } = render(<TinfoilImport destination="cloud" />)
+    const { rerender } = render(<TinfoilImport />)
     expect(
       screen.queryByRole('button', { name: 'Select File' }),
     ).not.toBeInTheDocument()
-    rerender(<TinfoilImport destination="cloud" ownerId="alice" />)
+    rerender(<TinfoilImport ownerId="alice" />)
     expect(screen.getByRole('button', { name: 'Select File' })).toBeVisible()
     expect(screen.queryByText(/plaintext backup/i)).not.toBeInTheDocument()
   })
@@ -140,7 +140,6 @@ describe('TinfoilImport', () => {
     const projectsUpdated = vi.fn()
     const { container } = render(
       <TinfoilImport
-        destination="cloud"
         ownerId="alice"
         onChatsUpdated={chatsUpdated}
         onProjectsUpdated={projectsUpdated}
@@ -196,9 +195,7 @@ describe('TinfoilImport', () => {
         chat: { imported: 2, skipped: 0, failed: 0, blocked: 0 },
       },
     })
-    const { container } = render(
-      <TinfoilImport destination="cloud" ownerId="alice" />,
-    )
+    const { container } = render(<TinfoilImport ownerId="alice" />)
 
     selectArchive(container)
 
@@ -208,8 +205,8 @@ describe('TinfoilImport', () => {
     ])
   })
 
-  it('restores to the cloud on request without sync, skipping device chats it holds', async () => {
-    signIn()
+  it('skips device chats it holds when restoring a backup', async () => {
+    signIn({ cloud: true })
     answerRestore([deviceChat], { jobId: 'job-1', warnings: [] })
     answerStatus({
       status: 'completed',
@@ -218,13 +215,8 @@ describe('TinfoilImport', () => {
       total: 1,
       counts: { project: { imported: 1, skipped: 0, failed: 0, blocked: 0 } },
     })
-    const { container } = render(
-      <TinfoilImport destination="choice" ownerId="alice" />,
-    )
+    const { container } = render(<TinfoilImport ownerId="alice" />)
 
-    fireEvent.click(
-      screen.getByRole('checkbox', { name: 'Import to my encrypted account' }),
-    )
     selectArchive(container)
 
     expect(await screen.findByText('Import complete.')).toBeVisible()
@@ -260,9 +252,7 @@ describe('TinfoilImport', () => {
       total: 0,
       failureReason: 'timeout',
     })
-    const { container } = render(
-      <TinfoilImport destination="cloud" ownerId="alice" />,
-    )
+    const { container } = render(<TinfoilImport ownerId="alice" />)
 
     selectArchive(container)
 
@@ -279,9 +269,7 @@ describe('TinfoilImport', () => {
   it('cancels a restore that is still uploading', async () => {
     signIn({ cloud: true })
     holdRestore()
-    const { container } = render(
-      <TinfoilImport destination="cloud" ownerId="alice" />,
-    )
+    const { container } = render(<TinfoilImport ownerId="alice" />)
     selectArchive(container)
     expect(screen.getByText('Uploading file...')).toBeVisible()
 
@@ -303,7 +291,7 @@ describe('TinfoilImport', () => {
       failed: 0,
       total: 1,
     })
-    const view = render(<TinfoilImport destination="cloud" ownerId="alice" />)
+    const view = render(<TinfoilImport ownerId="alice" />)
     selectArchive(view.container)
 
     expect(
@@ -315,29 +303,23 @@ describe('TinfoilImport', () => {
     expect(screen.getByRole('status')).toHaveTextContent(
       "The enclave restore continues. We'll email you when it finishes.",
     )
-    view.rerender(<TinfoilImport destination="cloud" />)
+    view.rerender(<TinfoilImport />)
     expect(requestSignal().aborted).toBe(true)
   })
 
   it("ends a restore when the account changes, clearing the old account's selection", async () => {
     signIn({ cloud: true })
     holdRestore()
-    const view = render(<TinfoilImport destination="choice" ownerId="alice" />)
-    fireEvent.click(
-      screen.getByRole('checkbox', { name: 'Import to my encrypted account' }),
-    )
+    const view = render(<TinfoilImport ownerId="alice" />)
     const input = selectArchive(view.container)
     await waitFor(() => expect(client.multipart).toHaveBeenCalledOnce())
     expect(input.value).not.toBe('')
     expect(screen.getByRole('button', { name: 'Select File' })).toBeDisabled()
 
-    view.rerender(<TinfoilImport destination="choice" ownerId="bob" />)
+    view.rerender(<TinfoilImport ownerId="bob" />)
 
     expect(requestSignal().aborted).toBe(true)
     expect(input.value).toBe('')
-    expect(
-      screen.getByRole('checkbox', { name: 'Import to my encrypted account' }),
-    ).not.toBeChecked()
     expect(screen.getByRole('button', { name: 'Select File' })).toBeEnabled()
   })
 })

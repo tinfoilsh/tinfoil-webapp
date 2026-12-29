@@ -844,7 +844,11 @@ describe('settings opening', () => {
           screen.getByRole('button', { name: 'Import chats' }),
         ).toBeEnabled()
         expect(screen.queryByRole('button', { name: 'Select File' })).toBeNull()
-        expect(screen.queryByRole('checkbox', { name: 'Import to my encrypted account' })).toBeNull()
+        expect(
+          screen.queryByRole('checkbox', {
+            name: 'Import to my encrypted account',
+          }),
+        ).toBeNull()
         if (available) {
           expect(
             screen.getByText(

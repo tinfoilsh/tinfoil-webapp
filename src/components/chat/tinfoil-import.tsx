@@ -1,7 +1,6 @@
 import { cn } from '@/components/ui/utils'
 import {
   importTinfoilArchive,
-  type ImportTarget,
   type RestoreResult,
 } from '@/services/harness/archives'
 import {
@@ -44,7 +43,6 @@ function restoreMessage(result: RestoreResult, refreshFailed: boolean) {
 }
 
 export function TinfoilImport({
-  destination,
   ownerId,
   isDarkMode = true,
   disabled,
@@ -52,7 +50,6 @@ export function TinfoilImport({
   onChatsUpdated,
   onProjectsUpdated,
 }: {
-  destination: ImportTarget | 'choice'
   ownerId?: string
   isDarkMode?: boolean
   disabled?: boolean
@@ -65,14 +62,7 @@ export function TinfoilImport({
   const controller = useRef<AbortController | null>(null)
   const started = useRef(false)
   const dismissed = useRef(false)
-  const guard = useRef({ destination, ownerId })
-  const [restoreToCloud, setRestoreToCloud] = useState(false)
-  const target =
-    destination === 'choice'
-      ? restoreToCloud
-        ? 'cloud'
-        : 'device'
-      : destination
+  const guard = useRef(ownerId)
   const [busy, setBusy] = useState(false)
   const [stored, setStored] = useState(0)
   const [phase, setPhase] = useState(INITIAL_RESTORE_PHASE)
@@ -82,31 +72,29 @@ export function TinfoilImport({
   // prettier-ignore
   useEffect(() => () => { if (!started.current) controller.current?.abort() }, [])
   useLayoutEffect(() => {
-    const changed =
-      guard.current.destination !== destination ||
-      guard.current.ownerId !== ownerId
-    guard.current = { destination, ownerId }
-    if (changed) {
+    if (guard.current !== ownerId) {
+      guard.current = ownerId
       controller.current?.abort()
       controller.current = null
       if (input.current) input.current.value = ''
       started.current = false
       dismissed.current = false
-      setRestoreToCloud(false)
       onBusyChange?.(false)
       setBusy(false)
       setPhase(INITIAL_RESTORE_PHASE)
       setResult(null)
       setMessage(null)
     }
-  }, [destination, ownerId, onBusyChange])
+  }, [ownerId, onBusyChange])
 
   const restore = async (file: File) => {
     if (!ownerId || disabled || busy) return
     if (isExportManifest(file)) {
       if (input.current) input.current.value = ''
       setResult(null)
-      setMessage('Select a Tinfoil export or open your Claude manifest under Import from Claude.')
+      setMessage(
+        'Select a Tinfoil export or open your Claude manifest under Import from Claude.',
+      )
       return
     }
     const current = new AbortController()
@@ -122,7 +110,7 @@ export function TinfoilImport({
     setMessage(null)
     let imported = 0
     try {
-      const next = await importTinfoilArchive(file, target, current.signal, {
+      const next = await importTinfoilArchive(file, current.signal, {
         onStored: (count) => {
           if (!isCurrent()) return
           imported = count
@@ -142,8 +130,7 @@ export function TinfoilImport({
       if (finished || next.stored > 0) {
         try {
           await onChatsUpdated?.()
-          if (isCurrent() && finished && target === 'cloud')
-            await onProjectsUpdated?.()
+          if (isCurrent() && finished) await onProjectsUpdated?.()
         } catch {
           refreshFailed = finished
         }
@@ -192,23 +179,9 @@ export function TinfoilImport({
   return (
     <div className="space-y-3">
       <div className="font-aeonik-fono text-xs text-content-muted">
-        Select a Tinfoil export, backup, or recovery file (ZIP or JSON).{' '}
-        {target === 'cloud'
-          ? 'Import chats, projects, and files into your encrypted account. Backups keep local chats on this device.'
-          : 'Chats and files stay on this device. Projects require cloud storage.'}
+        Select a Tinfoil export, backup, or recovery file (ZIP or JSON). Backups
+        keep local chats on this device.
       </div>
-      {destination === 'choice' && (
-        <label className="flex w-fit cursor-pointer items-center gap-2 font-aeonik-fono text-xs text-content-secondary">
-          <input
-            type="checkbox"
-            className="h-4 w-4 accent-primary"
-            checked={restoreToCloud}
-            disabled={busy || disabled}
-            onChange={(event) => setRestoreToCloud(event.target.checked)}
-          />
-          Import to my encrypted account
-        </label>
-      )}
       <input
         ref={input}
         type="file"

@@ -832,27 +832,18 @@ describe('importing chats from the Data tab', () => {
     ])
   })
 
-  it('keeps a Tinfoil import on this device when sync is off despite having a key', async () => {
+  it('requires Cloud Sync for Tinfoil imports even with an existing key', async () => {
     connect()
-    answerImport([importedLine], { jobId: null, warnings: [] })
     renderData({ isPremium: true, encryptionKey: KEY })
-
-    pickFiles('Tinfoil', [
-      new File(['archive'], 'tinfoil-chats.zip', { type: 'application/zip' }),
-    ])
-
+    fireEvent.click(screen.getByRole('button', { name: 'Import from Tinfoil' }))
+    expect(screen.queryByRole('button', { name: 'Select File' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Import chats' }))
     expect(
-      await screen.findByText('chats on this device: 1 imported, 0 skipped'),
+      await screen.findByRole('dialog', {
+        name: 'Enable Cloud Sync to import chats?',
+      }),
     ).toBeVisible()
-    expect(await sentForm()).toEqual({
-      path: '/v1/import',
-      parts: [
-        ['options', { target: 'device' }],
-        ['file', 'tinfoil-chats.zip', 'application/zip', 'archive'],
-      ],
-    })
-    expect(await localThreadStore('device').get(imported.id)).toEqual(imported)
-    expect(client.post).not.toHaveBeenCalled()
+    expect(client.multipart).not.toHaveBeenCalled()
   })
 
   it('routes locked Tinfoil imports to Cloud Sync even when a local key exists', () => {
@@ -864,7 +855,9 @@ describe('importing chats from the Data tab', () => {
       toggle.getAttribute('aria-controls')!,
     )!
     expect(panel.querySelector('input[type="file"]')).toBeNull()
-    fireEvent.click(within(panel).getByRole('button', { name: 'Cloud Sync' }))
+    fireEvent.click(
+      within(panel).getByRole('button', { name: 'Unlock your encryption key' }),
+    )
     expect(
       screen.getByRole('checkbox', { name: 'Encrypted Cloud Sync' }),
     ).toBeChecked()
@@ -1098,10 +1091,12 @@ describe('importing chats from the Data tab', () => {
       jobId: null,
       warnings: ['1 attachment could not be read.'],
     })
-    renderData({ isPremium: true })
+    renderData({ isPremium: true, encryptionKey: KEY })
 
     pickFiles('Tinfoil', [tinfoilBackup])
-    await waitFor(() => expect(page.toast).toHaveBeenCalled())
+    expect(
+      await screen.findByText('1 attachment could not be read.'),
+    ).toBeVisible()
 
     expect(await sentForm()).toEqual({
       path: '/v1/import',
@@ -1115,10 +1110,6 @@ describe('importing chats from the Data tab', () => {
         ],
       ],
     })
-    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
-      title: 'Import complete',
-      description: 'Imported 1 chat from Tinfoil',
-    })
     expect(await localThreadStore('device').get(imported.id)).toEqual(imported)
     expect(await rawRows('attachmentOriginals')).toEqual([
       {
@@ -1131,32 +1122,17 @@ describe('importing chats from the Data tab', () => {
     expect(client.post.mock.calls.map(([path]) => path)).toEqual([
       '/v1/projects/list',
     ])
-    const status = screen.getByRole('status')
-    expect(status).toHaveTextContent('1 chat imported')
-    expect(status).toHaveTextContent('1 attachment could not be read.')
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Import finished with warnings.',
+    )
   })
 
-  it('reports the chats a repeated import found already on this device', async () => {
+  it('keeps Claude download links out of the Tinfoil importer', async () => {
     connectForImport()
-    const renamed = { ...imported, title: 'Plants I renamed' }
-    await localThreadStore('device').update(imported.id, () => renamed)
-    answerImport([importedLine], { jobId: null, warnings: [] })
-    renderData({ isPremium: true })
-
-    pickFiles('Tinfoil', [tinfoilBackup])
-    await waitFor(() => expect(page.toast).toHaveBeenCalled())
-
-    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
-      title: 'Import complete',
-      description:
-        'Imported 0 chats from Tinfoil. 1 chat already on this device was skipped.',
-    })
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(
-        '1 chat already on this device was skipped.',
-      ),
-    )
-    expect(await localThreadStore('device').get(imported.id)).toEqual(renamed)
+    renderData({ isPremium: true, encryptionKey: KEY })
+    pickFiles('Tinfoil', [manifestFile([claudePart('conversations')])])
+    expect(screen.getByRole('status')).toHaveTextContent('Import from Claude')
+    expect(client.multipart).not.toHaveBeenCalled()
   })
 
   it('counts the chats stored on this device while the import runs', async () => {
@@ -1173,25 +1149,16 @@ describe('importing chats from the Data tab', () => {
         }),
       ),
     )
-    renderData({ isPremium: true })
+    renderData({ isPremium: true, encryptionKey: KEY })
 
     pickFiles('Tinfoil', [tinfoilBackup])
     send.enqueue(line({ thread: importedLine }))
 
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(
-        'Importing chats...1 chat imported so far',
-      ),
-    )
+    expect(await screen.findByText('1 chat imported so far')).toBeVisible()
     expect(page.toast).not.toHaveBeenCalled()
     send.enqueue(line({ done: { jobId: null, warnings: [] } }))
     send.close()
-    await waitFor(() =>
-      expect(page.toast).toHaveBeenCalledExactlyOnceWith({
-        title: 'Import complete',
-        description: 'Imported 1 chat from Tinfoil',
-      }),
-    )
+    expect(await screen.findByText('Import complete.')).toBeVisible()
   })
 
   it('moves the progress bar while a file uploads, before any chat arrives', async () => {
@@ -1204,42 +1171,25 @@ describe('importing chats from the Data tab', () => {
     )
     renderData({ isPremium: true })
 
-    pickFiles('Tinfoil', [tinfoilBackup])
+    pickFiles('ChatGPT', [chatGptExport])
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Import conversations' }),
+    )
     const uploading = await screen.findByRole('progressbar', {
       name: 'Import progress',
     })
     expect(screen.getByRole('status')).toHaveTextContent('Uploading export...')
     expect(uploading).not.toHaveAttribute('aria-valuenow')
 
-    let send!: ReadableStreamDefaultController<Uint8Array>
     answer(
       new Response(
-        new ReadableStream<Uint8Array>({
-          start: (controller) => {
-            send = controller
-          },
-        }),
+        `${JSON.stringify({ done: { jobId: 'job-1', warnings: [] } })}\n`,
       ),
     )
-    await waitFor(() => expect(send).toBeDefined())
-    send.enqueue(
-      new TextEncoder().encode(`${JSON.stringify({ thread: importedLine })}\n`),
-    )
-    await waitFor(() =>
-      expect(
-        screen.getByRole('progressbar', { name: 'Import progress' }),
-      ).toHaveAttribute('aria-valuenow', '100'),
-    )
-    send.enqueue(
-      new TextEncoder().encode(
-        `${JSON.stringify({ done: { jobId: null, warnings: [] } })}\n`,
-      ),
-    )
-    send.close()
     await waitFor(() =>
       expect(page.toast).toHaveBeenCalledExactlyOnceWith({
         title: 'Import complete',
-        description: 'Imported 1 chat from Tinfoil',
+        description: 'Imported 1 chat from ChatGPT',
       }),
     )
   })
@@ -1262,22 +1212,12 @@ describe('importing chats from the Data tab', () => {
           .join(''),
       ),
     )
-    renderData({ isPremium: true })
+    renderData({ isPremium: true, encryptionKey: KEY })
 
     pickFiles('Tinfoil', [tinfoilBackup])
-    await waitFor(() => expect(page.toast).toHaveBeenCalled())
-
-    expect(page.toast).toHaveBeenCalledExactlyOnceWith({
-      title: 'Import failed',
-      description: 'Could not start the Tinfoil import',
-      variant: 'destructive',
-    })
-    expect(
-      within(screen.getByRole('status')).getByText(
-        'Storage refused the chats.',
-      ),
-    ).toBeVisible()
-    expect(screen.getByRole('status')).toHaveTextContent('1 chat imported')
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Storage refused the chats. 1 chat was imported before the error.',
+    )
     expect(await localThreadStore('device').get(imported.id)).toEqual(imported)
   })
 

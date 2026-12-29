@@ -4260,29 +4260,32 @@ ${encryptionKey.replace('key_', '')}
                             className="space-y-3 border-t border-border-subtle p-4"
                           >
                             {importSyncStep}
-                            {importPrompt ?? (!canRestoreBackup ? (
-                              <p className="font-aeonik-fono text-xs text-content-muted">
-                                Unlock your encryption key in{' '}
-                                <button
-                                  type="button"
-                                  className="text-link underline"
-                                  onClick={() => setActiveTab('cloud-sync')}
-                                >
-                                  Cloud Sync
-                                </button>{' '}
-                                to import your Tinfoil data.
-                              </p>
-                            ) : (
-                              <TinfoilImport
-                                destination="cloud"
-                                ownerId={user?.id}
-                                isDarkMode={isDarkMode}
-                                disabled={isImporting}
-                                onBusyChange={setIsImportingTinfoil}
-                                onChatsUpdated={onChatsUpdated}
-                                onProjectsUpdated={refreshProjects}
-                              />
-                            ))}
+                            {importPrompt ??
+                              (!canRestoreBackup && (
+                                <p className="font-aeonik-fono text-xs text-content-muted">
+                                  Unlock your encryption key in{' '}
+                                  <button
+                                    type="button"
+                                    className="text-link underline"
+                                    onClick={() => setActiveTab('cloud-sync')}
+                                  >
+                                    Cloud Sync
+                                  </button>{' '}
+                                  to import your Tinfoil data.
+                                </p>
+                              ))}
+                            <TinfoilImport
+                              ownerId={
+                                canImportChats && canRestoreBackup
+                                  ? user?.id
+                                  : undefined
+                              }
+                              isDarkMode={isDarkMode}
+                              disabled={isImporting}
+                              onBusyChange={setIsImportingTinfoil}
+                              onChatsUpdated={onChatsUpdated}
+                              onProjectsUpdated={refreshProjects}
+                            />
                           </div>
                         </div>
                       </>

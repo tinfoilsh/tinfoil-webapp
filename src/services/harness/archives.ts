@@ -720,14 +720,13 @@ interface RestoreEvents {
 // on, and the user is emailed when it ends.
 export async function importTinfoilArchive(
   file: File,
-  target: ImportTarget,
   signal: AbortSignal,
   events: RestoreEvents = {},
 ): Promise<RestoreResult> {
   const api = harnessAPI()
   const { jobId, ...restored } = await importFile(
     file,
-    target,
+    'cloud',
     signal,
     events.onStored,
   )
