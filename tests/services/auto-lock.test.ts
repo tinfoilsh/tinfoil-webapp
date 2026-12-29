@@ -191,7 +191,23 @@ describe('auto-lock config and vault', () => {
     localStorage.removeItem(AUTO_LOCK_STATE)
     held.resolve()
     await Promise.all([restoring, sweep])
-    expect(await resumeStorageAfterRemoteUnlock(TEST_USER_ID)).toBe(true)
+    let current = true
+    const stale = resumeStorageAfterRemoteUnlock(() => current)
+    current = false
+    expect(await stale).toBe(false)
+    await expect(
+      indexedDBStorage.putDictationSegment({
+        id: 'stale',
+        chatId: 'chat',
+        dictationId: 'dictation',
+        index: 1,
+        startedAt: Date.now(),
+        mimeType: 'audio/webm',
+        audio: new Uint8Array([2]).buffer,
+        text: 'stale write',
+      }),
+    ).rejects.toThrow(/blocked while auto-locked/)
+    expect(await resumeStorageAfterRemoteUnlock(() => true)).toBe(true)
     const db = await openRawDatabase(DB_NAME)
     expect(await getAllFromStore(db, 'dictationSegments')).toMatchObject([
       { id: 'segment', text: 'local recording' },

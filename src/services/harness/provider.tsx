@@ -325,7 +325,9 @@ export function HarnessProvider({
       onUnlocked: () => {
         if (!isAutoLocked || resuming || readAutoLockState(userId)) return
         resuming = true
-        void resumeStorageAfterRemoteUnlock(userId).then((resumed) => {
+        void resumeStorageAfterRemoteUnlock(
+          () => identity.current === userId,
+        ).then((resumed) => {
           resuming = false
           if (
             identity.current !== userId ||

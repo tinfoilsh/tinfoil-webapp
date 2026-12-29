@@ -624,9 +624,12 @@ export async function stopLazyIndexedDBSweep(): Promise<void> {
   }
 }
 
-export async function resumeStorageAfterRemoteUnlock(userId: string) {
+export async function resumeStorageAfterRemoteUnlock(isCurrent: () => boolean) {
+  if (!isCurrent() || localStorage.getItem(AUTO_LOCK_STATE) !== null)
+    return false
   await stopLazyIndexedDBSweep()
-  if (readAutoLockState(userId)) return false
+  if (!isCurrent() || localStorage.getItem(AUTO_LOCK_STATE) !== null)
+    return false
   indexedDBStorage.setWritesLocked(false)
   indexedDBStorage.closeConnection()
   return true
