@@ -39,6 +39,11 @@ export function markPinDisabled(userId: string, publicKeyHex: string) {
   disabledPin.set({ userId, publicKeyHex })
 }
 
+export function isPinDisabled(userId: string, publicKeyHex: string) {
+  const disabled = disabledPin.get()
+  return disabled?.userId === userId && disabled.publicKeyHex === publicKeyHex
+}
+
 export async function disableAutoLock(userId: string, publicKeyHex: string) {
   await clearChatAutoLock()
   markPinDisabled(userId, publicKeyHex)
@@ -49,21 +54,20 @@ export function useAutoLockConfig(
   user:
     { id: string; publicMetadata: Record<string, unknown> } | null | undefined,
 ) {
-  const disabled = useSyncExternalStore(
-    disabledPin.subscribe,
-    disabledPin.get,
-    disabledPin.get,
-  )
   const raw = user?.publicMetadata?.[AUTO_LOCK_METADATA_KEY]
   const config = useMemo(
     () => parseChatAutoLockMetadata({ [AUTO_LOCK_METADATA_KEY]: raw }),
     [raw],
   )
-  return disabled &&
-    disabled.userId === user?.id &&
-    disabled.publicKeyHex === config?.pin_bundle.publicKeyHex
-    ? null
-    : config
+  const disabled = useSyncExternalStore(
+    disabledPin.subscribe,
+    () =>
+      !!user &&
+      !!config &&
+      isPinDisabled(user.id, config.pin_bundle.publicKeyHex),
+    () => false,
+  )
+  return disabled ? null : config
 }
 
 /**

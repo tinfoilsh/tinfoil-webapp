@@ -40,6 +40,7 @@ import {
 import { harnessAPI } from '@/services/harness/runtime'
 import { useCurrentWorkspace } from '@/services/workspaces'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import * as passkeyKit from '@tinfoilsh/passkey-kit'
 import {
   createPinLockBundle,
   PIN_LOCK_MIN_KDF_ITERATIONS,
@@ -71,6 +72,9 @@ const { auth, account, secure, controlplane } = vi.hoisted(() => ({
   controlplane: vi.fn<typeof fetch>(),
 }))
 
+vi.mock('@tinfoilsh/passkey-kit', async (original) => ({
+  ...(await original<typeof import('@tinfoilsh/passkey-kit')>()),
+}))
 vi.mock('@clerk/react', () => ({
   useAuth: () => ({ ...auth }),
   useUser: () => ({
@@ -721,9 +725,8 @@ describe('organization workspaces', () => {
       expect(readAutoLockState(userId)?.lockedAt).toBe(Date.now())
     })
 
-    it('refreshes the PIN setting when another tab clears this account’s activity', async () => {
+    function clearActivityInAnotherTab() {
       const oldValue = localStorage.getItem(AUTO_LOCK_LAST_ACTIVITY)
-      account.reload.mockResolvedValueOnce({ id: userId, publicMetadata: {} })
       localStorage.removeItem(AUTO_LOCK_LAST_ACTIVITY)
       fireEvent(
         window,
@@ -733,26 +736,70 @@ describe('organization workspaces', () => {
           newValue: null,
         }),
       )
+    }
+
+    it('refreshes the PIN setting when another tab clears this account’s activity', async () => {
+      const check =
+        Promise.withResolvers<Awaited<ReturnType<typeof account.reload>>>()
+      account.reload.mockReturnValueOnce(check.promise)
+      await act(() => vi.advanceTimersByTimeAsync(minute - 1))
+      clearActivityInAnotherTab()
+      await act(() => vi.advanceTimersByTimeAsync(1))
+      expect(screen.getByRole('button', { name: 'Lock now' })).toBeEnabled()
+      expect(readAutoLockState(userId)).toBeNull()
+      await act(async () => check.resolve({ id: userId, publicMetadata: {} }))
       await screen.findByRole('button', { name: 'Set up auto-lock PIN' })
       await act(() => vi.advanceTimersByTimeAsync(minute * 2))
       expect(readAutoLockState(userId)).toBeNull()
       expect(screen.queryByLabelText('Unlock PIN')).toBeNull()
     })
 
-    it('does not treat missing activity as permission to disable the PIN', async () => {
-      const oldValue = localStorage.getItem(AUTO_LOCK_LAST_ACTIVITY)
-      localStorage.removeItem(AUTO_LOCK_LAST_ACTIVITY)
-      fireEvent(
-        window,
-        new StorageEvent('storage', {
-          key: AUTO_LOCK_LAST_ACTIVITY,
-          oldValue,
-          newValue: null,
-        }),
+    it.each(['enabled', 'offline'])(
+      'rechecks an overdue lock after a pending refresh ends (%s)',
+      async (state) => {
+        const check =
+          Promise.withResolvers<Awaited<ReturnType<typeof account.reload>>>()
+        account.reload.mockReturnValueOnce(check.promise)
+        await act(() => vi.advanceTimersByTimeAsync(minute - 1))
+        clearActivityInAnotherTab()
+        await act(() => vi.advanceTimersByTimeAsync(1))
+        expect(screen.getByRole('button', { name: 'Lock now' })).toBeEnabled()
+        expect(readAutoLockState(userId)).toBeNull()
+        await act(async () => {
+          if (state === 'offline') check.reject(new Error('Offline'))
+          else
+            check.resolve({
+              id: userId,
+              publicMetadata: account.publicMetadata,
+            })
+        })
+        expect(await screen.findByLabelText('Unlock PIN')).toBeEnabled()
+        expect(readAutoLockState(userId)?.lockedAt).toBe(Date.now())
+      },
+    )
+
+    it('discards an unfinished lock before it can write a vault for a disabled PIN', async () => {
+      const started = Promise.withResolvers<void>()
+      const resume = Promise.withResolvers<void>()
+      const seal = passkeyKit.sealForPinLock
+      vi.spyOn(passkeyKit, 'sealForPinLock').mockImplementationOnce(
+        async (...args) => {
+          const sealed = await seal(...args)
+          started.resolve()
+          await resume.promise
+          return sealed
+        },
       )
+      localStorage.setItem(USER_ENCRYPTION_KEY, PERSONAL_KEY)
+      account.reload.mockResolvedValueOnce({ id: userId, publicMetadata: {} })
       await act(() => vi.advanceTimersByTimeAsync(minute))
-      expect(await screen.findByLabelText('Unlock PIN')).toBeEnabled()
-      expect(readAutoLockState(userId)?.lockedAt).toBe(Date.now())
+      await started.promise
+      clearActivityInAnotherTab()
+      await screen.findByRole('button', { name: 'Set up auto-lock PIN' })
+      await act(async () => resume.resolve())
+      expect(readAutoLockState(userId)).toBeNull()
+      expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBe(PERSONAL_KEY)
+      expect(screen.queryByLabelText('Unlock PIN')).toBeNull()
     })
   })
 

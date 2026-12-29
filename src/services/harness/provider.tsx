@@ -5,11 +5,13 @@ import { toast } from '@/hooks/use-toast'
 import { authTokenManager, AuthTokenUnavailableError } from '@/services/auth'
 import {
   AUTO_LOCK_METADATA_KEY,
+  AUTO_LOCK_REQUEST_TIMEOUT_MS,
   type ChatAutoLockConfig,
 } from '@/services/auto-lock/config'
 import {
   broadcastAutoLockEvent,
   hasAutoLockActivityHold,
+  isPinDisabled,
   markPinDisabled,
   readLastActivityAt,
   recordActivity,
@@ -190,13 +192,32 @@ export function HarnessProvider({
   if (unlock && (unlock.owner !== owner || isAutoLocked)) setUnlock(null)
   const lockingRef = useRef(false)
   const lastActivityRef = useRef(Date.now())
+  const currentPin = useRef(autoLockConfig?.pin_bundle.publicKeyHex)
+  currentPin.current = autoLockConfig?.pin_bundle.publicKeyHex
+  const checkingPin = useRef<{ key: string; deadline: AbortSignal } | null>(
+    null,
+  )
 
   const lockNow = useCallback(async () => {
     if (anonymous || !userId || !autoLockConfig || lockingRef.current) return
+    const key = autoLockConfig.pin_bundle.publicKeyHex
+    // Recheck immediately before writing the vault: another tab can
+    // disable the PIN while this tab is sealing its keys.
+    const canLock = () =>
+      identity.current === userId &&
+      currentPin.current === key &&
+      !isPinDisabled(userId, key) &&
+      (checkingPin.current?.key !== key || checkingPin.current.deadline.aborted)
+    if (!canLock()) return
     lockingRef.current = true
     setIsLocking(true)
     try {
-      const state = await lockAccountStorage(userId, autoLockConfig.pin_bundle)
+      const state = await lockAccountStorage(
+        userId,
+        autoLockConfig.pin_bundle,
+        canLock,
+      )
+      if (!state) return
       broadcastAutoLockEvent({ type: 'locked', userId })
       setLockedUserId(userId)
       void startLazyIndexedDBSweep(userId, state.publicKeyHex)
@@ -222,8 +243,15 @@ export function HarnessProvider({
 
   // A tab that turns off its PIN clears shared activity. Confirm the
   // account change before stopping this tab's timer, even in the background.
-  const refreshAutoLock = useEffectEvent(async () => {
+  const refreshAutoLock = useEffectEvent(async (recheckIdle: () => void) => {
     if (!user || user.id !== userId || !autoLockConfig) return
+    const key = autoLockConfig.pin_bundle.publicKeyHex
+    // A stalled account refresh must not suspend auto-lock indefinitely.
+    const check = {
+      key,
+      deadline: AbortSignal.timeout(AUTO_LOCK_REQUEST_TIMEOUT_MS),
+    }
+    checkingPin.current = check
     try {
       const refreshed = await user.reload()
       if (
@@ -231,12 +259,17 @@ export function HarnessProvider({
         refreshed.id === userId &&
         refreshed.publicMetadata[AUTO_LOCK_METADATA_KEY] == null
       ) {
-        markPinDisabled(userId, autoLockConfig.pin_bundle.publicKeyHex)
+        markPinDisabled(userId, key)
       }
     } catch (cause) {
       logError('Failed to refresh auto-lock settings', cause, {
         component: 'HarnessProvider',
       })
+    } finally {
+      if (checkingPin.current === check) {
+        checkingPin.current = null
+        if (!isPinDisabled(userId, key)) recheckIdle()
+      }
     }
   })
 
@@ -244,6 +277,7 @@ export function HarnessProvider({
   useEffect(() => {
     if (anonymous || !userId) return
 
+    let active = true
     const unsubscribe = subscribeAutoLockEvents(userId, {
       onLocked: () => {
         encryptionService.clearKey({ persist: false })
@@ -255,7 +289,12 @@ export function HarnessProvider({
       onActivity: (at) => {
         if (at > lastActivityRef.current) lastActivityRef.current = at
       },
-      onActivityCleared: () => void refreshAutoLock(),
+      onActivityCleared: () => {
+        if (isAutoLocked || !autoLockConfig) return
+        void refreshAutoLock(() => {
+          if (active) checkIdle()
+        })
+      },
     })
 
     if (isAutoLocked || !autoLockConfig) {
@@ -307,6 +346,7 @@ export function HarnessProvider({
     const interval = window.setInterval(checkIdle, IDLE_CHECK_INTERVAL_MS)
 
     return () => {
+      active = false
       unsubscribe()
       for (const eventName of ACTIVITY_EVENTS) {
         window.removeEventListener(eventName, onUserActivity)

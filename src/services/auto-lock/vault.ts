@@ -274,8 +274,10 @@ function clearRestorableCaches(): void {
 export async function lockAccountStorage(
   userId: string,
   bundle: PinLockBundle,
-): Promise<AutoLockStateRecord> {
+  canLock?: () => boolean,
+): Promise<AutoLockStateRecord | null> {
   await stopLazyIndexedDBSweep()
+  if (canLock && !canLock()) return null
 
   const existing = readAutoLockState(userId)
   if (existing && readAutoLockVault(userId)) {
@@ -290,6 +292,7 @@ export async function lockAccountStorage(
     bundle.publicKeyHex,
     textEncoder.encode(JSON.stringify(sensitiveEntries)),
   )
+  if (canLock && !canLock()) return null
 
   const state: AutoLockStateRecord = {
     version: VAULT_VERSION,
