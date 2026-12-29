@@ -16,6 +16,7 @@ import {
 import {
   lockAccountStorage,
   readAutoLockState,
+  resumeStorageAfterRemoteUnlock,
   startLazyIndexedDBSweep,
   stopLazyIndexedDBSweep,
   unlockAccountStorage,
@@ -28,6 +29,7 @@ import {
 } from '@tinfoilsh/passkey-kit'
 import { IDBKeyRange as FakeIDBKeyRange, IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { installVaultLock } from './auto-lock-fixture'
 
 const TEST_USER_ID = 'user_auto_lock_test'
 
@@ -50,6 +52,7 @@ function getAllFromStore(db: IDBDatabase, store: string): Promise<unknown[]> {
 
 describe('auto-lock config and vault', () => {
   beforeEach(async () => {
+    installVaultLock()
     vi.stubGlobal('indexedDB', new IDBFactory())
     vi.stubGlobal('IDBKeyRange', FakeIDBKeyRange)
     await stopLazyIndexedDBSweep()
@@ -159,6 +162,41 @@ describe('auto-lock config and vault', () => {
     expect(localStorage.getItem(USER_PREFS_LOCAL_PROFILE)).toBe(
       '{"nickname":"Sacha"}',
     )
+  })
+
+  it('discards a queued sweep write when another tab has already released the vault', async () => {
+    const bundle = await createPinLockBundle('7391', {
+      kdfIterations: PIN_LOCK_MIN_KDF_ITERATIONS,
+    })
+    await indexedDBStorage.putDictationSegment({
+      id: 'segment',
+      chatId: 'chat',
+      dictationId: 'dictation',
+      index: 0,
+      startedAt: Date.now(),
+      mimeType: 'audio/webm',
+      audio: new Uint8Array([1]).buffer,
+      text: 'local recording',
+    })
+    await lockAccountStorage(TEST_USER_ID, bundle)
+    const held = Promise.withResolvers<void>()
+    const restoring = navigator.locks.request(
+      AUTO_LOCK_VAULT,
+      () => held.promise,
+    )
+    const queued = vi.spyOn(navigator.locks, 'request')
+    const sweep = startLazyIndexedDBSweep(TEST_USER_ID, bundle.publicKeyHex)
+    await vi.waitFor(() => expect(queued).toHaveBeenCalled())
+    localStorage.removeItem(AUTO_LOCK_VAULT)
+    localStorage.removeItem(AUTO_LOCK_STATE)
+    held.resolve()
+    await Promise.all([restoring, sweep])
+    expect(await resumeStorageAfterRemoteUnlock(TEST_USER_ID)).toBe(true)
+    const db = await openRawDatabase(DB_NAME)
+    expect(await getAllFromStore(db, 'dictationSegments')).toMatchObject([
+      { id: 'segment', text: 'local recording' },
+    ])
+    db.close()
   })
 
   it('lazily deletes cloud-cached chats, encrypts local-only chats & dictation audio, and restores via recovery DEK', async () => {

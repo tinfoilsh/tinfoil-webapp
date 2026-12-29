@@ -20,6 +20,7 @@ import {
 } from '@tinfoilsh/passkey-kit'
 import { IDBKeyRange as FakeIDBKeyRange, IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { installVaultLock } from '../services/auto-lock-fixture'
 
 const reloadMock = vi.fn().mockResolvedValue(undefined)
 vi.mock('@clerk/react', () => ({
@@ -30,6 +31,7 @@ const USER_ID = 'user_lock_ui'
 
 describe('AutoLockScreen', () => {
   beforeEach(async () => {
+    installVaultLock()
     vi.stubGlobal('indexedDB', new IDBFactory())
     vi.stubGlobal('IDBKeyRange', FakeIDBKeyRange)
     await stopLazyIndexedDBSweep()
