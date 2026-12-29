@@ -1008,6 +1008,7 @@ export function SettingsModal({
   const {
     api,
     profile,
+    keyReady,
     keyLocked,
     cloud: cloudSyncEnabled,
     profileReady,
@@ -4225,19 +4226,34 @@ ${encryptionKey.replace('key_', '')}
                             hidden={openImportSection !== 'tinfoil'}
                             className="border-t border-border-subtle p-4"
                           >
-                            <TinfoilImport
-                              destination={
-                                importsOnDevice && canRestoreBackup
-                                  ? 'choice'
-                                  : importTarget
-                              }
-                              ownerId={user?.id}
-                              isDarkMode={isDarkMode}
-                              disabled={isImporting}
-                              onBusyChange={setIsImportingTinfoil}
-                              onChatsUpdated={onChatsUpdated}
-                              onProjectsUpdated={refreshProjects}
-                            />
+                            {cloudSyncEnabled &&
+                            (!keyReady || keyLocked || !canRestoreBackup) ? (
+                              <p className="font-aeonik-fono text-xs text-content-muted">
+                                Unlock your encryption key in{' '}
+                                <button
+                                  type="button"
+                                  className="text-link underline"
+                                  onClick={() => setActiveTab('cloud-sync')}
+                                >
+                                  Cloud Sync
+                                </button>{' '}
+                                to import your Tinfoil data.
+                              </p>
+                            ) : (
+                              <TinfoilImport
+                                destination={
+                                  importsOnDevice && canRestoreBackup
+                                    ? 'choice'
+                                    : importTarget
+                                }
+                                ownerId={user?.id}
+                                isDarkMode={isDarkMode}
+                                disabled={isImporting}
+                                onBusyChange={setIsImportingTinfoil}
+                                onChatsUpdated={onChatsUpdated}
+                                onProjectsUpdated={refreshProjects}
+                              />
+                            )}
                           </div>
                         </div>
                       </>

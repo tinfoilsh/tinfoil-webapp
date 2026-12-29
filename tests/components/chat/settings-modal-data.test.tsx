@@ -811,6 +811,22 @@ describe('importing chats from the Data tab', () => {
     expect(client.post).not.toHaveBeenCalled()
   })
 
+  it('routes locked Tinfoil imports to Cloud Sync even when a local key exists', () => {
+    signIn({ userId: 'alice', cloud: true, locked: true })
+    renderData({ isPremium: true, encryptionKey: KEY })
+    const toggle = screen.getByRole('button', { name: 'Import from Tinfoil' })
+    fireEvent.click(toggle)
+    const panel = document.getElementById(
+      toggle.getAttribute('aria-controls')!,
+    )!
+    expect(panel.querySelector('input[type="file"]')).toBeNull()
+    fireEvent.click(within(panel).getByRole('button', { name: 'Cloud Sync' }))
+    expect(
+      screen.getByRole('checkbox', { name: 'Encrypted Cloud Sync' }),
+    ).toBeChecked()
+    expect(client.multipart).not.toHaveBeenCalled()
+  })
+
   it('stores the chats the chat service returns on this device without cloud sync', async () => {
     connect()
     answerImport([importedLine], {
