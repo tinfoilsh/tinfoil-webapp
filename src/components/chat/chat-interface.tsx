@@ -2934,16 +2934,22 @@ export function ChatInterface({
       />
     ) : null
   // A chat whose history could not open explains why in its place.
-  const streamErrorBanner = streamError && !historyProblem && (
-    <StreamErrorBanner
-      key={streamError.timestamp}
-      error={streamError}
-      onDismiss={dismissStreamError}
-      onRetry={retryLastMessage}
-      onUnlock={handleOpenCloudSyncSetup}
-      isDarkMode={isDarkMode}
-    />
-  )
+  const streamErrorBanner = streamError &&
+    !historyProblem &&
+    !(
+      creditsOffer &&
+      streamError.code === ERROR_CODES.quotaExhausted &&
+      streamError.kind === QUOTA_KINDS.hourly
+    ) && (
+      <StreamErrorBanner
+        key={streamError.timestamp}
+        error={streamError}
+        onDismiss={dismissStreamError}
+        onRetry={retryLastMessage}
+        onUnlock={handleOpenCloudSyncSetup}
+        isDarkMode={isDarkMode}
+      />
+    )
   // On desktop the welcome screen holds the composer until a first message,
   // so a send the locked key refused before showing it is explained there.
   const showKeyErrorOnWelcome =

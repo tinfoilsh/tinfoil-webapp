@@ -424,7 +424,18 @@ test('the hourly limit gives way to the offer of API credits, and comes back onl
   expect(offer()).toBeNull()
   expect(screen.getByText(error)).toBeInTheDocument()
 
+  act(() =>
+    answer({
+      type: 'state',
+      view: { tasks: [], verified: true, credits: { mode: 'offered', until } },
+    }),
+  )
+  expect(offer()).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Use API credits' }))
+  expect(offer()).toBeInTheDocument()
+  act(() =>
+    answer({ type: 'state', view: limited({ mode: 'offered', until }) }),
+  )
   const accept = () =>
     fireEvent.click(within(offer()!).getByRole('button', { name: 'Continue' }))
   const accepted = () => {

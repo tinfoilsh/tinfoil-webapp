@@ -201,13 +201,10 @@ describe('a turn the harness refuses', () => {
     const input = await screen.findByRole('textbox', { name: /message/i })
     fireEvent.change(input, { target: { value: 'One more question' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      '4-hour usage limit reached',
-    )
-
     const prompt = await screen.findByRole('region', {
       name: /continue with API credits/i,
     })
+    expect(screen.queryByText('4-hour usage limit reached')).toBeNull()
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(
       prompt.compareDocumentPosition(

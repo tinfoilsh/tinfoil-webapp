@@ -458,7 +458,6 @@ export function ChatPanel({
   const waitingForReset = !!resetCountdown
   const credits = view.credits
   const creditsRanOut = quota === QUOTA_KINDS.credits
-  const offer = hourlyLimit && credits?.mode === 'offered' ? credits : undefined
   const creditsNote =
     hourlyLimit && credits?.mode === 'unavailable'
       ? creditsUnavailableNote(credits.reason)
@@ -467,6 +466,16 @@ export function ChatPanel({
     credits?.mode === 'offered' && credits.until !== dismissedCredits
       ? credits
       : undefined
+  const reopenCredits = credits?.mode === 'offered' &&
+    credits.until === dismissedCredits && (
+      <button
+        type="button"
+        className={NOTICE_BUTTON_CLASS_NAME}
+        onClick={() => setDismissedCredits(null)}
+      >
+        {USE_API_CREDITS}
+      </button>
+    )
   // The hourly limit gives way to the question of paying past it with API
   // credits, and stays away once the user pays with them.
   const limitAnswered =
@@ -898,15 +907,7 @@ export function ChatPanel({
                       Resume task
                     </button>
                   )}
-                  {offer && (
-                    <button
-                      type="button"
-                      className={NOTICE_BUTTON_CLASS_NAME}
-                      onClick={() => setDismissedCredits(null)}
-                    >
-                      {USE_API_CREDITS}
-                    </button>
-                  )}
+                  {hourlyLimit && reopenCredits}
                   {creditsRanOut && (
                     <a
                       href={API_CREDITS_URL}
@@ -943,6 +944,7 @@ export function ChatPanel({
               onAnswer={(allow) => void command({ kind: 'consent', allow })}
             />
           )}
+          {!hourlyLimit && reopenCredits}
           {creditsOffer && (
             <CreditsCard
               offer={creditsOffer}
