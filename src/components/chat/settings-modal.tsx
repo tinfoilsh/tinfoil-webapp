@@ -184,7 +184,6 @@ import { usePromptLibrary } from './hooks/use-prompt-library'
 import { ImportFileList } from './import-file-list'
 import { MfaSettingsCard } from './mfa-settings-card'
 import { NativeBackupExport } from './native-backup-export'
-import { NativeBackupRestore } from './native-backup-restore'
 import type { PromptPreset } from './prompts/types'
 import { RateLimitUsage } from './rate-limit-usage'
 import { RetiredKeys } from './retired-keys'
@@ -194,6 +193,7 @@ import {
   canDeleteAllProjects,
   canTransferProjectData,
 } from './settings-project-policy'
+import { TinfoilImport } from './tinfoil-import'
 import type { Chat } from './types'
 import { VoiceSettings, type VoicePreferences } from './voice-setup'
 
@@ -681,7 +681,7 @@ function StepNumber({ step }: { step: keyof typeof STEP_ICONS }) {
   )
 }
 
-type ImportSection = 'chatgpt' | 'claude' | 'tinfoil' | 'tinfoil-archive'
+type ImportSection = ImportSourceKey | 'tinfoil'
 type StagedImportKind = 'chatgpt' | 'claude-conversations' | 'claude-projects'
 type ImportSourceKey = 'chatgpt' | 'claude'
 
@@ -1008,6 +1008,7 @@ export function SettingsModal({
   const {
     api,
     profile,
+    keyReady,
     keyLocked,
     cloud: cloudSyncEnabled,
     profileReady,
@@ -1232,8 +1233,10 @@ export function SettingsModal({
   const [upgradeError, setUpgradeError] = useState<string | null>(null)
 
   // Import state
-  const [importSource, setImportSource] = useState<ImportSection | null>(null)
-  const [isImporting, setIsImporting] = useState(false)
+  const [importSource, setImportSource] = useState<ImportSourceKey | null>(null)
+  const [isImportingFiles, setIsImportingFiles] = useState(false)
+  const [isImportingTinfoil, setIsImportingTinfoil] = useState(false)
+  const isImporting = isImportingFiles || isImportingTinfoil
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const [importProgress, setImportProgress] = useState<ImportProgress | null>(
     null,
@@ -1245,7 +1248,6 @@ export function SettingsModal({
   const chatGptFileInputRef = useRef<HTMLInputElement>(null)
   const claudeConversationsFileInputRef = useRef<HTMLInputElement>(null)
   const claudeProjectsFileInputRef = useRef<HTMLInputElement>(null)
-  const tinfoilFileInputRef = useRef<HTMLInputElement>(null)
   const importAbortControllerRef = useRef<AbortController | null>(null)
 
   // Export state
@@ -1632,14 +1634,14 @@ export function SettingsModal({
   // export split across files is uploaded a file at a time, each cloud job
   // finishing before the next file is uploaded.
   const importFiles = async (
-    source: ImportSection,
+    source: ImportSourceKey,
     files: readonly File[],
     sourceLabel: string,
     target: ImportTarget = importTarget,
   ) => {
     if (files.length === 0) return
     const fileNames = files.map((file) => file.name)
-    setIsImporting(true)
+    setIsImportingFiles(true)
     setImportSource(source)
     setImportResult(null)
     importAbortControllerRef.current?.abort()
@@ -1688,7 +1690,7 @@ export function SettingsModal({
     } finally {
       if (importAbortControllerRef.current === controller) {
         importAbortControllerRef.current = null
-        setIsImporting(false)
+        setIsImportingFiles(false)
         setImportProgress(null)
       }
     }
@@ -1705,15 +1707,6 @@ export function SettingsModal({
     } catch (cause) {
       reportHarnessError(cause)
     }
-  }
-
-  const handleImportTinfoil = async (
-    event: React.ChangeEvent<HTMLInputElement>,
-  ) => {
-    const file = event.target.files?.[0]
-    event.target.value = ''
-    if (!file) return
-    await importFiles('tinfoil', [file], 'Tinfoil')
   }
 
   // File pickers only stage the selection; the import runs once the user
@@ -1824,9 +1817,9 @@ export function SettingsModal({
 
   // Rendered in place of a source's upload button so progress and the
   // outcome appear inside the box the user is importing from.
-  const renderImportStatus = (source: ImportSection) => {
+  const renderImportStatus = (source: ImportSourceKey) => {
     if (importSource !== source) return null
-    if (isImporting) {
+    if (isImportingFiles) {
       // A file's upload reports no progress until the chat service answers,
       // so the bar moves without a value meanwhile.
       const isUploading = !importProgress || importProgress.type === 'upload'
@@ -1883,7 +1876,7 @@ export function SettingsModal({
         </div>
       )
     }
-    if (importResult && !isImporting) {
+    if (importResult) {
       return (
         <div
           role="status"
@@ -3953,33 +3946,6 @@ ${encryptionKey.replace('key_', '')}
                     <h3 className="font-aeonik text-sm font-medium text-content-secondary">
                       Import
                     </h3>
-                    <div
-                      hidden={!canRestoreBackup}
-                      className={cn(
-                        'rounded-lg border border-border-subtle',
-                        isDarkMode ? 'bg-surface-sidebar' : 'bg-white',
-                      )}
-                    >
-                      <ImportAccordionHeader
-                        title="Import from Tinfoil archive"
-                        panelId={`${importSectionId}-tinfoil-archive`}
-                        expanded={openImportSection === 'tinfoil-archive'}
-                        onToggle={() => toggleImportSection('tinfoil-archive')}
-                      />
-                      <div
-                        id={`${importSectionId}-tinfoil-archive`}
-                        hidden={openImportSection !== 'tinfoil-archive'}
-                        className="border-t border-border-subtle p-4"
-                      >
-                        <NativeBackupRestore
-                          available={canRestoreBackup}
-                          ownerId={user?.id}
-                          isDarkMode={isDarkMode}
-                          onChatsUpdated={onChatsUpdated}
-                          onProjectsUpdated={refreshProjects}
-                        />
-                      </div>
-                    </div>
                     {!importsOffered && (
                       <div className="font-aeonik-fono text-xs text-content-muted">
                         Importing chats from ChatGPT, Claude or Tinfoil requires
@@ -4255,51 +4221,40 @@ ${encryptionKey.replace('key_', '')}
                             expanded={openImportSection === 'tinfoil'}
                             onToggle={() => toggleImportSection('tinfoil')}
                           />
-                          {openImportSection === 'tinfoil' && (
-                            <div
-                              id={`${importSectionId}-tinfoil`}
-                              className="space-y-3 border-t border-border-subtle p-4"
-                            >
-                              <div className="font-aeonik-fono text-xs text-content-muted">
-                                {importsOnDevice
-                                  ? 'Import a Tinfoil export or recovery ZIP. Chats and available files stay in this browser.'
-                                  : 'Import a Tinfoil export, backup, or recovery ZIP with its available files into your encrypted account.'}
-                              </div>
-                              <input
-                                ref={tinfoilFileInputRef}
-                                type="file"
-                                accept=".json,.zip"
-                                onChange={(event) =>
-                                  void handleImportTinfoil(event)
-                                }
-                                className="hidden"
-                                disabled={isImporting}
-                              />
-                              {renderImportStatus('tinfoil') ?? (
+                          <div
+                            id={`${importSectionId}-tinfoil`}
+                            hidden={openImportSection !== 'tinfoil'}
+                            className="border-t border-border-subtle p-4"
+                          >
+                            {cloudSyncEnabled &&
+                            (!keyReady || keyLocked || !canRestoreBackup) ? (
+                              <p className="font-aeonik-fono text-xs text-content-muted">
+                                Unlock your encryption key in{' '}
                                 <button
-                                  onClick={() =>
-                                    tinfoilFileInputRef.current?.click()
-                                  }
-                                  disabled={isImporting}
-                                  className={cn(
-                                    'flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
-                                    isImporting
-                                      ? 'cursor-not-allowed opacity-50'
-                                      : 'hover:bg-surface-chat',
-                                    isDarkMode
-                                      ? 'bg-surface-chat text-content-primary'
-                                      : 'bg-surface-sidebar text-content-primary',
-                                  )}
+                                  type="button"
+                                  className="text-link underline"
+                                  onClick={() => setActiveTab('cloud-sync')}
                                 >
-                                  <ArrowUpTrayIcon
-                                    className="h-4 w-4"
-                                    aria-hidden="true"
-                                  />
-                                  Select Tinfoil Export
-                                </button>
-                              )}
-                            </div>
-                          )}
+                                  Cloud Sync
+                                </button>{' '}
+                                to import your Tinfoil data.
+                              </p>
+                            ) : (
+                              <TinfoilImport
+                                destination={
+                                  importsOnDevice && canRestoreBackup
+                                    ? 'choice'
+                                    : importTarget
+                                }
+                                ownerId={user?.id}
+                                isDarkMode={isDarkMode}
+                                disabled={isImporting}
+                                onBusyChange={setIsImportingTinfoil}
+                                onChatsUpdated={onChatsUpdated}
+                                onProjectsUpdated={refreshProjects}
+                              />
+                            )}
+                          </div>
                         </div>
                       </>
                     )}

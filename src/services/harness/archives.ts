@@ -686,6 +686,7 @@ export interface RestoreResult {
 }
 
 interface RestoreEvents {
+  onStored?(stored: number): void
   onStarted?(status: ImportStatusResponse): void
   onPhase?(phase?: string): void
 }
@@ -694,13 +695,19 @@ interface RestoreEvents {
 // opens with or without cloud sync, and its chats kept on a device are stored
 // on this device. The cloud job is followed for a while; a longer one goes
 // on, and the user is emailed when it ends.
-export async function restoreBackup(
+export async function importTinfoilArchive(
   file: File,
+  target: ImportTarget,
   signal: AbortSignal,
   events: RestoreEvents = {},
 ): Promise<RestoreResult> {
   const api = harnessAPI()
-  const { jobId, ...restored } = await importFile(file, 'cloud', signal)
+  const { jobId, ...restored } = await importFile(
+    file,
+    target,
+    signal,
+    events.onStored,
+  )
   if (!jobId)
     return {
       ...restored,

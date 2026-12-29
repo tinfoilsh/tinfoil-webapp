@@ -588,27 +588,25 @@ describe('settings opening', () => {
         ),
       ).toBe(isPremium)
       expect(
-        Boolean(
-          screen.queryByRole('button', { name: 'Import from Tinfoil archive' }),
-        ),
-      ).toBe(isPremium)
+        screen.queryAllByRole('button', { name: /^Import from Tinfoil/ }),
+      ).toHaveLength(isPremium ? 1 : 0)
       if (isPremium) {
         const archive = screen.getByRole('button', {
-          name: 'Import from Tinfoil archive',
+          name: 'Import from Tinfoil',
         })
         expect(archive).toHaveAttribute('aria-expanded', 'false')
         expect(
-          screen.queryByRole('button', { name: 'Restore Tinfoil Backup' }),
+          screen.queryByRole('button', { name: 'Select File' }),
         ).not.toBeInTheDocument()
         fireEvent.click(archive)
         expect(archive).toHaveAttribute('aria-expanded', 'true')
         expect(screen.queryByRole('button', { name: 'Projects' })).toBeNull()
         expect(
-          screen.getByRole('button', { name: 'Restore Tinfoil Backup' }),
+          screen.getByRole('button', { name: 'Select File' }),
         ).toBeVisible()
         fireEvent.click(archive)
         expect(
-          screen.queryByRole('button', { name: 'Restore Tinfoil Backup' }),
+          screen.queryByRole('button', { name: 'Select File' }),
         ).not.toBeInTheDocument()
       }
       const importHeading = screen.getByRole('heading', { name: 'Import' })
@@ -627,7 +625,7 @@ describe('settings opening', () => {
         screen.queryByRole('button', { name: 'Create Tinfoil Backup' }),
       ).not.toBeInTheDocument()
       expect(
-        screen.queryByRole('button', { name: 'Import from Tinfoil archive' }),
+        screen.queryByRole('button', { name: /^Import from Tinfoil/ }),
       ).not.toBeInTheDocument()
     },
   )
@@ -774,7 +772,7 @@ describe('settings opening', () => {
       { key: true, available: true },
       { key: false, available: false },
     ])(
-      'offers native backups with a key in Data, as on main (key: $key)',
+      'offers device imports with or without a key and cloud restore only with a key (key: $key)',
       ({ key, available }) => {
         render(
           <Harness
@@ -789,25 +787,20 @@ describe('settings opening', () => {
             screen.queryByRole('button', { name: 'Create Tinfoil Backup' }),
           ),
         ).toBe(available)
+        fireEvent.click(
+          screen.getByRole('button', { name: /^Import from Tinfoil/ }),
+        )
+        expect(
+          screen.getByRole('button', { name: 'Select File' }),
+        ).toBeEnabled()
         expect(
           Boolean(
-            screen.queryByRole('button', {
-              name: 'Import from Tinfoil archive',
+            screen.queryByRole('checkbox', {
+              name: 'Import to my encrypted account',
             }),
           ),
         ).toBe(available)
         if (available) {
-          expect(
-            screen.queryByRole('button', { name: 'Restore Tinfoil Backup' }),
-          ).not.toBeInTheDocument()
-          fireEvent.click(
-            screen.getByRole('button', {
-              name: 'Import from Tinfoil archive',
-            }),
-          )
-          expect(
-            screen.getByRole('button', { name: 'Restore Tinfoil Backup' }),
-          ).toBeVisible()
           expect(
             screen.getByText(
               'Export your cloud and local data as a portable ZIP archive.',
