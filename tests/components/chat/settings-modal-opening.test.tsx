@@ -702,7 +702,11 @@ describe('settings opening', () => {
       signIn({ cloud: false })
     })
 
-    it('offers the data controls, project ones included, as on main', () => {
+    it('offers the data controls and requires confirmation before enabling sync for imports', async () => {
+      client.post.mockImplementation(async (path: string) => {
+        if (path === '/v1/profile/merge') return { nickname: 'Alice' }
+        throw new Error(`Unexpected ${path}`)
+      })
       render(
         <Harness
           initialTab="data"
@@ -728,9 +732,55 @@ describe('settings opening', () => {
         'Export Projects for Claude',
       ])
         expect(screen.getByRole('button', { name })).toBeEnabled()
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Import from Claude' }),
+      )
+      expect(screen.getByLabelText('Claude Conversations')).toBeDisabled()
+      fireEvent.click(screen.getByRole('button', { name: 'Import chats' }))
+      const prompt = await screen.findByRole('dialog', {
+        name: 'Enable Cloud Sync to import chats?',
+      })
+      fireEvent.click(within(prompt).getByRole('button', { name: 'Cancel' }))
+      expect(localStorage.getItem(SETTINGS_CLOUD_SYNC_ENABLED)).toBe('false')
+      expect(client.multipart).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Enable Cloud Sync' }))
+      const confirmation = await screen.findByRole('dialog', {
+        name: 'Enable Cloud Sync to import chats?',
+      })
+      fireEvent.click(
+        within(confirmation).getByRole('button', { name: 'Enable Cloud Sync' }),
+      )
       expect(
-        screen.queryByText(/requires end-to-end encrypted cloud sync/),
-      ).not.toBeInTheDocument()
+        await screen.findByRole('button', { name: 'Conversations' }),
+      ).toBeEnabled()
+      expect(localStorage.getItem(SETTINGS_CLOUD_SYNC_ENABLED)).toBe('true')
+      expect(client.multipart).not.toHaveBeenCalled()
+    })
+
+    it('opens key setup from the ChatGPT import prompt before selecting any files', async () => {
+      const onCloudSyncSetupClick = vi.fn()
+      render(
+        <Harness
+          initialTab="data"
+          isSignedIn
+          isPremium
+          onCloudSyncSetupClick={onCloudSyncSetupClick}
+        />,
+      )
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Import from ChatGPT' }),
+      )
+      expect(screen.queryByRole('button', { name: 'Select File' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Import chats' }))
+      const prompt = await screen.findByRole('dialog', {
+        name: 'Enable Cloud Sync to import chats?',
+      })
+      fireEvent.click(
+        within(prompt).getByRole('button', { name: 'Enable Cloud Sync' }),
+      )
+      expect(onCloudSyncSetupClick).toHaveBeenCalledOnce()
+      expect(localStorage.getItem(SETTINGS_CLOUD_SYNC_ENABLED)).toBe('false')
+      expect(client.multipart).not.toHaveBeenCalled()
     })
 
     it('deletes the chats on this device', async () => {
@@ -772,7 +822,7 @@ describe('settings opening', () => {
       { key: true, available: true },
       { key: false, available: false },
     ])(
-      'offers device imports with or without a key and cloud restore only with a key (key: $key)',
+      'requires sync before importing Tinfoil data with or without a key (key: $key)',
       ({ key, available }) => {
         render(
           <Harness
@@ -791,15 +841,10 @@ describe('settings opening', () => {
           screen.getByRole('button', { name: /^Import from Tinfoil/ }),
         )
         expect(
-          screen.getByRole('button', { name: 'Select File' }),
+          screen.getByRole('button', { name: 'Import chats' }),
         ).toBeEnabled()
-        expect(
-          Boolean(
-            screen.queryByRole('checkbox', {
-              name: 'Import to my encrypted account',
-            }),
-          ),
-        ).toBe(available)
+        expect(screen.queryByRole('button', { name: 'Select File' })).toBeNull()
+        expect(screen.queryByRole('checkbox', { name: 'Import to my encrypted account' })).toBeNull()
         if (available) {
           expect(
             screen.getByText(

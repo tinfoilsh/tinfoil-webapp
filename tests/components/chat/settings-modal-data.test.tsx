@@ -691,6 +691,20 @@ const chatGptExport = new File(
   { type: 'application/json' },
 )
 
+const tinfoilBackup = new File([ARCHIVE], 'tinfoil-backup.zip', {
+  type: 'application/zip',
+})
+
+function connectForImport() {
+  connect({ cloud: true })
+  client.post.mockImplementation(async (path: string) => {
+    if (path === '/v1/projects/list') return { projects: [], nextCursor: null }
+    if (path === '/v1/import/status')
+      return { status: 'completed', imported: 1, failed: 0, total: 1 }
+    throw new Error(`Unexpected ${path}`)
+  })
+}
+
 const claudeExportBase =
   'https://claude.ai/export/11111111-2222-4333-8444-555555555555/download/'
 
@@ -858,7 +872,7 @@ describe('importing chats from the Data tab', () => {
   })
 
   it('opens only the requested Claude part and submits only confirmed archives', async () => {
-    connect()
+    connectForImport()
     renderData({ isPremium: true })
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const fetch = vi.fn()
@@ -917,16 +931,16 @@ describe('importing chats from the Data tab', () => {
       screen.getByRole('button', { name: 'Download conversations-000.zip' }),
     ).toBeEnabled()
     expect(client.multipart).not.toHaveBeenCalled()
-    answerImport([importedLine], { jobId: null, warnings: [] })
+    answerImport([], { jobId: 'job-1', warnings: [] })
     await importStaged()
     expect(await sentForm()).toEqual({
       path: '/v1/import',
       parts: [
-        ['options', { target: 'device' }],
+        ['options', { target: 'cloud', key: KEY }],
         ['file', next.filename, 'application/zip', 'chats'],
       ],
     })
-    expect(await localThreadStore('device').get(imported.id)).toEqual(imported)
+    expect(await localThreadStore('device').list()).toEqual([])
   })
 
   it.each([
@@ -939,7 +953,7 @@ describe('importing chats from the Data tab', () => {
   ])(
     'rejects unsafe downloads in %s even through the projects picker',
     async (name, url) => {
-      connect()
+      connect({ cloud: true })
       renderData({ isPremium: true })
       pickFiles(
         'Claude',
@@ -969,7 +983,7 @@ describe('importing chats from the Data tab', () => {
   )
 
   it('keeps damaged, expired and unrelated manifests out of uploads and allows a new selection', async () => {
-    connect()
+    connect({ cloud: true })
     renderData({ isPremium: true })
     const part = claudePart('conversations')
     pickFiles('Claude', [new File(['{'], 'manifest.json')])
@@ -1007,7 +1021,7 @@ describe('importing chats from the Data tab', () => {
   })
 
   it('excludes the ChatGPT file index alone and alongside actual conversations', async () => {
-    connect()
+    connectForImport()
     renderData({ isPremium: true })
     const index = new File(['{"export_files":[]}'], 'export_manifest.json')
     pickFiles('ChatGPT', [index])
@@ -1016,7 +1030,7 @@ describe('importing chats from the Data tab', () => {
       screen.queryByRole('button', { name: 'Import conversations' }),
     ).toBeNull()
     pickFiles('ChatGPT', [index, chatGptExport])
-    answerImport([importedLine], { jobId: null, warnings: [] })
+    answerImport([], { jobId: 'job-1', warnings: [] })
     await importStaged()
     expect((await sentForm()).parts[1]).toEqual([
       'file',
@@ -1027,7 +1041,7 @@ describe('importing chats from the Data tab', () => {
   })
 
   it('keeps earlier project totals while checking the last part and never counts documents as chats', async () => {
-    connect()
+    connect({ cloud: true })
     renderData({ isPremium: true })
     let id = 0
     client.multipart.mockImplementation(
@@ -1078,32 +1092,32 @@ describe('importing chats from the Data tab', () => {
     expect(await screen.findByText('3 projects imported')).toBeInTheDocument()
   })
 
-  it('stores the chats the chat service returns on this device without cloud sync', async () => {
-    connect()
+  it('keeps device records returned by a Tinfoil backup separate from cloud chats', async () => {
+    connectForImport()
     answerImport([importedLine], {
       jobId: null,
       warnings: ['1 attachment could not be read.'],
     })
     renderData({ isPremium: true })
 
-    pickFiles('ChatGPT', [chatGptExport])
-    await importStaged()
+    pickFiles('Tinfoil', [tinfoilBackup])
+    await waitFor(() => expect(page.toast).toHaveBeenCalled())
 
     expect(await sentForm()).toEqual({
       path: '/v1/import',
       parts: [
-        ['options', { target: 'device' }],
+        ['options', { target: 'cloud', key: KEY }],
         [
           'file',
-          'conversations.json',
-          'application/json',
-          await chatGptExport.text(),
+          'tinfoil-backup.zip',
+          'application/zip',
+          await tinfoilBackup.text(),
         ],
       ],
     })
     expect(page.toast).toHaveBeenCalledExactlyOnceWith({
       title: 'Import complete',
-      description: 'Imported 1 chat from ChatGPT',
+      description: 'Imported 1 chat from Tinfoil',
     })
     expect(await localThreadStore('device').get(imported.id)).toEqual(imported)
     expect(await rawRows('attachmentOriginals')).toEqual([
@@ -1114,35 +1128,39 @@ describe('importing chats from the Data tab', () => {
         mimeType: 'image/png',
       },
     ])
-    expect(client.post).not.toHaveBeenCalled()
+    expect(client.post.mock.calls.map(([path]) => path)).toEqual([
+      '/v1/projects/list',
+    ])
     const status = screen.getByRole('status')
     expect(status).toHaveTextContent('1 chat imported')
     expect(status).toHaveTextContent('1 attachment could not be read.')
   })
 
   it('reports the chats a repeated import found already on this device', async () => {
-    connect()
+    connectForImport()
     const renamed = { ...imported, title: 'Plants I renamed' }
     await localThreadStore('device').update(imported.id, () => renamed)
     answerImport([importedLine], { jobId: null, warnings: [] })
     renderData({ isPremium: true })
 
-    pickFiles('ChatGPT', [chatGptExport])
-    await importStaged()
+    pickFiles('Tinfoil', [tinfoilBackup])
+    await waitFor(() => expect(page.toast).toHaveBeenCalled())
 
     expect(page.toast).toHaveBeenCalledExactlyOnceWith({
       title: 'Import complete',
       description:
-        'Imported 0 chats from ChatGPT. 1 chat already on this device was skipped.',
+        'Imported 0 chats from Tinfoil. 1 chat already on this device was skipped.',
     })
-    expect(screen.getByRole('status')).toHaveTextContent(
-      '1 chat already on this device was skipped.',
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(
+        '1 chat already on this device was skipped.',
+      ),
     )
     expect(await localThreadStore('device').get(imported.id)).toEqual(renamed)
   })
 
   it('counts the chats stored on this device while the import runs', async () => {
-    connect()
+    connectForImport()
     const line = (value: object) =>
       new TextEncoder().encode(`${JSON.stringify(value)}\n`)
     let send!: ReadableStreamDefaultController<Uint8Array>
@@ -1157,10 +1175,7 @@ describe('importing chats from the Data tab', () => {
     )
     renderData({ isPremium: true })
 
-    pickFiles('ChatGPT', [chatGptExport])
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Import conversations' }),
-    )
+    pickFiles('Tinfoil', [tinfoilBackup])
     send.enqueue(line({ thread: importedLine }))
 
     await waitFor(() =>
@@ -1174,13 +1189,13 @@ describe('importing chats from the Data tab', () => {
     await waitFor(() =>
       expect(page.toast).toHaveBeenCalledExactlyOnceWith({
         title: 'Import complete',
-        description: 'Imported 1 chat from ChatGPT',
+        description: 'Imported 1 chat from Tinfoil',
       }),
     )
   })
 
   it('moves the progress bar while a file uploads, before any chat arrives', async () => {
-    connect()
+    connectForImport()
     let answer!: (response: Response) => void
     client.multipart.mockReturnValue(
       new Promise<Response>((resolve) => {
@@ -1189,10 +1204,7 @@ describe('importing chats from the Data tab', () => {
     )
     renderData({ isPremium: true })
 
-    pickFiles('ChatGPT', [chatGptExport])
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Import conversations' }),
-    )
+    pickFiles('Tinfoil', [tinfoilBackup])
     const uploading = await screen.findByRole('progressbar', {
       name: 'Import progress',
     })
@@ -1227,13 +1239,13 @@ describe('importing chats from the Data tab', () => {
     await waitFor(() =>
       expect(page.toast).toHaveBeenCalledExactlyOnceWith({
         title: 'Import complete',
-        description: 'Imported 1 chat from ChatGPT',
+        description: 'Imported 1 chat from Tinfoil',
       }),
     )
   })
 
   it('keeps the chats stored before an import fails partway and shows why', async () => {
-    connect()
+    connectForImport()
     client.multipart.mockResolvedValue(
       new Response(
         [
@@ -1252,12 +1264,12 @@ describe('importing chats from the Data tab', () => {
     )
     renderData({ isPremium: true })
 
-    pickFiles('ChatGPT', [chatGptExport])
-    await importStaged()
+    pickFiles('Tinfoil', [tinfoilBackup])
+    await waitFor(() => expect(page.toast).toHaveBeenCalled())
 
     expect(page.toast).toHaveBeenCalledExactlyOnceWith({
       title: 'Import failed',
-      description: 'Could not start the ChatGPT import',
+      description: 'Could not start the Tinfoil import',
       variant: 'destructive',
     })
     expect(
@@ -1269,8 +1281,9 @@ describe('importing chats from the Data tab', () => {
     expect(await localThreadStore('device').get(imported.id)).toEqual(imported)
   })
 
-  it('imports to the cloud with cloud sync and follows the job it started', async () => {
+  it('imports to the cloud when local chats and Cloud Sync are both enabled', async () => {
     connect({ cloud: true })
+    localStorage.setItem(SETTINGS_LOCAL_ONLY_MODE_ENABLED, 'true')
     answerImport([], { jobId: 'job-1', warnings: [] })
     client.post.mockImplementation(async (path: string) => {
       if (path !== '/v1/import/status') throw new Error(`Unexpected ${path}`)
@@ -1393,8 +1406,8 @@ describe('importing chats from the Data tab', () => {
     },
   )
 
-  it("sends Claude's project files to the cloud without cloud sync", async () => {
-    connect()
+  it('offers project downloads and imports just projects when sync is enabled', async () => {
+    connect({ cloud: true })
     answerImport([], { jobId: 'job-1', warnings: [] })
     client.post.mockImplementation(async (path: string) => {
       if (path === '/v1/projects/list')
@@ -1404,6 +1417,10 @@ describe('importing chats from the Data tab', () => {
     })
     renderData({ isPremium: true })
 
+    pickFiles('Claude', [manifestFile([claudePart('projects')])], 1)
+    expect(
+      await screen.findByRole('button', { name: 'Download projects-000.zip' }),
+    ).toBeEnabled()
     pickFiles('Claude', [new File(['{}'], 'projects.json')], 1)
     await importStaged('Import projects')
 
@@ -1439,7 +1456,7 @@ describe('importing chats from the Data tab', () => {
       'PROJECTS_REQUIRE_CLOUD',
       'stop',
       400,
-      'This file includes projects, which are kept in the cloud. Turn on cloud sync, then try again.',
+      'This import accepts chats only. Select the conversations ZIP or JSON files.',
     ],
     [
       'IMPORT_INVALID',
@@ -1468,7 +1485,7 @@ describe('importing chats from the Data tab', () => {
   ])(
     'explains an import refused with %s',
     async (code, action, status, copy) => {
-      connect()
+      connect({ cloud: true })
       client.multipart.mockRejectedValue(
         new HarnessError(
           { code, message: `harness says ${code}`, action },
@@ -1499,8 +1516,8 @@ describe('a chat list that fails to reload after an action', () => {
     })
 
   it('reports an import that stored its chats as complete', async () => {
-    connect()
-    answerImport([importedLine], { jobId: null, warnings: [] })
+    connectForImport()
+    answerImport([], { jobId: 'job-1', warnings: [] })
     const onChatsUpdated = failedRefresh()
     renderData({ isPremium: true, onChatsUpdated })
 
@@ -1518,7 +1535,7 @@ describe('a chat list that fails to reload after an action', () => {
       description: 'Imported 1 chat from ChatGPT',
     })
     expect(screen.getByRole('status')).toHaveTextContent('1 chat imported')
-    expect(await localThreadStore('device').get(imported.id)).toEqual(imported)
+    expect(await localThreadStore('device').list()).toEqual([])
   })
 
   it('reports deleted chats as deleted', async () => {

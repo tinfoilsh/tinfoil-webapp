@@ -1249,6 +1249,7 @@ export function SettingsModal({
   const [isImportingFiles, setIsImportingFiles] = useState(false)
   const [isImportingTinfoil, setIsImportingTinfoil] = useState(false)
   const isImporting = isImportingFiles || isImportingTinfoil
+  const [showImportSyncPrompt, setShowImportSyncPrompt] = useState(false)
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const [chatGptManifestSelected, setChatGptManifestSelected] = useState(false)
   const [importProgress, setImportProgress] = useState<ImportProgress | null>(
@@ -1626,8 +1627,38 @@ export function SettingsModal({
     user?.id &&
     encryptionKey,
   )
-  const importsOnDevice = !cloudSyncEnabled
-  const importTarget: ImportTarget = importsOnDevice ? 'device' : 'cloud'
+  const canImportChats =
+    importsOffered && cloudSyncEnabled && keyReady && !keyLocked
+  const requestImportSync = () => {
+    if (cloudSyncEnabled) setActiveTab('cloud-sync')
+    else setShowImportSyncPrompt(true)
+  }
+  const importSyncStep = (
+    <ImportStep step={1}>
+      {canImportChats ? (
+        'Cloud Sync is enabled.'
+      ) : (
+        <button
+          type="button"
+          className="text-link underline"
+          onClick={requestImportSync}
+        >
+          {cloudSyncEnabled
+            ? 'Unlock your encryption key'
+            : 'Enable Cloud Sync'}
+        </button>
+      )}
+    </ImportStep>
+  )
+  const importPrompt = !canImportChats ? (
+    <button
+      type="button"
+      className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
+      onClick={requestImportSync}
+    >
+      Import chats
+    </button>
+  ) : null
 
   // An action that finished stays reported as done when the chat list
   // cannot reload after it; the list shows its own failure.
@@ -1651,9 +1682,9 @@ export function SettingsModal({
     source: ImportSourceKey,
     files: readonly File[],
     sourceLabel: string,
-    target: ImportTarget = importTarget,
+    target: Exclude<ImportTarget, 'device'> = 'cloud',
   ) => {
-    if (files.length === 0) return
+    if (!canImportChats || files.length === 0) return
     const fileNames = files.map((file) => file.name)
     setIsImportingFiles(true)
     setImportSource(source)
@@ -1688,7 +1719,7 @@ export function SettingsModal({
         result.projectsImported > 0
       ) {
         await refreshChatsAfter('importFiles')
-        if (target !== 'device') await refreshProjects()
+        await refreshProjects()
       }
     } catch (cause) {
       // An account change ends the import.
@@ -1792,6 +1823,7 @@ export function SettingsModal({
   const runStagedImport = async (source: ImportSourceKey) => {
     const staged = stagedImports[source]
     if (!staged) return
+    if (!canImportChats) return requestImportSync()
     const { kind, files } = staged
     clearStagedImport(source)
     switch (kind) {
@@ -2217,6 +2249,7 @@ export function SettingsModal({
       setShowSignOutConfirm(false)
       setKeepFavoritesOnDelete(true)
       setProjectExportResult(null)
+      setShowImportSyncPrompt(false)
     }
   }, [isOpen])
 
@@ -3980,6 +4013,42 @@ ${encryptionKey.replace('key_', '')}
                     )}
                     {importsOffered && (
                       <>
+                        {showImportSyncPrompt && !cloudSyncEnabled && (
+                          <Dialog
+                            open
+                            onClose={() => setShowImportSyncPrompt(false)}
+                            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50"
+                          >
+                            <Dialog.Panel className="mx-4 w-full max-w-sm rounded-site-lg border border-border-subtle bg-surface-raised p-6 shadow-xl">
+                              <Dialog.Title className="text-base font-semibold text-content-primary">
+                                Enable Cloud Sync to import chats?
+                              </Dialog.Title>
+                              <Dialog.Description className="mt-2 text-sm text-content-secondary">
+                                Imported chats are encrypted and available
+                                across your devices.
+                              </Dialog.Description>
+                              <div className="mt-5 flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  className="rounded-lg px-3 py-2 text-sm text-content-secondary hover:bg-surface-muted"
+                                  onClick={() => setShowImportSyncPrompt(false)}
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  className="rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
+                                  onClick={() => {
+                                    setShowImportSyncPrompt(false)
+                                    void handleCloudSyncToggle(true)
+                                  }}
+                                >
+                                  Enable Cloud Sync
+                                </button>
+                              </div>
+                            </Dialog.Panel>
+                          </Dialog>
+                        )}
                         {/* ChatGPT Import */}
                         <div
                           className={cn(
@@ -3998,7 +4067,8 @@ ${encryptionKey.replace('key_', '')}
                               id={`${importSectionId}-chatgpt`}
                               className="space-y-3 border-t border-border-subtle p-4"
                             >
-                              <ImportStep step={1}>
+                              {importSyncStep}
+                              <ImportStep step={2}>
                                 Open{' '}
                                 <a
                                   href="https://chatgpt.com/#settings/DataControls"
@@ -4013,18 +4083,15 @@ ${encryptionKey.replace('key_', '')}
                                 >
                                   ChatGPT Settings &gt; Data Controls
                                 </a>
-                              </ImportStep>
-                              <ImportStep step={2}>
-                                Click on &quot;Export data&quot; and confirm the
-                                export.
+                                , choose “Export data” and confirm.
                               </ImportStep>
                               <ImportStep step={3}>
                                 While signed in to ChatGPT, download the ZIP
                                 from your email or text message within 24 hours.
                               </ImportStep>
                               <ImportStep step={4}>
-                                Select the ZIP to include available images. For
-                                chat text only, unzip it and select
+                                Select the ZIP to include available attachments.
+                                For chat text only, unzip it and select
                                 conversations.json or all the numbered files
                                 starting with conversations-000.json.
                               </ImportStep>
@@ -4046,7 +4113,7 @@ ${encryptionKey.replace('key_', '')}
                                   stageImportFiles('chatgpt', data)
                                 }}
                                 className="hidden"
-                                disabled={isImporting}
+                                disabled={isImporting || !canImportChats}
                                 multiple
                               />
                               {chatGptManifestSelected && (
@@ -4059,6 +4126,7 @@ ${encryptionKey.replace('key_', '')}
                                 </p>
                               )}
                               {renderImportStatus('chatgpt') ??
+                                importPrompt ??
                                 renderStagedImport('chatgpt') ?? (
                                   <button
                                     onClick={() =>
@@ -4104,7 +4172,8 @@ ${encryptionKey.replace('key_', '')}
                               id={`${importSectionId}-claude`}
                               className="space-y-3 border-t border-border-subtle p-4"
                             >
-                              <ImportStep step={1}>
+                              {importSyncStep}
+                              <ImportStep step={2}>
                                 Open{' '}
                                 <a
                                   href="https://claude.ai/settings/data-privacy-controls"
@@ -4119,10 +4188,7 @@ ${encryptionKey.replace('key_', '')}
                                 >
                                   Claude Settings &gt; Privacy
                                 </a>
-                              </ImportStep>
-                              <ImportStep step={2}>
-                                Click on &quot;Export data&quot; and confirm the
-                                export.
+                                , choose “Export data” and confirm.
                               </ImportStep>
                               <ImportStep step={3}>
                                 Open the email link while signed in to Claude.
@@ -4132,7 +4198,9 @@ ${encryptionKey.replace('key_', '')}
                                   disabled={isImporting}
                                   className="text-link underline"
                                   onClick={() =>
-                                    claudeManifestInputRef.current?.click()
+                                    canImportChats
+                                      ? claudeManifestInputRef.current?.click()
+                                      : requestImportSync()
                                   }
                                 >
                                   open manifest.json
@@ -4142,10 +4210,10 @@ ${encryptionKey.replace('key_', '')}
                               </ImportStep>
                               <ImportStep step={4}>
                                 Choose Conversations for the full ZIP or all
-                                conversation ZIPs. Choose Projects to import
-                                only projects into the cloud. You can also use
-                                the JSON files inside. Project chats import as
-                                regular chats.
+                                conversation ZIPs. You can also select the JSON
+                                files inside. Choose Projects for separate
+                                project files. Project chats import as regular
+                                chats.
                               </ImportStep>
                               <ClaudeImportFiles
                                 conversationsRef={
@@ -4154,10 +4222,11 @@ ${encryptionKey.replace('key_', '')}
                                 projectsRef={claudeProjectsFileInputRef}
                                 manifestRef={claudeManifestInputRef}
                                 staged={stagedImports.claude?.files ?? []}
-                                disabled={isImporting}
+                                disabled={isImporting || !canImportChats}
                                 onStage={stageImportFiles}
                               >
                                 {renderImportStatus('claude') ??
+                                  importPrompt ??
                                   renderStagedImport('claude')}
                               </ClaudeImportFiles>
                             </div>
@@ -4180,10 +4249,10 @@ ${encryptionKey.replace('key_', '')}
                           <div
                             id={`${importSectionId}-tinfoil`}
                             hidden={openImportSection !== 'tinfoil'}
-                            className="border-t border-border-subtle p-4"
+                            className="space-y-3 border-t border-border-subtle p-4"
                           >
-                            {cloudSyncEnabled &&
-                            (!keyReady || keyLocked || !canRestoreBackup) ? (
+                            {importSyncStep}
+                            {importPrompt ?? (!canRestoreBackup ? (
                               <p className="font-aeonik-fono text-xs text-content-muted">
                                 Unlock your encryption key in{' '}
                                 <button
@@ -4197,11 +4266,7 @@ ${encryptionKey.replace('key_', '')}
                               </p>
                             ) : (
                               <TinfoilImport
-                                destination={
-                                  importsOnDevice && canRestoreBackup
-                                    ? 'choice'
-                                    : importTarget
-                                }
+                                destination="cloud"
                                 ownerId={user?.id}
                                 isDarkMode={isDarkMode}
                                 disabled={isImporting}
@@ -4209,7 +4274,7 @@ ${encryptionKey.replace('key_', '')}
                                 onChatsUpdated={onChatsUpdated}
                                 onProjectsUpdated={refreshProjects}
                               />
-                            )}
+                            ))}
                           </div>
                         </div>
                       </>
