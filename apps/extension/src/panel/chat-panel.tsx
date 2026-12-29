@@ -428,7 +428,7 @@ export function ChatPanel({
   const problem = error || view.error || task?.error
   // The quota whose end left the task the error shown, and what the control
   // plane says of paying with API credits past the hourly limit.
-  const quota = problem === task?.error ? task?.quota : undefined
+  const quota = !error && !view.error ? task?.quota : undefined
   // When the hourly or free daily limit that stopped the task resets, even
   // while the panel shows a problem of its own.
   const resetsAt =

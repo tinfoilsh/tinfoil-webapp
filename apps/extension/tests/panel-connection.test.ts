@@ -24,16 +24,15 @@ import { TaskStore } from '../src/storage'
 import { withTabStorage } from './tab-fixture'
 
 const clerk = vi.hoisted(() => ({
-  useUser:
-    vi.fn<
-      () => {
-        user: null | {
-          id: string
-          unsafeMetadata: Record<string, boolean>
-          updateMetadata: ReturnType<typeof vi.fn>
-        }
+  useUser: vi.fn<
+    () => {
+      user: null | {
+        id: string
+        unsafeMetadata: Record<string, boolean>
+        updateMetadata: ReturnType<typeof vi.fn>
       }
-    >(),
+    }
+  >(),
 }))
 vi.mock('@clerk/chrome-extension', () => clerk)
 
@@ -489,12 +488,10 @@ test('the hourly limit gives way to the offer of API credits, and comes back onl
 
   // An acceptance that fails leaves the offer to accept again.
   const failed = accepted()
-  act(() =>
-    answer({ type: 'result', id: failed.id!, error: 'Try again shortly.' }),
-  )
+  act(() => answer({ type: 'result', id: failed.id!, error }))
   await waitFor(() => expect(declining()).toBeEnabled())
   // The failure shows, and the limit still holds the task until its reset.
-  expect(screen.getByText('Try again shortly.')).toBeInTheDocument()
+  expect(screen.getByText(error)).toBeInTheDocument()
   expect(screen.getByText(/^Resets in/)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Resume task' })).toBeNull()
   accept()
