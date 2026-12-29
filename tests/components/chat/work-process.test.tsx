@@ -1,4 +1,5 @@
 import { BunkerPanelProvider } from '@/components/chat/bunker-panel-context'
+import { BunkerStepProcess } from '@/components/chat/renderers/components/BunkerStepProcess'
 import {
   WorkProcess,
   type WorkBlock,
@@ -709,9 +710,9 @@ describe('WorkProcess while the run is active', () => {
     )
   })
 
-  it('places a center dot on both sides of the Bunker step count beside elapsed time', () => {
+  it('places a center dot on both sides of the Bunker step count only while elapsed time is shown', () => {
     vi.useFakeTimers({ now: 25_000 })
-    const { rerender } = render(
+    const { unmount } = render(
       <WorkProcess
         blocks={[
           {
@@ -728,32 +729,58 @@ describe('WorkProcess while the run is active', () => {
         isDarkMode={false}
       />,
     )
-    const header = getHeader()
-    expect(header.textContent).toBe(
+    const workHeader = getHeader()
+    expect(workHeader.textContent).toBe(
       'Working within a Tinfoil Bunker ·6 steps· 23s',
     )
-    expect(header).toHaveAccessibleName(
+    expect(workHeader).toHaveAccessibleName(
       'Working within a Tinfoil Bunker 6 steps 23s',
+    )
+    unmount()
+
+    const { rerender } = render(
+      <BunkerStepProcess
+        step={{
+          type: 'bunker_step',
+          id: 'b1',
+          tool: 'remote_bash',
+          summary: 'Checking a wave interference frame',
+          status: 'running',
+          startedAt: 2_000,
+        }}
+        alone
+        runningSteps={6}
+      />,
+    )
+    const runningStep = getHeader()
+    expect(runningStep.textContent).toBe(
+      'Working within a Tinfoil Bunker ·6 steps· 23s Checking a wave interference frame',
+    )
+    expect(runningStep).toHaveAccessibleName(
+      'Working within a Tinfoil Bunker 6 steps 23s Checking a wave interference frame',
     )
 
     rerender(
-      <WorkProcess
-        blocks={[
-          {
-            type: 'bunker_step',
-            id: 'b1',
-            tool: 'remote_bash',
-            summary: 'Checking a wave interference frame',
-            status: 'completed',
-            startedAt: 2_000,
-            endedAt: 25_000,
-          },
-        ]}
-        isActive={false}
+      <BunkerStepProcess
+        step={{
+          type: 'bunker_step',
+          id: 'b1',
+          tool: 'remote_bash',
+          summary: 'Checking a wave interference frame',
+          status: 'completed',
+          startedAt: 2_000,
+          endedAt: 25_000,
+        }}
+        alone
         runningSteps={6}
-        isDarkMode={false}
       />,
     )
-    expect(getHeader().textContent).not.toContain('·')
+    const completedStep = getHeader()
+    expect(completedStep.textContent).toBe(
+      'Worked in a Tinfoil Bunker ·6 steps Checking a wave interference frame',
+    )
+    expect(completedStep).toHaveAccessibleName(
+      'Worked in a Tinfoil Bunker 6 steps Checking a wave interference frame',
+    )
   })
 })
