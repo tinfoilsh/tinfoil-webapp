@@ -14,6 +14,13 @@ export const drawingKey = (messageId: string, toolCallId: string) =>
 // The versions a stored chat's replies drew, by drawing.
 export type ChatArtifacts = Readonly<Record<string, ThreadArtifact>>
 
+export type ArtifactLookup =
+  | { status: 'checking' }
+  | { status: 'ready'; drawings: ChatArtifacts }
+  | { status: 'failed'; retry: () => void }
+
+export const CHECKING_ARTIFACTS: ArtifactLookup = { status: 'checking' }
+
 // Whether a chat's replies drew an artifact the harness accepted, which it
 // keeps as a version of one.
 export const drawsArtifact = (messages: readonly Message[]) =>
@@ -31,7 +38,7 @@ export const drawsArtifact = (messages: readonly Message[]) =>
 // followed them to their latest versions. A chat shows those it holds until
 // it is read again.
 export class FollowedArtifacts {
-  readonly chats = createStore<Readonly<Record<string, ChatArtifacts>>>({})
+  readonly chats = createStore<Readonly<Record<string, ArtifactLookup>>>({})
   // The read of each chat under way.
   private readonly reading = new Map<string, AbortController>()
 
@@ -41,26 +48,27 @@ export class FollowedArtifacts {
   async read(threadId: string): Promise<void> {
     this.reading.get(threadId)?.abort()
     const controller = new AbortController()
+    const signal = this.api.signal({ signal: controller.signal })
     this.reading.set(threadId, controller)
+    const publish = (lookup: ArtifactLookup) =>
+      this.chats.update((chats) => ({ ...chats, [threadId]: lookup }))
+    publish(CHECKING_ARTIFACTS)
     try {
       const { artifacts } = await listThreadArtifacts(
         this.api,
         threadId,
         controller.signal,
       )
-      if (controller.signal.aborted) return
+      if (signal.aborted) return
       const drawings: Record<string, ThreadArtifact> = {}
       for (const artifact of artifacts)
         drawings[drawingKey(artifact.messageId, artifact.toolCallId)] = artifact
-      this.chats.update((chats) => ({ ...chats, [threadId]: drawings }))
+      publish({ status: 'ready', drawings })
     } catch (cause) {
       // A read ends unanswered once another takes its place, or once the
       // content key it was sent with changes.
-      if (
-        controller.signal.aborted ||
-        (cause instanceof DOMException && cause.name === 'AbortError')
-      )
-        return
+      if (signal.aborted) return
+      publish({ status: 'failed', retry: () => void this.read(threadId) })
       logError("Failed to follow a chat's artifacts", cause, {
         component: 'FollowedArtifacts',
         action: 'read',

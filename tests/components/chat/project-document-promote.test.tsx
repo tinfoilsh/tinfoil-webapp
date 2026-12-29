@@ -192,11 +192,14 @@ describe('promoting outputs into project files', () => {
         <ArtifactVersionsContext.Provider
           value={{
             threadId: 'chat-1',
-            drawings: {
-              [drawingKey('msg-1', 'call-1')]: {
-                messageId: 'msg-1',
-                toolCallId: 'call-1',
-                artifactId: '0123456789abcdef',
+            lookup: {
+              status: 'ready',
+              drawings: {
+                [drawingKey('msg-1', 'call-1')]: {
+                  messageId: 'msg-1',
+                  toolCallId: 'call-1',
+                  artifactId: '0123456789abcdef',
+                },
               },
             },
             loadLatest: vi.fn(),

@@ -958,7 +958,72 @@ it('shows an error without previewing or downloading an old version when the lat
   ])
 })
 
-it('saves the first auto-opened drawing once across preview and card before version indexing finishes', async () => {
+it('blocks an unverified drawing after a failed lookup and refreshes an open preview on retry', async () => {
+  signInTo({ artifactVersions: true, projectDocumentPromote: true })
+  routes['/v1/threads/get'] = () => ({
+    ...survey,
+    presetId: null,
+    hasOlder: false,
+    messages: [question, weekendReply(packingDrawn)],
+  })
+  const refuse = () => {
+    throw new HarnessError({
+      code: 'UPSTREAM_REFUSED',
+      action: 'retry',
+      message: 'Unable to check versions',
+    })
+  }
+  routes['/v1/artifacts/thread'] = refuse
+  render(
+    <ProjectProvider initialProjectId={project.id}>
+      <ChatInterface
+        initialProjectId={project.id}
+        initialChatId={survey.id}
+        suppressIntroModals
+      />
+    </ProjectProvider>,
+  )
+
+  const retry = await screen.findByRole('button', { name: 'Retry' })
+  expect(screen.queryByRole('button', { name: /^Packing list/ })).toBeNull()
+  expect(
+    screen.queryByRole('button', { name: 'Add to project files' }),
+  ).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Download artifact' })).toBeNull()
+
+  routes['/v1/artifacts/thread'] = () => ({
+    artifacts: [version('call_packing', packing.artifactId)],
+  })
+  fireEvent.click(retry)
+  fireEvent.click(await artifactCard(/^Packing list/))
+  expect(
+    await screen.findByRole('heading', { name: 'Pack light' }),
+  ).toBeInTheDocument()
+
+  routes['/v1/artifacts/thread'] = refuse
+  await act(async () => publish({ chatRevision: 'another-drawing' }))
+  await waitFor(() =>
+    expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(2),
+  )
+  expect(screen.queryByRole('heading', { name: 'Pack light' })).toBeNull()
+  expect(
+    screen.queryByRole('button', { name: 'Add to project files' }),
+  ).toBeNull()
+  expect(screen.queryByRole('tabpanel')).toBeNull()
+
+  routes['/v1/artifacts/thread'] = () => ({
+    artifacts: [version('call_packing', packing.artifactId, packingForTwo)],
+  })
+  routes['/v1/artifacts/get'] = () =>
+    opened(packingForTwo, markdownSource('Pack for two'))
+  fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[0])
+  expect(
+    await screen.findByRole('heading', { name: 'Pack for two' }),
+  ).toBeInTheDocument()
+  expect(requested('/v1/projects/documents/promote')).toEqual([])
+})
+
+it('saves the first auto-opened drawing once across preview and card after its version is confirmed', async () => {
   signInTo({ artifactVersions: true, projectDocumentPromote: true })
   const finished = deferred<void>()
   const indexed = deferred<unknown>()
@@ -1065,6 +1130,13 @@ it('saves the first auto-opened drawing once across preview and card before vers
   const add = { name: 'Add to project files' }
   expect(screen.queryByRole('button', add)).toBeNull()
   await act(async () => finished.resolve())
+  await waitFor(() => expect(requested('/v1/artifacts/thread')).toHaveLength(1))
+  expect(screen.queryByRole('button', add)).toBeNull()
+  await act(async () =>
+    indexed.resolve({
+      artifacts: [{ ...promotedFrom, artifactId: findings.artifactId }],
+    }),
+  )
   await waitFor(() =>
     expect(screen.getAllByRole('button', add)).toHaveLength(2),
   )
@@ -1073,11 +1145,6 @@ it('saves the first auto-opened drawing once across preview and card before vers
   expect(buttons[1]).toBeDisabled()
   fireEvent.click(buttons[1])
   await act(async () => saved.resolve())
-  await act(async () =>
-    indexed.resolve({
-      artifacts: [{ ...promotedFrom, artifactId: findings.artifactId }],
-    }),
-  )
   await waitFor(() =>
     expect(
       screen.getAllByRole('button', { name: 'Added to project files' }),

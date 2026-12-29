@@ -40,7 +40,11 @@ import { useChatOrder } from './chat-order'
 import { chatTurns } from './chat-turns'
 import { uploadsAsImage } from './composer'
 import { deviceThreads, storeCutOff, storeRun } from './device-threads'
-import { drawsArtifact, FollowedArtifacts } from './followed-artifacts'
+import {
+  CHECKING_ARTIFACTS,
+  drawsArtifact,
+  FollowedArtifacts,
+} from './followed-artifacts'
 import { claimGuestChats, useGuestHistory } from './guest-history'
 import {
   localDocumentText,
@@ -1447,7 +1451,11 @@ export function useThread(
     sentAnswers: sent,
     // The versions the open stored chat's replies drew, by drawing, as the
     // harness last followed them to their latest versions.
-    artifactVersions: followedChat ? followedChats[followedChat] : undefined,
+    artifactLookup:
+      followedChat && drawn
+        ? (followedChats[followedChat] ??
+          (running ? undefined : CHECKING_ARTIFACTS))
+        : undefined,
     activeTimer: id ? activeTimers[id] : undefined,
     cancelTimer: () => {
       if (id) timers.cancel(id)

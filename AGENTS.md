@@ -48,6 +48,8 @@ Keep voice selection silent. Never call inference to preview a voice or bundle s
 
 Do not add fallbacks. When required data is unavailable, show a clear error and offer a retry when useful. Never silently substitute stale data or hardcoded defaults.
 
+Keep shared state and business rules on the server. Use client state for presentation and pending actions only. A disabled button or cached result cannot guarantee uniqueness: the server must handle concurrent writes and retries after a lost response.
+
 NEVER string match on error messages to drive control flow (retries, fallbacks, recovery). Messages vary across browsers, SDK versions, and locales. Classify errors with structured signals instead: error classes (instanceof, e.g. the OpenAI SDK's APIConnectionError), spec-defined error names (DOMException "AbortError"), error codes, and HTTP status codes. A harness error with a code this client has no handling for is handled by its `action`; every error this client creates names one too.
 
 # Feature Announcements
