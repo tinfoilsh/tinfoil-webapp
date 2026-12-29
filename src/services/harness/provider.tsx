@@ -4,15 +4,17 @@ import { AUTH_ACTIVE_USER_CHANGED_EVENT } from '@/constants/auth-events'
 import { toast } from '@/hooks/use-toast'
 import { authTokenManager, AuthTokenUnavailableError } from '@/services/auth'
 import {
-  parseChatAutoLockMetadata,
+  AUTO_LOCK_METADATA_KEY,
   type ChatAutoLockConfig,
 } from '@/services/auto-lock/config'
 import {
   broadcastAutoLockEvent,
   hasAutoLockActivityHold,
+  markPinDisabled,
   readLastActivityAt,
   recordActivity,
   subscribeAutoLockEvents,
+  useAutoLockConfig,
 } from '@/services/auto-lock/coordinator'
 import {
   lockAccountStorage,
@@ -41,6 +43,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -163,14 +166,8 @@ export function HarnessProvider({
   const [sessionAPI, setSessionAPI] = useState<HarnessAPI | null>(null)
   const [error, setError] = useState('')
   const { user } = useUser()
-  const autoLockConfig = useMemo(
-    () =>
-      !anonymous && userId
-        ? parseChatAutoLockMetadata(
-            user?.publicMetadata as Record<string, unknown> | undefined,
-          )
-        : null,
-    [anonymous, userId, user?.publicMetadata],
+  const autoLockConfig = useAutoLockConfig(
+    userId && user?.id === userId ? user : null,
   )
   const persistedLockState =
     !anonymous && userId ? readAutoLockState(userId) : null
@@ -223,6 +220,26 @@ export function HarnessProvider({
     }
   }, [anonymous, userId, isAutoLocked])
 
+  // A tab that turns off its PIN clears shared activity. Confirm the
+  // account change before stopping this tab's timer, even in the background.
+  const refreshAutoLock = useEffectEvent(async () => {
+    if (!user || user.id !== userId || !autoLockConfig) return
+    try {
+      const refreshed = await user.reload()
+      if (
+        identity.current === userId &&
+        refreshed.id === userId &&
+        refreshed.publicMetadata[AUTO_LOCK_METADATA_KEY] == null
+      ) {
+        markPinDisabled(userId, autoLockConfig.pin_bundle.publicKeyHex)
+      }
+    } catch (cause) {
+      logError('Failed to refresh auto-lock settings', cause, {
+        component: 'HarnessProvider',
+      })
+    }
+  })
+
   // Coordinate idle auto-lock and cross-tab lock/unlock state.
   useEffect(() => {
     if (anonymous || !userId) return
@@ -238,6 +255,7 @@ export function HarnessProvider({
       onActivity: (at) => {
         if (at > lastActivityRef.current) lastActivityRef.current = at
       },
+      onActivityCleared: () => void refreshAutoLock(),
     })
 
     if (isAutoLocked || !autoLockConfig) {
