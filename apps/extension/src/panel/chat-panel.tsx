@@ -1,7 +1,7 @@
 import { useUser } from '@clerk/chrome-extension'
 import {
   creditsAllowed,
-  creditsMetadataPatch,
+  saveCreditsChoice,
 } from '@tinfoil/chat-client/api-credits-consent'
 import type { CreditsOffer } from '@tinfoil/chat-client/chat-credential'
 import { acceptOf } from '@tinfoil/chat-client/composer'
@@ -606,9 +606,7 @@ export function ChatPanel({
     try {
       const kept = await apiCreditsAllowed.getValue()
       if (user?.id !== owner || kept?.owner !== owner || !kept.allowed) return
-      await user.updateMetadata(
-        creditsMetadataPatch(user.unsafeMetadata, null, true),
-      )
+      await saveCreditsChoice(user, null, true)
     } catch (cause) {
       logError('Unable to remember the choice to use API credits', cause)
       setError(

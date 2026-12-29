@@ -15,6 +15,7 @@ export const chatPage = {
   updateUser: vi.fn(
     async ({ unsafeMetadata }: { unsafeMetadata: Record<string, unknown> }) => {
       chatPage.metadata = { ...chatPage.metadata, ...unsafeMetadata }
+      return { id: chatPage.auth.userId, unsafeMetadata: chatPage.metadata }
     },
   ),
   premium: false,

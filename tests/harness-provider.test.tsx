@@ -689,12 +689,17 @@ describe('organization workspaces', () => {
     )
     await screen.findByText('Personal session for no organization')
     fireEvent.focus(window)
+    expect(account.reload).toHaveBeenCalledOnce()
     fireEvent(document, new Event('visibilitychange'))
     expect(account.reload).toHaveBeenCalledOnce()
+    await act(async () => {})
+    fireEvent(document, new Event('visibilitychange'))
+    expect(account.reload).toHaveBeenCalledTimes(2)
     unmount()
     await act(async () => {})
     fireEvent.focus(window)
-    expect(account.reload).toHaveBeenCalledOnce()
+    fireEvent(document, new Event('visibilitychange'))
+    expect(account.reload).toHaveBeenCalledTimes(2)
   })
 
   it('defaults to credits, then follows an opt-out and re-enable for the current workspace only', async () => {

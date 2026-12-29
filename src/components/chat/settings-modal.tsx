@@ -100,8 +100,8 @@ import { Dialog } from '@headlessui/react'
 import { ArrowUpTrayIcon } from '@heroicons/react/24/outline'
 import {
   creditsChoice,
-  creditsMetadataPatch,
   DEFAULT_API_CREDITS_ENABLED,
+  saveCreditsChoice,
 } from '@tinfoil/chat-client/api-credits-consent'
 import {
   RESPONSE_LANGUAGES,
@@ -1027,13 +1027,7 @@ export function SettingsModal({
     if (!user) return
     setSavingCreditsChoice(true)
     try {
-      await user.updateMetadata(
-        creditsMetadataPatch(
-          user.unsafeMetadata,
-          api.client.workspace,
-          allowed,
-        ),
-      )
+      await saveCreditsChoice(user, api.client.workspace, allowed)
     } catch (cause) {
       logError('Failed to save the choice to use API credits', cause, {
         component: 'SettingsModal',

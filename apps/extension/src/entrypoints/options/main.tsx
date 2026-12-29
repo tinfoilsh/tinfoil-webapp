@@ -1,7 +1,7 @@
 import { ClerkProvider, useUser } from '@clerk/chrome-extension'
 import {
   creditsAllowed,
-  creditsMetadataPatch,
+  saveCreditsChoice,
 } from '@tinfoil/chat-client/api-credits-consent'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -36,9 +36,7 @@ function SignedSettings() {
               // The account keeps the choice, and the extension's storage
               // tells the worker at once.
               allowCredits: async (allowed) => {
-                await user.updateMetadata(
-                  creditsMetadataPatch(user.unsafeMetadata, null, allowed),
-                )
+                await saveCreditsChoice(user, null, allowed)
                 await apiCreditsAllowed.setValue({ owner: user.id, allowed })
               },
             }

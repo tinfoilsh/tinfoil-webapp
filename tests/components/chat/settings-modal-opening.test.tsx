@@ -55,7 +55,12 @@ const authState = vi.hoisted(() => ({
   token: null as string | null,
   publicMetadata: {} as Record<string, unknown>,
   unsafeMetadata: {} as Record<string, unknown>,
-  updateMetadata: vi.fn(async () => {}),
+  updateMetadata: vi.fn(
+    async (patch: { unsafeMetadata: Record<string, unknown> }) => ({
+      id: 'settings-user',
+      ...patch,
+    }),
+  ),
   reload: vi.fn(async () => {}),
 }))
 const toasts = vi.hoisted(() => vi.fn())
@@ -164,7 +169,7 @@ describe('settings opening', () => {
   beforeEach(() => {
     authState.isSignedIn = false
     authState.unsafeMetadata = {}
-    authState.updateMetadata.mockReset().mockResolvedValue(undefined)
+    authState.updateMetadata.mockReset()
     toasts.mockReset()
     signOut.mockReset().mockResolvedValue(undefined)
     document.documentElement.removeAttribute('data-chat-font')
