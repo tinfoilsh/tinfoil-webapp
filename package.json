@@ -7,6 +7,7 @@
   ],
   "scripts": {
     "dev": "next dev",
+    "dev:local": "NEXT_PUBLIC_LOCAL_STACK=true NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8090 NEXT_PUBLIC_HARNESS_ENCLAVE_URL=http://127.0.0.1:8090 npm run dev -- --hostname localhost --port 3000",
     "dev:extension": "npm run dev --workspace=@tinfoil/browser-extension",
     "build:extension": "npm run build --workspace=@tinfoil/browser-extension",
     "zip:extension": "npm run zip --workspace=@tinfoil/browser-extension",

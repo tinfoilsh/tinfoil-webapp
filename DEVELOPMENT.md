@@ -19,6 +19,23 @@ The app runs against the configured harness with real services and the signed-in
 
 http://localhost:3000/dev lists pages that preview the onboarding and cloud sync flows with stubbed callbacks, without the chat service or account changes. They only render under `npm run dev`.
 
+### Without Clerk or a deployed harness
+
+In the [harness repository](https://github.com/tinfoilsh/confidential-tinfoil-harness), with your Tinfoil API key:
+
+```bash
+TINFOIL_API_KEY=... GOWORK=off go run ./cmd/localstack
+```
+
+Then here:
+
+```bash
+npm install
+npm run dev:local
+```
+
+http://localhost:3000 is signed in as a local subscriber, without a `.env.local`. Signing out works, and `/signin` signs back in. The local harness is not attested, so verification stays pending. `nix develop` provides Node.js.
+
 ## Testing
 
 ```bash

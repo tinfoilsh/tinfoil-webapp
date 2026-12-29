@@ -1,5 +1,6 @@
 import { DEFAULT_CONTROLPLANE_URL } from './config'
 import { ERROR_ACTIONS, ERROR_CODES } from './protocol'
+import { serviceOrigin } from './service-origin'
 import { HarnessError } from './sse'
 import type { RateLimit, TokenBudget } from './types'
 import { isUsageWindow, usageLimit, usageWindows } from './usage-limit'
@@ -391,20 +392,7 @@ export class ChatCredentialCache {
   }
 
   private request(path: string, session: string) {
-    const base = new URL(this.controlplaneURL)
-    if (
-      base.protocol !== 'https:' ||
-      base.username ||
-      base.password ||
-      base.pathname !== '/' ||
-      base.search ||
-      base.hash
-    )
-      throw new HarnessError({
-        code: ERROR_CODES.configuration,
-        action: ERROR_ACTIONS.stop,
-        message: 'Configure an HTTPS origin for the controlplane.',
-      })
+    const base = serviceOrigin(this.controlplaneURL, 'controlplane')
     return fetch(new URL(path, base), {
       method: 'GET',
       headers: { Authorization: `Bearer ${session}` },

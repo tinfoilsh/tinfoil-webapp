@@ -8,6 +8,7 @@ const { version: appVersion } = JSON.parse(
 )
 
 const isDev = process.env.NODE_ENV === 'development'
+const isLocalStack = isDev && process.env.NEXT_PUBLIC_LOCAL_STACK === 'true'
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -40,6 +41,12 @@ const nextConfig = {
     // script-src 'self' blocks, leaving the page on its loading screen.
     turbopackSharedRuntime: false,
   },
+
+  ...(isLocalStack && {
+    turbopack: {
+      resolveAlias: { '@clerk/react': './src/local-stack/clerk.tsx' },
+    },
+  }),
 
   // The in-origin preview runners (Python, CSS, Mermaid) run in opaque-origin
   // frames and import modules from /preview and /vendor, which is a CORS
