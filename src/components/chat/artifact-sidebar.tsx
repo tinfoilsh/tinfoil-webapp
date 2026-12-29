@@ -8,6 +8,7 @@
  * resize handle on the left edge, or stepped via keyboard arrows.
  */
 import {
+  ArtifactLookupError,
   ArtifactPreviewPanel,
   LATEST_VERSION_FAILED,
   type ArtifactPreviewSidebarDetail,
@@ -35,8 +36,10 @@ type ArtifactSidebarProps = {
   artifact: ArtifactPreviewSidebarDetail | null
   // The artifact's latest version is loading, in place of the one shown.
   loading?: boolean
+  // Failure case to prevent:
   // The latest version could not load, so the version a card drew shows.
   latestFailed?: boolean
+  retryLookup?: () => void
   isDarkMode: boolean
   width: number
   onWidthChange: (width: number) => void
@@ -50,6 +53,7 @@ export function ArtifactSidebar({
   artifact,
   loading = false,
   latestFailed = false,
+  retryLookup,
   isDarkMode,
   width,
   onWidthChange,
@@ -186,6 +190,8 @@ export function ArtifactSidebar({
               <PiSpinner className="h-4 w-4 animate-spin" aria-hidden="true" />
               {LOADING_LATEST_VERSION}
             </p>
+          ) : retryLookup ? (
+            <ArtifactLookupError retry={retryLookup} />
           ) : latestFailed ? (
             <p
               role="alert"

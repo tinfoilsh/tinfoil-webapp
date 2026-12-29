@@ -1,4 +1,4 @@
-import type { ChatArtifacts } from '@/services/harness/followed-artifacts'
+import type { ArtifactLookup } from '@/services/harness/followed-artifacts'
 import { createContext } from 'react'
 import type { ArtifactPreviewSidebarDetail } from './widgets/ArtifactPreview'
 
@@ -9,7 +9,7 @@ export interface ArtifactVersions {
   // The open chat.
   threadId: string
   // Each version the chat's replies drew, by drawing.
-  drawings: ChatArtifacts | undefined
+  lookup: ArtifactLookup | undefined
   // An artifact's latest version, as the sidebar draws it, or nothing when
   // the sidebar cannot draw it.
   loadLatest(artifactId: string): Promise<ArtifactPreviewSidebarDetail | null>

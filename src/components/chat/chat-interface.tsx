@@ -655,7 +655,6 @@ export function ChatInterface({
   )
   const [artifactPreview, setArtifactPreview] =
     useState<OpenedArtifactPreview | null>(null)
-  const openedArtifact = useOpenedArtifact(artifactPreview)
   const [activeArtifactToolCallId, setActiveArtifactToolCallId] = useState<
     string | null
   >(null)
@@ -1234,12 +1233,12 @@ export function ChatInterface({
       keyReady
         ? {
             threadId: currentChat.id,
-            drawings: thread.artifactVersions,
+            lookup: thread.artifactLookup,
             loadLatest: (artifactId) => loadLatestArtifact(api, artifactId),
           }
         : undefined,
     [
-      thread.artifactVersions,
+      thread.artifactLookup,
       currentChat.id,
       currentChat.isLocalOnly,
       currentChat.isTemporary,
@@ -1247,6 +1246,7 @@ export function ChatInterface({
       api,
     ],
   )
+  const openedArtifact = useOpenedArtifact(artifactPreview, artifactVersions)
   // Message actions wait for the reply in progress, as on main.
   const deleteMessage = (index: number) => {
     if (isStreaming || currentChatIsFlagged) return
@@ -3471,6 +3471,7 @@ export function ChatInterface({
         artifact={openedArtifact.artifact}
         loading={openedArtifact.loading}
         latestFailed={openedArtifact.latestFailed}
+        retryLookup={openedArtifact.retryLookup}
         isDarkMode={isDarkMode}
         width={artifactSidebarWidth}
         onWidthChange={setArtifactSidebarWidth}
