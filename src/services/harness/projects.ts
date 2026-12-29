@@ -58,8 +58,15 @@ export const uploadProjectDocument = (
 
 export type PromoteProjectDocumentSource =
   | { threadId: string; attachmentId: string }
-  | { artifactId: string }
   | { threadId: string; messageId: string; toolCallId: string }
+
+export const projectSourceKey = ({
+  threadId,
+  attachmentId,
+  messageId,
+  toolCallId,
+}: NonNullable<StoredProjectDocument['promotedFrom']>) =>
+  JSON.stringify([threadId, attachmentId, messageId, toolCallId])
 
 export const promoteProjectDocument = (
   api: HarnessAPI,

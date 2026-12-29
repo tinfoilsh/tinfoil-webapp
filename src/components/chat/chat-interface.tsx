@@ -217,7 +217,6 @@ import {
   watchChatService,
 } from '@/services/harness/attestation'
 import { uploadsForBunker } from '@/services/harness/composer'
-import { drawingKey } from '@/services/harness/followed-artifacts'
 import {
   BUNKER_FEATURE,
   BUNKER_MANAGED_KEYS_FEATURE,
@@ -340,7 +339,7 @@ export function ChatInterface({
     exitProjectMode,
     createProject,
     uploadDocument,
-    promoteDocument,
+    fileSave,
     error: projectError,
     addUploadingFile,
     removeUploadingFile,
@@ -1229,14 +1228,24 @@ export function ChatInterface({
   )
   const artifactVersions = useMemo<ArtifactVersions | undefined>(
     () =>
-      thread.artifactVersions && currentChat.id
+      currentChat.id &&
+      !currentChat.isLocalOnly &&
+      !currentChat.isTemporary &&
+      keyReady
         ? {
             threadId: currentChat.id,
             drawings: thread.artifactVersions,
             loadLatest: (artifactId) => loadLatestArtifact(api, artifactId),
           }
         : undefined,
-    [thread.artifactVersions, currentChat.id, api],
+    [
+      thread.artifactVersions,
+      currentChat.id,
+      currentChat.isLocalOnly,
+      currentChat.isTemporary,
+      keyReady,
+      api,
+    ],
   )
   // Message actions wait for the reply in progress, as on main.
   const deleteMessage = (index: number) => {
@@ -2445,12 +2454,10 @@ export function ChatInterface({
       event: CustomEvent<ArtifactPreviewSidebarEventDetail>,
     ) => {
       if (!event.detail) return
-      const { action, artifact, toolCallId, latestArtifactId, promoteSource } =
-        event.detail
+      const { action, artifact, toolCallId, latestArtifactId } = event.detail
       const opened: OpenedArtifactPreview = {
         artifact,
         ...(latestArtifactId ? { latestArtifactId } : {}),
-        ...(promoteSource ? { promoteSource } : {}),
       }
       // Toggle: clicking the inline card while its artifact is already open
       // closes the sidebar instead of re-opening it.
@@ -2816,44 +2823,11 @@ export function ChatInterface({
     currentChat.id &&
     !currentChat.isLocalOnly &&
     !currentChat.isTemporary
-      ? async (attachment: Attachment) => {
-          await promoteDocument({
+      ? (attachment: Attachment) =>
+          fileSave({
             threadId: currentChat.id,
             attachmentId: attachment.id,
           })
-        }
-      : undefined
-  const fallbackArtifactPromoteSource = (() => {
-    if (
-      !activeArtifactToolCallId ||
-      !currentChat.id ||
-      currentChat.isLocalOnly ||
-      currentChat.isTemporary ||
-      isStreaming
-    )
-      return undefined
-    const owner = currentChat.messages.find((message) =>
-      message.toolCalls?.some((call) => call.id === activeArtifactToolCallId),
-    )
-    if (!owner?.id) return undefined
-    const drawing =
-      artifactVersions?.drawings[drawingKey(owner.id, activeArtifactToolCallId)]
-    return drawing?.artifactId
-      ? { artifactId: drawing.artifactId }
-      : {
-          threadId: currentChat.id,
-          messageId: owner.id,
-          toolCallId: activeArtifactToolCallId,
-        }
-  })()
-  const openedArtifactPromoteSource = artifactPreview?.latestArtifactId
-    ? { artifactId: artifactPreview.latestArtifactId }
-    : (artifactPreview?.promoteSource ?? fallbackArtifactPromoteSource)
-  const promoteOpenedArtifact =
-    canPromoteInProject && openedArtifactPromoteSource
-      ? async () => {
-          await promoteDocument(openedArtifactPromoteSource)
-        }
       : undefined
 
   // Chats kept in this browser can be neither read nor saved until the
@@ -3501,7 +3475,13 @@ export function ChatInterface({
         width={artifactSidebarWidth}
         onWidthChange={setArtifactSidebarWidth}
         isResizable={windowWidth >= CONSTANTS.MOBILE_BREAKPOINT}
-        onPromoteToProject={promoteOpenedArtifact}
+        fileSave={
+          canPromoteInProject &&
+          !isStreaming &&
+          openedArtifact.artifact?.drawing
+            ? fileSave(openedArtifact.artifact.drawing)
+            : undefined
+        }
       />
 
       {hasMountedSearchModal && (

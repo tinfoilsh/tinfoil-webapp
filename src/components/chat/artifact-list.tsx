@@ -4,11 +4,11 @@ import { useOptionalProject } from '@/components/project/project-context'
 import { DEFAULT_CHAT_TITLE } from '@/constants/chat'
 import { useArtifacts } from '@/hooks/use-artifacts'
 import {
+  artifactDrawing,
   artifactKey,
   getArtifact,
   listedVersion,
 } from '@/services/harness/artifacts'
-import { promoteProjectDocument } from '@/services/harness/projects'
 import {
   ARTIFACT_VERSIONS_FEATURE,
   PROJECT_DOCUMENT_PROMOTE_FEATURE,
@@ -102,54 +102,9 @@ export function ArtifactList({
     key: string
     message: string
   } | null>(null)
-  const [promoting, setPromoting] = useState<string | null>(null)
-  const [promotedKeys, setPromotedKeys] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  )
-  const [promoteError, setPromoteError] = useState<{
-    key: string
-    message: string
-  } | null>(null)
   // Only the artifact asked for last opens.
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [api, projectId])
-
-  const promote = async (artifact: Artifact) => {
-    if (!projectId) return
-    const key = artifactKey(artifact, versions)
-    if (promoting === key || promotedKeys.has(key)) return
-    setPromoting(key)
-    setPromoteError(null)
-    try {
-      await promoteProjectDocument(
-        api,
-        projectId,
-        listedVersion(artifact, versions),
-      )
-      setPromotedKeys((current) => {
-        const next = new Set(current)
-        next.add(key)
-        return next
-      })
-      if (project?.activeProject?.id === projectId) {
-        await project.refreshDocuments()
-      }
-    } catch (cause) {
-      logError('Failed to add artifact to project files', cause, {
-        component: 'ArtifactList',
-        action: 'promote',
-      })
-      setPromoteError({
-        key,
-        message:
-          cause instanceof HarnessError
-            ? cause.message
-            : 'Could not add artifact to project files.',
-      })
-    } finally {
-      setPromoting((current) => (current === key ? null : current))
-    }
-  }
 
   const open = async (artifact: Artifact) => {
     const key = artifactKey(artifact, versions)
@@ -168,11 +123,9 @@ export function ArtifactList({
         return
       }
       openArtifactPreviewSidebar(
-        preview,
+        { ...preview, drawing: artifactDrawing(opened.artifact) },
         'open',
-        artifact.toolCallId,
-        undefined,
-        target,
+        opened.artifact.toolCallId,
       )
       onOpenArtifact?.()
     } catch (cause) {
@@ -209,6 +162,15 @@ export function ArtifactList({
         <ul className="space-y-1">
           {artifacts.map((artifact) => {
             const key = artifactKey(artifact, versions)
+            const promotion =
+              projectId &&
+              project?.activeProject?.id === projectId &&
+              promoteOffered &&
+              PROMOTABLE_ARTIFACT_TYPES.has(artifact.sourceType)
+                ? project.fileSave(artifactDrawing(artifact))
+                : undefined
+            const promoting = promotion?.status === 'loading'
+            const saved = promotion?.status === 'saved'
             const Icon = Object.hasOwn(SOURCE_ICONS, artifact.sourceType)
               ? SOURCE_ICONS[artifact.sourceType]
               : TfDocumentWithCode
@@ -249,48 +211,46 @@ export function ArtifactList({
                       </span>
                     </span>
                   </button>
-                  {projectId &&
-                    promoteOffered &&
-                    PROMOTABLE_ARTIFACT_TYPES.has(artifact.sourceType) && (
-                      <button
-                        type="button"
-                        onClick={() => void promote(artifact)}
-                        disabled={promoting === key || promotedKeys.has(key)}
-                        aria-busy={promoting === key || undefined}
-                        aria-label={
-                          promotedKeys.has(key)
-                            ? `Added ${artifact.title || UNTITLED_ARTIFACT} to project files`
-                            : `Add ${artifact.title || UNTITLED_ARTIFACT} to project files`
-                        }
-                        title={
-                          promotedKeys.has(key)
-                            ? 'Added to project files'
-                            : 'Add to project files'
-                        }
-                        className={
-                          promotedKeys.has(key)
-                            ? 'flex-none rounded p-1 text-highlight transition-colors'
-                            : 'flex-none rounded p-1 text-content-muted transition-colors hover:text-content-primary'
-                        }
-                      >
-                        {promoting === key ? (
-                          <PiSpinner
-                            className="h-3.5 w-3.5 animate-spin"
-                            aria-hidden="true"
-                          />
-                        ) : promotedKeys.has(key) ? (
-                          <TfBoxCheckmark
-                            className="h-3.5 w-3.5"
-                            aria-hidden="true"
-                          />
-                        ) : (
-                          <TfDocumentPlus
-                            className="h-3.5 w-3.5"
-                            aria-hidden="true"
-                          />
-                        )}
-                      </button>
-                    )}
+                  {promotion && (
+                    <button
+                      type="button"
+                      onClick={() => void promotion.save()}
+                      disabled={promoting || saved}
+                      aria-busy={promoting || undefined}
+                      aria-label={
+                        saved
+                          ? `Added ${artifact.title || UNTITLED_ARTIFACT} to project files`
+                          : `Add ${artifact.title || UNTITLED_ARTIFACT} to project files`
+                      }
+                      title={
+                        saved
+                          ? 'Added to project files'
+                          : 'Add to project files'
+                      }
+                      className={
+                        saved
+                          ? 'flex-none rounded p-1 text-highlight transition-colors'
+                          : 'flex-none rounded p-1 text-content-muted transition-colors hover:text-content-primary'
+                      }
+                    >
+                      {promoting ? (
+                        <PiSpinner
+                          className="h-3.5 w-3.5 animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : saved ? (
+                        <TfBoxCheckmark
+                          className="h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <TfDocumentPlus
+                          className="h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onOpenChat(artifact.threadId)}
@@ -309,12 +269,12 @@ export function ArtifactList({
                     {unopened.message}
                   </p>
                 )}
-                {promoteError?.key === key && (
+                {promotion?.status === 'failed' && (
                   <p
                     role="alert"
                     className="px-2 pb-1 font-aeonik-fono text-[10px] text-content-muted"
                   >
-                    {promoteError.message}
+                    {promotion.message}
                   </p>
                 )}
               </li>

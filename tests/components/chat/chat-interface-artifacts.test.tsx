@@ -182,12 +182,22 @@ function answerListings(...answers: (ArtifactPage | Promise<ArtifactPage>)[]) {
 function signInTo({
   artifacts = true,
   artifactVersions = false,
-}: { artifacts?: boolean; artifactVersions?: boolean } = {}) {
+  projectDocumentPromote = false,
+}: {
+  artifacts?: boolean
+  artifactVersions?: boolean
+  projectDocumentPromote?: boolean
+} = {}) {
   signIn({
     cloud: true,
     session: {
       ...testSession,
-      features: { ...testSession.features, artifacts, artifactVersions },
+      features: {
+        ...testSession.features,
+        artifacts,
+        artifactVersions,
+        projectDocumentPromote,
+      },
     },
   })
   client.post.mockImplementation(
@@ -301,6 +311,73 @@ it('lists each artifact once by its id, and opens its latest version, from a har
     { key: KEY, artifactId: packing.artifactId },
   ])
 })
+
+it.each([true, false])(
+  'refreshes the drawing and its save state on chat changes (versions: %s)',
+  async (artifactVersions) => {
+    signInTo({ artifactVersions, projectDocumentPromote: true })
+    const previous = {
+      threadId: survey.id,
+      messageId: findings.messageId,
+      toolCallId: findings.toolCallId,
+    }
+    const revised = {
+      ...findings,
+      messageId: 'edited',
+      toolCallId: 'new-drawing',
+      title: 'Revised findings',
+    }
+    const doc = {
+      id: 'report',
+      projectId: project.id,
+      filename: 'report.md',
+      contentType: 'text/markdown',
+      sizeBytes: 42,
+      promotedFrom: previous,
+    }
+    const documents = [doc]
+    routes['/v1/projects/get'] = () => ({
+      ...project,
+      documents: [...documents],
+    })
+    routes['/v1/artifacts/list'] = () => listing([findings])
+    render(page(project.id))
+    fireEvent.click(await screen.findByRole('button', { name: 'Artifacts' }))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Project artifacts',
+    })
+    expect(
+      await within(dialog).findByRole('button', {
+        name: 'Added Findings to project files',
+      }),
+    ).toBeDisabled()
+    routes['/v1/artifacts/list'] = () => listing([revised])
+    const promotedFrom = {
+      threadId: survey.id,
+      messageId: revised.messageId,
+      toolCallId: revised.toolCallId,
+    }
+    routes['/v1/projects/documents/promote'] = () => {
+      const stored = { ...doc, id: 'revised', promotedFrom }
+      documents.push(stored)
+      return stored
+    }
+    await act(async () => publish({ chatRevision: 'updated' }))
+    fireEvent.click(
+      await within(dialog).findByRole('button', {
+        name: 'Add Revised findings to project files',
+      }),
+    )
+    expect(
+      await within(dialog).findByRole('button', {
+        name: 'Added Revised findings to project files',
+      }),
+    ).toBeDisabled()
+    expect(requested('/v1/projects/documents/promote')).toEqual([
+      { key: KEY, projectId: project.id, ...promotedFrom },
+    ])
+  },
+)
 
 it('opens an artifact from the list in the artifact sidebar, leaving the open chat', async () => {
   routes['/v1/artifacts/list'] = () => listing([packing])
@@ -854,7 +931,7 @@ it('shows a card revised later in its own chat as that version, and leaves the l
   ])
 })
 
-it('shows the version a card drew, and says so, when its latest version cannot load', async () => {
+it('shows an error without previewing or downloading an old version when the latest fails', async () => {
   signInTo({ artifactVersions: true })
   routes['/v1/threads/get'] = () => weekendChat(packingDrawn)
   routes['/v1/artifacts/thread'] = () => ({
@@ -874,11 +951,140 @@ it('shows the version a card drew, and says so, when its latest version cannot l
   expect(
     await screen.findByText("Couldn't load the latest version."),
   ).toBeInTheDocument()
-  expect(
-    screen.getByRole('heading', { name: 'Pack light' }),
-  ).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'Pack light' })).toBeNull()
+  expect(screen.queryByRole('tabpanel')).toBeNull()
   expect(requested('/v1/artifacts/get')).toEqual([
     { key: KEY, artifactId: packing.artifactId },
+  ])
+})
+
+it('saves the first auto-opened drawing once across preview and card before version indexing finishes', async () => {
+  signInTo({ artifactVersions: true, projectDocumentPromote: true })
+  const finished = deferred<void>()
+  const indexed = deferred<unknown>()
+  const saved = deferred<void>()
+  const promotedFrom = {
+    threadId: survey.id,
+    messageId: 'reply-one',
+    toolCallId: 'draw-one',
+  }
+  const doc = {
+    id: 'saved-one',
+    projectId: project.id,
+    filename: 'Survey.md',
+    contentType: 'text/markdown',
+    sizeBytes: 16,
+    promotedFrom,
+  }
+  let stored = false
+  routes['/v1/projects/get'] = () => ({
+    ...project,
+    documents: stored ? [doc] : [],
+  })
+  routes['/v1/threads/get'] = () => ({
+    ...weekendChat(),
+    ...survey,
+    messages: [question, { ...weekendReply(), content: 'Here is the plan.' }],
+  })
+  routes['/v1/artifacts/thread'] = () => indexed.promise
+  routes['/v1/projects/documents/promote'] = async () => {
+    await saved.promise
+    stored = true
+    return doc
+  }
+  client.events.mockImplementationOnce(async function* (
+    _path: string,
+    input: Turn,
+  ): AsyncGenerator<Frame> {
+    const run = { runId: 'run-one', threadId: input.threadId! }
+    const { messageId, toolCallId } = promotedFrom
+    yield {
+      id: 0,
+      event: { type: 'RUN_STARTED', ...run, instance: 'instance-1' },
+    }
+    yield {
+      id: 1,
+      event: {
+        type: 'TEXT_MESSAGE_CHUNK',
+        messageId,
+        role: 'assistant',
+        delta: 'Survey response',
+      },
+    }
+    yield {
+      id: 2,
+      event: {
+        type: 'TOOL_CALL_START',
+        toolCallId,
+        toolCallName: 'render_artifact_preview',
+        parentMessageId: messageId,
+      },
+    }
+    yield {
+      id: 3,
+      event: {
+        type: 'TOOL_CALL_ARGS',
+        toolCallId,
+        delta: JSON.stringify({
+          title: 'Survey',
+          source: markdownSource('Survey conclusions'),
+        }),
+      },
+    }
+    yield { id: 4, event: { type: 'TOOL_CALL_END', toolCallId } }
+    yield {
+      id: 5,
+      event: {
+        type: 'TOOL_CALL_RESULT',
+        toolCallId,
+        messageId: 'result-one',
+        role: 'tool',
+        content: { artifactId: findings.artifactId },
+      },
+    }
+    await finished.promise
+    yield { id: 6, event: { type: 'RUN_FINISHED', ...run, metadata: {} } }
+  })
+  render(
+    <ProjectProvider initialProjectId={project.id}>
+      <ChatInterface
+        initialProjectId={project.id}
+        initialChatId={survey.id}
+        suppressIntroModals
+      />
+    </ProjectProvider>,
+  )
+  await screen.findByText(question.content!)
+  fireEvent.change(screen.getByRole('textbox', { name: /message/i }), {
+    target: { value: 'Describe the survey' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  expect(
+    await screen.findByRole('heading', { name: 'Survey conclusions' }),
+  ).toBeInTheDocument()
+  const add = { name: 'Add to project files' }
+  expect(screen.queryByRole('button', add)).toBeNull()
+  await act(async () => finished.resolve())
+  await waitFor(() =>
+    expect(screen.getAllByRole('button', add)).toHaveLength(2),
+  )
+  const buttons = screen.getAllByRole('button', add)
+  fireEvent.click(buttons[0])
+  expect(buttons[1]).toBeDisabled()
+  fireEvent.click(buttons[1])
+  await act(async () => saved.resolve())
+  await act(async () =>
+    indexed.resolve({
+      artifacts: [{ ...promotedFrom, artifactId: findings.artifactId }],
+    }),
+  )
+  await waitFor(() =>
+    expect(
+      screen.getAllByRole('button', { name: 'Added to project files' }),
+    ).toHaveLength(2),
+  )
+  expect(requested('/v1/projects/documents/promote')).toEqual([
+    { key: KEY, projectId: project.id, ...promotedFrom },
   ])
 })
 

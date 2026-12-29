@@ -9,7 +9,7 @@ export interface ArtifactVersions {
   // The open chat.
   threadId: string
   // Each version the chat's replies drew, by drawing.
-  drawings: ChatArtifacts
+  drawings: ChatArtifacts | undefined
   // An artifact's latest version, as the sidebar draws it, or nothing when
   // the sidebar cannot draw it.
   loadLatest(artifactId: string): Promise<ArtifactPreviewSidebarDetail | null>

@@ -1,6 +1,5 @@
 import { cn } from '@/components/ui/utils'
 import { useNearViewport } from '@/hooks/use-near-viewport'
-import { HarnessError } from '@/services/harness/sse'
 import { logError } from '@/utils/error-handling'
 import { saveOriginalDownload } from '@/utils/save-download'
 import {
@@ -100,52 +99,13 @@ export const DocumentList = memo(function DocumentList({
     id: string
     status: 'loading' | 'failed'
   } | null>(null)
-  const [promotingId, setPromotingId] = useState<string | null>(null)
-  const [promotedIds, setPromotedIds] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  )
-  const [promoteError, setPromoteError] = useState<{
-    id: string
-    message: string
-  } | null>(null)
-
-  const handlePromote = async (attachment: Attachment) => {
-    if (
-      !promoteAttachment ||
-      promotingId === attachment.id ||
-      promotedIds.has(attachment.id)
-    )
-      return
-    setPromotingId(attachment.id)
-    setPromoteError(null)
-    try {
-      await promoteAttachment(attachment)
-      setPromotedIds((current) => {
-        const next = new Set(current)
-        next.add(attachment.id)
-        return next
-      })
-    } catch (error) {
-      logError('Failed to add attachment to project files', error, {
-        component: 'DocumentList',
-        action: 'promote',
-      })
-      setPromoteError({
-        id: attachment.id,
-        message:
-          error instanceof HarnessError
-            ? error.message
-            : 'Could not add the file to project files.',
-      })
-    } finally {
-      setPromotingId((current) => (current === attachment.id ? null : current))
-    }
-  }
   const [modalContent, setModalContent] = useState<{
     attachment: Attachment
     content: string
     status: 'ready' | 'loading' | 'failed'
   } | null>(null)
+  const modalSave =
+    fromReply && modalContent && promoteAttachment?.(modalContent.attachment)
   // Text read for documents whose message does not carry it, each read once
   // unless it fails.
   const [loadedTexts, setLoadedTexts] = useState<Record<string, string>>({})
@@ -496,15 +456,9 @@ export const DocumentList = memo(function DocumentList({
             const table = tables.get(attachment.id)
             if (!table) return []
             const canDownload = !!attachment.hasOriginal && !!loadOriginal
-            const canPromoteTable = fromReply && Boolean(promoteAttachment)
-            const tablePromoteStatus =
-              promotingId === attachment.id
-                ? 'loading'
-                : promotedIds.has(attachment.id)
-                  ? 'saved'
-                  : promoteError?.id === attachment.id
-                    ? 'failed'
-                    : null
+            const promotion = fromReply
+              ? promoteAttachment?.(attachment)
+              : undefined
             return (
               <TablePreview
                 key={attachment.id}
@@ -520,17 +474,11 @@ export const DocumentList = memo(function DocumentList({
                     ? chipDownload.status
                     : null
                 }
-                onPromote={
-                  canPromoteTable
-                    ? () => void handlePromote(attachment)
-                    : undefined
+                onPromote={promotion?.save}
+                promoting={
+                  promotion?.status === 'idle' ? null : promotion?.status
                 }
-                promoting={tablePromoteStatus}
-                promoteError={
-                  promoteError?.id === attachment.id
-                    ? promoteError.message
-                    : undefined
-                }
+                promoteError={promotion?.message}
               />
             )
           })}
@@ -556,11 +504,12 @@ export const DocumentList = memo(function DocumentList({
                     .join('\n') || null
                 : null
 
-            const canPromoteChip = fromReply && Boolean(promoteAttachment)
-            const chipPromoting = promotingId === attachment.id
-            const chipPromoted = promotedIds.has(attachment.id)
-            const chipPromoteFailure =
-              promoteError?.id === attachment.id ? promoteError.message : null
+            const promotion = fromReply
+              ? promoteAttachment?.(attachment)
+              : undefined
+            const chipPromoting = promotion?.status === 'loading'
+            const chipPromoted = promotion?.status === 'saved'
+            const chipPromoteFailure = promotion?.message
 
             return (
               <div key={attachment.id} className="flex flex-col">
@@ -619,10 +568,10 @@ export const DocumentList = memo(function DocumentList({
                       </span>
                     )}
                   </button>
-                  {canPromoteChip && (
+                  {promotion && (
                     <button
                       type="button"
-                      onClick={() => void handlePromote(attachment)}
+                      onClick={() => void promotion.save()}
                       disabled={chipPromoting || chipPromoted}
                       aria-busy={chipPromoting || undefined}
                       aria-label={
@@ -757,37 +706,35 @@ export const DocumentList = memo(function DocumentList({
               </div>
 
               <div className="flex items-center justify-end gap-3 border-t border-border-subtle px-6 py-4">
-                {fromReply && promoteAttachment && (
+                {modalSave && (
                   <>
-                    {promoteError?.id === modalContent.attachment.id && (
+                    {modalSave.status === 'failed' && (
                       <p
                         role="alert"
                         className="text-sm text-content-secondary"
                       >
-                        {promoteError.message}
+                        {modalSave.message}
                       </p>
                     )}
                     <button
-                      onClick={() =>
-                        void handlePromote(modalContent.attachment)
-                      }
+                      onClick={() => void modalSave.save()}
                       disabled={
-                        promotingId === modalContent.attachment.id ||
-                        promotedIds.has(modalContent.attachment.id)
+                        modalSave.status === 'loading' ||
+                        modalSave.status === 'saved'
                       }
                       className={cn(
                         'flex items-center gap-2 rounded-lg border border-border-subtle bg-surface-chat px-4 py-2 text-sm font-medium transition-colors hover:bg-surface-chat/80 disabled:cursor-default disabled:opacity-60',
-                        promotedIds.has(modalContent.attachment.id)
+                        modalSave.status === 'saved'
                           ? 'text-highlight'
                           : 'text-content-primary',
                       )}
                     >
-                      {promotingId === modalContent.attachment.id ? (
+                      {modalSave.status === 'loading' ? (
                         <PiSpinner
                           className="h-4 w-4 animate-spin"
                           aria-hidden="true"
                         />
-                      ) : promotedIds.has(modalContent.attachment.id) ? (
+                      ) : modalSave.status === 'saved' ? (
                         <TfBoxCheckmark
                           className="h-4 w-4"
                           aria-hidden="true"
@@ -798,7 +745,7 @@ export const DocumentList = memo(function DocumentList({
                           aria-hidden="true"
                         />
                       )}
-                      {promotedIds.has(modalContent.attachment.id)
+                      {modalSave.status === 'saved'
                         ? 'Added to project'
                         : 'Add to project'}
                     </button>

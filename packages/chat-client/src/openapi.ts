@@ -2139,8 +2139,11 @@ export interface components {
        *
        *     The turn's question is stored with research, so a client may show
        *     that it asked for deep research. An edit, regenerate or retry of
-       *     such a question researches it again without this option, and a
-       *     continue goes on with its report without researching.
+       *     such a question normally researches it again without this option.
+       *     If a research run used its allowance but failed before delivering
+       *     a report, retry writes the report from the saved results without
+       *     running tools or using another research allowance. A continue
+       *     goes on with the report without researching.
        *
        *     On a stored chat when the harness offers Bunkers, the research
        *     also archives retrieved search results, full pages, and
@@ -2530,7 +2533,7 @@ export interface components {
       runId: string
       metadata: components['schemas']['RunMetadata']
     }
-    /** @description Ends a run that failed, with the members of ErrorBody. One a stream ends with after its run was lost names neither the chat nor the run. EMPTY_REPLY can follow web searches and page fetches if the model gives no answer beyond progress updates. A widget can answer on its own. */
+    /** @description Ends a run that failed, with the members of ErrorBody. One a stream ends with after its run was lost names neither the chat nor the run. EMPTY_REPLY can follow searches, internal lookups and rejected calls if the model gives no answer beyond progress updates. A widget, a delivered file or a completed user action can answer on its own. */
     RunErrorEvent: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -3387,6 +3390,16 @@ export interface components {
       hasFile?: boolean
       /** @description True on metadata-only listings when extracted text is available through /v1/projects/documents/get. */
       hasText?: boolean
+      /** @description The attachment or exact drawing saved in this file. Absent for regular uploads and files saved before sources were recorded. */
+      promotedFrom?: {
+        threadId: string
+        /** @description The attachment in the chat. */
+        attachmentId?: string
+        /** @description The reply that drew this artifact version. */
+        messageId?: string
+        /** @description The drawing call within that reply. */
+        toolCallId?: string
+      }
       createdAt?: components['schemas']['Timestamp']
       updatedAt?: components['schemas']['Timestamp']
     }

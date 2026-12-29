@@ -7,7 +7,6 @@
  */
 import { CodeBlock } from '@/components/code-block'
 import { cn } from '@/components/ui/utils'
-import { HarnessError } from '@/services/harness/sse'
 import { logError } from '@/utils/error-handling'
 import { formatFileSize } from '@/utils/format-file-size'
 import { saveDownload } from '@/utils/save-download'
@@ -139,12 +138,8 @@ function SavedFile({
   onPromoteToProject?: PromoteAttachment
 }) {
   const [status, setStatus] = useState<'idle' | 'loading' | 'failed'>('idle')
-  const [promoteState, setPromoteState] = useState<
-    | { status: 'idle' | 'loading' | 'saved' }
-    | { status: 'failed'; message: string }
-  >({ status: 'idle' })
+  const promoteState = attachment && onPromoteToProject?.(attachment)
   const canDownload = !!attachment?.hasOriginal && !!loadOriginal
-  const canPromote = !!attachment && !!onPromoteToProject
   const download = async () => {
     if (!attachment || !loadOriginal || status === 'loading') return
     setStatus('loading')
@@ -165,32 +160,6 @@ function SavedFile({
       setStatus('failed')
     }
   }
-  const promote = async () => {
-    if (
-      !attachment ||
-      !onPromoteToProject ||
-      promoteState.status === 'loading' ||
-      promoteState.status === 'saved'
-    )
-      return
-    setPromoteState({ status: 'loading' })
-    try {
-      await onPromoteToProject(attachment)
-      setPromoteState({ status: 'saved' })
-    } catch (error) {
-      logError('Failed to add a Bunker file to project files', error, {
-        component: 'BunkerPanel',
-        action: 'promote',
-      })
-      setPromoteState({
-        status: 'failed',
-        message:
-          error instanceof HarnessError
-            ? error.message
-            : 'Could not add the file to project files.',
-      })
-    }
-  }
   return (
     <div>
       <div className="flex items-center gap-3 rounded-lg border border-border-subtle bg-surface-chat-background px-3 py-2.5">
@@ -206,10 +175,10 @@ function SavedFile({
             </span>
           )}
         </span>
-        {canPromote && (
+        {promoteState && (
           <button
             type="button"
-            onClick={() => void promote()}
+            onClick={() => void promoteState.save()}
             disabled={
               promoteState.status === 'loading' ||
               promoteState.status === 'saved'
@@ -262,7 +231,7 @@ function SavedFile({
           The file could not be downloaded.
         </p>
       )}
-      {promoteState.status === 'failed' && (
+      {promoteState?.status === 'failed' && (
         <p role="alert" className="mt-1.5 text-xs text-content-muted">
           {promoteState.message}
         </p>
