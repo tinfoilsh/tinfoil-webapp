@@ -27,9 +27,12 @@ import {
   createPinLockBundle,
   PIN_LOCK_MIN_KDF_ITERATIONS,
 } from '@tinfoilsh/passkey-kit'
-import { IDBKeyRange as FakeIDBKeyRange, IDBFactory } from 'fake-indexeddb'
+import {
+  IDBKeyRange as FakeIDBKeyRange,
+  IDBFactory,
+  IDBObjectStore,
+} from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { installVaultLock } from './auto-lock-fixture'
 
 const TEST_USER_ID = 'user_auto_lock_test'
 
@@ -52,7 +55,6 @@ function getAllFromStore(db: IDBDatabase, store: string): Promise<unknown[]> {
 
 describe('auto-lock config and vault', () => {
   beforeEach(async () => {
-    installVaultLock()
     vi.stubGlobal('indexedDB', new IDBFactory())
     vi.stubGlobal('IDBKeyRange', FakeIDBKeyRange)
     await stopLazyIndexedDBSweep()
@@ -164,7 +166,7 @@ describe('auto-lock config and vault', () => {
     )
   })
 
-  it('discards a queued sweep write when another tab has already released the vault', async () => {
+  it('discards a queued sweep write as another tab starts restoring the vault', async () => {
     const bundle = await createPinLockBundle('7391', {
       kdfIterations: PIN_LOCK_MIN_KDF_ITERATIONS,
     })
@@ -179,18 +181,23 @@ describe('auto-lock config and vault', () => {
       text: 'local recording',
     })
     await lockAccountStorage(TEST_USER_ID, bundle)
-    const held = Promise.withResolvers<void>()
-    const restoring = navigator.locks.request(
-      AUTO_LOCK_VAULT,
-      () => held.promise,
-    )
-    const queued = vi.spyOn(navigator.locks, 'request')
-    const sweep = startLazyIndexedDBSweep(TEST_USER_ID, bundle.publicKeyHex)
-    await vi.waitFor(() => expect(queued).toHaveBeenCalled())
+    const getKey = IDBObjectStore.prototype.getKey
+    const queued = vi
+      .spyOn(IDBObjectStore.prototype, 'getKey')
+      .mockImplementationOnce(function (this: IDBObjectStore, key) {
+        const pending = getKey.call(this, key)
+        const state = readAutoLockState(TEST_USER_ID)
+        localStorage.setItem(
+          AUTO_LOCK_STATE,
+          JSON.stringify({ ...state, restoreId: 'other-tab' }),
+        )
+        return pending
+      })
+    await startLazyIndexedDBSweep(TEST_USER_ID, bundle.publicKeyHex)
+    expect(queued).toHaveBeenCalledWith('segment')
+    expect(await resumeStorageAfterRemoteUnlock(() => true)).toBe(false)
     localStorage.removeItem(AUTO_LOCK_VAULT)
     localStorage.removeItem(AUTO_LOCK_STATE)
-    held.resolve()
-    await Promise.all([restoring, sweep])
     let current = true
     const stale = resumeStorageAfterRemoteUnlock(() => current)
     current = false

@@ -56,7 +56,6 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeTimeouts, SEALED, testSession } from './harness-fixture'
-import { installVaultLock } from './services/auto-lock-fixture'
 import { storedThread } from './services/harness/thread-fixture'
 
 const { auth, account, secure, controlplane } = vi.hoisted(() => ({
@@ -661,7 +660,6 @@ describe('organization workspaces', () => {
     let view: ReturnType<typeof render>
 
     beforeEach(async () => {
-      installVaultLock()
       vi.stubGlobal('indexedDB', new IDBFactory())
       vi.stubGlobal('IDBKeyRange', IDBKeyRange)
       vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
@@ -979,7 +977,6 @@ describe('organization workspaces', () => {
   )
 
   it('opens the same PIN lock and waits for chat before fading it out without another loading screen', async () => {
-    installVaultLock()
     vi.stubGlobal('indexedDB', new IDBFactory())
     vi.stubGlobal('IDBKeyRange', IDBKeyRange)
     const bundle = await createPinLockBundle('0123', {
