@@ -99,8 +99,9 @@ import { useAuth, useUser } from '@clerk/react'
 import { Dialog } from '@headlessui/react'
 import { ArrowUpTrayIcon } from '@heroicons/react/24/outline'
 import {
-  creditsAllowed,
-  withCreditsAllowed,
+  creditsChoice,
+  creditsMetadataPatch,
+  DEFAULT_API_CREDITS_ENABLED,
 } from '@tinfoil/chat-client/api-credits-consent'
 import {
   RESPONSE_LANGUAGES,
@@ -1017,7 +1018,7 @@ export function SettingsModal({
   const { refresh: refreshProjects } = useProjects({ autoLoad: false })
   // Whether the account lets this workspace's API credits pay past the
   // hourly limit, which the harness provider applies as it changes.
-  const paysWithCredits = creditsAllowed(
+  const savedCreditsChoice = creditsChoice(
     user?.unsafeMetadata,
     api.client.workspace,
   )
@@ -1026,13 +1027,9 @@ export function SettingsModal({
     if (!user) return
     setSavingCreditsChoice(true)
     try {
-      await user.update({
-        unsafeMetadata: withCreditsAllowed(
-          user.unsafeMetadata,
-          api.client.workspace,
-          allowed,
-        ),
-      })
+      await user.updateMetadata(
+        creditsMetadataPatch(api.client.workspace, allowed),
+      )
     } catch (cause) {
       logError('Failed to save the choice to use API credits', cause, {
         component: 'SettingsModal',
@@ -4775,7 +4772,7 @@ ${encryptionKey.replace('key_', '')}
 
                       {/* Kept within reach of an account that allowed API
                           credits, so it can always turn them off. */}
-                      {(isPremium || paysWithCredits) && (
+                      {(isPremium || savedCreditsChoice) && (
                         <div
                           className={cn(
                             'rounded-lg border border-border-subtle p-4',
@@ -4793,7 +4790,10 @@ ${encryptionKey.replace('key_', '')}
                             </div>
                             <ToggleSwitch
                               aria-label={API_CREDITS_SETTING_LABEL}
-                              checked={paysWithCredits}
+                              checked={
+                                savedCreditsChoice ??
+                                DEFAULT_API_CREDITS_ENABLED
+                              }
                               disabled={savingCreditsChoice}
                               onChange={(allowed) =>
                                 void handleCreditsToggle(allowed)

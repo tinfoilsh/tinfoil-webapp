@@ -46,7 +46,13 @@ const { auth, account, secure, controlplane } = vi.hoisted(() => ({
 vi.mock('@clerk/react', () => ({
   useAuth: () => ({ ...auth }),
   useUser: () => ({
-    user: auth.userId ? { unsafeMetadata: account.metadata } : null,
+    user: auth.userId
+      ? {
+          id: auth.userId,
+          unsafeMetadata: account.metadata,
+          reload: vi.fn(async () => {}),
+        }
+      : null,
   }),
 }))
 vi.mock('@/components/ui/logo-loading', () => ({
@@ -614,6 +620,40 @@ describe('organization workspaces', () => {
       ['https://harness.example/v1/session', 'org_acme', 'org_acme-token'],
     ])
     expect(localStorage.getItem(AUTH_ACTIVE_USER_ID)).toBe('user_alice')
+  })
+
+  it('defaults to credits, then follows an opt-out and re-enable for the current workspace only', async () => {
+    const { rerender } = render(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await screen.findByText('Personal session for no organization')
+    const mints = () =>
+      controlplane.mock.calls.map(([url]) => new URL(String(url)).search)
+    expect(mints()).toEqual(['?billing=credits'])
+    account.metadata = {
+      api_credits_enabled_personal: false,
+      api_credits_enabled_org_acme: true,
+    }
+    rerender(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await act(() => harnessAPI().client.renewCredential())
+    expect(mints().at(-1)).toBe('')
+    account.metadata = {
+      api_credits_enabled_personal: true,
+      api_credits_enabled_org_acme: false,
+    }
+    rerender(
+      <HarnessProvider>
+        <WorkspaceStatus />
+      </HarnessProvider>,
+    )
+    await act(() => harnessAPI().client.renewCredential())
+    expect(mints().at(-1)).toBe('?billing=credits')
   })
 
   it('asks for chat access paid with API credits from the start in the workspace the account allows them, and only there', async () => {

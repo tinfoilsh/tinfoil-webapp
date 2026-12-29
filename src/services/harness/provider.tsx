@@ -289,10 +289,25 @@ export function HarnessProvider({
   // serves pay past the hourly limit. A client starts with it, before it
   // asks for chat access, and follows it as it changes.
   const metadata = useRef(user?.unsafeMetadata)
-  metadata.current = anonymous ? undefined : user?.unsafeMetadata
+  metadata.current =
+    userId && user?.id === userId ? user.unsafeMetadata : undefined
   const paysWithCredits =
     !!sessionAPI &&
+    sessionAPI.userId === userId &&
     creditsAllowed(metadata.current, sessionAPI.client.workspace)
+  useEffect(() => {
+    if (!userId || user?.id !== userId) return
+    const refresh = () => {
+      if (document.hidden) return
+      void user.reload().catch((cause) =>
+        logError('Failed to refresh account settings', cause, {
+          component: 'HarnessProvider',
+        }),
+      )
+    }
+    document.addEventListener('visibilitychange', refresh)
+    return () => document.removeEventListener('visibilitychange', refresh)
+  }, [user, userId])
   useEffect(() => {
     sessionAPI?.client.allowCredits(paysWithCredits)
   }, [sessionAPI, paysWithCredits])

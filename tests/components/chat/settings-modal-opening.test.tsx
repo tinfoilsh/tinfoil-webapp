@@ -54,6 +54,8 @@ const authState = vi.hoisted(() => ({
   isSignedIn: false,
   token: null as string | null,
   publicMetadata: {} as Record<string, unknown>,
+  unsafeMetadata: {} as Record<string, unknown>,
+  updateMetadata: vi.fn(async () => {}),
   reload: vi.fn(async () => {}),
 }))
 const toasts = vi.hoisted(() => vi.fn())
@@ -76,6 +78,8 @@ vi.mock('@clerk/react', () => ({
       ? {
           id: 'settings-user',
           publicMetadata: authState.publicMetadata,
+          unsafeMetadata: authState.unsafeMetadata,
+          updateMetadata: authState.updateMetadata,
           reload: authState.reload,
         }
       : null,
@@ -159,9 +163,33 @@ function answerProfileUpdates() {
 describe('settings opening', () => {
   beforeEach(() => {
     authState.isSignedIn = false
+    authState.unsafeMetadata = {}
+    authState.updateMetadata.mockReset().mockResolvedValue(undefined)
     toasts.mockReset()
     signOut.mockReset().mockResolvedValue(undefined)
     document.documentElement.removeAttribute('data-chat-font')
+  })
+
+  it('defaults credits on without cloud sync and patches only the personal choice when switched off', async () => {
+    authState.isSignedIn = true
+    authState.unsafeMetadata = { api_credits_enabled_org_acme: false }
+    signIn({ cloud: false })
+    const page = <Harness initialTab="account" isSignedIn isPremium />
+    const { rerender } = render(page)
+    const toggle = () =>
+      screen.getByRole('checkbox', {
+        name: 'Use API credits past the usage limit',
+      })
+    expect(toggle()).toBeChecked()
+    fireEvent.click(toggle())
+    await waitFor(() =>
+      expect(authState.updateMetadata).toHaveBeenCalledExactlyOnceWith({
+        unsafeMetadata: { api_credits_enabled_personal: false },
+      }),
+    )
+    authState.unsafeMetadata = { api_credits_enabled_personal: false }
+    rerender(<Harness initialTab="account" isSignedIn isPremium />)
+    expect(toggle()).not.toBeChecked()
   })
 
   it("lets a signed-out visitor delete and export this browser's chats but not import them or reach account data", () => {

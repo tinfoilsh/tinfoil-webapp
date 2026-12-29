@@ -193,7 +193,10 @@ describe('a turn the harness refuses', () => {
       client.onCredits?.({ mode: 'credits', until: resetsAt })
       return true
     })
-    chatPage.metadata = { has_completed_onboarding: true }
+    chatPage.metadata = {
+      has_completed_onboarding: true,
+      api_credits_enabled_personal: false,
+    }
     render(<ChatInterface />)
     const input = await screen.findByRole('textbox', { name: /message/i })
     fireEvent.change(input, { target: { value: 'One more question' } })
@@ -232,10 +235,10 @@ describe('a turn the harness refuses', () => {
     // again, and keeps the rest of its metadata.
     expect(chatPage.updateUser).toHaveBeenCalledExactlyOnceWith({
       unsafeMetadata: {
-        has_completed_onboarding: true,
-        api_credits_workspaces: ['personal'],
+        api_credits_enabled_personal: true,
       },
     })
+    expect(chatPage.metadata.has_completed_onboarding).toBe(true)
     release()
   })
   it('keeps a failed recheck after a subscription change out of the reply error banner', async () => {

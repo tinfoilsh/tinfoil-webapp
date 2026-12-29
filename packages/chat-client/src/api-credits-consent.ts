@@ -3,41 +3,44 @@
 // follows the account to every device and client. An organization's
 // workspace is kept by its id, the personal workspace as PERSONAL_WORKSPACE.
 export const API_CREDITS_METADATA_KEY = 'api_credits_workspaces'
+export const DEFAULT_API_CREDITS_ENABLED = true
+const CREDITS_CHOICE_PREFIX = 'api_credits_enabled_'
 const PERSONAL_WORKSPACE = 'personal'
 
 const workspaceKey = (workspace: string | null) =>
   workspace ?? PERSONAL_WORKSPACE
 
-function allowedWorkspaces(metadata: unknown): string[] {
-  const value =
-    metadata && typeof metadata === 'object'
-      ? (metadata as Record<string, unknown>)[API_CREDITS_METADATA_KEY]
-      : undefined
-  return Array.isArray(value)
-    ? value.filter((entry): entry is string => typeof entry === 'string')
-    : []
-}
+const choiceKey = (workspace: string | null) =>
+  CREDITS_CHOICE_PREFIX + workspaceKey(workspace)
 
 // Whether the account's metadata lets API credits pay past the hourly limit
 // in workspace, null for the personal one.
-export function creditsAllowed(
+export function creditsChoice(
   metadata: unknown,
   workspace: string | null,
-): boolean {
-  return allowedWorkspaces(metadata).includes(workspaceKey(workspace))
+): boolean | undefined {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata))
+    return false
+  const fields = metadata as Record<string, unknown>
+  const key = choiceKey(workspace)
+  if (Object.hasOwn(fields, key)) return fields[key] === true
+  // An existing allowlist cannot distinguish an opt-out from a workspace
+  // never visited. Preserve its exclusions until that workspace is edited.
+  if (!Object.hasOwn(fields, API_CREDITS_METADATA_KEY)) return undefined
+  const legacy = fields[API_CREDITS_METADATA_KEY]
+  return Array.isArray(legacy) && legacy.includes(workspaceKey(workspace))
+}
+
+export function creditsAllowed(metadata: unknown, workspace: string | null) {
+  return creditsChoice(metadata, workspace) ?? DEFAULT_API_CREDITS_ENABLED
 }
 
 // The account's metadata with API credits allowed or not in workspace, and
 // everything else as it was: Clerk replaces the whole of it on update.
-export function withCreditsAllowed(
-  metadata: Record<string, unknown> | undefined,
+// Use Clerk's partial updateMetadata endpoint so concurrent workspace edits merge.
+export function creditsMetadataPatch(
   workspace: string | null,
   allowed: boolean,
-): Record<string, unknown> {
-  const key = workspaceKey(workspace)
-  const others = allowedWorkspaces(metadata).filter((entry) => entry !== key)
-  return {
-    ...metadata,
-    [API_CREDITS_METADATA_KEY]: allowed ? [...others, key] : others,
-  }
+) {
+  return { unsafeMetadata: { [choiceKey(workspace)]: allowed } }
 }

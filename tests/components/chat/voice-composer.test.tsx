@@ -12,7 +12,7 @@ const user = vi.hoisted(() => ({
     has_completed_voice_onboarding: true,
     has_completed_onboarding: true,
   },
-  update: vi.fn(),
+  updateMetadata: vi.fn(),
 }))
 vi.mock('@clerk/react', () => ({ useUser: () => ({ user }) }))
 vi.mock('@/components/project', () => ({
@@ -35,7 +35,7 @@ describe('ChatInput voice mode', () => {
   beforeEach(() => {
     user.id = 'alice'
     user.unsafeMetadata.has_completed_voice_onboarding = true
-    user.update.mockReset().mockResolvedValue(undefined)
+    user.updateMetadata.mockReset().mockResolvedValue(undefined)
   })
 
   const voiceWith = (fields: Partial<ComposerVoice> = {}): ComposerVoice => ({
@@ -94,7 +94,7 @@ describe('ChatInput voice mode', () => {
     )
 
     expect(voice.onStart).toHaveBeenCalledOnce()
-    expect(user.update).not.toHaveBeenCalled()
+    expect(user.updateMetadata).not.toHaveBeenCalled()
     expect(
       screen.queryByRole('button', { name: 'Stop voice conversation' }),
     ).not.toBeInTheDocument()
@@ -119,7 +119,7 @@ describe('ChatInput voice mode', () => {
     fireEvent.click(screen.getByRole('radio', { name: /Lake/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(voice.onStart).not.toHaveBeenCalled()
-    expect(user.update).not.toHaveBeenCalled()
+    expect(user.updateMetadata).not.toHaveBeenCalled()
     expect(post).not.toHaveBeenCalled()
     start()
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -137,9 +137,8 @@ describe('ChatInput voice mode', () => {
       voice: 'lake',
       speed: 1.05,
     })
-    expect(user.update).toHaveBeenCalledExactlyOnceWith({
+    expect(user.updateMetadata).toHaveBeenCalledExactlyOnceWith({
       unsafeMetadata: {
-        has_completed_onboarding: true,
         has_completed_voice_onboarding: true,
       },
     })
@@ -150,7 +149,7 @@ describe('ChatInput voice mode', () => {
     signIn()
     user.unsafeMetadata.has_completed_voice_onboarding = false
     const sync = Promise.withResolvers<void>()
-    user.update.mockReturnValueOnce(sync.promise)
+    user.updateMetadata.mockReturnValueOnce(sync.promise)
     const voice = voiceWith({ selection: undefined })
     const first = renderComposer(voice)
     const start = () =>
@@ -177,7 +176,7 @@ describe('ChatInput voice mode', () => {
     renderComposer(voice)
     start()
     expect(voice.onStart).toHaveBeenCalledTimes(2)
-    expect(user.update).toHaveBeenCalledTimes(2)
+    expect(user.updateMetadata).toHaveBeenCalledTimes(2)
   })
 
   it('starts none while a reply runs, which the chat would refuse', () => {
