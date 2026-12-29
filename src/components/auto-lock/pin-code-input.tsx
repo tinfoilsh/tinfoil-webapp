@@ -116,7 +116,7 @@ export function PinCodeInput({
           iOS Safari numeric keypad open seamlessly across every digit and step. */}
       <input
         ref={inputRef}
-        type="password"
+        type="text"
         inputMode="numeric"
         pattern="[0-9]*"
         autoComplete="off"
@@ -147,7 +147,7 @@ export function PinCodeInput({
             onComplete?.(digits)
           }
         }}
-        className="absolute inset-0 h-full w-full cursor-text select-none text-base text-transparent caret-transparent opacity-0"
+        className="absolute inset-0 h-full w-full cursor-text select-none text-base text-transparent caret-transparent opacity-0 [-webkit-text-security:disc]"
       />
     </div>
   )

@@ -32,8 +32,9 @@ jobs:
         env:
           HARNESS_WIDGETS_JSON: ${{ runner.temp }}/widgets.json
 
-      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npx playwright install --with-deps --only-shell chromium webkit
       - run: npm run test:browser
+      - run: npm run test:browser -- --browser=webkit pin-code-input.spec.ts
 
       - run: npm run build
         env:

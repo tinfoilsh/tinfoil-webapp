@@ -23,6 +23,9 @@ test('typing advances the PIN slots without changing focus or inserting before e
     `,
   )
   const input = page.getByLabel('Unlock PIN')
+  await expect(input).toHaveAttribute('type', 'text')
+  await expect(input).toHaveAttribute('inputmode', 'numeric')
+  await expect(input).toHaveAttribute('autocomplete', 'off')
   if (mobile) await input.tap()
   else await input.click()
   for (const value of ['0', '00', '001']) {
