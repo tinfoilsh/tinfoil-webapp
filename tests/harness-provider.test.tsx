@@ -5,6 +5,7 @@ import { AUTH_ACTIVE_USER_CHANGED_EVENT } from '@/constants/auth-events'
 import {
   AUTH_ACTIVE_USER_ID,
   AUTO_LOCK_LAST_ACTIVITY,
+  AUTO_LOCK_STATE,
   SECRET_PASSKEY_PRF_OUTPUT,
   SETTINGS_CLOUD_SYNC_ENABLED,
   SETTINGS_CLOUD_SYNC_EXPLICITLY_DISABLED,
@@ -20,6 +21,7 @@ import { authTokenManager } from '@/services/auth'
 import { AUTO_LOCK_METADATA_KEY } from '@/services/auto-lock/config'
 import {
   readLastActivityAt,
+  recordActivity,
   resetAutoLockCoordinatorForTests,
 } from '@/services/auto-lock/coordinator'
 import {
@@ -27,6 +29,7 @@ import {
   lockAccountStorage,
   readAutoLockState,
   stopLazyIndexedDBSweep,
+  unlockAccountStorage,
 } from '@/services/auto-lock/vault'
 import { encryptionService } from '@/services/encryption/encryption-service'
 import { localThreadStore } from '@/services/harness/local-threads'
@@ -729,6 +732,42 @@ describe('organization workspaces', () => {
       await act(() => vi.advanceTimersByTimeAsync(minute))
       expect(await screen.findByLabelText('Unlock PIN')).toBeEnabled()
       expect(readAutoLockState(userId)?.lockedAt).toBe(Date.now())
+    })
+
+    it('resumes after another tab recovers a PIN and uses the new PIN on the next idle lock', async () => {
+      await act(() => vi.advanceTimersByTimeAsync(2 * minute))
+      await screen.findByLabelText('Unlock PIN')
+      const original = readAutoLockState(userId)!.bundle!
+      const replacement = await createPinLockBundle('4567', {
+        kdfIterations: PIN_LOCK_MIN_KDF_ITERATIONS,
+      })
+      const oldValue = localStorage.getItem(AUTO_LOCK_STATE)
+      account.publicMetadata[AUTO_LOCK_METADATA_KEY] = {
+        timeout_minutes: 1,
+        pin_bundle: replacement,
+      }
+      await unlockAccountStorage(
+        userId,
+        original,
+        { kind: 'pin', pin: '0123' },
+        () => recordActivity(userId, { force: true }),
+      )
+      fireEvent(
+        window,
+        new StorageEvent('storage', {
+          key: AUTO_LOCK_STATE,
+          oldValue,
+          newValue: null,
+        }),
+      )
+      await screen.findByText('Personal session for no organization')
+      expect(account.reload).toHaveBeenCalledOnce()
+      expect(readAutoLockState(userId)).toBeNull()
+      await act(() => vi.advanceTimersByTimeAsync(minute))
+      await screen.findByLabelText('Unlock PIN')
+      expect(readAutoLockState(userId)?.publicKeyHex).toBe(
+        replacement.publicKeyHex,
+      )
     })
 
     function clearActivityInAnotherTab() {

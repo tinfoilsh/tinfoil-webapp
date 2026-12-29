@@ -318,6 +318,7 @@ export function HarnessProvider({
     let resuming = false
     const unsubscribe = subscribeAutoLockEvents(userId, {
       onLocked: () => {
+        if (!readAutoLockState(userId)) return
         encryptionService.clearKey({ persist: false })
         setLockedUserId(userId)
       },
@@ -326,7 +327,12 @@ export function HarnessProvider({
         resuming = true
         void resumeStorageAfterRemoteUnlock(userId).then((resumed) => {
           resuming = false
-          if (!active || !resumed || readAutoLockState(userId)) return
+          if (
+            identity.current !== userId ||
+            !resumed ||
+            readAutoLockState(userId)
+          )
+            return
           void refreshAutoLock(() => {})
           setLockedUserId(null)
         })

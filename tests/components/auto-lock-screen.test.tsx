@@ -87,6 +87,50 @@ describe('AutoLockScreen', () => {
     expect(readLastActivityAt(USER_ID)).not.toBeNull()
   })
 
+  it('retries a failed passkey lookup and cancels the pending lookup on return to PIN entry', async () => {
+    const bundle = await createPinLockBundle('4321', {
+      recoveryKey: crypto.getRandomValues(new Uint8Array(32)),
+      kdfIterations: PIN_LOCK_MIN_KDF_ITERATIONS,
+    })
+    await lockAccountStorage(USER_ID, bundle)
+    const loadPasskeys = vi
+      .fn<(signal: AbortSignal) => Promise<[]>>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(
+        (signal) =>
+          new Promise((_, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), {
+              once: true,
+            })
+          }),
+      )
+      .mockResolvedValueOnce([])
+    render(
+      <AutoLockScreen
+        userId={USER_ID}
+        loadPasskeys={loadPasskeys}
+        config={{ timeout_minutes: 5, pin_bundle: bundle }}
+        onUnlocked={vi.fn()}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot PIN?' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Retry passkey lookup' }),
+    )
+    expect(
+      screen.getByRole('button', { name: /Checking passkeys/ }),
+    ).toBeDisabled()
+    const retry = loadPasskeys.mock.calls[1][0]
+    expect(retry.aborted).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Back to PIN entry' }))
+    expect(retry.aborted).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot PIN?' }))
+    expect(
+      await screen.findByText(/No passkey is registered/),
+    ).toBeInTheDocument()
+    expect(readAutoLockState(USER_ID)?.publicKeyHex).toBe(bundle.publicKeyHex)
+  })
+
   it('clears existing activity when turning off auto-lock after recovery', async () => {
     const dek = await encryptionService.generateKey()
     await encryptionService.setKey(dek)
@@ -223,10 +267,15 @@ describe('AutoLockScreen', () => {
     expect(activityAtUnlock).toBeNull()
 
     // Matching confirm PIN saves and unlocks automatically.
+    const refresh = Promise.withResolvers<void>()
+    reloadMock.mockReturnValueOnce(refresh.promise)
     fireEvent.change(confirmInput, { target: { value: '8888' } })
-
+    await waitFor(() => expect(reloadMock).toHaveBeenCalledOnce())
+    expect(readAutoLockState(USER_ID)?.publicKeyHex).toBe(bundle.publicKeyHex)
+    expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBeNull()
+    expect(activityAtUnlock).toBeNull()
+    refresh.resolve()
     await waitFor(() => expect(onUnlocked).toHaveBeenCalledOnce())
-    expect(reloadMock).toHaveBeenCalledOnce()
     expect(activityAtUnlock).toBeGreaterThan(idleSince)
     expect(localStorage.getItem(USER_ENCRYPTION_KEY)).toBe(dek)
     expect(seenRequest).toMatchObject({
