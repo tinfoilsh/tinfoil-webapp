@@ -1311,7 +1311,7 @@ export interface paths {
     put?: never
     /**
      * Transcribe a recording
-     * @description A recording not transcribed within two minutes fails with UPSTREAM_REFUSED.
+     * @description A recording not transcribed within two minutes fails with UPSTREAM_REFUSED. A recording in which no speech is found answers an empty text, where the speech model alone would write a sentence of its own.
      */
     post: operations['transcriptions']
     delete?: never
