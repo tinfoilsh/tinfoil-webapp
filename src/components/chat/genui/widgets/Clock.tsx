@@ -27,6 +27,7 @@ const MINUTE_HAND_LENGTH = FACE_RADIUS - 25
 const SECOND_HAND_LENGTH = FACE_RADIUS - 18
 
 const RING_SIZE = 220
+const SHORT_DURATION_LENGTH = '00:00'.length
 const RING_CENTER = RING_SIZE / 2
 const RING_RADIUS = 96
 const RING_STROKE = 8
@@ -565,6 +566,7 @@ function CountdownTimer({
   }
 
   const displayTitle = title ?? label ?? 'Timer'
+  const durationText = formatDuration(remaining)
   const scheduledEndTimeMs =
     pausedRemainingMs !== null && !remaining.done
       ? nowMs + pausedRemainingMs
@@ -625,9 +627,14 @@ function CountdownTimer({
                 className="text-highlight transition-[stroke-dashoffset] duration-300 ease-linear"
               />
             </svg>
-            <div className="flex flex-col items-center gap-1 text-center">
-              <p className="font-mono text-6xl font-light tabular-nums tracking-tight text-content-primary dark:text-white">
-                {remaining.done ? '00:00' : formatDuration(remaining)}
+            <div className="flex flex-col items-center gap-1 text-center text-6xl">
+              <p
+                className="font-mono font-light tabular-nums tracking-tight text-content-primary dark:text-white"
+                style={{
+                  fontSize: `${SHORT_DURATION_LENGTH / durationText.length}em`,
+                }}
+              >
+                {durationText}
               </p>
               <p className="inline-flex max-w-40 items-center gap-1.5 text-sm text-content-muted dark:text-white/45">
                 {mode === 'sound' ? (
