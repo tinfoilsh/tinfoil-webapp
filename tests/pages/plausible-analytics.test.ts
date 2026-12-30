@@ -103,6 +103,8 @@ describe('Plausible analytics', () => {
     ['chat root', 'https://chat.tinfoil.sh/chat'],
     ['chat', 'https://chat.tinfoil.sh/chat/chat-id'],
     ['local chat', 'https://chat.tinfoil.sh/chat/local/chat-id'],
+    ['project root', 'https://chat.tinfoil.sh/project'],
+    ['project', 'https://chat.tinfoil.sh/project/project-id'],
     ['project chat', 'https://chat.tinfoil.sh/project/project-id/chat/chat-id'],
   ])('does not send events from %s URLs', (_, url) => {
     const analytics = loadPlausible(url)
@@ -112,7 +114,7 @@ describe('Plausible analytics', () => {
     expect(analytics.fetchMock).not.toHaveBeenCalled()
   })
 
-  it.each(['/chat/local/chat-id', '/newchat/'])(
+  it.each(['/chat/local/chat-id', '/newchat/', '/project/project-id/'])(
     'stops sending events after navigating to %s',
     (privatePath) => {
       const analytics = loadPlausible('https://chat.tinfoil.sh/signin')
