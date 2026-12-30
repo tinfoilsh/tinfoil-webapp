@@ -619,6 +619,40 @@ describe('voice mode', () => {
     expect(page.result.current.active).toBe(false)
   })
 
+  it('marks the words the harness takes as not said to the assistant, as soon as it says so', async () => {
+    const { chat } = voiceChat()
+    await started(chat)
+
+    tell(part('Speaker 2', 'Are you still coming for dinner tonight?'))
+    tell(said('Are you still coming for dinner tonight?'))
+    tell({ type: 'conversation.item.overheard', item_id: 'item-1' })
+    expect(chat.hear).toHaveBeenLastCalledWith(
+      [
+        {
+          speaker: 2,
+          text: 'Are you still coming for dinner tonight?',
+          overheard: true,
+        },
+      ],
+      0,
+    )
+
+    // What is said next is not marked with it.
+    tell(part('Speaker 1', 'Tinfoil, how far is Sydney?', 'item-2'))
+    tell(said('Tinfoil, how far is Sydney?', 'item-2'))
+    expect(chat.hear).toHaveBeenLastCalledWith(
+      [
+        {
+          speaker: 2,
+          text: 'Are you still coming for dinner tonight?',
+          overheard: true,
+        },
+        { speaker: 1, text: 'Tinfoil, how far is Sydney?' },
+      ],
+      0,
+    )
+  })
+
   it('waits again for the reply to what is said after words meant for nobody', async () => {
     fakeTimeouts()
     const { page } = await started()

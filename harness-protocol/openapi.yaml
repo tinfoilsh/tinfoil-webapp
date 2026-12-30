@@ -3624,6 +3624,7 @@ components:
         speaker: {type: integer, minimum: 1, description: "The speaker's number, from 1 in the order the voice session first heard the voices. The numbers start again with each voice session. Absent for a speaker the session could not tell or its client named."}
         name: {type: string, description: "The name of a speaker the voice session's client named."}
         text: {type: string}
+        overheard: {type: boolean, description: "Set for words the voice session took as not said to the assistant, as talk between the people in the room is. A client may show them apart from the words it answered, dimmed for instance. Absent otherwise."}
 
     Research:
       description: |
