@@ -50,6 +50,12 @@ function animation(container: HTMLElement) {
   return container.querySelector('svg')!.parentElement!
 }
 
+function screenOpacity(container: HTMLElement) {
+  return Number.parseFloat(
+    getComputedStyle(container.firstElementChild!).opacity,
+  )
+}
+
 it('keeps the server-rendered ring and open lock out of view before styles load', () => {
   const html = renderToStaticMarkup(<LogoLoading />)
   const { container } = render(
@@ -62,18 +68,20 @@ it('keeps the server-rendered ring and open lock out of view before styles load'
 })
 
 it.each([true, false])(
-  'holds open, closes, then zooms away before revealing Chat (initially loading: %s)',
+  'closes, then grows the lock and ring while the whole screen fades (initially loading: %s)',
   async (initiallyLoading) => {
+    const onFadeStart = vi.fn()
     const onFinished = vi.fn()
+    const callbacks = { onFadeStart, onFinished }
     const view = render(
-      <LogoLoading isLoading={initiallyLoading} onFinished={onFinished} />,
+      <LogoLoading isLoading={initiallyLoading} {...callbacks} />,
     )
     expect(lockPath(view.container)).toBe(OPEN)
     if (initiallyLoading) {
       await act(() => vi.advanceTimersByTimeAsync(ANIMATION_TIMEOUT_MS))
       expect(lockPath(view.container)).toBe(OPEN)
       expect(onFinished).not.toHaveBeenCalled()
-      view.rerender(<LogoLoading isLoading={false} onFinished={onFinished} />)
+      view.rerender(<LogoLoading isLoading={false} {...callbacks} />)
     }
 
     const readyAt = Date.now()
@@ -83,14 +91,21 @@ it.each([true, false])(
     expect(onFinished).not.toHaveBeenCalled()
     await advanceUntil(() => lockPath(view.container) !== OPEN)
     expect(lockPath(view.container)).not.toBe(CLOSED)
+    expect(screenOpacity(view.container)).toBe(1)
+    expect(onFadeStart).not.toHaveBeenCalled()
     expect(onFinished).not.toHaveBeenCalled()
 
-    await advanceUntil(
-      () => Number(animation(view.container).style.opacity) < 1,
-    )
+    await advanceUntil(() => screenOpacity(view.container) < 1)
+    expect(screenOpacity(view.container)).toBeGreaterThan(0)
     expect(lockPath(view.container)).toBe(CLOSED)
+    const group = animation(view.container)
+    expect(group).toContainElement(view.container.querySelector('path'))
+    const scale = group.style.transform.match(/scale\(([^)]+)\)/)
+    expect(Number(scale?.[1])).toBeGreaterThan(1)
+    expect(onFadeStart).toHaveBeenCalledOnce()
     expect(onFinished).not.toHaveBeenCalled()
     await advanceUntil(() => onFinished.mock.calls.length === 1)
+    expect(screenOpacity(view.container)).toBe(0)
     expect(Date.now() - readyAt).toBeLessThanOrEqual(READY_ANIMATION_LIMIT_MS)
     await act(() => vi.advanceTimersByTimeAsync(ANIMATION_TIMEOUT_MS))
     expect(onFinished).toHaveBeenCalledTimes(1)
@@ -100,10 +115,11 @@ it.each([true, false])(
 it('cancels a pending reveal if loading resumes during the zoom', async () => {
   const onFinished = vi.fn()
   const view = render(<LogoLoading isLoading={false} onFinished={onFinished} />)
-  await advanceUntil(() => Number(animation(view.container).style.opacity) < 1)
+  await advanceUntil(() => screenOpacity(view.container) < 1)
   expect(onFinished).not.toHaveBeenCalled()
   view.rerender(<LogoLoading isLoading onFinished={onFinished} />)
   expect(lockPath(view.container)).toBe(OPEN)
+  expect(screenOpacity(view.container)).toBe(1)
   await act(() => vi.advanceTimersByTimeAsync(ANIMATION_TIMEOUT_MS))
   expect(onFinished).not.toHaveBeenCalled()
   view.rerender(<LogoLoading isLoading={false} onFinished={onFinished} />)

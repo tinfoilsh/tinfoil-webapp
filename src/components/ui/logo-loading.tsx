@@ -15,7 +15,7 @@ import {
 const OPEN_HOLD_S = 0.1
 export const LOCK_SWING_DURATION_S = 0.25
 export const ZOOM_OUT_DURATION_S = 0.15
-export const ZOOM_OUT_SCALE = 0.25
+export const ZOOM_OUT_SCALE = 1.25
 
 export const UnlockLoadingContext = createContext<(() => () => void) | null>(
   null,
@@ -34,30 +34,24 @@ const RING_STYLE: CSSProperties & {
 
 function LockAnimation({
   isLoading,
-  onFinished,
+  onSettled,
 }: {
   isLoading: boolean
-  onFinished?: () => void
+  onSettled: (closed: boolean) => void
 }) {
-  const [closed, setClosed] = useState(false)
   const reducedMotion = useReducedMotion()
   const maskId = useId()
 
   return (
     <motion.div
       className="relative flex h-16 w-16 items-center justify-center text-content-primary"
-      initial="waiting"
-      animate={!isLoading && closed ? 'finished' : 'waiting'}
       variants={{
-        waiting: { scale: 1, opacity: 1 },
-        finished: { scale: reducedMotion ? 1 : ZOOM_OUT_SCALE, opacity: 0 },
+        waiting: { scale: 1 },
+        finished: { scale: reducedMotion ? 1 : ZOOM_OUT_SCALE },
       }}
       transition={{
         duration: reducedMotion ? 0 : ZOOM_OUT_DURATION_S,
         ease: 'easeIn',
-      }}
-      onAnimationComplete={(definition) => {
-        if (definition === 'finished' && !isLoading) onFinished?.()
       }}
     >
       <svg
@@ -114,20 +108,24 @@ function LockAnimation({
         startOpen={!reducedMotion}
         delay={OPEN_HOLD_S}
         duration={LOCK_SWING_DURATION_S}
-        onSettled={setClosed}
+        onSettled={onSettled}
         className="h-8 w-8 text-content-primary"
       />
     </motion.div>
   )
 }
 
+type LoadingScreenProps = {
+  isLoading: boolean
+  onFadeStart?: () => void
+  onFinished?: () => void
+}
+
 export function LogoLoading({
   isLoading = true,
+  onFadeStart,
   onFinished,
-}: {
-  isLoading?: boolean
-  onFinished?: () => void
-}) {
+}: Partial<LoadingScreenProps>) {
   const holdUnlock = useContext(UnlockLoadingContext)
   useLayoutEffect(() => {
     if (!holdUnlock) return
@@ -137,22 +135,50 @@ export function LogoLoading({
   if (holdUnlock) return null
 
   return (
+    <LoadingScreen
+      key={isLoading ? 'loading' : 'ready'}
+      isLoading={isLoading}
+      onFadeStart={onFadeStart}
+      onFinished={onFinished}
+    />
+  )
+}
+
+function LoadingScreen({
+  isLoading,
+  onFadeStart,
+  onFinished,
+}: LoadingScreenProps) {
+  const [closed, setClosed] = useState(false)
+  const reducedMotion = useReducedMotion()
+  const fading = !isLoading && closed
+
+  return (
     // The stylesheet's flex display reveals the lock once it can be centered.
-    <div
+    <motion.div
       hidden
-      className="app-shell flex overflow-hidden bg-surface-chat-background"
+      className="app-shell pointer-events-none z-[9999] flex overflow-hidden bg-surface-chat-background"
+      initial="waiting"
+      animate={fading ? 'finished' : 'waiting'}
+      variants={{ waiting: { opacity: 1 }, finished: { opacity: 0 } }}
+      transition={{
+        duration: reducedMotion ? 0 : ZOOM_OUT_DURATION_S,
+        ease: 'easeIn',
+      }}
+      onAnimationStart={(state) => {
+        if (state === 'finished' && fading) onFadeStart?.()
+      }}
+      onAnimationComplete={(state) => {
+        if (state === 'finished' && fading) onFinished?.()
+      }}
     >
       <div className="flex flex-1 items-center justify-center">
-        <LockAnimation
-          key={isLoading ? 'loading' : 'ready'}
-          isLoading={isLoading}
-          onFinished={onFinished}
-        />
+        <LockAnimation isLoading={isLoading} onSettled={setClosed} />
       </div>
       <div className="absolute inset-x-0 bottom-[max(2rem,env(safe-area-inset-bottom))] flex justify-center">
         <Logo className="h-5 w-auto dark:hidden" />
         <Logo dark className="hidden h-5 w-auto dark:block" />
       </div>
-    </div>
+    </motion.div>
   )
 }
