@@ -575,10 +575,6 @@ export function ChatMessages({
     setMounted(true)
   }, [])
 
-  if (!mounted) {
-    return <div className="h-full"></div>
-  }
-
   if (
     messages.length === 0 &&
     !isWaitingForResponse &&
@@ -632,6 +628,10 @@ export function ChatMessages({
         onClearQuote={onClearQuote}
       />
     )
+  }
+
+  if (!mounted) {
+    return <div className="h-full"></div>
   }
 
   // Early return if no model (should never happen)

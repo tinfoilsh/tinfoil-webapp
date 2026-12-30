@@ -78,7 +78,14 @@ import {
 import dynamic from 'next/dynamic'
 import Head from 'next/head'
 import { useRouter } from 'next/router'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Activity,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 
 import { TimerBanner } from '@tinfoil/chat-ui/timer-banner'
 import {
@@ -2888,11 +2895,10 @@ export function ChatInterface({
       </div>
     )
 
-  if (!session || !logoAnimDone) {
-    return (
-      <LogoLoading isLoading={!session} onFinished={handleLogoAnimFinished} />
-    )
-  }
+  const loadingScreen = (
+    <LogoLoading isLoading={!session} onFinished={handleLogoAnimFinished} />
+  )
+  if (!session || (!logoAnimDone && !showEmptyChatGrid)) return loadingScreen
 
   const showChatLoading = isChatHydrating && !historyProblem
   // The hourly limit, or the API credits that pay past it in its place.
@@ -3181,7 +3187,7 @@ export function ChatInterface({
     </>
   )
 
-  return (
+  const chatShell = (
     <div
       className="app-shell flex overflow-hidden bg-surface-chat-background"
       onDragEnter={handleGlobalDragEnter}
@@ -4174,5 +4180,16 @@ export function ChatInterface({
         isSignedIn={!!isSignedIn}
       />
     </div>
+  )
+
+  // Prepare the welcome screen while the lock closes. Activity defers focus
+  // and the privacy and verification animations until the UI is visible.
+  return (
+    <>
+      {!logoAnimDone && loadingScreen}
+      <Activity mode={logoAnimDone ? 'visible' : 'hidden'}>
+        {chatShell}
+      </Activity>
+    </>
   )
 }
