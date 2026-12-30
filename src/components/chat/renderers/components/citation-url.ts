@@ -1,6 +1,7 @@
 import type { Message } from '@/components/chat/types'
 
 const FETCHED_PAGE_TITLE = 'Fetched page'
+const DOWNLOADED_FILE_TITLE = 'Downloaded file'
 
 const INVISIBLE_RUNES = /[\p{Cf}\u2028\u2029]/gu
 const PERCENT_ESCAPE = /%([0-9a-f]{2})/gi
@@ -64,7 +65,11 @@ export function normalizeCitationUrl(raw: string): string {
 
 function hasRealTitle(title: string | undefined): boolean {
   const trimmed = title?.trim() ?? ''
-  return trimmed !== '' && trimmed !== FETCHED_PAGE_TITLE
+  return (
+    trimmed !== '' &&
+    trimmed !== FETCHED_PAGE_TITLE &&
+    trimmed !== DOWNLOADED_FILE_TITLE
+  )
 }
 
 export function addCitationSource(
@@ -123,6 +128,12 @@ function collectMessageSources(
     } else if (block.type === 'url_fetches') {
       for (const fetch of block.fetches) {
         for (const source of fetch.sources ?? []) {
+          sources.push(source)
+        }
+      }
+    } else if (block.type === 'web_download') {
+      for (const download of block.downloads) {
+        for (const source of download.sources ?? []) {
           sources.push(source)
         }
       }

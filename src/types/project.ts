@@ -32,6 +32,8 @@ export interface ProjectDocument {
   // Whether the uploaded file is kept, to download as it was uploaded. A
   // document stored before files were kept has only its text.
   hasFile?: StoredProjectDocument['hasFile']
+  hasText?: StoredProjectDocument['hasText']
+  promotedFrom?: StoredProjectDocument['promotedFrom']
 }
 
 export interface CreateProjectData {

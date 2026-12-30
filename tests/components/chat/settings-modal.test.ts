@@ -141,6 +141,7 @@ describe('import outcome across split files', () => {
         status: { status: 'running', imported: 2, failed: 0, total: 9 },
         fileIndex: 2,
         imported: 7,
+        projectsImported: 0,
         skipped: 0,
         interrupted: false,
         warnings: [],
@@ -171,6 +172,7 @@ describe('import outcome across split files', () => {
         },
         fileIndex: 0,
         imported: 0,
+        projectsImported: 0,
         skipped: 0,
         interrupted: false,
         warnings: [],
@@ -199,6 +201,7 @@ describe('import outcome across split files', () => {
         status: { status: 'running', imported: 3, failed: 0, total: 8 },
         fileIndex: 1,
         imported: 4,
+        projectsImported: 0,
         skipped: 0,
         interrupted: true,
         warnings: [],
@@ -322,7 +325,7 @@ describe('import progress', () => {
     ).toEqual({
       title: 'Importing file 1 of 2...',
       detail:
-        '3 of 12 chats. Keep this page open until every file has started.',
+        '3 of 12 items. Keep this page open until every file has started.',
       percent: 25,
     })
   })

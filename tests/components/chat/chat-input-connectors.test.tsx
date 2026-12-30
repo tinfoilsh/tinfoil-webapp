@@ -262,6 +262,11 @@ describe('the composer’s plugins', () => {
   })
 
   it('uses the catalog site for icons before Settings opens and keeps custom servers distinct', async () => {
+    const catalogSession = {
+      ...session,
+      features: { ...session.features, connectorCatalog: true },
+    }
+    signIn({ cloud: true, session: catalogSession })
     const cloudflare: Connector = {
       ...NOTION,
       name: 'Cloudflare Developer Platform',
@@ -287,9 +292,32 @@ describe('the composer’s plugins', () => {
       async (path: string, input: Record<string, string>) => {
         switch (path) {
           case '/v1/session':
-            return structuredClone(session)
+            return structuredClone(catalogSession)
           case '/v1/connectors/list':
             return { connectors: [cloudflare, excalidraw, custom] }
+          case '/v1/connectors/catalog':
+            return {
+              connectors: [
+                {
+                  id: 'cloudflare',
+                  name: 'Cloudflare Developer Platform',
+                  url: cloudflare.url,
+                  vendor: 'Cloudflare',
+                  website: 'https://cloudflare.com/',
+                  description: '',
+                  categories: ['Developer tools'],
+                },
+                {
+                  id: 'excalidraw',
+                  name: 'Excalidraw',
+                  url: excalidraw.url,
+                  vendor: 'Excalidraw',
+                  website: 'https://github.com/excalidraw',
+                  description: '',
+                  categories: ['Creative'],
+                },
+              ],
+            }
           case '/v1/metadata/favicon':
             return {
               status: 'found',
@@ -436,5 +464,61 @@ describe('the composer’s plugins', () => {
 
     await waitFor(() => expect(notion).toHaveAttribute('aria-checked', 'false'))
     expect(lists()).toHaveLength(3)
+  })
+
+  it('opens the input options menu on hover without stealing textarea focus, and confirms on click', async () => {
+    const inputRef = createRef<HTMLTextAreaElement>()
+    render(
+      <ChatInput
+        chatId="chat-1"
+        input=""
+        setInput={vi.fn()}
+        handleSubmit={vi.fn()}
+        loadingState="idle"
+        cancelGeneration={vi.fn()}
+        inputRef={inputRef}
+        handleInputFocus={vi.fn()}
+        inputMinHeight="40px"
+        isDarkMode={false}
+        connectors={{ available: true, onManage: vi.fn() }}
+      />,
+    )
+    inputRef.current?.focus()
+    expect(document.activeElement).toBe(inputRef.current)
+
+    const trigger = screen.getByRole('button', { name: 'Input options' })
+    fireEvent.pointerEnter(trigger, { pointerType: 'mouse' })
+    fireEvent.mouseEnter(trigger)
+    expect(
+      await screen.findByRole('menu', { name: 'Input options' }),
+    ).toBeInTheDocument()
+    expect(document.activeElement).toBe(inputRef.current)
+
+    // Escape dismisses a hover-opened menu even while focus stays in the textarea.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(
+      screen.queryByRole('menu', { name: 'Input options' }),
+    ).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(inputRef.current)
+
+    // Hover again, then click the trigger to confirm open and transfer focus.
+    fireEvent.pointerEnter(trigger, { pointerType: 'mouse' })
+    fireEvent.mouseEnter(trigger)
+    expect(
+      await screen.findByRole('menu', { name: 'Input options' }),
+    ).toBeInTheDocument()
+    fireEvent.click(trigger, { detail: 1 })
+    expect(
+      screen.getByRole('menuitem', { name: 'Add files or photos' }),
+    ).toHaveFocus()
+
+    // Pressing Escape dismisses and returns focus to the trigger.
+    fireEvent.keyDown(screen.getByRole('menu', { name: 'Input options' }), {
+      key: 'Escape',
+    })
+    expect(
+      screen.queryByRole('menu', { name: 'Input options' }),
+    ).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(trigger)
   })
 })

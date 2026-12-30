@@ -23,7 +23,18 @@ import { PanelConnection } from '../src/panel-connection'
 import { TaskStore } from '../src/storage'
 import { withTabStorage } from './tab-fixture'
 
-vi.mock('@clerk/chrome-extension', () => ({ useUser: () => ({ user: null }) }))
+const clerk = vi.hoisted(() => ({
+  useUser: vi.fn<
+    () => {
+      user: null | {
+        id: string
+        unsafeMetadata: Record<string, boolean>
+        updateMetadata: ReturnType<typeof vi.fn>
+      }
+    }
+  >(),
+}))
+vi.mock('@clerk/chrome-extension', () => clerk)
 
 // Every byte value, which a recording is free to hold.
 const RECORDING = Uint8Array.from({ length: 256 }, (_, byte) => byte)
@@ -52,6 +63,7 @@ let connections: number
 let onConnect: () => void
 
 beforeEach(() => {
+  clerk.useUser.mockReturnValue({ user: null })
   fakeBrowser.reset()
   sent = []
   connections = 0
@@ -376,6 +388,20 @@ test('a task the hourly limit stopped counts down to the reset, and offers to go
 })
 
 test('the hourly limit gives way to the offer of API credits, and comes back only if the user declines it', async () => {
+  const updateMetadata = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue({
+      id: 'alice',
+      unsafeMetadata: { api_credits_enabled_personal: true },
+    })
+  clerk.useUser.mockReturnValue({
+    user: {
+      id: 'alice',
+      unsafeMetadata: { api_credits_enabled_personal: false },
+      updateMetadata,
+    },
+  })
   vi.stubGlobal('browser', fakeBrowser)
   vi.stubGlobal('chrome', {
     runtime: { ...chrome.runtime, getURL: fakeBrowser.runtime.getURL },
@@ -413,30 +439,46 @@ test('the hourly limit gives way to the offer of API credits, and comes back onl
     },
   })
   const offer = () =>
-    screen.queryByRole('region', { name: 'Keep chatting with API credits?' })
+    screen.queryByRole('region', { name: /continue with API credits/i })
   act(() =>
     answer({ type: 'state', view: limited({ mode: 'offered', until }) }),
   )
-  fireEvent.click(screen.getByRole('button', { name: 'Use API credits' }))
   expect(offer()).toBeInTheDocument()
   expect(screen.queryByText(error)).toBeNull()
 
   fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
+  expect(updateMetadata).not.toHaveBeenCalled()
   expect(offer()).toBeNull()
   expect(screen.getByText(error)).toBeInTheDocument()
 
+  act(() =>
+    answer({
+      type: 'state',
+      view: { tasks: [], verified: true, credits: { mode: 'offered', until } },
+    }),
+  )
+  expect(offer()).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Use API credits' }))
+  expect(offer()).toBeInTheDocument()
+  act(() =>
+    answer({ type: 'state', view: limited({ mode: 'offered', until }) }),
+  )
   const accept = () =>
-    fireEvent.click(
-      within(offer()!).getByRole('button', { name: 'Use API credits' }),
-    )
+    fireEvent.click(within(offer()!).getByRole('button', { name: 'Continue' }))
   const accepted = () => {
     const commands = sent.filter((entry) => entry.type === 'command')
     return commands.at(-1)!
   }
   accept()
+  await screen.findByText(/Couldn’t save your API credit setting/)
+  expect(accepted()).toBeUndefined()
+  expect(updateMetadata).toHaveBeenCalledWith({
+    unsafeMetadata: { api_credits_enabled_personal: true },
+  })
+  accept()
+  await waitFor(() => expect(accepted()).toBeDefined())
   expect(toWorkerSchema.parse(accepted())).toMatchObject({
-    command: { kind: 'acceptCredits' },
+    command: { kind: 'acceptCredits', until },
   })
   // The offer stays answered while the worker takes it up.
   const declining = () =>
@@ -446,16 +488,14 @@ test('the hourly limit gives way to the offer of API credits, and comes back onl
 
   // An acceptance that fails leaves the offer to accept again.
   const failed = accepted()
-  act(() =>
-    answer({ type: 'result', id: failed.id!, error: 'Try again shortly.' }),
-  )
+  act(() => answer({ type: 'result', id: failed.id!, error }))
   await waitFor(() => expect(declining()).toBeEnabled())
   // The failure shows, and the limit still holds the task until its reset.
-  expect(screen.getByText('Try again shortly.')).toBeInTheDocument()
+  expect(screen.getByText(error)).toBeInTheDocument()
   expect(screen.getByText(/^Resets in/)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Resume task' })).toBeNull()
   accept()
-  expect(accepted().id).not.toBe(failed.id)
+  await waitFor(() => expect(accepted().id).not.toBe(failed.id))
 
   // The credits are in use before the task the limit stopped goes on.
   act(() =>
@@ -901,7 +941,13 @@ test('a connection the worker closed is made again, and what waited on the old o
   disconnect()
   await vi.waitFor(() => expect(connections).toBe(3))
   expect(sent).toEqual([
-    { type: 'hello', owner: 'alice', windowId: WINDOW, shown: 'task' },
+    {
+      type: 'hello',
+      owner: 'alice',
+      windowId: WINDOW,
+      shown: 'task',
+      reconnecting: true,
+    },
   ])
   close()
 })
@@ -962,6 +1008,51 @@ test('a connection that lasted is made again at once, however often the worker i
   close()
 })
 
+test('a draft survives panel handoff, early keystrokes before hello, and worker reconnects', async () => {
+  vi.useFakeTimers()
+  const { connection, close } = connected()
+  // User starts typing in the newly opened panel before the worker answers hello.
+  connection.setDraft('world')
+  answer({ type: 'state', view: STATE })
+  answer({ type: 'draft', text: 'hello ' })
+  expect(connection.draftSnapshot()).toBe('hello world')
+  expect(sent).toContainEqual({ type: 'draft', text: 'hello world' })
+
+  // A worker restart with no in-memory draft (fresh: true) restores this
+  // panel's draft without duplicating it.
+  await vi.advanceTimersByTimeAsync(PANEL_SETTLED_MS)
+  disconnect()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(connections).toBe(2)
+  answer({ type: 'state', view: STATE })
+  answer({ type: 'draft', text: '', fresh: true })
+  expect(connection.draftSnapshot()).toBe('hello world')
+  expect(sent).toContainEqual({ type: 'draft', text: 'hello world' })
+
+  // Reconnecting to a worker whose draft was updated by another panel adopts
+  // the newer draft rather than clobbering it.
+  await vi.advanceTimersByTimeAsync(PANEL_SETTLED_MS)
+  disconnect()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(connections).toBe(3)
+  answer({ type: 'state', view: STATE })
+  answer({ type: 'draft', text: 'from sibling panel' })
+  expect(connection.draftSnapshot()).toBe('from sibling panel')
+
+  // Clearing the composer while disconnected replays the empty draft on
+  // reconnect so the old text does not reappear.
+  await vi.advanceTimersByTimeAsync(PANEL_SETTLED_MS)
+  disconnect()
+  connection.setDraft('')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(connections).toBe(4)
+  expect(sent).toContainEqual({ type: 'draft', text: '' })
+  answer({ type: 'state', view: STATE })
+  answer({ type: 'draft', text: 'from sibling panel' })
+  expect(connection.draftSnapshot()).toBe('')
+  close()
+})
+
 test('a panel whose place another account took leaves it the worker, and says so', async () => {
   vi.useFakeTimers()
   const { connection, close } = connected()
@@ -993,6 +1084,34 @@ test('a panel out of sight connects again only once it is looked at', async () =
   // Looking at it again later connects no second time.
   document.dispatchEvent(new Event('visibilitychange'))
   expect(connections).toBe(2)
+  close()
+})
+
+test('a hidden panel reconnects for a recurring check without waiting for visibility', async () => {
+  vi.useFakeTimers()
+  const { close } = connected()
+  const view = askedView({})
+  view.task!.timer = {
+    id: 'timer',
+    reason: 'Check delivery',
+    fireAt: new Date(Date.now() + 60_000).toISOString(),
+    repeat: true,
+    delaySeconds: 60,
+  }
+  answer({ type: 'state', view })
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  disconnect()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(connections).toBe(2)
+  expect(sent).toEqual([
+    {
+      type: 'hello',
+      owner: 'alice',
+      windowId: WINDOW,
+      shown: view.task!.id,
+      reconnecting: true,
+    },
+  ])
   close()
 })
 

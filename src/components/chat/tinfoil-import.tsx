@@ -1,9 +1,16 @@
-import { restoreBackup, type RestoreResult } from '@/services/harness/archives'
+import { cn } from '@/components/ui/utils'
+import {
+  importTinfoilArchive,
+  type RestoreResult,
+} from '@/services/harness/archives'
 import {
   describeArchiveError,
   describeImportFailure,
 } from '@/services/harness/import-failure-copy'
+import { logError } from '@/utils/error-handling'
+import { ArrowUpTrayIcon } from '@heroicons/react/24/outline'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { isExportManifest } from './import-manifest'
 
 const INITIAL_RESTORE_PHASE = 'uploading'
 // The kinds of cloud data a restore's job counts, as the user reads them.
@@ -16,8 +23,8 @@ const RESTORED_KIND_LABELS = new Map([
 function restoreMessage(result: RestoreResult, refreshFailed: boolean) {
   if (refreshFailed)
     return result.state === 'partial'
-      ? 'Backup restored with warnings, but chats could not be refreshed. Reload to see restored chats.'
-      : 'Backup restored successfully, but chats could not be refreshed. Reload to see restored chats.'
+      ? 'Import finished with warnings. Reload to see imported chats.'
+      : 'Import complete. Reload to see imported chats.'
   switch (result.state) {
     case 'pending':
       return "The cloud restore is still running. We'll email you when it finishes."
@@ -29,20 +36,24 @@ function restoreMessage(result: RestoreResult, refreshFailed: boolean) {
         'backup_restore',
       )}`
     case 'partial':
-      return 'Backup restored with warnings.'
+      return 'Import finished with warnings.'
     case 'completed':
-      return 'Backup restored successfully.'
+      return 'Import complete.'
   }
 }
 
-export function NativeBackupRestore({
-  available,
+export function TinfoilImport({
   ownerId,
+  isDarkMode = true,
+  disabled,
+  onBusyChange,
   onChatsUpdated,
   onProjectsUpdated,
 }: {
-  available?: boolean
   ownerId?: string
+  isDarkMode?: boolean
+  disabled?: boolean
+  onBusyChange?: (busy: boolean) => void
   onChatsUpdated?: () => void | Promise<void>
   // A backup can restore projects as well as chats.
   onProjectsUpdated?: () => void | Promise<void>
@@ -51,8 +62,9 @@ export function NativeBackupRestore({
   const controller = useRef<AbortController | null>(null)
   const started = useRef(false)
   const dismissed = useRef(false)
-  const guard = useRef({ available, ownerId })
+  const guard = useRef(ownerId)
   const [busy, setBusy] = useState(false)
+  const [stored, setStored] = useState(0)
   const [phase, setPhase] = useState(INITIAL_RESTORE_PHASE)
   const [result, setResult] = useState<RestoreResult | null>(null)
   const [message, setMessage] = useState<string | null>(null)
@@ -60,35 +72,50 @@ export function NativeBackupRestore({
   // prettier-ignore
   useEffect(() => () => { if (!started.current) controller.current?.abort() }, [])
   useLayoutEffect(() => {
-    const changed =
-      guard.current.available !== available || guard.current.ownerId !== ownerId
-    guard.current = { available, ownerId }
-    if (changed) {
+    if (guard.current !== ownerId) {
+      guard.current = ownerId
       controller.current?.abort()
       controller.current = null
       if (input.current) input.current.value = ''
       started.current = false
       dismissed.current = false
+      onBusyChange?.(false)
       setBusy(false)
       setPhase(INITIAL_RESTORE_PHASE)
       setResult(null)
       setMessage(null)
     }
-  }, [available, ownerId])
+  }, [ownerId, onBusyChange])
 
   const restore = async (file: File) => {
-    if (!ownerId) return
+    if (!ownerId || disabled || busy) return
+    if (isExportManifest(file)) {
+      if (input.current) input.current.value = ''
+      setResult(null)
+      setMessage(
+        'Select a Tinfoil export or open your Claude manifest under Import from Claude.',
+      )
+      return
+    }
     const current = new AbortController()
     controller.current = current
     const isCurrent = () =>
       controller.current === current && !current.signal.aborted
     started.current = false
     dismissed.current = false
+    onBusyChange?.(true)
     setBusy(true)
+    setStored(0)
     setResult(null)
     setMessage(null)
+    let imported = 0
     try {
-      const next = await restoreBackup(file, current.signal, {
+      const next = await importTinfoilArchive(file, current.signal, {
+        onStored: (count) => {
+          if (!isCurrent()) return
+          imported = count
+          setStored(count)
+        },
         onStarted: (status) => {
           if (!isCurrent()) return
           started.current = true
@@ -99,12 +126,13 @@ export function NativeBackupRestore({
       })
       if (!isCurrent()) return
       let refreshFailed = false
-      if (next.state === 'completed' || next.state === 'partial') {
+      const finished = next.state === 'completed' || next.state === 'partial'
+      if (finished || next.stored > 0) {
         try {
           await onChatsUpdated?.()
-          await onProjectsUpdated?.()
+          if (isCurrent() && finished) await onProjectsUpdated?.()
         } catch {
-          refreshFailed = true
+          refreshFailed = finished
         }
       }
       if (!isCurrent()) return
@@ -113,31 +141,52 @@ export function NativeBackupRestore({
         setMessage(restoreMessage(next, refreshFailed))
       }
     } catch (cause) {
-      if (isCurrent())
-        setMessage(
-          describeArchiveError(cause) ??
-            (cause instanceof Error ? cause.message : 'Restore failed'),
-        )
+      if (!isCurrent()) return
+      const failure =
+        describeArchiveError(cause) ??
+        (cause instanceof Error ? cause.message : 'Import failed')
+      setMessage(
+        imported
+          ? `${failure} ${imported} ${imported === 1 ? 'chat was' : 'chats were'} imported before the error.`
+          : failure,
+      )
+      if (imported) {
+        try {
+          await onChatsUpdated?.()
+        } catch (error) {
+          logError('Failed to refresh partially imported chats', error, {
+            component: 'TinfoilImport',
+          })
+        }
+      }
     } finally {
       if (controller.current === current) {
         controller.current = null
+        onBusyChange?.(false)
         setBusy(false)
         if (input.current) input.current.value = ''
       }
     }
   }
 
-  if (!available) return null
+  if (!ownerId) return null
+  const progress = started.current
+    ? `Enclave restore: ${phase}...`
+    : stored
+      ? `${stored} ${stored === 1 ? 'chat' : 'chats'} imported so far`
+      : 'Uploading file...'
 
   return (
-    <div className="rounded-lg border border-border-subtle bg-surface-sidebar p-4">
-      <p className="font-aeonik-fono text-xs text-highlight">
-        Warning: plaintext backup with sensitive data. Use a trusted archive.
-      </p>
+    <div className="space-y-3">
+      <div className="font-aeonik-fono text-xs text-content-muted">
+        Select a Tinfoil export, backup, or recovery file (ZIP or JSON). Backups
+        keep local chats on this device.
+      </div>
       <input
         ref={input}
         type="file"
-        accept=".zip,application/zip"
+        accept=".json,.zip,application/zip"
+        disabled={busy || disabled}
         className="hidden"
         onChange={(event) => {
           const file = event.target.files?.[0]
@@ -146,16 +195,25 @@ export function NativeBackupRestore({
       />
       <button
         type="button"
-        disabled={busy}
+        disabled={busy || disabled}
         onClick={() => input.current?.click()}
-        className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors hover:bg-surface-chat disabled:cursor-not-allowed disabled:opacity-60"
+        className={cn(
+          'flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle px-4 py-2.5 text-sm font-medium transition-colors',
+          busy || disabled
+            ? 'cursor-not-allowed opacity-50'
+            : 'hover:bg-surface-chat',
+          isDarkMode
+            ? 'bg-surface-chat text-content-primary'
+            : 'bg-surface-sidebar text-content-primary',
+        )}
       >
-        Restore Tinfoil Backup
+        <ArrowUpTrayIcon className="h-4 w-4" aria-hidden="true" />
+        Select File
       </button>
       {busy && !dismissed.current && (
         <div className="mt-3 flex items-center justify-between text-xs text-content-muted">
           {/* prettier-ignore */}
-          <span>{started.current ? `Enclave restore: ${phase}...` : 'Uploading backup...'}</span>
+          <span>{progress}</span>
           <button
             type="button"
             className="font-medium text-content-primary hover:underline"

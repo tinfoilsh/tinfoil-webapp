@@ -23,6 +23,8 @@ export interface ThreadPatch {
   model?: string
   presetId?: string | null
   webSearchEnabled?: boolean
+  reasoningEffort?: string | null
+  thinkingEnabled?: boolean | null
   pinned?: boolean
   projectId?: string | null
 }
@@ -91,6 +93,7 @@ export interface ThreadStore {
   ): Promise<Response>
   // The key a turn and its run carry; reading it may refuse.
   runKey(): { key?: string }
+  bunkerInput(): Pick<Turn, 'bunker'>
   // A turn of the chat: the fields every turn has, and the action's own.
   prepareTurn(
     threadId: string,
@@ -159,6 +162,8 @@ export function cloudThreads(
   // The chats deleted here, which a change answered after the deletion
   // does not list again.
   const deleted = new Set<string>()
+  const bunkerInput = (): Pick<Turn, 'bunker'> =>
+    api.bunkerEnabled ? { bunker: true } : {}
   // The harness changes a stored chat's message and answers with its
   // latest window.
   const changeMessage = async (
@@ -243,19 +248,23 @@ export function cloudThreads(
         { signal },
       ),
     runKey: () => ({ key: api.key() }),
+    bunkerInput,
     async prepareTurn(threadId, { defaults, fields, key }, settings) {
       const { first, presetChosen, presetId, projectId } = settings
+      const { bunker: _fieldBunker, ...turnFields } = fields
       const input: Turn = {
         ...defaults,
         ...key,
+        ...bunkerInput(),
         threadId,
-        projectId: first ? projectId : undefined,
+        projectId: first && api.cloud ? projectId : undefined,
         // The harness starts a stored chat with the default prompt when its
         // first turn names none, and keeps a first turn's choice, null too.
         presetId: first && presetChosen ? presetId : undefined,
-        ...fields,
+        ...turnFields,
       }
-      return { input, resend: { ...input, key: undefined } }
+      const { bunker: _bunker, ...resend } = input
+      return { input, resend: { ...resend, key: undefined } }
     },
     liveRun: (thread) => thread.activeRun ?? undefined,
     async follow(threadId, runId) {

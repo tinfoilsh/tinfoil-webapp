@@ -25,6 +25,7 @@ import {
   reviewActions,
 } from '../settings'
 import { TaskStore } from '../storage'
+import { chromeTimerScheduler, parseTimerAlarmName } from '../timers'
 
 // The chat service's client, which names the extension and its version to
 // the chat service.
@@ -41,6 +42,13 @@ function harnessClient(getToken: GetToken) {
 
 export default defineBackground(() => {
   const store = new TaskStore()
+  const dispatchTimer = (owner: string, taskId: string) => {
+    // An alarm can start the worker before the panel reconnects. Only the
+    // chat's controller may change the saved timer.
+    void panels
+      .fireTimer(owner, taskId)
+      .catch((cause) => logError('Unable to fire scheduled timer', cause))
+  }
   const panels = new PanelHost(
     (owner) => {
       const chats = new AccountChats(store, owner)
@@ -81,6 +89,7 @@ export default defineBackground(() => {
           async () =>
             (await chrome.tabs.query({ active: true, windowId: window() }))[0]
               ?.id,
+          chromeTimerScheduler(owner, (taskId) => dispatchTimer(owner, taskId)),
         )
     },
     ({ session, verified }) =>
@@ -157,6 +166,13 @@ export default defineBackground(() => {
         logError('Unable to stop the tasks of the window in front', cause),
       )
   })
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    const target = parseTimerAlarmName(alarm.name)
+    if (!target) return
+    dispatchTimer(target.owner, target.taskId)
+  })
+  self.addEventListener('offline', () => panels.refreshTimers())
+  self.addEventListener('online', () => panels.refreshTimers())
   chrome.runtime.onConnect.addListener((port) => {
     const sender = port.sender
     const url = new URL(sender?.url || 'about:blank')

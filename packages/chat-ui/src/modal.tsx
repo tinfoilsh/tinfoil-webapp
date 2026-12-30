@@ -1,7 +1,8 @@
 import { Dialog, Transition } from '@headlessui/react'
 import { TfBoxX } from '@tinfoilsh/tinfoil-icons'
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, useState, type CSSProperties, type ReactNode } from 'react'
 import { Button } from './button'
+import { useDialogEnterToConfirm } from './use-dialog-enter'
 import { cn } from './utils'
 
 interface ModalProps {
@@ -12,11 +13,15 @@ interface ModalProps {
   className?: string
   /** Extra classes merged into the backdrop overlay */
   overlayClassName?: string
+  /** Extra styles merged into the fixed centering container around the panel */
+  containerStyle?: CSSProperties
   showCloseButton?: boolean
   /** When false, clicking the overlay or pressing Escape does not close the modal */
   dismissible?: boolean
   /** When true, nothing closes the modal and its close button is disabled, as while it waits on an answer */
   closeDisabled?: boolean
+  /** When false, pressing Enter does not automatically trigger the primary action */
+  enterToConfirm?: boolean
 }
 
 const noop = () => {}
@@ -27,10 +32,15 @@ export function Modal({
   children,
   className,
   overlayClassName,
+  containerStyle,
   showCloseButton = true,
   dismissible = true,
   closeDisabled = false,
+  enterToConfirm = true,
 }: ModalProps) {
+  const [panelElement, setPanelElement] = useState<HTMLElement | null>(null)
+  useDialogEnterToConfirm(panelElement, isOpen && enterToConfirm)
+
   return (
     <Transition appear show={isOpen} as={Fragment}>
       <Dialog
@@ -50,7 +60,7 @@ export function Modal({
           <div className={cn('fixed inset-0 bg-black/50', overlayClassName)} />
         </Transition.Child>
 
-        <div className="fixed inset-0 overflow-y-auto">
+        <div className="fixed inset-0 overflow-y-auto" style={containerStyle}>
           <div className="flex min-h-full items-center justify-center p-4 text-center">
             <Transition.Child
               as={Fragment}
@@ -62,11 +72,13 @@ export function Modal({
               leaveTo="opacity-0 scale-95"
             >
               <Dialog.Panel
+                ref={setPanelElement}
                 className={cn(
                   'relative w-full max-w-md transform overflow-hidden rounded-site-lg border border-border-subtle bg-surface-card p-6 text-left align-middle shadow-xl transition-all',
                   className,
                 )}
               >
+                {children}
                 {showCloseButton && (
                   <Button
                     variant="ghost"
@@ -79,7 +91,6 @@ export function Modal({
                     <TfBoxX aria-hidden="true" />
                   </Button>
                 )}
-                {children}
               </Dialog.Panel>
             </Transition.Child>
           </div>

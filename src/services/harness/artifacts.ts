@@ -81,6 +81,12 @@ export const listedVersion = (
   versions: boolean,
 ) => (versions ? { artifactId } : { threadId, messageId, toolCallId })
 
+export const artifactDrawing = ({
+  threadId,
+  messageId,
+  toolCallId,
+}: Artifact) => ({ threadId, messageId, toolCallId })
+
 // The versions a stored chat's replies drew, each with the artifact it is a
 // version of and that artifact's latest version when another is newer.
 export const listThreadArtifacts = (

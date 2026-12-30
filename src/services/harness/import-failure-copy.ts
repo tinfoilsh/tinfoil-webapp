@@ -25,13 +25,13 @@ const IMPORT_FAILURE_COPY: Record<
     timeout:
       'The restore ran out of time before finishing. Cloud items already restored were kept; reselect the archive to continue with the rest.',
     invalid_archive:
-      'The archive could not be read as a Tinfoil backup. Export a new backup and try again.',
+      'The file could not be read as a Tinfoil export or backup. Select the original ZIP or JSON file and try again.',
     limit_exceeded:
-      'The backup is larger than the restore limits allow. Try restoring from a smaller backup.',
+      'The file is larger than the import limits allow. Try a smaller export or backup.',
     key_mismatch:
       'The encryption key used for the restore no longer matches the key on your account. Nothing was written; try the restore again.',
     internal:
-      'Something went wrong on our side while restoring the backup. Please try again.',
+      'Something went wrong on our side while importing the file. Please try again.',
   },
 }
 
@@ -58,7 +58,7 @@ const ARCHIVE_ERROR_COPY: Record<string, string> = {
   [ERROR_CODES.tempSpaceBusy]:
     'The chat service is busy with other archives. Try again shortly.',
   [ERROR_CODES.projectsRequireCloud]:
-    'This file includes projects, which are kept in the cloud. Turn on cloud sync, then try again.',
+    'This import accepts chats only. Select the conversations ZIP or JSON files.',
   [ERROR_CODES.importInvalid]:
     'This file could not be read. Select a Tinfoil backup or a ChatGPT, Claude, or Tinfoil export as you downloaded it.',
   [ERROR_CODES.importTooLarge]:

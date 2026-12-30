@@ -1,9 +1,18 @@
+import { BunkerPanelProvider } from '@/components/chat/bunker-panel-context'
+import { BunkerStepProcess } from '@/components/chat/renderers/components/BunkerStepProcess'
 import {
   WorkProcess,
   type WorkBlock,
 } from '@/components/chat/renderers/components/WorkProcess'
 import type { URLFetchState } from '@/components/chat/types'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { client } from '../../harness-fixture'
 
@@ -232,6 +241,50 @@ describe('WorkProcess once the run has finished', () => {
     expect(getHeader()).toHaveTextContent(new RegExp(`^${label}$`))
   })
 
+  it('renders folded narration inside expanded details without changing the summary label', () => {
+    renderWork([
+      {
+        type: 'bunker_step',
+        id: 'b0',
+        tool: 'remote_bash',
+        summary: 'Rendering charts',
+        status: 'completed',
+      },
+      {
+        type: 'content',
+        id: 'c1',
+        content: 'All six files are written. Now checking the renders.',
+      },
+      {
+        type: 'bunker_step',
+        id: 'b2',
+        tool: 'bunker_view_image',
+        summary: 'Checking rendered charts',
+        status: 'completed',
+      },
+    ])
+
+    const header = screen.getByRole('button', {
+      name: 'Worked in a Tinfoil Bunker',
+    })
+    const details = document.getElementById(
+      header.getAttribute('aria-controls') ?? '',
+    ) as HTMLElement
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(details).toHaveAttribute('inert')
+
+    fireEvent.click(header)
+
+    expect(header).toHaveAttribute('aria-expanded', 'true')
+    expect(header).toHaveAccessibleName('Worked in a Tinfoil Bunker')
+    expect(details).not.toHaveAttribute('inert')
+    expect(
+      within(details).getByText(
+        'All six files are written. Now checking the renders.',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('names a research by its searches and the links it read', () => {
     render(
       <WorkProcess
@@ -251,6 +304,259 @@ describe('WorkProcess once the run has finished', () => {
     expect(getHeader()).toHaveTextContent(
       /^Researched with 2 searches and read 3 links$/,
     )
+  })
+
+  it('summarizes and expands web_download, research_subtopics, research_steer and Bunker steps in a research run', () => {
+    const openBunker = vi.fn()
+    render(
+      <BunkerPanelProvider
+        value={{ open: openBunker, shownStepIds: new Set() }}
+      >
+        <WorkProcess
+          blocks={[
+            search('s1', {
+              state: {
+                query: 'maine lighthouses',
+                status: 'completed',
+                promptInjection: { status: 'passed', passed: 1 },
+                sources: [
+                  {
+                    title: 'Maine',
+                    url: 'https://lights.test/maine',
+                    injectionCheck: 'passed',
+                  },
+                ],
+              },
+            }),
+            read('r1', ['completed'], {
+              fetches: [
+                {
+                  id: 'r1-0',
+                  url: 'https://lights.test/maine',
+                  status: 'completed',
+                  injectionCheck: 'passed',
+                },
+              ],
+            }),
+            {
+              type: 'web_download',
+              id: 'd1',
+              downloads: [
+                {
+                  id: 'd1',
+                  url: 'https://uscg.test/lighthouses-2025.pdf',
+                  status: 'completed',
+                  injectionCheck: 'passed',
+                },
+              ],
+            },
+            {
+              type: 'research_subtopics',
+              id: 'sub1',
+              status: 'completed',
+              progressNotes: [
+                '[Northern stations] Searching: northern Maine beacons',
+                '[Northern stations] completed (3 searches, 5 pages)',
+              ],
+              tasks: [
+                {
+                  id: 'north',
+                  title: 'Northern stations',
+                  status: 'completed',
+                  searches: 3,
+                  pagesRead: 5,
+                  commandsRun: 2,
+                },
+                {
+                  id: 'south',
+                  title: 'Southern stations',
+                  status: 'completed',
+                  searches: 1,
+                  pagesRead: 2,
+                },
+              ],
+            },
+            {
+              type: 'research_steer',
+              id: 'st1',
+              content: 'Include decommissioned beacons',
+            },
+            {
+              type: 'bunker_step',
+              id: 'b1',
+              tool: 'remote_bash',
+              summary: 'Tabulating beacon heights from PDF',
+              status: 'completed',
+            },
+          ]}
+          isActive={false}
+          isDarkMode={false}
+          research
+        />
+      </BunkerPanelProvider>,
+    )
+
+    const header = screen.getByRole('button', {
+      name: 'Researched with 5 searches, read 8 links, and downloaded a file',
+    })
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'View the work in the Tinfoil Bunker',
+      }),
+    )
+    expect(openBunker).toHaveBeenCalledExactlyOnceWith('b1')
+
+    fireEvent.click(header)
+    expect(header).toHaveAttribute('aria-expanded', 'true')
+    const box = document.getElementById(
+      header.getAttribute('aria-controls')!,
+    ) as HTMLElement
+    expect(
+      within(box).getByRole('button', { name: 'Downloaded 1 file' }),
+    ).toBeInTheDocument()
+    const subtopicsButton = within(box).getByRole('button', {
+      name: 'Researched 2 subtopics',
+    })
+    fireEvent.click(subtopicsButton)
+    expect(within(box).getByText('Northern stations')).toBeInTheDocument()
+    expect(
+      within(box).getByText('3 searches · 5 pages · 2 commands'),
+    ).toBeInTheDocument()
+    expect(
+      within(box).getByText(
+        '[Northern stations] Searching: northern Maine beacons',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(box).getByText('Include decommissioned beacons'),
+    ).toBeInTheDocument()
+    expect(
+      within(box).getByText('No prompt injection detected'),
+    ).toBeInTheDocument()
+  })
+
+  it('surfaces prompt-injection blocking from a web_download step in the work footer and shows Download blocked / Download failed headers', async () => {
+    const { rerender } = render(
+      <WorkProcess
+        blocks={[
+          thinking('t0'),
+          {
+            type: 'web_download',
+            id: 'd_blocked',
+            downloads: [
+              {
+                id: 'd_blocked',
+                url: 'https://evil.test/report.pdf',
+                status: 'blocked',
+                injectionCheck: 'blocked',
+              },
+            ],
+          },
+        ]}
+        isActive={false}
+        isDarkMode={false}
+        research
+      />,
+    )
+    fireEvent.click(getHeader())
+    await waitFor(() =>
+      expect(screen.getAllByText('Prompt injection detected')).toHaveLength(2),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Download blocked' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Downloaded 0 files/)).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download blocked' }))
+    expect(screen.getByText('evil.test/report.pdf')).toHaveClass('line-through')
+
+    rerender(
+      <WorkProcess
+        blocks={[
+          thinking('t0'),
+          {
+            type: 'web_download',
+            id: 'd_check_blocked',
+            downloads: [
+              {
+                id: 'd_check_blocked',
+                url: 'https://evil.test/sneaky.pdf',
+                status: 'completed',
+                injectionCheck: 'blocked',
+              },
+            ],
+          },
+        ]}
+        isActive={false}
+        isDarkMode={false}
+        research
+      />,
+    )
+    const blockedToggle = screen.getByRole('button', {
+      name: 'Download blocked',
+    })
+    fireEvent.click(blockedToggle)
+    expect(blockedToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('evil.test/sneaky.pdf')).toHaveClass('line-through')
+
+    rerender(
+      <WorkProcess
+        blocks={[
+          thinking('t0'),
+          {
+            type: 'web_download',
+            id: 'd_failed',
+            downloads: [
+              {
+                id: 'd_failed',
+                url: 'https://sec.test/missing.pdf',
+                status: 'failed',
+              },
+            ],
+          },
+        ]}
+        isActive={false}
+        isDarkMode={false}
+        research
+      />,
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Download failed' }),
+      ).toBeInTheDocument(),
+    )
+    expect(screen.queryByText(/Downloaded 0 files/)).toBeNull()
+
+    rerender(
+      <WorkProcess
+        blocks={[
+          thinking('t0'),
+          {
+            type: 'web_download',
+            id: 'd_unavail',
+            downloads: [
+              {
+                id: 'd_unavail',
+                url: 'https://sec.test/unscreened.pdf',
+                status: 'failed',
+                injectionCheck: 'unavailable',
+              },
+            ],
+          },
+        ]}
+        isActive={false}
+        isDarkMode={false}
+        research
+      />,
+    )
+    await waitFor(() =>
+      expect(screen.getAllByText('Check unavailable')).toHaveLength(2),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Download failed' }),
+    ).toBeInTheDocument()
   })
 })
 
@@ -352,5 +658,129 @@ describe('WorkProcess while the run is active', () => {
     expect(header).toHaveAccessibleName('Thought and searched the web')
     expect(step).toHaveAccessibleName('Searched the web for "query s1"')
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('shows live subtopic progress notes and file downloads in the active header', () => {
+    const { rerender } = render(
+      <WorkProcess
+        blocks={[
+          thinking('t0'),
+          {
+            type: 'web_download',
+            id: 'd1',
+            downloads: [
+              {
+                id: 'd1',
+                url: 'https://uscg.test/lighthouses.pdf',
+                status: 'downloading',
+              },
+            ],
+          },
+        ]}
+        isActive={true}
+        isDarkMode={false}
+        research
+      />,
+    )
+    expect(getHeader()).toHaveTextContent('Downloading 1 file')
+
+    rerender(
+      <WorkProcess
+        blocks={[
+          thinking('t0'),
+          {
+            type: 'research_subtopics',
+            id: 'sub1',
+            status: 'running',
+            tasks: [
+              { id: 'eu', title: 'EU filings', status: 'running' },
+              { id: 'us', title: 'US filings', status: 'running' },
+            ],
+            progressNotes: ['[EU filings] Searching: AI Act Annex III'],
+          },
+        ]}
+        isActive={true}
+        isDarkMode={false}
+        research
+      />,
+    )
+    expect(getHeader()).toHaveTextContent('Researching 2 subtopics')
+    expect(getHeader()).toHaveTextContent(
+      '[EU filings] Searching: AI Act Annex III',
+    )
+  })
+
+  it('places a center dot on both sides of the Bunker step count only while elapsed time is shown', () => {
+    vi.useFakeTimers({ now: 25_000 })
+    const { unmount } = render(
+      <WorkProcess
+        blocks={[
+          {
+            type: 'bunker_step',
+            id: 'b1',
+            tool: 'remote_bash',
+            summary: 'Checking a wave interference frame',
+            status: 'running',
+            startedAt: 2_000,
+          },
+        ]}
+        isActive={true}
+        runningSteps={6}
+        isDarkMode={false}
+      />,
+    )
+    const workHeader = getHeader()
+    expect(workHeader.textContent).toBe(
+      'Working within a Tinfoil Bunker ·6 steps· 23s',
+    )
+    expect(workHeader).toHaveAccessibleName(
+      'Working within a Tinfoil Bunker 6 steps 23s',
+    )
+    unmount()
+
+    const { rerender } = render(
+      <BunkerStepProcess
+        step={{
+          type: 'bunker_step',
+          id: 'b1',
+          tool: 'remote_bash',
+          summary: 'Checking a wave interference frame',
+          status: 'running',
+          startedAt: 2_000,
+        }}
+        alone
+        runningSteps={6}
+      />,
+    )
+    const runningStep = getHeader()
+    expect(runningStep.textContent).toBe(
+      'Working within a Tinfoil Bunker ·6 steps· 23s Checking a wave interference frame',
+    )
+    expect(runningStep).toHaveAccessibleName(
+      'Working within a Tinfoil Bunker 6 steps 23s Checking a wave interference frame',
+    )
+
+    rerender(
+      <BunkerStepProcess
+        step={{
+          type: 'bunker_step',
+          id: 'b1',
+          tool: 'remote_bash',
+          summary: 'Checking a wave interference frame',
+          status: 'completed',
+          startedAt: 2_000,
+          endedAt: 25_000,
+        }}
+        alone
+        runningSteps={6}
+      />,
+    )
+    const completedStep = getHeader()
+    expect(completedStep.textContent).toBe(
+      'Worked in a Tinfoil Bunker ·6 steps Checking a wave interference frame',
+    )
+    expect(completedStep).toHaveAccessibleName(
+      'Worked in a Tinfoil Bunker 6 steps Checking a wave interference frame',
+    )
   })
 })

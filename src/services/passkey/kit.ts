@@ -109,12 +109,20 @@ export const tinfoilPasskeyStorage: PasskeyKeyStorage = {
   },
 }
 
-export const passkeyKeyManager = createPasskeyKeyManager({
+const passkeyOptions = {
   profile: TINFOIL_PASSKEY_PROFILE,
   relyingPartyName: 'Tinfoil Chat',
-  storage: tinfoilPasskeyStorage,
   enrollmentAttachment: 'any',
+} as const
+
+export const passkeyKeyManager = createPasskeyKeyManager({
+  ...passkeyOptions,
+  storage: tinfoilPasskeyStorage,
 })
+
+// The normal cache is part of the sealed vault. Recovery must not repopulate
+// it while the user is still choosing a replacement PIN.
+export const lockedPasskeyKeyManager = createPasskeyKeyManager(passkeyOptions)
 
 let capabilityPromise: Promise<PasskeyCapability> | null = null
 

@@ -1,5 +1,8 @@
 import { resetPasskeyCapabilityCache } from '@/services/passkey/kit'
-import { isPrfSupported } from '@/services/passkey/prf-support'
+import {
+  canRequestPasskey,
+  isPrfSupported,
+} from '@/services/passkey/prf-support'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 describe('prf-support', () => {
@@ -39,6 +42,20 @@ describe('prf-support', () => {
 
     const result = await isPrfSupported()
     expect(result).toBe(false)
+    expect(canRequestPasskey()).toBe(false)
+  })
+
+  it('allows requesting a saved passkey when the browser reports no native PRF', async () => {
+    vi.stubGlobal('PublicKeyCredential', {
+      getClientCapabilities: async () => ({ 'extension:prf': false }),
+    })
+    expect(await isPrfSupported()).toBe(false)
+    expect(canRequestPasskey()).toBe(true)
+    expect(navigator.credentials.get).not.toHaveBeenCalled()
+    Object.defineProperty(navigator, 'credentials', {
+      value: { create: vi.fn() },
+    })
+    expect(canRequestPasskey()).toBe(false)
   })
 
   it('should return true when platform authenticator is available (optimistic)', async () => {

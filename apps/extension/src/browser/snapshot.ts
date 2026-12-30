@@ -8,6 +8,9 @@ import { continueWith, retryFrom } from './continuation'
 export const MASKED_VALUE = '\u2022'.repeat(8)
 const MASK = '\u2022'
 export const BYTES_PER_TOKEN = 4
+// Keeps long editor values from exceeding the snapshot token budget and losing
+// their element ref in read observations.
+const MAX_VALUE_PREVIEW_CHARS = 4_000
 
 const INTERACTIVE_ROLES: ReadonlySet<string> = new Set([
   'button',
@@ -279,8 +282,13 @@ export function filterSubtree(nodes: AXInput[], scope: string): AXInput[] {
   return nodes.filter((n) => included.has(n.id))
 }
 
+const previewValue = (value: string) =>
+  value.length > MAX_VALUE_PREVIEW_CHARS
+    ? `${value.slice(0, MAX_VALUE_PREVIEW_CHARS)}… (${value.length} chars; use text with selector)`
+    : value
+
 const line = (n: SnapshotNode, marker = '') =>
-  `${n.ref}:${n.role}${n.name ? ` ${JSON.stringify(n.name)}` : ''}${n.value ? ` val=${JSON.stringify(n.value)}` : ''}${n.focused ? ' *' : ''}${n.checked ? CHECKED_MARKS[n.checked] : ''}${n.expanded === undefined ? '' : n.expanded ? ' [expanded]' : ' [collapsed]'}${n.disabled ? ' -' : ''}${n.hidden ? ' [hidden]' : ''}${marker}\n`
+  `${n.ref}:${n.role}${n.name ? ` ${JSON.stringify(n.name)}` : ''}${n.value ? ` val=${JSON.stringify(previewValue(n.value))}` : ''}${n.focused ? ' *' : ''}${n.checked ? CHECKED_MARKS[n.checked] : ''}${n.expanded === undefined ? '' : n.expanded ? ' [expanded]' : ' [collapsed]'}${n.disabled ? ' -' : ''}${n.hidden ? ' [hidden]' : ''}${marker}\n`
 
 const tier = (n: SnapshotNode) =>
   INTERACTIVE_ROLES.has(n.role) || n.role === 'heading'

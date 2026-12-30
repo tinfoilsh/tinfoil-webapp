@@ -1,3 +1,4 @@
+import { useAutoLockActivityHold } from '@/services/auto-lock/coordinator'
 import type { VoiceChat } from '@/services/harness/chat-turns'
 import { useHarness } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
@@ -458,6 +459,7 @@ export function useVoiceMode({
   const active = status !== 'off'
   // A reload would cut the conversation off.
   useReloadHold(active)
+  useAutoLockActivityHold(active)
 
   // The screen stays on during a conversation: a phone that locks itself
   // takes the page's microphone away. The browser lets go of the hold

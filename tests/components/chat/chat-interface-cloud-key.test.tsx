@@ -16,6 +16,7 @@ import {
   PasskeyTimeoutError,
   PrfNotSupportedError,
 } from '@/services/passkey'
+import { isCloudSyncEnabled } from '@/utils/cloud-sync-settings'
 import {
   act,
   fireEvent,
@@ -35,8 +36,7 @@ import { chatPage, errorHandling } from './chat-page-mocks'
 // calls, which each test scripts.
 const passkey = vi.hoisted(() => ({
   state: {} as Record<string, unknown>,
-  showPasskeyRecoveryPrompt: vi.fn(),
-  showFirstTimePasskeyPrompt: vi.fn(),
+  showCloudSyncPrompt: vi.fn(),
   updatePasskeyBackup: vi.fn(),
   setupPasskey: vi.fn(),
   setupNewKeySplit: vi.fn(),
@@ -99,8 +99,7 @@ vi.mock('@/hooks/use-passkey-backup', () => ({
     skipPasskeyRecovery: vi.fn(),
     addPasskeyToThisDevice: vi.fn(),
     refreshBundleState: vi.fn(),
-    showPasskeyRecoveryPrompt: passkey.showPasskeyRecoveryPrompt,
-    showFirstTimePasskeyPrompt: passkey.showFirstTimePasskeyPrompt,
+    showCloudSyncPrompt: passkey.showCloudSyncPrompt,
     updatePasskeyBackup: passkey.updatePasskeyBackup,
     ...passkey.state,
   }),
@@ -155,12 +154,9 @@ beforeEach(() => {
   chatPage.router.pathname = '/'
   chatPage.router.query = {}
   passkey.state = {}
-  passkey.showPasskeyRecoveryPrompt
+  passkey.showCloudSyncPrompt
     .mockReset()
     .mockRejectedValue(new Error('Unexpected passkey recovery check'))
-  passkey.showFirstTimePasskeyPrompt
-    .mockReset()
-    .mockRejectedValue(new Error('Unexpected first passkey check'))
   passkey.updatePasskeyBackup
     .mockReset()
     .mockRejectedValue(new Error('Unexpected passkey backup update'))
@@ -187,12 +183,61 @@ function view() {
   )
 }
 
-it('checks for a passkey to recover with, then a first passkey, before setup continues', async () => {
+it.each([
+  [1440, 'Encryption Key', { manualRecoveryNeeded: true }],
+  [390, 'Unlock Your Chats', { passkeyRecoveryNeeded: true }],
+  [1440, 'Encrypted Backups & Sync', { passkeyFirstTimePromptAvailable: true }],
+] as const)(
+  'waits for a welcome card click at %i before opening %s',
+  async (width, title, state) => {
+    vi.stubGlobal('innerWidth', width)
+    signIn({ profile: { hasSeenOnboarding: true } })
+    passkey.state = state
+    passkey.showCloudSyncPrompt.mockResolvedValue(undefined)
+    render(
+      <ProjectProvider>
+        <ChatInterface />
+      </ProjectProvider>,
+    )
+    const card = await screen.findByRole('button', {
+      name: /^(Enable|Unlock) Cloud Sync .+/,
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(passkey.showCloudSyncPrompt).not.toHaveBeenCalled()
+    fireEvent.click(card)
+    expect(
+      await screen.findByRole('heading', { name: title }),
+    ).toBeInTheDocument()
+    expect(passkey.setupNewKeySplit).not.toHaveBeenCalled()
+    expect(encryptionService.getKey()).toBeNull()
+  },
+)
+
+it('hides the sync card while drafting and dismisses it without starting recovery', async () => {
+  signIn({ profile: { hasSeenOnboarding: true } })
+  const skip = vi.fn()
+  passkey.state = { manualRecoveryNeeded: true, skipPasskeyRecovery: skip }
+  render(
+    <ProjectProvider>
+      <ChatInterface />
+    </ProjectProvider>,
+  )
+  const dismiss = { name: 'Dismiss Cloud Sync suggestion' }
+  await screen.findByRole('button', dismiss)
+  const input = screen.getByRole('textbox', { name: 'Message' })
+  fireEvent.change(input, { target: { value: 'Hello' } })
+  expect(screen.queryByRole('button', dismiss)).toBeNull()
+  fireEvent.change(input, { target: { value: '' } })
+  fireEvent.click(await screen.findByRole('button', dismiss))
+  expect(skip).toHaveBeenCalledOnce()
+  expect(passkey.showCloudSyncPrompt).not.toHaveBeenCalled()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('waits for the backup check before setup continues', async () => {
   passkey.state = { passkeySetupFailed: true }
-  const recovery = held<boolean>()
-  const firstTime = held<boolean>()
-  passkey.showPasskeyRecoveryPrompt.mockReturnValue(recovery.promise)
-  passkey.showFirstTimePasskeyPrompt.mockReturnValue(firstTime.promise)
+  const recovery = held<void>()
+  passkey.showCloudSyncPrompt.mockReturnValue(recovery.promise)
   render(view())
   fireEvent.click(
     (await screen.findAllByRole('button', { name: 'Enable Cloud Sync' }))[0],
@@ -201,30 +246,66 @@ it('checks for a passkey to recover with, then a first passkey, before setup con
     name: 'Continue',
   })
   expect(continueButton).toBeDisabled()
-  expect(passkey.showPasskeyRecoveryPrompt).toHaveBeenCalledTimes(1)
-  expect(passkey.showFirstTimePasskeyPrompt).not.toHaveBeenCalled()
-  await act(async () => recovery.resolve(false))
-  expect(passkey.showFirstTimePasskeyPrompt).toHaveBeenCalledTimes(1)
-  expect(continueButton).toBeDisabled()
-  await act(async () => firstTime.resolve(true))
+  await act(async () => recovery.resolve())
   expect(continueButton).toBeEnabled()
 })
 
-it('routes to passkey recovery without offering a new passkey', async () => {
-  passkey.state = { passkeySetupFailed: true }
-  passkey.showPasskeyRecoveryPrompt.mockImplementation(async () => {
-    passkey.state = { passkeyRecoveryNeeded: true }
-    return true
-  })
-  render(view())
-  fireEvent.click(
-    (await screen.findAllByRole('button', { name: 'Enable Cloud Sync' }))[0],
+it('retries an unavailable backup check from the welcome card without offering a new key', async () => {
+  signIn({ profile: { hasSeenOnboarding: true } })
+  passkey.state = { passkeySetupFailed: true, cloudSyncCheckFailed: true }
+  passkey.showCloudSyncPrompt
+    .mockImplementationOnce(async () => {
+      passkey.state = { cloudSyncCheckFailed: true }
+    })
+    .mockImplementationOnce(async () => {
+      passkey.state = { passkeyRecoveryNeeded: true }
+    })
+  render(
+    <ProjectProvider>
+      <ChatInterface />
+    </ProjectProvider>,
   )
+  fireEvent.click(
+    await screen.findByRole('button', { name: /^Retry Cloud Sync/ }),
+  )
+  const retry = await screen.findByRole('button', { name: 'Try Again' })
+  expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Start Fresh' })).toBeNull()
+  fireEvent.click(retry)
   expect(
     await screen.findByRole('heading', { name: 'Unlock Your Chats' }),
   ).toBeInTheDocument()
-  expect(passkey.showFirstTimePasskeyPrompt).not.toHaveBeenCalled()
+  expect(
+    screen.getByRole('button', { name: 'Unlock with Passkey' }),
+  ).toBeEnabled()
 })
+
+it.each([
+  ['manual', { manualRecoveryNeeded: true }],
+  ['passkey', { passkeyRecoveryNeeded: true }],
+] as const)(
+  'turns off keyless sync when skipping %s recovery',
+  async (_, state) => {
+    signIn({ cloud: true, locked: true, profile: { hasSeenOnboarding: true } })
+    const skip = vi.fn()
+    passkey.state = { ...state, skipPasskeyRecovery: skip }
+    passkey.showCloudSyncPrompt.mockResolvedValue(undefined)
+    render(
+      <ProjectProvider>
+        <ChatInterface />
+      </ProjectProvider>,
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: /^Unlock Cloud Sync .+/ }),
+    )
+    const button = await screen.findByRole('button', { name: 'Skip for Now' })
+    expect(isCloudSyncEnabled()).toBe(true)
+    fireEvent.click(button)
+    expect(isCloudSyncEnabled()).toBe(false)
+    expect(skip).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  },
+)
 
 // A key this account registered, which the user enters again on this device.
 const RESTORED_KEY = `key_${'ar'.repeat(32)}`
@@ -247,8 +328,7 @@ function lockedCloudAccount(current: Record<string, unknown>) {
     if (path === '/v1/projects/list') return { projects: [], nextCursor: null }
     throw new Error(`Unexpected harness request: ${path}`)
   })
-  passkey.showPasskeyRecoveryPrompt.mockResolvedValue(false)
-  passkey.showFirstTimePasskeyPrompt.mockResolvedValue(false)
+  passkey.showCloudSyncPrompt.mockResolvedValue(undefined)
   return registered
 }
 
@@ -316,8 +396,7 @@ it("refuses a restored key that opens none of the account's chats, keeping none"
 function holdKeyThatOpensNoChats() {
   passkey.state = { passkeySetupAvailable: true }
   passkey.setupPasskey.mockRejectedValue(new KeyOpensNoDataError())
-  passkey.showPasskeyRecoveryPrompt.mockResolvedValue(false)
-  passkey.showFirstTimePasskeyPrompt.mockResolvedValue(false)
+  passkey.showCloudSyncPrompt.mockResolvedValue(undefined)
 }
 
 async function expectToldKeyOpensNoChats() {
@@ -733,8 +812,7 @@ it('points the settings entries to Cloud Sync only while the key is refused', as
     },
   ]
   answerUnlockedAccount(() => profiles.shift()!())
-  passkey.showPasskeyRecoveryPrompt.mockResolvedValue(false)
-  passkey.showFirstTimePasskeyPrompt.mockResolvedValue(false)
+  passkey.showCloudSyncPrompt.mockResolvedValue(undefined)
   render(view())
   const rail = await screen.findByRole('button', { name: 'Settings' })
 
@@ -767,6 +845,6 @@ it('points the settings entries to Cloud Sync only while the key is refused', as
     screen.queryByRole('dialog', { name: 'Settings' }),
   ).not.toBeInTheDocument()
   await waitFor(() =>
-    expect(passkey.showFirstTimePasskeyPrompt).toHaveBeenCalledTimes(1),
+    expect(passkey.showCloudSyncPrompt).toHaveBeenCalledTimes(1),
   )
 })

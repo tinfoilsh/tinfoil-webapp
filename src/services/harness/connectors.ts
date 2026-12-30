@@ -4,6 +4,7 @@ import { HarnessError } from './sse'
 import type {
   Connector,
   ConnectorAnswer,
+  ConnectorCatalogEntry,
   ConnectorChanges,
   ConnectorSignIn,
   ConnectorTool,
@@ -14,6 +15,20 @@ import type {
 // stored chats' replies call. The harness reaches them, signs in to them and
 // keeps what it signs in with; this client only sends the user to a server's
 // sign-in page and brings back what the page answered.
+
+export const CONNECTOR_CATALOG_FEATURE = 'connectorCatalog'
+
+export const listConnectorCatalog = async (
+  api: HarnessAPI,
+  signal?: AbortSignal,
+): Promise<ConnectorCatalogEntry[]> =>
+  (
+    await api.post<{ connectors: ConnectorCatalogEntry[] }>(
+      ROUTES.connectorsCatalog,
+      {},
+      { keyless: true, signal },
+    )
+  ).connectors
 
 export const listConnectors = async (api: HarnessAPI): Promise<Connector[]> =>
   (await api.post<{ connectors: Connector[] }>(ROUTES.connectorsList))

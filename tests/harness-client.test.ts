@@ -1,5 +1,9 @@
 import { API_BASE_URL, APP_VERSION } from '@/config'
-import { HarnessClient, REQUEST_TIMEOUT_MS } from '@/services/harness/client'
+import {
+  BUNKER_DELETE_TIMEOUT_MS,
+  HarnessClient,
+  REQUEST_TIMEOUT_MS,
+} from '@/services/harness/client'
 import {
   APP_HEADER,
   CHAT_END,
@@ -1619,6 +1623,13 @@ describe('attested harness transport', () => {
       approvalId: 'a',
       approved: true,
     })
+    await client.steerResearch({
+      key: 'cek',
+      threadId: 't',
+      runId: 'r',
+      clientRequestId: '00000000-0000-4000-8000-000000000099',
+      content: 'Focus on European filings',
+    })
     await client.post('/v1/threads/cancel', { threadId: 'other', runId: 'o' })
     expect(
       await typesOf(
@@ -1627,6 +1638,12 @@ describe('attested harness transport', () => {
     ).toEqual(['RUN_STARTED', 'RUN_FINISHED'])
     // A run another instance holds now names that one.
     await client.post('/v1/threads/cancel', { threadId: 't', runId: 'r' })
+    await client.steerResearch({
+      threadId: 't',
+      runId: 'r',
+      clientRequestId: '00000000-0000-4000-8000-000000000100',
+      content: 'Include 2025 tables',
+    })
     // A chat's running hint names the instance of a run this client did not
     // see start.
     client.locate('other', 'instance-3')
@@ -1643,11 +1660,20 @@ describe('attested harness transport', () => {
       ['/v1/threads/queue/send', 'instance-1'],
       ['/v1/threads/queue/remove', 'instance-1'],
       ['/v1/threads/approve', 'instance-1'],
+      ['/v1/threads/steer', 'instance-1'],
       ['/v1/threads/cancel', null],
       ['/v1/threads/follow', 'instance-1'],
       ['/v1/threads/cancel', 'instance-2'],
+      ['/v1/threads/steer', 'instance-2'],
       ['/v1/threads/cancel', 'instance-3'],
     ])
+    expect(JSON.parse(secure.fetch.mock.calls[6][1].body)).toEqual({
+      key: 'cek',
+      threadId: 't',
+      runId: 'r',
+      clientRequestId: '00000000-0000-4000-8000-000000000099',
+      content: 'Focus on European filings',
+    })
   })
   it("sends requests about a voice session's runs to the instance that holds it", async () => {
     const secure = transport()
@@ -2036,8 +2062,9 @@ describe('attested harness transport', () => {
     it.each([
       { path: '/v1/voice/session', input: { threadId: 't' } },
       { path: '/v1/voice/runs', input: { ticket: 'ticket-1' } },
-      { path: '/v1/threads/delete', input: { id: 't' } },
+      { path: '/v1/threads/delete', input: { id: 't', local: true } },
       { path: '/v1/threads/search', input: { query: 'peroxide', limit: 20 } },
+      { path: '/v1/threads/steer', input: { threadId: 't', runId: 'r' } },
       { path: '/v1/metadata/image', input: { url: 'https://a.example/p' } },
     ] as const)(
       'fails a request to $path it does not answer in time as a lost connection',
@@ -2054,6 +2081,29 @@ describe('attested harness transport', () => {
         expect(request.failure).toBeInstanceOf(HarnessError)
         expect(request.failure).toMatchObject({
           status: undefined,
+          detail: { code: 'CONNECTION', action: 'retry' },
+        })
+        expect(signalOf(0)?.aborted).toBe(true)
+      },
+    )
+
+    it.each([
+      { path: '/v1/threads/delete', input: { id: 't' } },
+      { path: '/v1/threads/delete', input: { id: 't', bunker: true } },
+      { path: '/v1/threads/delete-all', input: { bunker: true } },
+    ] as const)(
+      'allows a cold start for Bunker cleanup but still bounds a stalled $path',
+      async ({ path, input }) => {
+        fakeTimeouts()
+        const { client, signalOf } = stalled()
+        const request = track(client.post(path, input))
+        await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS)
+        expect(request.settled).toBe(false)
+        expect(signalOf(0)?.aborted).toBe(false)
+        await vi.advanceTimersByTimeAsync(
+          BUNKER_DELETE_TIMEOUT_MS - REQUEST_TIMEOUT_MS,
+        )
+        expect(request.failure).toMatchObject({
           detail: { code: 'CONNECTION', action: 'retry' },
         })
         expect(signalOf(0)?.aborted).toBe(true)
@@ -2206,8 +2256,8 @@ describe('chat access a signed-in client mints', () => {
       { status: 401, headers: SEALED },
     )
 
-  it('publishes Max and standard Chat usage windows and clears them on a token-only plan', async () => {
-    const maxWindows = ['session', 'day', 'month'].map((id, index) => ({
+  it('publishes Pro and standard Chat usage windows and clears them on a token-only plan', async () => {
+    const proWindows = ['session', 'day', 'month'].map((id, index) => ({
       id,
       used_percent: [15, 30, 80][index],
       resets_at: '2030-01-01T00:00:00Z',
@@ -2235,8 +2285,9 @@ describe('chat access a signed-in client mints', () => {
       },
     ]
     let rateLimit: Record<string, unknown> = {
-      plan: 'max',
-      windows: [...maxWindows].reverse(),
+      plan: 'pro',
+      plan_name: ' Tinfoil Plus ',
+      windows: [...proWindows].reverse(),
     }
     vi.stubGlobal('fetch', async () =>
       Response.json({
@@ -2249,8 +2300,9 @@ describe('chat access a signed-in client mints', () => {
     await client.refreshUsage()
     expect(reported.at(-1)).toEqual({
       kind: 'hourly',
-      plan: 'max',
-      windows: maxWindows,
+      plan: 'pro',
+      plan_name: 'Tinfoil Plus',
+      windows: proWindows,
     })
     rateLimit = { plan: 'chat', windows: [...chatWindows].reverse() }
     await client.refreshUsage()
@@ -2259,7 +2311,7 @@ describe('chat access a signed-in client mints', () => {
       plan: 'chat',
       windows: chatWindows,
     })
-    rateLimit = { plan: 'legacy', windows: chatWindows }
+    rateLimit = { plan: 'max', windows: proWindows }
     await client.refreshUsage()
     expect(reported.at(-1)).toEqual({ kind: 'hourly' })
 
@@ -2279,9 +2331,10 @@ describe('chat access a signed-in client mints', () => {
       plan: 'chat',
       windows: chatWindows,
     })
-    rateLimit = { plan: 'max', windows: maxWindows }
+    rateLimit = { plan: 'pro', plan_name: 'Tinfoil Plus', windows: proWindows }
+    const count = workspaceReported.length
     await workspaceClient.refreshUsage()
-    expect(workspaceReported.at(-1)).toEqual({ kind: 'hourly' })
+    expect(workspaceReported.slice(count)).toEqual([{ kind: 'hourly' }])
     workspaceClient.dispose()
   })
 
@@ -2880,7 +2933,7 @@ describe('chat paid with API credits past the hourly limit', () => {
     controlplane.mockImplementation(async () =>
       granted('credits-token', resetsAt, 'credits'),
     )
-    await client.acceptCredits()
+    await client.acceptCredits(resetsAt)
     await client.post('/v1/threads/turn', {})
     expect(mints(controlplane)).toEqual(['', '?billing=credits'])
     expect(reported.at(-1)).toEqual({
@@ -2898,52 +2951,86 @@ describe('chat paid with API credits past the hourly limit', () => {
     vi.advanceTimersByTime(resetsAt - Date.now())
     expect(reported.at(-1)).toBeNull()
     await client.post('/v1/threads/turn', {})
-    expect(mints(controlplane)).toEqual([
-      '',
-      '?billing=credits',
-      '?billing=credits',
-    ])
+    expect(mints(controlplane)).toEqual(['', '?billing=credits', ''])
     expect(access(secure).at(-1)).toBe('included-token')
   })
 
-  it('pays with the API credits the account allows at every later limit, without asking', async () => {
+  it('requires confirmation for each limit even with the workspace switch enabled', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
     onTestFinished(() => {
       vi.useRealTimers()
     })
     const firstReset = Date.now() + 3 * MINUTE_MS
     const secondReset = firstReset + 60 * MINUTE_MS
-    const controlplane = vi.fn<typeof fetch>(async () =>
-      granted('first-credits-token', firstReset, 'credits'),
+    let reset = firstReset
+    const controlplane = vi.fn<typeof fetch>(async (url) =>
+      new URL(String(url)).searchParams.has('billing')
+        ? granted('confirmed', reset, 'credits')
+        : capped(reset, { available: true }),
     )
     vi.stubGlobal('fetch', controlplane)
     const secure = harness()
     const { client, reported } = connect(secure)
     client.allowCredits(true)
+    await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    expect(mints(controlplane)).toEqual([''])
+    await client.acceptCredits(firstReset)
     await client.post('/v1/threads/turn', {})
-    expect(reported).toEqual([
-      { mode: 'credits', until: firstReset, balanceDollars: BALANCE_DOLLARS },
-    ])
+    expect(access(secure).at(-1)).toBe('confirmed')
 
     // The limit resets, and is reached again.
-    controlplane.mockImplementation(async () =>
-      granted('second-credits-token', secondReset, 'credits'),
-    )
+    reset = secondReset
     vi.advanceTimersByTime(firstReset - Date.now())
-    await client.post('/v1/threads/turn', {})
+    await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    expect(reported.at(-1)).toEqual({ mode: 'offered', until: secondReset })
+    await expect(client.acceptCredits(firstReset)).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    expect(mints(controlplane)).toEqual(['', '?billing=credits', '', ''])
+    await client.acceptCredits(secondReset)
+    expect(mints(controlplane).at(-1)).toBe('?billing=credits')
+  })
+
+  it('drops a failed acceptance and refuses a paid token after the earlier reset', async () => {
+    const until = Date.now() + 30 * MINUTE_MS
+    const controlplane = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(async () => capped(until, { available: true }))
+      .mockRejectedValueOnce(new TypeError('offline'))
+      .mockImplementationOnce(async () => capped(until, { available: true }))
+      .mockImplementationOnce(async () =>
+        granted('expired', Date.now() - MINUTE_MS, 'credits'),
+      )
+    vi.stubGlobal('fetch', controlplane)
+    const secure = harness()
+    const { client } = connect(secure)
+    client.allowCredits(true)
+    await expect(client.renewCredential()).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    await expect(client.acceptCredits(until)).rejects.toThrow('offline')
+    await expect(client.renewCredential()).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    await expect(client.acceptCredits(until)).rejects.toThrow(/expired/)
+    controlplane.mockImplementationOnce(async () =>
+      capped(until, { available: true }),
+    )
+    await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
     expect(mints(controlplane)).toEqual([
+      '',
       '?billing=credits',
+      '',
       '?billing=credits',
+      '',
     ])
-    expect(access(secure)).toEqual([
-      'first-credits-token',
-      'second-credits-token',
-    ])
-    expect(reported).toEqual([
-      { mode: 'credits', until: firstReset, balanceDollars: BALANCE_DOLLARS },
-      null,
-      { mode: 'credits', until: secondReset, balanceDollars: BALANCE_DOLLARS },
-    ])
+    expect(access(secure)).toEqual([null, null])
   })
 
   it('allows no credits for an offer that lapsed before it was accepted', async () => {
@@ -2968,7 +3055,7 @@ describe('chat paid with API credits past the hourly limit', () => {
       granted('included-token', resetsAt + 60 * MINUTE_MS),
     )
     vi.advanceTimersByTime(resetsAt - Date.now())
-    await expect(client.acceptCredits()).resolves.toBe(false)
+    await expect(client.acceptCredits(resetsAt)).resolves.toBe(false)
     await client.post('/v1/threads/turn', {})
     expect(mints(controlplane)).toEqual(['', ''])
     expect(access(secure).at(-1)).toBe('included-token')
@@ -2982,9 +3069,15 @@ describe('chat paid with API credits past the hourly limit', () => {
     vi.stubGlobal('fetch', controlplane)
     const secure = harness()
     const { client, reported } = connect(secure)
-    client.allowCredits(true)
+    controlplane.mockImplementationOnce(async () =>
+      capped(resetsAt, { available: true }),
+    )
+    await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
+      code: 'QUOTA_EXHAUSTED',
+    })
+    await client.acceptCredits(resetsAt)
     await client.post('/v1/threads/turn', {})
-    expect(access(secure)).toEqual(['credits-token'])
+    expect(access(secure).at(-1)).toBe('credits-token')
 
     controlplane.mockImplementation(async () =>
       capped(resetsAt, { available: true }),
@@ -2995,8 +3088,8 @@ describe('chat paid with API credits past the hourly limit', () => {
       code: 'QUOTA_EXHAUSTED',
       detail: { kind: 'hourly' },
     })
-    expect(mints(controlplane)).toEqual(['?billing=credits', ''])
-    expect(access(secure)).toEqual(['credits-token', null, null])
+    expect(mints(controlplane)).toEqual(['', '?billing=credits', ''])
+    expect(access(secure).slice(-3)).toEqual(['credits-token', null, null])
     expect(reported.at(-1)).toEqual({ mode: 'offered', until: resetsAt })
   })
 
@@ -3016,7 +3109,7 @@ describe('chat paid with API credits past the hourly limit', () => {
     controlplane.mockImplementation(async () =>
       granted('credits-token', resetsAt, 'credits'),
     )
-    await client.acceptCredits()
+    await client.acceptCredits(resetsAt)
     expect(reported.at(-1)).toMatchObject({ mode: 'credits' })
 
     // The hourly limit lifted early.
@@ -3042,7 +3135,7 @@ describe('chat paid with API credits past the hourly limit', () => {
     await expect(client.post('/v1/threads/turn', {})).rejects.toMatchObject({
       code: 'QUOTA_EXHAUSTED',
     })
-    await expect(client.acceptCredits()).rejects.toMatchObject({
+    await expect(client.acceptCredits(resetsAt)).rejects.toMatchObject({
       code: 'QUOTA_EXHAUSTED',
     })
     expect(mints(controlplane)).toEqual(['', ''])
@@ -3170,7 +3263,7 @@ describe('chat paid with API credits past the hourly limit', () => {
     controlplane.mockImplementation(async () =>
       granted('credits-token', resetsAt, 'credits'),
     )
-    await client.acceptCredits()
+    await client.acceptCredits(resetsAt)
     failure = { code: 'QUOTA_EXHAUSTED', kind: 'credits', action: 'stop' }
     // The control plane cannot be reached as the credits run out, which
     // still ends their use.
@@ -3190,13 +3283,7 @@ describe('chat paid with API credits past the hourly limit', () => {
     expect(reported.at(-1)).toEqual({ mode: 'unavailable', reason: 'inactive' })
     // Access is asked for with the credits the user allowed, which the
     // control plane refuses while they cannot pay.
-    expect(mints(controlplane)).toEqual([
-      '',
-      '',
-      '?billing=credits',
-      '?billing=credits',
-      '?billing=credits',
-    ])
+    expect(mints(controlplane)).toEqual(['', '', '?billing=credits', '', ''])
     // An import at the limit shows the subscription with the included
     // token, never the one the credits paid for.
     const archive = new FormData()

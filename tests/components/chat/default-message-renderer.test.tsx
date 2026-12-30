@@ -35,6 +35,7 @@ const model = {
   id: 'current-model',
   label: 'Current Model',
   shortLabel: 'Current',
+  compactLabel: 'Current',
   icon: '',
   description: '',
   badges: [],
@@ -664,6 +665,13 @@ describe('DefaultMessageRenderer message actions', () => {
 describe('DefaultMessageRenderer edit keyboard shortcuts', () => {
   const IPHONE_USER_AGENT =
     'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'
+
+  function mockPhone() {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_USER_AGENT)
+    vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: false,
+    } as MediaQueryList)
+  }
   const messageIndex = 3
 
   describe.each<{
@@ -739,7 +747,7 @@ describe('DefaultMessageRenderer edit keyboard shortcuts', () => {
     })
 
     it('inserts a new line on plain Enter on phones', () => {
-      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_USER_AGENT)
+      mockPhone()
       const { onSave, textbox } = openEditorWithRevision()
 
       const notCancelled = fireEvent.keyDown(textbox, { key: 'Enter' })
@@ -751,7 +759,7 @@ describe('DefaultMessageRenderer edit keyboard shortcuts', () => {
     })
 
     it('saves on Cmd+Enter on phones', () => {
-      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_USER_AGENT)
+      mockPhone()
       const { onSave, textbox } = openEditorWithRevision()
 
       fireEvent.keyDown(textbox, { key: 'Enter', metaKey: true })
@@ -791,9 +799,7 @@ describe('DefaultMessageRenderer edit keyboard shortcuts', () => {
       'continues and exits a bullet list with %s',
       (mode) => {
         if (mode === 'phone') {
-          vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
-            IPHONE_USER_AGENT,
-          )
+          mockPhone()
         } else if (mode === 'Enter for new lines') {
           publish({ profile: { enterToNewlineEnabled: true } })
         }
@@ -1339,13 +1345,9 @@ describe('DefaultMessageRenderer work traces', () => {
       false,
     )
 
-    expect(screen.getByRole('link', { name: 'tinfoil' })).toHaveAttribute(
-      'href',
-      'https://tinfoil.sh/',
-    )
-    expect(
-      screen.queryByRole('link', { name: 'Tinfoil' }),
-    ).not.toBeInTheDocument()
+    const citation = screen.getByRole('link', { name: 'Tinfoil' })
+    expect(citation).toHaveAttribute('href', 'https://tinfoil.sh/')
+    expect(citation).toHaveClass('align-middle', 'rounded-full')
   })
 
   it('does not treat an earlier run as active when answer text follows it', () => {
@@ -1781,5 +1783,98 @@ describe('DefaultMessageRenderer work traces', () => {
     expect(screen.getByText('Thought')).toBeInTheDocument()
     expect(screen.getByText('for 4s')).toBeInTheDocument()
     expect(screen.queryByText(/Worked/)).not.toBeInTheDocument()
+  })
+
+  it('folds mid-work Bunker narration into one work chevron and copies only final output', () => {
+    const writeText = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValue()
+    renderReply(
+      {
+        id: 'a1',
+        role: 'assistant',
+        createdAt: '2026-08-07T00:00:01.000Z',
+        timeline: [
+          {
+            id: 't0',
+            type: 'thinking',
+            content: 'Plan the charts.',
+            complete: true,
+            duration: 2,
+          },
+          {
+            id: 'b1',
+            type: 'tool_call',
+            toolCallId: 'b1',
+            name: 'remote_bash',
+            arguments: JSON.stringify({
+              script: 'python3 plot.py',
+              summary: 'Rendering charts',
+            }),
+            result: { exitCode: 0, stdout: '', stderr: '', truncated: false },
+            complete: true,
+          },
+          {
+            id: 'c2',
+            type: 'content',
+            content: 'All six files are written. Now verifying the renders.',
+          },
+          {
+            id: 'b3',
+            type: 'tool_call',
+            toolCallId: 'b3',
+            name: 'bunker_view_image',
+            arguments: JSON.stringify({
+              path: 'chart.png',
+              summary: 'Checking chart render',
+            }),
+            result: {
+              path: 'chart.png',
+              fileName: 'chart.png',
+              size: 1024,
+              width: 800,
+              height: 600,
+              tiles: 1,
+            },
+            complete: true,
+          },
+          {
+            id: 'c4',
+            type: 'content',
+            content: 'Here are your six charts.',
+          },
+        ],
+      },
+      false,
+    )
+
+    const workButtons = screen.getAllByRole('button', {
+      name: 'Thought and worked in a Tinfoil Bunker',
+    })
+    expect(workButtons).toHaveLength(1)
+    const header = workButtons[0]
+    const details = document.getElementById(
+      header.getAttribute('aria-controls') ?? '',
+    ) as HTMLElement
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(details).toHaveAttribute('inert')
+    expect(
+      within(details).getByText(
+        'All six files are written. Now verifying the renders.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Here are your six charts.')).toBeVisible()
+    expect(details).not.toContainElement(
+      screen.getByText('Here are your six charts.'),
+    )
+
+    fireEvent.click(header)
+    expect(header).toHaveAttribute('aria-expanded', 'true')
+    expect(details).not.toHaveAttribute('inert')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(
+      'Here are your six charts.',
+    )
   })
 })

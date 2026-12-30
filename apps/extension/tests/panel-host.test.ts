@@ -16,6 +16,11 @@ import { TaskController } from '../src/controller'
 import type { ToPanel, View } from '../src/messages'
 import { PanelHost } from '../src/panel-host'
 import { TaskStore, type Task } from '../src/storage'
+import {
+  chromeTimerScheduler,
+  timerAlarmName,
+  type TimerScheduler,
+} from '../src/timers'
 
 const MODEL = 'gpt-oss-120b'
 // Two windows of the browser.
@@ -39,7 +44,10 @@ afterEach(async () => {
 // took, each with the window and the tab it starts in and the chat its panels
 // open on.
 // The store is that of the worker before it, where one is given.
-function setup(store = new TaskStore(crypto.randomUUID())) {
+function setup(
+  store = new TaskStore(crypto.randomUUID()),
+  timers?: TimerScheduler,
+) {
   const opened: {
     owner: string
     service: FakeClient & { dispose: ReturnType<typeof vi.fn> }
@@ -91,6 +99,7 @@ function setup(store = new TaskStore(crypto.randomUUID())) {
             }
           },
           async () => shownIn(window()),
+          timers,
         )
         opened.push({ owner, service, getToken, browsers })
         controllers.push(controller)
@@ -613,6 +622,95 @@ test('a panel that picks a chat no panel shows opens it for itself, leaving the 
   expect(left.task?.id).toBe(later.turn!.threadId)
 })
 
+async function savedCheck() {
+  const store = new TaskStore(crypto.randomUUID())
+  const owner = 'alice'
+  const id = 'watch'
+  const tab = 42
+  await store.put({
+    id,
+    owner,
+    tab,
+    timer: {
+      id: 'timer',
+      reason: 'Check build',
+      repeat: true,
+      delaySeconds: 60,
+      fireAt: new Date(Date.now() - 180_000).toISOString(),
+    },
+    title: 'Build',
+    updatedAt: 1,
+    state: initialChat(),
+    phase: 'completed',
+    lastPrompt: 'Watch this build',
+    model: MODEL,
+    effort: 'low',
+  })
+  return { store, owner, id, tab }
+}
+
+test('opening a stored chat in a new panel discards its old timer and tab', async () => {
+  const { store, owner, id } = await savedCheck()
+  const { host, opened } = setup(store)
+  const panel = openedOn(host, id)
+  await panel.until((view) => !!view.session)
+  await host.fireTimer(owner, id)
+  expect((await store.get(owner, id))?.timer).toBeUndefined()
+  expect(opened[0].browsers).toEqual([])
+  const run = heldRun(opened[0].service)
+  panel.say({ type: 'command', id: 'resume', command: { kind: 'resume' } })
+  await panel.until((view) => view.task?.phase === 'running' && !!run.turn)
+  expect(opened[0].browsers).toEqual([
+    { windowId: WINDOW, tab: shownIn(WINDOW), chat: id },
+  ])
+  run.finish()
+  await panel.until((view) => view.task?.phase === 'completed')
+})
+
+test('an alarm that wakes the worker before its panel returns runs once in the original tab', async () => {
+  const { store, owner, id, tab } = await savedCheck()
+  const alarms = new Map<string, number>()
+  vi.stubGlobal('chrome', {
+    alarms: {
+      clear: async (name: string) => alarms.delete(name),
+      create: async (name: string, { when }: { when: number }) =>
+        alarms.set(name, when),
+    },
+  })
+  const scheduler = chromeTimerScheduler(
+    owner,
+    (taskId) => void host.fireTimer(owner, taskId),
+  )
+  const { host, opened } = setup(store, scheduler)
+  await host.fireTimer(owner, id)
+  const panel = connect(host)
+  panel.say({
+    type: 'hello',
+    owner,
+    windowId: WINDOW,
+    shown: id,
+    reconnecting: true,
+  })
+  const run = heldRun(opened[0].service)
+  await panel.until((view) => view.task?.phase === 'running' && !!run.turn)
+  expect(run.turn?.content).toBe('[Scheduled timer] Check build')
+  expect(opened[0].browsers).toEqual([{ windowId: WINDOW, tab, chat: id }])
+  run.finish()
+  const done = await panel.until((view) => view.task?.phase === 'completed')
+  const next = done.task!.timer!
+  expect(Date.parse(next.fireAt)).toBeGreaterThan(Date.now())
+  expect(alarms).toEqual(
+    new Map([[timerAlarmName(owner, id), Date.parse(next.fireAt)]]),
+  )
+  await host.fireTimer(owner, id)
+  expect(opened[0].browsers).toHaveLength(1)
+  expect((await store.get(owner, id))?.timer).toEqual(next)
+  panel.say({ type: 'command', id: 'leave', command: { kind: 'new' } })
+  await answered(panel, 'leave')
+  expect(alarms.size).toBe(0)
+  expect((await store.get(owner, id))?.timer).toBeUndefined()
+})
+
 test('each chat a stopped worker cut off is taken up again for the panels that show it', async () => {
   const store = new TaskStore(crypto.randomUUID())
   // What a worker that stops with two tasks under way leaves of them.
@@ -841,4 +939,51 @@ test.each([
   })
   await vi.waitFor(() => expect(saves).toHaveLength(1))
   expect(saves[0]).toMatchObject({ answers: { speed: most } })
+})
+
+test('a draft typed while a task works carries onto another tab panel and stays per chat', async () => {
+  const { host, first, run, chat } = await replying()
+  first.say({ type: 'draft', text: 'also check the dosage' })
+
+  // The task brings another tab forward, whose panel joins the same chat.
+  const second = openedOn(host, chat)
+  expect(second.received).toContainEqual({
+    type: 'draft',
+    text: 'also check the dosage',
+  })
+
+  // Continuing to type in the second panel updates the first without echoing
+  // back to the second.
+  const secondCount = second.received.length
+  second.say({ type: 'draft', text: 'also check the dosage and interactions' })
+  expect(first.received.at(-1)).toEqual({
+    type: 'draft',
+    text: 'also check the dosage and interactions',
+  })
+  expect(second.received).toHaveLength(secondCount)
+
+  // Moving to a new chat clears that panel's composer, and returning restores
+  // the chat's draft.
+  run.finish()
+  await first.until((view) => view.task?.phase === 'completed')
+  second.leave()
+  const drafts = (panel: typeof first) =>
+    panel.received.filter(
+      (message): message is Extract<ToPanel, { type: 'draft' }> =>
+        message.type === 'draft',
+    )
+  first.say({ type: 'command', id: 'new', command: { kind: 'new' } })
+  expect(await answered(first, 'new')).toEqual({ type: 'result', id: 'new' })
+  expect(drafts(first).at(-1)).toEqual({ type: 'draft', text: '' })
+
+  first.say({
+    type: 'command',
+    id: 'back',
+    command: { kind: 'select', id: chat },
+  })
+  expect(await answered(first, 'back')).toEqual({ type: 'result', id: 'back' })
+  expect(drafts(first).at(-1)).toEqual({
+    type: 'draft',
+    text: 'also check the dosage and interactions',
+  })
 })

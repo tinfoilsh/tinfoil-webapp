@@ -1,4 +1,9 @@
-import type { URLFetchState, WebSearchState } from '@/components/chat/types'
+import type {
+  PromptInjectionCheckStatus,
+  URLFetchState,
+  WebDownloadState,
+  WebSearchState,
+} from '@/components/chat/types'
 import { TfCheckmark, TfWarning, TfXmarkCircle } from '@tinfoilsh/tinfoil-icons'
 import type { WorkBlock } from './WorkProcess'
 
@@ -93,24 +98,57 @@ export function getFetchInjectionStatus(
   return null
 }
 
-export function areAllFetchesPassed(urlFetches: URLFetchState[]): boolean {
+function areAllTransfersPassed<
+  T extends {
+    status: string
+    injectionCheck?: PromptInjectionCheckStatus
+  },
+>(items: T[], runningStatus: string, rejectFailed: boolean): boolean {
   let hasPassed = false
-  for (const fetch of urlFetches) {
-    if (fetch.status === 'fetching') return false
+  for (const item of items) {
     if (
-      fetch.status === 'blocked' ||
-      fetch.injectionCheck === 'blocked' ||
-      fetch.injectionCheck === 'unavailable' ||
-      fetch.injectionCheck === 'disabled'
+      item.status === runningStatus ||
+      (rejectFailed && item.status === 'failed') ||
+      item.status === 'blocked' ||
+      item.injectionCheck === 'blocked' ||
+      item.injectionCheck === 'unavailable' ||
+      item.injectionCheck === 'disabled'
     ) {
       return false
     }
-    if (fetch.status === 'completed') {
-      if (fetch.injectionCheck !== 'passed') return false
+    if (item.status === 'completed') {
+      if (item.injectionCheck !== 'passed') return false
       hasPassed = true
     }
   }
   return hasPassed
+}
+
+export function areAllFetchesPassed(urlFetches: URLFetchState[]): boolean {
+  return areAllTransfersPassed(urlFetches, 'fetching', false)
+}
+
+export function getDownloadInjectionStatus(
+  download: WebDownloadState,
+): PromptInjectionDisplayStatus | null {
+  if (download.status === 'downloading') return null
+  if (download.status === 'blocked' || download.injectionCheck === 'blocked') {
+    return 'blocked'
+  }
+  if (
+    download.status === 'failed' &&
+    download.injectionCheck === 'unavailable'
+  ) {
+    return 'unavailable'
+  }
+  if (download.status === 'completed' && download.injectionCheck === 'passed') {
+    return 'passed'
+  }
+  return null
+}
+
+export function areAllDownloadsPassed(downloads: WebDownloadState[]): boolean {
+  return areAllTransfersPassed(downloads, 'downloading', true)
 }
 
 // Summarizes prompt-injection screening for a grouped work box so one footer
@@ -129,8 +167,57 @@ export function summarizeWorkInjection(
   let hasDisabled = false
   let hasUnscreened = false
 
+  const recordTransferItem = (
+    status: string,
+    runningStatus: string,
+    injectionCheck: PromptInjectionCheckStatus | undefined,
+    itemStatus: PromptInjectionDisplayStatus | null,
+    countFailedAsUnscreened: boolean,
+  ) => {
+    if (status === runningStatus) {
+      hasRunning = true
+      return
+    }
+    if (itemStatus === 'blocked') {
+      hasBlocked = true
+      hasHiddenBlocked = true
+    } else if (itemStatus === 'unavailable') {
+      hasUnavailable = true
+      hasHiddenUnavailable = true
+    } else if (itemStatus === 'passed') {
+      hasPassed = true
+    } else if (injectionCheck === 'disabled') {
+      hasDisabled = true
+    } else if (
+      status === 'completed' ||
+      (countFailedAsUnscreened && status === 'failed')
+    ) {
+      hasUnscreened = true
+    }
+  }
+
   for (const block of blocks) {
-    if (block.type === 'thinking' || block.type === 'connector_call') continue
+    if (
+      block.type === 'thinking' ||
+      block.type === 'bunker_step' ||
+      block.type === 'connector_call' ||
+      block.type === 'research_subtopics' ||
+      block.type === 'research_steer' ||
+      block.type === 'content'
+    )
+      continue
+    if (block.type === 'web_download') {
+      for (const download of block.downloads) {
+        recordTransferItem(
+          download.status,
+          'downloading',
+          download.injectionCheck,
+          getDownloadInjectionStatus(download),
+          true,
+        )
+      }
+      continue
+    }
     if (block.type === 'web_search') {
       const search = block.state
       if (search.status === 'searching') {
@@ -168,24 +255,13 @@ export function summarizeWorkInjection(
     }
 
     for (const fetch of block.fetches) {
-      if (fetch.status === 'fetching') {
-        hasRunning = true
-        continue
-      }
-      const fetchStatus = getFetchInjectionStatus(fetch)
-      if (fetchStatus === 'blocked') {
-        hasBlocked = true
-        hasHiddenBlocked = true
-      } else if (fetchStatus === 'unavailable') {
-        hasUnavailable = true
-        hasHiddenUnavailable = true
-      } else if (fetchStatus === 'passed') {
-        hasPassed = true
-      } else if (fetch.injectionCheck === 'disabled') {
-        hasDisabled = true
-      } else if (fetch.status === 'completed') {
-        hasUnscreened = true
-      }
+      recordTransferItem(
+        fetch.status,
+        'fetching',
+        fetch.injectionCheck,
+        getFetchInjectionStatus(fetch),
+        false,
+      )
     }
   }
 

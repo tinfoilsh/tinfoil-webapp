@@ -252,4 +252,19 @@ describe('profile storage modes', () => {
       { nickname: 'Cloud Sam', language: 'Dutch' },
     )
   })
+
+  it('keeps keyReady intact when storageModeChanged fires without a mode flip', async () => {
+    const api = signIn({ cloud: true })
+    client.post.mockImplementation(async (path: string) => {
+      if (path === '/v1/profile/get') return { nickname: 'Cloud Sam' }
+      throw new Error(`Unexpected ${path}`)
+    })
+    await api.refreshProfile()
+    expect(getView().keyReady).toBe(true)
+
+    await api.storageModeChanged()
+
+    expect(getView().keyReady).toBe(true)
+    expect(client.post).toHaveBeenCalledTimes(1)
+  })
 })

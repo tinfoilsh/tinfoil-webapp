@@ -40,6 +40,9 @@ function Chevron({ isExpanded }: { isExpanded: boolean }) {
 
 interface StepHeaderProps {
   label: ReactNode
+  // A line below the label, as what a step's call said it does. The time
+  // and chevron stay beside the label.
+  detail?: ReactNode
   // Shown after the label, as the favicons of the pages a step found.
   extra?: ReactNode
   // A running step leads with a progress indicator and counts how long it
@@ -55,6 +58,9 @@ interface StepHeaderProps {
   onToggle: () => void
   // The details the header shows and hides; a step without details has none.
   detailsId?: string
+  // The details open in a panel beside the chat, so the chevron keeps
+  // pointing at it.
+  detailsBeside?: boolean
   truncate?: boolean
   labelClassName?: string
 }
@@ -64,6 +70,7 @@ interface StepHeaderProps {
 // details to show.
 export function StepHeader({
   label,
+  detail,
   extra,
   isRunning,
   runningIcon,
@@ -72,10 +79,31 @@ export function StepHeader({
   isExpanded,
   onToggle,
   detailsId,
+  detailsBeside = false,
   truncate = false,
   labelClassName = 'text-content-primary/50',
 }: StepHeaderProps) {
   const canExpand = detailsId !== undefined
+  const row = (
+    <>
+      <span className={cn('min-w-0', truncate && 'truncate', labelClassName)}>
+        {label}
+      </span>
+      {extra && <span className="flex h-6 shrink-0 items-center">{extra}</span>}
+      {/* The space keeps the label and the time apart in the header's name. */}
+      {isRunning && (
+        <>
+          {' '}
+          <ElapsedTime startedAt={startedAt} />
+        </>
+      )}
+      {canExpand && (
+        <span className="flex h-6 shrink-0 items-center">
+          <Chevron isExpanded={isExpanded && !detailsBeside} />
+        </span>
+      )}
+    </>
+  )
   const leading = isRunning
     ? (runningIcon ?? <LoadingDots size="small" />)
     : icon
@@ -98,21 +126,17 @@ export function StepHeader({
           {leading}
         </span>
       )}
-      <span className={cn('min-w-0', truncate && 'truncate', labelClassName)}>
-        {label}
-      </span>
-      {extra && <span className="flex h-6 shrink-0 items-center">{extra}</span>}
-      {/* The space keeps the label and the time apart in the header's name. */}
-      {isRunning && (
-        <>
-          {' '}
-          <ElapsedTime startedAt={startedAt} />
-        </>
-      )}
-      {canExpand && (
-        <span className="flex h-6 shrink-0 items-center">
-          <Chevron isExpanded={isExpanded} />
+      {detail ? (
+        <span className="flex min-w-0 flex-col">
+          <span className="flex min-w-0 items-start gap-1.5">{row}</span>
+          {/* The space keeps the label and the detail apart in the header's
+              name. */}{' '}
+          <span className="min-w-0 text-sm text-content-primary/50">
+            {detail}
+          </span>
         </span>
+      ) : (
+        row
       )}
     </button>
   )

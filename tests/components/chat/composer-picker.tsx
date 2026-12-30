@@ -8,6 +8,7 @@ export const MODEL: BaseModel = {
   icon: 'openai.png',
   label: 'GPT-OSS 120B',
   shortLabel: 'GPT-OSS',
+  compactLabel: 'GPT-OSS',
   description: 'Reasoning model',
   badges: [],
   reasoning: null,

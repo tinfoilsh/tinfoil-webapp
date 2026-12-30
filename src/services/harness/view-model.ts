@@ -6,9 +6,13 @@ import type {
   Message,
   PromptInjectionCheckStatus,
   PromptInjectionSummary,
+  ResearchSubtopicTask,
   TimelineBlock,
+  TimelineBunkerStepBlock,
+  TimelineResearchSubtopicsBlock,
   TitleState,
   Annotation as UIAnnotation,
+  WebDownloadState,
   WebSearchSource,
 } from '@/components/chat/types'
 import {
@@ -16,8 +20,17 @@ import {
   GIF_IMAGE_TYPE,
   PLACEHOLDER_CHAT_TITLE,
 } from '@/constants/chat'
-import { CHAT_END, COMPACTION_ROLE, WIDGET_PREFIX } from './protocol'
+import { isTimerTool } from '@tinfoil/chat-client/timers'
+import {
+  BUNKER_FAILURE_CODES,
+  BUNKER_TOOLS,
+  CHAT_END,
+  COMPACTION_ROLE,
+  RESEARCH_TOOLS,
+  WIDGET_PREFIX,
+} from './protocol'
 import type {
+  BunkerCallVerification,
   ConnectorCall,
   QueueItem,
   ThreadSort,
@@ -34,6 +47,11 @@ const SEARCH_STATUS = {
 } as const
 const FETCH_STATUS = {
   running: 'fetching',
+  completed: 'completed',
+  failed: 'failed',
+} as const
+const DOWNLOAD_STATUS = {
+  running: 'downloading',
   completed: 'completed',
   failed: 'failed',
 } as const
@@ -98,10 +116,20 @@ function mapDisplaySources(
 const toolStatus = (status: string): ToolStatus =>
   Object.hasOwn(SEARCH_STATUS, status) ? (status as ToolStatus) : 'completed'
 
+const BUNKER_TOOL_NAMES: ReadonlySet<string> = new Set(
+  Object.values(BUNKER_TOOLS),
+)
+const RESEARCH_TOOL_NAMES: ReadonlySet<string> = new Set(
+  Object.values(RESEARCH_TOOLS),
+)
+
 const isShownTool = (name = '') =>
   name === 'web_search' ||
   name === 'web_fetch' ||
-  name.startsWith(WIDGET_PREFIX)
+  isTimerTool(name) ||
+  name.startsWith(WIDGET_PREFIX) ||
+  BUNKER_TOOL_NAMES.has(name) ||
+  RESEARCH_TOOL_NAMES.has(name)
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -136,6 +164,197 @@ function unreadUrls(result: unknown): Set<string> {
   )
 }
 
+// The summary a Bunker tool's arguments give for the user, once they parse.
+function bunkerSummary(args: unknown): string | undefined {
+  const summary = isRecord(args) ? args.summary : undefined
+  return typeof summary === 'string' && summary.trim()
+    ? summary.trim()
+    : undefined
+}
+
+const text = (value: unknown) => (typeof value === 'string' ? value : '')
+
+function bunkerTool(name: string | undefined): TimelineBunkerStepBlock['tool'] {
+  switch (name) {
+    case BUNKER_TOOLS.export:
+      return 'bunker_export'
+    case BUNKER_TOOLS.viewImage:
+      return 'bunker_view_image'
+    case BUNKER_TOOLS.publishArtifact:
+      return 'bunker_publish_artifact'
+    default:
+      return 'remote_bash'
+  }
+}
+
+// What a call names and returned, for the Bunker panel: remote_bash's
+// script and output, or bunker_export's path and the file it saved. A value
+// of an unexpected shape is left out.
+function bunkerDetails(
+  block: WireBlock,
+  args: unknown,
+): Partial<TimelineBunkerStepBlock> {
+  const value =
+    typeof block.result === 'string' ? parsed(block.result) : block.result
+  const result = isRecord(value) ? value : {}
+  const named = isRecord(args) ? args : {}
+  if (block.name === BUNKER_TOOLS.export)
+    return {
+      ...(typeof named.path === 'string' ? { path: named.path } : {}),
+      ...(typeof result.attachmentId === 'string' &&
+      typeof result.fileName === 'string'
+        ? {
+            saved: {
+              attachmentId: result.attachmentId,
+              fileName: result.fileName,
+              ...(typeof result.size === 'number' ? { size: result.size } : {}),
+            },
+          }
+        : {}),
+    }
+  if (block.name === BUNKER_TOOLS.viewImage)
+    return {
+      ...(typeof named.path === 'string' ? { path: named.path } : {}),
+      ...(typeof result.fileName === 'string'
+        ? {
+            viewed: {
+              fileName: result.fileName,
+              ...(typeof result.size === 'number' ? { size: result.size } : {}),
+              ...(typeof result.width === 'number'
+                ? { width: result.width }
+                : {}),
+              ...(typeof result.height === 'number'
+                ? { height: result.height }
+                : {}),
+              ...(typeof result.tiles === 'number'
+                ? { tiles: result.tiles }
+                : {}),
+            },
+          }
+        : {}),
+    }
+  if (block.name === BUNKER_TOOLS.publishArtifact)
+    return {
+      ...(typeof named.path === 'string' ? { path: named.path } : {}),
+      ...(typeof result.artifactId === 'string' &&
+      typeof result.title === 'string' &&
+      typeof result.kind === 'string'
+        ? {
+            published: {
+              artifactId: result.artifactId,
+              title: result.title,
+              kind: result.kind,
+              ...(typeof result.size === 'number' ? { size: result.size } : {}),
+            },
+          }
+        : {}),
+    }
+  return {
+    ...(typeof named.script === 'string' ? { script: named.script } : {}),
+    ...(typeof result.exitCode === 'number'
+      ? {
+          output: {
+            exitCode: result.exitCode,
+            stdout: text(result.stdout),
+            stderr: text(result.stderr),
+            truncated: result.truncated === true,
+          },
+        }
+      : {}),
+  }
+}
+
+// When the harness verified the Bunker a call ran in, as its result's
+// metadata says, in epoch milliseconds.
+function bunkerVerifiedAt(block: WireBlock): number | undefined {
+  const bunker:
+    Partial<Record<keyof BunkerCallVerification, unknown>> | undefined =
+    isRecord(block.metadata) && isRecord(block.metadata.bunker)
+      ? block.metadata.bunker
+      : undefined
+  const verifiedAt =
+    typeof bunker?.verifiedAt === 'string' ? Date.parse(bunker.verifiedAt) : NaN
+  return Number.isFinite(verifiedAt) ? verifiedAt : undefined
+}
+
+// A Bunker tool's result that is a `BunkerToolFailure`: the call did not
+// run or did not finish. Its `code` names why, when the harness knows.
+function bunkerFailure(result: unknown): { code?: unknown } | undefined {
+  const value = typeof result === 'string' ? parsed(result) : result
+  return isRecord(value) &&
+    (value.error !== undefined || value.code !== undefined)
+    ? value
+    : undefined
+}
+
+// The exit codes of a command the Bunker cut off: 124 when it ran out of
+// time, 137 when it was killed for printing too much. Any other exit, as
+// `grep` finding nothing or `diff` finding a difference, is the command's
+// own answer, not a failed step.
+const CUT_OFF_EXITS: ReadonlySet<unknown> = new Set([124, 137])
+
+// How a Bunker tool's call went. It runs until its result arrives. A call
+// the reply's stop cut off did not fail: one left without a result once the
+// reply ended, one whose failure says the stop cut it off, and, with
+// `cutByStop`, one the harness answered with a failure that names no cause,
+// as a harness that does not name that code answers each call a stop cuts
+// off.
+function bunkerStepStatus(
+  block: WireBlock,
+  streaming: boolean,
+  cutByStop: boolean,
+  shared: boolean,
+): TimelineBunkerStepBlock['status'] {
+  const { result } = block
+  if (result === undefined || result === null) {
+    if (streaming) return 'running'
+    if (shared && block.complete !== false && !cutByStop) return 'completed'
+    return 'stopped'
+  }
+  const failure = bunkerFailure(result)
+  if (failure)
+    return failure.code === BUNKER_FAILURE_CODES.callStopped ||
+      (cutByStop && failure.code === undefined)
+      ? 'stopped'
+      : 'failed'
+  const value = typeof result === 'string' ? parsed(result) : result
+  return isRecord(value) && CUT_OFF_EXITS.has(value.exitCode)
+    ? 'failed'
+    : 'completed'
+}
+
+function bunkerStep(
+  block: WireBlock,
+  streaming: boolean,
+  cutByStop: boolean,
+  starting: boolean,
+  shared: boolean,
+): TimelineBunkerStepBlock {
+  const args = parsed(block.arguments)
+  const summary = bunkerSummary(args)
+  const status = bunkerStepStatus(block, streaming, cutByStop, shared)
+  const code = bunkerFailure(block.result)?.code
+  const verifiedAt = bunkerVerifiedAt(block)
+  return {
+    type: 'bunker_step',
+    id: block.id,
+    tool: bunkerTool(block.name),
+    ...(summary ? { summary } : {}),
+    ...bunkerDetails(block, args),
+    ...(verifiedAt !== undefined ? { verifiedAt } : {}),
+    status,
+    ...(status === 'running' && starting ? { starting } : {}),
+    ...(status === 'failed' && typeof code === 'string'
+      ? { failureCode: code }
+      : {}),
+    startedAt: block.startedAt,
+    endedAt: block.endedAt,
+  }
+}
+
+const isBunkerCall = (block: WireBlock) =>
+  block.type === 'tool_call' && BUNKER_TOOL_NAMES.has(block.name ?? '')
+
 // The least or greatest of the times known.
 function bound(
   pick: (...values: number[]) => number,
@@ -151,29 +370,225 @@ function mergedReads(timeline: TimelineBlock[]): TimelineBlock[] {
   const merged: TimelineBlock[] = []
   for (const block of timeline) {
     const last = merged.at(-1)
-    if (block.type !== 'url_fetches' || last?.type !== 'url_fetches') {
-      merged.push(block)
+    if (block.type === 'url_fetches' && last?.type === 'url_fetches') {
+      merged[merged.length - 1] = {
+        ...last,
+        fetches: [...last.fetches, ...block.fetches],
+        startedAt: bound(Math.min, last.startedAt, block.startedAt),
+        // A read that never ended counts until it started, as it does alone.
+        endedAt: bound(
+          Math.max,
+          last.endedAt ?? last.startedAt,
+          block.endedAt ?? block.startedAt,
+        ),
+      }
       continue
     }
-    merged[merged.length - 1] = {
-      ...last,
-      fetches: [...last.fetches, ...block.fetches],
-      startedAt: bound(Math.min, last.startedAt, block.startedAt),
-      // A read that never ended counts until it started, as it does alone.
-      endedAt: bound(
-        Math.max,
-        last.endedAt ?? last.startedAt,
-        block.endedAt ?? block.startedAt,
-      ),
+    if (block.type === 'web_download' && last?.type === 'web_download') {
+      merged[merged.length - 1] = {
+        ...last,
+        downloads: [...last.downloads, ...block.downloads],
+        startedAt: bound(Math.min, last.startedAt, block.startedAt),
+        endedAt: bound(
+          Math.max,
+          last.endedAt ?? last.startedAt,
+          block.endedAt ?? block.startedAt,
+        ),
+      }
+      continue
     }
+    merged.push(block)
   }
   return merged
+}
+
+const SUBTOPIC_TITLE_LIMIT = 120
+
+function subtopicProgressNotes(block: WireBlock): string[] {
+  const raw = Array.isArray(block.progress)
+    ? block.progress
+    : isRecord(block.activity) && Array.isArray(block.activity.output)
+      ? block.activity.output
+      : []
+  return raw
+    .filter((entry): entry is string => typeof entry === 'string')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+}
+
+function subtopicTasksFromArgs(
+  args: unknown,
+): Array<{ id: string; title: string }> {
+  const tasks = isRecord(args) && Array.isArray(args.tasks) ? args.tasks : []
+  return tasks.flatMap((entry, index) => {
+    if (!isRecord(entry)) return []
+    const rawTitle =
+      (typeof entry.title === 'string' && entry.title.trim()) ||
+      (typeof entry.question === 'string' && entry.question.trim()) ||
+      ''
+    const title = Array.from(rawTitle).slice(0, SUBTOPIC_TITLE_LIMIT).join('')
+    if (!title) return []
+    const id =
+      (typeof entry.id === 'string' && entry.id.trim()) ||
+      `subtask-${index + 1}`
+    return [{ id, title }]
+  })
+}
+
+function subtopicNoteForTitle(
+  notes: readonly string[],
+  title: string,
+): { latestNote?: string; finishedStatus?: 'completed' | 'failed' } {
+  const prefix = `[${title}] `
+  let latestNote: string | undefined
+  let finishedStatus: 'completed' | 'failed' | undefined
+  for (const note of notes) {
+    if (!note.startsWith(prefix)) continue
+    const detail = note.slice(prefix.length).trim()
+    if (!detail) continue
+    latestNote = detail
+    if (/^completed\b/.test(detail)) finishedStatus = 'completed'
+    else if (/^failed\b/.test(detail)) finishedStatus = 'failed'
+  }
+  return { latestNote, finishedStatus }
+}
+
+function researchSubtopicsBlock(
+  block: WireBlock,
+  streaming: boolean,
+  cutByStop: boolean,
+  shared: boolean,
+): TimelineResearchSubtopicsBlock {
+  const args = parsed(block.arguments)
+  const argTasks = subtopicTasksFromArgs(args)
+  const progressNotes = subtopicProgressNotes(block)
+  const timing = { startedAt: block.startedAt, endedAt: block.endedAt }
+  if (block.result === undefined || block.result === null) {
+    const status: TimelineResearchSubtopicsBlock['status'] = streaming
+      ? 'running'
+      : shared && block.complete !== false && !cutByStop
+        ? 'completed'
+        : 'stopped'
+    const tasks: ResearchSubtopicTask[] = argTasks.map(({ id, title }) => {
+      const { latestNote, finishedStatus } = subtopicNoteForTitle(
+        progressNotes,
+        title,
+      )
+      return {
+        id,
+        title,
+        status: finishedStatus ?? status,
+        ...(latestNote ? { latestNote } : {}),
+      }
+    })
+    return {
+      type: 'research_subtopics',
+      id: block.id,
+      status,
+      tasks,
+      progressNotes,
+      ...timing,
+    }
+  }
+  const value =
+    typeof block.result === 'string' ? parsed(block.result) : block.result
+  if (isRecord(value) && value.error !== undefined) {
+    return {
+      type: 'research_subtopics',
+      id: block.id,
+      status: 'failed',
+      tasks: argTasks.map(({ id, title }) => ({
+        id,
+        title,
+        status: 'failed',
+      })),
+      progressNotes,
+      ...timing,
+    }
+  }
+  const resultTasks =
+    isRecord(value) && Array.isArray(value.tasks) ? value.tasks : null
+  const tasks: ResearchSubtopicTask[] = resultTasks
+    ? resultTasks.flatMap((entry, index) => {
+        if (!isRecord(entry)) return []
+        const fallback = argTasks[index]
+        const rawTitle =
+          (typeof entry.title === 'string' && entry.title.trim()) ||
+          fallback?.title ||
+          ''
+        const title = Array.from(rawTitle)
+          .slice(0, SUBTOPIC_TITLE_LIMIT)
+          .join('')
+        if (!title) return []
+        const id =
+          (typeof entry.id === 'string' && entry.id.trim()) ||
+          fallback?.id ||
+          `subtask-${index + 1}`
+        const status: ResearchSubtopicTask['status'] =
+          entry.status === 'failed' ? 'failed' : 'completed'
+        const { latestNote } = subtopicNoteForTitle(progressNotes, title)
+        return [
+          {
+            id,
+            title,
+            status,
+            ...(typeof entry.searches === 'number'
+              ? { searches: entry.searches }
+              : {}),
+            ...(typeof entry.pagesRead === 'number'
+              ? { pagesRead: entry.pagesRead }
+              : {}),
+            ...(typeof entry.commandsRun === 'number'
+              ? { commandsRun: entry.commandsRun }
+              : {}),
+            ...(latestNote ? { latestNote } : {}),
+          },
+        ]
+      })
+    : argTasks.map(({ id, title }) => ({ id, title, status: 'completed' }))
+  const status: TimelineResearchSubtopicsBlock['status'] =
+    tasks.length > 0 && tasks.every((task) => task.status === 'failed')
+      ? 'failed'
+      : 'completed'
+  return {
+    type: 'research_subtopics',
+    id: block.id,
+    status,
+    tasks,
+    progressNotes,
+    ...timing,
+  }
 }
 
 // A web search or page fetch shows what the harness reports of it. A call
 // it reports nothing of yet runs while its reply streams; one still running
 // once the reply stopped was cut off. A fetch shows once it names a page.
-function toolBlock(block: WireBlock, streaming: boolean): TimelineBlock | null {
+function toolBlock(
+  block: WireBlock,
+  streaming: boolean,
+  cutByStop = false,
+  starting = false,
+  shared = false,
+): TimelineBlock | null {
+  if (BUNKER_TOOL_NAMES.has(block.name ?? ''))
+    return bunkerStep(block, streaming, cutByStop, starting, shared)
+  if (block.name === RESEARCH_TOOLS.subtopics)
+    return researchSubtopicsBlock(block, streaming, cutByStop, shared)
+  if (block.name === RESEARCH_TOOLS.steer) {
+    const args = parsed(block.arguments)
+    const content =
+      isRecord(args) && typeof args.content === 'string'
+        ? args.content.trim()
+        : ''
+    if (!content) return null
+    return {
+      type: 'research_steer',
+      id: block.id,
+      content,
+      startedAt: block.startedAt,
+      endedAt: block.endedAt,
+    }
+  }
   const toolCallId = block.toolCallId ?? block.id
   const { display } = block
   const reported = display && toolStatus(display.status)
@@ -251,6 +666,150 @@ function toolBlock(block: WireBlock, streaming: boolean): TimelineBlock | null {
           ...(check ? { injectionCheck: check } : {}),
         }
       }),
+    }
+  }
+  if (isTimerTool(block.name)) {
+    return {
+      type: 'timer_call',
+      id: block.id,
+      toolCallId,
+      name: block.name ?? '',
+      ...(block.result !== undefined ? { result: block.result } : {}),
+      ...timing,
+    }
+  }
+  if (block.name === RESEARCH_TOOLS.webDownload) {
+    const resultValue =
+      typeof block.result === 'string' ? parsed(block.result) : block.result
+    const finalUrl =
+      isRecord(resultValue) &&
+      typeof resultValue.finalUrl === 'string' &&
+      resultValue.finalUrl.trim()
+        ? resultValue.finalUrl.trim()
+        : undefined
+    const resultUrl =
+      isRecord(resultValue) &&
+      typeof resultValue.url === 'string' &&
+      resultValue.url.trim()
+        ? resultValue.url.trim()
+        : undefined
+    const rawUrl =
+      fetchedUrls(block)[0] ?? resultUrl ?? display?.sources?.[0]?.url
+    const url = finalUrl ?? rawUrl
+    if (!url) return null
+    const unread = unreadUrls(resultValue)
+    const resultPages =
+      isRecord(resultValue) && Array.isArray(resultValue.pages)
+        ? resultValue.pages.flatMap((page) =>
+            isRecord(page) && typeof page.url === 'string' && page.url
+              ? [
+                  {
+                    url: page.url,
+                    title:
+                      typeof page.title === 'string'
+                        ? page.title
+                        : 'Downloaded file',
+                    ...(typeof page.injectionCheck === 'string'
+                      ? { injectionCheck: page.injectionCheck }
+                      : {}),
+                  },
+                ]
+              : [],
+          )
+        : []
+    const sources = display?.sources?.length
+      ? mapDisplaySources(display.sources)
+      : mapDisplaySources(resultPages)
+    const resultFailedEntries =
+      isRecord(resultValue) && Array.isArray(resultValue.failed)
+        ? resultValue.failed
+        : undefined
+    const failedEntry =
+      display?.failed?.[0] ??
+      (isRecord(resultFailedEntries?.[0]) ? resultFailedEntries[0] : undefined)
+    const failedCheck =
+      failedEntry && typeof failedEntry.injectionCheck === 'string'
+        ? injectionStatus(failedEntry.injectionCheck)
+        : undefined
+    const rawPromptInjection =
+      display?.promptInjection ??
+      (isRecord(resultValue) && isRecord(resultValue.promptInjection)
+        ? (resultValue.promptInjection as NonNullable<
+            WireBlock['display']
+          >['promptInjection'])
+        : undefined)
+    const batchInjection = promptInjectionSummary(rawPromptInjection)
+    const hasResultPages = resultPages.length > 0
+    const hasNoResultFailed =
+      !resultFailedEntries || resultFailedEntries.length === 0
+    const completedFromResult =
+      isRecord(resultValue) &&
+      resultValue.error === undefined &&
+      (hasResultPages || hasNoResultFailed)
+    const downloadToolStatus: ToolStatus = reported
+      ? status
+      : block.result === undefined || block.result === null
+        ? streaming
+          ? 'running'
+          : 'failed'
+        : completedFromResult
+          ? 'completed'
+          : 'failed'
+    const isFailed =
+      (display?.failed?.length ?? 0) > 0 ||
+      unread.size > 0 ||
+      (isRecord(resultValue) && resultValue.error !== undefined) ||
+      (!hasResultPages && !hasNoResultFailed)
+    const hasBlockedCheck =
+      failedCheck === 'blocked' ||
+      batchInjection?.status === 'blocked' ||
+      sources.some((source) => source.injectionCheck === 'blocked')
+    const hasUnavailableCheck =
+      failedCheck === 'unavailable' ||
+      batchInjection?.status === 'unavailable' ||
+      sources.some((source) => source.injectionCheck === 'unavailable')
+    let downloadStatus: WebDownloadState['status']
+    let check: PromptInjectionCheckStatus | undefined
+    if (downloadToolStatus === 'running') {
+      downloadStatus = DOWNLOAD_STATUS.running
+    } else if (hasBlockedCheck) {
+      downloadStatus = 'blocked'
+      check = 'blocked'
+    } else if (hasUnavailableCheck) {
+      downloadStatus = 'failed'
+      check = 'unavailable'
+    } else if (downloadToolStatus === 'failed' || isFailed) {
+      downloadStatus = 'failed'
+      check = failedCheck
+    } else {
+      downloadStatus = 'completed'
+      check =
+        sources.find((source) => source.injectionCheck)?.injectionCheck ??
+        batchInjection?.status
+    }
+    const contentType =
+      isRecord(resultValue) && typeof resultValue.contentType === 'string'
+        ? resultValue.contentType
+        : undefined
+    const sizeBytes =
+      isRecord(resultValue) && typeof resultValue.sizeBytes === 'number'
+        ? resultValue.sizeBytes
+        : undefined
+    return {
+      type: 'web_download',
+      id: block.id,
+      ...timing,
+      downloads: [
+        {
+          id: toolCallId,
+          url,
+          status: downloadStatus,
+          sources,
+          ...(check ? { injectionCheck: check } : {}),
+          ...(contentType ? { contentType } : {}),
+          ...(sizeBytes !== undefined ? { sizeBytes } : {}),
+        },
+      ],
     }
   }
   return {
@@ -350,6 +909,37 @@ export function attachmentView(a: ViewedAttachment): Attachment {
     ...(a.originalMimeType ? { originalMimeType: a.originalMimeType } : {}),
     ...(animated ? { animated: true } : {}),
   }
+}
+// The files a reply's Bunker exports saved, as each call's result names
+// them, so one shows as soon as its call ends rather than once the reply is
+// stored, which lists it among the reply's attachments.
+function exportedAttachments(blocks: readonly WireBlock[]): ViewedAttachment[] {
+  return blocks.flatMap((block) => {
+    if (block.type !== 'tool_call' || block.name !== BUNKER_TOOLS.export)
+      return []
+    const attachment = isRecord(block.metadata)
+      ? block.metadata.attachment
+      : undefined
+    return isRecord(attachment) &&
+      typeof attachment.id === 'string' &&
+      typeof attachment.fileName === 'string'
+      ? [attachment as unknown as ViewedAttachment]
+      : []
+  })
+}
+// A reply's attachments, with those its exports saved that it does not list
+// yet.
+function replyAttachments(
+  listed: readonly ViewedAttachment[] = [],
+  blocks: readonly WireBlock[],
+): ViewedAttachment[] | undefined {
+  const ids = new Set(listed.map(({ id }) => id))
+  const exported = exportedAttachments(blocks).filter(({ id }) => {
+    if (ids.has(id)) return false
+    ids.add(id)
+    return true
+  })
+  return exported.length ? [...listed, ...exported] : undefined
 }
 // A queued turn's attachments that can be shown. One the chat already holds
 // is named by its id alone.
@@ -451,8 +1041,23 @@ export function messageView(
   },
   streaming = false,
   summaries: Readonly<Record<string, string>> = {},
+  shared = false,
 ): Message {
   const blocks = message.timeline ?? []
+  // Where the Bunker calls that end a stopped reply begin, which are the
+  // calls its stop cut off. The harness answers such a call with a failure
+  // whose text alone says so, which this client does not read.
+  const stopped =
+    message.isInterrupted && !streaming
+      ? blocks.findLastIndex((block) => !isBunkerCall(block)) + 1
+      : blocks.length
+  // The reply's first Bunker call is starting the Bunker until any of its
+  // Bunker calls has a result.
+  const firstBunkerCall = blocks.some(
+    (block) => isBunkerCall(block) && block.result != null,
+  )
+    ? -1
+    : blocks.findIndex(isBunkerCall)
   const views = blocks.flatMap<TimelineBlock>((block, index) => {
     // A reply thinks only in its last block: reasoning ends once the reply
     // goes on to text or a tool call.
@@ -475,10 +1080,18 @@ export function messageView(
         toolStatus(block.display.status),
         streaming,
       )
-    // A tool that is neither a search nor a widget, as the code an older
-    // chat ran, has no view.
+    // A tool that is neither a search, a widget nor a Bunker tool, as the
+    // code an older chat ran, has no view.
     if (!isShownTool(block.name)) return []
-    return toolBlock(block, streaming) ?? []
+    return (
+      toolBlock(
+        block,
+        streaming,
+        index >= stopped,
+        index === firstBunkerCall,
+        shared,
+      ) ?? []
+    )
   })
   const timeline = mergedReads(views)
   return {
@@ -496,7 +1109,10 @@ export function messageView(
     ...(message.answers?.length ? { answers: message.answers } : {}),
     ...(message.model ? { model: message.model } : {}),
     modelDisplayName: message.modelDisplayName,
-    attachments: message.attachments?.map(attachmentView),
+    attachments: (message.role === 'assistant'
+      ? (replyAttachments(message.attachments, blocks) ?? message.attachments)
+      : message.attachments
+    )?.map(attachmentView),
     annotations: message.annotations?.flatMap(
       ({ type, url_citation }): UIAnnotation[] =>
         url_citation ? [{ type, url_citation }] : [],

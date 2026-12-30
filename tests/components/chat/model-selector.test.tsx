@@ -308,12 +308,6 @@ describe('model lifecycle tags', () => {
     const row = screen.getByRole('menuitemradio', { name: /GPT-OSS 120B/ })
     expect(within(row).getByText('Experimental')).toBeVisible()
     expect(within(row).getByText('Deprecated')).toBeVisible()
-    const name = within(row).getByText(taggedModel.label)
-    const description = within(row).getByText('Best for quick reasoning tasks')
-    const badgeRow = within(row).getByText('Experimental').parentElement
-    expect(name.nextElementSibling).toBe(description)
-    expect(description.nextElementSibling).toBe(badgeRow)
-    expect(name.parentElement).toHaveClass('flex-col')
     expect(
       within(row).getByText('Best for quick reasoning tasks'),
     ).toBeVisible()

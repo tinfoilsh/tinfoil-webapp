@@ -2,6 +2,7 @@ import type { ChatCredits } from '@tinfoil/chat-client/chat-credential'
 import { MAX_WRITTEN_ANSWER_LENGTH } from '@tinfoil/chat-client/protocol'
 import type { AnswerSaveStatus } from '@tinfoil/chat-client/question-answers'
 import type { ChatState } from '@tinfoil/chat-client/reducer'
+import type { ScheduledTimer } from '@tinfoil/chat-client/timers'
 import type {
   AttachmentDescriptor,
   BrowserToolRequest,
@@ -109,7 +110,10 @@ export const commandSchema = z
     z.object({ kind: z.literal('sendQueued'), id: z.string() }),
     z.object({ kind: z.literal('removeQueued'), id: z.string() }),
     // The user accepted the API credits offered at the hourly limit.
-    z.object({ kind: z.literal('acceptCredits') }),
+    z.object({
+      kind: z.literal('acceptCredits'),
+      until: z.number().int().positive(),
+    }),
     // The user changed their answers in a questions card of a reply: by
     // question id, the options picked or what they wrote, or null to take
     // either back.
@@ -128,6 +132,8 @@ export const commandSchema = z
     }),
     // The answers a save failed to keep are saved again.
     z.object({ kind: z.literal('retryAnswers') }),
+    // Cancels the active scheduled wake-up timer on the open chat.
+    z.object({ kind: z.literal('cancelTimer') }),
   ])
   // A change of answers names a question.
   .refine(
@@ -178,6 +184,7 @@ export interface View {
     // The save of each questions card's answers that is under way or
     // failed, by widget call. The chat shows those answers meanwhile.
     answerSaves: Record<string, AnswerSaveStatus>
+    timer?: ScheduledTimer
   }
   pending?: BrowserToolRequest & { preview: string }
   // The task waits for the user to let Tinfoil use their browser.
@@ -197,6 +204,7 @@ export interface Failure {
 
 export type ToPanel =
   | { type: 'state'; view: View }
+  | { type: 'draft'; text: string; fresh?: boolean }
   | { type: 'token'; id: string; skipCache?: boolean }
   | { type: 'result'; id: string; error?: string }
   // Another account's panel has taken this one's place with the worker.
@@ -226,6 +234,7 @@ export const toWorkerSchema = z.discriminatedUnion('type', [
     // The chat a panel that lost its connection was showing, or the one a
     // task opened it on.
     shown: z.string().min(1).max(200).optional(),
+    reconnecting: z.boolean().optional(),
   }),
   z.object({
     type: z.literal('token'),
@@ -258,4 +267,10 @@ export const toWorkerSchema = z.discriminatedUnion('type', [
   }),
   // The panel no longer waits for the recording's text.
   z.object({ type: z.literal('cancel'), id: z.string() }),
+  // The composer draft for the chat this panel shows, shared across panels
+  // that follow the same task onto other tabs.
+  z.object({
+    type: z.literal('draft'),
+    text: z.string().max(MAX_DOCUMENT_CHARS),
+  }),
 ])

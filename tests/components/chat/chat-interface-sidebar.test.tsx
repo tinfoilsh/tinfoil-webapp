@@ -1086,33 +1086,33 @@ it('keeps the address of the open chat when another chat is deleted', async () =
   expect(screen.getByText('Alpha chat conversation')).toBeInTheDocument()
 })
 
-it('lists every favorite newest first, and refuses to pin past 50', async () => {
+it('lists every favorite newest first, and refuses to pin past 100', async () => {
   signIn({ cloud: true })
-  const name = (n: number) => `chat-${String(n).padStart(2, '0')}`
-  // Pinned from 1 to 49, while 1 was active last; 50 and 51 are not pinned
+  const name = (n: number) => `chat-${String(n).padStart(3, '0')}`
+  // Pinned from 1 to 99, while 1 was active last; 100 and 101 are not pinned
   // yet, and were active more recently still.
-  const pinned = Array.from({ length: 49 }, (_, index) =>
+  const pinned = Array.from({ length: 99 }, (_, index) =>
     summaryOf(
       cloudChat(
         name(index + 1),
         `Pinned ${index + 1}`,
-        new Date(Date.UTC(2026, 9, 21, 12, 0, 49 - index)).toISOString(),
+        new Date(Date.UTC(2026, 9, 21, 12, 0, 99 - index)).toISOString(),
         { pinned: true },
       ),
     ),
   )
-  const fiftieth = summaryOf(
-    cloudChat(name(50), 'Unpinned 50', '2026-10-22T12:00:00Z'),
+  const hundredth = summaryOf(
+    cloudChat(name(100), 'Unpinned 100', '2026-10-22T12:00:00Z'),
   )
-  const fiftyFirst = summaryOf(
-    cloudChat(name(51), 'Unpinned 51', '2026-10-22T12:00:01Z'),
+  const hundredFirst = summaryOf(
+    cloudChat(name(101), 'Unpinned 101', '2026-10-22T12:00:01Z'),
   )
   const pin = deferred<unknown>()
   const updates: unknown[] = []
   client.post.mockImplementation(async (path, input) => {
     if (path === '/v1/threads/list')
       return {
-        threads: [fiftyFirst, fiftieth, ...pinned],
+        threads: [hundredFirst, hundredth, ...pinned],
         pinned,
         nextCursor: null,
       }
@@ -1128,13 +1128,13 @@ it('lists every favorite newest first, and refuses to pin past 50', async () => 
       (await row(title)).closest('[role="listitem"]') as HTMLElement,
     ).getByRole('button', { name: 'Pin to Favorites' })
 
-  fireEvent.click(await pinButton('Unpinned 50'))
-  fireEvent.click(await pinButton('Unpinned 51'))
+  fireEvent.click(await pinButton('Unpinned 100'))
+  fireEvent.click(await pinButton('Unpinned 101'))
 
-  expect(updates).toEqual([{ key: KEY, id: name(50), pinned: true }])
+  expect(updates).toEqual([{ key: KEY, id: name(100), pinned: true }])
   expect(page.toast).toHaveBeenCalledExactlyOnceWith({
     title: 'Favorites are full',
-    description: 'You can pin up to 50 chats. Remove one to pin another.',
+    description: 'You can pin up to 100 chats. Remove one to pin another.',
     variant: 'destructive',
   })
   fireEvent.click(
@@ -1144,25 +1144,25 @@ it('lists every favorite newest first, and refuses to pin past 50', async () => 
     within(document.getElementById('sidebar-favorites-panel')!)
       .getAllByRole('link')
       .map((link) => link.getAttribute('href'))
-  const expected = Array.from({ length: 50 }, (_, index) => 50 - index)
+  const expected = Array.from({ length: 100 }, (_, index) => 100 - index)
   await waitFor(() =>
     expect(favorites()).toEqual(expected.map((n) => `/chat/${name(n)}`)),
   )
-  await act(async () => pin.resolve({ ...fiftieth, pinned: true }))
+  await act(async () => pin.resolve({ ...hundredth, pinned: true }))
   expect(favorites()).toEqual(expected.map((n) => `/chat/${name(n)}`))
 })
 
 it('lists the favorites pinned past the limit, so each can be removed', async () => {
   signIn({ cloud: true })
-  const padded = (n: number) => String(n).padStart(2, '0')
+  const padded = (n: number) => String(n).padStart(3, '0')
   const name = (n: number) => `chat-${padded(n)}`
-  // Pinned from 1 to 51 before favorites were limited.
-  const pinned = Array.from({ length: 51 }, (_, index) =>
+  // Pinned from 1 to 101 before favorites were limited.
+  const pinned = Array.from({ length: 101 }, (_, index) =>
     summaryOf(
       cloudChat(
         name(index + 1),
         `Favorite ${padded(index + 1)}`,
-        new Date(Date.UTC(2026, 9, 21, 12, 0, 51 - index)).toISOString(),
+        new Date(Date.UTC(2026, 9, 21, 12, 0, 101 - index)).toISOString(),
         { pinned: true },
       ),
     ),
@@ -1179,7 +1179,7 @@ it('lists the favorites pinned past the limit, so each can be removed', async ()
     throw new Error(`Unexpected request: ${path}`)
   })
   render(<ChatInterface suppressIntroModals />)
-  await row('Favorite 01')
+  await row('Favorite 001')
   fireEvent.click(
     screen.getByRole('button', { name: 'Favorites', expanded: false }),
   )
@@ -1189,13 +1189,13 @@ it('lists the favorites pinned past the limit, so each can be removed', async ()
     panel()
       .getAllByRole('link')
       .map((link) => link.getAttribute('href'))
-  const newestFirst = Array.from({ length: 51 }, (_, index) => 51 - index)
+  const newestFirst = Array.from({ length: 101 }, (_, index) => 101 - index)
   await waitFor(() =>
     expect(favorites()).toEqual(newestFirst.map((n) => `/chat/${name(n)}`)),
   )
 
   const oldest = panel()
-    .getByRole('link', { name: /^Favorite 01/ })
+    .getByRole('link', { name: /^Favorite 001/ })
     .closest('[role="listitem"]') as HTMLElement
   fireEvent.click(
     within(oldest).getByRole('button', { name: 'Remove from Favorites' }),

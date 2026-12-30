@@ -4,8 +4,9 @@ import type {
   ProjectDocument,
   UpdateProjectData,
 } from '@/types/project'
-import { ROUTES } from './protocol'
-import type { HarnessAPI } from './runtime'
+import { PROJECT_DOCUMENT_METADATA_FEATURE, ROUTES } from './protocol'
+import { getView, type HarnessAPI } from './runtime'
+import type { StoredProjectDocument } from './types'
 
 // The account's projects, which the harness stores with its chats.
 
@@ -21,6 +22,9 @@ export const listProjects = (api: HarnessAPI, cursor: string | null) =>
 export const getProject = (api: HarnessAPI, id: string) =>
   api.post<Project & { documents: ProjectDocument[] }>(ROUTES.projectsGet, {
     id,
+    ...(getView().session?.features[PROJECT_DOCUMENT_METADATA_FEATURE] && {
+      metadataOnly: true,
+    }),
   })
 
 export const createProject = (api: HarnessAPI, data: CreateProjectData) =>
@@ -52,6 +56,31 @@ export const uploadProjectDocument = (
     ...(documentId ? { documentId } : {}),
   })
 
+export type PromoteProjectDocumentSource =
+  | { threadId: string; attachmentId: string }
+  | { threadId: string; messageId: string; toolCallId: string }
+
+export const projectSourceKey = ({
+  threadId,
+  attachmentId,
+  messageId,
+  toolCallId,
+}: NonNullable<StoredProjectDocument['promotedFrom']>) =>
+  JSON.stringify([threadId, attachmentId, messageId, toolCallId])
+
+export const promoteProjectDocument = (
+  api: HarnessAPI,
+  projectId: string,
+  source: PromoteProjectDocumentSource,
+  options?: { documentId?: string; filename?: string },
+) =>
+  api.post<ProjectDocument>(ROUTES.projectDocumentPromote, {
+    projectId,
+    ...source,
+    ...(options?.documentId ? { documentId: options.documentId } : {}),
+    ...(options?.filename ? { filename: options.filename } : {}),
+  })
+
 const MARKDOWN_EXTENSION = '.md'
 // The names whose documents are text already, and the type each saves as.
 const TEXT_FILE_TYPES: Record<string, string> = {
@@ -75,12 +104,27 @@ export async function projectDocumentFile(
       type: document.contentType,
     })
   }
+  let content = document.content
+  if (content === undefined && document.hasText) {
+    const current = await api.post<StoredProjectDocument>(
+      ROUTES.projectDocumentGet,
+      { projectId: document.projectId, documentId: document.id },
+    )
+    if (
+      current.updatedAt !== document.updatedAt ||
+      current.filename !== document.filename ||
+      current.content === undefined
+    ) {
+      throw new Error('The project document changed. Reload the project.')
+    }
+    content = current.content
+  }
   const name = document.filename.toLowerCase()
   const extension = Object.keys(TEXT_FILE_TYPES).find((known) =>
     name.endsWith(known),
   )
   return new File(
-    [document.content ?? ''],
+    [content ?? ''],
     extension ? document.filename : document.filename + MARKDOWN_EXTENSION,
     { type: TEXT_FILE_TYPES[extension ?? MARKDOWN_EXTENSION] },
   )

@@ -4,6 +4,7 @@ import {
   SETTINGS_CLOUD_SYNC_ENABLED,
 } from '@/constants/storage-keys'
 import type { HarnessClient } from '@/services/harness/client'
+import { ROUTES } from '@/services/harness/protocol'
 import { REJOIN_DELAYS_MS } from '@/services/harness/run-controller'
 import { activateAPI, HarnessAPI, publish } from '@/services/harness/runtime'
 import type { RateLimit, Session, VoiceCatalog } from '@/services/harness/types'
@@ -46,6 +47,7 @@ export const testSession: Session = {
       id: 'auto',
       label: 'Auto',
       shortLabel: 'Auto',
+      compactLabel: 'Auto',
       icon: '',
       description: '',
       badges: [],
@@ -58,6 +60,7 @@ export const testSession: Session = {
       id: 'test-model',
       label: 'Test model',
       shortLabel: 'Test',
+      compactLabel: 'Test',
       icon: '',
       description: '',
       badges: [],
@@ -178,6 +181,7 @@ export interface FakeClient {
   workspace: string | null
   events: Mock
   post: Mock
+  steerResearch: Mock
   upload: Mock
   download: Mock
   stream: Mock
@@ -271,7 +275,7 @@ export function signIn({
     CACHE_SECRET,
   )
   verificationWatchers.clear()
-  client = {
+  const fakeClient: FakeClient = {
     enclave: 'harness.example',
     workspace: null,
     verify: vi.fn(async () => VERIFICATION),
@@ -284,6 +288,9 @@ export function signIn({
     }),
     post: vi.fn(async (path: string) =>
       path === '/v1/session' ? structuredClone(session) : unexpected(path),
+    ),
+    steerResearch: vi.fn((input: unknown, signal?: AbortSignal) =>
+      fakeClient.post(ROUTES.steer, input, signal),
     ),
     upload: vi.fn(async (path: string) => unexpected(path)),
     download: vi.fn(async (path: string) => unexpected(path)),
@@ -299,7 +306,8 @@ export function signIn({
     ),
     reportReply: vi.fn(async () => unexpected('reply report')),
   }
-  const api = new HarnessAPI(client as unknown as HarnessClient, userId)
+  client = fakeClient
+  const api = new HarnessAPI(fakeClient as unknown as HarnessClient, userId)
   const unlocked = !!userId && !locked
   if (unlocked) vi.spyOn(api, 'key').mockReturnValue(KEY)
   activateAPI(api)

@@ -1,23 +1,30 @@
 'use client'
 
+import { useOptionalProject } from '@/components/project/project-context'
 import { DEFAULT_CHAT_TITLE } from '@/constants/chat'
 import { useArtifacts } from '@/hooks/use-artifacts'
 import {
+  artifactDrawing,
   artifactKey,
   getArtifact,
   listedVersion,
 } from '@/services/harness/artifacts'
-import { ARTIFACT_VERSIONS_FEATURE } from '@/services/harness/protocol'
+import {
+  ARTIFACT_VERSIONS_FEATURE,
+  PROJECT_DOCUMENT_PROMOTE_FEATURE,
+} from '@/services/harness/protocol'
 import { useHarness, useSessionFeature } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
 import type { Artifact } from '@/services/harness/types'
 import { logError } from '@/utils/error-handling'
 import {
+  TfBoxCheckmark,
   TfChart,
   TfChat2,
   TfCode,
   TfCurlyBraces,
   TfDocument,
+  TfDocumentPlus,
   TfDocumentWithCode,
   TfImage,
   TfLink,
@@ -30,6 +37,7 @@ import {
   artifactPreviewFromArguments,
   artifactSourceLabel,
   openArtifactPreviewSidebar,
+  PROMOTABLE_ARTIFACT_TYPES,
 } from './genui/widgets/ArtifactPreview'
 
 const UNTITLED_ARTIFACT = 'Untitled artifact'
@@ -75,7 +83,9 @@ export function ArtifactList({
   onOpenArtifact,
 }: ArtifactListProps) {
   const { api } = useHarness()
+  const project = useOptionalProject()
   const versions = useSessionFeature(ARTIFACT_VERSIONS_FEATURE)
+  const promoteOffered = useSessionFeature(PROJECT_DOCUMENT_PROMOTE_FEATURE)
   const {
     artifacts,
     loading,
@@ -104,18 +114,19 @@ export function ArtifactList({
     setOpening(key)
     setUnopened(null)
     try {
-      const opened = await getArtifact(
-        api,
-        listedVersion(artifact, versions),
-        controller.signal,
-      )
+      const target = listedVersion(artifact, versions)
+      const opened = await getArtifact(api, target, controller.signal)
       if (controller.signal.aborted) return
       const preview = artifactPreviewFromArguments(opened.arguments)
       if (!preview) {
         setUnopened({ key, message: NOT_PREVIEWABLE })
         return
       }
-      openArtifactPreviewSidebar(preview, 'open', artifact.toolCallId)
+      openArtifactPreviewSidebar(
+        { ...preview, drawing: artifactDrawing(opened.artifact) },
+        'open',
+        opened.artifact.toolCallId,
+      )
       onOpenArtifact?.()
     } catch (cause) {
       if (controller.signal.aborted) return
@@ -151,6 +162,15 @@ export function ArtifactList({
         <ul className="space-y-1">
           {artifacts.map((artifact) => {
             const key = artifactKey(artifact, versions)
+            const promotion =
+              projectId &&
+              project?.activeProject?.id === projectId &&
+              promoteOffered &&
+              PROMOTABLE_ARTIFACT_TYPES.has(artifact.sourceType)
+                ? project.fileSave(artifactDrawing(artifact))
+                : undefined
+            const promoting = promotion?.status === 'loading'
+            const saved = promotion?.status === 'saved'
             const Icon = Object.hasOwn(SOURCE_ICONS, artifact.sourceType)
               ? SOURCE_ICONS[artifact.sourceType]
               : TfDocumentWithCode
@@ -191,6 +211,46 @@ export function ArtifactList({
                       </span>
                     </span>
                   </button>
+                  {promotion && (
+                    <button
+                      type="button"
+                      onClick={() => void promotion.save()}
+                      disabled={promoting || saved}
+                      aria-busy={promoting || undefined}
+                      aria-label={
+                        saved
+                          ? `Added ${artifact.title || UNTITLED_ARTIFACT} to project files`
+                          : `Add ${artifact.title || UNTITLED_ARTIFACT} to project files`
+                      }
+                      title={
+                        saved
+                          ? 'Added to project files'
+                          : 'Add to project files'
+                      }
+                      className={
+                        saved
+                          ? 'flex-none rounded p-1 text-highlight transition-colors'
+                          : 'flex-none rounded p-1 text-content-muted transition-colors hover:text-content-primary'
+                      }
+                    >
+                      {promoting ? (
+                        <PiSpinner
+                          className="h-3.5 w-3.5 animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : saved ? (
+                        <TfBoxCheckmark
+                          className="h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <TfDocumentPlus
+                          className="h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onOpenChat(artifact.threadId)}
@@ -207,6 +267,14 @@ export function ArtifactList({
                     className="px-2 pb-1 font-aeonik-fono text-[10px] text-content-muted"
                   >
                     {unopened.message}
+                  </p>
+                )}
+                {promotion?.status === 'failed' && (
+                  <p
+                    role="alert"
+                    className="px-2 pb-1 font-aeonik-fono text-[10px] text-content-muted"
+                  >
+                    {promotion.message}
                   </p>
                 )}
               </li>

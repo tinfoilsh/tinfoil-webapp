@@ -53,6 +53,7 @@ const models: BaseModel[] = [
     id: 'test-model',
     label: 'Test model',
     shortLabel: 'Test',
+    compactLabel: 'Test',
     icon: '',
     description: '',
     badges: [],

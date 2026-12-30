@@ -89,6 +89,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     const Comp = asChild ? Slot : 'button'
     return (
       <Comp
+        data-variant={variant === null ? undefined : (variant ?? 'default')}
         className={cn(
           BUTTON_VARIANTS({ variant, size, className }),
           chevron && 'group/button',

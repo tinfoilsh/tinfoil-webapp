@@ -20,6 +20,7 @@ import { HarnessError } from './sse'
 import type {
   AttachmentDescriptor,
   HarnessErrorBody,
+  ImportTarget,
   StoredThread,
 } from './types'
 export type ImportFailureReason =
@@ -59,10 +60,26 @@ const deviceStore = (api: HarnessAPI) =>
 // The manifest a conversations export lists what it left out in.
 const EXPORT_MANIFEST = 'manifest.json'
 
+const PROJECT_EXPORT_FALLBACK_FILENAME = 'tinfoil-project-export.zip'
+const MAX_PROJECT_FILENAME_SLUG = 64
+
+function projectExportFilename(projectName: string): string {
+  const slug = projectName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, MAX_PROJECT_FILENAME_SLUG)
+  return slug ? `${slug}-export.zip` : PROJECT_EXPORT_FALLBACK_FILENAME
+}
+
 // What a conversations export could not include, as its manifest lists it.
 // An archive whose manifest cannot be read was still saved, so it lists
 // nothing.
-async function exportWarnings(archive: Blob): Promise<string[]> {
+async function exportWarnings(
+  archive: Blob,
+  archiveNoun: 'backup' | 'export' = 'backup',
+): Promise<string[]> {
   let reader: ZipReader<Blob> | undefined
   try {
     const { BlobReader, TextWriter, ZipReader } = await import('@zip.js/zip.js')
@@ -82,7 +99,7 @@ async function exportWarnings(archive: Blob): Promise<string[]> {
       const notes = []
       if (missing)
         notes.push(
-          `The backup omitted ${missing} ${missing === 1 ? 'item' : 'items'}.`,
+          `The ${archiveNoun} omitted ${missing} ${missing === 1 ? 'item' : 'items'}.`,
         )
       if (detached)
         notes.push(
@@ -282,7 +299,33 @@ export async function exportClaudeProjects(
   return exported
 }
 
-export type ImportTarget = 'cloud' | 'device'
+export async function exportProjectArchive(
+  projectId: string,
+  projectName: string,
+  {
+    signal,
+    onProgress,
+  }: { signal?: AbortSignal; onProgress?: (received: number) => void } = {},
+): Promise<{ warnings: string[] }> {
+  const api = harnessAPI()
+  const form = new FormData()
+  form.append(
+    'options',
+    JSON.stringify({ format: 'project', projectId, key: api.key() }),
+  )
+  const response = await api.multipart(ROUTES.export, form, { signal })
+  const archive = await receive(response, onProgress)
+  signal?.throwIfAborted()
+  saveDownload(archive, projectExportFilename(projectName))
+  const warnings = await exportWarnings(archive, 'export')
+  return { warnings }
+}
+
+export type { ImportTarget }
+
+export function importedChats(status: ImportStatusResponse) {
+  return status.counts ? (status.counts.chat?.imported ?? 0) : status.imported
+}
 
 // The chat service's last line for an imported file: the cloud job it
 // started, if any, and what it could not import as it was.
@@ -409,7 +452,7 @@ async function importFile(
       message: 'Sign in to import chats.',
     })
   const store = deviceStore(api)
-  const key = target === 'cloud' ? api.key() : undefined
+  const key = target === 'device' ? undefined : api.key()
   const form = new FormData()
   form.append('options', JSON.stringify({ target, ...(key ? { key } : {}) }))
   form.append('file', file)
@@ -510,6 +553,7 @@ export class ImportSequenceError extends Error {
     readonly fileIndex: number,
     readonly imported: number,
     readonly warnings: string[],
+    readonly projectsImported = 0,
   ) {
     super(cause instanceof Error ? cause.message : 'Failed to start import')
     this.name = 'ImportSequenceError'
@@ -530,6 +574,7 @@ export interface ImportSequenceResult {
    * earlier files, and every chat stored on this device.
    */
   imported: number
+  projectsImported: number
   /** Chats for this device it held already, which were kept as they were. */
   skipped: number
   /** The job at `fileIndex` was lost while it was processing. */
@@ -557,21 +602,29 @@ export async function runImports(
 ): Promise<ImportSequenceResult> {
   if (files.length === 0) throw new Error('No export files were selected')
   const api = harnessAPI()
-  const wait = options.wait ?? ((ms: number) => pause(ms, options.signal))
+  // Keep the entire selection bound to the account and key that confirmed
+  // it, including the gaps between uploads while a cloud job finishes.
+  const signal = api.signal({
+    signal: options.signal,
+    keyless: target === 'device',
+  })
+  const wait = options.wait ?? ((ms: number) => pause(ms, signal))
   let imported = 0
+  let projectsImported = 0
   let skipped = 0
   const warnings: string[] = []
   for (let fileIndex = 0; ; fileIndex++) {
     const isLast = fileIndex === files.length - 1
     let status: ImportStatusResponse | null = null
     try {
+      signal.throwIfAborted()
       options.onUpload?.(fileIndex)
       // Counted as each is stored, so a file that fails partway still counts
       // the chats it kept.
       const file = await importFile(
         files[fileIndex],
         target,
-        options.signal,
+        signal,
         (stored) => {
           imported++
           options.onStored?.(fileIndex, stored)
@@ -580,15 +633,15 @@ export async function runImports(
       warnings.push(...file.warnings)
       skipped += file.skipped
       if (file.jobId) {
-        status = await jobStatus(api, file.jobId, options.signal)
+        status = await jobStatus(api, file.jobId, signal)
         if (!isLast && !isImportJobFinished(status))
           options.onProcessing?.(fileIndex, status)
         let consecutiveFailures = 0
         while (!isLast && !isImportJobFinished(status)) {
           await wait(IMPORT_STATUS_POLL_MS)
-          options.signal?.throwIfAborted()
+          signal.throwIfAborted()
           try {
-            status = await jobStatus(api, file.jobId, options.signal)
+            status = await jobStatus(api, file.jobId, signal)
             consecutiveFailures = 0
           } catch (cause) {
             if (isImportJobGone(cause))
@@ -596,12 +649,13 @@ export async function runImports(
                 status,
                 fileIndex,
                 imported,
+                projectsImported,
                 skipped,
                 interrupted: true,
                 warnings: [...warnings, ...(status.warnings ?? [])],
               }
             if (
-              options.signal?.aborted ||
+              signal.aborted ||
               ++consecutiveFailures >= MAX_CONSECUTIVE_STATUS_FAILURES
             )
               throw cause
@@ -616,17 +670,24 @@ export async function runImports(
           status,
           fileIndex,
           imported,
+          projectsImported,
           skipped,
           interrupted: false,
           warnings,
         }
     } catch (cause) {
-      throw new ImportSequenceError(cause, fileIndex, imported, [
-        ...warnings,
-        ...(status?.warnings ?? []),
-      ])
+      throw new ImportSequenceError(
+        cause,
+        fileIndex,
+        imported + (status ? importedChats(status) : 0),
+        [...warnings, ...(status?.warnings ?? [])],
+        projectsImported + (status?.counts?.project?.imported ?? 0),
+      )
     }
-    imported += status?.imported ?? 0
+    if (status) {
+      imported += importedChats(status)
+      projectsImported += status.counts?.project?.imported ?? 0
+    }
   }
 }
 
@@ -648,6 +709,7 @@ export interface RestoreResult {
 }
 
 interface RestoreEvents {
+  onStored?(stored: number): void
   onStarted?(status: ImportStatusResponse): void
   onPhase?(phase?: string): void
 }
@@ -656,13 +718,18 @@ interface RestoreEvents {
 // opens with or without cloud sync, and its chats kept on a device are stored
 // on this device. The cloud job is followed for a while; a longer one goes
 // on, and the user is emailed when it ends.
-export async function restoreBackup(
+export async function importTinfoilArchive(
   file: File,
   signal: AbortSignal,
   events: RestoreEvents = {},
 ): Promise<RestoreResult> {
   const api = harnessAPI()
-  const { jobId, ...restored } = await importFile(file, 'cloud', signal)
+  const { jobId, ...restored } = await importFile(
+    file,
+    'cloud',
+    signal,
+    events.onStored,
+  )
   if (!jobId)
     return {
       ...restored,

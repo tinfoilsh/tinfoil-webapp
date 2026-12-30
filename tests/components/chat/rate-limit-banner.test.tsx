@@ -43,7 +43,7 @@ describe('shouldShowRateLimitBanner', () => {
 })
 
 describe('RateLimitBanner', () => {
-  it.each(['max', 'chat'] as const)(
+  it.each(['pro', 'chat'] as const)(
     'shows the first whole second to retry when multiple %s limits apply',
     (plan) => {
       const limit = {

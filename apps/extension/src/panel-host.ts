@@ -77,6 +77,11 @@ interface OpenedChat {
   // What the panels were last told to show, which a panel joining them is
   // told too.
   view?: View
+  // The unsent composer text for this chat, shared across all panels showing
+  // it so opening or switching tabs mid-task never wipes what the user typed.
+  draft: string
+  // Whether any panel has set or cleared this chat's draft in this worker.
+  draftSet: boolean
 }
 
 // An account's chats, open in the worker.
@@ -87,6 +92,8 @@ interface Account {
   // The panels of every chat. The panel last heard from comes last, and is
   // the one asked for a sign-in.
   panels: Set<Panel>
+  // Unsent composer drafts kept by chat id across chat switches and reloads.
+  drafts: Map<string, string>
   // The sign-in a panel last gave, which the tasks are closed with once no
   // panel is left to ask.
   lastToken: string | null
@@ -143,6 +150,19 @@ export class PanelHost {
       .catch((cause) => logError('Unable to stop task', cause))
   }
 
+  async fireTimer(owner: string, taskId: string) {
+    if (this.current?.owner !== owner) return
+    await this.showing(this.current, taskId)?.controller.fireTimer(taskId)
+  }
+
+  refreshTimers() {
+    for (const chat of this.current?.chats ?? []) {
+      void chat.controller
+        .refreshTimer()
+        .catch((cause) => logError('Unable to refresh timer', cause))
+    }
+  }
+
   // Opens an account's chats for the first of its panels, in place of those
   // another account has open.
   private begin(owner: string) {
@@ -152,6 +172,7 @@ export class PanelHost {
       open: this.account(owner),
       chats: new Set(),
       panels: new Set(),
+      drafts: new Map(),
       lastToken: null,
     }
     this.current = account
@@ -176,7 +197,12 @@ export class PanelHost {
 
   // Opens a chat for a panel in a window: a new one, or the one the panel
   // shows.
-  private chat(account: Account, windowId: number, shown?: string) {
+  private chat(
+    account: Account,
+    windowId: number,
+    shown?: string,
+    reconnecting = false,
+  ) {
     // What the settings page shows of the account's session: the models it
     // offers and whether the service was verified, written as they change.
     // The first is always written, over what the tasks open before left.
@@ -186,10 +212,13 @@ export class PanelHost {
       for (const showing of chat.panels.keys())
         showing.send({ type: 'state', view })
     }
+    const savedDraft = shown ? account.drafts.get(shown) : undefined
     const chat: OpenedChat = {
       panels: new Map(),
       windowId,
       opening: shown,
+      draft: savedDraft ?? '',
+      draftSet: savedDraft !== undefined,
       controller: account.open(
         async (options) => {
           for (;;) {
@@ -222,7 +251,7 @@ export class PanelHost {
     }
     account.chats.add(chat)
     void chat.controller
-      .initialize(this.closing, shown)
+      .initialize(this.closing, shown, reconnecting)
       .catch((cause) =>
         show({ tasks: [], verified: false, error: errorText(cause) }),
       )
@@ -252,6 +281,25 @@ export class PanelHost {
     })
   }
 
+  // Saves a chat's current draft under its id when it has one, and broadcasts
+  // a draft change to every panel showing that chat except the sender.
+  private setDraft(
+    account: Account,
+    chat: OpenedChat,
+    text: string,
+    except?: Panel,
+  ) {
+    chat.draft = text
+    chat.draftSet = true
+    const id = chat.view?.task?.id ?? chat.opening
+    if (id) {
+      if (text) account.drafts.set(id, text)
+      else account.drafts.delete(id)
+    }
+    for (const showing of chat.panels.keys())
+      if (showing !== except) showing.send({ type: 'draft', text })
+  }
+
   // Carries out what a panel asks. A panel that moves on to another chat, a
   // new one or one of the account's, leaves the chat it showed to the panels
   // still showing it, its task stopped, as a panel alone on its chat stops
@@ -263,8 +311,12 @@ export class PanelHost {
       command.kind === 'select' || command.kind === 'delete'
         ? this.showing(account, command.id)
         : undefined
-    if (command.kind === 'delete' && open && open !== chat)
-      return open.controller.command(command)
+    if (command.kind === 'delete' && open && open !== chat) {
+      account.drafts.delete(command.id)
+      await open.controller.command(command)
+      this.setDraft(account, open, '')
+      return
+    }
     // A panel alone on its chat opens another in its place.
     const moves =
       (command.kind === 'new' || command.kind === 'select') &&
@@ -272,7 +324,21 @@ export class PanelHost {
       (open !== undefined || chat.panels.size > 1)
     if (!moves) {
       chat.windowId = joined.windowId
-      return chat.controller.command(command)
+      const previousId = chat.view?.task?.id ?? chat.opening
+      if (previousId && (command.kind === 'new' || command.kind === 'select')) {
+        if (chat.draft) account.drafts.set(previousId, chat.draft)
+        else account.drafts.delete(previousId)
+      }
+      await chat.controller.command(command)
+      if (command.kind === 'delete') {
+        account.drafts.delete(command.id)
+        if (previousId === command.id) this.setDraft(account, chat, '')
+      } else if (command.kind === 'new') {
+        this.setDraft(account, chat, '')
+      } else if (command.kind === 'select') {
+        this.setDraft(account, chat, account.drafts.get(command.id) ?? '')
+      }
+      return
     }
     const to =
       open ??
@@ -291,6 +357,7 @@ export class PanelHost {
       type: 'state',
       view: to.view ?? { tasks: chat.view?.tasks ?? [], verified: false },
     })
+    panel.send({ type: 'draft', text: to.draft })
     if (chat.panels.size) this.stopTask(chat)
     else this.vacated(account, chat)
   }
@@ -391,10 +458,23 @@ export class PanelHost {
         const chat =
           (message.shown !== undefined &&
             this.showing(account, message.shown)) ||
-          this.chat(account, message.windowId, message.shown)
+          this.chat(
+            account,
+            message.windowId,
+            message.shown,
+            message.reconnecting,
+          )
         chat.panels.set(panel, message.windowId)
         joined = { account, chat, windowId: message.windowId }
         if (chat.view) send({ type: 'state', view: chat.view })
+        send({
+          type: 'draft',
+          text: chat.draft,
+          ...(chat.draftSet ? {} : { fresh: true }),
+        })
+      } else if (message.type === 'draft') {
+        if (joined)
+          this.setDraft(joined.account, joined.chat, message.text, panel)
       } else if (message.type === 'command') {
         void (
           joined

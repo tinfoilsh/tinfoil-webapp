@@ -7,8 +7,9 @@ Locally hosted copy of the Plausible Analytics script, served from our own origi
 `plausible.js` is not a verbatim copy of upstream. It carries privacy edits that
 keep user content out of analytics:
 
-- `x()` suppresses all events on `/`, `/newchat`, `/chat*`, `/share*`, and
-  `/project/*/chat*`, where URLs can carry prompts, chat IDs, or share keys.
+- `x()` suppresses all events on `/` and `/newchat`, and on `/chat`, `/share`,
+  `/project` and their subpaths. These URLs can carry prompts, chat IDs, project
+  IDs, or share keys.
 - `b.u` (and the engagement baseline `l`) report `location.origin + location.pathname`,
   never the full `href`, so query strings and fragments are dropped.
 - `k()` reduces `document.referrer` to origin + pathname before it is sent as `b.r`.

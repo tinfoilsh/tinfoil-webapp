@@ -18,6 +18,7 @@ export type RecordValue = { [key: string]: Json }
 
 export type ErrorCode = Schemas['ErrorCode']
 export type ErrorAction = Schemas['ErrorAction']
+export type ImportTarget = Schemas['ImportTarget']
 
 // The codes of errors this client meets on its own, which the harness never
 // sends.
@@ -128,6 +129,9 @@ export type RemoteImage = Schemas['RemoteImage']
 export type RemoteImageRequest = Schemas['RemoteImageRequest']
 export type FileGroup = Schemas['FileGroup']
 export type KeyOrigin = Schemas['KeyOrigin']
+export type BunkerCallVerification = NonNullable<
+  Schemas['BunkerCallMetadata']['bunker']
+>
 
 export type Turn = Schemas['Turn']
 export type BrowserAction = Schemas['BrowserAction']
@@ -137,6 +141,9 @@ export type BrowserResultInput = Schemas['BrowserResultInput']
 export type BrowserToolRequest = Schemas['BrowserToolRequestEvent']
 export type FollowInput = Schemas['FollowInput']
 export type NotifyInput = Schemas['NotifyInput']
+export type SteerInput = Schemas['SteerInput']
+export type SteerResponse =
+  operations['steerResearch']['responses'][200]['content']['application/json']
 export type QueueItem = Schemas['QueueItem']
 
 // A run's state as a chat shows it: no chat or quota before the run's first
@@ -188,6 +195,7 @@ export type ThreadArtifact = ThreadArtifacts['artifacts'][number]
 
 // A server the account connected, the tools it offers, and what each may do
 // in a chat.
+export type ConnectorCatalogEntry = Schemas['ConnectorCatalogEntry']
 export type Connector = Schemas['Connector']
 export type ConnectorTool = Connector['tools'][number]
 export type ToolPermission = Schemas['ToolPermission']
