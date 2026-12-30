@@ -1,5 +1,5 @@
 {
-  "description": "A spoken turn of a device chat, heard by a voice session that tells speakers apart, which two people had a part in: the question's content is their words alone, and its spoken says who said each part.",
+  "description": "A spoken turn of a device chat, heard by a voice session that tells speakers apart, which two people had a part in: the question's content is their words alone, and its spoken says who said each part and which parts the session took as not said to the assistant.",
   "frames": [
     {
       "id": 0,
@@ -25,11 +25,13 @@
             "spoken": [
               {
                 "speaker": 1,
-                "text": "Shall we go to Canberra?"
+                "text": "Shall we go to Canberra?",
+                "overheard": true
               },
               {
                 "speaker": 2,
-                "text": "Not this year."
+                "text": "Not this year.",
+                "overheard": true
               },
               {
                 "speaker": 1,
@@ -161,11 +163,13 @@
                 "spoken": [
                   {
                     "speaker": 1,
-                    "text": "Shall we go to Canberra?"
+                    "text": "Shall we go to Canberra?",
+                    "overheard": true
                   },
                   {
                     "speaker": 2,
-                    "text": "Not this year."
+                    "text": "Not this year.",
+                    "overheard": true
                   },
                   {
                     "speaker": 1,
@@ -227,11 +231,13 @@
         "spoken": [
           {
             "speaker": 1,
-            "text": "Shall we go to Canberra?"
+            "text": "Shall we go to Canberra?",
+            "overheard": true
           },
           {
             "speaker": 2,
-            "text": "Not this year."
+            "text": "Not this year.",
+            "overheard": true
           },
           {
             "speaker": 1,

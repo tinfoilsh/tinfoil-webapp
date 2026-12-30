@@ -2691,6 +2691,8 @@ export interface components {
       /** @description The name of a speaker the voice session's client named. */
       name?: string
       text: string
+      /** @description Set for words the voice session took as not said to the assistant, as talk between the people in the room is. A client may show them apart from the words it answered, dimmed for instance. Absent otherwise. */
+      overheard?: boolean
     }
     /**
      * @description Set on a question that asks for deep research, and on a reply that
