@@ -1840,7 +1840,7 @@ paths:
       operationId: transcriptions
       summary: Transcribe a recording
       tags: [speech]
-      description: A recording not transcribed within two minutes fails with UPSTREAM_REFUSED.
+      description: A recording not transcribed within two minutes fails with UPSTREAM_REFUSED. A recording in which no speech is found answers an empty text, where the speech model alone would write a sentence of its own.
       requestBody:
         required: true
         content:
@@ -1921,11 +1921,21 @@ paths:
         changes that voice when the caller asks it to, for the rest of the
         conversation: its pace, or the voice itself, to one of the session's
         voiceCatalog. The voice harness reads the reply on with the new voice
-        and tells its client of it; the chat keeps nothing of the change. A
-        caller has at most four sessions open. At the caller's or the harness's
-        limit, a new session can replace the caller's session that has been
-        disconnected the longest. Connected sessions and tickets waiting for
-        their first connection keep their places.
+        and tells its client of it; the chat keeps nothing of the change.
+        While the session's features.voiceSpeakers is true, a conversation
+        whose client has the voice harness tell speakers apart keeps who said
+        what: a question's content is the words alone, those of each speaker
+        in a paragraph of their own, and its spoken the same words part by
+        part with who said each. Once a chat holds the words of more than one
+        speaker its model reads each such question with who said each line,
+        and is told so; from the turn in which a second person spoke, the
+        voice harness asks for a reply only to what is meant for the
+        assistant, unless the client set otherwise. A caller has at most four
+        sessions open. At the
+        caller's or the harness's limit, a new session can replace the
+        caller's session that has been disconnected the longest. Connected
+        sessions and tickets waiting for their first connection keep their
+        places.
       requestBody:
         required: true
         content:
@@ -2083,6 +2093,7 @@ paths:
                       content: {type: [string, "null"]}
                       tool_calls: {type: array, items: {type: object}}
                       tool_call_id: {type: string}
+                      spoken: {type: array, items: {$ref: "#/components/schemas/SpokenPart"}, description: "Sent with a caller's message by a voice harness that tells speakers apart: the message's words part by part with who said each. The chat keeps these in place of the content, which names the speakers for a model."}
                 model: {type: string, description: "Read past, as the members below are: the session's own options choose the model and how it works."}
                 stream: {type: boolean}
                 stream_options: {type: object}
@@ -2637,7 +2648,7 @@ components:
         bunker: {$ref: "#/components/schemas/BunkerConfig"}
         features:
           description: Optional behaviors this harness offers. A client acts on a feature only when it is true here. compaction is true while a chat whose prompt would outgrow its model's window is compacted rather than refused. manualCompaction is true while a turn of kind compact compacts a chat on request. compactLatest is true while such a turn summarizes the chat's latest exchange too when it sends compactLatest. research is true while this caller may send a turn with options.research, which only a subscriber may. partialThread is true while a client may send a device chat from its latest compaction marker on, as ThreadInput describes. imageOriginals is true while an image upload may send a separate original file alongside its model copy. documentVersions is true while a project document upload that names a documentId replaces that document. artifacts is true while /v1/artifacts/list and /v1/artifacts/get list and open the artifacts of the account's chats. artifactVersions is true while artifacts live apart from the chats that drew them, so /v1/artifacts/thread follows a chat's artifacts to their latest versions, and /v1/artifacts/get opens one by artifactId. threadSort is true while /v1/threads/list lists the chats in the order its sort names. keepPinned is true while /v1/threads/delete-all keeps the favorites its keepPinned or keep names. alwaysNotify is true while the profile keeps alwaysNotifyEnabled, for a signed-in caller. promptCacheSecret is true while the profile keeps promptCacheSecret, for a signed-in caller. writtenAnswers is true while /v1/threads/messages/answer takes written, what the user wrote in answer to a question that asks for it. connectors is true while this caller may connect servers, whose tools a stored chat's replies call. bunker and bunkerManagedKeys are true when this signed-in caller may send the bunker flag on stored turns. The harness manages both Bunker keys and handles deletion independently. voice is true while this harness has a voice harness beside it, which /v1/voice/session opens a spoken conversation with. voiceStored is true while this signed-in caller may open one in a chat the harness stores, by sending its content key.
-            connectorCatalog is true while /v1/connectors/catalog lists the directory of connectors clients offer for discovery.
+            connectorCatalog is true while /v1/connectors/catalog lists the directory of connectors clients offer for discovery. voiceSpeakers is true while a spoken conversation whose client has the voice harness tell speakers apart keeps who said what in each question's spoken.
             githubConnector is true when the caller may connect GitHub at https://api.githubcopilot.com/mcp/ using the registered GitHub App.
             promptPresetReasoning is true while saved prompts keep thinkingEnabled and reasoningEffort overrides, which apply to a chat when selected.
             projectExport is true while /v1/export accepts format project with a projectId for a signed-in caller.
@@ -3603,6 +3614,16 @@ components:
         answers: {type: array, items: {$ref: "#/components/schemas/WidgetAnswers"}, description: "A question's answers to questions widgets, as it sent them to the model."}
         compaction: {$ref: "#/components/schemas/Compaction"}
         research: {$ref: "#/components/schemas/Research"}
+        spoken: {type: array, items: {$ref: "#/components/schemas/SpokenPart"}, description: "Set on a question a voice session heard while it told speakers apart: the question's words part by part with who said each, no two parts in a row by the same speaker. The parts' texts, a blank line between them, are the content. A client may show each speaker's parts apart; one that does not shows the content."}
+
+    SpokenPart:
+      description: Words of a spoken question that one speaker said.
+      type: object
+      required: [text]
+      properties:
+        speaker: {type: integer, minimum: 1, description: "The speaker's number, from 1 in the order the voice session first heard the voices. The numbers start again with each voice session. Absent for a speaker the session could not tell or its client named."}
+        name: {type: string, description: "The name of a speaker the voice session's client named."}
+        text: {type: string}
 
     Research:
       description: |
@@ -3999,6 +4020,7 @@ components:
         answers: {type: array, items: {$ref: "#/components/schemas/WidgetAnswers"}}
         compaction: {$ref: "#/components/schemas/Compaction"}
         research: {$ref: "#/components/schemas/Research"}
+        spoken: {type: array, items: {$ref: "#/components/schemas/SpokenPart"}}
 
     ThreadInput:
       description: |

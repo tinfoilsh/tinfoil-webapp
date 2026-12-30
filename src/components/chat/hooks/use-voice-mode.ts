@@ -2,18 +2,19 @@ import { useAutoLockActivityHold } from '@/services/auto-lock/coordinator'
 import type { VoiceChat } from '@/services/harness/chat-turns'
 import { useHarness } from '@/services/harness/provider'
 import { HarnessError } from '@/services/harness/sse'
+import type { HeardPart } from '@/services/harness/types'
 import {
   keepVoiceChoice,
-  VOICE_INTERRUPTION_MODE,
+  VOICE_DIARIZATION,
   VOICE_LOUDNESS,
   VOICE_RETURNS,
-  VOICE_TURN_DETECTION,
   VOICE_WORKLETS,
   voiceChoice,
   voiceSelection,
   voiceTransport,
   type VoiceChoice,
 } from '@/services/harness/voice'
+import { heardPart } from '@/services/harness/voice-speakers'
 import { useReloadHold } from '@/services/reload-when-updated'
 import type { VoiceStatus } from '@tinfoil/chat-ui/voice-bar'
 import type { VoiceSide } from '@tinfoil/chat-ui/voice-cords'
@@ -73,6 +74,7 @@ function configureCallAudio(signal: AbortSignal) {
 const SESSION_ENDED = 'session_ended'
 
 const NOT_AN_INTERRUPTION = 'not_an_interruption'
+const NOT_ADDRESSED = 'not_addressed'
 
 /**
  * How a reply ends that the voice spoke to its end, or of which it spoke
@@ -254,17 +256,22 @@ export function useVoiceMode({
       }
       // The turns heard that no reply answers yet, and the words heard so
       // far of the one under way: a caller who goes on before the reply is
-      // still saying one message.
-      const said = new Map<string, string>()
+      // still saying one message. A turn is kept as the parts its speakers
+      // said.
+      const said = new Map<string, HeardPart[]>()
       const saying = new Map<string, string>()
+      const told = new Map<string, HeardPart[]>()
+      // The turns the harness leaves unanswered: people talking to each
+      // other, whose words stay in view and wait for no reply.
+      const passed = new Set<string>()
       const show = () => {
-        const words = [...said.values(), ...saying.values()]
-          .map((text) => text.trim())
-          .filter(Boolean)
-          .join(' ')
-        chat.hear(words)
-        setHearing(words !== '')
-        replyOwed = said.size > 0
+        const parts = [
+          ...[...said.values()].flat(),
+          ...[...saying.values()].map((text) => ({ text })),
+        ]
+        chat.hear(parts, replies)
+        setHearing(parts.some(({ text }) => text.trim() !== ''))
+        replyOwed = [...said.keys()].some((item) => !passed.has(item))
         watchSilence()
       }
       // The reply the voice speaks: its number in the conversation, its id,
@@ -315,15 +322,30 @@ export function useVoiceMode({
             )
             show()
             break
+          case 'conversation.item.input_audio_transcription.segment':
+            told.set(event.item_id, [
+              ...(told.get(event.item_id) ?? []),
+              heardPart(event.speaker, event.text),
+            ])
+            break
           case 'conversation.item.input_audio_transcription.completed':
-          case 'conversation.item.input_audio_transcription.failed':
+          case 'conversation.item.input_audio_transcription.failed': {
             transcribing.delete(event.item_id)
             saying.delete(event.item_id)
+            const parts = told.get(event.item_id)
+            told.delete(event.item_id)
             if ('transcript' in event && event.transcript?.trim())
-              said.set(event.item_id, event.transcript)
+              said.set(event.item_id, parts ?? [{ text: event.transcript }])
             show()
             break
+          }
           case 'response.skipped':
+            if (event.reason === NOT_ADDRESSED) {
+              // The verdict is on everything heard since the last reply.
+              for (const item of said.keys()) passed.add(item)
+              show()
+              break
+            }
             // The caller may already be saying the next turn when the
             // harness rules out an interruption.
             if (event.reason !== NOT_AN_INTERRUPTION) break
@@ -332,6 +354,7 @@ export function useVoiceMode({
           case 'response.created':
             // The reply's run shows the turns it answers.
             said.clear()
+            passed.clear()
             replyOwed = false
             setHearing(false)
             replies++
@@ -372,10 +395,11 @@ export function useVoiceMode({
       configureCallAudio(signal)
       const assistant = await VoiceAssistant.create({
         ...transport,
+        // How turns are taken, what stops a reply and whom a group's
+        // talk is answered for are the chat harness's settings.
         session: {
-          interruptions: VOICE_INTERRUPTION_MODE,
           audio: {
-            input: { turn_detection: VOICE_TURN_DETECTION },
+            ...(chat.speakers && { input: { diarization: VOICE_DIARIZATION } }),
             ...(initialVoice && { output: initialVoice }),
           },
         },
@@ -410,6 +434,8 @@ export function useVoiceMode({
             transcribing.clear()
             said.clear()
             saying.clear()
+            told.clear()
+            passed.clear()
             show()
             if (replying) {
               replying = null

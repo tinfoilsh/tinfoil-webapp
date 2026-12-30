@@ -1107,6 +1107,7 @@ export function messageView(
     timeline,
     quote: message.quote,
     ...(message.answers?.length ? { answers: message.answers } : {}),
+    ...(message.spoken?.length ? { spoken: message.spoken } : {}),
     ...(message.model ? { model: message.model } : {}),
     modelDisplayName: message.modelDisplayName,
     attachments: (message.role === 'assistant'

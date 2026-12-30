@@ -108,25 +108,10 @@ export function keepVoiceChoice(choice: VoiceChoice): void {
 }
 
 /**
- * When a spoken turn is answered: the patient setting of the voice harness,
- * for someone who thinks aloud. A turn that hands over is answered at once;
- * a finished sentence that does not, and one that breaks off, are given
- * time to go on, up to these silences when the harness is sure the speaker
- * has not finished. Words said over a reply stop it, and are given the same
- * time.
+ * The people near the microphone are told apart by their voices, so that
+ * the chat shows who said what and the assistant reads it so.
  */
-export const VOICE_TURN_DETECTION = {
-  type: 'semantic_vad',
-  eagerness: 'low',
-  max_hold_ms: 20_000,
-  max_pause_ms: 8_000,
-} as const
-
-/**
- * The harness compares overlapping speech with the reply to distinguish
- * echoes from requests like "stop".
- */
-export const VOICE_INTERRUPTION_MODE = 'intentional'
+export const VOICE_DIARIZATION = {}
 
 /**
  * The gain replies are played with, behind the voice client's limiter: a
