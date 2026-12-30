@@ -1,4 +1,5 @@
 import { BunkerPanelProvider } from '@/components/chat/bunker-panel-context'
+import { BunkerStepProcess } from '@/components/chat/renderers/components/BunkerStepProcess'
 import {
   WorkProcess,
   type WorkBlock,
@@ -706,6 +707,80 @@ describe('WorkProcess while the run is active', () => {
     expect(getHeader()).toHaveTextContent('Researching 2 subtopics')
     expect(getHeader()).toHaveTextContent(
       '[EU filings] Searching: AI Act Annex III',
+    )
+  })
+
+  it('places a center dot on both sides of the Bunker step count only while elapsed time is shown', () => {
+    vi.useFakeTimers({ now: 25_000 })
+    const { unmount } = render(
+      <WorkProcess
+        blocks={[
+          {
+            type: 'bunker_step',
+            id: 'b1',
+            tool: 'remote_bash',
+            summary: 'Checking a wave interference frame',
+            status: 'running',
+            startedAt: 2_000,
+          },
+        ]}
+        isActive={true}
+        runningSteps={6}
+        isDarkMode={false}
+      />,
+    )
+    const workHeader = getHeader()
+    expect(workHeader.textContent).toBe(
+      'Working within a Tinfoil Bunker ·6 steps· 23s',
+    )
+    expect(workHeader).toHaveAccessibleName(
+      'Working within a Tinfoil Bunker 6 steps 23s',
+    )
+    unmount()
+
+    const { rerender } = render(
+      <BunkerStepProcess
+        step={{
+          type: 'bunker_step',
+          id: 'b1',
+          tool: 'remote_bash',
+          summary: 'Checking a wave interference frame',
+          status: 'running',
+          startedAt: 2_000,
+        }}
+        alone
+        runningSteps={6}
+      />,
+    )
+    const runningStep = getHeader()
+    expect(runningStep.textContent).toBe(
+      'Working within a Tinfoil Bunker ·6 steps· 23s Checking a wave interference frame',
+    )
+    expect(runningStep).toHaveAccessibleName(
+      'Working within a Tinfoil Bunker 6 steps 23s Checking a wave interference frame',
+    )
+
+    rerender(
+      <BunkerStepProcess
+        step={{
+          type: 'bunker_step',
+          id: 'b1',
+          tool: 'remote_bash',
+          summary: 'Checking a wave interference frame',
+          status: 'completed',
+          startedAt: 2_000,
+          endedAt: 25_000,
+        }}
+        alone
+        runningSteps={6}
+      />,
+    )
+    const completedStep = getHeader()
+    expect(completedStep.textContent).toBe(
+      'Worked in a Tinfoil Bunker ·6 steps Checking a wave interference frame',
+    )
+    expect(completedStep).toHaveAccessibleName(
+      'Worked in a Tinfoil Bunker 6 steps Checking a wave interference frame',
     )
   })
 })

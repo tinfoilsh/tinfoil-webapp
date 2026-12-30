@@ -7,6 +7,7 @@ import {
   keepVoiceChoice,
   VOICE_DIARIZATION,
   VOICE_LOUDNESS,
+  VOICE_RETURNS,
   VOICE_WORKLETS,
   voiceChoice,
   voiceSelection,
@@ -232,9 +233,13 @@ export function useVoiceMode({
       let replyOwed = false
       // The caller can finish another turn before the previous transcript arrives.
       const transcribing = new Set<string>()
+      // Nor is the time the voice client takes to open the session again
+      // after the network took its connection.
+      let away = false
       const watchSilence = () => {
         if (!microphoneReady) return
         if (
+          away ||
           callerSpeaking ||
           assistantReplying() ||
           replyOwed ||
@@ -418,6 +423,30 @@ export function useVoiceMode({
         // instead.
         echoCancellation: nativeEchoCancellation ? 'browser' : 'own',
         worklets: VOICE_WORKLETS,
+        returns: VOICE_RETURNS,
+        onReturning: (returning) => {
+          if (signal.aborted) return
+          away = returning
+          if (returning) {
+            // The session that comes back hears and speaks from its own
+            // start: what the lost one had under way went with it.
+            callerSpeaking = false
+            transcribing.clear()
+            said.clear()
+            saying.clear()
+            told.clear()
+            passed.clear()
+            show()
+            if (replying) {
+              replying = null
+              showSpoken(true)
+            }
+            setStatus('connecting')
+          } else {
+            showActivity()
+            watchSilence()
+          }
+        },
         onClose: (error) => conversation.end(error),
         onMicrophoneEnded: () =>
           conversation.end(new Error('the microphone stopped.')),

@@ -67,13 +67,14 @@ interface BunkerStepProcessProps {
   alone?: boolean
 }
 
-export function bunkerStepBadge(count: number) {
+export function bunkerStepBadge(count: number, hasElapsed = false) {
   if (count < 2) return undefined
   return (
-    <span className="tabular-nums text-content-muted">
+    <span className="inline-flex items-center gap-1.5 tabular-nums text-content-muted">
       {' '}
-      <span aria-hidden="true">· </span>
-      {count} steps
+      <span aria-hidden="true">·</span>
+      <span>{count} steps</span>
+      {hasElapsed && <span aria-hidden="true">·</span>}
     </span>
   )
 }
@@ -90,7 +91,7 @@ export const BunkerStepProcess = memo(function BunkerStepProcess({
   return (
     <StepHeader
       label={<BunkerStepLabel step={step} alone={alone} />}
-      extra={bunkerStepBadge(runningSteps)}
+      extra={bunkerStepBadge(runningSteps, step.status === 'running')}
       detail={step.summary}
       isRunning={step.status === 'running'}
       startedAt={step.startedAt}

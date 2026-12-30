@@ -9,15 +9,15 @@ describe('analyticsExcluded', () => {
     '/chat',
     '/chat/local/abc?x=1',
     '/share/abc#f',
+    '/project',
+    '/project/p1',
+    '/project/p1/?view=files#section',
+    '/project/p1/chat',
     '/project/p1/chat/c1',
     '/connectors/callback?code=c&state=s',
   ])('excludes %s', (path) => expect(analyticsExcluded(path)).toBe(true))
-  it.each([
-    '/project',
-    '/project/p1',
-    '/project/p1/chat',
-    '/signin',
-    '/harness-docs',
-    '/no-such-page',
-  ])('tracks %s', (path) => expect(analyticsExcluded(path)).toBe(false))
+  it.each(['/projects', '/signin', '/harness-docs', '/no-such-page'])(
+    'tracks %s',
+    (path) => expect(analyticsExcluded(path)).toBe(false),
+  )
 })

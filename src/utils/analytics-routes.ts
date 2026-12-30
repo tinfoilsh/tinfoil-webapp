@@ -8,7 +8,6 @@ export function analyticsExcluded(asPath: string): boolean {
     path === '/' ||
     path === '/newchat' ||
     path === '/connectors/callback' ||
-    /^\/(chat|share)(\/|$)/.test(path) ||
-    /^\/project\/[^/]+\/chat\/[^/]+/.test(path)
+    /^\/(chat|share|project)(\/|$)/.test(path)
   )
 }
