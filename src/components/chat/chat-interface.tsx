@@ -635,9 +635,12 @@ export function ChatInterface({
         profile.hasSeenOnboarding === true,
       suppressIntroModals,
     })
-  const [logoAnimDone, setLogoAnimDone] = useState(false)
+  const [logoPhase, setLogoPhase] = useState<'loading' | 'fading' | 'done'>(
+    'loading',
+  )
+  const chatVisible = logoPhase !== 'loading'
   const handleLogoAnimFinished = useCallback(() => {
-    setLogoAnimDone(true)
+    setLogoPhase('done')
   }, [])
   const [isVerifierSidebarOpen, setIsVerifierSidebarOpen] = useState(false)
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false)
@@ -2593,7 +2596,7 @@ export function ChatInterface({
     observer.observe(el)
     if (el.firstElementChild) observer.observe(el.firstElementChild)
     return () => observer.disconnect()
-  }, [handleScroll, logoAnimDone])
+  }, [handleScroll, chatVisible])
   const scrollToLastMessage = () => {
     const el = scrollContainerRef.current
     if (!el) return
@@ -2896,9 +2899,13 @@ export function ChatInterface({
     )
 
   const loadingScreen = (
-    <LogoLoading isLoading={!session} onFinished={handleLogoAnimFinished} />
+    <LogoLoading
+      isLoading={!session}
+      onFadeStart={() => setLogoPhase('fading')}
+      onFinished={handleLogoAnimFinished}
+    />
   )
-  if (!session || (!logoAnimDone && !showEmptyChatGrid)) return loadingScreen
+  if (!session || (!chatVisible && !showEmptyChatGrid)) return loadingScreen
 
   const showChatLoading = isChatHydrating && !historyProblem
   // The hourly limit, or the API credits that pay past it in its place.
@@ -4186,10 +4193,8 @@ export function ChatInterface({
   // and the privacy and verification animations until the UI is visible.
   return (
     <>
-      {!logoAnimDone && loadingScreen}
-      <Activity mode={logoAnimDone ? 'visible' : 'hidden'}>
-        {chatShell}
-      </Activity>
+      {logoPhase !== 'done' && loadingScreen}
+      <Activity mode={chatVisible ? 'visible' : 'hidden'}>{chatShell}</Activity>
     </>
   )
 }

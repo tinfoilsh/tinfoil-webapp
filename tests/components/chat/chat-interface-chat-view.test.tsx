@@ -195,12 +195,17 @@ const shownReply = (text: string) =>
     within(screen.getByRole('log', { name: 'Conversation' })).getByText(text),
   )
 
-it('prepares the welcome screen behind the lock and reveals it in one step', async () => {
+it('prepares the welcome screen behind the lock and reveals it as the screen fades', async () => {
   chatPage.auth = { isLoaded: true, isSignedIn: false, userId: null }
   signIn({ userId: null })
-  vi.spyOn(loading, 'LogoLoading').mockImplementation(({ onFinished }) => (
-    <button onClick={onFinished}>Finish loading</button>
-  ))
+  vi.spyOn(loading, 'LogoLoading').mockImplementation(
+    ({ onFadeStart, onFinished }) => (
+      <>
+        <button onClick={onFadeStart}>Start fade</button>
+        <button onClick={onFinished}>Finish loading</button>
+      </>
+    ),
+  )
   render(view())
 
   const welcome = within(await screen.findByRole('main', { hidden: true }))
@@ -211,11 +216,13 @@ it('prepares the welcome screen behind the lock and reveals it in one step', asy
   expect(input).not.toBeVisible()
   expect(input).not.toHaveFocus()
 
-  fireEvent.click(screen.getByRole('button', { name: 'Finish loading' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Start fade' }))
   expect(greeting).toBeVisible()
   expect(input).toBeVisible()
   expect(input).toHaveFocus()
   expect(questions).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Finish loading' }))
+  expect(screen.queryByRole('button', { name: 'Finish loading' })).toBeNull()
   fireEvent.change(input, { target: { value: 'Hello' } })
   expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
   expect(questions).not.toBeVisible()
