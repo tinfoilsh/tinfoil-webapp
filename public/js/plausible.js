@@ -68,7 +68,8 @@
       0 === path.indexOf('/share/') ||
       '/chat' === path ||
       0 === path.indexOf('/chat/') ||
-      /^\/project\/[^/]+\/chat(?:\/|$)/.test(path)
+      '/project' === path ||
+      0 === path.indexOf('/project/')
     )
   }
   function f() {

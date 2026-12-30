@@ -296,7 +296,7 @@ export default function App({ Component, pageProps, router }: AppProps) {
           data-domain="chat.tinfoil.sh"
           data-api="https://plausible.io/api/event"
           src="/js/plausible.js"
-          integrity="sha384-aYMHIcBsKU/BHnHb9YQ87pJcRsIlDvGVpR2yNRsefRzlfiI6WF2f+V4YKT5JO8f/"
+          integrity="sha384-fudncJGYxMWrIp6SRjqw+6cbs0dPVAlH8D+nlFvBzI2DRQcFFJU5Tprwi0gNGa9q"
           crossOrigin="anonymous"
           strategy="afterInteractive"
         />
