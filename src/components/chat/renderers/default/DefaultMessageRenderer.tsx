@@ -118,10 +118,14 @@ const DefaultMessageComponent = ({
   const hasUserAnswers = isUser && !!message.answers?.length
   // A spoken question may say who said each of its parts. One speaker's
   // words show as typed ones do; another's, or several people's, each in
-  // their own bubble. Nobody is named.
+  // their own bubble, as do words the voice session overheard. Nobody is
+  // named.
   const spoken = isUser && message.spoken ? keptParts(message.spoken) : null
   const speakers =
-    spoken && (spoken.length > 1 || spoken[0].speaker > 1) ? spoken : null
+    spoken &&
+    (spoken.length > 1 || spoken[0].speaker > 1 || spoken[0].overheard)
+      ? spoken
+      : null
   const enterToNewline = useEnterToNewline()
   const [isEditing, setIsEditing] = React.useState(false)
   const [editContent, setEditContent] = React.useState(message.content || '')

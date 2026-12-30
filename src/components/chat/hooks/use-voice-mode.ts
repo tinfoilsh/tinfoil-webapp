@@ -339,6 +339,18 @@ export function useVoiceMode({
             show()
             break
           }
+          case 'conversation.item.overheard': {
+            // The harness takes the turn as not said to the assistant: its
+            // words stay in view, set apart from the ones it answers.
+            const parts = said.get(event.item_id)
+            if (!parts) break
+            said.set(
+              event.item_id,
+              parts.map((part) => ({ ...part, overheard: true })),
+            )
+            show()
+            break
+          }
           case 'response.skipped':
             if (event.reason === NOT_ADDRESSED) {
               // The verdict is on everything heard since the last reply.

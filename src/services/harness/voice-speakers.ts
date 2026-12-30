@@ -5,6 +5,8 @@ export interface SpokenPart {
   /** The speaker's number, from 1 in the order the voices were first heard. */
   speaker: number
   text: string
+  /** Set for words the voice session took as not said to the assistant. */
+  overheard?: true
 }
 
 // How the voice harness labels a speaker it tells apart. A number of more
@@ -37,7 +39,8 @@ export interface Heard {
  * What was heard, as the chat keeps it: what one voice said in a row is one
  * part, words whose speaker is not known go on with the part before them,
  * and the content is the parts' words. A conversation that tells no speakers
- * apart is one part, its turns a space apart.
+ * apart is one part, its turns a space apart. Words the session overheard
+ * stay apart from the ones it did not.
  */
 export function heardApart(parts: HeardPart[]): Heard {
   const spoken: HeardPart[] = []
@@ -45,12 +48,19 @@ export function heardApart(parts: HeardPart[]): Heard {
     const text = part.text.trim()
     if (!text) continue
     const last = spoken.at(-1)
-    if (last && (part.speaker === undefined || part.speaker === last.speaker))
+    const overheard = part.overheard === true
+    if (
+      last &&
+      (part.speaker === undefined || part.speaker === last.speaker) &&
+      (last.overheard === true) === overheard
+    )
       last.text += ` ${text}`
     else
-      spoken.push(
-        part.speaker === undefined ? { text } : { speaker: part.speaker, text },
-      )
+      spoken.push({
+        ...(part.speaker !== undefined && { speaker: part.speaker }),
+        text,
+        ...(overheard && { overheard }),
+      })
   }
   return {
     content: spoken.map(({ text }) => text).join(SPEAKER_BREAK),
@@ -82,7 +92,8 @@ export function partsAfter(parts: HeardPart[], shown: string): HeardPart[] {
 /**
  * The parts of a spoken question that different people said, in order, or
  * null when it holds no words. A part of no known speaker goes on with the
- * one before it, and what one speaker said in a row is one part.
+ * one before it, and what one speaker said in a row is one part, unless the
+ * voice session overheard only some of it.
  */
 export function keptParts(spoken: HeardPart[]): SpokenPart[] | null {
   const parts: SpokenPart[] = []
@@ -91,8 +102,10 @@ export function keptParts(spoken: HeardPart[]): SpokenPart[] | null {
     if (!text) continue
     const last = parts.at(-1)
     const speaker = part.speaker ?? last?.speaker ?? 1
-    if (last?.speaker === speaker) last.text += ` ${text}`
-    else parts.push({ speaker, text })
+    const overheard = part.overheard === true
+    if (last?.speaker === speaker && (last.overheard === true) === overheard)
+      last.text += ` ${text}`
+    else parts.push({ speaker, text, ...(overheard && { overheard }) })
   }
   return parts.length > 0 ? parts : null
 }

@@ -70,6 +70,22 @@ describe('heardApart', () => {
       spoken: [{ text: 'And the second? Or the third' }],
     })
   })
+
+  it('keeps what a voice said to someone else apart from what it said to the assistant', () => {
+    expect(
+      heardApart([
+        { speaker: 1, text: 'Are you coming?', overheard: true },
+        { speaker: 1, text: 'Tonight?', overheard: true },
+        { speaker: 1, text: 'Tin, how far is it?' },
+      ]),
+    ).toEqual({
+      content: 'Are you coming? Tonight?\n\nTin, how far is it?',
+      spoken: [
+        { speaker: 1, text: 'Are you coming? Tonight?', overheard: true },
+        { speaker: 1, text: 'Tin, how far is it?' },
+      ],
+    })
+  })
 })
 
 describe('partsAfter', () => {
@@ -136,6 +152,19 @@ describe('keptParts', () => {
     ]
 
     expect(keptParts(heard)).toEqual(heard)
+  })
+
+  it('keeps overheard words in a part of their own, and says so', () => {
+    expect(
+      keptParts([
+        { speaker: 2, text: 'Not this year.', overheard: true },
+        { speaker: 2, text: 'Maybe the next.', overheard: true },
+        { speaker: 2, text: 'Tin, how far is it?' },
+      ]),
+    ).toEqual([
+      { speaker: 2, text: 'Not this year. Maybe the next.', overheard: true },
+      { speaker: 2, text: 'Tin, how far is it?' },
+    ])
   })
 
   it('holds nothing without words', () => {

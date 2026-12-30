@@ -134,6 +134,35 @@ describe('DefaultMessageRenderer spoken turn with speakers', () => {
     expect(view.container.querySelector('[data-speaker-shade]')).toBeNull()
   })
 
+  it('dims the words the voice session overheard, and no others', () => {
+    const view = renderMessage({
+      ...typed('Are you coming tonight?\n\nTin, how far is it?'),
+      spoken: [
+        { speaker: 1, text: 'Are you coming tonight?', overheard: true },
+        { speaker: 1, text: 'Tin, how far is it?' },
+      ],
+    })
+
+    const dimmed = view.container.querySelectorAll('[data-overheard]')
+    expect(dimmed).toHaveLength(1)
+    expect(dimmed[0].textContent).toContain('Are you coming tonight?')
+    expect(dimmed[0].className).toContain('opacity-50')
+    expect(screen.getByText('Tin, how far is it?').className).not.toContain(
+      'opacity-50',
+    )
+  })
+
+  it('dims a question that was overheard whole', () => {
+    const view = renderMessage({
+      ...typed('Are you coming tonight?'),
+      spoken: [
+        { speaker: 1, text: 'Are you coming tonight?', overheard: true },
+      ],
+    })
+
+    expect(view.container.querySelectorAll('[data-overheard]')).toHaveLength(1)
+  })
+
   it('shows, copies and edits a typed message that reads like a named line as it was typed', () => {
     const writeText = vi.fn()
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
