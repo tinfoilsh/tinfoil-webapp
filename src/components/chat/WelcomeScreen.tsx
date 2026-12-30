@@ -348,16 +348,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
   // Models will populate when they're loaded
 
   return (
-    <motion.div
-      className="relative flex min-h-full w-full flex-col items-center overflow-y-auto"
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{
-        duration: 0.6,
-        ease: 'easeOut',
-        delay: 0.1,
-      }}
-    >
+    <div className="relative flex min-h-full w-full flex-col items-center overflow-y-auto">
       {/* Asymmetric spacers bias the panel above center so the model menu,
           which opens below the input, has room on tall screens. */}
       {/* On desktop the privacy and legal notices share the space equally
@@ -375,18 +366,9 @@ export const WelcomeScreen = memo(function WelcomeScreen({
       </div>
       <div className="relative z-10 flex w-full max-w-4xl justify-center px-8 md:py-4">
         <div className="w-full max-w-2xl">
-          <motion.h1
-            className="flex items-center justify-center gap-3 text-2xl font-medium tracking-tight text-content-primary md:text-3xl"
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{
-              duration: 0.5,
-              ease: 'easeOut',
-              delay: 0.2,
-            }}
-          >
+          <h1 className="flex items-center justify-center gap-3 text-2xl font-medium tracking-tight text-content-primary md:text-3xl">
             {getGreeting()}
-          </motion.h1>
+          </h1>
 
           {/* Privacy explainer */}
           <Modal
@@ -416,16 +398,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
           <div className="mt-8">
             {/* Centered Chat Input - Desktop only */}
             {onSubmit && input !== undefined && setInput && (
-              <motion.div
-                className="hidden md:block"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{
-                  duration: 0.5,
-                  ease: 'easeOut',
-                  delay: 0.4,
-                }}
-              >
+              <div className="hidden md:block">
                 {composerNotice}
                 <ChatInput
                   chatId={chatId}
@@ -482,7 +455,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                   onOpenPromptLibrary={onOpenPromptLibrary}
                   onSelectPromptPreset={onSelectPromptPreset}
                 />
-              </motion.div>
+              </div>
             )}
 
             {connectors?.available &&
@@ -498,22 +471,12 @@ export const WelcomeScreen = memo(function WelcomeScreen({
                 />
               )}
             {!!suggestedQuestions?.length && onAskSuggestedQuestion && (
-              <motion.div
-                hidden={hasDraft}
-                className="mt-3 max-md:hidden"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{
-                  duration: 0.5,
-                  ease: 'easeOut',
-                  delay: 0.4,
-                }}
-              >
+              <div hidden={hasDraft} className="mt-3 max-md:hidden">
                 <SuggestedQuestions
                   questions={suggestedQuestions}
                   onAsk={onAskSuggestedQuestion}
                 />
-              </motion.div>
+              </div>
             )}
           </div>
         </div>
@@ -544,6 +507,6 @@ export const WelcomeScreen = memo(function WelcomeScreen({
         )}
       </div>
       <div className="flex-[3] md:hidden" />
-    </motion.div>
+    </div>
   )
 })

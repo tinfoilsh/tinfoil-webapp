@@ -1,6 +1,7 @@
 import { ChatInterface } from '@/components/chat/chat-interface'
 import { CONSTANTS } from '@/components/chat/constants'
 import { ProjectProvider } from '@/components/project/project-provider'
+import * as loading from '@/components/ui/logo-loading'
 import { UI_SIDEBAR_OPEN } from '@/constants/storage-keys'
 import { localThreadStore } from '@/services/harness/local-threads'
 import { publish } from '@/services/harness/runtime'
@@ -193,6 +194,32 @@ const shownReply = (text: string) =>
   waitFor(() =>
     within(screen.getByRole('log', { name: 'Conversation' })).getByText(text),
   )
+
+it('prepares the welcome screen behind the lock and reveals it in one step', async () => {
+  chatPage.auth = { isLoaded: true, isSignedIn: false, userId: null }
+  signIn({ userId: null })
+  vi.spyOn(loading, 'LogoLoading').mockImplementation(({ onFinished }) => (
+    <button onClick={onFinished}>Finish loading</button>
+  ))
+  render(view())
+
+  const welcome = within(await screen.findByRole('main', { hidden: true }))
+  const greeting = welcome.getByRole('heading', { level: 1, hidden: true })
+  const input = welcome.getByLabelText('Message')
+  const questions = welcome.getByLabelText('Suggested questions')
+  expect(screen.queryByRole('main')).toBeNull()
+  expect(input).not.toBeVisible()
+  expect(input).not.toHaveFocus()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Finish loading' }))
+  expect(greeting).toBeVisible()
+  expect(input).toBeVisible()
+  expect(input).toHaveFocus()
+  expect(questions).toBeVisible()
+  fireEvent.change(input, { target: { value: 'Hello' } })
+  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+  expect(questions).not.toBeVisible()
+})
 
 it('keeps a signed-out visitor’s temporary chat out of guest history', async () => {
   chatPage.auth = { isLoaded: true, isSignedIn: false, userId: null }
