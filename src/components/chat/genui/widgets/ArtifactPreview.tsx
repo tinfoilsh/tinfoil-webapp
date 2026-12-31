@@ -46,6 +46,7 @@ import { logError, logWarning } from '@/utils/error-handling'
 import { sanitizeUrl } from '@braintree/sanitize-url'
 import {
   TfBoxCheckmark,
+  TfDocument,
   TfDocumentPlus,
   TfDownload,
   TfEye,
@@ -55,7 +56,6 @@ import {
   TfCode2Animated,
   TfExternalLinkAnimated,
 } from '@tinfoilsh/tinfoil-icons/animated'
-import { FileText } from 'lucide-react'
 import {
   useCallback,
   useContext,
@@ -953,7 +953,7 @@ function ArtifactPreviewInlineCard({
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-4 self-stretch px-4 py-4 text-left"
           aria-pressed={isSelected}
         >
-          <FileText
+          <TfDocument
             className={cn(
               'h-6 w-6 flex-shrink-0',
               isSelected ? 'text-highlight' : 'text-content-muted',

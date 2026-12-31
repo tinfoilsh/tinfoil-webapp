@@ -8,7 +8,7 @@ import {
   describeImportFailure,
 } from '@/services/harness/import-failure-copy'
 import { logError } from '@/utils/error-handling'
-import { ArrowUpTrayIcon } from '@heroicons/react/24/outline'
+import { TfUpload } from '@tinfoilsh/tinfoil-icons'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isExportManifest } from './import-manifest'
 
@@ -207,7 +207,7 @@ export function TinfoilImport({
             : 'bg-surface-sidebar text-content-primary',
         )}
       >
-        <ArrowUpTrayIcon className="h-4 w-4" aria-hidden="true" />
+        <TfUpload className="h-4 w-4" aria-hidden="true" />
         Select File
       </button>
       {busy && !dismissed.current && (

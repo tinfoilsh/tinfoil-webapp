@@ -3,8 +3,15 @@ import { Card } from '@/components/ui/card'
 import { loadRemoteImage } from '@/services/harness/remote-images'
 import { colors } from '@/theme/colors'
 import { sanitizeUrl } from '@braintree/sanitize-url'
-import { TfRefresh1 } from '@tinfoilsh/tinfoil-icons'
-import { Check, Clock, Flame, Printer, Users } from 'lucide-react'
+import {
+  TfCheckmark,
+  TfClock,
+  TfCookingPot,
+  TfPerson,
+  TfRefresh1,
+  type IconType,
+} from '@tinfoilsh/tinfoil-icons'
+import { Printer } from 'lucide-react'
 import { useState, type Dispatch, type SetStateAction } from 'react'
 import { defineGenUIWidget } from '../types'
 import type { RenderRecipeCardArgs } from '../widget-args'
@@ -156,21 +163,23 @@ function Recipe({
   }
 
   const metaItems: Array<{
-    icon: typeof Clock
+    icon: IconType
     label: string
     value: string
     scaled?: boolean
   }> = []
-  if (prepTime) metaItems.push({ icon: Clock, label: 'Prep', value: prepTime })
-  if (cookTime) metaItems.push({ icon: Flame, label: 'Cook', value: cookTime })
+  if (prepTime)
+    metaItems.push({ icon: TfClock, label: 'Prep', value: prepTime })
+  if (cookTime)
+    metaItems.push({ icon: TfCookingPot, label: 'Cook', value: cookTime })
   if (totalTime && !prepTime && !cookTime)
-    metaItems.push({ icon: Clock, label: 'Total', value: totalTime })
+    metaItems.push({ icon: TfClock, label: 'Total', value: totalTime })
   if (servings !== undefined && servings !== '') {
     const servingValue =
       typeof servings === 'number' ? String(servings) : servings
     const scaledServingValue = scaleQuantityText(servingValue, recipeScale)
     metaItems.push({
-      icon: Users,
+      icon: TfPerson,
       label: 'Serves',
       value: scaledServingValue,
       scaled:
@@ -375,7 +384,7 @@ function Recipe({
                             : 'border-border-subtle bg-transparent'
                         }`}
                       >
-                        {checked && <Check className="h-3 w-3" />}
+                        {checked && <TfCheckmark className="h-3 w-3" />}
                       </span>
                       <span
                         className={
@@ -440,7 +449,7 @@ function Recipe({
                             : `${RECIPE_ACCENT_TINT} ${RECIPE_ACCENT_TEXT}`
                         }`}
                       >
-                        {done ? <Check className="h-3.5 w-3.5" /> : i + 1}
+                        {done ? <TfCheckmark className="h-3.5 w-3.5" /> : i + 1}
                       </span>
                       <div className="flex min-w-0 flex-1 flex-col">
                         {step.title && (

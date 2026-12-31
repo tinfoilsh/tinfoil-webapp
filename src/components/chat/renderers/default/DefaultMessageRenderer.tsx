@@ -2,11 +2,6 @@ import { GenUIToolCallRenderer } from '@/components/chat/genui/GenUIToolCallRend
 import type { TimelineConnectorCallBlock } from '@/components/chat/types'
 import { cn } from '@/components/ui/utils'
 import { keptParts } from '@/services/harness/voice-speakers'
-import {
-  ArrowUturnLeftIcon,
-  ForwardIcon,
-  InformationCircleIcon,
-} from '@heroicons/react/24/outline'
 import { isTimerWakeupMessage } from '@tinfoil/chat-client/timers'
 import {
   MESSAGE_PROSE_CLASS_NAME,
@@ -16,8 +11,11 @@ import {
 import { TimerCallStep, TimerWakeupLabel } from '@tinfoil/chat-ui/timer-banner'
 import {
   TfBoxCheckmark,
+  TfContinuation,
+  TfExclamationCircle,
   TfFlag,
   TfFork,
+  TfQuote,
   TfTrash,
 } from '@tinfoilsh/tinfoil-icons'
 import {
@@ -439,7 +437,7 @@ const DefaultMessageComponent = ({
       items.push({
         label: 'Continue',
         ariaLabel: 'Continue response',
-        icon: <ForwardIcon className="h-4 w-4" aria-hidden="true" />,
+        icon: <TfContinuation className="h-4 w-4" aria-hidden="true" />,
         onSelect: handleContinue,
       })
     }
@@ -494,7 +492,7 @@ const DefaultMessageComponent = ({
       {isUser && message.quote && !isEditing && (
         <div className="flex w-full justify-end px-4 pb-1 pt-2">
           <div className="flex max-w-[95%] items-start gap-2 opacity-70">
-            <ArrowUturnLeftIcon
+            <TfQuote
               className="mt-1 h-3.5 w-3.5 flex-shrink-0 text-content-secondary"
               aria-hidden="true"
             />
@@ -959,7 +957,7 @@ const DefaultMessageComponent = ({
                   />
                   <div className="mt-3 flex items-center justify-between">
                     <div className="hidden items-center gap-2 text-sm text-content-muted sm:flex">
-                      <InformationCircleIcon
+                      <TfExclamationCircle
                         className="h-4 w-4 shrink-0"
                         aria-hidden="true"
                       />
@@ -1191,7 +1189,7 @@ const DefaultMessageComponent = ({
                   aria-label="Continue response"
                   className="flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-content-secondary transition-colors hover:bg-surface-chat-background hover:text-content-primary"
                 >
-                  <ForwardIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                  <TfContinuation className="h-3.5 w-3.5" aria-hidden="true" />
                   Continue
                 </button>
               )}

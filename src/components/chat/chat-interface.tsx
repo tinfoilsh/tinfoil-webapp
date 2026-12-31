@@ -27,13 +27,14 @@ import { saveCreditsChoice } from '@tinfoil/chat-client/api-credits-consent'
 import {
   TfApplicationWindow,
   TfDocumentPlus,
+  TfGhost,
+  TfGhostFilled,
   TfRefresh,
   TfShare,
   TfTinSad,
 } from '@tinfoilsh/tinfoil-icons'
 import {
   TfArrowDownAnimated,
-  TfGhost2Animated,
   TfSidebarOpenAnimated,
   TfWriting2Animated,
 } from '@tinfoilsh/tinfoil-icons/animated'
@@ -3136,7 +3137,11 @@ export function ChatInterface({
                     : 'border-transparent bg-surface-chat-background text-content-secondary hover:border-border-subtle hover:bg-surface-chat hover:text-content-primary',
                 )}
               >
-                <TfGhost2Animated className="h-4 w-4" aria-hidden="true" />
+                {isTemporaryMode ? (
+                  <TfGhostFilled className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <TfGhost className="h-4 w-4" aria-hidden="true" />
+                )}
               </button>
               <span
                 aria-hidden="true"
@@ -3274,10 +3279,7 @@ export function ChatInterface({
             })(),
           }}
         >
-          <TfGhost2Animated
-            className="h-3.5 w-3.5 shrink-0"
-            aria-hidden="true"
-          />
+          <TfGhostFilled className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>Temporary chat</span>
         </div>
       )}

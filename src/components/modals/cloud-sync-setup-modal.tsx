@@ -21,7 +21,6 @@ import {
 import { describePasskeySetupFailure } from '@/services/passkey'
 import { setCloudSyncEnabled as persistCloudSyncEnabled } from '@/utils/cloud-sync-settings'
 import { logError, logInfo } from '@/utils/error-handling'
-import { ArrowUpTrayIcon } from '@heroicons/react/24/outline'
 import {
   TfBoxCheckmark,
   TfDownload,
@@ -30,6 +29,7 @@ import {
   TfQrCodeScan,
   TfRefresh,
   TfTinSad,
+  TfUpload,
 } from '@tinfoilsh/tinfoil-icons'
 import {
   TfCopyAnimated,
@@ -823,7 +823,7 @@ ${generatedKey.replace('key_', '')}
               className="shrink-0"
               title="Upload PEM file"
             >
-              <ArrowUpTrayIcon className="h-5 w-5" />
+              <TfUpload className="h-5 w-5" aria-hidden="true" />
             </Button>
             {hasCamera && (
               <Button

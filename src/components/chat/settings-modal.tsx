@@ -98,7 +98,6 @@ import {
 } from '@/utils/signout-progress'
 import { useAuth, useUser } from '@clerk/react'
 import { Dialog } from '@headlessui/react'
-import { ArrowUpTrayIcon } from '@heroicons/react/24/outline'
 import {
   creditsChoice,
   DEFAULT_API_CREDITS_ENABLED,
@@ -138,8 +137,10 @@ import {
   TfNumber3,
   TfNumber4,
   TfPersonKey,
+  TfQrCode,
   TfSignIn,
   TfSunLightMode,
+  TfUpload,
 } from '@tinfoilsh/tinfoil-icons'
 import {
   TfAdjustmentToggleAnimated,
@@ -159,7 +160,6 @@ import {
 import { AnimatePresence, motion } from 'framer-motion'
 import Link from 'next/link'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { BsQrCode } from 'react-icons/bs'
 import { PiSpinner } from 'react-icons/pi'
 import QRCode from 'react-qr-code'
 import {
@@ -3700,7 +3700,7 @@ ${encryptionKey.replace('key_', '')}
                                       : 'text-content-muted',
                                   )}
                                 >
-                                  <BsQrCode
+                                  <TfQrCode
                                     className="h-4 w-4"
                                     aria-hidden="true"
                                   />
@@ -4155,7 +4155,7 @@ ${encryptionKey.replace('key_', '')}
                                         : 'bg-surface-sidebar text-content-primary',
                                     )}
                                   >
-                                    <ArrowUpTrayIcon
+                                    <TfUpload
                                       className="h-4 w-4"
                                       aria-hidden="true"
                                     />

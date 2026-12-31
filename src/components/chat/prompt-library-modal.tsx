@@ -1,15 +1,16 @@
 import { cn } from '@/components/ui/utils'
 import type { BaseModel } from '@/config/models'
 import { acquireInteractionLock } from '@/utils/interaction-lock'
-import { StarIcon } from '@heroicons/react/24/outline'
-import { StarIcon as StarIconSolid } from '@heroicons/react/24/solid'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import {
   TfBookmark,
   TfBookmarkFilled,
-  TfBoxCheckmark,
+  TfBookmarkSlash,
   TfBoxX,
+  TfCheckmarkCircle,
   TfStars,
+  TfThumbtack,
+  TfThumbtackSlash,
   TfTrash,
 } from '@tinfoilsh/tinfoil-icons'
 import {
@@ -291,7 +292,7 @@ export function PromptLibraryModal({
             )}
             {isPinned && (
               <>
-                <StarIconSolid
+                <TfThumbtack
                   className="h-3.5 w-3.5 text-highlight"
                   aria-hidden="true"
                 />
@@ -300,7 +301,7 @@ export function PromptLibraryModal({
             )}
             {isActive && (
               <>
-                <TfBoxCheckmark
+                <TfCheckmarkCircle
                   className="h-3.5 w-3.5 text-highlight"
                   aria-hidden="true"
                 />
@@ -677,9 +678,9 @@ function PresetDetail({
           )}
         >
           {isFavorite ? (
-            <StarIconSolid className="h-3.5 w-3.5" aria-hidden="true" />
+            <TfThumbtackSlash className="h-3.5 w-3.5" aria-hidden="true" />
           ) : (
-            <StarIcon className="h-3.5 w-3.5" aria-hidden="true" />
+            <TfThumbtack className="h-3.5 w-3.5" aria-hidden="true" />
           )}
           {isFavorite ? 'Favorited' : 'Favorite'}
         </button>
@@ -700,7 +701,7 @@ function PresetDetail({
           )}
         >
           {isDefault ? (
-            <TfBookmarkFilled className="h-3.5 w-3.5" aria-hidden="true" />
+            <TfBookmarkSlash className="h-3.5 w-3.5" aria-hidden="true" />
           ) : (
             <TfBookmark className="h-3.5 w-3.5" aria-hidden="true" />
           )}

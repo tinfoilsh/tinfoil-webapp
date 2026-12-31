@@ -35,7 +35,7 @@ const nextConfig = {
 
   // Tree-shake large icon and utility packages.
   experimental: {
-    optimizePackageImports: ['react-icons', 'lucide-react', '@heroicons/react'],
+    optimizePackageImports: ['react-icons', 'lucide-react'],
     // The shared runtime inlines each page's bootstrap as a <script>, which
     // script-src 'self' blocks, leaving the page on its loading screen.
     turbopackSharedRuntime: false,
