@@ -13,6 +13,7 @@ import {
 import {
   canceledBy,
   initialChat,
+  isRunning,
   isStopping,
   isTerminal,
   reduceEvent,
@@ -210,6 +211,7 @@ const BUNKER_TOOL_NAMES: ReadonlySet<string> = new Set(
 )
 
 const MAX_PENDING_STEERS = 16
+const MAX_FINISHED_RUNS = 128
 
 export interface PendingSteer {
   threadId: string
@@ -283,6 +285,13 @@ export class RunController {
   private readonly settingChanges = new Map<string, Map<string, number>>()
   // When the device run whose thread each chat stored last started.
   private readonly storedRuns = new Map<string, number>()
+  // Runs whose terminal event this controller already received, so a late
+  // follow or post-completion stream drop never replays them from frame 0.
+  private readonly finishedRuns = new Set<string>()
+  private readonly savingRunIds = new Set<string>()
+  // In-flight local persistence for finished device runs, by threadId, so
+  // reopening a chat as its reply finishes reads the saved reply.
+  private readonly savingRuns = new Map<string, Promise<void>>()
   // How many changes the user made to each chat that its store has not
   // answered, by chat. A copy of the chat read meanwhile lacks them.
   readonly changes = createStore<ReadonlyMap<string, number>>(new Map())
@@ -392,12 +401,49 @@ export class RunController {
     })
   }
 
+  isFinishedRun(runId: string | undefined): boolean {
+    return (
+      !!runId && (this.finishedRuns.has(runId) || this.savingRunIds.has(runId))
+    )
+  }
+
+  private noteFinishedRun(runId: string | undefined) {
+    if (!runId) return
+    this.finishedRuns.delete(runId)
+    if (this.finishedRuns.size >= MAX_FINISHED_RUNS) {
+      const oldest = this.finishedRuns.values().next().value
+      if (oldest !== undefined) this.finishedRuns.delete(oldest)
+    }
+    this.finishedRuns.add(runId)
+  }
+
+  waitForSave(threadId: string): Promise<void> {
+    return this.savingRuns.get(threadId) ?? Promise.resolve()
+  }
+
+  private dropDeviceRun(device: DeviceRun) {
+    if (this.deviceRuns.get().get(device.threadId) === device)
+      this.deviceRuns.update((runs) => {
+        const next = new Map(runs)
+        next.delete(device.threadId)
+        return next
+      })
+  }
+
   async run(
     route: RunRoute,
     input: Turn | FollowRequest,
     options: RunOptions = {},
   ): Promise<boolean> {
     const { device, quiet = false, widgetRetry } = options
+    if (
+      route === ROUTES.follow &&
+      'runId' in input &&
+      this.isFinishedRun(input.runId)
+    ) {
+      if (input.threadId) await this.waitForSave(input.threadId)
+      return false
+    }
     const isContinue = 'kind' in input && input.kind === 'continue'
     const askedResearch = 'options' in input && !!input.options?.research
     let started = options.started ?? 'runId' in input
@@ -408,6 +454,7 @@ export class RunController {
     let runId = 'runId' in input ? input.runId : undefined
     let threadId = input.threadId
     let succeeded = false
+    let ended = false
     let view = attached() || !options.state ? this.view.get() : options.state
     const sent =
       'clientRequestId' in input
@@ -511,7 +558,19 @@ export class RunController {
         await stopSubmitted()
         if (event.type === 'RUN_FINISHED')
           succeeded = event.metadata?.cancelled !== true
-        if (replayed) continue
+        const ownTerminal = isTerminal(event) && !isRunning(next)
+        if (ownTerminal && !device) {
+          ended = true
+          this.noteFinishedRun(runId)
+        }
+        if (replayed) {
+          if (ownTerminal && (!device || device.saved)) {
+            ended = true
+            this.noteFinishedRun(runId)
+            break
+          }
+          continue
+        }
         if (
           device &&
           event.type === 'STATE_DELTA' &&
@@ -526,9 +585,21 @@ export class RunController {
           this.settle(device)
         }
         if (!isTerminal(event)) continue
+        if (!ownTerminal) continue
         if (device) {
-          await this.hooks.saved?.(device, event, attached())
+          if (runId) this.savingRunIds.add(runId)
+          const saving = (
+            this.hooks.saved?.(device, event, attached()) ?? Promise.resolve()
+          ).finally(() => {
+            if (runId) this.savingRunIds.delete(runId)
+            if (this.savingRuns.get(device.threadId) === saving)
+              this.savingRuns.delete(device.threadId)
+          })
+          this.savingRuns.set(device.threadId, saving)
+          await saving
           device.saved = true
+          ended = true
+          this.noteFinishedRun(runId)
         }
         this.forgetReceipt(runId)
         this.hooks.ended?.()
@@ -540,9 +611,11 @@ export class RunController {
           this.pending = null
           await this.hooks.gone?.(threadId!, device)
         }
+        break
       }
     } catch (cause) {
       if (controller.signal.aborted) return false
+      if (ended || this.isFinishedRun(runId)) return succeeded && attached()
       // A stream cut off after its run started rejoins the run, which
       // replays it; a device run does so after the view moved on. Attempts
       // that deliver nothing wait longer each time, so a harness that
@@ -603,12 +676,7 @@ export class RunController {
       // another turn may follow one that never started.
       if (device) {
         this.settle(device)
-        if (this.deviceRuns.get().get(device.threadId) === device)
-          this.deviceRuns.update((runs) => {
-            const next = new Map(runs)
-            next.delete(device.threadId)
-            return next
-          })
+        this.dropDeviceRun(device)
       }
     }
     return succeeded && attached()

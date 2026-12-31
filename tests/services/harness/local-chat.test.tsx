@@ -845,6 +845,53 @@ describe('local chats of a signed-in account without cloud sync', () => {
     expect(await stored(SEEDED_ID)).toEqual(answered(SEEDED_ID))
   })
 
+  it('does not follow or replay a finished run reopened while its save is still writing', async () => {
+    signIn('alice')
+    const device = localThreadStore('device')
+    await device.update(SEEDED_ID, () => seeded())
+    const originalUpdate = device.update.bind(device)
+    let finishSave!: () => void
+    const saveHeld = new Promise<void>((resolve) => {
+      finishSave = resolve
+    })
+    let saveEntered!: () => void
+    const savingReply = new Promise<void>((resolve) => {
+      saveEntered = resolve
+    })
+    vi.spyOn(device, 'update').mockImplementation(
+      async (id, updater, originals) => {
+        const current = await device.get(id)
+        const preview = updater(current)
+        if (preview?.messages.some((m) => m.content === 'Long answer')) {
+          saveEntered()
+          await saveHeld
+        }
+        return originalUpdate(id, updater, originals)
+      },
+    )
+
+    const { result, release, sending } = await sendHeld(SEEDED_ID)
+    act(() => result.current.newChat())
+    act(() => release())
+    await savingReply
+
+    let reopening!: Promise<OpenChatResult>
+    act(() => {
+      reopening = result.current.open(SEEDED_ID, { local: true })
+    })
+    await act(async () => {
+      finishSave()
+      await Promise.all([sending(), reopening])
+    })
+
+    // Only the original /v1/threads/turn call ran — never /v1/threads/follow.
+    expect(client.events).toHaveBeenCalledOnce()
+    expect(result.current.chat.messages.map((m) => m.content)).toEqual([
+      'Q',
+      'Long answer',
+    ])
+  })
+
   function reloadDuringRun() {
     sessionStorage.setItem(
       'harness-run:alice',

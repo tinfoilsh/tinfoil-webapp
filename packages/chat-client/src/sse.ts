@@ -33,7 +33,13 @@ export async function* readEvents(
   let terminal = false
   try {
     while (true) {
-      const chunk = await reader.read()
+      let chunk: ReadableStreamReadResult<Uint8Array>
+      try {
+        chunk = await reader.read()
+      } catch (cause) {
+        if (terminal) break
+        throw cause
+      }
       let text = decoder.decode(chunk.value, { stream: !chunk.done })
       if (afterCR && text) {
         if (text[0] === '\n') text = text.slice(1)

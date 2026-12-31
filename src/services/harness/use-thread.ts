@@ -544,9 +544,27 @@ export function useThread(
       // reloaded page left behind, or one the harness names.
       const live = store.liveRun(thread)
       if (!live) return { status: 'opened', thread }
+      if (controller.isFinishedRun(live.runId)) {
+        const refreshed = !local ? await store.get(threadId) : null
+        if (!shown()) return { status: 'superseded' }
+        if (refreshed) {
+          controller.view.set(storedChat(refreshed))
+          return { status: 'opened', thread: refreshed }
+        }
+        return { status: 'opened', thread }
+      }
       api.client.locate(threadId, live.instance)
       const { input, device: run } = await store.follow(threadId, live.runId)
       if (!shown()) return { status: 'superseded' }
+      if (controller.isFinishedRun(live.runId)) {
+        const refreshed = await store.get(threadId)
+        if (!shown()) return { status: 'superseded' }
+        if (refreshed) {
+          controller.view.set(storedChat(refreshed))
+          return { status: 'opened', thread: refreshed }
+        }
+        return { status: 'opened', thread }
+      }
       void controller.run(ROUTES.follow, input, { device: run, quiet: !!run })
       return { status: 'opened', thread }
     } catch (cause) {
@@ -706,9 +724,10 @@ export function useThread(
         return
       // The compaction the chat points out outlives the chat read again,
       // as the compaction itself changes the chat's revision.
-      const { compacted } = controller.view.get()
+      const { compacted, cursors } = controller.view.get()
       controller.view.set({
         ...storedChat(thread),
+        cursors,
         ...(compacted ? { compacted } : {}),
       })
       refreshedChat.current = { id, revision: chatRevision }

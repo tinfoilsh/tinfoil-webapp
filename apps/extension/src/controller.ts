@@ -1133,12 +1133,14 @@ export class TaskController {
             this.resuming = false
             lost = 0
             const event = frame.event
-            if (event.type === 'RUN_STARTED')
+            if (event.type === 'RUN_STARTED') {
+              next = undefined
               task.receipt = {
                 runId: event.runId,
                 instance: event.instance,
                 browser: access,
               }
+            }
             if (event.type === 'BROWSER_TOOL_REQUEST')
               try {
                 acted =
@@ -1155,11 +1157,16 @@ export class TaskController {
             // How a run ended shows once it is known whether the task goes
             // on by itself.
             if (!ending) await this.save(task)
+            else break
           }
           await this.store.clearActions(this.owner, task.id)
           break
         } catch (cause) {
           going.throwIfAborted()
+          if (ending) {
+            await this.store.clearActions(this.owner, task.id)
+            break
+          }
           if (
             cause instanceof BrowserError ||
             (cause instanceof HarnessError &&

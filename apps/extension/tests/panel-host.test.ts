@@ -1029,3 +1029,60 @@ test('a sibling panel whose port throws before onDisconnect fires is dropped wit
   first.say({ type: 'token', id: tokenId, token: 'fresh-token' })
   await expect(tokenPromise).resolves.toBe('fresh-token')
 })
+
+test('a stream that drops on close after delivering RUN_FINISHED completes once without resending the turn', async () => {
+  const { host, opened } = setup()
+  const first = connect(host)
+  first.say({ type: 'hello', owner: 'alice', windowId: WINDOW })
+  await first.until((view) => !!view.session)
+  const { service } = opened[0]
+  let turns = 0
+  service.events.mockImplementation(async function* (
+    path: string,
+    turn: Turn,
+  ): AsyncGenerator<Frame> {
+    if (path === '/v1/threads/turn') turns++
+    yield {
+      id: 0,
+      event: {
+        type: 'RUN_STARTED',
+        threadId: turn.threadId,
+        runId: 'run-once',
+        instance: 'instance',
+      },
+    }
+    yield {
+      id: 1,
+      event: {
+        type: 'TEXT_MESSAGE_CHUNK',
+        messageId: 'reply',
+        role: 'assistant',
+        delta: 'Only once.',
+      },
+    }
+    yield {
+      id: 2,
+      event: {
+        type: 'RUN_FINISHED',
+        threadId: turn.threadId,
+        runId: 'run-once',
+        metadata: {},
+      },
+    }
+    throw new TypeError('network error after terminal frame')
+  })
+
+  first.say({
+    type: 'command',
+    id: 'send',
+    command: send,
+  })
+  expect(await answered(first, 'send')).toEqual({
+    type: 'result',
+    id: 'send',
+  })
+  const finished = await first.until((view) => view.task?.phase === 'completed')
+  expect(turns).toBe(1)
+  expect(service.events).toHaveBeenCalledOnce()
+  expect(finished.task?.error).toBeUndefined()
+})
