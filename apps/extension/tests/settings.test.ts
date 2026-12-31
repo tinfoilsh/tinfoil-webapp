@@ -190,3 +190,50 @@ test('switching sections on the settings page renders preloaded values on the fi
     window.location.hash = ''
   }
 })
+
+test('a delayed storage read does not overwrite a newer watch update in useSetting', async () => {
+  const { browserAllowed, SettingsCacheProvider, useSetting } = await settings()
+  let hold = true
+  const delayedReads: Array<(value: boolean) => void> = []
+  const originalGetValue = browserAllowed.getValue.bind(browserAllowed)
+  vi.spyOn(browserAllowed, 'getValue').mockImplementation(() => {
+    if (!hold) return originalGetValue()
+    return new Promise((resolve) => {
+      delayedReads.push(resolve)
+    })
+  })
+
+  function Probe({ testId }: { testId: string }) {
+    const [allowed] = useSetting(browserAllowed)
+    return createElement('div', { 'data-testid': testId }, String(allowed))
+  }
+
+  const view = render(
+    createElement(
+      SettingsCacheProvider,
+      null,
+      createElement(Probe, { testId: 'first' }),
+    ),
+  )
+  hold = false
+  await act(async () => {
+    await browserAllowed.setValue(true)
+  })
+  expect(view.getByTestId('first')).toHaveTextContent('true')
+
+  await act(async () => {
+    for (const resolve of delayedReads) resolve(false)
+  })
+  expect(view.getByTestId('first')).toHaveTextContent('true')
+
+  view.rerender(
+    createElement(
+      SettingsCacheProvider,
+      null,
+      createElement(Probe, { testId: 'first' }),
+      createElement(Probe, { testId: 'second' }),
+    ),
+  )
+  expect(view.getByTestId('second')).toHaveTextContent('true')
+  view.unmount()
+})

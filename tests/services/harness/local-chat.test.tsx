@@ -876,15 +876,45 @@ describe('local chats of a signed-in account without cloud sync', () => {
     await savingReply
 
     let reopening!: Promise<OpenChatResult>
+    let reopened = false
     act(() => {
-      reopening = result.current.open(SEEDED_ID, { local: true })
+      reopening = result.current
+        .open(SEEDED_ID, { local: true })
+        .then((outcome) => {
+          reopened = true
+          return outcome
+        })
     })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    // Reopening waits for the in-flight save and never spawns a follow stream.
+    expect(reopened).toBe(false)
+    expect(client.events).toHaveBeenCalledOnce()
+
     await act(async () => {
       finishSave()
       await Promise.all([sending(), reopening])
     })
+    expect(reopened).toBe(true)
+    expect(client.events).toHaveBeenCalledOnce()
+    expect(result.current.chat.messages.map((m) => m.content)).toEqual([
+      'Q',
+      'Long answer',
+    ])
 
-    // Only the original /v1/threads/turn call ran — never /v1/threads/follow.
+    // Even if a stale receipt still names the finished runId when the chat is
+    // opened again, liveRun ignores the finished run instead of replaying it.
+    sessionStorage.setItem(
+      'harness-run:alice',
+      JSON.stringify({
+        threadId: SEEDED_ID,
+        runId: 'run-1',
+        instance: 'instance-1',
+      }),
+    )
+    act(() => result.current.newChat())
+    await act(() => result.current.open(SEEDED_ID, { local: true }))
     expect(client.events).toHaveBeenCalledOnce()
     expect(result.current.chat.messages.map((m) => m.content)).toEqual([
       'Q',

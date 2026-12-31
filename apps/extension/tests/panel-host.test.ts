@@ -1042,34 +1042,37 @@ test('a stream that drops on close after delivering RUN_FINISHED completes once 
     turn: Turn,
   ): AsyncGenerator<Frame> {
     if (path === '/v1/threads/turn') turns++
-    yield {
-      id: 0,
-      event: {
-        type: 'RUN_STARTED',
-        threadId: turn.threadId,
-        runId: 'run-once',
-        instance: 'instance',
-      },
+    try {
+      yield {
+        id: 0,
+        event: {
+          type: 'RUN_STARTED',
+          threadId: turn.threadId,
+          runId: 'run-once',
+          instance: 'instance',
+        },
+      }
+      yield {
+        id: 1,
+        event: {
+          type: 'TEXT_MESSAGE_CHUNK',
+          messageId: 'reply',
+          role: 'assistant',
+          delta: 'Only once.',
+        },
+      }
+      yield {
+        id: 2,
+        event: {
+          type: 'RUN_FINISHED',
+          threadId: turn.threadId,
+          runId: 'run-once',
+          metadata: {},
+        },
+      }
+    } finally {
+      throw new TypeError('network error closing stream after terminal frame')
     }
-    yield {
-      id: 1,
-      event: {
-        type: 'TEXT_MESSAGE_CHUNK',
-        messageId: 'reply',
-        role: 'assistant',
-        delta: 'Only once.',
-      },
-    }
-    yield {
-      id: 2,
-      event: {
-        type: 'RUN_FINISHED',
-        threadId: turn.threadId,
-        runId: 'run-once',
-        metadata: {},
-      },
-    }
-    throw new TypeError('network error after terminal frame')
   })
 
   first.say({

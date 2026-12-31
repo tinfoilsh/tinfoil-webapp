@@ -203,18 +203,22 @@ export function useSetting<T>(
   item: WxtStorageItem<T, Record<string, unknown>>,
 ): [T | undefined, (value: T) => void] {
   const cache = useContext(SettingsCacheContext)
+  const versionRef = useRef(0)
   const [value, setValue] = useState<T | undefined>(() =>
     cache?.has(item.key) ? (cache.get(item.key) as T) : undefined,
   )
   useEffect(() => {
     let current = true
     if (cache?.has(item.key)) setValue(cache.get(item.key) as T)
+    const readVersion = versionRef.current
     const unwatch = item.watch((next) => {
+      versionRef.current++
       cache?.set(item.key, next)
       if (current) setValue(next)
     })
     item.getValue().then(
       (stored) => {
+        if (versionRef.current !== readVersion) return
         cache?.set(item.key, stored)
         if (current) setValue(stored)
       },
@@ -228,6 +232,7 @@ export function useSetting<T>(
   return [
     value,
     (next) => {
+      versionRef.current++
       cache?.set(item.key, next)
       setValue(next)
       item.setValue(next).catch((cause) => {

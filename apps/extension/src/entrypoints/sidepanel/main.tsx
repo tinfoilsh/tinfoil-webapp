@@ -51,7 +51,9 @@ function SignedInApp({ isDarkMode }: { isDarkMode: boolean }) {
   return (
     <>
       {!loaderFinished && (
-        <LogoLoading isLoading={!ready} onFinished={finishLoader} />
+        <div role="status" aria-label="Opening Tinfoil">
+          <LogoLoading isLoading={!ready} onFinished={finishLoader} />
+        </div>
       )}
       {ready &&
         (!userId ? (
