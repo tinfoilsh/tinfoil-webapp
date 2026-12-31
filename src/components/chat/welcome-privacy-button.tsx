@@ -17,17 +17,17 @@ export function WelcomePrivacyButton({ onClick }: { onClick: () => void }) {
       aria-label={WELCOME_PRIVACY_LABEL}
       aria-haspopup="dialog"
       onClick={onClick}
-      className="relative inline-flex items-center rounded-lg border border-transparent bg-surface-chat-background px-3 py-1.5 text-sm text-content-secondary transition-colors hover:bg-surface-chat hover:text-content-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface-chat-background"
+      className="relative inline-flex items-center rounded-lg border border-transparent bg-surface-chat-background px-3 py-1.5 text-sm text-content-secondary transition-colors [corner-shape:round] hover:bg-surface-chat hover:text-content-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface-chat-background"
     >
       <svg
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 h-full w-full overflow-visible text-border-subtle"
+        className="pointer-events-none absolute -inset-px overflow-visible text-border-subtle"
         opacity={drawBorder ? 1 : 0}
       >
         <motion.rect
-          width="100%"
-          height="100%"
-          className="[rx:var(--radius)]"
+          x={0.5}
+          y={0.5}
+          className="[height:calc(100%-1px)] [rx:calc(var(--radius)-0.5px)] [width:calc(100%-1px)]"
           fill="none"
           stroke="currentColor"
           strokeWidth={1}
