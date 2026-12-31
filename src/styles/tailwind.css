@@ -27,13 +27,44 @@
 }
 
 .loading-lock-ring-gap {
+  /* RING_DASH_COUNT in logo-loading.tsx; here rather than inline so the
+     prerendered HTML needs no style-src 'unsafe-inline' */
+  --loading-ring-dash-count: 12;
+  --loading-ring-offset: -12px;
   animation: loading-lock-ring-gap 1.2s
     steps(var(--loading-ring-dash-count), end) infinite;
+}
+
+/* The fade and the zoom logo-loading.tsx ends on transitionend; the
+   durations and the scale are ZOOM_OUT_DURATION_S and ZOOM_OUT_SCALE there */
+.loading-screen {
+  transition: opacity 0.15s ease-in;
+}
+
+.loading-screen-finished {
+  opacity: 0;
+}
+
+.loading-lock {
+  transition: transform 0.15s ease-in;
+}
+
+.loading-lock-finished {
+  transform: scale(1.25);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .loading-lock-ring-gap {
     animation: none;
+  }
+
+  .loading-screen,
+  .loading-lock {
+    transition: none;
+  }
+
+  .loading-lock-finished {
+    transform: none;
   }
 }
 

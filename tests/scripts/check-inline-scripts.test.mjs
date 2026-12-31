@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { inlineScripts } from '../../scripts/check-inline-scripts.mjs'
+import {
+  inlineScripts,
+  inlineStyles,
+} from '../../scripts/check-inline-scripts.mjs'
 
 const NEXT_DATA =
   '<script id="__NEXT_DATA__" type="application/json">{"page":"/"}</script>'
@@ -24,6 +27,14 @@ describe('inline script check', () => {
     ).toEqual([])
   })
 
+  it('ignores script tags inside comments and textareas', () => {
+    expect(
+      inlineScripts(
+        `<!-- <script>run()</script> --><textarea><script>run()</script></textarea>${CHUNK}`,
+      ),
+    ).toEqual([])
+  })
+
   it('finds inline scripts of every runnable type', () => {
     expect(
       inlineScripts(
@@ -34,5 +45,27 @@ describe('inline script check', () => {
       '<SCRIPT TYPE="text/javascript" data-src="/a.js">',
       '<script nonce="n" type=importmap>',
     ])
+  })
+})
+
+describe('inline style check', () => {
+  it('finds style elements and style attributes, which style-src self blocks', () => {
+    expect(
+      inlineStyles(
+        '<div class="x" style="opacity:1;transform:none"><img style=\'color:transparent\'><STYLE>.a{}</STYLE><link rel="stylesheet" href="/a.css"><p data-style="n">',
+      ),
+    ).toEqual([
+      '<div class="x" style="opacity:1;transform:none">',
+      "<img style='color:transparent'>",
+      '<STYLE>',
+    ])
+  })
+
+  it('ignores markup inside script text, comments and textareas', () => {
+    expect(
+      inlineStyles(
+        `${NEXT_DATA.replace('{"page":"/"}', '{"html":"<p style=\\"a:b\\">"}')}<!-- <b style="a:b"> --><textarea>&lt;i style="a:b"&gt;<i style="a:b"></textarea><title><q style="a:b"></title><style>.a{}</style>`,
+      ),
+    ).toEqual(['<style>'])
   })
 })

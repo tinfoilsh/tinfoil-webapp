@@ -36,6 +36,12 @@ describe('Content-Security-Policy configuration lint (not browser enforcement)',
     expect(directive('default-src')).toBe("'self'")
   })
 
+  it('sandboxes the document, which WEBCAT requires of a page that frames other origins', () => {
+    expect(directive('sandbox')).toBe(
+      'allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads',
+    )
+  })
+
   it('has no -elem / -attr overrides that could loosen the base directives', () => {
     expect(csp).not.toMatch(/\b(script|style)-src-(elem|attr)\b/)
   })

@@ -8,6 +8,9 @@ const { pathToRegexp }: { pathToRegexp: (path: string) => RegExp } =
 // Each dynamic section (/chat, /project, /share) falls back to its own
 // exported shell; WEBCAT accepts every shell listed in fallback_hashes. Files,
 // Next assets and the WEBCAT well-known directory must 404 for real instead.
+// A trailing slash is redirected away by trailingSlash: false before any
+// rewrite: WEBCAT keys a page at one path, so /signin/ must not serve
+// signin.html under another.
 // Vercel evaluates `source` with path-to-regexp 6.x (@vercel/routing-utils
 // pins 6.1.0); Next bundles the same major, so this parses the pattern the
 // way the platform does. Custom regex groups were removed in v7+, so a major
@@ -31,13 +34,17 @@ describe('section rewrites', () => {
     ['/share/abc', shell('share')],
     ['/newchat', '/newchat.html'],
     ['/connectors/callback', '/connectors/callback.html'],
-    ['/connectors/callback/', '/connectors/callback.html'],
     ['/signin', '/signin.html'],
     ['/signup', '/signup.html'],
-    ['/signup/', '/signup.html'],
     ['/sso-callback', '/sso-callback.html'],
   ])('sends %s to %s', (path, expected) => {
     expect(destination(path)).toBe(expected)
+  })
+
+  it('redirects a trailing slash away before any rewrite', () => {
+    expect(JSON.parse(readFileSync('vercel.json', 'utf8')).trailingSlash).toBe(
+      false,
+    )
   })
 
   it.each([
