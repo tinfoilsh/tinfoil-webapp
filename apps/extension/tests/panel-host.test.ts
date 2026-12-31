@@ -987,3 +987,45 @@ test('a draft typed while a task works carries onto another tab panel and stays 
     text: 'also check the dosage and interactions',
   })
 })
+
+test('a sibling panel whose port throws before onDisconnect fires is dropped without failing the live panel', async () => {
+  const { host, opened, first, run, chat } = await replying()
+  let dead = false
+  const receivedBySecond: ToPanel[] = []
+  let saySecond!: (message: unknown) => void
+  host.connect({
+    postMessage: (message: ToPanel) => {
+      if (dead) throw new Error('Attempting to use a disconnected port object')
+      receivedBySecond.push(structuredClone(message))
+    },
+    disconnect: vi.fn(),
+    onMessage: {
+      addListener: (listener: (message: unknown) => void) => {
+        saySecond = listener
+      },
+    },
+    onDisconnect: {
+      addListener: () => {},
+    },
+  } as unknown as chrome.runtime.Port)
+  saySecond({ type: 'hello', owner: 'alice', windowId: WINDOW, shown: chat })
+  expect(receivedBySecond.some((entry) => entry.type === 'state')).toBe(true)
+
+  // The second panel's port dies in Chromium before onDisconnect runs.
+  dead = true
+  first.say({ type: 'draft', text: 'still typing in first panel' })
+  run.finish()
+  const finished = await first.until((view) => view.task?.phase === 'completed')
+  expect(finished.error).toBeUndefined()
+  expect(finished.task?.error).toBeUndefined()
+
+  // Token requests fall back cleanly to the remaining live panel instead of hanging on the dead one.
+  const tokenPromise = opened[0].getToken()
+  const tokenId = await vi.waitFor(() => {
+    const id = first.asked().at(-1)
+    if (!id) throw new Error('Not asked yet')
+    return id
+  })
+  first.say({ type: 'token', id: tokenId, token: 'fresh-token' })
+  await expect(tokenPromise).resolves.toBe('fresh-token')
+})
