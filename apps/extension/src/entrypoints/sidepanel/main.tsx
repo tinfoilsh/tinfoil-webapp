@@ -1,6 +1,7 @@
 import { ClerkProvider } from '@clerk/chrome-extension'
 import { Button } from '@tinfoil/chat-ui/button'
-import { StrictMode, useCallback, type ReactNode } from 'react'
+import { LogoLoading } from '@tinfoil/chat-ui/logo-loading'
+import { StrictMode, useCallback, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   CLERK_FRONTEND_API,
@@ -21,7 +22,7 @@ import { sessionToken } from '../../web-session'
 const OPENS =
   new URLSearchParams(location.search).get(PANEL_CHAT_PARAM) ?? undefined
 
-// What the panel shows in place of the chat: opening, signing in, or setup.
+// What the panel shows in place of the chat when signing in or setting up.
 function Notice({
   isDarkMode,
   children,
@@ -40,48 +41,56 @@ function Notice({
 function SignedInApp({ isDarkMode }: { isDarkMode: boolean }) {
   const { isLoaded, userId, clerk, signInError } = useWebSession()
   const windowId = useWindowId()
+  const [loaderFinished, setLoaderFinished] = useState(false)
+  const finishLoader = useCallback(() => setLoaderFinished(true), [])
   const getToken = useCallback(
     (options?: { skipCache?: boolean }) => sessionToken(clerk, userId, options),
     [clerk, userId],
   )
-  if (!isLoaded || windowId === undefined)
-    return (
-      <Notice isDarkMode={isDarkMode}>
-        <p role="status" className="text-sm text-content-secondary">
-          Opening Tinfoil…
-        </p>
-      </Notice>
-    )
-  if (!userId)
-    return (
-      <Notice isDarkMode={isDarkMode}>
-        <p className="text-balance text-sm leading-relaxed text-content-secondary">
-          Sign in on Tinfoil’s website. This panel will update automatically.
-        </p>
-        <Button asChild variant="solid">
-          <a href={WEB_SIGN_IN_URL} target="_blank" rel="noopener noreferrer">
-            Sign in to Tinfoil
-          </a>
-        </Button>
-        <Button variant="ghost" onClick={() => window.location.reload()}>
-          Refresh sign-in
-        </Button>
-        {signInError && (
-          <p role="alert" className="text-sm text-destructive">
-            Could not refresh sign-in. Please try again.
-          </p>
-        )}
-      </Notice>
-    )
+  const ready = isLoaded && windowId !== undefined
   return (
-    <ChatPanel
-      key={userId}
-      owner={userId}
-      windowId={windowId}
-      opens={OPENS}
-      getToken={getToken}
-      isDarkMode={isDarkMode}
-    />
+    <>
+      {!loaderFinished && (
+        <div role="status" aria-label="Opening Tinfoil">
+          <LogoLoading isLoading={!ready} onFinished={finishLoader} />
+        </div>
+      )}
+      {ready &&
+        (!userId ? (
+          <Notice isDarkMode={isDarkMode}>
+            <p className="text-balance text-sm leading-relaxed text-content-secondary">
+              Sign in on Tinfoil’s website. This panel will update
+              automatically.
+            </p>
+            <Button asChild variant="solid">
+              <a
+                href={WEB_SIGN_IN_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Sign in to Tinfoil
+              </a>
+            </Button>
+            <Button variant="ghost" onClick={() => window.location.reload()}>
+              Refresh sign-in
+            </Button>
+            {signInError && (
+              <p role="alert" className="text-sm text-destructive">
+                Could not refresh sign-in. Please try again.
+              </p>
+            )}
+          </Notice>
+        ) : (
+          <ChatPanel
+            key={userId}
+            owner={userId}
+            windowId={windowId}
+            opens={OPENS}
+            getToken={getToken}
+            isDarkMode={isDarkMode}
+          />
+        ))}
+    </>
   )
 }
 

@@ -209,7 +209,7 @@ export class PanelHost {
     let shared: Pick<View, 'session' | 'verified'> | undefined
     const show = (view: View) => {
       chat.view = view
-      for (const showing of chat.panels.keys())
+      for (const showing of [...chat.panels.keys()])
         showing.send({ type: 'state', view })
     }
     const savedDraft = shown ? account.drafts.get(shown) : undefined
@@ -296,7 +296,7 @@ export class PanelHost {
       if (text) account.drafts.set(id, text)
       else account.drafts.delete(id)
     }
-    for (const showing of chat.panels.keys())
+    for (const showing of [...chat.panels.keys()])
       if (showing !== except) showing.send({ type: 'draft', text })
   }
 
@@ -374,8 +374,20 @@ export class PanelHost {
         resolve: (token: string | null | undefined, failed?: boolean) => void
       }
     >()
+    const drop = () => {
+      if (disconnected) return
+      joined?.account.panels.delete(panel)
+      joined?.chat.panels.delete(panel)
+      panel.leave()
+      if (joined) this.vacated(joined.account, joined.chat)
+    }
     const send = (message: ToPanel) => {
-      if (!disconnected) port.postMessage(message)
+      if (disconnected) return
+      try {
+        port.postMessage(message)
+      } catch {
+        drop()
+      }
     }
     const panel: Panel = {
       send,
@@ -531,11 +543,6 @@ export class PanelHost {
         working.get(message.id)?.abort()
       }
     })
-    port.onDisconnect.addListener(() => {
-      joined?.account.panels.delete(panel)
-      joined?.chat.panels.delete(panel)
-      panel.leave()
-      if (joined) this.vacated(joined.account, joined.chat)
-    })
+    port.onDisconnect.addListener(drop)
   }
 }

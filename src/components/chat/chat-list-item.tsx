@@ -24,15 +24,17 @@ import {
 import {
   TfBoxCheckmark,
   TfBoxX,
+  TfCloudPlain,
   TfFlagFilled,
-  TfFloppyDisk,
+  TfHardDrive,
+  TfThumbtackSlash,
   TfTrash,
   TfVerticalEllipsis,
 } from '@tinfoilsh/tinfoil-icons'
 import {
   TfChevronLeftAnimated,
   TfChevronRightAnimated,
-  TfCloudFaceAnimated,
+  TfDetachAnimated,
   TfFolderAnimated,
   TfThumbtackAnimated,
   TfWritingAnimated,
@@ -562,7 +564,11 @@ export function ChatListItem({
                 aria-pressed={isPinned}
                 title={isPinned ? 'Remove from Favorites' : 'Pin to Favorites'}
               >
-                <TfThumbtackAnimated className="h-4 w-4" aria-hidden="true" />
+                {isPinned ? (
+                  <TfThumbtackSlash className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <TfThumbtackAnimated className="h-4 w-4" aria-hidden="true" />
+                )}
               </button>
             )}
             {hasRealTitle && (
@@ -684,10 +690,17 @@ export function ChatListItem({
                               void onTogglePin()
                             }}
                           >
-                            <TfThumbtackAnimated
-                              className="h-4 w-4"
-                              aria-hidden="true"
-                            />
+                            {isPinned ? (
+                              <TfThumbtackSlash
+                                className="h-4 w-4"
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <TfThumbtackAnimated
+                                className="h-4 w-4"
+                                aria-hidden="true"
+                              />
+                            )}
                             {isPinned
                               ? 'Remove from Favorites'
                               : 'Pin to Favorites'}
@@ -744,7 +757,7 @@ export function ChatListItem({
                               onRemoveFromProject()
                             }}
                           >
-                            <TfFolderAnimated
+                            <TfDetachAnimated
                               className="h-4 w-4"
                               aria-hidden="true"
                             />
@@ -769,7 +782,7 @@ export function ChatListItem({
                               onConvertToCloud()
                             }}
                           >
-                            <TfCloudFaceAnimated
+                            <TfCloudPlain
                               className="h-4 w-4"
                               aria-hidden="true"
                             />
@@ -794,7 +807,7 @@ export function ChatListItem({
                               onConvertToLocal()
                             }}
                           >
-                            <TfFloppyDisk
+                            <TfHardDrive
                               className="h-4 w-4"
                               aria-hidden="true"
                             />

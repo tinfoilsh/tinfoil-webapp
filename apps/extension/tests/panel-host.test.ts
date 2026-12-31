@@ -987,3 +987,105 @@ test('a draft typed while a task works carries onto another tab panel and stays 
     text: 'also check the dosage and interactions',
   })
 })
+
+test('a sibling panel whose port throws before onDisconnect fires is dropped without failing the live panel', async () => {
+  const { host, opened, first, run, chat } = await replying()
+  let dead = false
+  const receivedBySecond: ToPanel[] = []
+  let saySecond!: (message: unknown) => void
+  host.connect({
+    postMessage: (message: ToPanel) => {
+      if (dead) throw new Error('Attempting to use a disconnected port object')
+      receivedBySecond.push(structuredClone(message))
+    },
+    disconnect: vi.fn(),
+    onMessage: {
+      addListener: (listener: (message: unknown) => void) => {
+        saySecond = listener
+      },
+    },
+    onDisconnect: {
+      addListener: () => {},
+    },
+  } as unknown as chrome.runtime.Port)
+  saySecond({ type: 'hello', owner: 'alice', windowId: WINDOW, shown: chat })
+  expect(receivedBySecond.some((entry) => entry.type === 'state')).toBe(true)
+
+  // The second panel's port dies in Chromium before onDisconnect runs.
+  dead = true
+  first.say({ type: 'draft', text: 'still typing in first panel' })
+  run.finish()
+  const finished = await first.until((view) => view.task?.phase === 'completed')
+  expect(finished.error).toBeUndefined()
+  expect(finished.task?.error).toBeUndefined()
+
+  // Token requests fall back cleanly to the remaining live panel instead of hanging on the dead one.
+  const tokenPromise = opened[0].getToken()
+  const tokenId = await vi.waitFor(() => {
+    const id = first.asked().at(-1)
+    if (!id) throw new Error('Not asked yet')
+    return id
+  })
+  first.say({ type: 'token', id: tokenId, token: 'fresh-token' })
+  await expect(tokenPromise).resolves.toBe('fresh-token')
+})
+
+test('a stream that drops on close after delivering RUN_FINISHED completes once without resending the turn', async () => {
+  const { host, opened } = setup()
+  const first = connect(host)
+  first.say({ type: 'hello', owner: 'alice', windowId: WINDOW })
+  await first.until((view) => !!view.session)
+  const { service } = opened[0]
+  let turns = 0
+  service.events.mockImplementation(async function* (
+    path: string,
+    turn: Turn,
+  ): AsyncGenerator<Frame> {
+    if (path === '/v1/threads/turn') turns++
+    try {
+      yield {
+        id: 0,
+        event: {
+          type: 'RUN_STARTED',
+          threadId: turn.threadId,
+          runId: 'run-once',
+          instance: 'instance',
+        },
+      }
+      yield {
+        id: 1,
+        event: {
+          type: 'TEXT_MESSAGE_CHUNK',
+          messageId: 'reply',
+          role: 'assistant',
+          delta: 'Only once.',
+        },
+      }
+      yield {
+        id: 2,
+        event: {
+          type: 'RUN_FINISHED',
+          threadId: turn.threadId,
+          runId: 'run-once',
+          metadata: {},
+        },
+      }
+    } finally {
+      throw new TypeError('network error closing stream after terminal frame')
+    }
+  })
+
+  first.say({
+    type: 'command',
+    id: 'send',
+    command: send,
+  })
+  expect(await answered(first, 'send')).toEqual({
+    type: 'result',
+    id: 'send',
+  })
+  const finished = await first.until((view) => view.task?.phase === 'completed')
+  expect(turns).toBe(1)
+  expect(service.events).toHaveBeenCalledOnce()
+  expect(finished.task?.error).toBeUndefined()
+})

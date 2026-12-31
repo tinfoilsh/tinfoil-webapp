@@ -118,7 +118,7 @@ export function SafeguardsSettings({
   }
 
   useEffect(() => {
-    void refreshSafeguards()
+    void refreshSafeguards({ background: true })
   }, [])
 
   const windowDescription = policy ? formatWindow(policy.windowHours) : null

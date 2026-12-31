@@ -1,7 +1,11 @@
 'use client'
 
 import { Menu, MenuButton, MenuItem, MenuItems } from '@headlessui/react'
-import { TfHorizontalEllipsis, TfShare } from '@tinfoilsh/tinfoil-icons'
+import {
+  TfHorizontalEllipsis,
+  TfShare,
+  TfThumbtackSlash,
+} from '@tinfoilsh/tinfoil-icons'
 import {
   TfLockLockedAnimated,
   TfLockOpenedAnimated,
@@ -122,7 +126,11 @@ export function ChatHeaderMenu({
               onClick={onTogglePin}
               className={ITEM_CLASS_NAME}
             >
-              <TfThumbtackAnimated className="h-4 w-4" aria-hidden="true" />
+              {isPinned ? (
+                <TfThumbtackSlash className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <TfThumbtackAnimated className="h-4 w-4" aria-hidden="true" />
+              )}
               {isPinned ? 'Remove from Favorites' : 'Pin to Favorites'}
             </button>
           </MenuItem>

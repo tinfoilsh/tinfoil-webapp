@@ -17,9 +17,9 @@ import {
   TfBoxX,
   TfCheckmark,
   TfLockLocked,
+  TfSoundWave,
 } from '@tinfoilsh/tinfoil-icons'
 import { useId, useState } from 'react'
-import { PiWaveform } from 'react-icons/pi'
 
 const ICON_BUTTON =
   'flex size-9 items-center justify-center rounded-full text-content-secondary hover:bg-surface-muted hover:text-content-primary focus-visible:ring-2 focus-visible:ring-ring'
@@ -219,7 +219,7 @@ function VoiceOnboarding({
             {intro ? (
               <div className="space-y-5 text-sm leading-relaxed text-content-secondary">
                 <p className="flex gap-3">
-                  <PiWaveform
+                  <TfSoundWave
                     className="mt-0.5 size-5 shrink-0 text-highlight"
                     aria-hidden
                   />

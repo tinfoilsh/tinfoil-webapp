@@ -10,12 +10,15 @@ import { saveDownload } from '@/utils/save-download'
 import { Menu, MenuButton, MenuItem, MenuItems } from '@headlessui/react'
 import {
   TfCode,
+  TfCopy,
   TfDownload,
   TfEye,
   TfHorizontalEllipsis,
   TfImage,
+  TfSidebarClose,
+  TfSidebarOpen,
 } from '@tinfoilsh/tinfoil-icons'
-import { Copy, Maximize2, PanelRight } from 'lucide-react'
+import { Maximize2 } from 'lucide-react'
 import { useState } from 'react'
 import { MermaidPreview } from './mermaid-preview'
 
@@ -204,7 +207,7 @@ export function MermaidDiagram({
                 className={MENU_ITEM}
                 onClick={() => void copy()}
               >
-                <Copy className="h-4 w-4" aria-hidden /> Copy as code
+                <TfCopy className="h-4 w-4" aria-hidden /> Copy as code
               </button>
             </MenuItem>
             {!source && image && (
@@ -235,7 +238,11 @@ export function MermaidDiagram({
                   className={MENU_ITEM}
                   onClick={onToggleSidebar}
                 >
-                  <PanelRight className="h-4 w-4" aria-hidden />
+                  {isSelected ? (
+                    <TfSidebarClose className="h-4 w-4" aria-hidden />
+                  ) : (
+                    <TfSidebarOpen className="h-4 w-4" aria-hidden />
+                  )}
                   {isSelected ? 'Close sidebar' : 'Open in sidebar'}
                 </button>
               </MenuItem>

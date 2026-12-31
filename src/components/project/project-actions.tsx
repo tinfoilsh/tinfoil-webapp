@@ -7,13 +7,13 @@ import { exportProjectArchive } from '@/services/harness/archives'
 import { useHarness } from '@/services/harness/provider'
 import type { Project, UpdateProjectData } from '@/types/project'
 import { Dialog } from '@headlessui/react'
-import { NoSymbolIcon } from '@heroicons/react/24/outline'
 import {
   TfBoxCheckmark,
   TfBoxX,
   TfDocumentWithCode,
   TfDownload,
   TfSetting,
+  TfXmark,
 } from '@tinfoilsh/tinfoil-icons'
 import { useState } from 'react'
 import { useProject } from './project-context'
@@ -281,7 +281,7 @@ function ProjectSettingsDialog({
                     'border border-border-strong text-content-muted',
                   )}
                 >
-                  <NoSymbolIcon className="h-4 w-4" aria-hidden="true" />
+                  <TfXmark className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
             </fieldset>

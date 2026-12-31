@@ -1,8 +1,11 @@
 'use client'
 
 import { MAX_TITLE_LENGTH } from '@/services/harness/protocol'
-import { TfCloud, TfFloppyDisk } from '@tinfoilsh/tinfoil-icons'
-import { TfGhost2Animated } from '@tinfoilsh/tinfoil-icons/animated'
+import {
+  TfCloudPlain,
+  TfGhostFilled,
+  TfHardDrive,
+} from '@tinfoilsh/tinfoil-icons'
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { cn } from '../ui/utils'
@@ -160,23 +163,20 @@ export function ChatHeader({
       <span key="storage" className="flex min-w-0 items-center gap-1">
         {storageStatus.kind === 'temporary' ? (
           <span className="flex min-w-0 items-center gap-1 text-highlight">
-            <TfGhost2Animated
-              className="h-3 w-3 flex-none"
-              aria-hidden="true"
-            />
+            <TfGhostFilled className="h-3 w-3 flex-none" aria-hidden="true" />
             <span className="truncate">Temporary chat</span>
           </span>
         ) : storageStatus.kind === 'local' ? (
           <>
-            <TfFloppyDisk
-              className="h-3.5 w-3.5 flex-none"
-              aria-hidden="true"
-            />
+            <TfHardDrive className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
             <span className="truncate">Only saved locally</span>
           </>
         ) : (
           <>
-            <TfCloud className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
+            <TfCloudPlain
+              className="h-3.5 w-3.5 flex-none"
+              aria-hidden="true"
+            />
             <span className="truncate">Synced</span>
           </>
         )}

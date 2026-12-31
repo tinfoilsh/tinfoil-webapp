@@ -126,10 +126,14 @@ async function fetchFlags(): Promise<FlagsResponse> {
  * request. Errors are logged and surfaced through `status` rather than
  * thrown, since callers only render from the snapshot.
  */
-export function refreshSafeguards(): Promise<void> {
+export function refreshSafeguards(options?: {
+  background?: boolean
+}): Promise<void> {
   if (inflight) return inflight
   const requestGeneration = generation
-  publish({ ...snapshot, status: 'loading' })
+  if (!options?.background || snapshot.status !== 'ready') {
+    publish({ ...snapshot, status: 'loading' })
+  }
   const request = (async () => {
     try {
       const data = await fetchFlags()

@@ -1,6 +1,6 @@
 import { Card } from '@/components/ui/card'
+import { TfArrowUpRight } from '@tinfoilsh/tinfoil-icons'
 import { TfCopyAnimated } from '@tinfoilsh/tinfoil-icons/animated'
-import { Send } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { defineGenUIWidget } from '../types'
 import type { RenderMessageComposeArgs as Props } from '../widget-args'
@@ -115,7 +115,7 @@ function EmailComposeCard({ to, title, variants }: Props) {
             href={buildMailto(to, variant)}
             className="inline-flex items-center gap-1 rounded-md bg-content-primary px-2.5 py-1 text-xs font-medium text-surface-chat-background transition-colors hover:opacity-90"
           >
-            <Send className="h-3.5 w-3.5" />
+            <TfArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
             Open in mail client
           </a>
         </div>

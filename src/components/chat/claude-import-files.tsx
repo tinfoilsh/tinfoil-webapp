@@ -1,4 +1,4 @@
-import { ArrowUpTrayIcon } from '@heroicons/react/24/outline'
+import { TfUpload } from '@tinfoilsh/tinfoil-icons'
 import { useState, type ReactNode, type RefObject } from 'react'
 import { readClaudeManifest, type ClaudeManifest } from './import-manifest'
 
@@ -242,7 +242,7 @@ export function ClaudeImportFiles({
                 disabled={disabled}
                 className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-border-subtle bg-surface-raised px-4 py-2.5 text-sm font-medium text-content-primary hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <ArrowUpTrayIcon className="h-4 w-4" aria-hidden="true" />
+                <TfUpload className="h-4 w-4" aria-hidden="true" />
                 {label}
               </button>
             ))}

@@ -34,6 +34,9 @@ const failureOf = ({ error, refusal }: Failure) =>
 
 export class PanelConnection {
   private port?: chrome.runtime.Port
+  private reconnectNow?: () => chrome.runtime.Port | undefined
+  private portDisconnected?: (port: chrome.runtime.Port) => void
+  private failure?: string
   private view: View = { tasks: [], verified: false }
   private draft = ''
   private draftSynced = false
@@ -85,9 +88,12 @@ export class PanelConnection {
         : text
     this.draft = clamped
     this.notify()
-    if (this.port && this.draftSynced) {
+    if (
+      this.port &&
+      this.draftSynced &&
+      this.postToPort(this.port, { type: 'draft', text: clamped })
+    ) {
       this.pendingDraft = false
-      this.port.postMessage({ type: 'draft', text: clamped })
     } else {
       this.pendingDraft = true
     }
@@ -98,6 +104,31 @@ export class PanelConnection {
   private update(view: View) {
     this.view = view
     this.notify()
+  }
+  private postToPort(port: chrome.runtime.Port, message: unknown): boolean {
+    try {
+      port.postMessage(message)
+      return true
+    } catch {
+      this.portDisconnected?.(port)
+      return false
+    }
+  }
+  private acquirePort(): chrome.runtime.Port {
+    if (this.port) return this.port
+    const port = this.reconnectNow?.()
+    if (port) return port
+    throw new Error(this.failure ?? 'Reopen the panel to reconnect.')
+  }
+  private postRequest(message: unknown): chrome.runtime.Port {
+    let port = this.acquirePort()
+    if (!this.postToPort(port, message)) {
+      port = this.acquirePort()
+      if (!this.postToPort(port, message)) {
+        throw new Error(this.failure ?? CONNECTION_CLOSED)
+      }
+    }
+    return port
   }
   // Connects the panel to the worker until the function returned is called.
   // The browser stops a worker that has nothing to do, and one it has
@@ -110,10 +141,16 @@ export class PanelConnection {
     let unsettled = 0
     let waiting: ReturnType<typeof setTimeout> | undefined
     let leave = () => {}
-    const lost = (error: string) => this.update({ ...this.view, error })
-    const open = () => {
+    const lost = (error: string) => {
+      this.failure = error
+      this.reconnectNow = undefined
+      this.update({ ...this.view, error })
+    }
+    const open = (): chrome.runtime.Port | undefined => {
+      clearTimeout(waiting)
+      waiting = undefined
       document.removeEventListener('visibilitychange', open)
-      if (closed) return
+      if (closed) return undefined
       let port: chrome.runtime.Port
       try {
         port = chrome.runtime.connect({ name: PANEL_PORT })
@@ -121,19 +158,60 @@ export class PanelConnection {
         // The extension this panel belongs to is gone, as once it has been
         // reloaded.
         lost(CONNECTION_CLOSED)
-        return
+        return undefined
       }
+      this.failure = undefined
       const opened = Date.now()
       let replaced = false
       const heartbeat = setInterval(
-        () => port.postMessage({ type: 'ping' }),
+        () => this.postToPort(port, { type: 'ping' }),
         PANEL_HEARTBEAT_MS,
       )
       this.port = port
       leave = () => {
         clearInterval(heartbeat)
-        port.disconnect()
+        try {
+          port.disconnect()
+        } catch {
+          // Already closed.
+        }
       }
+      const handleDisconnect = (target = port) => {
+        if (target !== port) return
+        clearInterval(heartbeat)
+        // Chrome expects the reason it gives for a closed connection to be
+        // read.
+        void chrome.runtime?.lastError
+        if (this.port !== port) return
+        this.port = undefined
+        // The account whose panel took this one's place keeps it, until this
+        // one is opened again.
+        if (replaced) {
+          this.abandon(new Error(ANOTHER_ACCOUNT))
+          if (!closed) lost(ANOTHER_ACCOUNT)
+          return
+        }
+        this.abandon(new Error(WORKER_STOPPED))
+        if (closed) return
+        unsettled = Date.now() - opened < PANEL_SETTLED_MS ? unsettled + 1 : 0
+        if (unsettled > PANEL_RECONNECT_DELAYS_MS.length) {
+          lost(CONNECTION_CLOSED)
+          return
+        }
+        // A panel out of sight waits to be looked at, as it would only wake
+        // a worker that is stopped again before anyone sees it.
+        if (
+          document.visibilityState === 'hidden' &&
+          !this.view.task?.timer?.repeat
+        )
+          document.addEventListener('visibilitychange', open)
+        else
+          waiting = setTimeout(
+            open,
+            unsettled ? PANEL_RECONNECT_DELAYS_MS[unsettled - 1] : 0,
+          )
+      }
+      this.portDisconnected = handleDisconnect
       port.onMessage.addListener((message: ToPanel) => {
         if (message.type === 'state') {
           this.told = true
@@ -158,7 +236,8 @@ export class PanelConnection {
                     : combined
                 this.notify()
               }
-              port.postMessage({ type: 'draft', text: this.draft })
+              if (!this.postToPort(port, { type: 'draft', text: this.draft }))
+                this.pendingDraft = true
             } else {
               this.draft = message.text
               this.notify()
@@ -166,7 +245,8 @@ export class PanelConnection {
           } else if (message.fresh && this.draft) {
             // The worker restarted with no in-memory draft; restore this
             // panel's current draft instead of clearing it.
-            port.postMessage({ type: 'draft', text: this.draft })
+            if (!this.postToPort(port, { type: 'draft', text: this.draft }))
+              this.pendingDraft = true
           } else {
             this.draft = message.text
             this.notify()
@@ -197,11 +277,11 @@ export class PanelConnection {
           void this.token({ skipCache: message.skipCache }).then(
             (token) => {
               if (this.port === port)
-                port.postMessage({ type: 'token', id: message.id, token })
+                this.postToPort(port, { type: 'token', id: message.id, token })
             },
             () => {
               if (this.port === port)
-                port.postMessage({
+                this.postToPort(port, {
                   type: 'token',
                   id: message.id,
                   token: null,
@@ -211,61 +291,40 @@ export class PanelConnection {
           )
         }
       })
-      port.onDisconnect.addListener(() => {
-        clearInterval(heartbeat)
-        // Chrome expects the reason it gives for a closed connection to be
-        // read.
-        void chrome.runtime.lastError
-        if (this.port !== port) return
-        this.port = undefined
-        // The account whose panel took this one's place keeps it, until this
-        // one is opened again.
-        if (replaced) {
-          this.abandon(new Error(ANOTHER_ACCOUNT))
-          if (!closed) lost(ANOTHER_ACCOUNT)
-          return
-        }
-        this.abandon(new Error(WORKER_STOPPED))
-        if (closed) return
-        unsettled = Date.now() - opened < PANEL_SETTLED_MS ? unsettled + 1 : 0
-        if (unsettled > PANEL_RECONNECT_DELAYS_MS.length) {
-          lost(CONNECTION_CLOSED)
-          return
-        }
-        // A panel out of sight waits to be looked at, as it would only wake
-        // a worker that is stopped again before anyone sees it.
-        if (
-          document.visibilityState === 'hidden' &&
-          !this.view.task?.timer?.repeat
-        )
-          document.addEventListener('visibilitychange', open)
-        else
-          waiting = setTimeout(
-            open,
-            unsettled ? PANEL_RECONNECT_DELAYS_MS[unsettled - 1] : 0,
-          )
-      })
+      port.onDisconnect.addListener(() => handleDisconnect(port))
       // A panel that lost its connection goes on in the chat it shows.
       const shown = this.told ? this.view.task?.id : this.opens
       const reconnecting = this.told
-      port.postMessage({
-        type: 'hello',
-        owner: this.owner,
-        windowId: this.windowId,
-        ...(shown ? { shown } : {}),
-        ...(shown && reconnecting ? { reconnecting } : {}),
-      })
+      if (
+        !this.postToPort(port, {
+          type: 'hello',
+          owner: this.owner,
+          windowId: this.windowId,
+          ...(shown ? { shown } : {}),
+          ...(shown && reconnecting ? { reconnecting } : {}),
+        })
+      )
+        return undefined
       if (reconnecting && this.pendingDraft) {
         this.preservingOnReconnect = true
         this.pendingDraft = false
-        port.postMessage({ type: 'draft', text: this.draft })
+        if (!this.postToPort(port, { type: 'draft', text: this.draft })) {
+          this.preservingOnReconnect = false
+          this.pendingDraft = true
+          return undefined
+        }
       }
+      return port
     }
+    this.reconnectNow = open
     open()
     return () => {
       closed = true
       clearTimeout(waiting)
       document.removeEventListener('visibilitychange', open)
+      this.reconnectNow = undefined
+      this.portDisconnected = undefined
+      this.failure = undefined
       this.port = undefined
       this.abandon(new Error('The panel was closed.'))
       leave()
@@ -287,14 +346,18 @@ export class PanelConnection {
   async transcribe(audio: File, signal?: AbortSignal): Promise<string> {
     const encoded = await base64(audio)
     signal?.throwIfAborted()
-    const port = this.port
-    if (!port) throw new Error('Reopen the panel to reconnect.')
     const id = crypto.randomUUID()
+    const port = this.postRequest({
+      type: 'transcribe',
+      id,
+      audio: encoded,
+      mimeType: audio.type,
+    })
     return new Promise<string>((resolve, reject) => {
       const aborted = () => {
         this.transcripts.delete(id)
         // The worker gives the recording up too.
-        if (this.port === port) port.postMessage({ type: 'cancel', id })
+        if (this.port === port) this.postToPort(port, { type: 'cancel', id })
         reject(signal?.reason)
       }
       signal?.addEventListener('abort', aborted, { once: true })
@@ -308,38 +371,33 @@ export class PanelConnection {
           reject(cause)
         },
       })
-      port.postMessage({
-        type: 'transcribe',
-        id,
-        audio: encoded,
-        mimeType: audio.type,
-      })
     })
   }
   // Has the worker convert a file into the attachment a message sends.
   async upload(file: File): Promise<AttachmentDescriptor> {
     if (!file.size) throw new Error(`${file.name} is empty.`)
-    const port = this.port
-    if (!port) throw new Error('Reopen the panel to reconnect.')
     const id = crypto.randomUUID()
     const blobUrl = URL.createObjectURL(file)
-    return new Promise<AttachmentDescriptor>((resolve, reject) => {
-      port.postMessage({
+    try {
+      this.postRequest({
         type: 'upload',
         id,
         blobUrl,
         fileName: file.name,
         mimeType: file.type,
       })
+    } catch (cause) {
+      URL.revokeObjectURL(blobUrl)
+      throw cause
+    }
+    return new Promise<AttachmentDescriptor>((resolve, reject) => {
       this.uploads.set(id, { resolve, reject })
     }).finally(() => URL.revokeObjectURL(blobUrl))
   }
   async command(command: Command) {
-    const port = this.port
-    if (!port) throw new Error('Reopen the panel to reconnect.')
     const id = crypto.randomUUID()
+    this.postRequest({ type: 'command', id, command })
     return new Promise<void>((resolve, reject) => {
-      port.postMessage({ type: 'command', id, command })
       this.pending.set(id, { resolve, reject })
     })
   }

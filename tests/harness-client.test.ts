@@ -111,6 +111,28 @@ describe('harness SSE', () => {
     await expect(collect(stream('data: nope\n\n'))).rejects.toMatchObject({
       detail: { code: 'INVALID_STREAM', action: 'stop' },
     })
+
+    // A socket reset on the closing read after RUN_FINISHED was already
+    // delivered does not masquerade as an unfinished run.
+    const bytes = new TextEncoder().encode(
+      'id: 0\ndata: {"type":"RUN_STARTED"}\n\nid: 1\ndata: {"type":"RUN_FINISHED"}\n\n',
+    )
+    let sent = false
+    const resetAtClose = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (!sent) {
+          sent = true
+          controller.enqueue(bytes)
+        } else {
+          controller.error(new TypeError('network error'))
+        }
+      },
+    })
+    const completed = await collect(resetAtClose)
+    expect(completed.map(({ event }) => event.type)).toEqual([
+      'RUN_STARTED',
+      'RUN_FINISHED',
+    ])
   })
 })
 

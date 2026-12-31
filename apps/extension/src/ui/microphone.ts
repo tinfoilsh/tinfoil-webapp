@@ -19,6 +19,7 @@ export const microphonePermission = async () =>
 export function useMicrophonePermission(): PermissionState | undefined {
   const [state, setState] = useState<PermissionState>()
   useEffect(() => {
+    if (!navigator.permissions?.query) return
     let current = true
     let status: PermissionStatus | undefined
     const changed = () => {

@@ -40,6 +40,7 @@ import {
   enterToNewline,
   privacyVerified,
   reviewActions,
+  SettingsCacheProvider,
   useSetting,
 } from '../settings'
 import { Logo } from '../ui/logo'
@@ -364,8 +365,11 @@ function AppearanceSection() {
 
 // The microphone, which dictating into the side panel needs. Chrome asks for
 // it here, as it does not ask in a side panel.
-function MicrophoneSetting() {
-  const permission = useMicrophonePermission()
+function MicrophoneSetting({
+  permission,
+}: {
+  permission: PermissionState | undefined
+}) {
   const [asking, setAsking] = useState(false)
   if (permission === undefined) return null
   return (
@@ -420,7 +424,11 @@ function MicrophoneSetting() {
   )
 }
 
-function PermissionsSection() {
+function PermissionsSection({
+  microphonePermission,
+}: {
+  microphonePermission: PermissionState | undefined
+}) {
   const [allowed, setAllowed] = useSetting(browserAllowed)
   const [review, setReview] = useSetting(reviewActions)
   return (
@@ -454,7 +462,7 @@ function PermissionsSection() {
         </div>
       </Group>
       <Group title="Microphone">
-        <MicrophoneSetting />
+        <MicrophoneSetting permission={microphonePermission} />
       </Group>
     </>
   )
@@ -510,31 +518,12 @@ function PrivacySection() {
   )
 }
 
-function ShortcutsSection() {
+function ShortcutsSection({
+  commands,
+}: {
+  commands: readonly chrome.commands.Command[]
+}) {
   const [newline, setNewline] = useSetting(enterToNewline)
-  const [commands, setCommands] = useState<chrome.commands.Command[]>([])
-  useEffect(() => {
-    let current = true
-    const read = () => {
-      chrome.commands.getAll().then(
-        (all) => {
-          if (current) setCommands(all)
-        },
-        (cause) => logError('Unable to read keyboard shortcuts', cause),
-      )
-    }
-    // A shortcut is changed on Chrome's own page, so they are read again
-    // when the user comes back from it.
-    const readWhenShown = () => {
-      if (document.visibilityState === 'visible') read()
-    }
-    read()
-    document.addEventListener('visibilitychange', readWhenShown)
-    return () => {
-      current = false
-      document.removeEventListener('visibilitychange', readWhenShown)
-    }
-  }, [])
   return (
     <Group title="Keyboard shortcuts">
       <div className={CARD_CLASS_NAME}>
@@ -605,68 +594,110 @@ function ShortcutsSection() {
   )
 }
 
+function useExtensionCommands(): chrome.commands.Command[] {
+  const [commands, setCommands] = useState<chrome.commands.Command[]>([])
+  useEffect(() => {
+    if (!chrome.commands?.getAll) return
+    let current = true
+    const read = () => {
+      Promise.resolve()
+        .then(() => chrome.commands.getAll())
+        .then(
+          (all) => {
+            if (current) setCommands(all)
+          },
+          (cause) => logError('Unable to read keyboard shortcuts', cause),
+        )
+    }
+    // A shortcut is changed on Chrome's own page, so they are read again
+    // when the user comes back from it.
+    const readWhenShown = () => {
+      if (document.visibilityState === 'visible') read()
+    }
+    read()
+    document.addEventListener('visibilitychange', readWhenShown)
+    return () => {
+      current = false
+      document.removeEventListener('visibilitychange', readWhenShown)
+    }
+  }, [])
+  return commands
+}
+
 export function SettingsPage({ account }: { account: Account }) {
   const isDarkMode = useDarkMode()
   useAccent()
   const section = useSection()
+  const microphonePermission = useMicrophonePermission()
+  const commands = useExtensionCommands()
   const signedIn = typeof account === 'object' ? account : undefined
   return (
-    <div className="flex min-h-dvh flex-col bg-surface-sidebar font-aeonik text-content-primary md:flex-row">
-      <div className="flex flex-none flex-col border-b border-border-subtle md:w-56 md:border-b-0 md:border-r">
-        <div className="flex h-14 flex-none items-center px-4 md:px-6">
-          <Logo className="h-6 w-auto" dark={isDarkMode} />
+    <SettingsCacheProvider owner={signedIn?.user.id}>
+      <div className="flex min-h-dvh flex-col bg-surface-sidebar font-aeonik text-content-primary md:flex-row">
+        <div className="flex flex-none flex-col border-b border-border-subtle md:w-56 md:border-b-0 md:border-r">
+          <div className="flex h-14 flex-none items-center px-4 md:px-6">
+            <Logo className="h-6 w-auto" dark={isDarkMode} />
+          </div>
+          <nav
+            aria-label="Settings"
+            className="flex gap-1 overflow-x-auto px-3 pb-2 md:flex-col md:overflow-visible md:py-2"
+          >
+            {SECTIONS.map(({ id, label, icon: Icon }) => (
+              <a
+                key={id}
+                href={`#${id}`}
+                aria-current={id === section.id ? 'page' : undefined}
+                className={cn(
+                  'flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:gap-3 md:py-2.5 md:text-sm',
+                  id === section.id
+                    ? 'bg-primary text-primary-foreground'
+                    : 'text-content-secondary hover:bg-surface-chat/50',
+                )}
+              >
+                {id === 'account' && signedIn ? (
+                  <UserAvatar user={signedIn.user} size={NAV_AVATAR_SIZE_PX} />
+                ) : (
+                  <Icon className="h-4 w-4 md:h-5 md:w-5" aria-hidden="true" />
+                )}
+                {label}
+              </a>
+            ))}
+          </nav>
         </div>
-        <nav
-          aria-label="Settings"
-          className="flex gap-1 overflow-x-auto px-3 pb-2 md:flex-col md:overflow-visible md:py-2"
-        >
-          {SECTIONS.map(({ id, label, icon: Icon }) => (
-            <a
-              key={id}
-              href={`#${id}`}
-              aria-current={id === section.id ? 'page' : undefined}
-              className={cn(
-                'flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:gap-3 md:py-2.5 md:text-sm',
-                id === section.id
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-content-secondary hover:bg-surface-chat/50',
-              )}
-            >
-              {id === 'account' && signedIn ? (
-                <UserAvatar user={signedIn.user} size={NAV_AVATAR_SIZE_PX} />
-              ) : (
-                <Icon className="h-4 w-4 md:h-5 md:w-5" aria-hidden="true" />
-              )}
-              {label}
-            </a>
-          ))}
-        </nav>
-      </div>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-14 flex-none items-center border-b border-border-subtle px-6">
-          <h1 className="font-aeonik text-lg font-semibold text-content-primary">
-            {section.label}
-          </h1>
-        </div>
-        <div className="relative flex-1 p-6">
-          <TextureGrid />
-          <main className="relative z-10 min-w-0 max-w-3xl space-y-6">
-            {section.id === 'account' && <AccountSection account={account} />}
-            {section.id === 'model' && <ModelSection isDarkMode={isDarkMode} />}
-            {section.id === 'personalization' && (
-              <PersonalizationSection
-                account={account}
-                isDarkMode={isDarkMode}
-              />
-            )}
-            {section.id === 'appearance' && <AppearanceSection />}
-            {section.id === 'permissions' && <PermissionsSection />}
-            {section.id === 'privacy' && <PrivacySection />}
-            {section.id === 'shortcuts' && <ShortcutsSection />}
-          </main>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex h-14 flex-none items-center border-b border-border-subtle px-6">
+            <h1 className="font-aeonik text-lg font-semibold text-content-primary">
+              {section.label}
+            </h1>
+          </div>
+          <div className="relative flex-1 p-6">
+            <TextureGrid />
+            <main className="relative z-10 min-w-0 max-w-3xl space-y-6">
+              {section.id === 'account' && <AccountSection account={account} />}
+              {section.id === 'model' && (
+                <ModelSection isDarkMode={isDarkMode} />
+              )}
+              {section.id === 'personalization' && (
+                <PersonalizationSection
+                  account={account}
+                  isDarkMode={isDarkMode}
+                />
+              )}
+              {section.id === 'appearance' && <AppearanceSection />}
+              {section.id === 'permissions' && (
+                <PermissionsSection
+                  microphonePermission={microphonePermission}
+                />
+              )}
+              {section.id === 'privacy' && <PrivacySection />}
+              {section.id === 'shortcuts' && (
+                <ShortcutsSection commands={commands} />
+              )}
+            </main>
+          </div>
         </div>
       </div>
-    </div>
+    </SettingsCacheProvider>
   )
 }

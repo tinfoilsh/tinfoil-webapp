@@ -253,6 +253,7 @@ export function deviceThreads({
   return {
     local: true,
     async get(threadId) {
+      await controller.waitForSave(threadId)
       const thread = await store.get(threadId)
       if (!thread) return null
       attachments.rememberThread(thread)
@@ -488,10 +489,12 @@ export function deviceThreads({
     // A run this page started, or one a reloaded page left behind.
     liveRun(thread: Thread) {
       const receipt = controller.receipt()
-      return (
+      const candidate =
         controller.deviceRuns.get().get(thread.id)?.run ??
         (receipt?.threadId === thread.id ? receipt : undefined)
-      )
+      return candidate && !controller.isFinishedRun(candidate.runId)
+        ? candidate
+        : undefined
     },
     async follow(threadId, runId) {
       return {

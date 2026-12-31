@@ -1578,3 +1578,75 @@ test('the chats modal searches saved history by title and message content and op
     await store.close()
   }
 })
+
+test('a port that throws as disconnected before onDisconnect fires is replaced at once, keeping drafts and commands working', async () => {
+  vi.useFakeTimers()
+  let dead = false
+  vi.stubGlobal('chrome', {
+    runtime: {
+      connect: () => {
+        connections++
+        const currentConnection = connections
+        sent = []
+        const port = {
+          postMessage: (message: Sent) => {
+            if (dead && currentConnection === 1) {
+              throw new Error('Attempting to use a disconnected port object')
+            }
+            sent.push(message)
+          },
+          disconnect: () => {},
+          onMessage: {
+            addListener: (listener: (message: ToPanel) => void) => {
+              answer = listener
+            },
+          },
+          onDisconnect: {
+            addListener: (listener: () => void) => {
+              disconnect = listener
+            },
+          },
+        }
+        queueMicrotask(() => onConnect())
+        return port
+      },
+    },
+  })
+
+  const { connection, close } = connected()
+  answer({ type: 'state', view: STATE })
+  answer({ type: 'draft', text: '' })
+  await vi.advanceTimersByTimeAsync(PANEL_SETTLED_MS)
+
+  // Chromium closes the first port's Mojo pipe without delivering onDisconnect yet.
+  dead = true
+  const result = connection.command({ kind: 'new' })
+  expect(connections).toBe(2)
+  const sentCommand = sent.find((entry) => entry.type === 'command')
+  expect(sentCommand).toMatchObject({
+    type: 'command',
+    command: { kind: 'new' },
+  })
+  answer({ type: 'result', id: sentCommand!.id! })
+  await expect(result).resolves.toBeUndefined()
+  expect(connection.snapshot().error).toBeUndefined()
+  close()
+})
+
+test('a command sent while a hidden panel waits to reconnect wakes the connection immediately', async () => {
+  vi.useFakeTimers()
+  const { connection, close } = connected()
+  answer({ type: 'state', view: STATE })
+  await vi.advanceTimersByTimeAsync(PANEL_SETTLED_MS)
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  disconnect()
+  expect(connections).toBe(1)
+
+  const result = connection.command({ kind: 'new' })
+  expect(connections).toBe(2)
+  const sentCommand = sent.find((entry) => entry.type === 'command')
+  expect(sentCommand).toBeDefined()
+  answer({ type: 'result', id: sentCommand!.id! })
+  await expect(result).resolves.toBeUndefined()
+  close()
+})

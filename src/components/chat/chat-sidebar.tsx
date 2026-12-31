@@ -23,9 +23,10 @@ import { postAuthRedirectTarget } from '@/utils/redirect-url'
 import { useAuth, useUser } from '@clerk/react'
 import {
   TfBoxX,
+  TfCloudPlain,
   TfDocumentWithCode,
-  TfFloppyDisk,
   TfFolderPlus,
+  TfHardDrive,
   TfMagnifyingGlass,
   TfSparkle,
   TfWarning,
@@ -34,7 +35,7 @@ import {
   TfChat2Animated,
   TfChevronDownAnimated,
   TfChevronRightAnimated,
-  TfCloudFaceAnimated,
+  TfCloudSyncAnimated,
   TfFolderAnimated,
   TfLockLockedAnimated,
   TfMicrophoneAnimated,
@@ -1040,7 +1041,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                     </div>
 
                     <div className="flex items-center gap-3 text-xs text-content-secondary">
-                      <TfCloudFaceAnimated
+                      <TfCloudPlain
                         className="h-4 w-4 flex-shrink-0 text-content-muted"
                         aria-hidden="true"
                       />
@@ -1422,7 +1423,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                             onClick={openCloudSyncSetup}
                             className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle bg-surface-chat px-3 py-2 text-xs font-medium text-content-primary transition-colors hover:bg-surface-chat/80"
                           >
-                            <TfCloudFaceAnimated
+                            <TfCloudSyncAnimated
                               className="h-3.5 w-3.5"
                               aria-hidden="true"
                             />
@@ -1913,7 +1914,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                               STORAGE_TAB_DROP_TARGET_CLASS_NAME,
                           )}
                         >
-                          <TfCloudFaceAnimated
+                          <TfCloudPlain
                             className="h-3.5 w-3.5"
                             aria-hidden="true"
                           />
@@ -1992,7 +1993,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                               STORAGE_TAB_DROP_TARGET_CLASS_NAME,
                           )}
                         >
-                          <TfFloppyDisk
+                          <TfHardDrive
                             className="h-3.5 w-3.5"
                             aria-hidden="true"
                           />
@@ -2077,7 +2078,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                           onClick={openCloudSyncSetup}
                           className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle bg-surface-chat px-3 py-2 text-xs font-medium text-content-primary transition-colors hover:bg-surface-chat/80"
                         >
-                          <TfCloudFaceAnimated
+                          <TfCloudSyncAnimated
                             className="h-3.5 w-3.5"
                             aria-hidden="true"
                           />

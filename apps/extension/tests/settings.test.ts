@@ -114,3 +114,126 @@ test('what is kept in place of a secret gives way to one', async () => {
   expect(secret).toMatch(/^[0-9a-f]{64}$/)
   expect(await keptCacheSecret('alice')).toBe(secret)
 })
+
+test('switching sections on the settings page renders preloaded values on the first frame without flashing fallbacks', async () => {
+  const { browserAllowed, privacyVerified, promptLibrary } = await settings()
+  vi.spyOn(
+    fakeBrowser.commands as {
+      getAll: () => Promise<chrome.commands.Command[]>
+    },
+    'getAll',
+  ).mockResolvedValue([{ name: '_execute_action', shortcut: 'Alt+T' }])
+  await browserAllowed.setValue(true)
+  await privacyVerified.setValue(true)
+  await promptLibrary('alice').setValue({
+    prompts: [{ id: 'p1', name: 'Research', instructions: 'Cite sources' }],
+    defaultId: 'p1',
+  })
+  const { SettingsPage } = await import('../src/settings/settings-page')
+  window.location.hash = '#account'
+  try {
+    const page = render(
+      createElement(SettingsPage, {
+        account: {
+          user: {
+            id: 'alice',
+            firstName: 'Alice',
+            hasImage: false,
+            imageUrl: '',
+          },
+          name: 'Alice',
+          email: 'alice@example.com',
+          signOut: async () => {},
+          creditsAllowed: true,
+          allowCredits: async () => {},
+        },
+      }),
+    )
+    // Allow SettingsCacheProvider's initial preload to populate in memory.
+    await act(async () => {
+      await browserAllowed.getValue()
+      await privacyVerified.getValue()
+      await promptLibrary('alice').getValue()
+    })
+
+    act(() => {
+      window.location.hash = '#permissions'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    const toggle = page.getByRole('checkbox', {
+      name: 'Allow Tinfoil to use Chrome',
+    })
+    expect(toggle).toBeChecked()
+    expect(toggle).toBeEnabled()
+
+    act(() => {
+      window.location.hash = '#privacy'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    expect(page.getByRole('status')).toHaveTextContent('Privacy verified')
+
+    act(() => {
+      window.location.hash = '#personalization'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    expect(
+      page.getByRole('button', { name: 'Edit Research' }),
+    ).toBeInTheDocument()
+
+    act(() => {
+      window.location.hash = '#shortcuts'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    expect(page.getByText('Alt+T')).toBeInTheDocument()
+    page.unmount()
+  } finally {
+    window.location.hash = ''
+  }
+})
+
+test('a delayed storage read does not overwrite a newer watch update in useSetting', async () => {
+  const { browserAllowed, SettingsCacheProvider, useSetting } = await settings()
+  let hold = true
+  const delayedReads: Array<(value: boolean) => void> = []
+  const originalGetValue = browserAllowed.getValue.bind(browserAllowed)
+  vi.spyOn(browserAllowed, 'getValue').mockImplementation(() => {
+    if (!hold) return originalGetValue()
+    return new Promise((resolve) => {
+      delayedReads.push(resolve)
+    })
+  })
+
+  function Probe({ testId }: { testId: string }) {
+    const [allowed] = useSetting(browserAllowed)
+    return createElement('div', { 'data-testid': testId }, String(allowed))
+  }
+
+  const view = render(
+    createElement(
+      SettingsCacheProvider,
+      null,
+      createElement(Probe, { testId: 'first' }),
+    ),
+  )
+  hold = false
+  await act(async () => {
+    await browserAllowed.setValue(true)
+  })
+  expect(view.getByTestId('first')).toHaveTextContent('true')
+
+  await act(async () => {
+    for (const resolve of delayedReads) resolve(false)
+  })
+  expect(view.getByTestId('first')).toHaveTextContent('true')
+
+  view.rerender(
+    createElement(
+      SettingsCacheProvider,
+      null,
+      createElement(Probe, { testId: 'first' }),
+      createElement(Probe, { testId: 'second' }),
+    ),
+  )
+  expect(view.getByTestId('second')).toHaveTextContent('true')
+  view.unmount()
+})

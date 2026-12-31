@@ -1,6 +1,6 @@
 import { Card } from '@/components/ui/card'
 import { getAudioContextClass } from '@/utils/audio-context'
-import { Bell, BellOff } from 'lucide-react'
+import { TfBell, TfBellSlash } from '@tinfoilsh/tinfoil-icons'
 import type { JSX } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { defineGenUIWidget } from '../types'
@@ -638,9 +638,9 @@ function CountdownTimer({
               </p>
               <p className="inline-flex max-w-40 items-center gap-1.5 text-sm text-content-muted dark:text-white/45">
                 {mode === 'sound' ? (
-                  <Bell className="h-4 w-4" />
+                  <TfBell className="h-4 w-4" aria-hidden="true" />
                 ) : (
-                  <BellOff className="h-4 w-4" />
+                  <TfBellSlash className="h-4 w-4" aria-hidden="true" />
                 )}
                 {statusText}
               </p>

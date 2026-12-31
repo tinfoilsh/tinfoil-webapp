@@ -8,12 +8,13 @@ import { logError } from '@/utils/error-handling'
 import { sanitizeRelativeRedirect } from '@/utils/redirect-url'
 import { useAuth, useClerk, useSignIn, useSignUp } from '@clerk/react'
 import { isClerkAPIResponseError } from '@clerk/react/errors'
+import { TfBuilding, TfCheckmarkCircle } from '@tinfoilsh/tinfoil-icons'
 import Link from 'next/link'
 import { useRouter } from 'next/router'
 import { useEffect, useRef, useState } from 'react'
 import { FaApple } from 'react-icons/fa'
 import { FcGoogle } from 'react-icons/fc'
-import { PiBuildings, PiCheckCircle, PiSpinner } from 'react-icons/pi'
+import { PiSpinner } from 'react-icons/pi'
 
 const POST_AUTH_REDIRECT_URL = '/'
 const SSO_CALLBACK_URL = '/sso-callback'
@@ -1037,7 +1038,7 @@ export default function SignInPage({
             className="rounded-lg border border-highlight/30 bg-primary/10 p-4"
           >
             <div className="flex items-center gap-3 text-sm font-medium text-content-primary">
-              <PiCheckCircle
+              <TfCheckmarkCircle
                 className="h-5 w-5 shrink-0 text-highlight"
                 aria-hidden="true"
               />
@@ -1174,7 +1175,7 @@ export default function SignInPage({
                     aria-hidden="true"
                   />
                 ) : (
-                  <PiBuildings className="h-4 w-4" aria-hidden="true" />
+                  <TfBuilding className="h-4 w-4" aria-hidden="true" />
                 )}
                 Continue with SSO
               </Button>

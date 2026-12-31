@@ -1,5 +1,5 @@
 import { Card, CardContent } from '@/components/ui/card'
-import { TrendingDown, TrendingUp } from 'lucide-react'
+import { TfArrowDownRight, TfArrowUpRight } from '@tinfoilsh/tinfoil-icons'
 import { defineGenUIWidget } from '../types'
 
 export const widget = defineGenUIWidget({
@@ -17,10 +17,10 @@ export const widget = defineGenUIWidget({
                 {stat.value}
               </span>
               {stat.trend === 'up' && (
-                <TrendingUp className="h-4 w-4 text-green-500" />
+                <TfArrowUpRight className="h-4 w-4 text-green-500" />
               )}
               {stat.trend === 'down' && (
-                <TrendingDown className="h-4 w-4 text-red-500" />
+                <TfArrowDownRight className="h-4 w-4 text-red-500" />
               )}
             </div>
           </CardContent>
