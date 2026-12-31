@@ -181,4 +181,35 @@ describe('safeguards store', () => {
       unsubscribe()
     }
   })
+
+  it('keeps ready data visible without flashing loading during a background refresh', async () => {
+    const deferred = deferredFetch()
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify(RESPONSE)))
+      .mockImplementationOnce(deferred.impl)
+
+    await refreshSafeguards()
+    expect(getSafeguardsSnapshot().status).toBe('ready')
+    expect(getSafeguardsSnapshot().policy?.inWindow).toBe(1)
+
+    const listener = vi.fn()
+    const unsubscribe = subscribeSafeguards(listener)
+    try {
+      const pending = refreshSafeguards({ background: true })
+      await deferred.called
+      expect(listener).not.toHaveBeenCalled()
+      expect(getSafeguardsSnapshot().status).toBe('ready')
+      expect(getSafeguardsSnapshot().policy?.inWindow).toBe(1)
+
+      deferred.resolve(
+        new Response(JSON.stringify({ ...RESPONSE, in_window: 3 })),
+      )
+      await pending
+      expect(listener).toHaveBeenCalledOnce()
+      expect(getSafeguardsSnapshot().status).toBe('ready')
+      expect(getSafeguardsSnapshot().policy?.inWindow).toBe(3)
+    } finally {
+      unsubscribe()
+    }
+  })
 })

@@ -1184,14 +1184,24 @@ export function SettingsModal({
   const [activeTab, setActiveTab] = useState<SettingsTab>(
     initialTab ?? 'account',
   )
-  const profileLocked = keyLocked && PROFILE_SETTINGS_TABS.includes(activeTab)
-
-  // Update active tab when initialTab prop changes (e.g., opening to a specific tab)
-  useEffect(() => {
-    if (initialTab && isOpen) {
+  const [appliedInitialTab, setAppliedInitialTab] = useState<{
+    isOpen: boolean
+    initialTab?: SettingsTab
+  }>({ isOpen, initialTab })
+  if (
+    appliedInitialTab.isOpen !== isOpen ||
+    appliedInitialTab.initialTab !== initialTab
+  ) {
+    setAppliedInitialTab({ isOpen, initialTab })
+    if (
+      isOpen &&
+      initialTab &&
+      (!appliedInitialTab.isOpen || appliedInitialTab.initialTab !== initialTab)
+    ) {
       setActiveTab(initialTab)
     }
-  }, [initialTab, isOpen])
+  }
+  const profileLocked = keyLocked && PROFILE_SETTINGS_TABS.includes(activeTab)
 
   // Signed-in-only tabs disappear from the nav on sign-out; fall back to a
   // tab that still exists so the modal is not left with blank content. This
@@ -1326,32 +1336,33 @@ export function SettingsModal({
       setPasskeyKeyStatus('unverified')
       return
     }
-    try {
-      const entries = await loadPasskeyCredentials()
-      if (seq !== passkeyRefreshSeqRef.current) return
-      setPasskeyBundles(entries)
-    } catch (error) {
-      logError('Failed to load passkey bundle inventory', error, {
-        component: 'SettingsModal',
-        action: 'refreshPasskeyBundles',
-      })
-      if (seq !== passkeyRefreshSeqRef.current) return
-      setPasskeyBundles([])
-    }
-    try {
-      const validation = await validateCurrentPrimaryKey()
-      if (seq !== passkeyRefreshSeqRef.current) return
-      setPasskeyKeyStatus(
-        validation.canWrite
-          ? 'match'
-          : validation.remoteState === 'exists'
-            ? 'mismatch'
-            : 'unverified',
+    const [entriesOutcome, validationOutcome] = await Promise.allSettled([
+      loadPasskeyCredentials(),
+      validateCurrentPrimaryKey(),
+    ])
+    if (entriesOutcome.status === 'rejected') {
+      logError(
+        'Failed to load passkey bundle inventory',
+        entriesOutcome.reason,
+        {
+          component: 'SettingsModal',
+          action: 'refreshPasskeyBundles',
+        },
       )
-    } catch {
-      if (seq !== passkeyRefreshSeqRef.current) return
-      setPasskeyKeyStatus('unverified')
     }
+    if (seq !== passkeyRefreshSeqRef.current) return
+    setPasskeyBundles(
+      entriesOutcome.status === 'fulfilled' ? entriesOutcome.value : [],
+    )
+    setPasskeyKeyStatus(
+      validationOutcome.status === 'fulfilled'
+        ? validationOutcome.value.canWrite
+          ? 'match'
+          : validationOutcome.value.remoteState === 'exists'
+            ? 'mismatch'
+            : 'unverified'
+        : 'unverified',
+    )
   }, [cloudSyncEnabled])
 
   // Reload the bundle inventory whenever the Cloud Sync panel

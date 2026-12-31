@@ -1,6 +1,8 @@
 import { SettingsModal } from '@/components/chat/settings-modal'
 import { publish } from '@/services/harness/runtime'
 import { HarnessError } from '@/services/harness/sse'
+import { validateCurrentPrimaryKey } from '@/services/keys/cloud-key-preflight'
+import { loadPasskeyCredentials } from '@/services/passkey'
 import { act, render, screen } from '@testing-library/react'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { client, signIn } from '../../harness-fixture'
@@ -193,4 +195,93 @@ it.each([
   renderCloudSync(key)
   expect(screen.getByText('Action needed')).toBeInTheDocument()
   expect(screen.getByText(reason)).toBeInTheDocument()
+})
+
+it('does not flash an unverified-key warning while passkey key validation is still in flight', async () => {
+  signIn({ cloud: true })
+  vi.mocked(loadPasskeyCredentials).mockResolvedValueOnce([
+    {
+      id: 'cred-1',
+      encrypted_keys: 'aa',
+      iv: 'bb',
+      created_at: '2026-09-01T00:00:00Z',
+      sync_version: 1,
+    },
+  ])
+  let finishValidation!: (
+    value: Awaited<ReturnType<typeof validateCurrentPrimaryKey>>,
+  ) => void
+  vi.mocked(validateCurrentPrimaryKey).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishValidation = resolve
+      }),
+  )
+
+  render(
+    <SettingsModal
+      isOpen
+      setIsOpen={vi.fn()}
+      isDarkMode={false}
+      themeMode="light"
+      setThemeMode={vi.fn()}
+      isClient
+      onOpenPromptLibrary={vi.fn()}
+      onCloudSyncSetupClick={vi.fn()}
+      onDeleteAllChats={vi.fn()}
+      encryptionKey={`key_${'ab'.repeat(32)}`}
+      passkeyActive
+      initialTab="cloud-sync"
+      isSignedIn
+    />,
+  )
+
+  await act(async () => {
+    await Promise.resolve()
+  })
+  expect(
+    screen.queryByText(/We couldn't verify your encryption key on this device/),
+  ).not.toBeInTheDocument()
+
+  await act(async () => {
+    finishValidation({
+      canWrite: true,
+      remoteState: 'exists',
+      current: { key_id: 'key-1', bundles: {} },
+    })
+  })
+  expect(screen.getByRole('button', { name: 'Remove' })).toBeEnabled()
+  expect(
+    screen.queryByText(/We couldn't verify your encryption key on this device/),
+  ).not.toBeInTheDocument()
+})
+
+it('switches directly to a newly requested initialTab on the first frame when reopened', () => {
+  signIn({ cloud: false })
+  const baseProps = {
+    setIsOpen: vi.fn(),
+    isDarkMode: false,
+    themeMode: 'light' as const,
+    setThemeMode: vi.fn(),
+    isClient: true,
+    onOpenPromptLibrary: vi.fn(),
+    onDeleteAllChats: vi.fn(),
+    encryptionKey: null,
+    isSignedIn: true,
+  }
+  const { rerender } = render(
+    <SettingsModal {...baseProps} isOpen initialTab="account" />,
+  )
+  expect(
+    screen.getAllByRole('heading', { name: 'Account' }).length,
+  ).toBeGreaterThan(0)
+
+  rerender(<SettingsModal {...baseProps} isOpen={false} initialTab="account" />)
+  rerender(<SettingsModal {...baseProps} isOpen initialTab="privacy" />)
+  expect(
+    screen.getAllByRole('heading', { name: 'Privacy' }).length,
+  ).toBeGreaterThan(0)
+  expect(
+    screen.queryByRole('heading', { name: 'Account' }),
+  ).not.toBeInTheDocument()
 })

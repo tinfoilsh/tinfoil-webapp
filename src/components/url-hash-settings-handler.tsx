@@ -16,6 +16,10 @@ export function UrlHashSettingsHandler({
   isReady,
 }: UrlHashSettingsHandlerProps) {
   const hasProcessed = useRef(false)
+  const initialHash = useRef<string | null>(null)
+  if (initialHash.current === null && typeof window !== 'undefined') {
+    initialHash.current = window.location.hash
+  }
 
   useEffect(() => {
     if (!isReady || hasProcessed.current) {
@@ -27,7 +31,7 @@ export function UrlHashSettingsHandler({
     hasProcessed.current = true
 
     const processHashSettings = () => {
-      const hash = window.location.hash
+      const hash = initialHash.current ?? window.location.hash
 
       if (!hash || hash.length <= 1) {
         return

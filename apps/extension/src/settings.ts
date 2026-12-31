@@ -5,7 +5,16 @@ import {
 } from '@tinfoil/chat-client/models'
 import { SYSTEM_RESPONSE_LANGUAGE } from '@tinfoil/chat-client/response-language'
 import { DEFAULT_ACCENT, type Accent } from '@tinfoil/chat-ui/accent'
-import { useEffect, useMemo, useState } from 'react'
+import {
+  createContext,
+  createElement,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { storage, type WxtStorageItem } from 'wxt/utils/storage'
 import { DEFAULT_SEARCH_ENGINE, type SearchEngine } from './browser/search'
 import { randomSecret } from './config'
@@ -129,19 +138,84 @@ export const privacyVerified = storage.defineItem<boolean>(
   { fallback: false },
 )
 
+const SettingsCacheContext = createContext<Map<string, unknown> | null>(null)
+
+const PRELOADED_SETTINGS: readonly WxtStorageItem<
+  any,
+  Record<string, unknown>
+>[] = [
+  browserAllowed,
+  reviewActions,
+  enterToNewline,
+  chosenModel,
+  chosenEffort,
+  chosenAutoLevel,
+  chosenSearchEngine,
+  chosenAccent,
+  catalog,
+  privacyVerified,
+]
+
+// Keeps settings already read in memory while a page is open, so switching
+// between sections renders their current values on the first frame instead of
+// flashing fallback values while storage is read again.
+export function SettingsCacheProvider({
+  owner,
+  children,
+}: {
+  owner?: string
+  children: ReactNode
+}) {
+  const cacheRef = useRef<Map<string, unknown> | null>(null)
+  if (!cacheRef.current) cacheRef.current = new Map()
+  useEffect(() => {
+    const cache = cacheRef.current!
+    let active = true
+    const items = owner
+      ? [...PRELOADED_SETTINGS, promptLibrary(owner)]
+      : PRELOADED_SETTINGS
+    const unwatches = items.map((item) => {
+      void item.getValue().then(
+        (stored) => {
+          if (active && !cache.has(item.key)) cache.set(item.key, stored)
+        },
+        (cause) => logError('Unable to preload a setting', cause),
+      )
+      return item.watch((next) => {
+        if (active) cache.set(item.key, next)
+      })
+    })
+    return () => {
+      active = false
+      for (const unwatch of unwatches) unwatch()
+    }
+  }, [owner])
+  return createElement(
+    SettingsCacheContext.Provider,
+    { value: cacheRef.current },
+    children,
+  )
+}
+
 // A setting as the extension stores it, kept current as any page changes it.
 // It has no value until the stored one is read.
 export function useSetting<T>(
   item: WxtStorageItem<T, Record<string, unknown>>,
 ): [T | undefined, (value: T) => void] {
-  const [value, setValue] = useState<T>()
+  const cache = useContext(SettingsCacheContext)
+  const [value, setValue] = useState<T | undefined>(() =>
+    cache?.has(item.key) ? (cache.get(item.key) as T) : undefined,
+  )
   useEffect(() => {
     let current = true
+    if (cache?.has(item.key)) setValue(cache.get(item.key) as T)
     const unwatch = item.watch((next) => {
+      cache?.set(item.key, next)
       if (current) setValue(next)
     })
     item.getValue().then(
       (stored) => {
+        cache?.set(item.key, stored)
         if (current) setValue(stored)
       },
       (cause) => logError('Unable to read a setting', cause),
@@ -150,17 +224,24 @@ export function useSetting<T>(
       current = false
       unwatch()
     }
-  }, [item])
+  }, [cache, item])
   return [
     value,
     (next) => {
+      cache?.set(item.key, next)
       setValue(next)
       item.setValue(next).catch((cause) => {
         logError('Unable to save a setting', cause)
         // The control goes back to what is stored, which is what applies.
-        return item.getValue().then(setValue, (failure) => {
-          logError('Unable to read a setting', failure)
-        })
+        return item.getValue().then(
+          (stored) => {
+            cache?.set(item.key, stored)
+            setValue(stored)
+          },
+          (failure) => {
+            logError('Unable to read a setting', failure)
+          },
+        )
       })
     },
   ]
