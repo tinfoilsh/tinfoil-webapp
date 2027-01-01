@@ -2,6 +2,7 @@ import { Favicon } from '@/components/ui/favicon'
 import { Modal, ModalTitle } from '@/components/ui/modal'
 import { cn } from '@/components/ui/utils'
 import type { AutoIntelligenceLevelId, BaseModel } from '@/config/models'
+import { TEMPORARY_CHAT_TITLE } from '@/constants/chat'
 import { PRIVACY_POLICY_URL, TERMS_URL } from '@/constants/external-links'
 import { useHarness } from '@/services/harness/provider'
 import { useUser } from '@clerk/react'
@@ -337,6 +338,7 @@ export const WelcomeScreen = memo(function WelcomeScreen({
 
   // Determine the greeting text based on time of day
   const getGreeting = () => {
+    if (isTemporaryMode) return TEMPORARY_CHAT_TITLE
     const name = nickname || user?.firstName
     if (!name) {
       return 'Tinfoil Chat'

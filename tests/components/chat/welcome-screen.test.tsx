@@ -109,6 +109,34 @@ describe('welcome greeting', () => {
     vi.useRealTimers()
   })
 
+  it('replaces the personalized greeting only while temporary chat is enabled', () => {
+    signIn({ profile: { nickname: 'Sam' } })
+    const props = {
+      chatId: '',
+      isDarkMode: false,
+      autoIntelligence: 'high' as const,
+      setAutoIntelligence: vi.fn(),
+      onOpenPromptLibrary: vi.fn(),
+      onSelectPromptPreset: vi.fn(),
+    }
+    const view = render(<WelcomeScreen {...props} isTemporaryMode={false} />)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      'Good morning, Sam!',
+    )
+    view.rerender(<WelcomeScreen {...props} isTemporaryMode />)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      'Temporary Chat',
+    )
+    act(() => publish({ profile: { nickname: 'Pat' } }))
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      'Temporary Chat',
+    )
+    view.rerender(<WelcomeScreen {...props} isTemporaryMode={false} />)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      'Good morning, Pat!',
+    )
+  })
+
   it('greets with the nickname saved in Settings, as it changes', () => {
     signIn({ profile: { nickname: 'Sam' } })
     renderWelcome()

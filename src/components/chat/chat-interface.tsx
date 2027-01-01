@@ -124,7 +124,6 @@ import { ChatSidebar } from './chat-sidebar'
 import { CloudSyncPrompt } from './cloud-sync-prompt'
 import { CompactedNotice, CompactionStatus } from './compaction-status'
 import type { ComposerError } from './components/composer-error-notice'
-import { SuggestedQuestions } from './components/suggested-questions'
 import { ComposerModelSelector } from './composer-model-selector'
 import { CONSTANTS } from './constants'
 import { DragProvider } from './drag-context'
@@ -369,8 +368,6 @@ export function ChatInterface({
     model: chatModel,
     presetId: activePresetId,
   } = thread
-  const questions = useSuggestedQuestions(currentChat.id)
-  const suggestedQuestions = isAuthLoaded && !isSignedIn ? questions : undefined
   const {
     bannerState: notifyBannerState,
     requestNotification,
@@ -2744,27 +2741,15 @@ export function ChatInterface({
     ),
     [notifyBannerState, composerActions],
   )
-  const composerHeader = useMemo(
-    () =>
-      suggestedQuestions && !showChatHeader && !hasDraft ? (
-        <SuggestedQuestions
-          questions={suggestedQuestions}
-          onAsk={composerActions.askQuestion}
-          // With a preset active, the preset tab attached to the input card
-          // already opens the library; the mobile Prompts button would collide
-          // with it.
-          // Stands clear of the preset tab, which juts out above the card.
-          className={cn('md:hidden', activePreset ? 'mb-8' : 'mb-3')}
-        />
-      ) : undefined,
-    [
-      showChatHeader,
-      hasDraft,
-      activePreset,
-      suggestedQuestions,
-      composerActions,
-    ],
-  )
+  const questions = useSuggestedQuestions(currentChat.id)
+  const suggestedQuestions =
+    // With a preset active, the preset tab attached to the input card
+    // already opens the library; the mobile Prompts button would collide
+    // with it.
+    // Stands clear of the preset tab, which juts out above the card.
+    windowWidth >= CONSTANTS.MOBILE_BREAKPOINT && isAuthLoaded && !isSignedIn
+      ? questions
+      : undefined
   const modelSelectorButton = useMemo(
     () =>
       models.length > 0 && selectedModel ? (
@@ -3692,7 +3677,7 @@ export function ChatInterface({
                 : '',
             )}
           >
-            {showEmptyChatGrid && <GridTexture />}
+            {showEmptyChatGrid && <GridTexture tinted={isTemporaryMode} />}
             {/* Rate Limit Banner (desktop) — on mobile this renders as a
                 floating pill above the chat input instead. */}
             {!hasVisibleChatHeader && quotaNotice('hidden md:flex')}
@@ -4030,7 +4015,6 @@ export function ChatInterface({
                         onSelectPromptPreset={
                           composerActions.selectPromptPreset
                         }
-                        mobileHeader={composerHeader}
                         banner={notifyBanner}
                         hideTabs={notifyBannerState !== 'hidden'}
                         hasMessages={showChatHeader}
