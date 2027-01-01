@@ -1,4 +1,3 @@
-import { cn } from '@/components/ui/utils'
 import type { SuggestedQuestion } from '../hooks/use-suggested-questions'
 
 const chipClassName =
@@ -11,19 +10,17 @@ type SuggestedQuestionsProps = {
   // Hides the suggestions but keeps their space, so what is around them
   // stays put.
   hidden?: boolean
-  className?: string
 }
 
 export function SuggestedQuestions({
   questions,
   onAsk,
   hidden = false,
-  className,
 }: SuggestedQuestionsProps) {
   return (
     <ul
       aria-label="Suggested questions"
-      className={cn('flex max-w-full flex-col items-start gap-2', className)}
+      className="flex max-w-full flex-col items-start gap-2"
       style={hidden ? { visibility: 'hidden' } : undefined}
     >
       {questions.map(({ id, text, Icon }) => (

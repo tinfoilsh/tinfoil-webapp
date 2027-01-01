@@ -2,6 +2,7 @@ import { ChatInterface } from '@/components/chat/chat-interface'
 import { CONSTANTS } from '@/components/chat/constants'
 import { ProjectProvider } from '@/components/project/project-provider'
 import { Toaster } from '@/components/ui/toaster'
+import { PRIVACY_POLICY_URL, TERMS_URL } from '@/constants/external-links'
 import {
   UI_SIDEBAR_OPEN,
   USER_PREFS_LOCAL_PROFILE,
@@ -2427,7 +2428,7 @@ it('sends a suggested question as the composer sends the same words typed', asyn
   ).toHaveTextContent(question)
 })
 
-it('shows mobile starter questions only while signed out', async () => {
+it('keeps both legal links visible without starter questions on mobile', async () => {
   vi.stubGlobal('innerWidth', CONSTANTS.MOBILE_BREAKPOINT - 1)
   chatPage.auth = { ...SIGNED_OUT, isLoaded: false }
   signIn({ userId: null })
@@ -2441,7 +2442,14 @@ it('shows mobile starter questions only while signed out', async () => {
 
   chatPage.auth = SIGNED_OUT
   rerender(view())
-  expect(await mobile.findByRole('list', questions)).toBeInTheDocument()
+  expect(
+    await screen.findByRole('link', { name: 'Terms of Service' }),
+  ).toHaveAttribute('href', TERMS_URL)
+  expect(screen.getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute(
+    'href',
+    PRIVACY_POLICY_URL,
+  )
+  expect(screen.queryByRole('list', questions)).not.toBeInTheDocument()
   expect(
     screen.queryByRole('button', { name: 'Prompt library' }),
   ).not.toBeInTheDocument()
@@ -2453,6 +2461,25 @@ it('shows mobile starter questions only while signed out', async () => {
   rerender(view())
   expect(mobile.getByRole('textbox', { name: 'Message' })).toBeEnabled()
   expect(screen.queryAllByRole('list', questions)).toHaveLength(0)
+})
+
+it('restores the same guest questions when the welcome screen widens again', async () => {
+  chatPage.auth = SIGNED_OUT
+  signIn({ userId: null })
+  render(view())
+  const desktop = await suggestedQuestions()
+  const resize = (width: number) =>
+    act(() => {
+      vi.stubGlobal('innerWidth', width)
+      window.dispatchEvent(new Event('resize'))
+    })
+  resize(CONSTANTS.MOBILE_BREAKPOINT - 1)
+  expect(
+    screen.queryByRole('list', { name: 'Suggested questions' }),
+  ).not.toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Privacy Policy' })).toBeVisible()
+  resize(CONSTANTS.MOBILE_BREAKPOINT)
+  expect(await suggestedQuestions()).toEqual(desktop)
 })
 
 it('offers the prompt library through input options on a signed-in empty chat', async () => {

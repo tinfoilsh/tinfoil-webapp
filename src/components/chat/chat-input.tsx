@@ -132,7 +132,6 @@ type ChatInputProps = {
   canCompact?: boolean
   compacting?: boolean
   onCompact?: () => void
-  mobileHeader?: React.ReactNode
   // Juts out from the input's top edge.
   banner?: React.ReactNode
   // Hides the tabs on the input's top edge while the banner shows there.
@@ -306,7 +305,6 @@ export const ChatInput = memo(function ChatInput({
   canCompact = false,
   compacting = false,
   onCompact,
-  mobileHeader,
   banner,
   hideTabs = false,
 }: ChatInputProps) {
@@ -665,12 +663,7 @@ export const ChatInput = memo(function ChatInput({
       modelSelectorButton={
         speaking && !hasMessages ? undefined : modelSelectorButton
       }
-      header={
-        <>
-          {mobileHeader}
-          {banner}
-        </>
-      }
+      header={banner}
       tabs={
         <AnimatePresence initial={false}>
           {!hideTabs && (

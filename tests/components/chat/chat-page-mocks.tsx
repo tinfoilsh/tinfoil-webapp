@@ -35,6 +35,7 @@ export const clerk = {
     getToken: async () => (chatPage.auth.userId ? 'clerk-jwt' : null),
   }),
   useUser: () => ({
+    isSignedIn: chatPage.auth.isLoaded ? chatPage.auth.isSignedIn : undefined,
     user: chatPage.auth.userId
       ? {
           id: chatPage.auth.userId,
