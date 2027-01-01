@@ -3692,7 +3692,7 @@ export function ChatInterface({
                 : '',
             )}
           >
-            {showEmptyChatGrid && <GridTexture />}
+            {showEmptyChatGrid && <GridTexture tinted={isTemporaryMode} />}
             {/* Rate Limit Banner (desktop) — on mobile this renders as a
                 floating pill above the chat input instead. */}
             {!hasVisibleChatHeader && quotaNotice('hidden md:flex')}
