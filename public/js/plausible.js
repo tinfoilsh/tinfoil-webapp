@@ -3,11 +3,14 @@
     n,
     e,
     i = document.currentScript,
+    paths = (i.getAttribute('data-paths') || '').split(','),
     o = {}
   function a(t, n, e) {
     window.fetch &&
       fetch(t, {
         method: 'POST',
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
         headers: { 'Content-Type': 'text/plain' },
         keepalive: !0,
         body: JSON.stringify(n),
@@ -19,31 +22,20 @@
           e && e.callback && e.callback({ error: t })
         })
   }
-  function k(t) {
-    if (!t) return null
-    try {
-      var n = new URL(t)
-      return n.origin + n.pathname
-    } catch (e) {
-      return null
-    }
-  }
   var c = !1,
-    l = location.origin + location.pathname,
-    r = {},
+    l,
     d = -1,
     u = 0,
     s = 0
   function w() {
     var i = v()
-    if (!t && (d < e || i >= 3e3)) {
+    if (!t && !x() && (d < e || i >= 3e3)) {
       d = e
       var c = {
         n: 'engagement',
         sd: Math.round((e / n) * 100),
         d: o.domain,
         u: l,
-        p: r,
         e: i,
         v: 33,
       }
@@ -61,16 +53,7 @@
   }
   function x() {
     var path = location.pathname.replace(/\/+$/, '') || '/'
-    return (
-      '/' === path ||
-      '/newchat' === path ||
-      '/share' === path ||
-      0 === path.indexOf('/share/') ||
-      '/chat' === path ||
-      0 === path.indexOf('/chat/') ||
-      '/project' === path ||
-      0 === path.indexOf('/project/')
-    )
+    return !paths.includes(path)
   }
   function f() {
     var t = document.body || {},
@@ -93,7 +76,7 @@
   }
   function g(i, v) {
     var g = 'pageview' === i
-    if (x()) return m(i, v)
+    if (!g || x()) return m(i, v)
     if (
       (g && c && (w(), (n = f()), (e = h())),
       /^localhost$|^127(\.[0-9]+){0,2}\.[0-9]+$|^\[::1?\]$/.test(
@@ -118,14 +101,10 @@
       (b.v = 33),
       (b.u = location.origin + location.pathname),
       (b.d = o.domain),
-      (b.r = k(document.referrer)),
-      v && v.meta && (b.m = JSON.stringify(v.meta)),
-      v && v.props && (b.p = v.props),
       v && !1 === v.interactive && (b.i = !1),
       g &&
         ((t = !1),
         (l = b.u),
-        (r = b.p),
         (d = -1),
         (s = 0),
         (u = Date.now()),
